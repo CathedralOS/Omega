@@ -33,7 +33,7 @@ data CallCounts [copy] {
 // request through the name-based numeric or console handlers.
 machine stage_request(
     semantic: @[u8],
-    tables: @|catalog|::ModuleCatalogTables,
+    boundary_machines: @[|access_calling|::BoundaryMachineRow],
     stypes: @[|structural|::StructuralRow],
     count: u64,
     vm: @mutable |st|::InterpreterState,
@@ -57,16 +57,16 @@ machine stage_request(
     let refused: |eng|::OpOutcome = |eng|::yield_op(|eng|::RunEvent::SynchronizationRefused);
     transition {
         !|idx|::supported_request(site) -> refused,
-        boundary.status != |codec|::CODEC_OK || count > tables.boundary_machines.length || remaining == 0 -> refused,
+        boundary.status != |codec|::CODEC_OK || count > boundary_machines.length || remaining == 0 -> refused,
         !|requests|::selected_fast(calls, key, vm.calls_strictly_ordered) -> refused,
         site.place != 0 && |st|::frame_get_place(vm, site.place).found -> refused,
         site.scalar.identity != 0 && |st|::frame_get_scalar(vm, site.scalar.identity).found -> refused,
         _ -> {
-            let found: |bounds|::BoundaryLookup = |bounds|::find_boundary_row(@tables.boundary_machines[..count], boundary.value);
+            let found: |bounds|::BoundaryLookup = |bounds|::find_boundary_row(@boundary_machines[..count], boundary.value);
             transition found.found && found.index < count {
                 false -> refused,
                 true -> {
-                    let row: |access_calling|::BoundaryMachineRow = tables.boundary_machines[found.index];
+                    let row: |access_calling|::BoundaryMachineRow = boundary_machines[found.index];
                     let tag: u8 = match {
                         site.place != 0 -> |tags|::CALL_RESULT_STRUCTURAL,
                         site.scalar.identity != 0 -> |tags|::CALL_RESULT_SCALAR,
@@ -82,44 +82,79 @@ machine stage_request(
                     };
                     transition !result_ok {
                         true -> refused,
-                        false -> {
-                            let charged: |eng|::OpOutcome = |eng|::charge_result(|meter|::meter_charge_operation(@mutable vm.work, site.identity, site.tag));
-                            transition charged.kind != 0 {
-                                true -> charged,
-                                false -> {
-                                    let args: CallCounts = evaluate_boundary_arguments(@mutable reader, semantic, stypes, vm);
-                                    transition {
-                                        !args.ok || args.scalars != row.scalar_parameter_count || args.structural != row.structural_parameter_count -> refused,
-                                        !|requests|::zero_count(@mutable reader, semantic) || !|requests|::zero_count(@mutable reader, semantic) || reader.offset != site.payload_end ->
-                                            refused,
-                                        _ -> {
-                                            let frames_mut: @mutable [|st|::CallFrame] = |dyn|::as_mut_slice::<|st|::CallFrame>(@mutable vm.frames);
-                                            transition fidx < frames_mut.length {
-                                                false -> refused,
-                                                true -> {
-                                                    frames_mut[fidx].op_offset = after;
-                                                    frames_mut[fidx].op_index = frames_mut[fidx].op_index +% 1u64;
-                                                    frames_mut[fidx].ops_remaining = remaining - 1;
-                                                    $pending = |requests|::Pending {
-                                                        available: true,
-                                                        site: key,
-                                                        scalar_count: args.scalars,
-                                                        structural_count: args.structural,
-                                                        result_tag: tag,
-                                                        aggregate: affine && !scoped,
-                                                        scoped_reference: scoped,
-                                                        result_scalar: site.scalar.identity,
-                                                        result_place: site.place,
-                                                        result_type: site.structural_type,
-                                                        ..
-                                                    };
-                                                    |eng|::yield_op(|eng|::RunEvent::Unavailable)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                        false ->
+                            commit_pending_boundary_call(
+                                @mutable reader,
+                                semantic,
+                                stypes,
+                                vm,
+                                fidx,
+                                after,
+                                remaining,
+                                site,
+                                key,
+                                row,
+                                tag,
+                                affine,
+                                scoped,
+                                pending
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine commit_pending_boundary_call(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    stypes: @[|structural|::StructuralRow],
+    vm: @mutable |st|::InterpreterState,
+    fidx: u64,
+    after: u64,
+    remaining: u64,
+    site: |operations|::Operation,
+    key: |requests|::Site,
+    row: |access_calling|::BoundaryMachineRow,
+    tag: u8,
+    affine: bool8,
+    scoped: bool8,
+    pending: @mutable |requests|::Pending
+) -> |eng|::OpOutcome
+    reaches |vmem|::OsPageMemory
+    requires remaining > 0u64 {
+    let refused: |eng|::OpOutcome = |eng|::yield_op(|eng|::RunEvent::SynchronizationRefused);
+    let charged: |eng|::OpOutcome = |eng|::charge_result(|meter|::meter_charge_operation(@mutable vm.work, site.identity, site.tag));
+    transition charged.kind != 0 {
+        true -> charged,
+        false -> {
+            let args: CallCounts = evaluate_boundary_arguments(reader, semantic, stypes, vm);
+            transition {
+                !args.ok || args.scalars != row.scalar_parameter_count || args.structural != row.structural_parameter_count -> refused,
+                !|requests|::zero_count(reader, semantic) || !|requests|::zero_count(reader, semantic) || reader.offset != site.payload_end -> refused,
+                _ -> {
+                    let frames_mut: @mutable [|st|::CallFrame] = |dyn|::as_mut_slice::<|st|::CallFrame>(@mutable vm.frames);
+                    transition fidx < frames_mut.length {
+                        false -> refused,
+                        true -> {
+                            frames_mut[fidx].op_offset = after;
+                            frames_mut[fidx].op_index = frames_mut[fidx].op_index +% 1u64;
+                            frames_mut[fidx].ops_remaining = remaining - 1;
+                            $pending = |requests|::Pending {
+                                available: true,
+                                site: key,
+                                scalar_count: args.scalars,
+                                structural_count: args.structural,
+                                result_tag: tag,
+                                aggregate: affine && !scoped,
+                                scoped_reference: scoped,
+                                result_scalar: site.scalar.identity,
+                                result_place: site.place,
+                                result_type: site.structural_type,
+                                ..
+                            };
+                            |eng|::yield_op(|eng|::RunEvent::Unavailable)
                         }
                     }
                 }
@@ -197,6 +232,7 @@ machine exec_successor_edge(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
     kind: u8
@@ -253,6 +289,7 @@ machine exec_successor_edge(
                                         semantic,
                                         summary,
                                         tables,
+                                        catalog_bufs,
                                         vm,
                                         target.value,
                                         scnt.value as u64,
@@ -315,6 +352,7 @@ machine finish_structural_case_arm(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
     root_id: u64,
@@ -370,6 +408,7 @@ machine finish_structural_case_arm(
                                 semantic,
                                 summary,
                                 tables,
+                                catalog_bufs,
                                 vm,
                                 target_block,
                                 fcnt.value as u64,
@@ -388,6 +427,7 @@ machine exec_structural_case_arms(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
     root_id: u64,
@@ -419,6 +459,7 @@ machine exec_structural_case_arms(
                                 semantic,
                                 summary,
                                 tables,
+                                catalog_bufs,
                                 stypes,
                                 vm,
                                 root_id,
@@ -446,6 +487,7 @@ machine exec_structural_case_arms(
                                         semantic,
                                         summary,
                                         tables,
+                                        catalog_bufs,
                                         stypes,
                                         vm,
                                         root_id,

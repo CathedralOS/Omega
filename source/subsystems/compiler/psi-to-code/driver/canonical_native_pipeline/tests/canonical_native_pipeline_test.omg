@@ -10,6 +10,7 @@ use {psi_artifact_codec}/publication/canonical_publish.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/layout/record_inputs.omg as rec_inputs;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 use {native_abstract_operations}/abstract_operation_program.omg as abstract_ir;
 use {backend_target}/target_profile.omg as target_profile_mod;
@@ -924,7 +925,8 @@ machine seed_published_sum(
         param_count: 0u64,
         first_op: 0u64,
         op_count: 3u64,
-        exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 3u64 }
+        exit: |scalar_body|::ScalarExit::Return { edge: 1u64, value: 3u64 },
+        ..
     };
     bufs.publish_input.blocks.count = 1u64;
     bufs.publish_input.machines[0] = |canonical_publish|::PublishedMachineSpec {
@@ -1071,16 +1073,32 @@ machine check_selected_program(
 )
     crashes? Trap
     requires length <= 16384 {
+    mutable machines: [|scalar_inspection|::MachineSummary; 4];
     mutable parameters: [|scalar_body|::ScalarValue; 1];
     mutable operations: [|scalar_body|::ScalarOperation; 3];
     mutable arguments: [u64; 1];
+    mutable block_rows: [|scalar_body|::ScalarBlock; 16];
+    mutable block_params: [|scalar_body|::ScalarValue; 16];
+    mutable block_literals: [u8; 64];
+    mutable record_rows: [|rec_inputs|::Input; 16];
+    mutable proof_rows: [[u64; 4]; 16];
+    mutable rt_rows: [|scalar_body|::RuntimeIndex; 16];
+    mutable rr_rows: [|rec_inputs|::RecordResult; 16];
     let status: |scalar_inspection|::InspectionStatus = |scalar_inspection|::inspect_program(
         @bufs.psiart_bytes[..length],
         |closed_module|::default_load_limits(),
         |target_profile_mod|::profile_target_name(target),
+        @mutable machines[..],
         @mutable parameters[..],
         @mutable operations[..],
         @mutable arguments[..],
+        @mutable block_rows[..],
+        @mutable block_params[..],
+        @mutable block_literals[..],
+        @mutable record_rows[..],
+        @mutable proof_rows[..],
+        @mutable rt_rows[..],
+        @mutable rr_rows[..],
         true,
         @mutable bufs.ids[..],
         @mutable bufs.inspection
@@ -1097,9 +1115,17 @@ machine check_selected_program(
             |psiart_bridge|::compile_program_wasm(
                 target,
                 @mutable bufs.inspection.summary,
+                @machines[..],
                 @mutable parameters[..],
                 @mutable operations[..2],
                 @mutable arguments[..],
+                @mutable block_rows[..],
+                @mutable block_params[..],
+                @block_literals[..],
+                @record_rows[..],
+                @proof_rows[..],
+                @mutable rt_rows[..],
+                @rr_rows[..],
                 @mutable bufs.bridge_workspace,
                 @mutable bufs.wasm_workspace,
                 @mutable bufs.image_output[..]
@@ -1108,9 +1134,17 @@ machine check_selected_program(
             |psiart_bridge|::compile_program(
                 target,
                 @mutable bufs.inspection.summary,
+                @machines[..],
                 @mutable parameters[..],
                 @mutable operations[..2],
                 @mutable arguments[..],
+                @mutable block_rows[..],
+                @mutable block_params[..],
+                @block_literals[..],
+                @record_rows[..],
+                @proof_rows[..],
+                @mutable rt_rows[..],
+                @rr_rows[..],
                 @mutable bufs.bridge_workspace,
                 @mutable bufs.image_output[..]
             )
@@ -1121,9 +1155,17 @@ machine check_selected_program(
             |psiart_bridge|::compile_program_wasm(
                 target,
                 @mutable bufs.inspection.summary,
+                @machines[..],
                 @mutable parameters[..],
                 @mutable operations[..],
                 @mutable arguments[..],
+                @mutable block_rows[..],
+                @mutable block_params[..],
+                @block_literals[..],
+                @record_rows[..],
+                @proof_rows[..],
+                @mutable rt_rows[..],
+                @rr_rows[..],
                 @mutable bufs.bridge_workspace,
                 @mutable bufs.wasm_workspace,
                 @mutable bufs.image_output[..]
@@ -1132,9 +1174,17 @@ machine check_selected_program(
             |psiart_bridge|::compile_program(
                 target,
                 @mutable bufs.inspection.summary,
+                @machines[..],
                 @mutable parameters[..],
                 @mutable operations[..],
                 @mutable arguments[..],
+                @mutable block_rows[..],
+                @mutable block_params[..],
+                @block_literals[..],
+                @record_rows[..],
+                @proof_rows[..],
+                @mutable rt_rows[..],
+                @rr_rows[..],
                 @mutable bufs.bridge_workspace,
                 @mutable bufs.image_output[..]
             )
@@ -1335,7 +1385,8 @@ public machine test_multiblock_psiart_v4_through_five_stage_canonical_native_pip
                 argument_start: 0u64,
                 argument_count: 0u64
             }
-        }
+        },
+        ..
     };
     bufs.publish_input.blocks.rows[1] = |scalar_body|::ScalarBlock {
         id: 2u64,
@@ -1343,7 +1394,8 @@ public machine test_multiblock_psiart_v4_through_five_stage_canonical_native_pip
         param_count: 0u64,
         first_op: 3u64,
         op_count: 1u64,
-        exit: |scalar_body|::ScalarExit::Return { edge: 3u64, value: 4u64 }
+        exit: |scalar_body|::ScalarExit::Return { edge: 3u64, value: 4u64 },
+        ..
     };
     bufs.publish_input.blocks.rows[2] = |scalar_body|::ScalarBlock {
         id: 3u64,
@@ -1351,7 +1403,8 @@ public machine test_multiblock_psiart_v4_through_five_stage_canonical_native_pip
         param_count: 0u64,
         first_op: 4u64,
         op_count: 1u64,
-        exit: |scalar_body|::ScalarExit::Return { edge: 4u64, value: 5u64 }
+        exit: |scalar_body|::ScalarExit::Return { edge: 4u64, value: 5u64 },
+        ..
     };
     bufs.publish_input.blocks.count = 3u64;
 
@@ -1444,7 +1497,8 @@ public machine test_psiart_v4_unit_entry_identity_fingerprint_and_buffer_too_sma
         param_count: 0u64,
         first_op: 0u64,
         op_count: 0u64,
-        exit: |scalar_body|::ScalarExit::ReturnUnit { edge: 1u64 }
+        exit: |scalar_body|::ScalarExit::ReturnUnit { edge: 1u64 },
+        ..
     };
     bufs.publish_input.blocks.count = 1u64;
     let pkg_key: [u8; 32] = [
@@ -1655,9 +1709,12 @@ public machine test_dense_value_types_are_local_to_the_compacted_machine(
     bufs.publish_input.blocks.rows[1] = |scalar_body|::ScalarBlock { first_param: 3, param_count: 1, .. };
     bufs.publish_input.blocks.params[3] = |scalar_body|::ScalarValue { id: 2, scalar_type: count_ty };
     bufs.publish_input.ops[2].result = |scalar_body|::ScalarValue { id: 3, scalar_type: bool_ty };
+    let empty_rr_pool: |scalar_body|::RecordResultPool = |scalar_body|::RecordResultPool { .. };
+    let empty_rr_rows: [|rec_inputs|::RecordResult; 0] = [];
     require_ok(|value_types|::index(
         @mutable table[..],
-        @bufs.publish_input.blocks.record_results,
+        @empty_rr_pool,
+        @empty_rr_rows[..],
         @fields[..0],
         @fields[..0],
         @params[..],
@@ -1673,7 +1730,8 @@ public machine test_dense_value_types_are_local_to_the_compacted_machine(
     params[0].scalar_type = count_ty;
     require_ok(|value_types|::index(
         @mutable table[..],
-        @bufs.publish_input.blocks.record_results,
+        @empty_rr_pool,
+        @empty_rr_rows[..],
         @fields[..0],
         @fields[..0],
         @params[..],
@@ -1687,7 +1745,8 @@ public machine test_dense_value_types_are_local_to_the_compacted_machine(
     params[0].id = 2;
     require_ok(|value_types|::index(
         @mutable table[..],
-        @bufs.publish_input.blocks.record_results,
+        @empty_rr_pool,
+        @empty_rr_rows[..],
         @fields[..],
         @fields[..],
         @params[..],
@@ -1701,7 +1760,8 @@ public machine test_dense_value_types_are_local_to_the_compacted_machine(
     bufs.publish_input.ops[2].result.id = 1;
     require_ok(!|value_types|::index(
         @mutable table[..],
-        @bufs.publish_input.blocks.record_results,
+        @empty_rr_pool,
+        @empty_rr_rows[..],
         @fields[..0],
         @fields[..0],
         @params[..],

@@ -19,6 +19,9 @@ use {psi_declaration_encoding}/error.omg as codec;
 use {psi_artifact_wire}/loading_and_sections.omg as loading;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
+use {psi_artifact_wire}/codecs/sections/contracts/proof_and_crash_catalog.omg as proof_crash;
+use {psi_artifact_wire}/codecs/sections/structure/layout_catalog.omg as layouts;
 use {psi_artifact_wire}/foundation_validation/foundation_validation.omg as foundation;
 use {psi_artifact_wire}/foundation_validation/values/declaration_foundations/provider_signatures.omg as signatures;
 use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable_contract;
@@ -38,6 +41,90 @@ use inspection/module_inspection.omg as mi;
 use inspection/scalar_inspection.omg as si;
 use codec.omg as codec_ep;
 
+public data TestCatalogSlices {
+    scalar_invariants: [|proof_crash|::InvariantSpan; |catalog|::MAX_MACHINES];
+    structural_types: [|structural|::StructuralRow; |catalog|::MAX_STRUCTURAL_TYPES];
+    boundary_machines: [|calling|::BoundaryMachineRow; |catalog|::MAX_MACHINES];
+    calling_abi_signatures: [|calling|::CallingAbiSignatureRow; |catalog|::MAX_MACHINES];
+    calling_policy_requests: [|calling|::CallingPolicyRequestRow; |catalog|::MAX_CALLING_POLICY_REQUESTS];
+    unoptimized_behavior: [|providers|::UnoptimizedBehaviorRow; |catalog|::MAX_MACHINES];
+    callable_contracts: [|callable_contract|::CallableContractRow; |catalog|::MAX_MACHINES];
+    callable_descriptors: [|callable_contract|::MachineDescriptorRow; |catalog|::MAX_MACHINES];
+    machine_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
+    boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
+    declaration_contracts: [|callable_contract|::MachineContractSummary; |catalog|::MAX_MACHINES];
+    machines: [|catalog|::MachineEntryRow; |catalog|::MAX_MACHINES];
+    descriptor_edges: [u64; |catalog|::MAX_OPERATIONS];
+    native_layouts: [|layouts|::NativeLayoutRecordRow; |catalog|::MAX_STRUCTURAL_TYPES];
+}
+
+machine mi_read_test(
+    bytes: @[u8],
+    limits: |cm|::PsiLoadLimits,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declaration_scratch: @mutable [u8],
+    metadata: @mutable |publication|::PublishedEntryMetadata,
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    slices: @mutable TestCatalogSlices
+) -> |mi|::ModuleInspection {
+    |mi|::read_all(
+        bytes,
+        limits,
+        identities,
+        declaration_scratch,
+        metadata,
+        tables,
+        @mutable slices.scalar_invariants[..],
+        @mutable slices.structural_types[..],
+        @mutable slices.boundary_machines[..],
+        @mutable slices.calling_abi_signatures[..],
+        @mutable slices.calling_policy_requests[..],
+        @mutable slices.unoptimized_behavior[..],
+        @mutable slices.callable_contracts[..],
+        @mutable slices.callable_descriptors[..],
+        @mutable slices.machine_envelopes[..],
+        @mutable slices.boundary_envelopes[..],
+        @mutable slices.declaration_contracts[..],
+        @mutable slices.machines[..],
+        @mutable slices.descriptor_edges[..],
+        @mutable slices.native_layouts[..]
+    )
+}
+
+machine mi_read_indexed_test(
+    bytes: @[u8],
+    limits: |cm|::PsiLoadLimits,
+    identities: @mutable [|prefix|::IdentitySlot],
+    declaration_scratch: @mutable [u8],
+    metadata: @mutable |publication|::PublishedEntryMetadata,
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    slices: @mutable TestCatalogSlices,
+    goals: @mutable [|evidence|::GoalLink]
+) -> |mi|::ModuleInspection {
+    |mi|::read_indexed(
+        bytes,
+        limits,
+        identities,
+        declaration_scratch,
+        metadata,
+        tables,
+        @mutable slices.scalar_invariants[..],
+        @mutable slices.structural_types[..],
+        @mutable slices.boundary_machines[..],
+        @mutable slices.calling_abi_signatures[..],
+        @mutable slices.calling_policy_requests[..],
+        @mutable slices.unoptimized_behavior[..],
+        @mutable slices.callable_contracts[..],
+        @mutable slices.callable_descriptors[..],
+        @mutable slices.machine_envelopes[..],
+        @mutable slices.boundary_envelopes[..],
+        @mutable slices.machines[..],
+        @mutable slices.descriptor_edges[..],
+        @mutable slices.native_layouts[..],
+        goals
+    )
+}
+
 public data ModuleInspectionTestBufs {
     semantic: [u8; 4096];
     pub_meta_buf: [u8; 1024];
@@ -48,6 +135,7 @@ public data ModuleInspectionTestBufs {
     identities: [|prefix|::IdentitySlot; 64];
     metadata: |publication|::PublishedEntryMetadata;
     tables: |catalog|::ModuleCatalogTables;
+    slices: TestCatalogSlices;
     enc: |de|::DomainDigestEncoder;
     scalar_params: [|scalar|::ScalarValue; 8];
     scalar_ops: [|scalar|::ScalarOperation; 8];
@@ -738,13 +826,14 @@ machine inspect_default(
     art_len: u64
 ) -> |mi|::ModuleInspection
     requires art_len <= 8192u64 {
-    |mi|::read(
+    mi_read_test(
         @bufs.artifact[0u64..art_len],
         |cm|::default_load_limits(),
         @mutable bufs.identities[..],
         @mutable bufs.declaration_scratch[..],
         @mutable bufs.metadata,
-        @mutable bufs.tables
+        @mutable bufs.tables,
+        @mutable bufs.slices
     )
 }
 
@@ -836,7 +925,7 @@ public machine test_module_inspection_non_scalar_populated(
                 }
             );
             verify_populated_counts(@summary.counts);
-            require_ok(bufs.tables.structural_types[0u64].header.type_id == 1u64);
+            require_ok(bufs.slices.structural_types[0u64].header.type_id == 1u64);
             require_ok(bufs.tables.structural_referents[0u64].referent_id == 7u64);
             require_ok(bufs.tables.structural_domains[0u64].id == 1u64);
             require_ok(bufs.tables.services[1u64].service_id == 3u64 && bufs.tables.services[1u64].parents_count == 1u64);
@@ -844,10 +933,10 @@ public machine test_module_inspection_non_scalar_populated(
             require_ok(bufs.tables.concrete_reach[0u64] == 3u64);
             require_ok(bufs.tables.service_schemas[0u64].declaration == 5u32 && bufs.tables.service_schemas[0u64].application == 6u32);
             require_ok(bufs.tables.program_entry_contracts[0u64].entry == 1u64 && bufs.tables.program_entry_contracts[0u64].schema_declaration == 5u32);
-            require_ok(bufs.tables.declaration_contracts[0u64].contract_id == 10u64);
-            require_ok(bufs.tables.machines[0u64].body.machine_id == 1u64 && bufs.tables.machines[0u64].contract.contract_id == 100u64);
-            require_ok(bufs.tables.machines[0u64].contract.has_declaration);
-            require_ok(bufs.tables.machines[1u64].body.machine_id == 2u64 && bufs.tables.machines[1u64].contract.contract_id == 200u64);
+            require_ok(bufs.slices.declaration_contracts[0u64].contract_id == 10u64);
+            require_ok(bufs.slices.machines[0u64].body.machine_id == 1u64 && bufs.slices.machines[0u64].contract.contract_id == 100u64);
+            require_ok(bufs.slices.machines[0u64].contract.has_declaration);
+            require_ok(bufs.slices.machines[1u64].body.machine_id == 2u64 && bufs.slices.machines[1u64].contract.contract_id == 200u64);
             let slot_main: |prefix|::IdentitySlot = |mi|::identity_slot(@bufs.identities[..], summary.identity_count, 1u32);
             require_ok(slot_main.start == 34u64 && slot_main.end == 38u64);
             let slot_decl: |prefix|::IdentitySlot = |mi|::identity_slot(@bufs.identities[..], summary.identity_count, 5u32);
@@ -1069,9 +1158,11 @@ public machine test_integer_seal_must_match_the_site(
         let other: u64 = wrap_artifact(bufs, sem_len, false, true, true, ev);
         require_ok(other == valid && other <= bufs.artifact.length);
         require_ok(is_record_refusal(inspect_default(bufs, other), REFUSAL_INVALID_EVIDENCE));
+        mutable dummy_machines: [|si|::MachineSummary; 4];
         match |si|::read_with_arguments(
                 @bufs.artifact[..other],
                 |cm|::default_load_limits(),
+                @mutable dummy_machines[..],
                 @mutable bufs.scalar_params[..],
                 @mutable bufs.scalar_ops[..],
                 @mutable bufs.scalar_arguments[..]
@@ -1167,10 +1258,12 @@ public machine test_module_inspection_proof_sealed_and_fail_closed(
     };
 
     // Scalar inspection must still refuse the same proof-sealed non-scalar artifact.
+    mutable dummy_machines: [|si|::MachineSummary; 4];
     require_ok(
         match |si|::read_with_arguments(
                 @bufs.artifact[0u64..art_len],
                 |cm|::default_load_limits(),
+                @mutable dummy_machines[..],
                 @mutable bufs.scalar_params[..],
                 @mutable bufs.scalar_ops[..],
                 @mutable bufs.scalar_arguments[..]
@@ -1184,25 +1277,27 @@ public machine test_module_inspection_proof_sealed_and_fail_closed(
     // A one-slot table cannot preserve this catalog's second hash slot.
     mutable goals: [|evidence|::GoalLink; 2];
     require_ok(is_record_refusal(
-        |mi|::read_indexed(
+        mi_read_indexed_test(
             @bufs.artifact[..art_len],
             |cm|::default_load_limits(),
             @mutable bufs.identities[..],
             @mutable bufs.declaration_scratch[..],
             @mutable bufs.metadata,
             @mutable bufs.tables,
+            @mutable bufs.slices,
             @mutable goals[..1]
         ),
         REFUSAL_RESOURCE_LIMIT
     ));
     require_ok(
-        match |mi|::read_indexed(
+        match mi_read_indexed_test(
                 @bufs.artifact[..art_len],
                 |cm|::default_load_limits(),
                 @mutable bufs.identities[..],
                 @mutable bufs.declaration_scratch[..],
                 @mutable bufs.metadata,
                 @mutable bufs.tables,
+                @mutable bufs.slices,
                 @mutable goals[..]
             ) {
             |mi|::ModuleInspection::Module { summary } ->
@@ -1214,25 +1309,27 @@ public machine test_module_inspection_proof_sealed_and_fail_closed(
     // Resource limit twins on the valid sealed artifact.
     // 1. Tight identities slice: 7 live + 7 scratch leaves 0 slots for 2-slot evidence index.
     require_ok(is_record_refusal(
-        |mi|::read(
+        mi_read_test(
             @bufs.artifact[0u64..art_len],
             |cm|::default_load_limits(),
             @mutable bufs.identities[0u64..14u64],
             @mutable bufs.declaration_scratch[..],
             @mutable bufs.metadata,
-            @mutable bufs.tables
+            @mutable bufs.tables,
+            @mutable bufs.slices
         ),
         REFUSAL_RESOURCE_LIMIT
     ));
     // 2. Tight declaration_scratch slice.
     require_ok(is_record_refusal(
-        |mi|::read(
+        mi_read_test(
             @bufs.artifact[0u64..art_len],
             |cm|::default_load_limits(),
             @mutable bufs.identities[..],
             @mutable bufs.declaration_scratch[0u64..4u64],
             @mutable bufs.metadata,
-            @mutable bufs.tables
+            @mutable bufs.tables,
+            @mutable bufs.slices
         ),
         REFUSAL_RESOURCE_LIMIT
     ));
@@ -1245,13 +1342,14 @@ public machine test_module_inspection_proof_sealed_and_fail_closed(
                 work_units: exact_work_used - 1u64
             };
             require_ok(is_record_refusal(
-                |mi|::read(
+                mi_read_test(
                     @bufs.artifact[0u64..art_len],
                     tight_limits,
                     @mutable bufs.identities[..],
                     @mutable bufs.declaration_scratch[..],
                     @mutable bufs.metadata,
-                    @mutable bufs.tables
+                    @mutable bufs.tables,
+                    @mutable bufs.slices
                 ),
                 REFUSAL_RESOURCE_LIMIT
             ));
@@ -1266,13 +1364,14 @@ public machine test_module_inspection_proof_sealed_and_fail_closed(
         work_units: exact_work_used
     };
     require_ok(
-        match |mi|::read(
+        match mi_read_test(
                 @bufs.artifact[0u64..art_len],
                 exact_limits,
                 @mutable bufs.identities[..],
                 @mutable bufs.declaration_scratch[..],
                 @mutable bufs.metadata,
-                @mutable bufs.tables
+                @mutable bufs.tables,
+                @mutable bufs.slices
             ) {
             |mi|::ModuleInspection::Module { summary } -> (summary.seal_count == 1u64 && summary.matched_seal_count == 1u64),
             _ -> false
@@ -1446,7 +1545,7 @@ public machine test_module_inspection_attached_publication_and_declaration_scrat
     //    (unique sorted declarations: 11, 22, 33).
     counts.program_entry_contract_count = 20u64;
     counts.calling_policy_request_count = 20u64;
-    fill_unsorted_contracts(@mutable bufs.tables, 0u64);
+    fill_unsorted_contracts(@mutable bufs.tables, @mutable bufs.slices.calling_policy_requests[..], 0u64);
     bufs.metadata.entry_custody_count = 4u64;
     bufs.metadata.entry_custody[0u64].declaration = 10u32;
     bufs.metadata.entry_custody[1u64].declaration = 20u32;
@@ -1466,18 +1565,22 @@ public machine test_module_inspection_attached_publication_and_declaration_scrat
         @bufs.metadata,
         @counts,
         @bufs.tables,
+        @bufs.slices.calling_policy_requests[..],
+        @bufs.slices.machines[..],
         @mutable entry_scratch[..],
         @mutable calling_scratch[..],
         @mutable known_scratch[..]
     ));
     // Legacy wrapper delegates to the same O(N log N) path.
-    require_ok(|mi|::validate_attached_publication(@bufs.metadata, @counts, @bufs.tables));
+    require_ok(|mi|::validate_attached_publication(@bufs.metadata, @counts, @bufs.tables, @bufs.slices.calling_policy_requests[..], @bufs.slices.machines[..]));
 
     // Negative twin 1: insufficient entry_scratch fails closed.
     require_ok(!|codec_ep|::validate_attached_publication_with_scratch(
         @bufs.metadata,
         @counts,
         @bufs.tables,
+        @bufs.slices.calling_policy_requests[..],
+        @bufs.slices.machines[..],
         @mutable entry_scratch[..19u64],
         @mutable calling_scratch[..],
         @mutable known_scratch[..]
@@ -1487,6 +1590,8 @@ public machine test_module_inspection_attached_publication_and_declaration_scrat
         @bufs.metadata,
         @counts,
         @bufs.tables,
+        @bufs.slices.calling_policy_requests[..],
+        @bufs.slices.machines[..],
         @mutable entry_scratch[..],
         @mutable calling_scratch[..19u64],
         @mutable known_scratch[..]
@@ -1497,6 +1602,8 @@ public machine test_module_inspection_attached_publication_and_declaration_scrat
         @bufs.metadata,
         @counts,
         @bufs.tables,
+        @bufs.slices.calling_policy_requests[..],
+        @bufs.slices.machines[..],
         @mutable entry_scratch[..],
         @mutable calling_scratch[..],
         @mutable known_scratch[..]
@@ -1510,20 +1617,39 @@ public machine test_module_inspection_attached_publication_and_declaration_scrat
     bufs.tables.services[0u64].parents_count = 0u64;
     mutable visits: [|foundation|::ServiceVisit; 1];
     let empty_sem: @[u8] = "";
-    require_ok(|codec_ep|::validate_declaration_references_with_scratch(empty_sem, @bufs.identities[..0u64], @decl_counts, @bufs.tables, @mutable visits[..]));
+    require_ok(|codec_ep|::validate_declaration_references_with_scratch(
+        empty_sem,
+        @bufs.identities[..0u64],
+        @decl_counts,
+        @bufs.tables,
+        @bufs.slices.structural_types[..],
+        @bufs.slices.boundary_machines[..],
+        @bufs.slices.callable_contracts[..],
+        @bufs.slices.callable_descriptors[..],
+        @bufs.slices.machine_envelopes[..],
+        @bufs.slices.machines[..],
+        @mutable visits[..]
+    ));
     require_ok(!|codec_ep|::validate_declaration_references_with_scratch(
         empty_sem,
         @bufs.identities[..0u64],
         @decl_counts,
         @bufs.tables,
+        @bufs.slices.structural_types[..],
+        @bufs.slices.boundary_machines[..],
+        @bufs.slices.callable_contracts[..],
+        @bufs.slices.callable_descriptors[..],
+        @bufs.slices.machine_envelopes[..],
+        @bufs.slices.machines[..],
         @mutable visits[..0u64]
     ));
 
     machine fill_unsorted_contracts(
         tables: @mutable |catalog|::ModuleCatalogTables,
+        calling_policy_requests: @mutable [|calling|::CallingPolicyRequestRow],
         index: u64
     )
-        requires index <= 20u64
+        requires index <= 20u64 && 20u64 <= calling_policy_requests.length
         terminates by 20u64 - index {
         transition index < 20u64 {
             false -> {},
@@ -1533,9 +1659,9 @@ public machine test_module_inspection_attached_publication_and_declaration_scrat
                 tables.program_entry_contracts[index].schema_declaration = entry_decl;
                 // Every 4th calling request has declaration_ok = false; others cycle 33, 22, 11.
                 let ok: bool8 = (index % 4u64) != 0u64;
-                tables.calling_policy_requests[index].declaration_ok = ok;
-                tables.calling_policy_requests[index].declaration_identity = ((3u64 - (index % 3u64)) * 11u64) as u32;
-                fill_unsorted_contracts(tables, index + 1u64)
+                calling_policy_requests[index].declaration_ok = ok;
+                calling_policy_requests[index].declaration_identity = ((3u64 - (index % 3u64)) * 11u64) as u32;
+                fill_unsorted_contracts(tables, calling_policy_requests, index + 1u64)
             }
         }
     }
@@ -1563,20 +1689,20 @@ public machine test_provider_signatures_bind_types_and_positions_across_local_id
     let value: u64 = writer.offset;
     put_u8(@mutable writer, @mutable bufs.semantic[..], |tags|::CALL_RESULT_SCALAR);
     put_parameter(@mutable writer, @mutable bufs.semantic[..], 2);
-    bufs.tables.boundary_machines[0].scalar_parameters_start = boundary;
-    bufs.tables.boundary_machines[0].scalar_parameter_count = 1;
-    bufs.tables.boundary_machines[0].structural_parameters_start = input;
-    bufs.tables.boundary_machines[0].structural_parameter_count = 1;
-    bufs.tables.boundary_machines[0].result_start = result;
-    bufs.tables.boundary_machines[0].result_tag = |tags|::CALL_RESULT_SCALAR;
-    bufs.tables.boundary_machines[0].end = writer.offset;
-    bufs.tables.machines[0].contract.parameters_start = body;
-    bufs.tables.machines[0].contract.scalar_parameter_count = 1;
-    bufs.tables.machines[0].contract.structural_parameters_start = formal;
-    bufs.tables.machines[0].contract.structural_parameter_count = 1;
-    bufs.tables.machines[0].contract.result_start = value;
-    bufs.tables.machines[0].contract.result_tag = |tags|::CALL_RESULT_SCALAR;
-    bufs.tables.machines[0].contract.end = writer.offset;
+    bufs.slices.boundary_machines[0].scalar_parameters_start = boundary;
+    bufs.slices.boundary_machines[0].scalar_parameter_count = 1;
+    bufs.slices.boundary_machines[0].structural_parameters_start = input;
+    bufs.slices.boundary_machines[0].structural_parameter_count = 1;
+    bufs.slices.boundary_machines[0].result_start = result;
+    bufs.slices.boundary_machines[0].result_tag = |tags|::CALL_RESULT_SCALAR;
+    bufs.slices.boundary_machines[0].end = writer.offset;
+    bufs.slices.machines[0].contract.parameters_start = body;
+    bufs.slices.machines[0].contract.scalar_parameter_count = 1;
+    bufs.slices.machines[0].contract.structural_parameters_start = formal;
+    bufs.slices.machines[0].contract.structural_parameter_count = 1;
+    bufs.slices.machines[0].contract.result_start = value;
+    bufs.slices.machines[0].contract.result_tag = |tags|::CALL_RESULT_SCALAR;
+    bufs.slices.machines[0].contract.end = writer.offset;
     require_ok(valid(bufs));
     // Change one of the two signedness tags, a formal position, the
     // structural carrier, the result width, then its qualification set.
@@ -1585,16 +1711,16 @@ public machine test_provider_signatures_bind_types_and_positions_across_local_id
     mismatch(bufs, formal +| 16, 24);
     mismatch(bufs, result +| 3, 16);
     mismatch(bufs, result +| 5, 1);
-    bufs.tables.machines[0].contract.erased_proof_formal_count = 1;
+    bufs.slices.machines[0].contract.erased_proof_formal_count = 1;
     require_ok(!valid(bufs));
-    bufs.tables.machines[0].contract.erased_proof_formal_count = 0;
-    bufs.tables.machines[0].contract.structural_parameter_count = 0;
+    bufs.slices.machines[0].contract.erased_proof_formal_count = 0;
+    bufs.slices.machines[0].contract.structural_parameter_count = 0;
     require_ok(!valid(bufs));
 
     machine valid(
         bufs: @ModuleInspectionTestBufs
     ) -> bool8 {
-        |signatures|::matches(@bufs.semantic[..], @bufs.tables.boundary_machines[0], @bufs.tables.machines[0].contract)
+        |signatures|::matches(@bufs.semantic[..], @bufs.slices.boundary_machines[0], @bufs.slices.machines[0].contract)
     }
 
     machine mismatch(
@@ -1654,11 +1780,11 @@ public machine test_provider_candidate_references_resolve_in_the_decoded_module(
     counts.service_count = 1;
     bufs.identities[1] = |prefix|::IdentitySlot { start: 0, end: 1 };
     bufs.identities[2] = |prefix|::IdentitySlot { start: 1, end: 2 };
-    bufs.tables.machines[0].body.machine_id = 37;
-    bufs.tables.boundary_machines[0].boundary_id = 19;
-    bufs.tables.boundary_machines[0].role = |calling|::BOUNDARY_ROLE_CALLABLE;
-    bufs.tables.boundary_machines[0].requirement_kind = |calling|::BOUNDARY_REQUIREMENT_TRAIT;
-    bufs.tables.structural_types[0].header.type_id = 23;
+    bufs.slices.machines[0].body.machine_id = 37;
+    bufs.slices.boundary_machines[0].boundary_id = 19;
+    bufs.slices.boundary_machines[0].role = |calling|::BOUNDARY_ROLE_CALLABLE;
+    bufs.slices.boundary_machines[0].requirement_kind = |calling|::BOUNDARY_REQUIREMENT_TRAIT;
+    bufs.slices.structural_types[0].header.type_id = 23;
     bufs.tables.structural_domains[0].id = 31;
     bufs.tables.services[0].service_id = 1;
     require_ok(valid(bufs, @counts));
@@ -1668,15 +1794,15 @@ public machine test_provider_candidate_references_resolve_in_the_decoded_module(
     bufs.tables.provider_candidates[0].provider_declaration = 3;
     require_ok(!valid(bufs, @counts));
     bufs.tables.provider_candidates[0].provider_declaration = 1;
-    bufs.tables.boundary_machines[0].role = |calling|::BOUNDARY_ROLE_CONTRACT_EVIDENCE;
+    bufs.slices.boundary_machines[0].role = |calling|::BOUNDARY_ROLE_CONTRACT_EVIDENCE;
     require_ok(!valid(bufs, @counts));
-    bufs.tables.boundary_machines[0].role = |calling|::BOUNDARY_ROLE_CALLABLE;
-    bufs.tables.boundary_machines[0].requirement_kind = |calling|::BOUNDARY_REQUIREMENT_MACHINE;
+    bufs.slices.boundary_machines[0].role = |calling|::BOUNDARY_ROLE_CALLABLE;
+    bufs.slices.boundary_machines[0].requirement_kind = |calling|::BOUNDARY_REQUIREMENT_MACHINE;
     require_ok(!valid(bufs, @counts));
-    bufs.tables.boundary_machines[0].requirement_kind = |calling|::BOUNDARY_REQUIREMENT_TRAIT;
-    bufs.tables.machines[0].body.machine_id = 38;
+    bufs.slices.boundary_machines[0].requirement_kind = |calling|::BOUNDARY_REQUIREMENT_TRAIT;
+    bufs.slices.machines[0].body.machine_id = 38;
     require_ok(!valid(bufs, @counts));
-    bufs.tables.machines[0].body.machine_id = 37;
+    bufs.slices.machines[0].body.machine_id = 37;
     counts.structural_type_count = 0;
     require_ok(!valid(bufs, @counts));
     counts.structural_type_count = 1;
@@ -1695,7 +1821,18 @@ public machine test_provider_candidate_references_resolve_in_the_decoded_module(
         bufs: @ModuleInspectionTestBufs,
         counts: @|catalog|::ModuleSectionCounts
     ) -> bool8 {
-        |mi|::validate_declaration_references(@bufs.semantic[..], @bufs.identities[..3], counts, @bufs.tables)
+        |mi|::validate_declaration_references(
+            @bufs.semantic[..],
+            @bufs.identities[..3],
+            counts,
+            @bufs.tables,
+            @bufs.slices.structural_types[..],
+            @bufs.slices.boundary_machines[..],
+            @bufs.slices.callable_contracts[..],
+            @bufs.slices.callable_descriptors[..],
+            @bufs.slices.machine_envelopes[..],
+            @bufs.slices.machines[..]
+        )
     }
 
     machine candidate(
@@ -1813,7 +1950,18 @@ public machine test_selected_provider_requires_unique_schema_target_and_exact_cu
         bufs: @ModuleInspectionTestBufs,
         counts: @|catalog|::ModuleSectionCounts
     ) -> bool8 {
-        |mi|::validate_declaration_references(@bufs.semantic[..96], @bufs.identities[..5], counts, @bufs.tables)
+        |mi|::validate_declaration_references(
+            @bufs.semantic[..96],
+            @bufs.identities[..5],
+            counts,
+            @bufs.tables,
+            @bufs.slices.structural_types[..],
+            @bufs.slices.boundary_machines[..],
+            @bufs.slices.callable_contracts[..],
+            @bufs.slices.callable_descriptors[..],
+            @bufs.slices.machine_envelopes[..],
+            @bufs.slices.machines[..]
+        )
     }
 }
 
@@ -1828,44 +1976,55 @@ public machine test_callable_rows_resolve_against_live_names_and_declarations(
     counts.machine_count = 2;
     bufs.identities[1] = |prefix|::IdentitySlot { start: 0, end: 1 };
     bufs.identities[2] = |prefix|::IdentitySlot { start: 1, end: 2 };
-    bufs.tables.callable_contracts[0].contract_id = 1;
-    bufs.tables.callable_contracts[0].identity = 1;
-    bufs.tables.callable_contracts[0].has_requirement = true;
-    bufs.tables.callable_contracts[0].requirement = 2;
-    bufs.tables.machine_envelopes[0].present = false;
-    bufs.tables.machine_envelopes[1].present = true;
-    bufs.tables.machine_envelopes[1].owner_id = 2;
-    bufs.tables.machines[1].body.machine_id = 2;
-    bufs.tables.machines[1].contract.has_declaration = true;
+    bufs.slices.callable_contracts[0].contract_id = 1;
+    bufs.slices.callable_contracts[0].identity = 1;
+    bufs.slices.callable_contracts[0].has_requirement = true;
+    bufs.slices.callable_contracts[0].requirement = 2;
+    bufs.slices.machine_envelopes[0].present = false;
+    bufs.slices.machine_envelopes[1].present = true;
+    bufs.slices.machine_envelopes[1].owner_id = 2;
+    bufs.slices.machines[1].body.machine_id = 2;
+    bufs.slices.machines[1].contract.has_declaration = true;
     require_ok(valid(bufs, @counts));
-    bufs.tables.callable_contracts[0].contract_id = 2;
+    bufs.slices.callable_contracts[0].contract_id = 2;
     require_ok(!valid(bufs, @counts));
-    bufs.tables.callable_contracts[0].contract_id = 1;
-    bufs.tables.callable_contracts[0].identity = 3;
+    bufs.slices.callable_contracts[0].contract_id = 1;
+    bufs.slices.callable_contracts[0].identity = 3;
     require_ok(!valid(bufs, @counts));
-    bufs.tables.callable_contracts[0].identity = 1;
+    bufs.slices.callable_contracts[0].identity = 1;
     bufs.identities[2].end = 1;
     require_ok(!valid(bufs, @counts));
-    bufs.tables.callable_contracts[0].has_requirement = false;
+    bufs.slices.callable_contracts[0].has_requirement = false;
     require_ok(valid(bufs, @counts));
-    bufs.tables.machine_envelopes[1].owner_id = 1;
+    bufs.slices.machine_envelopes[1].owner_id = 1;
     require_ok(!valid(bufs, @counts));
-    bufs.tables.machine_envelopes[1].owner_id = 2;
-    bufs.tables.machines[1].contract.has_declaration = false;
+    bufs.slices.machine_envelopes[1].owner_id = 2;
+    bufs.slices.machines[1].contract.has_declaration = false;
     require_ok(!valid(bufs, @counts));
-    bufs.tables.machines[1].contract.has_declaration = true;
+    bufs.slices.machines[1].contract.has_declaration = true;
     counts.machine_count = 1;
     require_ok(!valid(bufs, @counts));
-    bufs.tables.machine_envelopes[1].present = false;
+    bufs.slices.machine_envelopes[1].present = false;
     require_ok(valid(bufs, @counts));
-    counts.callable_contract_count = bufs.tables.callable_contracts.length + 1;
+    counts.callable_contract_count = bufs.slices.callable_contracts.length + 1;
     require_ok(!valid(bufs, @counts));
 
     machine valid(
         bufs: @ModuleInspectionTestBufs,
         counts: @|catalog|::ModuleSectionCounts
     ) -> bool8 {
-        |mi|::validate_declaration_references("ab", @bufs.identities[..3], counts, @bufs.tables)
+        |mi|::validate_declaration_references(
+            "ab",
+            @bufs.identities[..3],
+            counts,
+            @bufs.tables,
+            @bufs.slices.structural_types[..],
+            @bufs.slices.boundary_machines[..],
+            @bufs.slices.callable_contracts[..],
+            @bufs.slices.callable_descriptors[..],
+            @bufs.slices.machine_envelopes[..],
+            @bufs.slices.machines[..]
+        )
     }
 }
 
@@ -1879,7 +2038,7 @@ public machine test_boundary_service_references_use_the_live_inventory(
     counts.service_count = 2;
     bufs.tables.services[0].service_id = 3;
     bufs.tables.services[1].service_id = 7;
-    bufs.tables.boundary_machines[0] = |calling|::BoundaryMachineRow {
+    bufs.slices.boundary_machines[0] = |calling|::BoundaryMachineRow {
         requirement_kind: |calling|::BOUNDARY_REQUIREMENT_TRAIT,
         has_owning_service: true,
         owning_service: 3,
@@ -1909,16 +2068,16 @@ public machine test_boundary_service_references_use_the_live_inventory(
     ids[16] = 3;
     require_ok(!valid(@ids[..], bufs, @counts));
     counts.service_count = 2;
-    bufs.tables.boundary_machines[0].owning_service = 4;
+    bufs.slices.boundary_machines[0].owning_service = 4;
     require_ok(!valid(@ids[..], bufs, @counts));
-    bufs.tables.boundary_machines[0].owning_service = 3;
-    bufs.tables.boundary_machines[0].service_reach_is_installation_bound = true;
+    bufs.slices.boundary_machines[0].owning_service = 3;
+    bufs.slices.boundary_machines[0].service_reach_is_installation_bound = true;
     require_ok(!valid(@ids[..], bufs, @counts));
-    bufs.tables.boundary_machines[0].fixed_reach_count = 0;
+    bufs.slices.boundary_machines[0].fixed_reach_count = 0;
     require_ok(valid(@ids[..], bufs, @counts));
-    bufs.tables.boundary_machines[0].requirement_kind = 0;
+    bufs.slices.boundary_machines[0].requirement_kind = 0;
     require_ok(!valid(@ids[..], bufs, @counts));
-    bufs.tables.boundary_machines[0].service_reach_is_installation_bound = false;
+    bufs.slices.boundary_machines[0].service_reach_is_installation_bound = false;
     require_ok(!valid(@ids[..], bufs, @counts));
 
     machine valid(
@@ -1926,7 +2085,18 @@ public machine test_boundary_service_references_use_the_live_inventory(
         bufs: @ModuleInspectionTestBufs,
         counts: @|catalog|::ModuleSectionCounts
     ) -> bool8 {
-        |mi|::validate_declaration_references(bytes, @bufs.identities[..1], counts, @bufs.tables)
+        |mi|::validate_declaration_references(
+            bytes,
+            @bufs.identities[..1],
+            counts,
+            @bufs.tables,
+            @bufs.slices.structural_types[..],
+            @bufs.slices.boundary_machines[..],
+            @bufs.slices.callable_contracts[..],
+            @bufs.slices.callable_descriptors[..],
+            @bufs.slices.machine_envelopes[..],
+            @bufs.slices.machines[..]
+        )
     }
 }
 
@@ -1943,12 +2113,12 @@ public machine test_invocation_positions_follow_the_complete_signature(
     bufs.tables.services[0].service_id = 3;
     bufs.tables.services[1].service_id = 7;
     bufs.identities[1] = |prefix|::IdentitySlot { start: 0, end: 1 };
-    bufs.tables.callable_contracts[0].contract_id = 1;
-    bufs.tables.callable_contracts[0].identity = 1;
-    bufs.tables.machine_envelopes[0].present = true;
-    bufs.tables.machine_envelopes[0].owner_id = 1;
-    bufs.tables.machines[0].body.machine_id = 1;
-    bufs.tables.machines[0].contract.has_declaration = true;
+    bufs.slices.callable_contracts[0].contract_id = 1;
+    bufs.slices.callable_contracts[0].identity = 1;
+    bufs.slices.machine_envelopes[0].present = true;
+    bufs.slices.machine_envelopes[0].owner_id = 1;
+    bufs.slices.machines[0].body.machine_id = 1;
+    bufs.slices.machines[0].contract.has_declaration = true;
 
     // Ordered parameters are (bool, record, callable). The third
     // parameter occupies the second slot of the scalar list.
@@ -1961,20 +2131,20 @@ public machine test_invocation_positions_follow_the_complete_signature(
     data [30] = 1;
     data [46] = 3;
     data [51] = |callable_contract|::PARAMETER_KIND_STRUCTURAL;
-    bufs.tables.machines[0].contract.parameters_start = 0;
-    bufs.tables.machines[0].contract.scalar_parameter_count = 2;
-    bufs.tables.machines[0].contract.structural_parameter_count = 1;
-    bufs.tables.machines[0].contract.parameter_order_start = 46;
-    bufs.tables.machines[0].contract.parameter_order_count = 3;
+    bufs.slices.machines[0].contract.parameters_start = 0;
+    bufs.slices.machines[0].contract.scalar_parameter_count = 2;
+    bufs.slices.machines[0].contract.structural_parameter_count = 1;
+    bufs.slices.machines[0].contract.parameter_order_start = 46;
+    bufs.slices.machines[0].contract.parameter_order_count = 3;
 
     // Published reach [3] and synchronous entries [7].
     data [53] = 1;
     data [57] = 3;
     data [65] = 1;
     data [69] = 7;
-    bufs.tables.machines[0].contract.published_service_ceiling_start = 53;
-    bufs.tables.machines[0].contract.published_service_ceiling_count = 1;
-    bufs.tables.machines[0].contract.published_synchronous_entry_count = 1;
+    bufs.slices.machines[0].contract.published_service_ceiling_start = 53;
+    bufs.slices.machines[0].contract.published_service_ceiling_count = 1;
+    bufs.slices.machines[0].contract.published_synchronous_entry_count = 1;
     data [77] = 1;
     data [81] = 3;
     data [89] = 2;
@@ -1982,10 +2152,10 @@ public machine test_invocation_positions_follow_the_complete_signature(
     data [94] = 2;
     data [98] = |callable_contract|::CALLABLE_INVOCATION_SERVICE;
     data [99] = 7;
-    bufs.tables.machine_envelopes[0].envelope.service_reach_start = 77;
-    bufs.tables.machine_envelopes[0].envelope.service_reach_count = 1;
-    bufs.tables.machine_envelopes[0].envelope.invocations_start = 93;
-    bufs.tables.machine_envelopes[0].envelope.invocation_count = 2;
+    bufs.slices.machine_envelopes[0].envelope.service_reach_start = 77;
+    bufs.slices.machine_envelopes[0].envelope.service_reach_count = 1;
+    bufs.slices.machine_envelopes[0].envelope.invocations_start = 93;
+    bufs.slices.machine_envelopes[0].envelope.invocation_count = 2;
     require_ok(valid(@data [..], bufs, @counts));
     data [94] = 0; // bool
     require_ok(!valid(@data [..], bufs, @counts));
@@ -2006,7 +2176,18 @@ public machine test_invocation_positions_follow_the_complete_signature(
         bufs: @ModuleInspectionTestBufs,
         counts: @|catalog|::ModuleSectionCounts
     ) -> bool8 {
-        |mi|::validate_declaration_references(bytes, @bufs.identities[..2], counts, @bufs.tables)
+        |mi|::validate_declaration_references(
+            bytes,
+            @bufs.identities[..2],
+            counts,
+            @bufs.tables,
+            @bufs.slices.structural_types[..],
+            @bufs.slices.boundary_machines[..],
+            @bufs.slices.callable_contracts[..],
+            @bufs.slices.callable_descriptors[..],
+            @bufs.slices.machine_envelopes[..],
+            @bufs.slices.machines[..]
+        )
     }
 }
 
@@ -2021,7 +2202,7 @@ public machine test_descriptor_goals_bind_the_live_contract_and_selected_machine
     counts.machine_count = 1;
     bufs.identities[1] = |prefix|::IdentitySlot { start: 0, end: 1 };
     bufs.identities[2] = |prefix|::IdentitySlot { start: 1, end: 2 };
-    bufs.tables.callable_contracts[0] = |callable_contract|::CallableContractRow {
+    bufs.slices.callable_contracts[0] = |callable_contract|::CallableContractRow {
         contract_id: 1,
         identity: 1,
         has_requirement: true,
@@ -2029,9 +2210,9 @@ public machine test_descriptor_goals_bind_the_live_contract_and_selected_machine
         outcome_specific_ensures_count: 1,
         ..
     };
-    bufs.tables.machines[0].body.machine_id = 37;
-    bufs.tables.machines[0].contract.crash_route_count = 1;
-    bufs.tables.callable_descriptors[0] = |callable_contract|::MachineDescriptorRow {
+    bufs.slices.machines[0].body.machine_id = 37;
+    bufs.slices.machines[0].contract.crash_route_count = 1;
+    bufs.slices.callable_descriptors[0] = |callable_contract|::MachineDescriptorRow {
         descriptor_id: 1,
         contract_id: 1,
         machine_id: 37,
@@ -2042,9 +2223,9 @@ public machine test_descriptor_goals_bind_the_live_contract_and_selected_machine
         refinement_evidence_count: 4,
         ..
     };
-    bufs.tables.callable_descriptors[1] = bufs.tables.callable_descriptors[0];
-    bufs.tables.callable_descriptors[1].descriptor_id = 2;
-    bufs.tables.callable_descriptors[1].refinement_obligations_start = 38;
+    bufs.slices.callable_descriptors[1] = bufs.slices.callable_descriptors[0];
+    bufs.slices.callable_descriptors[1].descriptor_id = 2;
+    bufs.slices.callable_descriptors[1].refinement_obligations_start = 38;
     // Unsorted IDs are valid. Both descriptors have input, output, one
     // guarded guarantee and one crash goal.
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
@@ -2054,30 +2235,30 @@ public machine test_descriptor_goals_bind_the_live_contract_and_selected_machine
     put_u32(@mutable writer, @mutable bufs.artifact[..], 4);
     descending(@mutable writer, @mutable bufs.artifact[..], 8, 4);
     require_ok(valid(bufs, @counts));
-    bufs.tables.callable_descriptors[1].descriptor_id = 1;
+    bufs.slices.callable_descriptors[1].descriptor_id = 1;
     require_ok(!valid(bufs, @counts));
-    bufs.tables.callable_descriptors[1].descriptor_id = 2;
-    bufs.tables.callable_descriptors[1].origin_requirement = 1;
+    bufs.slices.callable_descriptors[1].descriptor_id = 2;
+    bufs.slices.callable_descriptors[1].origin_requirement = 1;
     require_ok(!valid(bufs, @counts));
-    bufs.tables.callable_descriptors[1].origin_requirement = 2;
-    bufs.tables.callable_descriptors[1].has_origin_requirement = false;
+    bufs.slices.callable_descriptors[1].origin_requirement = 2;
+    bufs.slices.callable_descriptors[1].has_origin_requirement = false;
     require_ok(!valid(bufs, @counts));
-    bufs.tables.callable_descriptors[1].has_origin_requirement = true;
-    bufs.tables.callable_descriptors[1].contract_id = 2;
+    bufs.slices.callable_descriptors[1].has_origin_requirement = true;
+    bufs.slices.callable_descriptors[1].contract_id = 2;
     require_ok(!valid(bufs, @counts));
-    bufs.tables.callable_descriptors[1].contract_id = 1;
-    bufs.tables.callable_descriptors[1].machine_id = 1;
+    bufs.slices.callable_descriptors[1].contract_id = 1;
+    bufs.slices.callable_descriptors[1].machine_id = 1;
     require_ok(!valid(bufs, @counts));
-    bufs.tables.callable_descriptors[1].machine_id = 37;
-    bufs.tables.machines[0].contract.scalar_parameter_count = 1;
+    bufs.slices.callable_descriptors[1].machine_id = 37;
+    bufs.slices.machines[0].contract.scalar_parameter_count = 1;
     require_ok(!valid(bufs, @counts));
-    bufs.tables.machines[0].contract.scalar_parameter_count = 0;
-    bufs.tables.machines[0].contract.crash_route_count = 0;
+    bufs.slices.machines[0].contract.scalar_parameter_count = 0;
+    bufs.slices.machines[0].contract.crash_route_count = 0;
     require_ok(!valid(bufs, @counts));
-    bufs.tables.machines[0].contract.crash_route_count = 1;
-    bufs.tables.callable_descriptors[1].refinement_evidence_count = 3;
+    bufs.slices.machines[0].contract.crash_route_count = 1;
+    bufs.slices.callable_descriptors[1].refinement_evidence_count = 3;
     require_ok(!valid(bufs, @counts));
-    bufs.tables.callable_descriptors[1].refinement_evidence_count = 4;
+    bufs.slices.callable_descriptors[1].refinement_evidence_count = 4;
     require_ok(valid(bufs, @counts));
     require_ok(|bytes|::write_u64(@mutable bufs.artifact[..], 42, 7).ok);
     require_ok(!valid(bufs, @counts));
@@ -2087,9 +2268,9 @@ public machine test_descriptor_goals_bind_the_live_contract_and_selected_machine
     require_ok(valid(bufs, @counts));
 
     // More IDs than one scratch window. Catch aliases with either window.
-    bufs.tables.callable_contracts[0].outcome_specific_ensures_count = 511;
-    bufs.tables.callable_descriptors[0].refinement_obligation_count = 514;
-    bufs.tables.callable_descriptors[0].refinement_evidence_count = 514;
+    bufs.slices.callable_contracts[0].outcome_specific_ensures_count = 511;
+    bufs.slices.callable_descriptors[0].refinement_obligation_count = 514;
+    bufs.slices.callable_descriptors[0].refinement_evidence_count = 514;
     writer.offset = 2;
     put_u32(@mutable writer, @mutable bufs.artifact[..], 514);
     descending(@mutable writer, @mutable bufs.artifact[..], 514, 0);
@@ -2120,6 +2301,17 @@ public machine test_descriptor_goals_bind_the_live_contract_and_selected_machine
         bufs: @ModuleInspectionTestBufs,
         counts: @|catalog|::ModuleSectionCounts
     ) -> bool8 {
-        |mi|::validate_declaration_references(@bufs.artifact[..], @bufs.identities[..3], counts, @bufs.tables)
+        |mi|::validate_declaration_references(
+            @bufs.artifact[..],
+            @bufs.identities[..3],
+            counts,
+            @bufs.tables,
+            @bufs.slices.structural_types[..],
+            @bufs.slices.boundary_machines[..],
+            @bufs.slices.callable_contracts[..],
+            @bufs.slices.callable_descriptors[..],
+            @bufs.slices.machine_envelopes[..],
+            @bufs.slices.machines[..]
+        )
     }
 }

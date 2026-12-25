@@ -19,6 +19,7 @@ use codecs/structural/structural_operation_encode.omg as structural;
 public machine forwards_result(
     block: |scalar|::ScalarBlock,
     record_results: @|scalar|::RecordResultPool,
+    rr_rows: @[|inputs|::RecordResult],
     ops: @[|scalar|::ScalarOperation],
     operation: |scalar|::ScalarOperation,
     index: u64
@@ -33,8 +34,8 @@ public machine forwards_result(
                 |scalar|::ScalarExit::Return { edge, value } -> operation.kind == |scalar|::SCALAR_CALL && value == operation.result.id,
                 |scalar|::ScalarExit::ReturnUnit { edge } -> operation.kind == |scalar|::UNIT_CALL,
                 |scalar|::ScalarExit::ReturnStructural { edge, source } ->
-                    operation.kind == |scalar|::SCALAR_CALL && |scalar|::get_record_result(record_results, operation.record_result_slot).storage != 0
-                        && source == |scalar|::get_record_result(record_results, operation.record_result_slot).place,
+                    operation.kind == |scalar|::SCALAR_CALL && |scalar|::get_record_result(record_results, rr_rows, operation.record_result_slot).storage != 0
+                        && source == |scalar|::get_record_result(record_results, rr_rows, operation.record_result_slot).place,
                 _ -> false
             }
     }
@@ -77,6 +78,7 @@ machine projected_loans(
     caller: @|scalar|::ScalarBodyResult,
     callee: @|scalar|::ScalarBodyResult,
     table: @|inputs|::Table,
+    record_rows: @[|inputs|::Input],
     actual: |inputs|::Span,
     recursive: bool8,
     remaining: u64
@@ -85,12 +87,13 @@ machine projected_loans(
     let index: u64 = (actual.first as u64) +| (remaining -| 1);
     transition {
         remaining == 0 -> true,
-        index >= table.count || index >= table.rows.length -> false,
+        index >= table.count || index >= record_rows.length -> false,
         _ -> {
-            let row: |inputs|::Input = table.rows[index];
+            let row: |inputs|::Input = record_rows[index];
             let projection: |inputs|::Projection = row.projection;
             transition {
-                projection.position == 0 || !|inputs|::writable(row.access) -> projected_loans(bytes, caller, callee, table, actual, recursive, remaining - 1),
+                projection.position == 0 || !|inputs|::writable(row.access) ->
+                    projected_loans(bytes, caller, callee, table, record_rows, actual, recursive, remaining - 1),
                 row.place == 0 || row.place > caller.layout.first.length || callee.record_result.reference -> false,
                 _ -> {
                     let field: u64 = projection.position - 1;
@@ -122,7 +125,7 @@ machine projected_loans(
                         // qualified type was checked above and the owner has no clauses.
                         element.tag != 0 && (row.place <= (caller.layout.parameters.span.count as u64) || projection.requirements.end != 0) -> false,
                         element.tag == 0 && !|obligations|::restores(bytes, caller, check, field, output) -> false,
-                        _ -> projected_loans(bytes, caller, callee, table, actual, recursive, remaining - 1)
+                        _ -> projected_loans(bytes, caller, callee, table, record_rows, actual, recursive, remaining - 1)
                     }
                 }
             }
@@ -132,6 +135,7 @@ machine projected_loans(
 
 machine record_input(
     records: @|inputs|::Table,
+    record_rows: @[|inputs|::Input],
     inputs: |inputs|::Span,
     place: u64,
     first: u64,
@@ -139,10 +143,10 @@ machine record_input(
 ) -> |inputs|::Input {
     let at: u64 = (inputs.first as u64) +| (place -| 1);
     transition {
-        place == 0 || place >(inputs.count as u64) || at >= records.count || at >= records.rows.length -> |inputs|::Input { .. },
-        first == 0 && count != 0 && count == records.rows[at].array_extent && records.rows[at].count == 0 -> records.rows[at],
-        first >= records.rows[at].count || count > records.rows[at].count - first -> |inputs|::Input { .. },
-        _ -> records.rows[at]
+        place == 0 || place >(inputs.count as u64) || at >= records.count || at >= record_rows.length -> |inputs|::Input { .. },
+        first == 0 && count != 0 && count == record_rows[at].array_extent && record_rows[at].count == 0 -> record_rows[at],
+        first >= record_rows[at].count || count > record_rows[at].count - first -> |inputs|::Input { .. },
+        _ -> record_rows[at]
     }
 }
 
@@ -153,6 +157,10 @@ machine call_route(
     actual: |crash_routes|::RoutePredicate,
     cause: u8,
     table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    block_params: @[|scalar|::ScalarValue],
+    record_rows: @[|inputs|::Input],
+    rt_rows: @[|scalar|::RuntimeIndex],
     caller: @|scalar|::ScalarBodyResult,
     callee: @|scalar|::ScalarBodyResult,
     params: @[|scalar|::ScalarValue],
@@ -168,11 +176,13 @@ machine call_route(
         true -> caller_routes.trap,
         false -> caller_routes.abort
     };
-    let covered: bool8 = |crash_guards|::declared_crash(callee.crash_mask, cause) && block < table.rows.length && |crash_guards|::route_permits(
+    let covered: bool8 = |crash_guards|::declared_crash(callee.crash_mask, cause) && block < block_rows.length && |crash_guards|::route_permits(
         table,
+        block_rows,
+        rt_rows,
         caller,
         prior,
-        table.rows[block].id,
+        block_rows[block].id,
         cause
     );
     transition {
@@ -186,7 +196,7 @@ machine call_route(
                     mutable substituted: |crash_routes|::RoutePredicate = route;
                     substituted.subject = match route.subject {
                         |conditions|::Term::Indexed { place, first as offset, count, width,.. } -> {
-                            let input: |inputs|::Input = record_input(@table.records, inputs, place, offset, count);
+                            let input: |inputs|::Input = record_input(@table.records, record_rows, inputs, place, offset, count);
                             match input.place != 0 && input.array_extent == count && input.projection.position == 0 {
                                 true -> |conditions|::Term::Indexed {
                                         place: input.place,
@@ -208,6 +218,8 @@ machine call_route(
                                 actual.subject,
                                 |crash_routes|::carrier(route),
                                 table,
+                                block_rows,
+                                block_params,
                                 caller,
                                 arguments,
                                 params,
@@ -215,6 +227,8 @@ machine call_route(
                             );
                             let range: |ranges|::ScalarInterval = |range_evidence|::guarded_range(
                                 table,
+                                block_rows,
+                                block_params,
                                 caller,
                                 prior,
                                 arguments,
@@ -244,6 +258,53 @@ public machine call_at(
     caller: @|scalar|::ScalarBodyResult,
     callee: @|scalar|::ScalarBodyResult,
     table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    block_params: @[|scalar|::ScalarValue],
+    record_rows: @[|inputs|::Input],
+    rt_rows: @[|scalar|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
+    params: @[|scalar|::ScalarValue],
+    ops: @[|scalar|::ScalarOperation],
+    expected: @[|scalar|::ScalarValue],
+    arguments: @[u64],
+    op_index: u64,
+    recursive: bool8
+) -> bool8 {
+    let no_selections: [|callbacks|::Selection; 0] = [];
+    let no_routes: [|crash_routes|::RoutePredicates; 0] = [];
+    call_at_with_pools(
+        bytes,
+        caller,
+        callee,
+        table,
+        block_rows,
+        block_params,
+        record_rows,
+        rt_rows,
+        rr_rows,
+        @no_selections[..],
+        @no_routes[..],
+        params,
+        ops,
+        expected,
+        arguments,
+        op_index,
+        recursive
+    )
+}
+
+public machine call_at_with_pools(
+    bytes: @[u8],
+    caller: @|scalar|::ScalarBodyResult,
+    callee: @|scalar|::ScalarBodyResult,
+    table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    block_params: @[|scalar|::ScalarValue],
+    record_rows: @[|inputs|::Input],
+    rt_rows: @[|scalar|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
+    selection_rows: @[|callbacks|::Selection],
+    route_rows: @[|crash_routes|::RoutePredicates],
     params: @[|scalar|::ScalarValue],
     ops: @[|scalar|::ScalarOperation],
     expected: @[|scalar|::ScalarValue],
@@ -252,34 +313,37 @@ public machine call_at(
     recursive: bool8
 ) -> bool8 {
     mutable none: [|prelude|::Coercion; 0];
-    let block: u64 = |scalar|::operation_block(table, caller, op_index, caller.block_count);
+    let block: u64 = |scalar|::operation_block(block_rows, caller, op_index, caller.block_count);
     transition {
-        !caller.ok || !callee.ok || block >= |scalar|::MAX_BLOCKS -> false,
+        !caller.ok || !callee.ok || block >= |scalar|::MAX_BLOCKS || block >= block_rows.length -> false,
         op_index >= caller.operation_count || op_index >= ops.length || caller.parameter_count > params.length || callee.parameter_count > expected.length ->
             false,
-        recursive && !forwards_result(table.rows[block], @table.record_results, ops, ops[op_index], op_index) -> false,
+        recursive && !forwards_result(block_rows[block], @table.record_results, rr_rows, ops, ops[op_index], op_index) -> false,
         !call_result(ops[op_index], callee) -> false,
-        ops[op_index].has_binding && !|callbacks|::matches(@|callbacks|::get_selection(@table.selections, ops[op_index].selection_slot), callee) -> false,
-        ops[op_index].constant != (callee.crash_mask as u64) -> false,
-        !|inputs|::matches(@table.records, ops[op_index].record_arguments, callee.layout.parameters.span) -> false,
-        !projected_loans(bytes, caller, callee, @table.records, ops[op_index].record_arguments, recursive, ops[op_index].record_arguments.count as u64) -> false,
-        !|frames|::covers_call(@table.records, ops[op_index].record_arguments, caller.layout.parameters.span, caller.frame, callee.frame, @caller.layout.first[..]) ->
+        ops[op_index].has_binding && !|callbacks|::matches(@|callbacks|::get_selection(@table.selections, selection_rows, ops[op_index].selection_slot), callee) ->
             false,
-        !matching_record_results(@caller.layout, |scalar|::get_record_result(@table.record_results, ops[op_index].record_result_slot), @callee.layout, callee.record_result) ->
+        ops[op_index].constant != (callee.crash_mask as u64) -> false,
+        !|inputs|::matches(@table.records, record_rows, ops[op_index].record_arguments, callee.layout.parameters.span) -> false,
+        !projected_loans(bytes, caller, callee, @table.records, record_rows, ops[op_index].record_arguments, recursive, ops[op_index].record_arguments.count as u64) ->
+            false,
+        !|frames|::covers_call(@table.records, record_rows, ops[op_index].record_arguments, caller.layout.parameters.span, caller.frame, callee.frame, @caller.layout.first[..]) ->
+            false,
+        !matching_record_results(@caller.layout, |scalar|::get_record_result(@table.record_results, rr_rows, ops[op_index].record_result_slot), @callee.layout, callee.record_result) ->
             false,
         ops[op_index].argument_count != callee.parameter_count || ops[op_index].argument_start > arguments.length || callee.parameter_count > arguments.length - ops[op_index].argument_start ->
             false,
         ops[op_index].requirements.count != callee.requirements.count -> false,
         (ops[op_index].has_binding || ops[op_index].invoke_no_normal) && !|crash_routes|::unconditional(callee.routes) -> false,
-        !call_route(callee.routes.trap, |crash_routes|::get_route(@table.routes, ops[op_index].route_slot).trap, 1, table, caller, callee, @params[..caller.parameter_count], @ops[..op_index], ops[op_index].record_arguments, expected, arguments, ops[op_index].argument_start, block) ->
+        !call_route(callee.routes.trap, |crash_routes|::get_route(@table.routes, route_rows, ops[op_index].route_slot).trap, 1, table, block_rows, block_params, record_rows, rt_rows, caller, callee, @params[..caller.parameter_count], @ops[..op_index], ops[op_index].record_arguments, expected, arguments, ops[op_index].argument_start, block) ->
             false,
-        !call_route(callee.routes.abort, |crash_routes|::get_route(@table.routes, ops[op_index].route_slot).abort, 2, table, caller, callee, @params[..caller.parameter_count], @ops[..op_index], ops[op_index].record_arguments, expected, arguments, ops[op_index].argument_start, block) ->
+        !call_route(callee.routes.abort, |crash_routes|::get_route(@table.routes, route_rows, ops[op_index].route_slot).abort, 2, table, block_rows, block_params, record_rows, rt_rows, caller, callee, @params[..caller.parameter_count], @ops[..op_index], ops[op_index].record_arguments, expected, arguments, ops[op_index].argument_start, block) ->
             false,
         _ ->
             argument_types(
                 @mutable none[..],
                 0,
-                table,
+                block_rows,
+                block_params,
                 block,
                 params,
                 caller,
@@ -291,6 +355,11 @@ public machine call_at(
                 0
             ) && proves_call(
                 table,
+                block_rows,
+                block_params,
+                record_rows,
+                rt_rows,
+                rr_rows,
                 caller,
                 block,
                 arguments,
@@ -339,7 +408,8 @@ machine matching_record_results(
 public machine argument_types(
     changes: @mutable [|prelude|::Coercion],
     edge: u64,
-    table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    block_params: @[|scalar|::ScalarValue],
     block_slot: u64,
     params: @[|scalar|::ScalarValue],
     body: @|scalar|::ScalarBodyResult,
@@ -357,7 +427,7 @@ public machine argument_types(
         arg_index >= expected.length || arg_index >= arguments.length -> false,
         _ -> {
             let source: u64 = arguments[arg_index];
-            let actual: |scalar|::ScalarType = |value_checks|::visible_type(table, block_slot, params, body, ops, at, source);
+            let actual: |scalar|::ScalarType = |value_checks|::visible_type(block_rows, block_params, block_slot, params, body, ops, at, source);
             let dest: |scalar|::ScalarValue = expected[arg_index];
             transition |scalar|::same_type(actual, dest.scalar_type) && |policies|::transfer(
                     changes,
@@ -368,7 +438,7 @@ public machine argument_types(
                     actual.qualifications,
                     dest.scalar_type.qualifications
                 ) {
-                true -> argument_types(changes, edge, table, block_slot, params, body, ops, at, expected, arguments, count, arg_index + 1),
+                true -> argument_types(changes, edge, block_rows, block_params, block_slot, params, body, ops, at, expected, arguments, count, arg_index + 1),
                 false -> false
             }
         }
@@ -377,6 +447,8 @@ public machine argument_types(
 
 public machine satisfies_range(
     table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    block_params: @[|scalar|::ScalarValue],
     caller: @|scalar|::ScalarBodyResult,
     block: u64,
     arguments: @[u64],
@@ -385,18 +457,18 @@ public machine satisfies_range(
     goal: |conditions|::Comparison
 ) -> bool8 {
     let ty: |scalar|::ScalarType = goal.ty;
-    let left: |ranges|::ScalarInterval = |range_evidence|::term_range(goal.left, ty, table, caller, arguments, params, prior);
-    let right: |ranges|::ScalarInterval = |range_evidence|::term_range(goal.right, ty, table, caller, arguments, params, prior);
+    let left: |ranges|::ScalarInterval = |range_evidence|::term_range(goal.left, ty, table, block_rows, block_params, caller, arguments, params, prior);
+    let right: |ranges|::ScalarInterval = |range_evidence|::term_range(goal.right, ty, table, block_rows, block_params, caller, arguments, params, prior);
     let same: bool8 = |conditions|::same(goal.left, goal.right);
     transition {
         !|scalar|::same_type(left.ty, ty) || !|scalar|::same_type(right.ty, ty) -> false,
         |ranges|::satisfy(left, right, same, goal.relation) -> true,
-        |range_evidence|::guarded_comparison(table, caller, prior, arguments, params, block, goal) -> true,
-        |range_evidence|::midpoint_comparison(table, caller, prior, arguments, params, block, goal) -> true,
+        |range_evidence|::guarded_comparison(table, block_rows, block_params, caller, prior, arguments, params, block, goal) -> true,
+        |range_evidence|::midpoint_comparison(table, block_rows, block_params, caller, prior, arguments, params, block, goal) -> true,
         _ ->
             |ranges|::satisfy(
-                |range_evidence|::guarded_range(table, caller, prior, arguments, block, |conditions|::value_id(goal.left), left),
-                |range_evidence|::guarded_range(table, caller, prior, arguments, block, |conditions|::value_id(goal.right), right),
+                |range_evidence|::guarded_range(table, block_rows, block_params, caller, prior, arguments, block, |conditions|::value_id(goal.left), left),
+                |range_evidence|::guarded_range(table, block_rows, block_params, caller, prior, arguments, block, |conditions|::value_id(goal.right), right),
                 same,
                 goal.relation
             )
@@ -409,6 +481,10 @@ public machine substitute(
     params: @[|scalar|::ScalarValue],
     args: @[u64],
     table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    record_rows: @[|inputs|::Input],
+    rt_rows: @[|scalar|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
     caller: @|scalar|::ScalarBodyResult,
     arguments: @[u64],
     inputs: |inputs|::Span,
@@ -416,19 +492,71 @@ public machine substitute(
 ) -> |conditions|::Term {
     match term {
         |conditions|::Term::Value { id } ->
-            match bind(|conditions|::Operand::Value { id: id }, params, args, table, caller, arguments, inputs, prior) {
+            match bind(
+                    |conditions|::Operand::Value { id: id },
+                    params,
+                    args,
+                    table,
+                    block_rows,
+                    record_rows,
+                    rt_rows,
+                    rr_rows,
+                    caller,
+                    arguments,
+                    inputs,
+                    prior
+                ) {
                 |conditions|::Operand::Value { id as actual } -> |conditions|::Term::Value { id: actual },
                 _ -> |conditions|::Term::Invalid
             },
         |conditions|::Term::Affine { id, width, scale, offset } ->
-            match bind(|conditions|::Operand::Value { id: id }, params, args, table, caller, arguments, inputs, prior) {
+            match bind(
+                    |conditions|::Operand::Value { id: id },
+                    params,
+                    args,
+                    table,
+                    block_rows,
+                    record_rows,
+                    rt_rows,
+                    rr_rows,
+                    caller,
+                    arguments,
+                    inputs,
+                    prior
+                ) {
                 |conditions|::Operand::Value { id as actual } -> |conditions|::Term::Affine { id: actual, width: width, scale: scale, offset: offset },
                 _ -> |conditions|::Term::Invalid
             },
         |conditions|::Term::ScaledSum { addend, factor, scale, width } ->
-            match bind(|conditions|::Operand::Value { id: addend }, params, args, table, caller, arguments, inputs, prior) {
+            match bind(
+                    |conditions|::Operand::Value { id: addend },
+                    params,
+                    args,
+                    table,
+                    block_rows,
+                    record_rows,
+                    rt_rows,
+                    rr_rows,
+                    caller,
+                    arguments,
+                    inputs,
+                    prior
+                ) {
                 |conditions|::Operand::Value { id as actual_addend } ->
-                    match bind(|conditions|::Operand::Value { id: factor }, params, args, table, caller, arguments, inputs, prior) {
+                    match bind(
+                            |conditions|::Operand::Value { id: factor },
+                            params,
+                            args,
+                            table,
+                            block_rows,
+                            record_rows,
+                            rt_rows,
+                            rr_rows,
+                            caller,
+                            arguments,
+                            inputs,
+                            prior
+                        ) {
                         |conditions|::Operand::Value { id as actual_factor } ->
                             |conditions|::Term::ScaledSum {
                                 addend: actual_addend,
@@ -441,8 +569,8 @@ public machine substitute(
                 _ -> |conditions|::Term::Invalid
             },
         |conditions|::Term::Additive { left, right, subtract } -> {
-            let first: |conditions|::Operand = bind(left, params, args, table, caller, arguments, inputs, prior);
-            let second: |conditions|::Operand = bind(right, params, args, table, caller, arguments, inputs, prior);
+            let first: |conditions|::Operand = bind(left, params, args, table, block_rows, record_rows, rt_rows, rr_rows, caller, arguments, inputs, prior);
+            let second: |conditions|::Operand = bind(right, params, args, table, block_rows, record_rows, rt_rows, rr_rows, caller, arguments, inputs, prior);
             transition first in |conditions|::Operand::Invalid || second in |conditions|::Operand::Invalid {
                 true -> |conditions|::Term::Invalid,
                 false -> |conditions|::Term::Additive { left: first, right: second, subtract: subtract }
@@ -456,6 +584,10 @@ public machine substitute(
         params: @[|scalar|::ScalarValue],
         args: @[u64],
         table: @|scalar|::ScalarBlocks,
+        block_rows: @[|scalar|::ScalarBlock],
+        record_rows: @[|inputs|::Input],
+        rt_rows: @[|scalar|::RuntimeIndex],
+        rr_rows: @[|inputs|::RecordResult],
         caller: @|scalar|::ScalarBodyResult,
         arguments: @[u64],
         inputs: |inputs|::Span,
@@ -470,8 +602,21 @@ public machine substitute(
                 }
             },
             |conditions|::Operand::Field { place, slot, width } -> {
-                let block: u64 = |scalar|::operation_block(table, caller, prior.length, caller.block_count);
-                let original: |conditions|::Term = actual_field(table, caller, block, arguments, inputs, prior, place, slot);
+                let block: u64 = |scalar|::operation_block(block_rows, caller, prior.length, caller.block_count);
+                let original: |conditions|::Term = actual_field(
+                    table,
+                    block_rows,
+                    record_rows,
+                    rt_rows,
+                    rr_rows,
+                    caller,
+                    block,
+                    arguments,
+                    inputs,
+                    prior,
+                    place,
+                    slot
+                );
                 match original {
                     |conditions|::Term::Value { id } -> |conditions|::Operand::Widened { id: id, width: width },
                     |conditions|::Term::Field { place as place_id, slot as field } ->
@@ -488,6 +633,10 @@ public machine substitute(
 
 machine actual_field(
     table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    record_rows: @[|inputs|::Input],
+    rt_rows: @[|scalar|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
     caller: @|scalar|::ScalarBodyResult,
     block: u64,
     arguments: @[u64],
@@ -496,8 +645,20 @@ machine actual_field(
     place: u64,
     slot: u64
 ) -> |conditions|::Term {
-    let input: |inputs|::Input = record_input(@table.records, inputs, place, slot, 1);
-    |field_sources|::source(table, caller, arguments, prior, input.place, slot +| (input.projection.position -| 1), block)
+    let input: |inputs|::Input = record_input(@table.records, record_rows, inputs, place, slot, 1);
+    |field_sources|::source(
+        table,
+        block_rows,
+        record_rows,
+        rt_rows,
+        rr_rows,
+        caller,
+        arguments,
+        prior,
+        input.place,
+        slot +| (input.projection.position -| 1),
+        block
+    )
 }
 
 // A call argument and a jump argument substitute the same SSA value.
@@ -514,6 +675,11 @@ public machine scalar_actual(
 
 machine proves_call(
     table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    block_params: @[|scalar|::ScalarValue],
+    record_rows: @[|inputs|::Input],
+    rt_rows: @[|scalar|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
     caller: @|scalar|::ScalarBodyResult,
     block: u64,
     arguments: @[u64],
@@ -533,20 +699,24 @@ machine proves_call(
             mutable goal: |conditions|::Comparison = callee.rows[count - 1];
             let prior: @[|scalar|::ScalarOperation] = @ops[..at];
             let span: |inputs|::Span = ops[at].record_arguments;
-            goal.left = actual(goal.left, table, caller, block, arguments, span, params, args, prior);
-            goal.right = actual(goal.right, table, caller, block, arguments, span, params, args, prior);
+            goal.left = actual(goal.left, table, block_rows, record_rows, rt_rows, rr_rows, caller, block, arguments, span, params, args, prior);
+            goal.right = actual(goal.right, table, block_rows, record_rows, rt_rows, rr_rows, caller, block, arguments, span, params, args, prior);
             // A syntactically identical expression can still overflow.
             let arithmetic: bool8 = goal.left in |conditions|::Term::Additive || goal.right in |conditions|::Term::Additive;
             transition (!arithmetic && |conditions|::proved(@caller.requirements, goal)) || prove_scaled_sum_goal(
                     table,
+                    block_rows,
+                    block_params,
                     caller,
                     block,
                     arguments,
                     caller_params,
                     prior,
                     goal
-                ) || satisfies_range(table, caller, block, arguments, caller_params, prior, goal) || prove_upper_from_scaled_sum(
+                ) || satisfies_range(table, block_rows, block_params, caller, block, arguments, caller_params, prior, goal) || prove_upper_from_scaled_sum(
                     table,
+                    block_rows,
+                    block_params,
                     caller,
                     block,
                     arguments,
@@ -555,7 +725,25 @@ machine proves_call(
                     goal
                 ) {
                 false -> false,
-                true -> proves_call(table, caller, block, arguments, caller_params, callee, count - 1, params, args, ops, at)
+                true ->
+                    proves_call(
+                        table,
+                        block_rows,
+                        block_params,
+                        record_rows,
+                        rt_rows,
+                        rr_rows,
+                        caller,
+                        block,
+                        arguments,
+                        caller_params,
+                        callee,
+                        count - 1,
+                        params,
+                        args,
+                        ops,
+                        at
+                    )
             }
         }
     }
@@ -633,6 +821,8 @@ machine proves_call(
 
     machine prove_scaled_sum_goal(
         table: @|scalar|::ScalarBlocks,
+        block_rows: @[|scalar|::ScalarBlock],
+        block_params: @[|scalar|::ScalarValue],
         caller: @|scalar|::ScalarBodyResult,
         block: u64,
         arguments: @[u64],
@@ -652,6 +842,8 @@ machine proves_call(
                                     |conditions|::Term::Value { id: addend },
                                     ty,
                                     table,
+                                    block_rows,
+                                    block_params,
                                     caller,
                                     arguments,
                                     caller_params,
@@ -661,13 +853,35 @@ machine proves_call(
                                     |conditions|::Term::Value { id: factor },
                                     ty,
                                     table,
+                                    block_rows,
+                                    block_params,
                                     caller,
                                     arguments,
                                     caller_params,
                                     prior
                                 );
-                                let a_iv: |ranges|::ScalarInterval = |range_evidence|::guarded_range(table, caller, prior, arguments, block, addend, a_raw);
-                                let f_iv: |ranges|::ScalarInterval = |range_evidence|::guarded_range(table, caller, prior, arguments, block, factor, f_raw);
+                                let a_iv: |ranges|::ScalarInterval = |range_evidence|::guarded_range(
+                                    table,
+                                    block_rows,
+                                    block_params,
+                                    caller,
+                                    prior,
+                                    arguments,
+                                    block,
+                                    addend,
+                                    a_raw
+                                );
+                                let f_iv: |ranges|::ScalarInterval = |range_evidence|::guarded_range(
+                                    table,
+                                    block_rows,
+                                    block_params,
+                                    caller,
+                                    prior,
+                                    arguments,
+                                    block,
+                                    factor,
+                                    f_raw
+                                );
                                 let by_interval: bool8 = a_iv.valid && f_iv.valid && a_iv.hi >= 0i128 && f_iv.hi >= 0i128 && scale > 0u64 && (a_iv.hi as u128) <= (endpoint as u128)
                                     && (f_iv.hi as u128) <= ((endpoint as u128) - (a_iv.hi as u128)) / (scale as u128);
                                 by_interval || prove_scaled_sum_delta(caller, prior, addend, factor, scale, width, endpoint, caller.requirements.count)
@@ -681,6 +895,8 @@ machine proves_call(
 
     machine prove_upper_from_scaled_sum(
         table: @|scalar|::ScalarBlocks,
+        block_rows: @[|scalar|::ScalarBlock],
+        block_params: @[|scalar|::ScalarValue],
         caller: @|scalar|::ScalarBodyResult,
         block: u64,
         arguments: @[u64],
@@ -711,6 +927,8 @@ machine proves_call(
                                 };
                                 scan_upper_scaled_sum(
                                     table,
+                                    block_rows,
+                                    block_params,
                                     caller,
                                     block,
                                     arguments,
@@ -732,6 +950,8 @@ machine proves_call(
 
     machine scan_upper_scaled_sum(
         table: @|scalar|::ScalarBlocks,
+        block_rows: @[|scalar|::ScalarBlock],
+        block_params: @[|scalar|::ScalarValue],
         caller: @|scalar|::ScalarBodyResult,
         block: u64,
         arguments: @[u64],
@@ -748,63 +968,115 @@ machine proves_call(
             remaining == 0u64 || remaining > caller.requirements.rows.length -> false,
             _ -> {
                 let fact: |conditions|::Comparison = caller.requirements.rows[remaining - 1u64];
-                let ok: bool8 = match fact.relation == |proposition|::LESS_OR_EQUAL {
-                    true ->
-                        match fact.left {
-                            |conditions|::Term::ScaledSum { addend, factor, scale, width } ->
-                                match fact.right {
-                                    |conditions|::Term::Constant { bits as endpoint } ->
-                                        match factor == target_factor && scale > 0u64 {
+                let ok: bool8 = fact_matches_upper_scaled_sum(
+                    fact,
+                    table,
+                    block_rows,
+                    block_params,
+                    caller,
+                    block,
+                    arguments,
+                    caller_params,
+                    prior,
+                    target_factor,
+                    delta,
+                    limit,
+                    strict
+                );
+                transition ok {
+                    true -> true,
+                    false ->
+                        scan_upper_scaled_sum(
+                            table,
+                            block_rows,
+                            block_params,
+                            caller,
+                            block,
+                            arguments,
+                            caller_params,
+                            prior,
+                            target_factor,
+                            delta,
+                            limit,
+                            strict,
+                            remaining - 1u64
+                        )
+                }
+            }
+        }
+    }
+
+    machine fact_matches_upper_scaled_sum(
+        fact: |conditions|::Comparison,
+        table: @|scalar|::ScalarBlocks,
+        block_rows: @[|scalar|::ScalarBlock],
+        block_params: @[|scalar|::ScalarValue],
+        caller: @|scalar|::ScalarBodyResult,
+        block: u64,
+        arguments: @[u64],
+        caller_params: @[|scalar|::ScalarValue],
+        prior: @[|scalar|::ScalarOperation],
+        target_factor: u64,
+        delta: u128,
+        limit: u128,
+        strict: bool8
+    ) -> bool8 {
+        transition fact.relation == |proposition|::LESS_OR_EQUAL {
+            false -> false,
+            true ->
+                match fact.left {
+                    |conditions|::Term::ScaledSum { addend, factor, scale, width } ->
+                        match fact.right {
+                            |conditions|::Term::Constant { bits as endpoint } ->
+                                match factor == target_factor && scale > 0u64 {
+                                    true -> {
+                                        let ty: |scalar|::ScalarType = |scalar|::unsigned_type(width);
+                                        let a_raw: |ranges|::ScalarInterval = |range_evidence|::term_range(
+                                            |conditions|::Term::Value { id: addend },
+                                            ty,
+                                            table,
+                                            block_rows,
+                                            block_params,
+                                            caller,
+                                            arguments,
+                                            caller_params,
+                                            prior
+                                        );
+                                        let a_iv: |ranges|::ScalarInterval = |range_evidence|::guarded_range(
+                                            table,
+                                            block_rows,
+                                            block_params,
+                                            caller,
+                                            prior,
+                                            arguments,
+                                            block,
+                                            addend,
+                                            a_raw
+                                        );
+                                        match a_iv.valid && a_iv.lo >= 0i128 && (a_iv.lo as u128) <= (endpoint as u128) {
                                             true -> {
-                                                let ty: |scalar|::ScalarType = |scalar|::unsigned_type(width);
-                                                let a_raw: |ranges|::ScalarInterval = |range_evidence|::term_range(
-                                                    |conditions|::Term::Value { id: addend },
-                                                    ty,
-                                                    table,
-                                                    caller,
-                                                    arguments,
-                                                    caller_params,
-                                                    prior
-                                                );
-                                                let a_iv: |ranges|::ScalarInterval = |range_evidence|::guarded_range(
-                                                    table,
-                                                    caller,
-                                                    prior,
-                                                    arguments,
-                                                    block,
-                                                    addend,
-                                                    a_raw
-                                                );
-                                                match a_iv.valid && a_iv.lo >= 0i128 && (a_iv.lo as u128) <= (endpoint as u128) {
-                                                    true -> {
-                                                        let max_factor: u128 = ((endpoint as u128) - (a_iv.lo as u128)) / (scale as u128);
-                                                        match strict {
-                                                            true -> delta < limit && max_factor < limit - delta,
-                                                            false -> delta <= limit && max_factor <= limit - delta
-                                                        }
-                                                    },
-                                                    false -> false
-                                                }
+                                                let max_factor: u128 = ((endpoint as u128) - (a_iv.lo as u128)) / (scale as u128);
+                                                (!strict && delta <= limit && max_factor <= limit - delta) || (strict && delta < limit && max_factor < limit - delta)
                                             },
                                             false -> false
-                                        },
-                                    _ -> false
+                                        }
+                                    },
+                                    false -> false
                                 },
                             _ -> false
                         },
-                    false -> false
-                };
-                transition ok {
-                    true -> true,
-                    false -> scan_upper_scaled_sum(table, caller, block, arguments, caller_params, prior, target_factor, delta, limit, strict, remaining - 1u64)
+                    _ -> false
                 }
-            }
         }
     }
 
     machine actual(
         term: |conditions|::Term,
         table: @|scalar|::ScalarBlocks,
+        block_rows: @[|scalar|::ScalarBlock],
+        record_rows: @[|inputs|::Input],
+        rt_rows: @[|scalar|::RuntimeIndex],
+        rr_rows: @[|inputs|::RecordResult],
         caller: @|scalar|::ScalarBodyResult,
         block: u64,
         arguments: @[u64],
@@ -818,10 +1090,12 @@ machine proves_call(
             |conditions|::Term::Returned { .. } -> |conditions|::Term::Invalid,
             |conditions|::Term::Constant { .. } -> term,
             |conditions|::Term::Affine { .. } -> |conditions|::Term::Invalid,
-            |conditions|::Term::ScaledSum { .. } -> substitute(term, params, args, table, caller, arguments, inputs, prior),
-            |conditions|::Term::Additive { .. } -> substitute(term, params, args, table, caller, arguments, inputs, prior),
+            |conditions|::Term::ScaledSum { .. } ->
+                substitute(term, params, args, table, block_rows, record_rows, rt_rows, rr_rows, caller, arguments, inputs, prior),
+            |conditions|::Term::Additive { .. } ->
+                substitute(term, params, args, table, block_rows, record_rows, rt_rows, rr_rows, caller, arguments, inputs, prior),
             |conditions|::Term::Field { place, slot } -> {
-                actual_field(table, caller, block, arguments, inputs, prior, place, slot)
+                actual_field(table, block_rows, record_rows, rt_rows, rr_rows, caller, block, arguments, inputs, prior, place, slot)
             },
             _ -> {
                 let index: u64 = |scalar|::parameter_position(params, params.length, |conditions|::formal_id(term));
@@ -832,17 +1106,42 @@ machine proves_call(
                         let source: u64 = |crash_guards|::producer(prior, prior.length, value);
                         transition term {
                             |conditions|::Term::Indexed { place, first, count, width,.. } -> {
-                                let input: |inputs|::Input = record_input(@table.records, inputs, place, first, count);
+                                let input: |inputs|::Input = record_input(@table.records, record_rows, inputs, place, first, count);
                                 let start: u64 = first +| (input.projection.position -| 1);
                                 transition {
                                     input.place == 0 -> |conditions|::Term::Invalid,
-                                    source < prior.length && prior[source].kind == |scalar|::INTEGER_CONSTANT ->
-                                        match prior[source].constant < count {
-                                            true ->
-                                                |field_sources|::source(table, caller, arguments, prior, input.place, start +| prior[source].constant, block),
-                                            false -> |conditions|::Term::Invalid
-                                        },
-                                    _ -> |field_sources|::indexed(table, caller, arguments, prior, input.place, start, count, block, value, width)
+                                    source < prior.length && prior[source].kind == |scalar|::INTEGER_CONSTANT && prior[source].constant < count ->
+                                        |field_sources|::source(
+                                            table,
+                                            block_rows,
+                                            record_rows,
+                                            rt_rows,
+                                            rr_rows,
+                                            caller,
+                                            arguments,
+                                            prior,
+                                            input.place,
+                                            start +| prior[source].constant,
+                                            block
+                                        ),
+                                    source < prior.length && prior[source].kind == |scalar|::INTEGER_CONSTANT -> |conditions|::Term::Invalid,
+                                    _ ->
+                                        |field_sources|::indexed(
+                                            table,
+                                            block_rows,
+                                            record_rows,
+                                            rt_rows,
+                                            rr_rows,
+                                            caller,
+                                            arguments,
+                                            prior,
+                                            input.place,
+                                            start,
+                                            count,
+                                            block,
+                                            value,
+                                            width
+                                        )
                                 }
                             },
                             |conditions|::Term::Widened { width,.. } -> |conditions|::Term::Widened { id: value, width: width },

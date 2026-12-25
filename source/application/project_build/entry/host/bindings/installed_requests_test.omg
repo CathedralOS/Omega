@@ -227,6 +227,7 @@ public machine test_interleaved_services_and_provider_use_one_receiver_and_ticke
         first,
         @buffers.vm.waiting.summary,
         @buffers.tables,
+        @buffers.session_buffers.catalog_bufs,
         "Read",
         @names[..]
     ));
@@ -345,7 +346,7 @@ public machine test_interleaved_services_and_provider_use_one_receiver_and_ticke
             "",
             "",
             @buffers.identities[..0],
-            @buffers.tables.structural_types[..0],
+            |storage|::catalog_structural_types_prefix(@buffers.session_buffers.catalog_bufs, 0),
             false,
             @buffers.vm
         )
@@ -411,6 +412,7 @@ public machine test_only_a_new_query_on_the_live_receiver_can_suspend_the_launch
         first,
         @buffers.vm.waiting.summary,
         @buffers.tables,
+        @buffers.session_buffers.catalog_bufs,
         "",
         @buffers.identities[..0]
     ));
@@ -427,10 +429,11 @@ public machine test_only_a_new_query_on_the_live_receiver_can_suspend_the_launch
         "",
         "",
         @buffers.identities[..],
-        @buffers.tables.structural_types[..],
+        |storage|::catalog_structural_types(@buffers.session_buffers.catalog_bufs),
         @buffers.session.calls[..3],
         first,
         @buffers.tables,
+        @buffers.session_buffers.catalog_bufs,
         @mutable buffers.vm
     );
     |fixtures|::check(paused in |engine|::RecordStart::Requested);

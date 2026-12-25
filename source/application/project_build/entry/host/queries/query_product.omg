@@ -59,26 +59,18 @@ machine observes(
     artifact: @[u8],
     names: @[|prefix|::IdentitySlot],
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|storage|::CatalogBuffers,
     host: @|dependencies|::Host,
     vm: @|storage|::InterpreterState
 ) -> bool8 {
     let start: u64 = vm.waiting.summary.sections.semantic_start;
     let length: u64 = vm.waiting.summary.sections.semantic_len;
     let count: u64 = vm.waiting.summary.counts.structural_type_count;
+    let st_rows: @[|storage|::CatalogStructuralRow] = |storage|::catalog_structural_types(catalog_bufs);
     transition {
         start > artifact.length || length > artifact.length - start -> false,
-        names.length != vm.waiting.summary.identity_count || count > tables.structural_types.length -> false,
-        _ ->
-            matches(
-                source,
-                host.registrations.owner.activation_id,
-                host.receiver_type,
-                root,
-                @artifact[start..start + length],
-                names,
-                @tables.structural_types[..count],
-                vm
-            )
+        names.length != vm.waiting.summary.identity_count || count > st_rows.length -> false,
+        _ -> matches(source, host.registrations.owner.activation_id, host.receiver_type, root, @artifact[start..start + length], names, @st_rows[..count], vm)
     }
 }
 
@@ -90,6 +82,7 @@ public machine admit(
     artifact: @[u8],
     names: @[|prefix|::IdentitySlot],
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|storage|::CatalogBuffers,
     session: @mutable |installed|::Session,
     vm: @|storage|::InterpreterState
 ) -> bool8 {
@@ -102,7 +95,7 @@ public machine admit(
         source.variant != session.query_variant || length != session.query_length || length > session.query_name.length || length > source.name.length -> false,
         !|bytes|::bytes_equal(@source.name[..length], @session.query_name[..length]) -> false,
         !member.has_package_identity || !|provenance|::package_key_eq(source.owner, member.package_identity) -> false,
-        !observes(source, vm.waiting.call.receiver_root, artifact, names, tables, @session.host, vm) -> false,
+        !observes(source, vm.waiting.call.receiver_root, artifact, names, tables, catalog_bufs, @session.host, vm) -> false,
         _ -> {
             session.host.last_serial = serial;
             true

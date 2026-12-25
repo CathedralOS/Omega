@@ -770,7 +770,8 @@ machine write_blocks(
                         false -> |scalar|::BooleanGuard { .. },
                         true ->
                             |scalar|::impossible_crash_guard_span(
-                                @input.blocks,
+                                @input.blocks.cases,
+                                @input.blocks.rows[..],
                                 spec.first_block,
                                 spec.block_count,
                                 spec.entry_block,

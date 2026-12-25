@@ -65,6 +65,7 @@ public machine pending(
 public data SessionBuffers [linear] {
     activation: |tickets|::ActivationBuffers;
     groups_streams: |group_streams|::Expectations;
+    catalog_bufs: |storage|::CatalogBuffers;
 }
 
 public data SessionBuffersOutcome {
@@ -84,11 +85,20 @@ public machine allocate_session_buffers(
                     SessionBuffersOutcome::Failed
                 },
                 |group_streams|::ExpectationsOutcome::Ok { expectations } ->
-                    SessionBuffersOutcome::Ok {
-                        buffers: SessionBuffers {
-                            activation: move activation,
-                            groups_streams: move expectations
-                        }
+                    match |storage|::create_catalog_buffers() {
+                        |storage|::CatalogBuffersOutcome::Failed -> {
+                            |tickets|::release_activation_buffers(move activation);
+                            |group_streams|::release(move expectations);
+                            SessionBuffersOutcome::Failed
+                        },
+                        |storage|::CatalogBuffersOutcome::Ok { buffers as catalog_bufs } ->
+                            SessionBuffersOutcome::Ok {
+                                buffers: SessionBuffers {
+                                    activation: move activation,
+                                    groups_streams: move expectations,
+                                    catalog_bufs: move catalog_bufs
+                                }
+                            }
                     }
             }
     }
@@ -98,9 +108,10 @@ public machine release_session_buffers(
     buffers: SessionBuffers
 )
     reaches |os_vm|::OsPageMemory {
-    let { activation, groups_streams } = move buffers;
+    let { activation, groups_streams, catalog_bufs } = move buffers;
     |tickets|::release_activation_buffers(move activation);
     |group_streams|::release(move groups_streams);
+    |storage|::release_catalog_buffers(move catalog_bufs);
 }
 
 public machine clear(

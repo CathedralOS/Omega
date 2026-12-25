@@ -31,6 +31,7 @@ public machine execute(
     declaration_scratch: @mutable [u8],
     metadata: @mutable |inspection|::EntryMetadataBuffer,
     tables: @mutable |catalog|::ModuleCatalogTables,
+    catalog_bufs: @mutable |storage|::CatalogBuffers,
     vm: @mutable |storage|::InterpreterState,
     output: @mutable |layout|::LayoutPlan
 ) -> Evaluation
@@ -46,6 +47,7 @@ public machine execute(
         declaration_scratch,
         metadata,
         tables,
+        catalog_bufs,
         vm
     );
     transition run {
@@ -57,11 +59,13 @@ public machine execute(
             let names: u64 = summary.identity_count;
             let machines: u64 = summary.counts.machine_count;
             let types: u64 = summary.counts.structural_type_count;
+            let m_rows: @[|storage|::CatalogMachineRow] = |storage|::catalog_machines(catalog_bufs);
+            let st_rows: @[|storage|::CatalogStructuralRow] = |storage|::catalog_structural_types(catalog_bufs);
             transition {
                 start > artifact.length || length > artifact.length - start || names > identities.length -> Evaluation::InvalidPlan,
-                machines > tables.machines.length || types > tables.structural_types.length -> Evaluation::InvalidPlan,
+                machines > m_rows.length || types > st_rows.length -> Evaluation::InvalidPlan,
                 _ -> {
-                    let records: @[|structural|::StructuralRow] = @tables.structural_types[..types];
+                    let records: @[|structural|::StructuralRow] = @st_rows[..types];
                     let binding: |storage|::PreparedRecord = vm.prepared_record;
                     let target: u64 = |structural|::structural_type_position(records, binding.context_type);
                     // The generic launcher also supports empty record contexts.
@@ -72,13 +76,13 @@ public machine execute(
                         records[target].header.owns_linear_claim || records[target].header.shape.declares_requires -> 0,
                         _ -> |schema|::stage(@artifact[start..start + length], @identities[..names], records, vm, binding.record_type, input)
                     };
-                    let event: |engine|::RunEvent = |engine|::run_record_value(artifact, root, tables, vm);
-                    let selected: |storage|::IndexLookupResult = |storage|::find_machine_index(@tables.machines[..machines], entry);
+                    let event: |engine|::RunEvent = |engine|::run_record_value(artifact, root, tables, catalog_bufs, vm);
+                    let selected: |storage|::IndexLookupResult = |storage|::find_machine_index(@m_rows[..machines], entry);
                     transition {
                         root == 0 -> Evaluation::InvalidInput,
                         !(event in |engine|::RunEvent::CompleteNonUnit) -> Evaluation::Stopped { event: event },
-                        !selected.found || selected.index >= tables.machines.length -> Evaluation::InvalidPlan,
-                        |result|::read(@artifact[start..start + length], @identities[..names], @tables.structural_types[..types], @tables.machines[selected.index].contract, vm, output) ->
+                        !selected.found || selected.index >= m_rows.length -> Evaluation::InvalidPlan,
+                        |result|::read(@artifact[start..start + length], @identities[..names], @st_rows[..types], @m_rows[selected.index].contract, vm, output) ->
                             Evaluation::Returned,
                         _ -> Evaluation::InvalidPlan
                     }

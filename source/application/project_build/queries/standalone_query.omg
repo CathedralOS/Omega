@@ -940,11 +940,7 @@ machine reply_from_additional(
     reaches |os_vm|::OsPageMemory
     terminates? {
     let invalid: |receiver|::Invocation = |receiver|::Invocation::InvalidPublication { reason: 49u8 };
-    let author_ready: bool8 = id != 0 && (author_already_loaded || |packed|::read(
-        |packed|::view(input_additional),
-        id - 1,
-        @mutable work_scratch.parsed
-    ));
+    let author_ready: bool8 = id != 0 && (author_already_loaded || |packed|::read(|packed|::view(input_additional), id - 1, @mutable work_scratch.parsed));
     transition !author_ready {
         true -> stop(execution, vm, session_buffers, invalid),
         false ->
@@ -1106,7 +1102,14 @@ machine reply_discovered_with_member_parsed(
     reaches |os_vm|::OsPageMemory
     terminates? {
     let invalid: |receiver|::Invocation = |receiver|::Invocation::InvalidPublication { reason: 49u8 };
-    transition !unpack_discovered_member(file_index, work_additional, work_additional_bindings, work_typed_pages, member_parsed, @mutable work_scratch.saved_types) {
+    transition !unpack_discovered_member(
+            file_index,
+            work_additional,
+            work_additional_bindings,
+            work_typed_pages,
+            member_parsed,
+            @mutable work_scratch.saved_types
+        ) {
         true -> stop(execution, vm, session_buffers, invalid),
         false ->
             reply_with_discovered_page(
@@ -1212,7 +1215,14 @@ machine reply_discovered_with_author_and_member(
     reaches |os_vm|::OsPageMemory
     terminates? {
     let invalid: |receiver|::Invocation = |receiver|::Invocation::InvalidPublication { reason: 49u8 };
-    transition !unpack_discovered_member(file_index, work_additional, work_additional_bindings, work_typed_pages, member_parsed, @mutable work_scratch.saved_types) {
+    transition !unpack_discovered_member(
+            file_index,
+            work_additional,
+            work_additional_bindings,
+            work_typed_pages,
+            member_parsed,
+            @mutable work_scratch.saved_types
+        ) {
         true -> stop(execution, vm, session_buffers, invalid),
         false ->
             reply_with_discovered_page(
@@ -1285,6 +1295,7 @@ machine reply_with_discovered_page(
                 @mutable work.encoded[..],
                 @mutable work.payload[..],
                 execution,
+                @session_buffers.catalog_bufs,
                 vm
             );
             transition outcome.reason != 0u8 {
@@ -2126,6 +2137,7 @@ machine reply_with_typed_pages(
                 @mutable work.encoded[..],
                 @mutable work.payload[..],
                 execution,
+                @session_buffers.catalog_bufs,
                 vm
             );
             transition outcome.reason != 0u8 {

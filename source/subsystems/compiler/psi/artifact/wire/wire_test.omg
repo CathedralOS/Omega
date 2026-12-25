@@ -10,6 +10,11 @@ use {wire}/cursor.omg;
 use {psi_optimization_selections}/optimization_selections.omg as optsel;
 use loading_and_sections.omg as wire;
 use codecs/values/semantic_prefix.omg as prefix;
+use codecs/sections/structure/structural_catalog.omg as structural_cat;
+use codecs/sections/calling/access_and_calling_catalog.omg as access_cat;
+use codecs/sections/contracts/provider_and_schema_catalog.omg as provider_cat;
+use codecs/sections/calling/callable_and_contract_catalog.omg as callable_cat;
+use codecs/sections/structure/layout_catalog.omg as layout_cat;
 use codecs/sections/structure/module_catalog.omg as catalog;
 use codecs/scalars/scalar_module_declarations.omg as scalar_scope;
 use codecs/machines/scalar_machine_body.omg as scalar_values;
@@ -965,18 +970,20 @@ public machine test_declaration_graph_obligation_owners()
     data [269] = 1;
     data [277] = 1;
     data [281] = 1;
-    require_true(read_scope(@data [..301], @mutable graph));
+    mutable sites: [|scalar_values|::CallSite; 4];
+    mutable progress: [bool8; 4];
+    require_true(read_scope(@data [..301], @mutable graph, @mutable sites[..], @mutable progress[..]));
     require_true(graph.count == 1 && graph.call_count == 0 && graph.obligation_owner_count == 1);
     require_true(graph.rows[0].owns_obligations && graph.rows[0].entry_requires && graph.has_entry_requirements);
     check_boundary_scope(@data [..301], @mutable graph);
-    require_true(!read_scope(@data [0..272], @mutable graph));
+    require_true(!read_scope(@data [0..272], @mutable graph, @mutable sites[..], @mutable progress[..]));
     data [269] = 2;
-    require_true(!read_scope(@data [..301], @mutable graph));
+    require_true(!read_scope(@data [..301], @mutable graph, @mutable sites[..], @mutable progress[..]));
     data [269] = 0;
-    require_true(!read_scope(@data [..301], @mutable graph));
+    require_true(!read_scope(@data [..301], @mutable graph, @mutable sites[..], @mutable progress[..]));
     data [269] = 1;
     data [230] = 0;
-    require_true(!read_scope(@data [..301], @mutable graph));
+    require_true(!read_scope(@data [..301], @mutable graph, @mutable sites[..], @mutable progress[..]));
     // Reuse the graph without the owner or entry requirement. Shift the
     // summary up one word after removing the owner's declaration id.
     data [200] = 0;
@@ -984,7 +991,7 @@ public machine test_declaration_graph_obligation_owners()
     data [269] = 0;
     data [273] = 1;
     data [281] = 0;
-    require_true(read_scope(@data [0..297], @mutable graph));
+    require_true(read_scope(@data [0..297], @mutable graph, @mutable sites[..], @mutable progress[..]));
     require_true(!graph.rows[0].owns_obligations && !graph.rows[0].entry_requires && !graph.has_entry_requirements && graph.obligation_owner_count == 0);
 
     // Add one direct self-call and a checked component for its ordinal.
@@ -996,30 +1003,32 @@ public machine test_declaration_graph_obligation_owners()
     data [325] = 1;
     data [329] = 1;
     data [337] = 1;
-    require_true(read_scope(@data [..341], @mutable graph) && graph.progress[0]);
-    require_true(!read_scope(@data [..340], @mutable graph));
+    require_true(read_scope(@data [..341], @mutable graph, @mutable sites[..], @mutable progress[..]) && progress[0]);
+    require_true(!read_scope(@data [..340], @mutable graph, @mutable sites[..], @mutable progress[..]));
     data [333] = 1;
-    require_true(!read_scope(@data [..341], @mutable graph));
+    require_true(!read_scope(@data [..341], @mutable graph, @mutable sites[..], @mutable progress[..]));
     data [333] = 0;
     data [337] = 2;
-    require_true(!read_scope(@data [..341], @mutable graph));
+    require_true(!read_scope(@data [..341], @mutable graph, @mutable sites[..], @mutable progress[..]));
     data [337] = 1;
     data [313] = 1;
-    require_true(!read_scope(@data [..341], @mutable graph));
+    require_true(!read_scope(@data [..341], @mutable graph, @mutable sites[..], @mutable progress[..]));
     data [313] = 0;
     data [309] = 2;
     data [341] = 1;
     data [345] = 1;
-    require_true(!read_scope(@data [..], @mutable graph));
+    require_true(!read_scope(@data [..], @mutable graph, @mutable sites[..], @mutable progress[..]));
     // Reusing the same site without a component must drop its evidence.
     data [309] = 0;
-    require_true(read_scope(@data [..317], @mutable graph) && !graph.progress[0]);
+    require_true(read_scope(@data [..317], @mutable graph, @mutable sites[..], @mutable progress[..]) && !progress[0]);
 
     check_call_location(@data [..317], @mutable graph);
 
     machine read_scope(
         input: @[u8],
-        output: @mutable |scalar_scope|::ScalarGraph
+        output: @mutable |scalar_scope|::ScalarGraph,
+        sites: @mutable [|scalar_values|::CallSite],
+        progress: @mutable [bool8]
     ) -> bool8 {
         mutable parameters: [u32; 1];
         mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: 102 };
@@ -1028,7 +1037,8 @@ public machine test_declaration_graph_obligation_owners()
             |prefix|::IdentitySlot { start: 8, end: 9 }
         ];
         mutable none: [|access|::BoundaryMachineRow; 0];
-        |scalar_scope|::decode_declaration_graph(input, @mutable cursor_position, @names[..], @mutable parameters[..], @none[..], output) && cursor_position.offset == input.length
+        |scalar_scope|::decode_declaration_graph(input, @mutable cursor_position, @names[..], @mutable parameters[..], @none[..], output, sites, progress)
+            && cursor_position.offset == input.length
     }
 }
 
@@ -1041,57 +1051,73 @@ machine check_call_location(
     requires proof.length == 317
     crashes? Trap {
     mutable raw: [u8; 343];
+    mutable sites: [|scalar_values|::CallSite; 4];
+    mutable progress: [bool8; 4];
     require_true(|bytes|::write_bytes(@mutable raw[..], 0, proof).ok);
     raw[318] = 1; // block
     raw[326] = |invocations|::ISITE_INVOKE_NO_NORMAL;
     raw[327] = 9;
     raw[335] = 1; // callee
     mutable tables: |catalog|::ModuleCatalogTables;
+    mutable machines: [|catalog|::MachineEntryRow; 2];
+    mutable machine_envelopes: [|callable_cat|::OptionalEnvelopeRow; 2];
+    mutable unoptimized_behavior: [|provider_cat|::UnoptimizedBehaviorRow; 2];
     tables.proof_scope_end = 317;
-    tables.machines[0].start = 1;
-    tables.machines[0].end = 2;
-    tables.machines[0].body.machine_id = 1;
-    tables.machine_envelopes[0].present = true;
-    tables.machine_envelopes[0].owner_id = 1;
-    tables.unoptimized_behavior[0].machine_id = 1;
-    tables.unoptimized_behavior[0].operation_count = 1;
-    tables.unoptimized_behavior[0].operations_start = 317;
-    tables.unoptimized_behavior[0].end = raw.length;
+    machines[0].start = 1;
+    machines[0].end = 2;
+    machines[0].body.machine_id = 1;
+    machine_envelopes[0].present = true;
+    machine_envelopes[0].owner_id = 1;
+    unoptimized_behavior[0].machine_id = 1;
+    unoptimized_behavior[0].operation_count = 1;
+    unoptimized_behavior[0].operations_start = 317;
+    unoptimized_behavior[0].end = raw.length;
     tables.proof_scope_start = 8;
-    require_true(!bind(@raw[..], @tables, graph));
+    require_true(!bind(@raw[..], @tables, @unoptimized_behavior[..], @machine_envelopes[..], @machines[..], graph, @mutable sites[..], @mutable progress[..]));
     tables.proof_scope_start = 317;
-    require_true(!bind(@raw[..], @tables, graph));
+    require_true(!bind(@raw[..], @tables, @unoptimized_behavior[..], @machine_envelopes[..], @machines[..], graph, @mutable sites[..], @mutable progress[..]));
     tables.proof_scope_start = 102;
-    require_true(bind(@raw[..], @tables, graph));
-    require_true(graph.sites[0].location.tag == |formation|::TAG_CALL_SITE_EDGE && graph.sites[0].location.id == 9);
+    require_true(bind(@raw[..], @tables, @unoptimized_behavior[..], @machine_envelopes[..], @machines[..], graph, @mutable sites[..], @mutable progress[..]));
+    require_true(sites[0].location.tag == |formation|::TAG_CALL_SITE_EDGE && sites[0].location.id == 9);
     raw[327] = 0;
-    require_true(!bind(@raw[..], @tables, graph));
+    require_true(!bind(@raw[..], @tables, @unoptimized_behavior[..], @machine_envelopes[..], @machines[..], graph, @mutable sites[..], @mutable progress[..]));
     raw[327] = 9;
     raw[326] = |invocations|::ISITE_EXTERNAL_COMPLETION;
-    require_true(!bind(@raw[..], @tables, graph));
+    require_true(!bind(@raw[..], @tables, @unoptimized_behavior[..], @machine_envelopes[..], @machines[..], graph, @mutable sites[..], @mutable progress[..]));
     raw[326] = |invocations|::ISITE_OPERATION;
-    require_true(bind(@raw[..], @tables, graph));
-    require_true(graph.sites[0].location.tag == |formation|::TAG_CALL_SITE_OPERATION && graph.sites[0].location.id == 9);
+    require_true(bind(@raw[..], @tables, @unoptimized_behavior[..], @machine_envelopes[..], @machines[..], graph, @mutable sites[..], @mutable progress[..]));
+    require_true(sites[0].location.tag == |formation|::TAG_CALL_SITE_OPERATION && sites[0].location.id == 9);
     // Rust can emit operation 10 in block 3 before operation 9 in
     // block 5. Only duplicate coordinates in the same namespace conflict.
-    graph.sites[1] = graph.sites[0];
-    graph.sites[0].location.id = 10;
-    require_true(|scalar_values|::distinct_call_sites(@graph.sites[..2]));
-    graph.sites[0].location.id = 9;
-    require_true(!|scalar_values|::distinct_call_sites(@graph.sites[..2]));
-    graph.sites[0].location.tag = |formation|::TAG_CALL_SITE_EDGE;
-    require_true(|scalar_values|::distinct_call_sites(@graph.sites[..2]));
-    graph.sites[1].location.tag = |formation|::TAG_CALL_SITE_EDGE;
-    require_true(!|scalar_values|::distinct_call_sites(@graph.sites[..2]));
+    sites[1] = sites[0];
+    sites[0].location.id = 10;
+    require_true(|scalar_values|::distinct_call_sites(@sites[..2]));
+    sites[0].location.id = 9;
+    require_true(!|scalar_values|::distinct_call_sites(@sites[..2]));
+    sites[0].location.tag = |formation|::TAG_CALL_SITE_EDGE;
+    require_true(|scalar_values|::distinct_call_sites(@sites[..2]));
+    sites[1].location.tag = |formation|::TAG_CALL_SITE_EDGE;
+    require_true(!|scalar_values|::distinct_call_sites(@sites[..2]));
     raw[317] = 1;
-    require_true(!bind(@raw[..], @tables, graph));
+    require_true(!bind(@raw[..], @tables, @unoptimized_behavior[..], @machine_envelopes[..], @machines[..], graph, @mutable sites[..], @mutable progress[..]));
 
     machine bind(
         input: @[u8],
         catalog_tables: @|catalog|::ModuleCatalogTables,
-        output: @mutable |scalar_scope|::ScalarGraph
+        unoptimized_behavior: @[|provider_cat|::UnoptimizedBehaviorRow],
+        machine_envelopes: @[|callable_cat|::OptionalEnvelopeRow],
+        machines: @[|catalog|::MachineEntryRow],
+        output: @mutable |scalar_scope|::ScalarGraph,
+        sites: @mutable [|scalar_values|::CallSite],
+        progress: @mutable [bool8]
     ) -> bool8 {
         mutable parameters: [u32; 1];
+        mutable empty_types: [|structural_cat|::StructuralRow; 1];
+        mutable empty_boundaries: [|access_cat|::BoundaryMachineRow; 1];
+        mutable empty_descs: [|callable_cat|::MachineDescriptorRow; 1];
+        mutable empty_benv: [|callable_cat|::OptionalEnvelopeRow; 1];
+        mutable empty_edges: [u64; 1];
+        mutable empty_layouts: [|layout_cat|::NativeLayoutRecordRow; 1];
         let names: [|prefix|::IdentitySlot; 2] = [
             |prefix|::IdentitySlot { start: 4, end: 4 },
             |prefix|::IdentitySlot { start: 8, end: 9 }
@@ -1102,7 +1128,28 @@ machine check_call_location(
             unoptimized_behavior_count: 1,
             ..
         };
-        |scalar_scope|::bind_graph(input, 9, @names[..], @mutable parameters[..], catalog_tables, @counts, 0, @names[..0], output)
+        |scalar_scope|::bind_graph(
+            input,
+            9,
+            @names[..],
+            @mutable parameters[..],
+            catalog_tables,
+            @empty_types[..0],
+            @empty_boundaries[..0],
+            unoptimized_behavior,
+            @empty_descs[..0],
+            machine_envelopes,
+            @empty_benv[..0],
+            machines,
+            @empty_edges[..0],
+            @empty_layouts[..0],
+            @counts,
+            0,
+            @names[..0],
+            output,
+            sites,
+            progress
+        )
     }
 }
 
@@ -1156,6 +1203,8 @@ machine check_boundary_scope(
     requires source.length == 301
     crashes? Trap {
     mutable data: [u8; 417];
+    mutable sites: [|scalar_values|::CallSite; 4];
+    mutable progress: [bool8; 4];
     require_true(|bytes|::write_bytes(@mutable data [..], 0, @source[..166]).ok);
     require_true(|bytes|::write_bytes(@mutable data [..], 166, @source[106..166]).ok);
     data [102] = 2;
@@ -1173,7 +1222,7 @@ machine check_boundary_scope(
     data [320] = 2;
     data [324] = 2; // BoundaryId(1)
     require_true(|bytes|::write_bytes(@mutable data [..], 333, @source[217..]).ok);
-    require_true(read(@data [..], graph));
+    require_true(read(@data [..], graph, @mutable sites[..], @mutable progress[..]));
     require_true(graph.count == 1 && graph.rows[0].decl.machine == 1 && graph.rows[0].owns_obligations);
     // Proof ordinal 2 names boundary 1, not machine 1. Reusing the
     // graph for a direct call must also discard the previous binding.
@@ -1181,26 +1230,28 @@ machine check_boundary_scope(
     require_true(|bytes|::write_bytes(@mutable calls[..], 0, @data [..]).ok);
     calls[401] = 1;
     calls[409] = 2;
-    require_true(read(@calls[..], graph) && graph.call_count == 1 && graph.sites[0].boundary == 1 && graph.sites[0].callee == 0);
+    require_true(read(@calls[..], graph, @mutable sites[..], @mutable progress[..]) && graph.call_count == 1 && sites[0].boundary == 1 && sites[0].callee == 0);
     calls[409] = 3;
-    require_true(!read(@calls[..], graph));
+    require_true(!read(@calls[..], graph, @mutable sites[..], @mutable progress[..]));
     calls[409] = 1;
-    require_true(read(@calls[..], graph) && graph.sites[0].boundary == 0 && graph.sites[0].callee == 1);
+    require_true(read(@calls[..], graph, @mutable sites[..], @mutable progress[..]) && sites[0].boundary == 0 && sites[0].callee == 1);
     data [325] = 2; // Missing boundary.
-    require_true(!read(@data [..], graph));
+    require_true(!read(@data [..], graph, @mutable sites[..], @mutable progress[..]));
     data [325] = 1;
     data [324] = 1; // Boundary presented as a machine.
-    require_true(!read(@data [..], graph));
+    require_true(!read(@data [..], graph, @mutable sites[..], @mutable progress[..]));
     data [324] = 2;
     data [333] = 2; // Repeated declaration ordinal.
-    require_true(!read(@data [..], graph));
+    require_true(!read(@data [..], graph, @mutable sites[..], @mutable progress[..]));
     data [333] = 1;
     data [284] = 1; // A boundary cannot supply a body.
-    require_true(!read(@data [..], graph));
+    require_true(!read(@data [..], graph, @mutable sites[..], @mutable progress[..]));
 
     machine read(
         input: @[u8],
-        output: @mutable |scalar_scope|::ScalarGraph
+        output: @mutable |scalar_scope|::ScalarGraph,
+        sites: @mutable [|scalar_values|::CallSite],
+        progress: @mutable [bool8]
     ) -> bool8 {
         mutable parameters: [u32; 1];
         mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: 102 };
@@ -1210,7 +1261,7 @@ machine check_boundary_scope(
             |prefix|::IdentitySlot { start: 294, end: 295 }
         ];
         let boundary: [|access|::BoundaryMachineRow; 1] = [|access|::BoundaryMachineRow { boundary_id: 1, identity: 2, owner: 2, has_declaration: true,.. }];
-        |scalar_scope|::decode_declaration_graph(input, @mutable cursor_position, @names[..], @mutable parameters[..], @boundary[..], output)
+        |scalar_scope|::decode_declaration_graph(input, @mutable cursor_position, @names[..], @mutable parameters[..], @boundary[..], output, sites, progress)
             && cursor_position.offset == input.length
     }
 }
@@ -1416,30 +1467,31 @@ public machine test_scalar_entry_closure()
 
     graph.rows[3].first_call = 1;
     graph.rows[3].call_count = 2;
-    graph.sites[0].callee = 4;
-    graph.sites[1].callee = 2;
-    graph.sites[2].callee = 4;
+    mutable sites: [|scalar_values|::CallSite; 4];
+    sites[0].callee = 4;
+    sites[1].callee = 2;
+    sites[2].callee = 4;
     mutable checked: [|seals|::GoalLink; 2];
     let evidence: [|prefix|::IdentitySlot; 2] = [
         |prefix|::IdentitySlot { start: 3, end: 1 },
         |prefix|::IdentitySlot { start: 4, end: 1 }
     ];
-    require_true(!|scalar_scope|::select_closure(@mutable graph, 0, @evidence[..0], @checked[..0], @machines[..], @edges[..], @descriptors[..0]));
-    require_true(!|scalar_scope|::select_closure(@mutable graph, 5, @evidence[..0], @checked[..0], @machines[..], @edges[..], @descriptors[..0]));
-    require_true(!|scalar_scope|::select_closure(@mutable graph, 1, @evidence[..0], @checked[..0], @machines[..], @edges[..], @descriptors[..0]));
-    require_true(!|scalar_scope|::select_closure(@mutable graph, 2, @evidence[..], @checked[..0], @machines[..], @edges[..], @descriptors[..0]));
+    require_true(!|scalar_scope|::select_closure(@mutable graph, @sites[..], 0, @evidence[..0], @checked[..0], @machines[..], @edges[..], @descriptors[..0]));
+    require_true(!|scalar_scope|::select_closure(@mutable graph, @sites[..], 5, @evidence[..0], @checked[..0], @machines[..], @edges[..], @descriptors[..0]));
+    require_true(!|scalar_scope|::select_closure(@mutable graph, @sites[..], 1, @evidence[..0], @checked[..0], @machines[..], @edges[..], @descriptors[..0]));
+    require_true(!|scalar_scope|::select_closure(@mutable graph, @sites[..], 2, @evidence[..], @checked[..0], @machines[..], @edges[..], @descriptors[..0]));
     checked[1].site.operation = 24;
-    require_true(!|scalar_scope|::select_closure(@mutable graph, 2, @evidence[..], @checked[..], @machines[..], @edges[..], @descriptors[..0]));
-    graph.sites[2].callee = 5;
-    require_true(!|scalar_scope|::select_closure(@mutable graph, 2, @evidence[..0], @checked[..0], @machines[..], @edges[..], @descriptors[..0]));
-    graph.sites[2].callee = 4;
+    require_true(!|scalar_scope|::select_closure(@mutable graph, @sites[..], 2, @evidence[..], @checked[..], @machines[..], @edges[..], @descriptors[..0]));
+    sites[2].callee = 5;
+    require_true(!|scalar_scope|::select_closure(@mutable graph, @sites[..], 2, @evidence[..0], @checked[..0], @machines[..], @edges[..], @descriptors[..0]));
+    sites[2].callee = 4;
     require_true(graph.count == 4 && graph.rows[1].decl.machine == 2 && graph.rows[3].decl.machine == 4);
     checked[1].psi_operation = 7;
     // Machine 2 needs an argument proof. It can be retained for the
     // body checker as a dependency, but cannot be selected as the root.
     graph.rows[1].entry_requires = true;
-    require_true(!|scalar_scope|::select_closure(@mutable graph, 2, @evidence[..], @checked[..], @machines[..], @edges[..], @descriptors[..0]));
-    require_true(|scalar_scope|::select_closure(@mutable graph, 4, @evidence[..], @checked[..], @machines[..], @edges[..], @descriptors[..0]));
+    require_true(!|scalar_scope|::select_closure(@mutable graph, @sites[..], 2, @evidence[..], @checked[..], @machines[..], @edges[..], @descriptors[..0]));
+    require_true(|scalar_scope|::select_closure(@mutable graph, @sites[..], 4, @evidence[..], @checked[..], @machines[..], @edges[..], @descriptors[..0]));
     require_true(graph.count == 2 && graph.obligation_owner_count == 0 && graph.has_entry_requirements);
     require_true(graph.rows[0].entry_requires && !graph.rows[1].entry_requires);
     require_true(|scalar_scope|::machine_index(@graph, 2) == 0);
@@ -1488,13 +1540,14 @@ public machine test_selection_keeps_only_live_descriptor_targets()
     descriptors[64].descriptor_id = 65;
     descriptors[64].machine_id = 4;
     graph.rows[3].call_count = 1;
-    graph.sites[0].callee = 2;
-    require_true(!|scalar_scope|::select_closure(@mutable graph, 1, @evidence[..0], @checked[..0], @machines[..], @edges[..], @descriptors[..64]));
-    require_true(!|scalar_scope|::select_closure(@mutable graph, 1, @evidence[..0], @checked[..0], @machines[..], @edges[..2], @descriptors[..]));
+    mutable sites: [|scalar_values|::CallSite; 2];
+    sites[0].callee = 2;
+    require_true(!|scalar_scope|::select_closure(@mutable graph, @sites[..], 1, @evidence[..0], @checked[..0], @machines[..], @edges[..], @descriptors[..64]));
+    require_true(!|scalar_scope|::select_closure(@mutable graph, @sites[..], 1, @evidence[..0], @checked[..0], @machines[..], @edges[..2], @descriptors[..]));
     descriptors[64].machine_id = 5;
-    require_true(!|scalar_scope|::select_closure(@mutable graph, 1, @evidence[..0], @checked[..0], @machines[..], @edges[..], @descriptors[..]));
+    require_true(!|scalar_scope|::select_closure(@mutable graph, @sites[..], 1, @evidence[..0], @checked[..0], @machines[..], @edges[..], @descriptors[..]));
     descriptors[64].machine_id = 4;
-    require_true(|scalar_scope|::select_closure(@mutable graph, 1, @evidence[..0], @checked[..0], @machines[..], @edges[..], @descriptors[..]));
+    require_true(|scalar_scope|::select_closure(@mutable graph, @sites[..], 1, @evidence[..0], @checked[..0], @machines[..], @edges[..], @descriptors[..]));
     require_true(graph.count == 3 && graph.call_count == 1);
     require_true(|scalar_scope|::machine_index(@graph, 2) == 1 && |scalar_scope|::machine_index(@graph, 4) == 2);
     require_true(|scalar_scope|::machine_index(@graph, 3) == graph.count);
@@ -1522,18 +1575,19 @@ public machine test_scalar_closure_preserves_high_catalog_ids()
 
     graph.rows[511].first_call = 1;
     graph.rows[511].call_count = 1;
-    graph.sites[0].callee = 512;
-    graph.sites[1].callee = 129;
+    mutable sites: [|scalar_values|::CallSite; 2];
+    sites[0].callee = 512;
+    sites[1].callee = 129;
     mutable checked: [|seals|::GoalLink; 2];
     let evidence: [|prefix|::IdentitySlot; 2] = [
         |prefix|::IdentitySlot { start: 511, end: 1 },
         |prefix|::IdentitySlot { start: 129, end: 1 }
     ];
-    require_true(!|scalar_scope|::select_closure(@mutable graph, 512, @evidence[..], @checked[..0], @machines[..], @edges[..], @descriptors[..0]));
-    graph.sites[1].callee = 513;
-    require_true(!|scalar_scope|::select_closure(@mutable graph, 512, @evidence[..0], @checked[..0], @machines[..], @edges[..], @descriptors[..0]));
-    graph.sites[1].callee = 129;
-    require_true(|scalar_scope|::select_closure(@mutable graph, 512, @evidence[..1], @checked[..0], @machines[..], @edges[..], @descriptors[..0]));
+    require_true(!|scalar_scope|::select_closure(@mutable graph, @sites[..], 512, @evidence[..], @checked[..0], @machines[..], @edges[..], @descriptors[..0]));
+    sites[1].callee = 513;
+    require_true(!|scalar_scope|::select_closure(@mutable graph, @sites[..], 512, @evidence[..0], @checked[..0], @machines[..], @edges[..], @descriptors[..0]));
+    sites[1].callee = 129;
+    require_true(|scalar_scope|::select_closure(@mutable graph, @sites[..], 512, @evidence[..1], @checked[..0], @machines[..], @edges[..], @descriptors[..0]));
     require_true(graph.count == 2 && graph.obligation_owner_count == 1);
     require_true(|scalar_scope|::machine_index(@graph, 129) == 0);
     require_true(|scalar_scope|::machine_index(@graph, 512) == 1);

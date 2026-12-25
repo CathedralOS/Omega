@@ -16,6 +16,7 @@ use {wire}/hashes/digest_encoder.omg as digest;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/codecs/sections/structure/layout_catalog.omg as layouts;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
 use {psi_artifact_wire}/codecs/sections/contracts/service_reach_catalog.omg as service_reach;
@@ -54,14 +55,47 @@ public machine inspect_non_scalar_selected(
     mutable identities: [|prefix|::IdentitySlot; |prefix|::MAX_DECODE_IDENTITIES];
     mutable metadata: |publication|::PublishedEntryMetadata;
     mutable tables: |catalog|::ModuleCatalogTables;
+    mutable structural_types: [|structural|::StructuralRow; |catalog|::MAX_STRUCTURAL_TYPES];
+    mutable boundary_machines: [|access_calling|::BoundaryMachineRow; |catalog|::MAX_MACHINES];
+    mutable calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; |catalog|::MAX_MACHINES];
+    mutable callable_descriptors: [|callable_contract|::MachineDescriptorRow; |catalog|::MAX_MACHINES];
+    mutable boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
+    mutable machines: [|catalog|::MachineEntryRow; |catalog|::MAX_MACHINES];
+    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; |catalog|::MAX_STRUCTURAL_TYPES];
     // Declaration decoding finishes before formatting can reuse this buffer.
-    match |mi|::read(bytes, limits, @mutable identities[..], out, @mutable metadata, @mutable tables) {
+    match |mi|::read(
+            bytes,
+            limits,
+            @mutable identities[..],
+            out,
+            @mutable metadata,
+            @mutable tables,
+            @mutable structural_types[..],
+            @mutable boundary_machines[..],
+            @mutable calling_abi_signatures[..],
+            @mutable callable_descriptors[..],
+            @mutable boundary_envelopes[..],
+            @mutable machines[..],
+            @mutable native_layouts[..]
+        ) {
         |mi|::ModuleInspection::Module { summary } -> {
             let start: u64 = summary.sections.semantic_start;
             let byte_length: u64 = summary.sections.semantic_len;
             match summary.matched_seal_count == summary.seal_count && |fmt|::has_reportable_declarations(@summary.counts) && start <= bytes.length
                     && byte_length <= bytes.length - start {
-                true -> format_summary(@bytes[start..start + byte_length], @identities[..], @summary, @tables, selected, out),
+                true ->
+                    format_summary(
+                        @bytes[start..start + byte_length],
+                        @identities[..],
+                        @summary,
+                        @tables,
+                        @structural_types[..],
+                        @boundary_machines[..],
+                        @callable_descriptors[..],
+                        @machines[..],
+                        selected,
+                        out
+                    ),
                 false -> ReportWriteResult { ok: false, written: 0 }
             }
         },
@@ -77,9 +111,13 @@ public machine format_module_summary(
     identities: @[|prefix|::IdentitySlot],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    structural_types: @[|structural|::StructuralRow],
+    boundary_machines: @[|access_calling|::BoundaryMachineRow],
+    callable_descriptors: @[|callable_contract|::MachineDescriptorRow],
+    machines: @[|catalog|::MachineEntryRow],
     out: @mutable [u8]
 ) -> ReportWriteResult {
-    format_summary(semantic, identities, summary, tables, "None", out)
+    format_summary(semantic, identities, summary, tables, structural_types, boundary_machines, callable_descriptors, machines, "None", out)
 }
 
 public machine format_module_summary_selected(
@@ -87,10 +125,14 @@ public machine format_module_summary_selected(
     identities: @[|prefix|::IdentitySlot],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    structural_types: @[|structural|::StructuralRow],
+    boundary_machines: @[|access_calling|::BoundaryMachineRow],
+    callable_descriptors: @[|callable_contract|::MachineDescriptorRow],
+    machines: @[|catalog|::MachineEntryRow],
     selected: @[u8],
     out: @mutable [u8]
 ) -> ReportWriteResult {
-    format_summary(semantic, identities, summary, tables, selected, out)
+    format_summary(semantic, identities, summary, tables, structural_types, boundary_machines, callable_descriptors, machines, selected, out)
 }
 
 machine format_summary(
@@ -98,6 +140,10 @@ machine format_summary(
     identities: @[|prefix|::IdentitySlot],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    structural_types: @[|structural|::StructuralRow],
+    boundary_machines: @[|access_calling|::BoundaryMachineRow],
+    callable_descriptors: @[|callable_contract|::MachineDescriptorRow],
+    machines: @[|catalog|::MachineEntryRow],
     selected: @[u8],
     out: @mutable [u8]
 ) -> ReportWriteResult {
@@ -111,18 +157,18 @@ machine format_summary(
     let bm_count: u64 = counts.boundary_machine_count;
     let cd_count: u64 = counts.callable_descriptor_count;
     let mc_count: u64 = counts.machine_count;
-    transition id_count <= identities.length && pc_count <= tables.provider_candidates.length && st_count <= tables.structural_types.length && sd_count <= tables.structural_domains.length
-            && sv_count <= tables.services.length && sp_count <= tables.service_parents.length && bm_count <= tables.boundary_machines.length
-            && cd_count <= tables.callable_descriptors.length && mc_count <= tables.machines.length {
+    transition id_count <= identities.length && pc_count <= tables.provider_candidates.length && st_count <= structural_types.length && sd_count <= tables.structural_domains.length
+            && sv_count <= tables.services.length && sp_count <= tables.service_parents.length && bm_count <= boundary_machines.length && cd_count <= callable_descriptors.length
+            && mc_count <= machines.length {
         false -> ReportWriteResult { ok: false, written: 0u64 },
         true -> {
             let live_identities: @[|prefix|::IdentitySlot] = @identities[0u64..id_count];
-            let live_types: @[|structural|::StructuralRow] = @tables.structural_types[0u64..st_count];
+            let live_types: @[|structural|::StructuralRow] = @structural_types[0u64..st_count];
             let live_services: @[|service_reach|::ServiceDeclarationRow] = @tables.services[0u64..sv_count];
-            let live_boundaries: @[|access_calling|::BoundaryMachineRow] = @tables.boundary_machines[0u64..bm_count];
+            let live_boundaries: @[|access_calling|::BoundaryMachineRow] = @boundary_machines[0u64..bm_count];
             let live_candidates: @[|provider_schema|::ProviderCandidateRow] = @tables.provider_candidates[0u64..pc_count];
-            let live_descriptors: @[|callable_contract|::MachineDescriptorRow] = @tables.callable_descriptors[0u64..cd_count];
-            let live_machines: @[|catalog|::MachineEntryRow] = @tables.machines[0u64..mc_count];
+            let live_descriptors: @[|callable_contract|::MachineDescriptorRow] = @callable_descriptors[0u64..cd_count];
+            let live_machines: @[|catalog|::MachineEntryRow] = @machines[0u64..mc_count];
             transition |fmt|::validate_identity_slots(semantic, live_identities, 0u64) {
                 false -> ReportWriteResult { ok: false, written: 0u64 },
                 true -> {
@@ -497,9 +543,10 @@ machine scan_contract_report_offsets(
 public machine synchronization_free(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
-    tables: @|catalog|::ModuleCatalogTables
+    callable_descriptors: @[|callable_contract|::MachineDescriptorRow],
+    machines: @[|catalog|::MachineEntryRow]
 ) -> bool8 {
-    classify_calls(semantic, summary, tables, 0, CallReview::NoEffects).dispatch in ExecutionCalls::Ready
+    classify_calls(semantic, summary, callable_descriptors, machines, 0, CallReview::NoEffects).dispatch in ExecutionCalls::Ready
 }
 
 // Mirrors Rust `#19776` (`synchronization.rs::review_inventory` for entryless
@@ -511,7 +558,8 @@ public machine synchronization_free(
 public machine review_declaration_only_inventory(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
-    tables: @|catalog|::ModuleCatalogTables
+    callable_descriptors: @[|callable_contract|::MachineDescriptorRow],
+    machines: @[|catalog|::MachineEntryRow]
 ) -> bool8 {
     let entry_is_none: bool8 = match summary.entry {
         |prefix|::CallableEntry::None -> true,
@@ -519,10 +567,10 @@ public machine review_declaration_only_inventory(
     };
     transition {
         !entry_is_none || summary.counts.machine_count != 0u64 -> false,
-        summary.counts.callable_descriptor_count > tables.callable_descriptors.length -> false,
+        summary.counts.callable_descriptor_count > callable_descriptors.length -> false,
         semantic.length != summary.sections.semantic_len || summary.matched_seal_count != summary.seal_count -> false,
         _ -> {
-            let empty_machines: @[|catalog|::MachineEntryRow] = @tables.machines[..0u64];
+            let empty_machines: @[|catalog|::MachineEntryRow] = @machines[..0u64];
             mutable stats: |machine_body|::MachineSyncScanState = |machine_body|::zero_machine_sync_scan_state();
             mutable unused: [u8; 1];
             |blk_w|::observe_global_sync_rows(summary, empty_machines, @mutable stats, @mutable unused[..0u64], |machine_body|::SYNC_SCAN_STATS);
@@ -538,10 +586,11 @@ public machine review_declaration_only_inventory(
 public machine matches_sync_obligation_count(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
-    tables: @|catalog|::ModuleCatalogTables,
+    callable_descriptors: @[|callable_contract|::MachineDescriptorRow],
+    machines: @[|catalog|::MachineEntryRow],
     expected_calls: u64
 ) -> bool8 {
-    classify_calls(semantic, summary, tables, expected_calls, CallReview::Direct).dispatch in ExecutionCalls::Ready
+    classify_calls(semantic, summary, callable_descriptors, machines, expected_calls, CallReview::Direct).dispatch in ExecutionCalls::Ready
 }
 
 // A saved program can also discharge a catalog call when every possible
@@ -550,10 +599,11 @@ public machine matches_sync_obligation_count(
 public machine matches_execution_calls(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
-    tables: @|catalog|::ModuleCatalogTables,
+    callable_descriptors: @[|callable_contract|::MachineDescriptorRow],
+    machines: @[|catalog|::MachineEntryRow],
     expected_calls: u64
 ) -> bool8 {
-    execution_calls(semantic, summary, tables, expected_calls) in ExecutionCalls::Ready
+    execution_calls(semantic, summary, callable_descriptors, machines, expected_calls) in ExecutionCalls::Ready
 }
 
 // Only the execution receiver can discharge ordinary boundary calls.
@@ -567,10 +617,11 @@ public data ExecutionCalls [copy] {
 public machine execution_calls(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
-    tables: @|catalog|::ModuleCatalogTables,
+    callable_descriptors: @[|callable_contract|::MachineDescriptorRow],
+    machines: @[|catalog|::MachineEntryRow],
     expected_calls: u64
 ) -> ExecutionCalls {
-    execution_review(semantic, summary, tables, expected_calls).dispatch
+    execution_review(semantic, summary, callable_descriptors, machines, expected_calls).dispatch
 }
 
 // The same scan that admits ordinary calls sees every block terminator.
@@ -583,21 +634,23 @@ public data ExecutionReview [copy] {
 public machine execution_review(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
-    tables: @|catalog|::ModuleCatalogTables,
+    callable_descriptors: @[|callable_contract|::MachineDescriptorRow],
+    machines: @[|catalog|::MachineEntryRow],
     expected_calls: u64
 ) -> ExecutionReview {
-    classify_calls(semantic, summary, tables, expected_calls, CallReview::Execution)
+    classify_calls(semantic, summary, callable_descriptors, machines, expected_calls, CallReview::Execution)
 }
 
 public machine matches_execution_calls_with_exits(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
-    tables: @|catalog|::ModuleCatalogTables,
+    callable_descriptors: @[|callable_contract|::MachineDescriptorRow],
+    machines: @[|catalog|::MachineEntryRow],
     expected_calls: u64,
     expected_exits: u64,
     allow_process_exits: bool8
 ) -> bool8 {
-    classify_calls_with_exits(semantic, summary, tables, expected_calls, expected_exits, allow_process_exits, CallReview::Execution).dispatch in ExecutionCalls::Ready
+    classify_calls_with_exits(semantic, summary, callable_descriptors, machines, expected_calls, expected_exits, allow_process_exits, CallReview::Execution).dispatch in ExecutionCalls::Ready
 }
 
 data CallReview [copy] {
@@ -609,11 +662,12 @@ data CallReview [copy] {
 machine classify_calls(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
-    tables: @|catalog|::ModuleCatalogTables,
+    callable_descriptors: @[|callable_contract|::MachineDescriptorRow],
+    machines: @[|catalog|::MachineEntryRow],
     expected_calls: u64,
     review: CallReview
 ) -> ExecutionReview {
-    classify_calls_with_exits(semantic, summary, tables, expected_calls, 0u64, false, review)
+    classify_calls_with_exits(semantic, summary, callable_descriptors, machines, expected_calls, 0u64, false, review)
 }
 
 machine all_sync_populated(
@@ -680,7 +734,8 @@ machine sum_machines_sync_stats(
 machine classify_calls_with_exits(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
-    tables: @|catalog|::ModuleCatalogTables,
+    callable_descriptors: @[|callable_contract|::MachineDescriptorRow],
+    machine_rows: @[|catalog|::MachineEntryRow],
     expected_calls: u64,
     expected_exits: u64,
     allow_process_exits: bool8,
@@ -693,19 +748,15 @@ machine classify_calls_with_exits(
     let descriptors: u64 = summary.counts.callable_descriptor_count;
     let refused: ExecutionReview = ExecutionReview { dispatch: ExecutionCalls::Refused, can_exit: false };
     transition {
-        count == 0u64 || count > tables.machines.length -> refused,
-        descriptors > tables.callable_descriptors.length -> refused,
+        count == 0u64 || count > machine_rows.length -> refused,
+        descriptors > callable_descriptors.length -> refused,
         semantic.length != summary.sections.semantic_len || summary.matched_seal_count != summary.seal_count -> refused,
         _ -> {
-            let machines: @[|catalog|::MachineEntryRow] = @tables.machines[..count];
+            let machines: @[|catalog|::MachineEntryRow] = @machine_rows[..count];
             mutable stats: |machine_body|::MachineSyncScanState = |machine_body|::zero_machine_sync_scan_state();
             mutable unused: [u8; 1];
             |blk_w|::observe_global_sync_rows(summary, machines, @mutable stats, @mutable unused[..0u64], |machine_body|::SYNC_SCAN_STATS);
-            let local: bool8 = allow_catalog && descriptors != 0 && |blk_w|::sync_all_descriptors_local(
-                @tables.callable_descriptors[..descriptors],
-                machines,
-                0
-            );
+            let local: bool8 = allow_catalog && descriptors != 0 && |blk_w|::sync_all_descriptors_local(@callable_descriptors[..descriptors], machines, 0);
             match all_sync_populated(machines, 0u64) {
                 true -> sum_machines_sync_stats(machines, local, @mutable stats, 0u64),
                 false -> |blk_w|::scan_machines_sync(semantic, machines, local, |machine_body|::SYNC_SCAN_STATS, @mutable stats, @mutable unused[..0u64], 0u64)
@@ -739,15 +790,16 @@ public data LocalPublication {
 
 machine uninstalled_declarations(
     bytes: @[u8],
-    tables: @|catalog|::ModuleCatalogTables,
+    boundary_machines: @[|access_calling|::BoundaryMachineRow],
+    boundary_envelopes: @[|callable_contract|::OptionalEnvelopeRow],
     counts: @|catalog|::ModuleSectionCounts
 ) -> bool8 {
     counts.boundary_demand_count == 0 && counts.boundary_candidate_count == 0 && counts.provider_export_count == 0 && counts.external_provider_count == 0
-        && counts.provider_instance_requirements_count == 0 && counts.callable_descriptor_count == 0 && counts.boundary_machine_count <= tables.boundary_machines.length
-        && counts.boundary_envelope_count <= tables.boundary_envelopes.length && |access_calling|::closed_boundary_envelopes(
+        && counts.provider_instance_requirements_count == 0 && counts.callable_descriptor_count == 0 && counts.boundary_machine_count <= boundary_machines.length
+        && counts.boundary_envelope_count <= boundary_envelopes.length && |access_calling|::closed_boundary_envelopes(
         bytes,
-        @tables.boundary_machines[..counts.boundary_machine_count],
-        @tables.boundary_envelopes[..counts.boundary_envelope_count]
+        @boundary_machines[..counts.boundary_machine_count],
+        @boundary_envelopes[..counts.boundary_envelope_count]
     )
 }
 
@@ -785,7 +837,6 @@ public machine reopen_publication(
 // Publication owns the catalog until the just-written prefix is checked.
 // A subsequent publication can reuse the same storage, including after refusal.
 public data ReopenWorkspace {
-    identities: [|prefix|::IdentitySlot; |prefix|::MAX_DECODE_IDENTITIES];
     declarations: [u8; |canon|::CANONICAL_MAX_META_BYTES];
     metadata: |publication|::PublishedEntryMetadata;
     tables: |catalog|::ModuleCatalogTables;
@@ -793,15 +844,30 @@ public data ReopenWorkspace {
 
 machine inspect_publication(
     bytes: @[u8],
-    scratch: @mutable ReopenWorkspace
+    scratch: @mutable ReopenWorkspace,
+    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
+    callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
+    boundary_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    machines: @mutable [|catalog|::MachineEntryRow]
 ) -> |mi|::ModuleInspection {
+    mutable identities: [|prefix|::IdentitySlot; |prefix|::MAX_DECODE_IDENTITIES];
+    mutable structural_types: [|structural|::StructuralRow; |catalog|::MAX_STRUCTURAL_TYPES];
+    mutable calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; |catalog|::MAX_MACHINES];
+    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; |catalog|::MAX_STRUCTURAL_TYPES];
     |mi|::read(
         bytes,
         |closed|::default_load_limits(),
-        @mutable scratch.identities[..],
+        @mutable identities[..],
         @mutable scratch.declarations[..],
         @mutable scratch.metadata,
-        @mutable scratch.tables
+        @mutable scratch.tables,
+        @mutable structural_types[..],
+        boundary_machines,
+        @mutable calling_abi_signatures[..],
+        callable_descriptors,
+        boundary_envelopes,
+        machines,
+        @mutable native_layouts[..]
     )
 }
 
@@ -811,7 +877,18 @@ public machine verify_publication(
     bytes: @[u8],
     scratch: @mutable ReopenWorkspace
 ) -> u64 {
-    match inspect_publication(bytes, scratch) {
+    mutable boundary_machines: [|access_calling|::BoundaryMachineRow; |catalog|::MAX_MACHINES];
+    mutable callable_descriptors: [|callable_contract|::MachineDescriptorRow; |catalog|::MAX_MACHINES];
+    mutable boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
+    mutable machines: [|catalog|::MachineEntryRow; |catalog|::MAX_MACHINES];
+    match inspect_publication(
+            bytes,
+            scratch,
+            @mutable boundary_machines[..],
+            @mutable callable_descriptors[..],
+            @mutable boundary_envelopes[..],
+            @mutable machines[..]
+        ) {
         |mi|::ModuleInspection::Module { summary } -> {
             transition {
                 summary.sections.marker != |envelope|::PUBLISHED_ARTIFACT_FORMAT_MARKER || !summary.sections.has_publication -> 0,
@@ -842,7 +919,18 @@ public machine reopen_publication_in(
     selections: u64,
     scratch: @mutable ReopenWorkspace
 ) -> ReopenedPublication {
-    match inspect_publication(bytes, scratch) {
+    mutable boundary_machines: [|access_calling|::BoundaryMachineRow; |catalog|::MAX_MACHINES];
+    mutable callable_descriptors: [|callable_contract|::MachineDescriptorRow; |catalog|::MAX_MACHINES];
+    mutable boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
+    mutable machine_rows: [|catalog|::MachineEntryRow; |catalog|::MAX_MACHINES];
+    match inspect_publication(
+            bytes,
+            scratch,
+            @mutable boundary_machines[..],
+            @mutable callable_descriptors[..],
+            @mutable boundary_envelopes[..],
+            @mutable machine_rows[..]
+        ) {
         |mi|::ModuleInspection::Module { summary } -> {
             let start: u64 = summary.sections.semantic_start;
             let byte_length: u64 = summary.sections.semantic_len;
@@ -858,7 +946,7 @@ public machine reopen_publication_in(
                 summary.sections.marker != |envelope|::PUBLISHED_ARTIFACT_FORMAT_MARKER || !summary.sections.has_publication -> ReopenedPublication::Refused,
                 start > bytes.length || byte_length == 0 || byte_length > bytes.length - start -> ReopenedPublication::Refused,
                 entry == 0 || selected != entry || summary.counts.machine_count != machines -> ReopenedPublication::Refused,
-                !|closed|::psi_identity_eq(@identity, expected) || !uninstalled_declarations(@bytes[start..start + byte_length], @scratch.tables, @summary.counts) ->
+                !|closed|::psi_identity_eq(@identity, expected) || !uninstalled_declarations(@bytes[start..start + byte_length], @boundary_machines[..], @boundary_envelopes[..], @summary.counts) ->
                     ReopenedPublication::Refused,
                 summary.counts.service_count != services || summary.counts.boundary_machine_count != requirements -> ReopenedPublication::Refused,
                 // A declaration offers a body for a requirement. Only a later
@@ -880,7 +968,8 @@ public machine reopen_publication_in(
                 // A synchronous local body may advertise blocking. As in
                 // synchronization.rs::reviewed, this needs no installer.
                 // No boundary calls or suspension rows may remain.
-                !matches_sync_obligation_count(@bytes[start..start + byte_length], @summary, @scratch.tables, 0) -> ReopenedPublication::Refused,
+                !matches_sync_obligation_count(@bytes[start..start + byte_length], @summary, @callable_descriptors[..], @machine_rows[..], 0) ->
+                    ReopenedPublication::Refused,
                 _ -> {
                     let scope: |closed|::InvocationCodeScope = |closed|::InvocationCodeScope { has_scope: false, owner_token: 0u64 };
                     ReopenedPublication::Checked {

@@ -26,6 +26,11 @@ public machine prove(
     cursor_position: @mutable |cursor|::Cursor,
     locals: @|homes|::Locals,
     table: @mutable |scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    block_params: @[|scalar|::ScalarValue],
+    record_rows: @[|inputs|::Input],
+    rt_rows: @[|scalar|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
     params: @[|scalar|::ScalarValue],
     prior: @[|scalar|::ScalarOperation],
     arguments: @[u64],
@@ -41,7 +46,8 @@ public machine prove(
     transition {
         cursor_position.offset < 4 || cursor_position.offset > bytes.length || locals.result_place == 0 -> bad,
         source == 0 || source > locals.slots.length || count == 0 || count > fields.length -> bad,
-        !bind(locals, table, params, prior, arguments, body, @mutable fields[..count], block, source, 0) -> bad,
+        !bind(locals, table, block_rows, block_params, record_rows, rt_rows, rr_rows, params, prior, arguments, body, @mutable fields[..count], block, source, 0) ->
+            bad,
         _ -> {
             let start: u64 = cursor_position.offset -| 4;
             let consumed: u64 = |rules|::proves_return(@bytes[start..], root, @fields[..count]);
@@ -72,6 +78,11 @@ public machine prove(
 machine bind(
     locals: @|homes|::Locals,
     table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    block_params: @[|scalar|::ScalarValue],
+    record_rows: @[|inputs|::Input],
+    rt_rows: @[|scalar|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
     params: @[|scalar|::ScalarValue],
     prior: @[|scalar|::ScalarOperation],
     arguments: @[u64],
@@ -91,11 +102,28 @@ machine bind(
         body.layout.field_keys[slot].depth == 0 -> false,
         _ -> {
             let ty: |scalar|::ScalarType = |scalar|::local_field_type(@body.layout, source, index);
-            let term: |conditions|::Term = |sources|::source(table, body, arguments, prior, source, index, block);
-            let value: |ranges|::ScalarInterval = |scalar|::term_range(term, ty, table, body, arguments, params, prior);
+            let term: |conditions|::Term = |sources|::source(table, block_rows, record_rows, rt_rows, rr_rows, body, arguments, prior, source, index, block);
+            let value: |ranges|::ScalarInterval = |scalar|::term_range(term, ty, table, block_rows, block_params, body, arguments, params, prior);
             fields[index] = |predicates|::Field { source: 0, key: body.layout.field_keys[slot], value: value };
             transition value.valid && |scalar|::same_type(ty, value.ty) {
-                true -> bind(locals, table, params, prior, arguments, body, fields, block, source, index + 1),
+                true ->
+                    bind(
+                        locals,
+                        table,
+                        block_rows,
+                        block_params,
+                        record_rows,
+                        rt_rows,
+                        rr_rows,
+                        params,
+                        prior,
+                        arguments,
+                        body,
+                        fields,
+                        block,
+                        source,
+                        index + 1
+                    ),
                 false -> false
             }
         }

@@ -14,6 +14,9 @@ public machine admitted(
     semantic: @[u8],
     counts: @|catalog|::ModuleSectionCounts,
     tables: @|catalog|::ModuleCatalogTables,
+    calling_abi_signatures: @[|calls|::CallingAbiSignatureRow],
+    calling_policy_requests: @[|calls|::CallingPolicyRequestRow],
+    machine_rows: @[|catalog|::MachineEntryRow],
     names: @[|prefix|::IdentitySlot],
     declaration: u32,
     application: u32
@@ -23,23 +26,23 @@ public machine admitted(
     let machines: u64 = counts.machine_count;
     mutable selected: |calls|::PolicyInstance = |calls|::PolicyInstance { .. };
     transition {
-        declaration == 0 || application == 0 || requests > tables.calling_policy_requests.length -> false,
-        signatures > tables.calling_abi_signatures.length || machines > tables.machines.length -> false,
-        !select(semantic, @tables.calling_policy_requests[..requests], declaration, application, @mutable selected, 0) -> false,
+        declaration == 0 || application == 0 || requests > calling_policy_requests.length -> false,
+        signatures > calling_abi_signatures.length || machines > machine_rows.length -> false,
+        !select(semantic, @calling_policy_requests[..requests], declaration, application, @mutable selected, 0) -> false,
         selected.declaration == 0 || selected.callable_kind != |calls|::CALLABLE_TARGET_MACHINE || selected.callable == 0 -> false,
         selected.declaration as u64 > counts.proof_declaration_count || !|scope|::owns_callable(semantic, tables.proof_callable_associations, counts.proof_callable_association_count, selected.declaration, selected.callable_kind, selected.callable) ->
             false,
         counts.service_schema_count > tables.service_schemas.length -> false,
         selected.signature_count == 0 || selected.signature_count > signatures -> false,
         _ -> {
-            let machine_slot: u64 = |catalog|::retained_machine_index(@tables.machines[..machines], selected.callable);
+            let machine_slot: u64 = |catalog|::retained_machine_index(@machine_rows[..machines], selected.callable);
             mutable ids: |wire|::WireReader = |wire|::WireReader { offset: selected.signatures_start };
             let requirements: Arrivals = resolve(@tables.service_schemas[..counts.service_schema_count], declaration, application, 0);
             mutable seen: [bool8; |catalog|::MAX_MACHINES];
-            machine_slot < machines && machine_slot < tables.machines.length && tables.machines[machine_slot].contract.has_declaration && signatures_present(
+            machine_slot < machines && machine_slot < machine_rows.length && machine_rows[machine_slot].contract.has_declaration && signatures_present(
                 semantic,
                 @mutable ids,
-                @tables.calling_abi_signatures[..signatures],
+                @calling_abi_signatures[..signatures],
                 @mutable seen[..],
                 names,
                 requirements,

@@ -28,6 +28,7 @@ public machine forwarded_input()
     crashes? Trap {
     mutable graph: |scope|::ScalarGraph;
     mutable summary: |program|::ScalarProgram;
+    mutable machines: [|program|::MachineSummary; 5];
     mutable formals: [|inputs|::Formal; 5];
     mutable params: [|scalar|::ScalarValue; 3];
     mutable ops: [|scalar|::ScalarOperation; 6];
@@ -58,14 +59,14 @@ public machine forwarded_input()
 
     graph.rows[1].decl.invoked_parameter = 2;
     graph.rows[2].decl.invoked_parameter = 1;
-    summary.machines[0].body.operation_count = 4;
-    summary.machines[1].first_operation = 4;
-    summary.machines[1].body.operation_count = 1;
-    summary.machines[1].body.parameter_count = 2;
-    summary.machines[2].first_operation = 5;
-    summary.machines[2].body.operation_count = 1;
-    summary.machines[2].first_parameter = 2;
-    summary.machines[2].body.parameter_count = 1;
+    machines[0].body.operation_count = 4;
+    machines[1].first_operation = 4;
+    machines[1].body.operation_count = 1;
+    machines[1].body.parameter_count = 2;
+    machines[2].first_operation = 5;
+    machines[2].body.operation_count = 1;
+    machines[2].first_parameter = 2;
+    machines[2].body.parameter_count = 1;
     let ty: |scalar|::ScalarType = |scalar|::callable_type(4);
     params[1] = |scalar|::ScalarValue { id: 29, scalar_type: ty };
     params[2] = |scalar|::ScalarValue { id: 37, scalar_type: ty };
@@ -99,13 +100,13 @@ public machine forwarded_input()
         ..
     };
     ops[5] = |scalar|::ScalarOperation { kind: |scalar|::CALL_MACHINE, callee: 4, left: 37, .. };
-    require_ok(|inputs|::resolve(@graph, @summary, @params[..], @ops[..], @arguments[..], @descriptors[..], @mutable formals[..]));
+    require_ok(|inputs|::resolve(@graph, @summary, @machines[..], @params[..], @ops[..], @arguments[..], @descriptors[..], @mutable formals[..]));
     require_ok(formals[1].target == 23 && formals[2].target == 23);
     // A second descriptor of the same type is reachable only on the second edge.
     arguments[3] = 14;
-    require_ok(!|inputs|::resolve(@graph, @summary, @params[..], @ops[..], @arguments[..], @descriptors[..], @mutable formals[..]));
+    require_ok(!|inputs|::resolve(@graph, @summary, @machines[..], @params[..], @ops[..], @arguments[..], @descriptors[..], @mutable formals[..]));
     arguments[3] = 13;
-    require_ok(!|inputs|::resolve(@graph, @summary, @params[..], @ops[..], @arguments[..4], @descriptors[..], @mutable formals[..]));
+    require_ok(!|inputs|::resolve(@graph, @summary, @machines[..], @params[..], @ops[..], @arguments[..4], @descriptors[..], @mutable formals[..]));
     descriptors[0].contract_id = 5;
-    require_ok(!|inputs|::resolve(@graph, @summary, @params[..], @ops[..], @arguments[..], @descriptors[..], @mutable formals[..]));
+    require_ok(!|inputs|::resolve(@graph, @summary, @machines[..], @params[..], @ops[..], @arguments[..], @descriptors[..], @mutable formals[..]));
 }

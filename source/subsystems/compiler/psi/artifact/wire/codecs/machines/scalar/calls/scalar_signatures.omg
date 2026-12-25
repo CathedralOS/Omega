@@ -71,6 +71,7 @@ public machine record_parameters(
     bytes: @[u8],
     start: u64,
     table: @mutable |inputs|::Table,
+    record_rows: @mutable [|inputs|::Input],
     out: @mutable |inputs|::Formals
 ) -> bool8 {
     mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: start };
@@ -83,6 +84,7 @@ public machine record_parameters(
                 bytes,
                 @mutable cursor_position,
                 table,
+                record_rows,
                 @mutable out.span,
                 count.value as u64
             );
@@ -96,6 +98,7 @@ public machine read_record_formals(
     bytes: @[u8],
     cursor_position: @mutable |cursor|::Cursor,
     table: @mutable |inputs|::Table,
+    record_rows: @mutable [|inputs|::Input],
     span: @mutable |inputs|::Span,
     remaining: u64
 ) -> bool8
@@ -122,8 +125,8 @@ public machine read_record_formals(
                         storage: storage.value,
                         ..
                     };
-                    transition |inputs|::append(table, span, value) {
-                        true -> read_record_formals(bytes, cursor_position, table, span, remaining - 1),
+                    transition |inputs|::append(table, record_rows, span, value) {
+                        true -> read_record_formals(bytes, cursor_position, table, record_rows, span, remaining - 1),
                         false -> false
                     }
                 }
@@ -138,16 +141,17 @@ public machine record_declarations(
     records: @[|record_types|::StructuralRow],
     locals: @mutable |local_records|::Locals,
     table: @mutable |inputs|::Table,
+    record_rows: @mutable [|inputs|::Input],
     formals: @mutable |inputs|::Formals
 ) -> bool8 {
     let first: u64 = formals.span.first as u64;
     let end: u64 = first + (formals.span.count as u64);
-    transition end <= table.rows.length && first <= end {
+    transition end <= record_rows.length && first <= end {
         false -> false,
         true -> {
-            let ok: bool8 = |local_records|::declarations(bytes, cursor_position, records, locals, @mutable table.rows[first..end]);
+            let ok: bool8 = |local_records|::declarations(bytes, cursor_position, records, locals, @mutable record_rows[first..end]);
             let fields: u64 = locals.parameter_fields;
-            transition !ok || fields > 512 {
+            transition !ok || fields > 2048 {
                 true -> false,
                 false -> {
                     formals.span.fields = fields as u16;
@@ -255,6 +259,7 @@ machine signature_parameters(
     types: @mutable [u32],
     values: @mutable [|scalar|::ScalarValue],
     table: @|inputs|::Table,
+    record_rows: @[|inputs|::Input],
     body: @mutable |scalar|::ScalarBodyResult
 ) -> bool8 {
     let parameter: |inputs|::Formals = body.layout.parameters;
@@ -263,14 +268,14 @@ machine signature_parameters(
     let first: u64 = parameter.span.first as u64;
     let end: u64 = first + records;
     transition {
-        arity > types.length || records > arity || end > table.rows.length || first > end -> false,
+        arity > types.length || records > arity || end > record_rows.length || first > end -> false,
         _ -> {
             let count: u64 = arity - records;
             body.parameter_count = count;
             transition {
                 count > values.length || !|row_fields|::count_is(bytes, cursor_position, count) || !scalar_parameters(native_admission, qualifications, bytes, cursor_position, values, count, 0) ->
                     false,
-                !|row_fields|::count_is(bytes, cursor_position, arity) || !parameter_order(bytes, identities, cursor_position, @mutable types[..arity], @table.rows[first..end], 0, 0) ->
+                !|row_fields|::count_is(bytes, cursor_position, arity) || !parameter_order(bytes, identities, cursor_position, @mutable types[..arity], @record_rows[first..end], 0, 0) ->
                     false,
                 records == 0 -> |row_fields|::count_is(bytes, cursor_position, 0),
                 cursor_position.offset != parameter.start || parameter.end <= parameter.start || parameter.end > bytes.length -> false,
@@ -374,7 +379,9 @@ public machine signature(
     types: @mutable [u32],
     values: @mutable [|scalar|::ScalarValue],
     table: @|inputs|::Table,
+    record_rows: @[|inputs|::Input],
     selections: @mutable |callbacks|::SelectionPool,
+    selection_rows: @mutable [|callbacks|::Selection],
     locals: @mutable |local_records|::Locals,
     records: @[|record_types|::StructuralRow],
     body: @mutable |scalar|::ScalarBodyResult
@@ -392,7 +399,7 @@ public machine signature(
                 decl.status != |declaration|::CALLABLE_OK || decl.next_offset < start || decl.next_offset - start != size -> false,
                 !supports_declaration(bytes, identities, @decl.declaration) -> false,
                 !equal_fields(bytes, first, start, size) || !|row_fields|::byte_is(bytes, cursor_position, 0) -> false,
-                !signature_parameters(native_admission, qualifications, bytes, identities, cursor_position, types, values, table, body) -> false,
+                !signature_parameters(native_admission, qualifications, bytes, identities, cursor_position, types, values, table, record_rows, body) -> false,
                 _ -> {
                     let kind: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
                     transition {
@@ -439,7 +446,9 @@ public machine signature(
                                 @mutable body.origins
                             ) && |contracts|::contract_tail(
                                 table,
+                                record_rows,
                                 selections,
+                                selection_rows,
                                 @decl.declaration,
                                 operations,
                                 contract,
@@ -452,13 +461,28 @@ public machine signature(
                         },
                         kind.value == |contract|::MACHINE_RESULT_UNIT -> {
                             body.result = |scalar|::ScalarValue { id: 0, scalar_type: |scalar|::unit_result_type() };
-                            |contracts|::contract_tail(table, selections, @decl.declaration, operations, contract, bytes, cursor_position, values, locals, body)
+                            |contracts|::contract_tail(
+                                table,
+                                record_rows,
+                                selections,
+                                selection_rows,
+                                @decl.declaration,
+                                operations,
+                                contract,
+                                bytes,
+                                cursor_position,
+                                values,
+                                locals,
+                                body
+                            )
                         },
                         kind.value == |contract|::MACHINE_RESULT_SCALAR -> {
                             body.result = |row_fields|::value_decl(false, qualifications, bytes, cursor_position);
                             body.result.id != 0 && |contracts|::contract_tail(
                                 table,
+                                record_rows,
                                 selections,
+                                selection_rows,
                                 @decl.declaration,
                                 operations,
                                 contract,

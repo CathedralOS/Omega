@@ -31,6 +31,7 @@ public machine read_initializers(
     cursor_position: @mutable |cursor|::Cursor,
     locals: @mutable |local_records|::Locals,
     records: @mutable |inputs|::Table,
+    record_rows: @mutable [|inputs|::Input],
     operation: @mutable |scalar|::ScalarOperation,
     base: u64,
     values: @mutable [u64],
@@ -54,7 +55,8 @@ public machine read_initializers(
                 !field.ok || field.value == 0 || member.id != field.value || member.first != first -> false,
                 member.width == 0 || member.width > values.length - index - skipped -> false,
                 member.storage == 0 && !scalar_value(bytes, cursor_position, tagged, values, index) -> false,
-                member.storage != 0 && (!tagged || !aggregate(bytes, cursor_position, locals, records, operation, member, offset, values, index)) -> false,
+                member.storage != 0 && (!tagged || !aggregate(bytes, cursor_position, locals, records, record_rows, operation, member, offset, values, index)) ->
+                    false,
                 _ -> {
                     match (operation.record_arguments.fields as u64) == skipped {
                         true -> {
@@ -62,7 +64,7 @@ public machine read_initializers(
                         },
                         false -> {}
                     };
-                    read_initializers(bytes, cursor_position, locals, records, operation, base, values, remaining - 1)
+                    read_initializers(bytes, cursor_position, locals, records, record_rows, operation, base, values, remaining - 1)
                 }
             }
         }
@@ -90,6 +92,7 @@ public machine read_initializers(
         cursor_position: @mutable |cursor|::Cursor,
         locals: @mutable |local_records|::Locals,
         records: @mutable |inputs|::Table,
+        record_rows: @mutable [|inputs|::Input],
         operation: @mutable |scalar|::ScalarOperation,
         member: |local_records|::Member,
         offset: u64,
@@ -130,6 +133,7 @@ public machine read_initializers(
                                     true
                                 )) && |local_records|::pass_record(locals, place, source.access) && |inputs|::append(
                                     records,
+                                    record_rows,
                                     @mutable operation.record_arguments,
                                     row
                                 )
@@ -147,7 +151,7 @@ public machine read_initializers(
                                     locals,
                                     place,
                                     source.access
-                                ) && |inputs|::append(records, @mutable operation.record_arguments, row)
+                                ) && |inputs|::append(records, record_rows, @mutable operation.record_arguments, row)
                             },
                             _ ->
                                 home.explicit_elements && home.element.tag != 0 && home.extent == member.width && home.argument_start <= index

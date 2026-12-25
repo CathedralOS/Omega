@@ -1,5 +1,6 @@
 // Resolve references from the decoded service, entry and provider tables.
 // A valid reference is only one part of validating a service surface.
+use codecs/sections/calling/access_and_calling_catalog.omg as calls;
 use codecs/sections/structure/module_catalog.omg as catalog;
 use foundation_validation/values/declaration_foundations/entry_policy.omg as policy;
 use {wire}/record_views.omg as views;
@@ -179,6 +180,9 @@ public machine entry_for_execution(
     semantic: @[u8],
     counts: @|catalog|::ModuleSectionCounts,
     tables: @|catalog|::ModuleCatalogTables,
+    calling_abi_signatures: @[|calls|::CallingAbiSignatureRow],
+    calling_policy_requests: @[|calls|::CallingPolicyRequestRow],
+    machines: @[|catalog|::MachineEntryRow],
     names: @[|prefix|::IdentitySlot],
     identity_count: u64,
     target: @[u8]
@@ -186,7 +190,17 @@ public machine entry_for_execution(
     transition identity_count <= names.length {
         false -> 0,
         true -> {
-            let selected: |providers|::ProgramEntryContractRow = selected_contract(semantic, counts, tables, @names[..identity_count], target, true);
+            let selected: |providers|::ProgramEntryContractRow = selected_contract(
+                semantic,
+                counts,
+                tables,
+                calling_abi_signatures,
+                calling_policy_requests,
+                machines,
+                @names[..identity_count],
+                target,
+                true
+            );
             selected.entry
         }
     }
@@ -199,6 +213,9 @@ public machine selected_contract(
     semantic: @[u8],
     counts: @|catalog|::ModuleSectionCounts,
     tables: @|catalog|::ModuleCatalogTables,
+    calling_abi_signatures: @[|calls|::CallingAbiSignatureRow],
+    calling_policy_requests: @[|calls|::CallingPolicyRequestRow],
+    machines: @[|catalog|::MachineEntryRow],
     names: @[|prefix|::IdentitySlot],
     target: @[u8],
     require_policy: bool8
@@ -209,7 +226,17 @@ public machine selected_contract(
         false -> |providers|::ProgramEntryContractRow { .. },
         true -> {
             let row: |providers|::ProgramEntryContractRow = tables.program_entry_contracts[slot];
-            match !require_policy || |policy|::admitted(semantic, counts, tables, names, row.schema_declaration, row.schema_application) {
+            match !require_policy || |policy|::admitted(
+                    semantic,
+                    counts,
+                    tables,
+                    calling_abi_signatures,
+                    calling_policy_requests,
+                    machines,
+                    names,
+                    row.schema_declaration,
+                    row.schema_application
+                ) {
                 true -> row,
                 false -> |providers|::ProgramEntryContractRow { .. }
             }

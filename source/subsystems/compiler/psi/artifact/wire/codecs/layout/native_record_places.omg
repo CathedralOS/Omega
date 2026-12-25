@@ -488,11 +488,11 @@ public data Locals {
     cases: [CaseFields; 64];
     case_count: u64;
     // At most one member per scalar per representable path segment.
-    keys: [FieldKey; 512];
-    members: [Member; 1024];
+    keys: [FieldKey; 2048];
+    members: [Member; 4096];
     member_count: u64;
-    first_member: [u64; 512];
-    scalars: [|places|::ScalarTypeWire; 512];
+    first_member: [u64; 2048];
+    scalars: [|places|::ScalarTypeWire; 2048];
     view_fields: [ViewField; 64];
     view_field_count: u64;
     count: u64;

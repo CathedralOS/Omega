@@ -672,6 +672,7 @@ public machine test_mutable_sum_invalidates_only_the_borrowed_case()
     satisfies ScalarOwnershipTests::run
     crashes? Trap {
     mutable rt_pool: |body|::RuntimeIndexPool;
+    mutable rt_pool_rows: [|body|::RuntimeIndex; 64];
     mutable locals: |homes|::Locals;
     locals.count = 2;
     locals.case_count = 4;
@@ -737,12 +738,30 @@ public machine test_mutable_sum_invalidates_only_the_borrowed_case()
     mutable read: |body|::ScalarOperation;
     read.kind = |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
     read.result.scalar_type = layout.fields[1];
-    |fixtures|::require_true(|body|::read_scalar_projection(@bytes[..], @mutable cursor_position, @mutable read, @locals, @layout, false, @mutable rt_pool));
+    |fixtures|::require_true(|body|::read_scalar_projection(
+        @bytes[..],
+        @mutable cursor_position,
+        @mutable read,
+        @locals,
+        @layout,
+        false,
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
+    ));
     |fixtures|::require_true(cursor_position.offset == bytes.length && read.left == 1 && read.constant == 1);
     |fixtures|::require_true(|homes|::pass_record(@mutable locals, 1, |tags|::ACCESS_MUTABLE_BORROW));
     read.kind = |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
     cursor_position.offset = 0;
-    |fixtures|::require_true(!|body|::read_scalar_projection(@bytes[..], @mutable cursor_position, @mutable read, @locals, @layout, false, @mutable rt_pool));
+    |fixtures|::require_true(!|body|::read_scalar_projection(
+        @bytes[..],
+        @mutable cursor_position,
+        @mutable read,
+        @locals,
+        @layout,
+        false,
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
+    ));
     |fixtures|::require_true(|homes|::field_position(@locals, 1, @path, 23, true) == locals.scalars.length);
     |fixtures|::require_true(|homes|::field_position(@locals, 1, @path, 14, false) == locals.scalars.length);
     |fixtures|::require_true(|homes|::field_position(@locals, 2, @path, 23, true) == 1);
@@ -757,17 +776,18 @@ public machine test_membership_guard_cannot_cross_a_write_to_its_subject()
     satisfies ScalarOwnershipTests::run
     crashes? Trap {
     mutable records: |inputs|::Table;
+    mutable records_rows: [|inputs|::Input; 128];
     mutable ops: [|body|::ScalarOperation; 2];
     ops[0].kind = |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP;
     ops[0].left = 1;
     ops[1].kind = |body|::SCALAR_CALL;
     let arg: |inputs|::Input = |inputs|::Input { place: 2, count: 2, access: |tags|::ACCESS_MUTABLE_BORROW, .. };
-    |fixtures|::require_true(|inputs|::append(@mutable records, @mutable ops[1].record_arguments, arg));
-    |fixtures|::require_true(|body|::fresh_case_test(@ops[..], @records, 0, 0, 2));
-    records.rows[0].place = 1;
-    |fixtures|::require_true(!|body|::fresh_case_test(@ops[..], @records, 0, 0, 2));
-    records.rows[0].access = |tags|::ACCESS_OWNED;
-    |fixtures|::require_true(|body|::fresh_case_test(@ops[..], @records, 0, 0, 2));
+    |fixtures|::require_true(|inputs|::append(@mutable records, @mutable records_rows[..], @mutable ops[1].record_arguments, arg));
+    |fixtures|::require_true(|body|::fresh_case_test(@ops[..], @records, @records_rows[..], 0, 0, 2));
+    records_rows[0].place = 1;
+    |fixtures|::require_true(!|body|::fresh_case_test(@ops[..], @records, @records_rows[..], 0, 0, 2));
+    records_rows[0].access = |tags|::ACCESS_OWNED;
+    |fixtures|::require_true(|body|::fresh_case_test(@ops[..], @records, @records_rows[..], 0, 0, 2));
 }
 
 public machine test_case_requirement_selects_only_a_declared_by_value_parameter()
@@ -829,9 +849,15 @@ public machine test_case_proof_tracks_a_copy_before_a_later_argument_writes()
     satisfies ScalarOwnershipTests::run
     crashes? Trap {
     mutable table: |body|::ScalarBlocks;
+    mutable table_rows: [|body|::ScalarBlock; 128];
+    mutable table_params: [|body|::ScalarValue; 128];
+    mutable table_literals: [u8; 256];
+    mutable table_records_rows: [|inputs|::Input; 128];
+    mutable table_rt_rows: [|body|::RuntimeIndex; 128];
+    mutable table_rr_rows: [|inputs|::RecordResult; 128];
     |body|::reset_blocks(@mutable table);
     table.count = 1;
-    table.rows[0] = |body|::ScalarBlock {
+    table_rows[0] = |body|::ScalarBlock {
         id: 1,
         op_count: 3,
         exit: |body|::ScalarExit::ReturnUnit { edge: 1 },
@@ -856,20 +882,80 @@ public machine test_case_proof_tracks_a_copy_before_a_later_argument_writes()
     };
     ops[2].kind = |body|::SCALAR_CALL;
     let input: |inputs|::Input = |inputs|::Input { place: 1, count: 2, access: |tags|::ACCESS_MUTABLE_BORROW, .. };
-    |fixtures|::require_true(|inputs|::append(@mutable table.records, @mutable ops[2].record_arguments, input));
-    let saved: |conditions|::Term = |sources|::source(@table, @caller, @args[..], @ops[..], 2, 0, 0);
+    |fixtures|::require_true(|inputs|::append(@mutable table.records, @mutable table_records_rows[..], @mutable ops[2].record_arguments, input));
+    let saved: |conditions|::Term = |sources|::source(
+        @table,
+        @table_rows[..],
+        @table_records_rows[..],
+        @table_rt_rows[..],
+        @table_rr_rows[..],
+        @caller,
+        @args[..],
+        @ops[..],
+        2,
+        0,
+        0
+    );
     |fixtures|::require_true(|conditions|::same(saved, |conditions|::Term::Constant { bits: 8 }));
-    |fixtures|::require_true(|sources|::source(@table, @caller, @args[..], @ops[..], 1, 0, 0) in |conditions|::Term::Invalid);
-    table.records.rows[0].access = 0;
-    |fixtures|::require_true(|sources|::source(@table, @caller, @args[..], @ops[..], 2, 0, 0) in |conditions|::Term::Invalid);
-    table.records.rows[0].access = |tags|::ACCESS_MUTABLE_BORROW;
-    table.records.rows[0].via = 3;
-    |fixtures|::require_true(|sources|::source(@table, @caller, @args[..], @ops[..], 2, 0, 0) in |conditions|::Term::Invalid);
-    table.records.rows[0].via = 0;
+    |fixtures|::require_true(|sources|::source(
+        @table,
+        @table_rows[..],
+        @table_records_rows[..],
+        @table_rt_rows[..],
+        @table_rr_rows[..],
+        @caller,
+        @args[..],
+        @ops[..],
+        1,
+        0,
+        0
+    ) in |conditions|::Term::Invalid);
+    table_records_rows[0].access = 0;
+    |fixtures|::require_true(|sources|::source(
+        @table,
+        @table_rows[..],
+        @table_records_rows[..],
+        @table_rt_rows[..],
+        @table_rr_rows[..],
+        @caller,
+        @args[..],
+        @ops[..],
+        2,
+        0,
+        0
+    ) in |conditions|::Term::Invalid);
+    table_records_rows[0].access = |tags|::ACCESS_MUTABLE_BORROW;
+    table_records_rows[0].via = 3;
+    |fixtures|::require_true(|sources|::source(
+        @table,
+        @table_rows[..],
+        @table_records_rows[..],
+        @table_rt_rows[..],
+        @table_rr_rows[..],
+        @caller,
+        @args[..],
+        @ops[..],
+        2,
+        0,
+        0
+    ) in |conditions|::Term::Invalid);
+    table_records_rows[0].via = 0;
     table.record_results.count = 1;
-    table.record_results.rows[0].place = 2;
+    table_rr_rows[0].place = 2;
     ops[2].record_result_slot = 1u16;
-    |fixtures|::require_true(|sources|::source(@table, @caller, @args[..], @ops[..], 2, 0, 0) in |conditions|::Term::Invalid);
+    |fixtures|::require_true(|sources|::source(
+        @table,
+        @table_rows[..],
+        @table_records_rows[..],
+        @table_rt_rows[..],
+        @table_rr_rows[..],
+        @caller,
+        @args[..],
+        @ops[..],
+        2,
+        0,
+        0
+    ) in |conditions|::Term::Invalid);
 }
 
 public machine test_linear_place_moves_and_refuses_discard_root()
@@ -1128,8 +1214,9 @@ public machine test_record_inputs_shared_borrow_element_projection_twins()
     satisfies ScalarOwnershipTests::run
     crashes? Trap {
     mutable table: |inputs|::Table;
+    mutable table_rows: [|inputs|::Input; 128];
     // Actual at slot 0: shared borrow of a 2-slot element (e.g. [CopySum; 2][0]).
-    table.rows[0] = |inputs|::Input {
+    table_rows[0] = |inputs|::Input {
         place: 1u64,
         storage: 7u64,
         count: 2u64,
@@ -1138,7 +1225,7 @@ public machine test_record_inputs_shared_borrow_element_projection_twins()
         ..
     };
     // Formal at slot 1: whole 2-slot shared-borrow parameter of storage 7.
-    table.rows[1] = |inputs|::Input {
+    table_rows[1] = |inputs|::Input {
         place: 2u64,
         storage: 7u64,
         count: 2u64,
@@ -1149,14 +1236,14 @@ public machine test_record_inputs_shared_borrow_element_projection_twins()
     let actual_span: |inputs|::Span = |inputs|::Span { first: 0u16, count: 1u16, fields: 2u16, .. };
     let formal_span: |inputs|::Span = |inputs|::Span { first: 1u16, count: 1u16, fields: 2u16, .. };
     // Positive: matching storage and width inside owner_width passes.
-    |fixtures|::require_true(|inputs|::matches(@table, actual_span, formal_span));
+    |fixtures|::require_true(|inputs|::matches(@table, @table_rows[..], actual_span, formal_span));
     // Negative twin 1: mismatched storage fails closed.
-    table.rows[1].storage = 8u64;
-    |fixtures|::require_true(!|inputs|::matches(@table, actual_span, formal_span));
-    table.rows[1].storage = 7u64;
+    table_rows[1].storage = 8u64;
+    |fixtures|::require_true(!|inputs|::matches(@table, @table_rows[..], actual_span, formal_span));
+    table_rows[1].storage = 7u64;
     // Negative twin 2: out-of-bounds projection width fails closed.
-    table.rows[0].projection.position = 4u64;
-    |fixtures|::require_true(!|inputs|::matches(@table, actual_span, formal_span));
+    table_rows[0].projection.position = 4u64;
+    |fixtures|::require_true(!|inputs|::matches(@table, @table_rows[..], actual_span, formal_span));
 }
 
 public machine test_copy_member_local_affine_sum_and_pass_record_element_twins()

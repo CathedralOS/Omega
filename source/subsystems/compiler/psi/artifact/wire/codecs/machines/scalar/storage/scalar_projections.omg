@@ -103,7 +103,8 @@ public machine read_scalar_projection(
     locals: @|local_records|::Locals,
     layout: @|scalar|::FieldLayout,
     entry: bool8,
-    runtime_indices: @mutable |scalar|::RuntimeIndexPool
+    runtime_indices: @mutable |scalar|::RuntimeIndexPool,
+    rt_rows: @mutable [|scalar|::RuntimeIndex]
 ) -> bool8 {
     let store: bool8 = operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
     let observe: bool8 = |scalar|::storage_observation(operation.kind);
@@ -215,6 +216,7 @@ public machine read_scalar_projection(
                             operation.right = stored.value;
                             |scalar|::alloc_runtime_index(
                                 runtime_indices,
+                                rt_rows,
                                 @mutable operation.runtime_index_slot,
                                 |scalar|::RuntimeIndex {
                                     value: value,
@@ -247,6 +249,7 @@ public machine read_scalar_projection(
                     operation.left = place;
                     |scalar|::alloc_runtime_index(
                         runtime_indices,
+                        rt_rows,
                         @mutable operation.runtime_index_slot,
                         |scalar|::RuntimeIndex {
                             value: value,

@@ -131,8 +131,33 @@ public machine test_rust_folded_self_call()
         mutable sites: [|body|::CallSite; 0];
         mutable arguments: [u64; 2];
         mutable table: |body|::ScalarBlocks;
+        mutable table_rows: [|body|::ScalarBlock; 128];
+        mutable table_params: [|body|::ScalarValue; 128];
+        mutable table_literals: [u8; 256];
+        mutable table_records_rows: [|inputs|::Input; 128];
+        mutable table_rt_rows: [|body|::RuntimeIndex; 128];
+        mutable table_rr_rows: [|inputs|::RecordResult; 128];
         |body|::reset_blocks(@mutable table);
-        |body|::read(data, 63, 2, 0, 63, @mutable types[..], @mutable params[..], @mutable ops[..], @sites[..], @mutable arguments[..], 0, @mutable table)
+        |body|::read(
+            data,
+            63,
+            2,
+            0,
+            63,
+            @mutable types[..],
+            @mutable params[..],
+            @mutable ops[..],
+            @sites[..],
+            @mutable arguments[..],
+            0,
+            @mutable table,
+            @mutable table_rows[..],
+            @mutable table_params[..],
+            @mutable table_literals[..],
+            @mutable table_records_rows[..],
+            @mutable table_rt_rows[..],
+            @mutable table_rr_rows[..]
+        )
     }
 }
 
@@ -228,6 +253,12 @@ public machine test_rust_folded_mutual_call()
         mutable sites: [|body|::CallSite; 0];
         mutable arguments: [u64; 3];
         mutable table: |body|::ScalarBlocks;
+        mutable table_rows: [|body|::ScalarBlock; 128];
+        mutable table_params: [|body|::ScalarValue; 128];
+        mutable table_literals: [u8; 256];
+        mutable table_records_rows: [|inputs|::Input; 128];
+        mutable table_rt_rows: [|body|::RuntimeIndex; 128];
+        mutable table_rr_rows: [|inputs|::RecordResult; 128];
         |body|::reset_blocks(@mutable table);
         |body|::read_for_linking(
             data,
@@ -242,6 +273,12 @@ public machine test_rust_folded_mutual_call()
             @mutable arguments[..],
             0,
             @mutable table,
+            @mutable table_rows[..],
+            @mutable table_params[..],
+            @mutable table_literals[..],
+            @mutable table_records_rows[..],
+            @mutable table_rt_rows[..],
+            @mutable table_rr_rows[..],
             heads
         )
     }
@@ -253,9 +290,10 @@ public machine test_forwarded_reference_origins_use_checked_argument_order()
     let params: |inputs|::Span = |inputs|::Span { count: 2, .. };
     let args: |inputs|::Span = |inputs|::Span { first: 2, count: 2, .. };
     mutable table: |inputs|::Table;
+    mutable table_rows: [|inputs|::Input; 128];
     table.count = 4;
-    table.rows[2] = |inputs|::Input { place: 2, access: |tags|::ACCESS_MUTABLE_BORROW, .. };
-    table.rows[3] = |inputs|::Input { place: 1, access: |tags|::ACCESS_SHARED_BORROW, .. };
+    table_rows[2] = |inputs|::Input { place: 2, access: |tags|::ACCESS_MUTABLE_BORROW, .. };
+    table_rows[3] = |inputs|::Input { place: 1, access: |tags|::ACCESS_SHARED_BORROW, .. };
     let result: |inputs|::RecordResult = |inputs|::RecordResult { reference: true, place: 5, .. };
     mutable callee: |inputs|::Origins;
     callee.declared = |sets|::single(1);
@@ -263,30 +301,31 @@ public machine test_forwarded_reference_origins_use_checked_argument_order()
     caller.declared = |sets|::single(2);
     caller.sources = |sets|::single(5);
     |fixtures|::require_true(!|inputs|::complete(@caller));
-    |fixtures|::require_true(|inputs|::forward_origins(@mutable caller, @table, params, result, args, callee));
+    |fixtures|::require_true(|inputs|::forward_origins(@mutable caller, @table, @table_rows[..], params, result, args, callee));
     |fixtures|::require_true(|inputs|::complete(@caller));
     caller.declared = |sets|::single(1);
     |fixtures|::require_true(!|inputs|::complete(@caller));
     // Another exit returns the first parameter directly. Both origins
     // must be present even if the call contributed only the second.
     caller.sources = |sets|::set(|sets|::single(1), 5, true);
-    |fixtures|::require_true(|inputs|::forward_origins(@mutable caller, @table, params, result, args, callee));
+    |fixtures|::require_true(|inputs|::forward_origins(@mutable caller, @table, @table_rows[..], params, result, args, callee));
     |fixtures|::require_true(!|inputs|::complete(@caller));
     caller.declared = |sets|::set(caller.declared, 2, true);
     |fixtures|::require_true(|inputs|::complete(@caller));
     // Neither a local home nor a missing argument can escape.
     caller.sources = |sets|::single(5);
-    table.rows[2].place = 4;
-    |fixtures|::require_true(!|inputs|::forward_origins(@mutable caller, @table, params, result, args, callee));
+    table_rows[2].place = 4;
+    |fixtures|::require_true(!|inputs|::forward_origins(@mutable caller, @table, @table_rows[..], params, result, args, callee));
     caller.sources = |sets|::single(5);
     callee.declared = |sets|::single(3);
-    |fixtures|::require_true(!|inputs|::forward_origins(@mutable caller, @table, params, result, args, callee));
+    |fixtures|::require_true(!|inputs|::forward_origins(@mutable caller, @table, @table_rows[..], params, result, args, callee));
 }
 
 public machine test_write_only_loans_allow_replacement_without_read_access()
     satisfies ScalarCallsTests::run
     crashes? Trap {
     mutable rt_pool: |body|::RuntimeIndexPool;
+    mutable rt_pool_rows: [|body|::RuntimeIndex; 64];
     let write: u8 = |tags|::ACCESS_WRITE_ONLY_BORROW;
     let shared: u8 = |tags|::ACCESS_SHARED_BORROW;
     let exclusive: u8 = |tags|::ACCESS_MUTABLE_BORROW;
@@ -353,16 +392,35 @@ public machine test_write_only_loans_allow_replacement_without_read_access()
         @locals,
         @layout,
         true,
-        @mutable rt_pool
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
     ));
     cursor_position.offset = 0;
     operation.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
     locals.slots[1].access = shared;
-    |fixtures|::require_true(!|body|::read_scalar_projection(@wire[..], @mutable cursor_position, @mutable operation, @locals, @layout, true, @mutable rt_pool));
+    |fixtures|::require_true(!|body|::read_scalar_projection(
+        @wire[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @layout,
+        true,
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
+    ));
     cursor_position.offset = 0;
     operation.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
     locals.slots[1].access = write;
-    |fixtures|::require_true(|body|::read_scalar_projection(@wire[..], @mutable cursor_position, @mutable operation, @locals, @layout, true, @mutable rt_pool));
+    |fixtures|::require_true(|body|::read_scalar_projection(
+        @wire[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @layout,
+        true,
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
+    ));
     |fixtures|::require_true(operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && operation.left == 2 && operation.right == 9 && cursor_position.offset == wire.length);
     // A write-only record reference can be reborrowed at a call,
     // but a scalar store must not reinterpret its first field.
@@ -370,12 +428,30 @@ public machine test_write_only_loans_allow_replacement_without_read_access()
     locals.slots[1].origin = 1;
     cursor_position.offset = 0;
     operation.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
-    |fixtures|::require_true(!|body|::read_scalar_projection(@wire[..], @mutable cursor_position, @mutable operation, @locals, @layout, true, @mutable rt_pool));
+    |fixtures|::require_true(!|body|::read_scalar_projection(
+        @wire[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @layout,
+        true,
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
+    ));
     |fixtures|::require_true(!|homes|::finish_reference(@mutable locals, 2, true));
     |fixtures|::require_true(|homes|::finish_reference(@mutable locals, 2, false));
     cursor_position.offset = 0;
     operation.kind = |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
-    |fixtures|::require_true(!|body|::read_scalar_projection(@wire[..], @mutable cursor_position, @mutable operation, @locals, @layout, true, @mutable rt_pool));
+    |fixtures|::require_true(!|body|::read_scalar_projection(
+        @wire[..],
+        @mutable cursor_position,
+        @mutable operation,
+        @locals,
+        @layout,
+        true,
+        @mutable rt_pool,
+        @mutable rt_pool_rows[..]
+    ));
 }
 
 public machine test_returned_reference_checks_the_exact_borrow_and_ends_once()
@@ -454,8 +530,14 @@ public machine test_call_compares_all_structural_result_fields_in_declaration_or
     satisfies ScalarCallsTests::run
     crashes? Trap {
     mutable blocks: |body|::ScalarBlocks;
+    mutable blocks_rows: [|body|::ScalarBlock; 128];
+    mutable blocks_params: [|body|::ScalarValue; 128];
+    mutable blocks_literals: [u8; 256];
+    mutable blocks_records_rows: [|inputs|::Input; 128];
+    mutable blocks_rt_rows: [|body|::RuntimeIndex; 128];
+    mutable blocks_rr_rows: [|inputs|::RecordResult; 128];
     blocks.count = 1;
-    blocks.rows[0] = |body|::ScalarBlock { id: 1, op_count: 1, .. };
+    blocks_rows[0] = |body|::ScalarBlock { id: 1, op_count: 1, .. };
     mutable caller: |body|::ScalarBodyResult = |body|::ScalarBodyResult { ok: true, block_count: 1, operation_count: 1, .. };
     caller.layout.fields[2] = |body|::unsigned_type(8);
     caller.layout.fields[3] = |body|::signed_type(32);
@@ -467,20 +549,84 @@ public machine test_call_compares_all_structural_result_fields_in_declaration_or
     mutable ops: [|body|::ScalarOperation; 1];
     ops[0].kind = |body|::SCALAR_CALL;
     blocks.record_results.count = 1;
-    blocks.record_results.rows[0] = |inputs|::RecordResult { place: 5, storage: 7, first: 2, count: 2, .. };
+    blocks_rr_rows[0] = |inputs|::RecordResult { place: 5, storage: 7, first: 2, count: 2, .. };
     ops[0].record_result_slot = 1u16;
     ops[0].result.scalar_type = |body|::unit_result_type();
     mutable args: [u64; 1];
     mutable params: [|body|::ScalarValue; 1];
-    |fixtures|::require_true(|body|::call_at("", @caller, @callee, @blocks, @params[..0], @ops[..], @params[..0], @args[..0], 0, false));
+    |fixtures|::require_true(|body|::call_at(
+        "",
+        @caller,
+        @callee,
+        @blocks,
+        @blocks_rows[..],
+        @blocks_params[..],
+        @blocks_records_rows[..],
+        @blocks_rt_rows[..],
+        @blocks_rr_rows[..],
+        @params[..0],
+        @ops[..],
+        @params[..0],
+        @args[..0],
+        0,
+        false
+    ));
     callee.layout.fields[1] = |body|::unsigned_type(32);
-    |fixtures|::require_true(!|body|::call_at("", @caller, @callee, @blocks, @params[..0], @ops[..], @params[..0], @args[..0], 0, false));
+    |fixtures|::require_true(!|body|::call_at(
+        "",
+        @caller,
+        @callee,
+        @blocks,
+        @blocks_rows[..],
+        @blocks_params[..],
+        @blocks_records_rows[..],
+        @blocks_rt_rows[..],
+        @blocks_rr_rows[..],
+        @params[..0],
+        @ops[..],
+        @params[..0],
+        @args[..0],
+        0,
+        false
+    ));
     callee.layout.fields[1] = caller.layout.fields[3];
     callee.record_result.count = 1;
-    |fixtures|::require_true(!|body|::call_at("", @caller, @callee, @blocks, @params[..0], @ops[..], @params[..0], @args[..0], 0, false));
+    |fixtures|::require_true(!|body|::call_at(
+        "",
+        @caller,
+        @callee,
+        @blocks,
+        @blocks_rows[..],
+        @blocks_params[..],
+        @blocks_records_rows[..],
+        @blocks_rt_rows[..],
+        @blocks_rr_rows[..],
+        @params[..0],
+        @ops[..],
+        @params[..0],
+        @args[..0],
+        0,
+        false
+    ));
     callee.record_result.count = 2;
-    blocks.record_results.rows[0].first = 63;
-    |fixtures|::require_true(!|body|::call_at("", @caller, @callee, @blocks, @params[..0], @ops[..], @params[..0], @args[..0], 0, false));
+    blocks_rr_rows[0].first = 63;
+    |fixtures|::require_true(!|body|::call_at(
+        "",
+        @caller,
+        @callee,
+        @blocks,
+        @blocks_rows[..],
+        @blocks_params[..],
+        @blocks_records_rows[..],
+        @blocks_rt_rows[..],
+        @blocks_rr_rows[..],
+        @params[..0],
+        @ops[..],
+        @params[..0],
+        @args[..0],
+        0,
+        false
+    ));
 }
 
 // The two canonical requirements from unsigned_64bit_bitwise_and_mask_bound
@@ -493,11 +639,17 @@ public machine test_call_uses_only_the_guard_proved_on_this_path()
     let flag: |body|::ScalarType = |body|::boolean_type();
     let params: [|body|::ScalarValue; 1] = [|body|::ScalarValue { id: 1, scalar_type: word }];
     mutable rows: |body|::ScalarBlocks;
+    mutable rows_rows: [|body|::ScalarBlock; 128];
+    mutable rows_params: [|body|::ScalarValue; 128];
+    mutable rows_literals: [u8; 256];
+    mutable rows_records_rows: [|inputs|::Input; 128];
+    mutable rows_rt_rows: [|body|::RuntimeIndex; 128];
+    mutable rows_rr_rows: [|inputs|::RecordResult; 128];
     |body|::reset_blocks(@mutable rows);
     rows.count = 4;
     rows.param_count = 1;
-    rows.params[0] = |body|::ScalarValue { id: 6, scalar_type: flag };
-    rows.rows[0] = |body|::ScalarBlock {
+    rows_params[0] = |body|::ScalarValue { id: 6, scalar_type: flag };
+    rows_rows[0] = |body|::ScalarBlock {
         id: 1,
         op_count: 4,
         exit: |body|::ScalarExit::Conditional {
@@ -509,21 +661,21 @@ public machine test_call_uses_only_the_guard_proved_on_this_path()
     };
     let yes: |body|::ScalarSuccessor = |body|::ScalarSuccessor { edge: 3, target: 3, .. };
     let no: |body|::ScalarSuccessor = |body|::ScalarSuccessor { edge: 4, target: 4, .. };
-    rows.rows[1] = |body|::ScalarBlock {
+    rows_rows[1] = |body|::ScalarBlock {
         id: 2,
         param_count: 1,
         first_op: 4,
         exit: |body|::ScalarExit::Conditional { condition: 6, when_true: yes, when_false: no },
         ..
     };
-    rows.rows[2] = |body|::ScalarBlock {
+    rows_rows[2] = |body|::ScalarBlock {
         id: 3,
         first_op: 4,
         op_count: 1,
         exit: |body|::ScalarExit::ReturnUnit { edge: 5 },
         ..
     };
-    rows.rows[3] = |body|::ScalarBlock {
+    rows_rows[3] = |body|::ScalarBlock {
         id: 4,
         first_op: 5,
         exit: |body|::ScalarExit::ReturnUnit { edge: 6 },
@@ -585,20 +737,100 @@ public machine test_call_uses_only_the_guard_proved_on_this_path()
     };
     ops[4].result.scalar_type = |body|::unit_result_type();
     mutable args: [u64; 3] = [5, 4, 1];
-    |fixtures|::require_true(|body|::call_at(@requirements[..], @caller, @callee, @rows, @params[..], @ops[..], @params[..], @args[..], 4, false));
+    |fixtures|::require_true(|body|::call_at(
+        @requirements[..],
+        @caller,
+        @callee,
+        @rows,
+        @rows_rows[..],
+        @rows_params[..],
+        @rows_records_rows[..],
+        @rows_rt_rows[..],
+        @rows_rr_rows[..],
+        @params[..],
+        @ops[..],
+        @params[..],
+        @args[..],
+        4,
+        false
+    ));
     // A weaker comparison, an ambiguous transfer, the opposite branch
     // and an extra incoming jump each leave part of the obligation open.
     ops[0].constant = 39;
-    |fixtures|::require_true(!|body|::call_at(@requirements[..], @caller, @callee, @rows, @params[..], @ops[..], @params[..], @args[..], 4, false));
+    |fixtures|::require_true(!|body|::call_at(
+        @requirements[..],
+        @caller,
+        @callee,
+        @rows,
+        @rows_rows[..],
+        @rows_params[..],
+        @rows_records_rows[..],
+        @rows_rt_rows[..],
+        @rows_rr_rows[..],
+        @params[..],
+        @ops[..],
+        @params[..],
+        @args[..],
+        4,
+        false
+    ));
     ops[0].constant = 40;
     args[1] = 5;
-    |fixtures|::require_true(!|body|::call_at(@requirements[..], @caller, @callee, @rows, @params[..], @ops[..], @params[..], @args[..], 4, false));
+    |fixtures|::require_true(!|body|::call_at(
+        @requirements[..],
+        @caller,
+        @callee,
+        @rows,
+        @rows_rows[..],
+        @rows_params[..],
+        @rows_records_rows[..],
+        @rows_rt_rows[..],
+        @rows_rr_rows[..],
+        @params[..],
+        @ops[..],
+        @params[..],
+        @args[..],
+        4,
+        false
+    ));
     args[1] = 4;
-    rows.rows[1].exit = |body|::ScalarExit::Conditional { condition: 6, when_true: no, when_false: yes };
-    |fixtures|::require_true(!|body|::call_at(@requirements[..], @caller, @callee, @rows, @params[..], @ops[..], @params[..], @args[..], 4, false));
-    rows.rows[1].exit = |body|::ScalarExit::Conditional { condition: 6, when_true: yes, when_false: no };
-    rows.rows[3].exit = |body|::ScalarExit::Jump { successor: |body|::ScalarSuccessor { edge: 6, target: 3,.. } };
-    |fixtures|::require_true(!|body|::call_at(@requirements[..], @caller, @callee, @rows, @params[..], @ops[..], @params[..], @args[..], 4, false));
+    rows_rows[1].exit = |body|::ScalarExit::Conditional { condition: 6, when_true: no, when_false: yes };
+    |fixtures|::require_true(!|body|::call_at(
+        @requirements[..],
+        @caller,
+        @callee,
+        @rows,
+        @rows_rows[..],
+        @rows_params[..],
+        @rows_records_rows[..],
+        @rows_rt_rows[..],
+        @rows_rr_rows[..],
+        @params[..],
+        @ops[..],
+        @params[..],
+        @args[..],
+        4,
+        false
+    ));
+    rows_rows[1].exit = |body|::ScalarExit::Conditional { condition: 6, when_true: yes, when_false: no };
+    rows_rows[3].exit = |body|::ScalarExit::Jump { successor: |body|::ScalarSuccessor { edge: 6, target: 3,.. } };
+    |fixtures|::require_true(!|body|::call_at(
+        @requirements[..],
+        @caller,
+        @callee,
+        @rows,
+        @rows_rows[..],
+        @rows_params[..],
+        @rows_records_rows[..],
+        @rows_rt_rows[..],
+        @rows_rr_rows[..],
+        @params[..],
+        @ops[..],
+        @params[..],
+        @args[..],
+        4,
+        false
+    ));
 }
 
 // Extend the checked tick fixture with the same service in the optional
@@ -665,6 +897,12 @@ public machine test_native_service_reach_matches_both_contract_lists()
         synchronous: u64
     ) -> bool8 {
         mutable table: |body|::ScalarBlocks;
+        mutable table_rows: [|body|::ScalarBlock; 128];
+        mutable table_params: [|body|::ScalarValue; 128];
+        mutable table_literals: [u8; 256];
+        mutable table_records_rows: [|inputs|::Input; 128];
+        mutable table_rt_rows: [|body|::RuntimeIndex; 128];
+        mutable table_rr_rows: [|inputs|::RecordResult; 128];
         mutable types: [u32; 1];
         mutable params: [|body|::ScalarValue; 1];
         mutable ops: [|body|::ScalarOperation; 2];
@@ -689,6 +927,12 @@ public machine test_native_service_reach_matches_both_contract_lists()
             @mutable args[..],
             0,
             @mutable table,
+            @mutable table_rows[..],
+            @mutable table_params[..],
+            @mutable table_literals[..],
+            @mutable table_records_rows[..],
+            @mutable table_rt_rows[..],
+            @mutable table_rr_rows[..],
             @mutable heads[..],
             true,
             @rows[..0],
@@ -702,8 +946,14 @@ public machine test_calls_preserve_scalar_qualifications_in_both_directions()
     satisfies ScalarCallsTests::run
     crashes? Trap {
     mutable blocks: |body|::ScalarBlocks;
+    mutable blocks_rows: [|body|::ScalarBlock; 128];
+    mutable blocks_params: [|body|::ScalarValue; 128];
+    mutable blocks_literals: [u8; 256];
+    mutable blocks_records_rows: [|inputs|::Input; 128];
+    mutable blocks_rt_rows: [|body|::RuntimeIndex; 128];
+    mutable blocks_rr_rows: [|inputs|::RecordResult; 128];
     blocks.count = 1;
-    blocks.rows[0] = |body|::ScalarBlock { id: 1, op_count: 1, .. };
+    blocks_rows[0] = |body|::ScalarBlock { id: 1, op_count: 1, .. };
     let caller: |body|::ScalarBodyResult = |body|::ScalarBodyResult {
         ok: true,
         block_count: 1,
@@ -722,12 +972,60 @@ public machine test_calls_preserve_scalar_qualifications_in_both_directions()
     ops[0].argument_count = 1;
     ops[0].result = |body|::ScalarValue { id: 4, scalar_type: word };
     let args: [u64; 1] = [1];
-    |fixtures|::require_true(|body|::call_at("", @caller, @callee, @blocks, @actual[..], @ops[..], @formal[..], @args[..], 0, false));
+    |fixtures|::require_true(|body|::call_at(
+        "",
+        @caller,
+        @callee,
+        @blocks,
+        @blocks_rows[..],
+        @blocks_params[..],
+        @blocks_records_rows[..],
+        @blocks_rt_rows[..],
+        @blocks_rr_rows[..],
+        @actual[..],
+        @ops[..],
+        @formal[..],
+        @args[..],
+        0,
+        false
+    ));
     formal[0].scalar_type.qualifications = 0;
-    |fixtures|::require_true(!|body|::call_at("", @caller, @callee, @blocks, @actual[..], @ops[..], @formal[..], @args[..], 0, false));
+    |fixtures|::require_true(!|body|::call_at(
+        "",
+        @caller,
+        @callee,
+        @blocks,
+        @blocks_rows[..],
+        @blocks_params[..],
+        @blocks_records_rows[..],
+        @blocks_rt_rows[..],
+        @blocks_rr_rows[..],
+        @actual[..],
+        @ops[..],
+        @formal[..],
+        @args[..],
+        0,
+        false
+    ));
     formal[0].scalar_type = word;
     ops[0].result.scalar_type.qualifications = 38;
-    |fixtures|::require_true(!|body|::call_at("", @caller, @callee, @blocks, @actual[..], @ops[..], @formal[..], @args[..], 0, false));
+    |fixtures|::require_true(!|body|::call_at(
+        "",
+        @caller,
+        @callee,
+        @blocks,
+        @blocks_rows[..],
+        @blocks_params[..],
+        @blocks_records_rows[..],
+        @blocks_rt_rows[..],
+        @blocks_rr_rows[..],
+        @actual[..],
+        @ops[..],
+        @formal[..],
+        @args[..],
+        0,
+        false
+    ));
     mutable output: [u8; 20];
     |fixtures|::require_true(|body|::write_value_decl(@mutable output[..], 0, actual[0]).ok && output[12] == 37);
 }
@@ -808,14 +1106,16 @@ public machine test_closed_machine_application_checks_both_sides_of_the_call()
         };
         let body: |body|::ScalarBodyResult = |body|::ScalarBodyResult { operation_count: 1, site_count: 1, .. };
         mutable records: |inputs|::Table;
+        mutable records_rows: [|inputs|::Input; 128];
         mutable selections: |callbacks|::SelectionPool;
+        mutable selection_rows: [|callbacks|::Selection; 8];
         mutable effects: |callbacks|::Effects;
         transition {
             header.status != |decl|::CALLABLE_OK || header.next_offset != 112 -> |callbacks|::Selection { .. },
-            !|callbacks|::read(input, @mutable cursor_position, @header.declaration, @mutable ops[..], @body, @records, @mutable selections, @mutable effects) ->
+            !|callbacks|::read(input, @mutable cursor_position, @header.declaration, @mutable ops[..], @body, @records, @records_rows[..], @mutable selections, @mutable selection_rows[..], @mutable effects) ->
                 |callbacks|::Selection { .. },
             cursor_position.offset != input.length || !effects.terminates || effects.crashes != 0 -> |callbacks|::Selection { .. },
-            _ -> |callbacks|::get_selection(@selections, ops[0].selection_slot)
+            _ -> |callbacks|::get_selection(@selections, @selection_rows[..], ops[0].selection_slot)
         }
     }
 }
@@ -869,9 +1169,10 @@ public machine test_closed_callbacks_project_the_selected_formal_through_each_ca
         let header: |decl|::DecodeMachineDeclResult = |decl|::decode_machine_declaration(input, 1, @mutable types[..]);
         mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: header.next_offset, .. };
         mutable records: |inputs|::Table;
+        mutable records_rows: [|inputs|::Input; 128];
         records.count = 2;
-        records.rows[0] = |inputs|::Input { place: 1, count: 1, access: |tags|::ACCESS_MUTABLE_BORROW, .. };
-        records.rows[1] = |inputs|::Input { place: place, count: 1, access: access, .. };
+        records_rows[0] = |inputs|::Input { place: 1, count: 1, access: |tags|::ACCESS_MUTABLE_BORROW, .. };
+        records_rows[1] = |inputs|::Input { place: place, count: 1, access: access, .. };
         mutable ops: [|body|::ScalarOperation; 2];
         ops[0] = |body|::ScalarOperation {
             id: 1,
@@ -891,13 +1192,14 @@ public machine test_closed_callbacks_project_the_selected_formal_through_each_ca
         body.layout.parameters.start = 1;
         body.layout.parameters.span.count = 1;
         mutable selections: |callbacks|::SelectionPool;
+        mutable selection_rows: [|callbacks|::Selection; 8];
         mutable effects: |callbacks|::Effects;
         transition {
             header.status != |decl|::CALLABLE_OK || cursor_position.offset != 113 -> |callbacks|::Selection { .. },
-            !|callbacks|::read(input, @mutable cursor_position, @header.declaration, @mutable ops[..], @body, @records, @mutable selections, @mutable effects) ->
+            !|callbacks|::read(input, @mutable cursor_position, @header.declaration, @mutable ops[..], @body, @records, @records_rows[..], @mutable selections, @mutable selection_rows[..], @mutable effects) ->
                 |callbacks|::Selection { .. },
             cursor_position.offset != input.length || !effects.terminates || effects.crashes != 0 || effects.writes != 1 -> |callbacks|::Selection { .. },
-            _ -> |callbacks|::get_selection(@selections, ops[1].selection_slot)
+            _ -> |callbacks|::get_selection(@selections, @selection_rows[..], ops[1].selection_slot)
         }
     }
 }
@@ -954,29 +1256,33 @@ public machine test_record_inputs_allow_320_fields_and_forwards_result_allows_re
     satisfies ScalarCallsTests::run
     crashes? Trap {
     mutable table: |inputs|::Table;
+    mutable table_rows: [|inputs|::Input; 128];
     mutable span: |inputs|::Span;
-    |fixtures|::require_true(|inputs|::append(@mutable table, @mutable span, |inputs|::Input { place: 1, count: 263,.. }));
-    |fixtures|::require_true(!|inputs|::append(@mutable table, @mutable span, |inputs|::Input { place: 2, count: 250,.. }));
+    |fixtures|::require_true(|inputs|::append(@mutable table, @mutable table_rows[..], @mutable span, |inputs|::Input { place: 1, count: 263,.. }));
+    |fixtures|::require_true(|inputs|::append(@mutable table, @mutable table_rows[..], @mutable span, |inputs|::Input { place: 2, count: 250,.. }));
+    |fixtures|::require_true(!|inputs|::append(@mutable table, @mutable table_rows[..], @mutable span, |inputs|::Input { place: 3, count: 1536,.. }));
 
     mutable ops: [|body|::ScalarOperation; 2];
     ops[0].kind = |body|::UNIT_CALL;
     ops[1].kind = |structural|::OP_RELEASE_REFERENCE;
     mutable rr_pool_c: |body|::RecordResultPool;
+    mutable rr_pool_c_rows: [|inputs|::RecordResult; 64];
     let unit_block: |body|::ScalarBlock = |body|::ScalarBlock {
         id: 1,
         first_param: 0,
         param_count: 0,
         first_op: 0,
         op_count: 2,
-        exit: |body|::ScalarExit::ReturnUnit { edge: 1 }
+        exit: |body|::ScalarExit::ReturnUnit { edge: 1 },
+        ..
     };
-    |fixtures|::require_true(|call_linking|::forwards_result(unit_block, @rr_pool_c, @ops[..], ops[0], 0));
+    |fixtures|::require_true(|call_linking|::forwards_result(unit_block, @rr_pool_c, @rr_pool_c_rows[..], @ops[..], ops[0], 0));
     ops[1].kind = |body|::INTEGER_CONSTANT;
-    |fixtures|::require_true(!|call_linking|::forwards_result(unit_block, @rr_pool_c, @ops[..], ops[0], 0));
+    |fixtures|::require_true(!|call_linking|::forwards_result(unit_block, @rr_pool_c, @rr_pool_c_rows[..], @ops[..], ops[0], 0));
 
     ops[0].kind = |body|::SCALAR_CALL;
     rr_pool_c.count = 1;
-    rr_pool_c.rows[0] = |inputs|::RecordResult { place: 4, storage: 9, .. };
+    rr_pool_c_rows[0] = |inputs|::RecordResult { place: 4, storage: 9, .. };
     ops[0].record_result_slot = 1u16;
     ops[1].kind = |structural|::OP_RELEASE_REFERENCE;
     let struct_block: |body|::ScalarBlock = |body|::ScalarBlock {
@@ -985,18 +1291,20 @@ public machine test_record_inputs_allow_320_fields_and_forwards_result_allows_re
         param_count: 0,
         first_op: 0,
         op_count: 2,
-        exit: |body|::ScalarExit::ReturnStructural { edge: 2, source: 4 }
+        exit: |body|::ScalarExit::ReturnStructural { edge: 2, source: 4 },
+        ..
     };
-    |fixtures|::require_true(|call_linking|::forwards_result(struct_block, @rr_pool_c, @ops[..], ops[0], 0));
+    |fixtures|::require_true(|call_linking|::forwards_result(struct_block, @rr_pool_c, @rr_pool_c_rows[..], @ops[..], ops[0], 0));
     let wrong_source: |body|::ScalarBlock = |body|::ScalarBlock {
         id: 3,
         first_param: 0,
         param_count: 0,
         first_op: 0,
         op_count: 2,
-        exit: |body|::ScalarExit::ReturnStructural { edge: 3, source: 5 }
+        exit: |body|::ScalarExit::ReturnStructural { edge: 3, source: 5 },
+        ..
     };
-    |fixtures|::require_true(!|call_linking|::forwards_result(wrong_source, @rr_pool_c, @ops[..], ops[0], 0));
+    |fixtures|::require_true(!|call_linking|::forwards_result(wrong_source, @rr_pool_c, @rr_pool_c_rows[..], @ops[..], ops[0], 0));
 }
 
 public machine test_flattened_fields_are_independent_of_place_count()
@@ -1016,7 +1324,9 @@ public machine test_flattened_fields_are_independent_of_place_count()
     };
     |fixtures|::require_true(|field_layout|::field_layout(@locals, @mutable layout));
     |fixtures|::require_true(layout.field_count == 512 && |body|::same_type(|body|::local_field_type(@layout, 2, 255), |body|::unsigned_type(32)));
-    locals.total = 513;
+    locals.total = 1141;
+    |fixtures|::require_true(|field_layout|::field_layout(@locals, @mutable layout));
+    locals.total = 2049;
     |fixtures|::require_true(!|field_layout|::field_layout(@locals, @mutable layout));
     locals.total = 512;
     locals.count = 257;
@@ -1035,9 +1345,15 @@ public machine test_guarded_comparison_proves_only_matching_relation_and_type()
     ];
     let args: [u64; 0] = [];
     mutable rows: |body|::ScalarBlocks;
+    mutable rows_rows: [|body|::ScalarBlock; 128];
+    mutable rows_params: [|body|::ScalarValue; 128];
+    mutable rows_literals: [u8; 256];
+    mutable rows_records_rows: [|inputs|::Input; 128];
+    mutable rows_rt_rows: [|body|::RuntimeIndex; 128];
+    mutable rows_rr_rows: [|inputs|::RecordResult; 128];
     |body|::reset_blocks(@mutable rows);
     rows.count = 3;
-    rows.rows[0] = |body|::ScalarBlock {
+    rows_rows[0] = |body|::ScalarBlock {
         id: 1,
         op_count: 1,
         exit: |body|::ScalarExit::Conditional {
@@ -1047,13 +1363,13 @@ public machine test_guarded_comparison_proves_only_matching_relation_and_type()
         },
         ..
     };
-    rows.rows[1] = |body|::ScalarBlock {
+    rows_rows[1] = |body|::ScalarBlock {
         id: 2,
         first_op: 1,
         exit: |body|::ScalarExit::ReturnUnit { edge: 3 },
         ..
     };
-    rows.rows[2] = |body|::ScalarBlock {
+    rows_rows[2] = |body|::ScalarBlock {
         id: 3,
         first_op: 1,
         exit: |body|::ScalarExit::ReturnUnit { edge: 4 },
@@ -1107,18 +1423,88 @@ public machine test_guarded_comparison_proves_only_matching_relation_and_type()
     };
 
     // Positive twins on true branch (block slot 1): v1 < v2 proves v1 < v2 and v1 <= v2.
-    |fixtures|::require_true(|range_evidence|::guarded_comparison(@rows, @caller, @ops[..], @args[..], @params[..], 1, lt_goal));
-    |fixtures|::require_true(|range_evidence|::guarded_comparison(@rows, @caller, @ops[..], @args[..], @params[..], 1, le_goal));
-    |fixtures|::require_true(|call_linking|::satisfies_range(@rows, @caller, 1, @args[..], @params[..], @ops[..], lt_goal));
+    |fixtures|::require_true(|range_evidence|::guarded_comparison(
+        @rows,
+        @rows_rows[..],
+        @rows_params[..],
+        @caller,
+        @ops[..],
+        @args[..],
+        @params[..],
+        1,
+        lt_goal
+    ));
+    |fixtures|::require_true(|range_evidence|::guarded_comparison(
+        @rows,
+        @rows_rows[..],
+        @rows_params[..],
+        @caller,
+        @ops[..],
+        @args[..],
+        @params[..],
+        1,
+        le_goal
+    ));
+    |fixtures|::require_true(|call_linking|::satisfies_range(@rows, @rows_rows[..], @rows_params[..], @caller, 1, @args[..], @params[..], @ops[..], lt_goal));
 
     // Negative twins on true branch: wrong direction and wrong signedness are refused.
-    |fixtures|::require_true(!|range_evidence|::guarded_comparison(@rows, @caller, @ops[..], @args[..], @params[..], 1, rev_le_goal));
-    |fixtures|::require_true(!|range_evidence|::guarded_comparison(@rows, @caller, @ops[..], @args[..], @params[..], 1, signed_goal));
+    |fixtures|::require_true(!|range_evidence|::guarded_comparison(
+        @rows,
+        @rows_rows[..],
+        @rows_params[..],
+        @caller,
+        @ops[..],
+        @args[..],
+        @params[..],
+        1,
+        rev_le_goal
+    ));
+    |fixtures|::require_true(!|range_evidence|::guarded_comparison(
+        @rows,
+        @rows_rows[..],
+        @rows_params[..],
+        @caller,
+        @ops[..],
+        @args[..],
+        @params[..],
+        1,
+        signed_goal
+    ));
 
     // False branch (block slot 2): !(v1 < v2) proves v2 <= v1, and refuses v1 < v2 and v2 < v1.
-    |fixtures|::require_true(|range_evidence|::guarded_comparison(@rows, @caller, @ops[..], @args[..], @params[..], 2, rev_le_goal));
-    |fixtures|::require_true(!|range_evidence|::guarded_comparison(@rows, @caller, @ops[..], @args[..], @params[..], 2, lt_goal));
-    |fixtures|::require_true(!|range_evidence|::guarded_comparison(@rows, @caller, @ops[..], @args[..], @params[..], 2, rev_lt_goal));
+    |fixtures|::require_true(|range_evidence|::guarded_comparison(
+        @rows,
+        @rows_rows[..],
+        @rows_params[..],
+        @caller,
+        @ops[..],
+        @args[..],
+        @params[..],
+        2,
+        rev_le_goal
+    ));
+    |fixtures|::require_true(!|range_evidence|::guarded_comparison(
+        @rows,
+        @rows_rows[..],
+        @rows_params[..],
+        @caller,
+        @ops[..],
+        @args[..],
+        @params[..],
+        2,
+        lt_goal
+    ));
+    |fixtures|::require_true(!|range_evidence|::guarded_comparison(
+        @rows,
+        @rows_rows[..],
+        @rows_params[..],
+        @caller,
+        @ops[..],
+        @args[..],
+        @params[..],
+        2,
+        rev_lt_goal
+    ));
 }
 
 public machine test_midpoint_comparison_proves_unsigned_midpoint_bounds_and_refuses_unproved()
@@ -1131,9 +1517,15 @@ public machine test_midpoint_comparison_proves_unsigned_midpoint_bounds_and_refu
     ];
     let args: [u64; 0] = [];
     mutable rows: |body|::ScalarBlocks;
+    mutable rows_rows: [|body|::ScalarBlock; 128];
+    mutable rows_params: [|body|::ScalarValue; 128];
+    mutable rows_literals: [u8; 256];
+    mutable rows_records_rows: [|inputs|::Input; 128];
+    mutable rows_rt_rows: [|body|::RuntimeIndex; 128];
+    mutable rows_rr_rows: [|inputs|::RecordResult; 128];
     |body|::reset_blocks(@mutable rows);
     rows.count = 1;
-    rows.rows[0] = |body|::ScalarBlock {
+    rows_rows[0] = |body|::ScalarBlock {
         id: 1,
         op_count: 6,
         exit: |body|::ScalarExit::ReturnUnit { edge: 1 },
@@ -1216,8 +1608,28 @@ public machine test_midpoint_comparison_proves_unsigned_midpoint_bounds_and_refu
     };
 
     // Negative twin: without caller requirement lower < upper, all midpoint inequalities are refused.
-    |fixtures|::require_true(!|range_evidence|::midpoint_comparison(@rows, @caller, @ops[..], @args[..], @params[..], 0, lower_le_mid));
-    |fixtures|::require_true(!|range_evidence|::midpoint_comparison(@rows, @caller, @ops[..], @args[..], @params[..], 0, mid_plus_one_le_upper));
+    |fixtures|::require_true(!|range_evidence|::midpoint_comparison(
+        @rows,
+        @rows_rows[..],
+        @rows_params[..],
+        @caller,
+        @ops[..],
+        @args[..],
+        @params[..],
+        0,
+        lower_le_mid
+    ));
+    |fixtures|::require_true(!|range_evidence|::midpoint_comparison(
+        @rows,
+        @rows_rows[..],
+        @rows_params[..],
+        @caller,
+        @ops[..],
+        @args[..],
+        @params[..],
+        0,
+        mid_plus_one_le_upper
+    ));
 
     // Positive twins: with caller requirement lower < upper, L <= M, M < U, and M + 1 <= U hold.
     caller.requirements.count = 1;
@@ -1227,9 +1639,49 @@ public machine test_midpoint_comparison_proves_unsigned_midpoint_bounds_and_refu
         ty: word,
         relation: |proposition|::LESS
     };
-    |fixtures|::require_true(|range_evidence|::midpoint_comparison(@rows, @caller, @ops[..], @args[..], @params[..], 0, lower_le_mid));
-    |fixtures|::require_true(|range_evidence|::midpoint_comparison(@rows, @caller, @ops[..], @args[..], @params[..], 0, mid_lt_upper));
-    |fixtures|::require_true(|range_evidence|::midpoint_comparison(@rows, @caller, @ops[..], @args[..], @params[..], 0, mid_plus_one_le_upper));
+    |fixtures|::require_true(|range_evidence|::midpoint_comparison(
+        @rows,
+        @rows_rows[..],
+        @rows_params[..],
+        @caller,
+        @ops[..],
+        @args[..],
+        @params[..],
+        0,
+        lower_le_mid
+    ));
+    |fixtures|::require_true(|range_evidence|::midpoint_comparison(
+        @rows,
+        @rows_rows[..],
+        @rows_params[..],
+        @caller,
+        @ops[..],
+        @args[..],
+        @params[..],
+        0,
+        mid_lt_upper
+    ));
+    |fixtures|::require_true(|range_evidence|::midpoint_comparison(
+        @rows,
+        @rows_rows[..],
+        @rows_params[..],
+        @caller,
+        @ops[..],
+        @args[..],
+        @params[..],
+        0,
+        mid_plus_one_le_upper
+    ));
     // Negative twin: strict L < M is NOT implied (e.g., L=0, U=1 => M=0).
-    |fixtures|::require_true(!|range_evidence|::midpoint_comparison(@rows, @caller, @ops[..], @args[..], @params[..], 0, lower_lt_mid));
+    |fixtures|::require_true(!|range_evidence|::midpoint_comparison(
+        @rows,
+        @rows_rows[..],
+        @rows_params[..],
+        @caller,
+        @ops[..],
+        @args[..],
+        @params[..],
+        0,
+        lower_lt_mid
+    ));
 }

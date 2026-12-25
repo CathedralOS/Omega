@@ -209,7 +209,6 @@ public const MAX_OPERATIONS: u64 = 49152;
 public const MAX_CALLING_POLICY_REQUESTS: u64 = 256;
 
 public data ModuleCatalogTables {
-    scalar_invariants: [|proof_crash|::InvariantSpan; MAX_MACHINES];
     dirty_scalar_invariant_limit: u64;
     qualifications: |prelude|::QualificationRows;
     proof_scope_start: u64;
@@ -218,7 +217,6 @@ public data ModuleCatalogTables {
     path_scratch: [|paths|::CanonicalStructuralSegment; 256];
     param_types_scratch: [u32; 256];
     service_schema_identities: [|schema_wire|::ByteSpan; 512];
-    structural_types: [|structural|::StructuralRow; MAX_STRUCTURAL_TYPES];
     structural_referents: [|service_reach|::StructuralReferentRow; 256];
     structural_domains: [|domains|::StructuralDomainRow; 256];
     qualification_changes: [|service_reach|::StructuralQualificationChangeRow; 256];
@@ -232,29 +230,15 @@ public data ModuleCatalogTables {
     access_lifecycle_plans: [|access_calling|::AccessLifecyclePlanRow; 256];
     access_view_inputs: [|access_calling|::AccessViewInputRow; 256];
     reborrow_restored_call_uses: [|access_calling|::ReborrowRestoredCallUseRow; 256];
-    boundary_machines: [|access_calling|::BoundaryMachineRow; MAX_MACHINES];
-    calling_signatures: [|access_calling|::CallingSignatureRow; MAX_MACHINES];
-    calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; MAX_MACHINES];
-    calling_policy_requests: [|access_calling|::CallingPolicyRequestRow; MAX_CALLING_POLICY_REQUESTS];
     service_schemas: [|provider_schema|::ServiceSchemaRow; 256];
     program_entry_contracts: [|provider_schema|::ProgramEntryContractRow; 64];
     provider_selections: [|provider_schema|::ProviderSelectionRow; 512];
     provider_exports: [|provider_schema|::ProviderExportRow; 512];
     opaque_representations: [|provider_schema|::OpaqueRepresentationRow; 256];
-    unoptimized_behavior: [|provider_schema|::UnoptimizedBehaviorRow; MAX_MACHINES];
     external_providers: [|provider_schema|::ExternalProviderRow; 512];
     provider_candidates: [|provider_schema|::ProviderCandidateRow; 512];
     provider_instance_requirements: [|provider_schema|::ProviderInstanceRequirementsRow; 512];
-    callable_contracts: [|callable_contract|::CallableContractRow; MAX_MACHINES];
-    callable_descriptors: [|callable_contract|::MachineDescriptorRow; MAX_MACHINES];
-    machine_envelopes: [|callable_contract|::OptionalEnvelopeRow; MAX_MACHINES];
-    boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; MAX_MACHINES];
-    declaration_envelopes: [|callable_contract|::DeclarationEnvelopeRow; MAX_MACHINES];
-    declaration_contracts: [|callable_contract|::MachineContractSummary; MAX_MACHINES];
-    machines: [MachineEntryRow; MAX_MACHINES];
-    descriptor_edges: [u64; MAX_OPERATIONS];
     target_layout_applications: [|layouts|::TargetLayoutApplicationRow; 512];
-    native_layouts: [|layouts|::NativeLayoutRecordRow; MAX_STRUCTURAL_TYPES];
     value_slots_scratch: [|evidence|::ValueSlot; 8192];
     value_slots_dirty: bool8;
     sites_scratch: |evidence|::SiteMatches;
@@ -771,6 +755,13 @@ machine decode_module_tail_stages(
     origin_offset: u64,
     section_offset: u64,
     tables: @mutable ModuleCatalogTables,
+    structural_types: @[|structural|::StructuralRow],
+    callable_contracts: @[|callable_contract|::CallableContractRow],
+    callable_descriptors: @[|callable_contract|::MachineDescriptorRow],
+    declaration_contracts: @mutable [|callable_contract|::MachineContractSummary],
+    machines: @mutable [MachineEntryRow],
+    descriptor_edges: @mutable [u64],
+    native_layouts: @mutable [|layouts|::NativeLayoutRecordRow],
     counts: @mutable ModuleSectionCounts,
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
@@ -787,7 +778,7 @@ machine decode_module_tail_stages(
     let decl_contracts_result: |callable_contract|::DeclarationContractsResult = |callable_contract|::decode_declaration_contracts(
         bytes,
         section_offset,
-        @mutable tables.declaration_contracts[..]
+        declaration_contracts
     );
     match decl_contracts_result.status != |codec|::CODEC_OK {
         true -> failed_module_catalog(decl_contracts_result.status, SECTION_DECLARATION_CONTRACTS, section_offset, origin_offset),
@@ -798,14 +789,14 @@ machine decode_module_tail_stages(
             let machines_result: MachinesCatalogResult = decode_machines_catalog_with_values(
                 bytes,
                 machines_offset,
-                @mutable tables.machines[..],
-                @mutable tables.descriptor_edges[..],
+                machines,
+                descriptor_edges,
                 |machine_body|::CallableScope::Module {
                     contracts: counts.callable_contract_count,
                     descriptors: counts.callable_descriptor_count
                 },
-                @tables.callable_contracts[..],
-                @tables.callable_descriptors[..],
+                callable_contracts,
+                callable_descriptors,
                 keys,
                 sites,
                 @mutable tables.sites_ops_scratch.dense_operations[..],
@@ -814,7 +805,7 @@ machine decode_module_tail_stages(
                 goals,
                 @mutable tables.value_slots_scratch[..]
             );
-            decode_module_layout_and_tail_stages(bytes, origin_offset, machines_offset, tables, counts, machines_result)
+            decode_module_layout_and_tail_stages(bytes, origin_offset, machines_offset, tables, structural_types, native_layouts, counts, machines_result)
         }
     }
 }
@@ -824,6 +815,13 @@ machine decode_module_tail_stages_in_tables(
     origin_offset: u64,
     section_offset: u64,
     tables: @mutable ModuleCatalogTables,
+    structural_types: @[|structural|::StructuralRow],
+    callable_contracts: @[|callable_contract|::CallableContractRow],
+    callable_descriptors: @[|callable_contract|::MachineDescriptorRow],
+    declaration_contracts: @mutable [|callable_contract|::MachineContractSummary],
+    machines: @mutable [MachineEntryRow],
+    descriptor_edges: @mutable [u64],
+    native_layouts: @mutable [|layouts|::NativeLayoutRecordRow],
     counts: @mutable ModuleSectionCounts,
     keys: @[|prefix|::IdentitySlot]
 ) -> ModuleCatalogResult {
@@ -838,7 +836,7 @@ machine decode_module_tail_stages_in_tables(
     let decl_contracts_result: |callable_contract|::DeclarationContractsResult = |callable_contract|::decode_declaration_contracts(
         bytes,
         section_offset,
-        @mutable tables.declaration_contracts[..]
+        declaration_contracts
     );
     match decl_contracts_result.status != |codec|::CODEC_OK {
         true -> failed_module_catalog(decl_contracts_result.status, SECTION_DECLARATION_CONTRACTS, section_offset, origin_offset),
@@ -849,14 +847,14 @@ machine decode_module_tail_stages_in_tables(
             let machines_result: MachinesCatalogResult = decode_machines_catalog_with_values(
                 bytes,
                 machines_offset,
-                @mutable tables.machines[..],
-                @mutable tables.descriptor_edges[..],
+                machines,
+                descriptor_edges,
                 |machine_body|::CallableScope::Module {
                     contracts: counts.callable_contract_count,
                     descriptors: counts.callable_descriptor_count
                 },
-                @tables.callable_contracts[..],
-                @tables.callable_descriptors[..],
+                callable_contracts,
+                callable_descriptors,
                 keys,
                 @mutable tables.sites_scratch,
                 @mutable tables.sites_ops_scratch.dense_operations[..],
@@ -865,7 +863,7 @@ machine decode_module_tail_stages_in_tables(
                 @mutable tables.goals_scratch[..],
                 @mutable tables.value_slots_scratch[..]
             );
-            decode_module_layout_and_tail_stages(bytes, origin_offset, machines_offset, tables, counts, machines_result)
+            decode_module_layout_and_tail_stages(bytes, origin_offset, machines_offset, tables, structural_types, native_layouts, counts, machines_result)
         }
     }
 }
@@ -875,6 +873,8 @@ machine decode_module_layout_and_tail_stages(
     origin_offset: u64,
     machines_offset: u64,
     tables: @mutable ModuleCatalogTables,
+    structural_types: @[|structural|::StructuralRow],
+    native_layouts: @mutable [|layouts|::NativeLayoutRecordRow],
     counts: @mutable ModuleSectionCounts,
     machines_result: MachinesCatalogResult
 ) -> ModuleCatalogResult {
@@ -887,10 +887,10 @@ machine decode_module_layout_and_tail_stages(
             let layouts_result: |layouts|::LayoutCatalogsResult = |layouts|::decode_layout_catalogs_with_types(
                 bytes,
                 layouts_offset,
-                @tables.structural_types[..],
+                structural_types,
                 counts.structural_type_count,
                 @mutable tables.target_layout_applications[..],
-                @mutable tables.native_layouts[..]
+                native_layouts
             );
             match layouts_result.status != |codec|::CODEC_OK {
                 true -> failed_module_catalog(layouts_result.status, SECTION_LAYOUTS, layouts_offset, origin_offset),
@@ -947,9 +947,19 @@ machine decode_module_middle_stages(
     origin_offset: u64,
     section_offset: u64,
     tables: @mutable ModuleCatalogTables,
+    scalar_invariants: @mutable [|proof_crash|::InvariantSpan],
+    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
+    calling_policy_requests: @mutable [|access_calling|::CallingPolicyRequestRow],
+    unoptimized_behavior: @mutable [|provider_schema|::UnoptimizedBehaviorRow],
+    callable_contracts: @mutable [|callable_contract|::CallableContractRow],
+    callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
+    machine_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    boundary_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
     counts: @mutable ModuleSectionCounts
 ) -> MiddleStagesResult {
     // Stage 7: access_and_calling (lines 200-207)
+    mutable calling_signatures: [|access_calling|::CallingSignatureRow; MAX_MACHINES];
     let access_result: |access_calling|::AccessAndCallingCatalogsResult = |access_calling|::decode_access_and_calling_catalogs(
         bytes,
         section_offset,
@@ -957,10 +967,10 @@ machine decode_module_middle_stages(
         @mutable tables.access_lifecycle_plans[..],
         @mutable tables.access_view_inputs[..],
         @mutable tables.reborrow_restored_call_uses[..],
-        @mutable tables.boundary_machines[..],
-        @mutable tables.calling_signatures[..],
-        @mutable tables.calling_abi_signatures[..],
-        @mutable tables.calling_policy_requests[..]
+        boundary_machines,
+        @mutable calling_signatures[..],
+        calling_abi_signatures,
+        calling_policy_requests
     );
     match access_result.status != |codec|::CODEC_OK {
         true ->
@@ -989,7 +999,7 @@ machine decode_module_middle_stages(
                 @mutable tables.provider_selections[..],
                 @mutable tables.provider_exports[..],
                 @mutable tables.opaque_representations[..],
-                @mutable tables.unoptimized_behavior[..],
+                unoptimized_behavior,
                 @mutable tables.external_providers[..],
                 @mutable tables.provider_candidates[..],
                 @mutable tables.provider_instance_requirements[..]
@@ -1013,14 +1023,15 @@ machine decode_module_middle_stages(
                     counts.provider_instance_requirements_count = provider_result.counts.provider_instance_requirements_count;
                     let callables_offset: u64 = provider_result.next;
                     // Stage 9: callables (line 217)
+                    mutable declaration_envelopes: [|callable_contract|::DeclarationEnvelopeRow; MAX_MACHINES];
                     let callables_result: |callable_contract|::CallableCatalogResult = |callable_contract|::decode_callable_catalog(
                         bytes,
                         callables_offset,
-                        @mutable tables.callable_contracts[..],
-                        @mutable tables.callable_descriptors[..],
-                        @mutable tables.machine_envelopes[..],
-                        @mutable tables.boundary_envelopes[..],
-                        @mutable tables.declaration_envelopes[..]
+                        callable_contracts,
+                        callable_descriptors,
+                        machine_envelopes,
+                        boundary_envelopes,
+                        @mutable declaration_envelopes[..]
                     );
                     match callables_result.status != |codec|::CODEC_OK {
                         true ->
@@ -1037,17 +1048,17 @@ machine decode_module_middle_stages(
                             counts.declaration_envelope_count = callables_result.declaration_envelope_count;
                             let proof_offset: u64 = callables_result.next;
                             // Stage 10: proof_and_crash (lines 218-232)
-                            let clear_limit: u64 = match tables.dirty_scalar_invariant_limit <= tables.scalar_invariants.length {
+                            let clear_limit: u64 = match tables.dirty_scalar_invariant_limit <= scalar_invariants.length {
                                 true -> tables.dirty_scalar_invariant_limit,
-                                false -> tables.scalar_invariants.length
+                                false -> scalar_invariants.length
                             };
-                            clear_scalar_invariant_prefix(@mutable tables.scalar_invariants[..], 0u64, clear_limit);
+                            clear_scalar_invariant_prefix(scalar_invariants, 0u64, clear_limit);
                             tables.dirty_scalar_invariant_limit = 0u64;
                             let proof_result: |proof_crash|::ProofAndCrashCatalogsResult = |proof_crash|::index_proof_and_crash_catalogs(
                                 bytes,
                                 proof_offset,
                                 @mutable tables.path_scratch[..],
-                                @mutable tables.scalar_invariants[..]
+                                scalar_invariants
                             );
                             tables.dirty_scalar_invariant_limit = proof_result.scalar_invariant_max_owner;
                             match proof_result.status != |codec|::CODEC_OK {
@@ -1435,12 +1446,47 @@ public machine decode_module_catalog(
     bytes: @[u8],
     first_table_offset: u64,
     identity_scratch: @mutable [|prefix|::IdentitySlot],
-    tables: @mutable ModuleCatalogTables
+    tables: @mutable ModuleCatalogTables,
+    scalar_invariants: @mutable [|proof_crash|::InvariantSpan],
+    structural_types: @mutable [|structural|::StructuralRow],
+    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
+    calling_policy_requests: @mutable [|access_calling|::CallingPolicyRequestRow],
+    unoptimized_behavior: @mutable [|provider_schema|::UnoptimizedBehaviorRow],
+    callable_contracts: @mutable [|callable_contract|::CallableContractRow],
+    callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
+    machine_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    boundary_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    declaration_contracts: @mutable [|callable_contract|::MachineContractSummary],
+    machines: @mutable [MachineEntryRow],
+    descriptor_edges: @mutable [u64],
+    native_layouts: @mutable [|layouts|::NativeLayoutRecordRow]
 ) -> ModuleCatalogResult {
     mutable empty: [|prefix|::IdentitySlot; 1];
     mutable work: |loading|::LoadAccount;
     work.limit = |loading|::DEFAULT_LOAD_WORK_UNITS;
-    decode_module_catalog_in_tables(bytes, first_table_offset, identity_scratch, tables, @empty[..0], work)
+    decode_module_catalog_in_tables(
+        bytes,
+        first_table_offset,
+        identity_scratch,
+        tables,
+        scalar_invariants,
+        structural_types,
+        boundary_machines,
+        calling_abi_signatures,
+        calling_policy_requests,
+        unoptimized_behavior,
+        callable_contracts,
+        callable_descriptors,
+        machine_envelopes,
+        boundary_envelopes,
+        declaration_contracts,
+        machines,
+        descriptor_edges,
+        native_layouts,
+        @empty[..0],
+        work
+    )
 }
 
 // Reuse tables.sites_scratch, tables.goals_scratch, and tables.value_slots_scratch
@@ -1450,6 +1496,20 @@ public machine decode_module_catalog_in_tables(
     first_table_offset: u64,
     identity_scratch: @mutable [|prefix|::IdentitySlot],
     tables: @mutable ModuleCatalogTables,
+    scalar_invariants: @mutable [|proof_crash|::InvariantSpan],
+    structural_types: @mutable [|structural|::StructuralRow],
+    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
+    calling_policy_requests: @mutable [|access_calling|::CallingPolicyRequestRow],
+    unoptimized_behavior: @mutable [|provider_schema|::UnoptimizedBehaviorRow],
+    callable_contracts: @mutable [|callable_contract|::CallableContractRow],
+    callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
+    machine_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    boundary_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    declaration_contracts: @mutable [|callable_contract|::MachineContractSummary],
+    machines: @mutable [MachineEntryRow],
+    descriptor_edges: @mutable [u64],
+    native_layouts: @mutable [|layouts|::NativeLayoutRecordRow],
     keys: @[|prefix|::IdentitySlot],
     work: |loading|::LoadAccount
 ) -> ModuleCatalogResult {
@@ -1464,9 +1524,41 @@ public machine decode_module_catalog_in_tables(
     };
     tables.sites_dirty = true;
     mutable counts: ModuleSectionCounts = zero_module_section_counts();
-    let mid: MiddleStagesResult = decode_module_prefix_and_middle(bytes, first_table_offset, identity_scratch, tables, @mutable counts);
+    let mid: MiddleStagesResult = decode_module_prefix_and_middle(
+        bytes,
+        first_table_offset,
+        identity_scratch,
+        tables,
+        scalar_invariants,
+        structural_types,
+        boundary_machines,
+        calling_abi_signatures,
+        calling_policy_requests,
+        unoptimized_behavior,
+        callable_contracts,
+        callable_descriptors,
+        machine_envelopes,
+        boundary_envelopes,
+        descriptor_edges,
+        @mutable counts
+    );
     match mid.ready {
-        true -> decode_module_tail_stages_in_tables(bytes, first_table_offset, mid.next_offset, tables, @mutable counts, keys),
+        true ->
+            decode_module_tail_stages_in_tables(
+                bytes,
+                first_table_offset,
+                mid.next_offset,
+                tables,
+                @structural_types[..],
+                @callable_contracts[..],
+                @callable_descriptors[..],
+                declaration_contracts,
+                machines,
+                descriptor_edges,
+                native_layouts,
+                @mutable counts,
+                keys
+            ),
         false -> mid.failure
     }
 }
@@ -1476,14 +1568,62 @@ public machine decode_module_catalog_with_sites(
     first_table_offset: u64,
     identity_scratch: @mutable [|prefix|::IdentitySlot],
     tables: @mutable ModuleCatalogTables,
+    scalar_invariants: @mutable [|proof_crash|::InvariantSpan],
+    structural_types: @mutable [|structural|::StructuralRow],
+    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
+    calling_policy_requests: @mutable [|access_calling|::CallingPolicyRequestRow],
+    unoptimized_behavior: @mutable [|provider_schema|::UnoptimizedBehaviorRow],
+    callable_contracts: @mutable [|callable_contract|::CallableContractRow],
+    callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
+    machine_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    boundary_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    declaration_contracts: @mutable [|callable_contract|::MachineContractSummary],
+    machines: @mutable [MachineEntryRow],
+    descriptor_edges: @mutable [u64],
+    native_layouts: @mutable [|layouts|::NativeLayoutRecordRow],
     keys: @[|prefix|::IdentitySlot],
     sites: @mutable |evidence|::SiteMatches,
     goals: @mutable [|evidence|::GoalLink]
 ) -> ModuleCatalogResult {
     mutable counts: ModuleSectionCounts = zero_module_section_counts();
-    let mid: MiddleStagesResult = decode_module_prefix_and_middle(bytes, first_table_offset, identity_scratch, tables, @mutable counts);
+    let mid: MiddleStagesResult = decode_module_prefix_and_middle(
+        bytes,
+        first_table_offset,
+        identity_scratch,
+        tables,
+        scalar_invariants,
+        structural_types,
+        boundary_machines,
+        calling_abi_signatures,
+        calling_policy_requests,
+        unoptimized_behavior,
+        callable_contracts,
+        callable_descriptors,
+        machine_envelopes,
+        boundary_envelopes,
+        descriptor_edges,
+        @mutable counts
+    );
     match mid.ready {
-        true -> decode_module_tail_stages(bytes, first_table_offset, mid.next_offset, tables, @mutable counts, keys, sites, goals),
+        true ->
+            decode_module_tail_stages(
+                bytes,
+                first_table_offset,
+                mid.next_offset,
+                tables,
+                @structural_types[..],
+                @callable_contracts[..],
+                @callable_descriptors[..],
+                declaration_contracts,
+                machines,
+                descriptor_edges,
+                native_layouts,
+                @mutable counts,
+                keys,
+                sites,
+                goals
+            ),
         false -> mid.failure
     }
 }
@@ -1493,6 +1633,17 @@ machine decode_module_prefix_and_middle(
     first_table_offset: u64,
     identity_scratch: @mutable [|prefix|::IdentitySlot],
     tables: @mutable ModuleCatalogTables,
+    scalar_invariants: @mutable [|proof_crash|::InvariantSpan],
+    structural_types: @mutable [|structural|::StructuralRow],
+    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
+    calling_policy_requests: @mutable [|access_calling|::CallingPolicyRequestRow],
+    unoptimized_behavior: @mutable [|provider_schema|::UnoptimizedBehaviorRow],
+    callable_contracts: @mutable [|callable_contract|::CallableContractRow],
+    callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
+    machine_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    boundary_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    descriptor_edges: @mutable [u64],
     counts: @mutable ModuleSectionCounts
 ) -> MiddleStagesResult {
     let identity_count: u64 = identity_scratch.length;
@@ -1555,15 +1706,15 @@ machine decode_module_prefix_and_middle(
                     tables.proof_callable_associations = prelude_result.proof_callable_associations;
                     let structural_offset: u64 = prelude_result.next;
                     // Stage 3: structural_types (line 194)
-                    // Reuse `tables.descriptor_edges` (unused until Stage 12) for
+                    // Reuse `descriptor_edges` (unused until Stage 12) for
                     // structural, referent, domain, and service uniqueness checks.
                     let structural_result: |structural|::CatalogResult = |structural|::decode_structural_catalog(
                         bytes,
                         structural_offset,
-                        @mutable tables.structural_types[..],
+                        structural_types,
                         @mutable tables.path_scratch[..],
                         identity_scratch,
-                        @mutable tables.descriptor_edges[..]
+                        descriptor_edges
                     );
                     match structural_result.status != |codec|::CODEC_OK {
                         true ->
@@ -1584,12 +1735,12 @@ machine decode_module_prefix_and_middle(
                             let catalog_error: u8 = match referents_result.status == |codec|::CODEC_OK {
                                 true ->
                                     structural_catalog_error(
-                                        @tables.structural_types[..],
+                                        @structural_types[..],
                                         @tables.structural_referents[..],
                                         structural_result.type_count,
                                         referents_result.referent_count,
                                         identity_count,
-                                        @mutable tables.descriptor_edges[..]
+                                        descriptor_edges
                                     ),
                                 false -> SECTION_NONE
                             };
@@ -1649,7 +1800,7 @@ machine decode_module_prefix_and_middle(
                                                     first_table_offset
                                                 )
                                             },
-                                        !valid_declaration_names(@tables.structural_domains[..], @tables.services[..], SECTION_STRUCTURAL_DOMAINS, domains_result.domain_count, identity_count, @mutable tables.descriptor_edges[..]) ->
+                                        !valid_declaration_names(@tables.structural_domains[..], @tables.services[..], SECTION_STRUCTURAL_DOMAINS, domains_result.domain_count, identity_count, descriptor_edges) ->
                                             MiddleStagesResult {
                                                 ready: false,
                                                 next_offset: 0u64,
@@ -1660,56 +1811,26 @@ machine decode_module_prefix_and_middle(
                                                     first_table_offset
                                                 )
                                             },
-                                        _ -> {
-                                            counts.structural_domain_count = domains_result.domain_count;
-                                            let service_reach_offset: u64 = domains_result.next;
-                                            // Stage 6: post_domain_service_reach (lines 197-199)
-                                            let reach_result: |service_reach|::PostDomainServiceReachResult = |service_reach|::decode_post_domain_service_reach(
+                                        _ ->
+                                            decode_module_stage6_reach(
                                                 bytes,
-                                                service_reach_offset,
-                                                @mutable tables.qualification_changes[..],
-                                                @mutable tables.qualification_establishments[..],
-                                                @mutable tables.services[..],
-                                                @mutable tables.service_parents[..],
-                                                @mutable tables.concrete_reach[..],
-                                                @mutable tables.reach_dependencies[..],
-                                                @mutable tables.reach_upper_bounds[..]
-                                            );
-                                            transition {
-                                                reach_result.status != |codec|::CODEC_OK ->
-                                                    MiddleStagesResult {
-                                                        ready: false,
-                                                        next_offset: 0u64,
-                                                        failure: failed_module_catalog(
-                                                            reach_result.status,
-                                                            SECTION_POST_DOMAIN_SERVICE_REACH,
-                                                            service_reach_offset,
-                                                            first_table_offset
-                                                        )
-                                                    },
-                                                !valid_declaration_names(@tables.structural_domains[..], @tables.services[..], SECTION_POST_DOMAIN_SERVICE_REACH, reach_result.service_count, identity_count, @mutable tables.descriptor_edges[..]) ->
-                                                    MiddleStagesResult {
-                                                        ready: false,
-                                                        next_offset: 0u64,
-                                                        failure: failed_module_catalog(
-                                                            |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
-                                                            SECTION_POST_DOMAIN_SERVICE_REACH,
-                                                            service_reach_offset,
-                                                            first_table_offset
-                                                        )
-                                                    },
-                                                _ -> {
-                                                    counts.qualification_change_count = reach_result.qualification_change_count;
-                                                    counts.qualification_establishment_count = reach_result.establishment_count;
-                                                    counts.service_count = reach_result.service_count;
-                                                    counts.service_parent_count = reach_result.service_parent_count;
-                                                    counts.concrete_reach_count = reach_result.concrete_reach_count;
-                                                    counts.reach_dependency_count = reach_result.reach_dependency_count;
-                                                    counts.reach_upper_bound_count = reach_result.reach_upper_bound_count;
-                                                    decode_module_middle_stages(bytes, first_table_offset, reach_result.next, tables, counts)
-                                                }
-                                            }
-                                        }
+                                                first_table_offset,
+                                                domains_result.next,
+                                                domains_result.domain_count,
+                                                identity_count,
+                                                tables,
+                                                scalar_invariants,
+                                                boundary_machines,
+                                                calling_abi_signatures,
+                                                calling_policy_requests,
+                                                unoptimized_behavior,
+                                                callable_contracts,
+                                                callable_descriptors,
+                                                machine_envelopes,
+                                                boundary_envelopes,
+                                                descriptor_edges,
+                                                counts
+                                            )
                                     }
                                 }
                             }
@@ -1717,6 +1838,84 @@ machine decode_module_prefix_and_middle(
                     }
                 }
             }
+        }
+    }
+}
+
+machine decode_module_stage6_reach(
+    bytes: @[u8],
+    first_table_offset: u64,
+    service_reach_offset: u64,
+    domain_count: u64,
+    identity_count: u64,
+    tables: @mutable ModuleCatalogTables,
+    scalar_invariants: @mutable [|proof_crash|::InvariantSpan],
+    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
+    calling_policy_requests: @mutable [|access_calling|::CallingPolicyRequestRow],
+    unoptimized_behavior: @mutable [|provider_schema|::UnoptimizedBehaviorRow],
+    callable_contracts: @mutable [|callable_contract|::CallableContractRow],
+    callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
+    machine_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    boundary_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    descriptor_edges: @mutable [u64],
+    counts: @mutable ModuleSectionCounts
+) -> MiddleStagesResult {
+    counts.structural_domain_count = domain_count;
+    // Stage 6: post_domain_service_reach (lines 197-199)
+    let reach_result: |service_reach|::PostDomainServiceReachResult = |service_reach|::decode_post_domain_service_reach(
+        bytes,
+        service_reach_offset,
+        @mutable tables.qualification_changes[..],
+        @mutable tables.qualification_establishments[..],
+        @mutable tables.services[..],
+        @mutable tables.service_parents[..],
+        @mutable tables.concrete_reach[..],
+        @mutable tables.reach_dependencies[..],
+        @mutable tables.reach_upper_bounds[..]
+    );
+    transition {
+        reach_result.status != |codec|::CODEC_OK ->
+            MiddleStagesResult {
+                ready: false,
+                next_offset: 0u64,
+                failure: failed_module_catalog(reach_result.status, SECTION_POST_DOMAIN_SERVICE_REACH, service_reach_offset, first_table_offset)
+            },
+        !valid_declaration_names(@tables.structural_domains[..], @tables.services[..], SECTION_POST_DOMAIN_SERVICE_REACH, reach_result.service_count, identity_count, descriptor_edges) ->
+            MiddleStagesResult {
+                ready: false,
+                next_offset: 0u64,
+                failure: failed_module_catalog(
+                    |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                    SECTION_POST_DOMAIN_SERVICE_REACH,
+                    service_reach_offset,
+                    first_table_offset
+                )
+            },
+        _ -> {
+            counts.qualification_change_count = reach_result.qualification_change_count;
+            counts.qualification_establishment_count = reach_result.establishment_count;
+            counts.service_count = reach_result.service_count;
+            counts.service_parent_count = reach_result.service_parent_count;
+            counts.concrete_reach_count = reach_result.concrete_reach_count;
+            counts.reach_dependency_count = reach_result.reach_dependency_count;
+            counts.reach_upper_bound_count = reach_result.reach_upper_bound_count;
+            decode_module_middle_stages(
+                bytes,
+                first_table_offset,
+                reach_result.next,
+                tables,
+                scalar_invariants,
+                boundary_machines,
+                calling_abi_signatures,
+                calling_policy_requests,
+                unoptimized_behavior,
+                callable_contracts,
+                callable_descriptors,
+                machine_envelopes,
+                boundary_envelopes,
+                counts
+            )
         }
     }
 }
@@ -1748,12 +1947,12 @@ public machine retained_machine_index(
 public machine valid_portable_entry(
     entry: |prefix|::CallableEntry,
     counts: @ModuleSectionCounts,
-    tables: @ModuleCatalogTables
+    machines: @[MachineEntryRow]
 ) -> bool8 {
     let count: u64 = counts.machine_count;
     let empty_reach: bool8 = counts.concrete_reach_count == 0 && counts.reach_dependency_count == 0;
     let retained: bool8 = match entry {
-        |prefix|::CallableEntry::Machine { id } -> count <= tables.machines.length && retained_machine_index(@tables.machines[..count], id) < count,
+        |prefix|::CallableEntry::Machine { id } -> count <= machines.length && retained_machine_index(@machines[..count], id) < count,
         _ -> false
     };
     let present: bool8 = match entry {
@@ -1770,7 +1969,21 @@ public machine valid_portable_entry(
 public machine decode_semantic_module(
     bytes: @[u8],
     identity_slots: @mutable [|prefix|::IdentitySlot],
-    tables: @mutable ModuleCatalogTables
+    tables: @mutable ModuleCatalogTables,
+    scalar_invariants: @mutable [|proof_crash|::InvariantSpan],
+    structural_types: @mutable [|structural|::StructuralRow],
+    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
+    calling_policy_requests: @mutable [|access_calling|::CallingPolicyRequestRow],
+    unoptimized_behavior: @mutable [|provider_schema|::UnoptimizedBehaviorRow],
+    callable_contracts: @mutable [|callable_contract|::CallableContractRow],
+    callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
+    machine_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    boundary_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    declaration_contracts: @mutable [|callable_contract|::MachineContractSummary],
+    machines: @mutable [MachineEntryRow],
+    descriptor_edges: @mutable [u64],
+    native_layouts: @mutable [|layouts|::NativeLayoutRecordRow]
 ) -> SemanticModuleResult {
     let account_open: |loading|::LoadAccountOpenResult = |loading|::load_account_open(|loading|::psi_load_limits_default(), bytes.length);
     match account_open.status != |loading|::LOAD_OK {
@@ -1782,12 +1995,32 @@ public machine decode_semantic_module(
                 |prefix|::PrefixResult::Decoded { entry, identity_count, identity_start, next } -> {
                     let catalog_result: ModuleCatalogResult = match identity_count > identity_slots.length || identity_count > identity_slots.length - identity_count {
                         true -> failed_module_catalog(|codec|::CODEC_ERR_LOAD_WORK_EXHAUSTED, SECTION_SEMANTIC_PREFIX, 0, 0),
-                        false -> decode_module_catalog(bytes, next, @mutable identity_slots[identity_count..identity_count + identity_count], tables)
+                        false ->
+                            decode_module_catalog(
+                                bytes,
+                                next,
+                                @mutable identity_slots[identity_count..identity_count + identity_count],
+                                tables,
+                                scalar_invariants,
+                                structural_types,
+                                boundary_machines,
+                                calling_abi_signatures,
+                                calling_policy_requests,
+                                unoptimized_behavior,
+                                callable_contracts,
+                                callable_descriptors,
+                                machine_envelopes,
+                                boundary_envelopes,
+                                declaration_contracts,
+                                machines,
+                                descriptor_edges,
+                                native_layouts
+                            )
                     };
                     transition {
                         catalog_result.status != |codec|::CODEC_OK ->
                             failed_semantic_module(catalog_result.status, catalog_result.failed_section, catalog_result.failed_offset),
-                        !valid_portable_entry(entry, @catalog_result.counts, tables) ->
+                        !valid_portable_entry(entry, @catalog_result.counts, @machines[..]) ->
                             failed_semantic_module(|codec|::CODEC_ERR_MALFORMED_STRUCTURAL, SECTION_SEMANTIC_PREFIX, 0),
                         _ ->
                             SemanticModuleResult {

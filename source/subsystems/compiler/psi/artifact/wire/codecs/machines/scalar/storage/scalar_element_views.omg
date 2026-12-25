@@ -41,7 +41,8 @@ public machine read_collection(
     cursor_position: @mutable |cursor|::Cursor,
     operation: @mutable |scalar|::ScalarOperation,
     locals: @|local_records|::Locals,
-    runtime_indices: @mutable |scalar|::RuntimeIndexPool
+    runtime_indices: @mutable |scalar|::RuntimeIndexPool,
+    rt_rows: @mutable [|scalar|::RuntimeIndex]
 ) -> bool8 {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
     let projected_view_read: bool8 = operation.kind == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED;
@@ -99,7 +100,7 @@ public machine read_collection(
                                                 obligation: obligation.value,
                                                 ..
                                             };
-                                            |scalar|::alloc_runtime_index(runtime_indices, @mutable operation.runtime_index_slot, rt_index)
+                                            |scalar|::alloc_runtime_index(runtime_indices, rt_rows, @mutable operation.runtime_index_slot, rt_index)
                                         }
                                     }
                                 }
@@ -127,6 +128,7 @@ public machine read_collection(
                             operation.left = place;
                             |scalar|::alloc_runtime_index(
                                 runtime_indices,
+                                rt_rows,
                                 @mutable operation.runtime_index_slot,
                                 |scalar|::RuntimeIndex {
                                     value: index.value,
@@ -181,7 +183,8 @@ public machine read_byte_equal(
     pos: @mutable |cursor|::Cursor,
     op: @mutable |scalar|::ScalarOperation,
     locals: @|local_records|::Locals,
-    runtime_indices: @mutable |scalar|::RuntimeIndexPool
+    runtime_indices: @mutable |scalar|::RuntimeIndexPool,
+    rt_rows: @mutable [|scalar|::RuntimeIndex]
 ) -> bool8 {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: pos.offset };
     let left_mode: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
@@ -224,6 +227,7 @@ public machine read_byte_equal(
                     op.right = right_place;
                     |scalar|::alloc_runtime_index(
                         runtime_indices,
+                        rt_rows,
                         @mutable op.runtime_index_slot,
                         |scalar|::RuntimeIndex { measurement: left_length.value, end: right_length.value, .. }
                     )
@@ -238,7 +242,8 @@ public machine read_byte_predicate(
     cursor_position: @mutable |cursor|::Cursor,
     operation: @mutable |scalar|::ScalarOperation,
     locals: @|local_records|::Locals,
-    runtime_indices: @mutable |scalar|::RuntimeIndexPool
+    runtime_indices: @mutable |scalar|::RuntimeIndexPool,
+    rt_rows: @mutable [|scalar|::RuntimeIndex]
 ) -> bool8 {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
     let mode: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
@@ -269,6 +274,7 @@ public machine read_byte_predicate(
                     operation.constant = predicate.value as u64;
                     |scalar|::alloc_runtime_index(
                         runtime_indices,
+                        rt_rows,
                         @mutable operation.runtime_index_slot,
                         |scalar|::RuntimeIndex { measurement: length.value, .. }
                     )
@@ -288,7 +294,8 @@ public machine write_element_view(
     cursor_position: @mutable |cursor|::Cursor,
     operation: @mutable |scalar|::ScalarOperation,
     locals: @|local_records|::Locals,
-    runtime_indices: @mutable |scalar|::RuntimeIndexPool
+    runtime_indices: @mutable |scalar|::RuntimeIndexPool,
+    rt_rows: @mutable [|scalar|::RuntimeIndex]
 ) -> bool8 {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
     mutable destination: |operands|::StructuralArgument;
@@ -340,7 +347,7 @@ public machine write_element_view(
                                                 projected_bytes: field.byte_size,
                                                 ..
                                             };
-                                            |scalar|::alloc_runtime_index(runtime_indices, @mutable operation.runtime_index_slot, rt_index)
+                                            |scalar|::alloc_runtime_index(runtime_indices, rt_rows, @mutable operation.runtime_index_slot, rt_index)
                                         }
                                     }
                                 }
@@ -359,6 +366,7 @@ public machine write_element_view(
                             operation.constant = stride;
                             |scalar|::alloc_runtime_index(
                                 runtime_indices,
+                                rt_rows,
                                 @mutable operation.runtime_index_slot,
                                 |scalar|::RuntimeIndex {
                                     value: index.value,

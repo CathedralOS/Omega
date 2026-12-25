@@ -1,6 +1,7 @@
 // Publish whole call chains, then read them back through scalar inspection.
 // Chains too long for the interpreter's default work limit are checked in
 // tests/compiler/program_size.
+use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/codecs/scalars/scalar_module_declarations.omg as scope;
@@ -162,17 +163,39 @@ public machine check_groups(
     call_chain(@mutable bufs.input, count, back);
     let published: |canon|::CanonicalPublishResult = |canon|::publish_canonical_psiart_v4(@bufs.input, @mutable bufs.scratch, @mutable bufs.artifact[..]);
     check(published.ok && published.written > 0 && published.written <= bufs.artifact.length);
-    let inspected: |inspection|::Inspection = |inspection|::read_with_arguments(
+    mutable machines: [|inspection|::MachineSummary; 8];
+    mutable ids: [|prefix|::IdentitySlot; 128];
+    mutable block_rows: [|scalar|::ScalarBlock; 32];
+    mutable block_params: [|scalar|::ScalarValue; 32];
+    mutable block_literals: [u8; 64];
+    mutable record_rows: [|inputs|::Input; 16];
+    mutable proof_rows: [[u64; 4]; 16];
+    mutable rt_rows: [|scalar|::RuntimeIndex; 16];
+    mutable rr_rows: [|inputs|::RecordResult; 16];
+    mutable scratch: |inspection|::InspectionWorkspace;
+    let inspected: |inspection|::InspectionStatus = |inspection|::inspect_program(
         @bufs.artifact[..published.written],
         |closed|::default_load_limits(),
+        "",
+        @mutable machines[..],
         @mutable bufs.parameters[..],
         @mutable bufs.operations[..],
-        @mutable bufs.arguments[..]
+        @mutable bufs.arguments[..],
+        @mutable block_rows[..],
+        @mutable block_params[..],
+        @mutable block_literals[..],
+        @mutable record_rows[..],
+        @mutable proof_rows[..],
+        @mutable rt_rows[..],
+        @mutable rr_rows[..],
+        false,
+        @mutable ids[..],
+        @mutable scratch
     );
     match inspected {
-        |inspection|::Inspection::Program { summary } -> {
-            check(summary.count == count);
-            groups(@summary, @bufs.operations[..], back, count);
+        |inspection|::InspectionStatus::Program -> {
+            check(scratch.summary.count == count);
+            groups(@scratch.summary, @machines[..], @bufs.operations[..], back, count);
         },
         _ -> {
             crash Trap;
@@ -182,6 +205,7 @@ public machine check_groups(
     // Everything from `back` onward is one cycle, named by its first slot.
     machine groups(
         summary: @|inspection|::ScalarProgram,
+        machines: @[|inspection|::MachineSummary],
         operations: @[|scalar|::ScalarOperation],
         back: u64,
         remaining: u64
@@ -190,7 +214,7 @@ public machine check_groups(
         crashes? Trap {
         transition {
             remaining == 0 -> {},
-            remaining > summary.machines.length -> {
+            remaining > machines.length -> {
                 crash Trap;
             },
             _ -> {
@@ -198,14 +222,14 @@ public machine check_groups(
                     true -> back,
                     false -> 0
                 };
-                let row: |inspection|::MachineSummary = summary.machines[remaining - 1];
+                let row: |inspection|::MachineSummary = machines[remaining - 1];
                 check(row.id == remaining && row.recursive_group == expected && row.body.operation_count == 1);
                 let callee: u64 = match remaining == summary.count {
                     true -> back,
-                    false -> remaining + 1
+                    false -> remaining +| 1
                 };
                 check_operation(operations, row.first_operation, callee);
-                groups(summary, operations, back, remaining - 1)
+                groups(summary, machines, operations, back, remaining - 1)
             }
         }
     }
@@ -317,6 +341,7 @@ public machine test_full_tables_are_distinct_from_malformed_rows(
 data SmallGraph {
     graph: |scope|::ScalarGraph;
     summary: |inspection|::ScalarProgram;
+    machines: [|inspection|::MachineSummary; 6];
     operations: [|scalar|::ScalarOperation; 12];
     reaches: [u64; 6];
 }
@@ -345,10 +370,20 @@ public machine test_components_match_reachability_on_mixed_graphs(
                 let next: u64 = connect(small, seed, 0);
                 close_paths(small, 0);
                 mutable found: |components|::CallComponents = |components|::CallComponents { .. };
+                mutable visits: [|components|::Visit; 6];
+                mutable open: [u64; 6];
                 let heads: [u64; 0] = [];
-                check(|components|::find(@mutable found, @small.graph, @small.summary, @heads[..], @small.operations[..]));
-                check(|components|::publish_groups(@mutable found, @mutable small.summary, 0));
-                compare(small, @found, 0);
+                check(|components|::find(
+                    @mutable found,
+                    @mutable visits[..],
+                    @mutable open[..],
+                    @small.graph,
+                    @small.machines[..],
+                    @heads[..],
+                    @small.operations[..]
+                ));
+                check(|components|::publish_groups(@mutable visits[..], small.summary.count, @mutable small.machines[..], 0));
+                compare(small, @visits[..], 0);
                 graphs(small, remaining - 1, next)
             }
         }
@@ -372,8 +407,8 @@ public machine test_components_match_reachability_on_mixed_graphs(
 
                 machine = caller + 1;
 
-                small.summary.machines[caller].first_operation = caller * 2;
-                small.summary.machines[caller].body.operation_count = 2;
+                small.machines[caller].first_operation = caller * 2;
+                small.machines[caller].body.operation_count = 2;
                 small.operations[slot] = match pick < 6 {
                     true -> |scalar|::ScalarOperation { kind: |scalar|::SCALAR_CALL, callee: pick + 1, .. },
                     false -> |scalar|::ScalarOperation { kind: |scalar|::INTEGER_CONSTANT, .. }
@@ -413,7 +448,7 @@ public machine test_components_match_reachability_on_mixed_graphs(
 
     machine compare(
         small: @SmallGraph,
-        found: @|components|::CallComponents,
+        found: @[|components|::Visit],
         slot: u64
     )
         requires slot <= 12
@@ -428,7 +463,7 @@ public machine test_components_match_reachability_on_mixed_graphs(
                     true -> check(|components|::calls_back(found, caller, callee) == ((small.reaches [callee] & (1u64 <<% caller)) != 0)),
                     false -> {}
                 };
-                check(small.summary.machines[caller].recursive_group == group(small, caller, 0));
+                check(small.machines[caller].recursive_group == group(small, caller, 0));
                 compare(small, found, slot + 1)
             }
         }

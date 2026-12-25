@@ -170,6 +170,7 @@ machine step_loop(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> |eng|::RunEvent
     terminates? {
@@ -180,13 +181,13 @@ machine step_loop(
             let fidx: u64 = vm.frame_depth - 1u64;
             let active_frame: |st|::CallFrame = frames[fidx];
             let outcome: |eng|::OpOutcome = match {
-                active_frame.cleanup_mode != |st|::CLEANUP_NONE -> |eng|::continue_cleanup_actions(semantic, summary, tables, vm, fidx),
-                active_frame.ops_remaining > 0u64 -> |eng|::exec_one_op(semantic, summary, tables, vm),
-                _ -> |eng|::exec_terminator(semantic, summary, tables, vm)
+                active_frame.cleanup_mode != |st|::CLEANUP_NONE -> |eng|::continue_cleanup_actions(semantic, summary, tables, catalog_bufs, vm, fidx),
+                active_frame.ops_remaining > 0u64 -> |eng|::exec_one_op(semantic, summary, tables, catalog_bufs, vm),
+                _ -> |eng|::exec_terminator(semantic, summary, tables, catalog_bufs, vm)
             };
             transition outcome.kind >= 2u8 {
                 true -> outcome.event,
-                false -> step_loop(semantic, summary, tables, vm)
+                false -> step_loop(semantic, summary, tables, catalog_bufs, vm)
             }
         }
     }
@@ -233,22 +234,38 @@ machine run_load_provider_once(
     crashes? Trap {
     |st|::reset_interpreter_state(@mutable bufs.vm);
     bufs.vm.contained = contained;
-    bufs.tables.boundary_machines[0u64].boundary_id = 71u64;
-    bufs.tables.boundary_machines[0u64].identity = 0u32;
-    bufs.tables.boundary_machines[0u64].has_crash_routes = has_crash_routes;
-    bufs.tables.boundary_machines[0u64].crash_routes_start = crash_routes_off;
-    bufs.tables.machines[0u64].body.machine_id = 1u64;
-    bufs.tables.machines[0u64].body.entry_block = 10u64;
-    bufs.tables.machines[0u64].body.blocks_start = blocks_off;
-    bufs.tables.machines[0u64].body.blocks_end = blocks_end;
-    bufs.tables.machines[0u64].body.start = 0u64;
-    bufs.tables.machines[0u64].body.structural_places_start = 0u64;
-    bufs.tables.machines[0u64].body.structural_places_end = 0u64;
-    bufs.tables.machines[0u64].body.structural_place_count = 0u64;
-    bufs.tables.machines[0u64].contract.parameters_start = empty_off;
-    bufs.tables.machines[0u64].contract.structural_parameters_start = empty_off;
-    bufs.tables.machines[0u64].contract.scalar_parameter_count = 0u64;
-    bufs.tables.machines[0u64].contract.structural_parameter_count = 0u64;
+    let cat_237: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
+    cat_237[0u64].boundary_id = 71u64;
+    let cat_238: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
+    cat_238[0u64].identity = 0u32;
+    let cat_239: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
+    cat_239[0u64].has_crash_routes = has_crash_routes;
+    let cat_240: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
+    cat_240[0u64].crash_routes_start = crash_routes_off;
+    let cat_241: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_241[0u64].body.machine_id = 1u64;
+    let cat_242: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_242[0u64].body.entry_block = 10u64;
+    let cat_243: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_243[0u64].body.blocks_start = blocks_off;
+    let cat_244: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_244[0u64].body.blocks_end = blocks_end;
+    let cat_245: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_245[0u64].body.start = 0u64;
+    let cat_246: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_246[0u64].body.structural_places_start = 0u64;
+    let cat_247: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_247[0u64].body.structural_places_end = 0u64;
+    let cat_248: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_248[0u64].body.structural_place_count = 0u64;
+    let cat_249: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_249[0u64].contract.parameters_start = empty_off;
+    let cat_250: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_250[0u64].contract.structural_parameters_start = empty_off;
+    let cat_251: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_251[0u64].contract.scalar_parameter_count = 0u64;
+    let cat_252: @mutable [|st|::CatalogMachineRow] = |fixtures|::test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_252[0u64].contract.structural_parameter_count = 0u64;
 
     mutable summary: |mi|::ModuleSummary = |mi|::ModuleSummary { .. };
     summary.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
@@ -261,10 +278,10 @@ machine run_load_provider_once(
         false -> {}
     };
 
-    expect_true(|eng|::init(semantic, @summary, @bufs.tables, 10000u64, @mutable bufs.vm) == |eng|::INIT_OK);
+    expect_true(|eng|::init(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 10000u64, @mutable bufs.vm) == |eng|::INIT_OK);
     expect_true(bind_semantic_slice_place(@mutable bufs.vm, 100u64, image_off, image_len));
     expect_true(bind_semantic_slice_place(@mutable bufs.vm, 101u64, desc_off, desc_len));
-    step_loop(semantic, @summary, @bufs.tables, @mutable bufs.vm)
+    step_loop(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm)
 }
 
 public machine test_load_provider_boundary_positive_and_fail_closed_twins(
@@ -525,7 +542,7 @@ public machine test_owned_provider_custody_borrow_replace_retire_and_frame_fast_
     summary.entry = |prefix|::CallableEntry::Machine { id: 1u64 };
     summary.counts.machine_count = 1u64;
     summary.counts.boundary_machine_count = 1u64;
-    expect_true(|eng|::init(@sem_buf[..blocks_end], @summary, @bufs.tables, 10000u64, @mutable bufs.vm) == |eng|::INIT_OK);
+    expect_true(|eng|::init(@sem_buf[..blocks_end], @summary, @bufs.tables, @bufs.catalog_bufs, 10000u64, @mutable bufs.vm) == |eng|::INIT_OK);
     expect_true(|st|::frame_set_scalar(@mutable bufs.vm, 7u64, |vals|::u64_val(123u64)));
     expect_true(|st|::frame_set_scalar(@mutable bufs.vm, 25u64, |vals|::u64_val(456u64)));
     expect_true(!|st|::frame_get_scalar(@bufs.vm, 26u64).found);

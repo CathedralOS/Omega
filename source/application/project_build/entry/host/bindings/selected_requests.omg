@@ -115,6 +115,7 @@ machine start(
     step: |engine|::RecordStart,
     summary: @|inspection|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|storage|::CatalogBuffers,
     semantic: @[u8],
     names: @[|prefix|::IdentitySlot]
 ) -> bool8
@@ -148,7 +149,7 @@ machine start(
                     transition {
                         !host.roots.active -> false,
                         host.site_count != count && !|services|::install(@mutable host.roots, buffers, companion, summary, tables, semantic, names) -> false,
-                        !|groups|::install(@mutable host.roots, buffers, companion, summary, tables, semantic, names) -> false,
+                        !|groups|::install(@mutable host.roots, buffers, companion, summary, tables, catalog_bufs, semantic, names) -> false,
                         host.site_count != count && !|native|::install(@mutable host.native_bindings, @mutable host.roots, buffers, companion) -> false,
                         _ -> install_providers(@mutable host.roots, buffers, @companion.providers.rows[..selections], 0)
                     }
@@ -615,6 +616,7 @@ machine drive_verified(
     calls: @[|requests|::Site],
     step: |engine|::RecordStart,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|storage|::CatalogBuffers,
     vm: @mutable |storage|::InterpreterState
 ) -> |engine|::RecordStart
     reaches |os_vm|::OsPageMemory
@@ -633,8 +635,23 @@ machine drive_verified(
                         true -> |binding_response|::refuse(),
                         false -> response(companion, host, buffers, artifact, semantic, identities, types, providers_sorted, vm)
                     };
-                    let next: |engine|::RecordStart = |engine|::resume_verified_response(artifact, calls, binding, reply, tables, vm);
-                    drive_verified(companion, host, buffers, binding, providers_sorted, artifact, semantic, identities, types, calls, next, tables, vm)
+                    let next: |engine|::RecordStart = |engine|::resume_verified_response(artifact, calls, binding, reply, tables, catalog_bufs, vm);
+                    drive_verified(
+                        companion,
+                        host,
+                        buffers,
+                        binding,
+                        providers_sorted,
+                        artifact,
+                        semantic,
+                        identities,
+                        types,
+                        calls,
+                        next,
+                        tables,
+                        catalog_bufs,
+                        vm
+                    )
                 }
             }
         }
@@ -655,6 +672,7 @@ public machine drive_session(
     calls: @[|requests|::Site],
     step: |engine|::RecordStart,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|storage|::CatalogBuffers,
     vm: @mutable |storage|::InterpreterState
 ) -> |engine|::RecordStart
     reaches |os_vm|::OsPageMemory
@@ -672,7 +690,15 @@ public machine drive_session(
                                 true -> |binding_response|::refuse(),
                                 false -> response(companion, host, buffers, artifact, semantic, identities, types, providers_sorted, vm)
                             };
-                            let next: |engine|::RecordStart = |engine|::resume_verified_response(artifact, calls, @saved_binding, reply, tables, vm);
+                            let next: |engine|::RecordStart = |engine|::resume_verified_response(
+                                artifact,
+                                calls,
+                                @saved_binding,
+                                reply,
+                                tables,
+                                catalog_bufs,
+                                vm
+                            );
                             drive_verified(
                                 companion,
                                 host,
@@ -686,6 +712,7 @@ public machine drive_session(
                                 calls,
                                 next,
                                 tables,
+                                catalog_bufs,
                                 vm
                             )
                         },
@@ -709,7 +736,15 @@ public machine drive_session(
                                         true -> |binding_response|::refuse(),
                                         false -> response(companion, host, buffers, artifact, semantic, identities, types, providers_sorted, vm)
                                     };
-                                    let next: |engine|::RecordStart = |engine|::resume_verified_response(artifact, calls, @binding, reply, tables, vm);
+                                    let next: |engine|::RecordStart = |engine|::resume_verified_response(
+                                        artifact,
+                                        calls,
+                                        @binding,
+                                        reply,
+                                        tables,
+                                        catalog_bufs,
+                                        vm
+                                    );
                                     drive_verified(
                                         companion,
                                         host,
@@ -723,6 +758,7 @@ public machine drive_session(
                                         calls,
                                         next,
                                         tables,
+                                        catalog_bufs,
                                         vm
                                     )
                                 }
@@ -745,6 +781,7 @@ public machine drive(
     calls: @[|requests|::Site],
     step: |engine|::RecordStart,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|storage|::CatalogBuffers,
     vm: @mutable |storage|::InterpreterState
 ) -> |engine|::RecordStart
     reaches |os_vm|::OsPageMemory
@@ -765,6 +802,7 @@ public machine drive(
         calls,
         step,
         tables,
+        catalog_bufs,
         vm
     )
 }

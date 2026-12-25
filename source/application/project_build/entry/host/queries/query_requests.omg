@@ -166,6 +166,7 @@ public machine resume(
     payload: @mutable [u8],
     names: @[|prefix|::IdentitySlot],
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|storage|::CatalogBuffers,
     vm: @mutable |storage|::InterpreterState
 ) -> |engine|::RecordStart
     terminates? {
@@ -187,6 +188,7 @@ public machine resume(
         payload,
         names,
         tables,
+        catalog_bufs,
         vm
     )
 }
@@ -209,6 +211,7 @@ public machine resume_in_scope(
     payload: @mutable [u8],
     names: @[|prefix|::IdentitySlot],
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|storage|::CatalogBuffers,
     vm: @mutable |storage|::InterpreterState
 ) -> |engine|::RecordStart
     terminates? {
@@ -233,6 +236,7 @@ public machine resume_in_scope(
         payload,
         names,
         tables,
+        catalog_bufs,
         vm
     )
 }
@@ -256,6 +260,7 @@ public machine resume_in_scope_verified(
     payload: @mutable [u8],
     names: @[|prefix|::IdentitySlot],
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|storage|::CatalogBuffers,
     vm: @mutable |storage|::InterpreterState
 ) -> |engine|::RecordStart
     terminates? {
@@ -279,6 +284,7 @@ public machine resume_in_scope_verified(
         payload,
         names,
         tables,
+        catalog_bufs,
         vm
     )
 }
@@ -303,16 +309,18 @@ machine resume_in_scope_with_binding(
     payload: @mutable [u8],
     names: @[|prefix|::IdentitySlot],
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|storage|::CatalogBuffers,
     vm: @mutable |storage|::InterpreterState
 ) -> |engine|::RecordStart
     terminates? {
     let start: u64 = vm.waiting.summary.sections.semantic_start;
     let byte_length: u64 = vm.waiting.summary.sections.semantic_len;
     let count: u64 = vm.waiting.summary.counts.structural_type_count;
+    let st_rows: @[|storage|::CatalogStructuralRow] = |storage|::catalog_structural_types(catalog_bufs);
     mutable reply: |results|::Reply;
     transition {
         start > artifact.length || byte_length > artifact.length - start -> refuse(vm),
-        count > tables.structural_types.length -> refuse(vm),
+        count > st_rows.length -> refuse(vm),
         _ -> {
             let used: u64 = prepare_in_scope(
                 publication,
@@ -321,7 +329,7 @@ machine resume_in_scope_with_binding(
                 @vm.waiting,
                 @artifact[start..start + byte_length],
                 names,
-                @tables.structural_types[..count],
+                @st_rows[..count],
                 build,
                 generation,
                 items,
@@ -348,6 +356,7 @@ machine resume_in_scope_with_binding(
                         @reply.fields[..total_count],
                         @payload[..used],
                         tables,
+                        catalog_bufs,
                         vm
                     ),
                 _ ->
@@ -359,6 +368,7 @@ machine resume_in_scope_with_binding(
                         @reply.fields[..total_count],
                         @payload[..used],
                         tables,
+                        catalog_bufs,
                         vm
                     )
             }

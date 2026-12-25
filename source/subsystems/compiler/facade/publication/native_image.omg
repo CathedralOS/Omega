@@ -6,6 +6,7 @@ use {compiler_psi_to_code}/driver/psi_to_native.omg as driver;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 
 public data Workspace = |bridge|::PsiartCanonicalNativeWorkspace;
@@ -253,13 +254,38 @@ public machine compile_verified_psi_program_with_optimizations(
     profile: u8,
     optimizations: OptimizationSelections,
     program: @mutable |scalar_inspection|::ScalarProgram,
+    machines: @[|scalar_inspection|::MachineSummary],
     parameters: @mutable [|scalar_body|::ScalarValue],
     operations: @mutable [|scalar_body|::ScalarOperation],
     arguments: @mutable [u64],
+    block_rows: @mutable [|scalar_body|::ScalarBlock],
+    block_params: @mutable [|scalar_body|::ScalarValue],
+    block_literals: @[u8],
+    record_rows: @[|inputs|::Input],
+    proof_rows: @[[u64; 4]],
+    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
     workspace: @mutable Workspace,
     output: @mutable [u8]
 ) -> Emission {
-    emission(|driver|::compile_verified_psi_program_with_optimizations(profile, optimizations, program, parameters, operations, arguments, workspace, output))
+    emission(|driver|::compile_verified_psi_program_with_optimizations(
+        profile,
+        optimizations,
+        program,
+        machines,
+        parameters,
+        operations,
+        arguments,
+        block_rows,
+        block_params,
+        block_literals,
+        record_rows,
+        proof_rows,
+        rt_rows,
+        rr_rows,
+        workspace,
+        output
+    ))
 }
 
 public machine compile_saved_psi_to_native(
@@ -292,13 +318,37 @@ public machine compile_saved_psi_to_wasm(
 public machine compile_verified_psi_program(
     profile: u8,
     program: @mutable |scalar_inspection|::ScalarProgram,
+    machines: @[|scalar_inspection|::MachineSummary],
     parameters: @mutable [|scalar_body|::ScalarValue],
     operations: @mutable [|scalar_body|::ScalarOperation],
     arguments: @mutable [u64],
+    block_rows: @mutable [|scalar_body|::ScalarBlock],
+    block_params: @mutable [|scalar_body|::ScalarValue],
+    block_literals: @[u8],
+    record_rows: @[|inputs|::Input],
+    proof_rows: @[[u64; 4]],
+    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
     workspace: @mutable Workspace,
     output: @mutable [u8]
 ) -> Emission {
-    emission(|driver|::compile_verified_psi_program(profile, program, parameters, operations, arguments, workspace, output))
+    emission(|driver|::compile_verified_psi_program(
+        profile,
+        program,
+        machines,
+        parameters,
+        operations,
+        arguments,
+        block_rows,
+        block_params,
+        block_literals,
+        record_rows,
+        proof_rows,
+        rt_rows,
+        rr_rows,
+        workspace,
+        output
+    ))
 }
 
 public const STAGE_NONE: u8 = |pipeline|::STAGE_NONE;

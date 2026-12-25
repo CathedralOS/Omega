@@ -19,6 +19,7 @@ public machine mark_address(
     locals: @mutable |local_records|::Locals,
     layout: @|scalar|::FieldLayout,
     records: @mutable |inputs|::Table,
+    record_rows: @mutable [|inputs|::Input],
     place: u64,
     entry: bool8
 ) -> bool8 {
@@ -30,10 +31,10 @@ public machine mark_address(
         |local_records|::is_shared(locals, place) -> {
             let parameters: |inputs|::Span = layout.parameters.span;
             let index: u64 = (parameters.first as u64) +| (place -| 1);
-            transition place > 0 && place <= (parameters.count as u64) && index < records.count && index < records.rows.length {
+            transition place > 0 && place <= (parameters.count as u64) && index < records.count && index < record_rows.length {
                 false -> false,
                 true -> {
-                    records.rows[index].observes_address = true;
+                    record_rows[index].observes_address = true;
                     true
                 }
             }
@@ -61,7 +62,8 @@ public machine establish_reference(
     produced: @|result_wire|::DecodeOperationResult,
     layout: @|scalar|::FieldLayout,
     entry: bool8,
-    records: @mutable |inputs|::Table
+    records: @mutable |inputs|::Table,
+    record_rows: @mutable [|inputs|::Input]
 ) -> bool8 {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
     mutable source: |operands|::StructuralArgument;
@@ -98,14 +100,14 @@ public machine establish_reference(
                 position == 0 && home.referent != locals.slots[place - 1].storage -> false,
                 position != 0 && (home.count != 1 || !|scalar|::same_qualified_type(projected, |field_layout|::local_field_type(layout, result, 0))) -> false,
                 home.record_loan && (position != 0 || home.count != locals.slots[place - 1].count) -> false,
-                (!scalar || local) && !|inputs|::append(records, @mutable operation.record_arguments, input) -> false,
+                (!scalar || local) && !|inputs|::append(records, record_rows, @mutable operation.record_arguments, input) -> false,
                 _ -> {
                     operation.left = result;
                     operation.right = place;
                     locals.open_reference = result;
                     locals.slots[result - 1].origin = place;
                     locals.slots[result - 1].projection = input.projection;
-                    mark_address(locals, layout, records, place, entry && !scalar)
+                    mark_address(locals, layout, records, record_rows, place, entry && !scalar)
                 }
             }
         }
@@ -120,7 +122,8 @@ public machine subslice(
     operation: @mutable |scalar|::ScalarOperation,
     locals: @mutable |local_records|::Locals,
     produced: @|result_wire|::DecodeOperationResult,
-    runtime_indices: @mutable |scalar|::RuntimeIndexPool
+    runtime_indices: @mutable |scalar|::RuntimeIndexPool,
+    rt_rows: @mutable [|scalar|::RuntimeIndex]
 ) -> bool8 {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
     mutable source: |operands|::StructuralArgument;
@@ -181,6 +184,7 @@ public machine subslice(
                     operation.constant = stride;
                     |scalar|::alloc_runtime_index(
                         runtime_indices,
+                        rt_rows,
                         @mutable operation.runtime_index_slot,
                         |scalar|::RuntimeIndex {
                             value: start.value,
@@ -208,7 +212,9 @@ public machine establish_byte_view(
     layout: @|scalar|::FieldLayout,
     entry: bool8,
     records: @mutable |inputs|::Table,
-    runtime_indices: @mutable |scalar|::RuntimeIndexPool
+    record_rows: @mutable [|inputs|::Input],
+    runtime_indices: @mutable |scalar|::RuntimeIndexPool,
+    rt_rows: @mutable [|scalar|::RuntimeIndex]
 ) -> bool8 {
     let writable: bool8 = operation.kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW;
     let expected_access: u8 = match writable {
@@ -244,7 +250,7 @@ public machine establish_byte_view(
                 target.element_storage != 0 && target.element_storage != element.value -> false,
                 |element_views|::view_stride(target_element) == 0 || !|scalar|::same_type(source_element, target_element) -> false,
                 writable && (|local_records|::is_shared(locals, place) || record.requirements.end != 0) -> false,
-                !mark_address(locals, layout, records, place, entry) -> false,
+                !mark_address(locals, layout, records, record_rows, place, entry) -> false,
                 !|local_records|::establish(produced, operation.id, locals).live -> false,
                 !|local_records|::add_open_view(locals, result) -> false,
                 _ -> {
@@ -254,9 +260,9 @@ public machine establish_byte_view(
                     operation.left = result;
                     operation.right = place;
                     operation.constant = member.width;
-                    mutable rt_idx: |scalar|::RuntimeIndex = |scalar|::get_runtime_index(runtime_indices, operation.runtime_index_slot);
+                    mutable rt_idx: |scalar|::RuntimeIndex = |scalar|::get_runtime_index(runtime_indices, @rt_rows[..], operation.runtime_index_slot);
                     rt_idx.field = member.first +| 1;
-                    |scalar|::alloc_runtime_index(runtime_indices, @mutable operation.runtime_index_slot, rt_idx)
+                    |scalar|::alloc_runtime_index(runtime_indices, rt_rows, @mutable operation.runtime_index_slot, rt_idx)
                 }
             }
         },
@@ -293,7 +299,7 @@ public machine establish_byte_view(
                                 array.record_element != element.value || array.rank > 1 || array.extent == 0 || array.fields_per_element != target.view_field_count ->
                                     false,
                                 writable && (|local_records|::is_shared(locals, place) || array.requirements.end != 0) -> false,
-                                !mark_address(locals, layout, records, place, entry) -> false,
+                                !mark_address(locals, layout, records, record_rows, place, entry) -> false,
                                 !|local_records|::establish(produced, operation.id, locals).live -> false,
                                 !|local_records|::add_open_view(locals, result) -> false,
                                 _ -> {
@@ -301,9 +307,13 @@ public machine establish_byte_view(
                                     operation.left = result;
                                     operation.right = place;
                                     operation.constant = array.extent;
-                                    mutable rt_idx: |scalar|::RuntimeIndex = |scalar|::get_runtime_index(runtime_indices, operation.runtime_index_slot);
+                                    mutable rt_idx: |scalar|::RuntimeIndex = |scalar|::get_runtime_index(
+                                        runtime_indices,
+                                        @rt_rows[..],
+                                        operation.runtime_index_slot
+                                    );
                                     rt_idx.field = 1;
-                                    |scalar|::alloc_runtime_index(runtime_indices, @mutable operation.runtime_index_slot, rt_idx)
+                                    |scalar|::alloc_runtime_index(runtime_indices, rt_rows, @mutable operation.runtime_index_slot, rt_idx)
                                 }
                             }
                         }

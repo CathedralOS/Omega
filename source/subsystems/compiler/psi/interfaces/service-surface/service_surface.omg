@@ -401,10 +401,13 @@ public machine split_nominated_entry_requirement(
 }
 
 machine receiver_id_is_nonempty(
-    table: @|id|::ProviderIdentityTable,
+    starts: @[u64],
+    lens: @[u64],
+    cursors: |id|::ProviderIdentityCursors,
     identity: |id|::ProviderIdentityId
-) -> bool8 {
-    |id|::provider_table_span(table, identity).len > 0u64
+) -> bool8
+    requires cursors.count <= starts.length && cursors.count <= lens.length {
+    |id|::provider_slices_span(starts, lens, cursors.count, cursors.pool_len, identity).len > 0u64
 }
 
 machine id_span_contains(
@@ -502,29 +505,38 @@ machine id_slice_contains_sorted(
 }
 
 machine id_span_all_nonempty(
-    table: @|id|::ProviderIdentityTable,
+    starts: @[u64],
+    lens: @[u64],
+    cursors: |id|::ProviderIdentityCursors,
     identity_pool: @[|id|::ProviderIdentityId],
     start: u64,
     span_len: u64
-) -> bool8 {
+) -> bool8
+    requires cursors.count <= starts.length && cursors.count <= lens.length {
     transition start <= identity_pool.length && span_len <= identity_pool.length - start {
         false -> false,
-        true -> scan(table, identity_pool, start, span_len, 0u64)
+        true -> scan(starts, lens, cursors, identity_pool, start, span_len, 0u64)
     }
 
     machine scan(
-        table: @|id|::ProviderIdentityTable,
+        starts: @[u64],
+        lens: @[u64],
+        cursors: |id|::ProviderIdentityCursors,
         identity_pool: @[|id|::ProviderIdentityId],
         start: u64,
         span_len: u64,
         item_index: u64
     ) -> bool8
-        requires start <= identity_pool.length && span_len <= identity_pool.length - start && item_index <= span_len
+        requires cursors.count <= starts.length
+            && cursors.count <= lens.length
+            && start <= identity_pool.length
+            && span_len <= identity_pool.length - start
+            && item_index <= span_len
         terminates by span_len - item_index {
         transition item_index < span_len {
             true ->
-                match receiver_id_is_nonempty(table, identity_pool[start + item_index]) {
-                    true -> scan(table, identity_pool, start, span_len, item_index + 1u64),
+                match receiver_id_is_nonempty(starts, lens, cursors, identity_pool[start + item_index]) {
+                    true -> scan(starts, lens, cursors, identity_pool, start, span_len, item_index + 1u64),
                     false -> false
                 },
             false -> true
@@ -533,20 +545,25 @@ machine id_span_all_nonempty(
 }
 
 machine id_span_all_present_in_methods(
-    table: @|id|::ProviderIdentityTable,
+    starts: @[u64],
+    lens: @[u64],
+    cursors: |id|::ProviderIdentityCursors,
     identity_pool: @[|id|::ProviderIdentityId],
     start: u64,
     span_len: u64,
     method_requirements: @[|id|::ProviderIdentityId],
     methods_sorted: bool8
-) -> bool8 {
+) -> bool8
+    requires cursors.count <= starts.length && cursors.count <= lens.length {
     transition start <= identity_pool.length && span_len <= identity_pool.length - start {
         false -> false,
-        true -> scan(table, identity_pool, start, span_len, method_requirements, methods_sorted, 0u64)
+        true -> scan(starts, lens, cursors, identity_pool, start, span_len, method_requirements, methods_sorted, 0u64)
     }
 
     machine scan(
-        table: @|id|::ProviderIdentityTable,
+        starts: @[u64],
+        lens: @[u64],
+        cursors: |id|::ProviderIdentityCursors,
         identity_pool: @[|id|::ProviderIdentityId],
         start: u64,
         span_len: u64,
@@ -554,7 +571,11 @@ machine id_span_all_present_in_methods(
         methods_sorted: bool8,
         item_index: u64
     ) -> bool8
-        requires start <= identity_pool.length && span_len <= identity_pool.length - start && item_index <= span_len
+        requires cursors.count <= starts.length
+            && cursors.count <= lens.length
+            && start <= identity_pool.length
+            && span_len <= identity_pool.length - start
+            && item_index <= span_len
         terminates by span_len - item_index {
         transition item_index < span_len {
             true -> {
@@ -563,8 +584,8 @@ machine id_span_all_present_in_methods(
                     true -> id_slice_contains_sorted(method_requirements, candidate),
                     false -> id_span_contains(method_requirements, 0u64, method_requirements.length, candidate)
                 };
-                match receiver_id_is_nonempty(table, candidate) && present {
-                    true -> scan(table, identity_pool, start, span_len, method_requirements, methods_sorted, item_index + 1u64),
+                match receiver_id_is_nonempty(starts, lens, cursors, candidate) && present {
+                    true -> scan(starts, lens, cursors, identity_pool, start, span_len, method_requirements, methods_sorted, item_index + 1u64),
                     false -> false
                 }
             },
@@ -574,40 +595,64 @@ machine id_span_all_present_in_methods(
 }
 
 machine id_span_strictly_ordered_by_text(
-    table: @|id|::ProviderIdentityTable,
+    starts: @[u64],
+    lens: @[u64],
+    pool: @[u8],
+    cursors: |id|::ProviderIdentityCursors,
     identity_pool: @[|id|::ProviderIdentityId],
     start: u64,
     span_len: u64
-) -> bool8 {
+) -> bool8
+    requires cursors.count <= starts.length && cursors.count <= lens.length {
     transition start <= identity_pool.length && span_len <= identity_pool.length - start {
         false -> false,
         true -> {
             transition span_len <= 1u64 {
                 true -> true,
-                false -> scan(table, identity_pool, start, span_len, 1u64)
+                false -> scan(starts, lens, pool, cursors, identity_pool, start, span_len, 1u64)
             }
         }
     }
 
     machine scan(
-        table: @|id|::ProviderIdentityTable,
+        starts: @[u64],
+        lens: @[u64],
+        pool: @[u8],
+        cursors: |id|::ProviderIdentityCursors,
         identity_pool: @[|id|::ProviderIdentityId],
         start: u64,
         span_len: u64,
         item_index: u64
     ) -> bool8
-        requires start <= identity_pool.length && span_len <= identity_pool.length - start && item_index >= 1u64 && item_index <= span_len
+        requires cursors.count <= starts.length
+            && cursors.count <= lens.length
+            && start <= identity_pool.length
+            && span_len <= identity_pool.length - start
+            && item_index >= 1u64
+            && item_index <= span_len
         terminates by span_len - item_index {
         transition item_index < span_len {
             true -> {
-                let left_span: |id|::ProviderIdentitySpan = |id|::provider_table_span(table, identity_pool[start + item_index - 1u64]);
-                let right_span: |id|::ProviderIdentitySpan = |id|::provider_table_span(table, identity_pool[start + item_index]);
-                transition left_span.start <= table.pool.length && left_span.len <= table.pool.length - left_span.start && right_span.start <= table.pool.length
-                        && right_span.len <= table.pool.length - right_span.start {
+                let left_span: |id|::ProviderIdentitySpan = |id|::provider_slices_span(
+                    starts,
+                    lens,
+                    cursors.count,
+                    cursors.pool_len,
+                    identity_pool[start + item_index - 1u64]
+                );
+                let right_span: |id|::ProviderIdentitySpan = |id|::provider_slices_span(
+                    starts,
+                    lens,
+                    cursors.count,
+                    cursors.pool_len,
+                    identity_pool[start + item_index]
+                );
+                transition left_span.start <= pool.length && left_span.len <= pool.length - left_span.start && right_span.start <= pool.length
+                        && right_span.len <= pool.length - right_span.start {
                     false -> false,
                     true ->
-                        match cmp_bytes(@table.pool[..], left_span.start, left_span.len, right_span.start, right_span.len) == ORD_LESS {
-                            true -> scan(table, identity_pool, start, span_len, item_index + 1u64),
+                        match cmp_bytes(pool, left_span.start, left_span.len, right_span.start, right_span.len) == ORD_LESS {
+                            true -> scan(starts, lens, pool, cursors, identity_pool, start, span_len, item_index + 1u64),
                             false -> false
                         }
                 }
@@ -873,7 +918,10 @@ machine has_duplicate_earlier_application(
 
 // Mirrors `ServiceSurface::validate_receiver_applications` 1:1.
 public machine validate_receiver_applications(
-    table: @|id|::ProviderIdentityTable,
+    starts: @[u64],
+    lens: @[u64],
+    pool: @[u8],
+    cursors: |id|::ProviderIdentityCursors,
     surface_trait_name: |id|::ProviderIdentityId,
     surface_has_package: bool8,
     surface_package_lo: u64,
@@ -881,7 +929,8 @@ public machine validate_receiver_applications(
     method_requirements: @[|id|::ProviderIdentityId],
     applications: @[ServiceReceiverApplicationView],
     identity_pool: @[|id|::ProviderIdentityId]
-) -> u8 {
+) -> u8
+    requires cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length {
     transition applications.length == 0u64 {
         true -> RECEIVER_OK,
         false -> {
@@ -894,11 +943,11 @@ public machine validate_receiver_applications(
                 surface_package_lo,
                 surface_package_hi
             );
-            let root_trait_span: |id|::ProviderIdentitySpan = |id|::provider_table_span(table, root.trait_name);
-            let surface_trait_span: |id|::ProviderIdentitySpan = |id|::provider_table_span(table, surface_trait_name);
-            let root_trait_matches: bool8 = match root_trait_span.start <= table.pool.length && root_trait_span.len <= table.pool.length - root_trait_span.start
-                    && surface_trait_span.start <= table.pool.length && surface_trait_span.len <= table.pool.length - surface_trait_span.start {
-                true -> cmp_bytes(@table.pool[..], root_trait_span.start, root_trait_span.len, surface_trait_span.start, surface_trait_span.len) == ORD_EQUAL,
+            let root_trait_span: |id|::ProviderIdentitySpan = |id|::provider_slices_span(starts, lens, cursors.count, cursors.pool_len, root.trait_name);
+            let surface_trait_span: |id|::ProviderIdentitySpan = |id|::provider_slices_span(starts, lens, cursors.count, cursors.pool_len, surface_trait_name);
+            let root_trait_matches: bool8 = match root_trait_span.start <= pool.length && root_trait_span.len <= pool.length - root_trait_span.start
+                    && surface_trait_span.start <= pool.length && surface_trait_span.len <= pool.length - surface_trait_span.start {
+                true -> cmp_bytes(pool, root_trait_span.start, root_trait_span.len, surface_trait_span.start, surface_trait_span.len) == ORD_EQUAL,
                 false -> false
             };
             transition !root_package_matches || !root_trait_matches {
@@ -908,7 +957,7 @@ public machine validate_receiver_applications(
                         true -> RECEIVER_ERR_ROOT_REQUIREMENTS,
                         false -> {
                             let methods_sorted: bool8 = id_slice_is_sorted(method_requirements);
-                            validate_each(table, method_requirements, methods_sorted, applications, identity_pool, 0u64, true)
+                            validate_each(starts, lens, pool, cursors, method_requirements, methods_sorted, applications, identity_pool, 0u64, true)
                         }
                     }
                 }
@@ -917,7 +966,10 @@ public machine validate_receiver_applications(
     }
 
     machine validate_each(
-        table: @|id|::ProviderIdentityTable,
+        starts: @[u64],
+        lens: @[u64],
+        pool: @[u8],
+        cursors: |id|::ProviderIdentityCursors,
         method_requirements: @[|id|::ProviderIdentityId],
         methods_sorted: bool8,
         applications: @[ServiceReceiverApplicationView],
@@ -925,22 +977,26 @@ public machine validate_receiver_applications(
         application_index: u64,
         applications_strict: bool8
     ) -> u8
-        requires application_index <= applications.length
+        requires cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length && application_index <= applications.length
         terminates by applications.length - application_index {
         transition application_index < applications.length {
             true -> {
                 let application: ServiceReceiverApplicationView = applications[application_index];
-                let identities_ok: bool8 = receiver_id_is_nonempty(table, application.trait_name) && id_span_all_nonempty(
-                    table,
+                let identities_ok: bool8 = receiver_id_is_nonempty(starts, lens, cursors, application.trait_name) && id_span_all_nonempty(
+                    starts,
+                    lens,
+                    cursors,
                     identity_pool,
                     application.argument_start,
                     application.argument_len
-                ) && id_span_all_nonempty(table, identity_pool, application.lifetime_start, application.lifetime_len);
+                ) && id_span_all_nonempty(starts, lens, cursors, identity_pool, application.lifetime_start, application.lifetime_len);
                 transition !identities_ok {
                     true -> RECEIVER_ERR_ABSENT_IDENTITY,
                     false -> {
                         transition !id_span_all_present_in_methods(
-                                table,
+                                starts,
+                                lens,
+                                cursors,
                                 identity_pool,
                                 application.requirement_start,
                                 application.requirement_len,
@@ -949,7 +1005,15 @@ public machine validate_receiver_applications(
                             ) {
                             true -> RECEIVER_ERR_FOREIGN_REQUIREMENT,
                             false -> {
-                                transition !id_span_strictly_ordered_by_text(table, identity_pool, application.requirement_start, application.requirement_len) {
+                                transition !id_span_strictly_ordered_by_text(
+                                        starts,
+                                        lens,
+                                        pool,
+                                        cursors,
+                                        identity_pool,
+                                        application.requirement_start,
+                                        application.requirement_len
+                                    ) {
                                     true -> RECEIVER_ERR_UNORDERED_REQUIREMENTS,
                                     false -> {
                                         let app_order: i8 = match application_index > 0u64 && applications_strict {
@@ -981,7 +1045,10 @@ public machine validate_receiver_applications(
                                                     false -> applications_strict && app_order == ORD_LESS
                                                 };
                                                 validate_each(
-                                                    table,
+                                                    starts,
+                                                    lens,
+                                                    pool,
+                                                    cursors,
                                                     method_requirements,
                                                     methods_sorted,
                                                     applications,

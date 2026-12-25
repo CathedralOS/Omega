@@ -37,15 +37,24 @@ machine prepare(
     let root: u64 = |st|::fresh_root_id(@mutable bufs.vm);
     |engine|::set_vm_tmp_place(@mutable bufs.vm, 0, |st|::PlaceBinding { kind: |st|::PLACE_HOME, root_id: root, type_id: 5,.. });
     check(|st|::register_field_map(@mutable bufs.vm, 5, 4, 8, 4, |st|::plain_layout()));
-    bufs.tables.structural_types[0].header.type_id = 2;
-    bufs.tables.structural_types[0].header.shape.shape_tag = |types|::TAG_BYTE_SEQUENCE;
-    bufs.tables.structural_types[0].header.no_code_affine_cleanup = true;
-    bufs.tables.structural_types[0].header.descriptor_cleanup = true;
-    bufs.tables.structural_types[0].payload_end = 2;
-    bufs.tables.structural_types[1].header.type_id = 4;
-    bufs.tables.structural_types[1].header.shape.shape_tag = |types|::TAG_ELEMENT_VIEW;
-    bufs.tables.structural_types[1].target_type = 2;
-    bufs.tables.structural_types[1].target_access = |tags|::ACCESS_SHARED_BORROW;
+    let cat_40: @mutable [|st|::CatalogStructuralRow] = |engine|::test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_40[0].header.type_id = 2;
+    let cat_41: @mutable [|st|::CatalogStructuralRow] = |engine|::test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_41[0].header.shape.shape_tag = |types|::TAG_BYTE_SEQUENCE;
+    let cat_42: @mutable [|st|::CatalogStructuralRow] = |engine|::test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_42[0].header.no_code_affine_cleanup = true;
+    let cat_43: @mutable [|st|::CatalogStructuralRow] = |engine|::test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_43[0].header.descriptor_cleanup = true;
+    let cat_44: @mutable [|st|::CatalogStructuralRow] = |engine|::test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_44[0].payload_end = 2;
+    let cat_45: @mutable [|st|::CatalogStructuralRow] = |engine|::test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_45[1].header.type_id = 4;
+    let cat_46: @mutable [|st|::CatalogStructuralRow] = |engine|::test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_46[1].header.shape.shape_tag = |types|::TAG_ELEMENT_VIEW;
+    let cat_47: @mutable [|st|::CatalogStructuralRow] = |engine|::test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_47[1].target_type = 2;
+    let cat_48: @mutable [|st|::CatalogStructuralRow] = |engine|::test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_48[1].target_access = |tags|::ACCESS_SHARED_BORROW;
     root
 }
 
@@ -56,7 +65,16 @@ machine supply(
     bytes: @[u8]
 ) -> bool8 {
     let zeroed: [bool8; 1] = [true];
-    |contents|::stage_byte_sequence_field(carrier, @bufs.tables.structural_types[..2], @mutable bufs.vm, @zeroed[..], 0, 4, spans, bytes)
+    |contents|::stage_byte_sequence_field(
+        carrier,
+        |st|::catalog_structural_types_prefix(@bufs.catalog_bufs, 2),
+        @mutable bufs.vm,
+        @zeroed[..],
+        0,
+        4,
+        spans,
+        bytes
+    )
 }
 
 machine item(
@@ -113,15 +131,21 @@ public machine test_rejects_nonshared_or_affine_views_before_publishing(
     let spans: [|views|::FieldSpan; 1] = [|views|::FieldSpan { offset: 0, length: 1 }];
     check(!supply(bufs, "\x01\x03", @spans[..], "x"));
     check(!supply(bufs, "\x01", @spans[..], "x"));
-    bufs.tables.structural_types[1].target_access = |tags|::ACCESS_MUTABLE_BORROW;
+    let cat_116: @mutable [|st|::CatalogStructuralRow] = |engine|::test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_116[1].target_access = |tags|::ACCESS_MUTABLE_BORROW;
     check(!supply(bufs, "\x01\x02", @spans[..], "x"));
-    bufs.tables.structural_types[1].target_access = 0;
-    bufs.tables.structural_types[0].header.owns_linear_claim = true;
+    let cat_118: @mutable [|st|::CatalogStructuralRow] = |engine|::test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_118[1].target_access = 0;
+    let cat_119: @mutable [|st|::CatalogStructuralRow] = |engine|::test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_119[0].header.owns_linear_claim = true;
     check(!supply(bufs, "\x01\x02", @spans[..], "x"));
-    bufs.tables.structural_types[0].header.owns_linear_claim = false;
-    bufs.tables.structural_types[0].header.descriptor_cleanup = false;
+    let cat_121: @mutable [|st|::CatalogStructuralRow] = |engine|::test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_121[0].header.owns_linear_claim = false;
+    let cat_122: @mutable [|st|::CatalogStructuralRow] = |engine|::test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_122[0].header.descriptor_cleanup = false;
     check(!supply(bufs, "\x01\x02", @spans[..], "x"));
-    bufs.tables.structural_types[0].header.descriptor_cleanup = true;
+    let cat_124: @mutable [|st|::CatalogStructuralRow] = |engine|::test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_124[0].header.descriptor_cleanup = true;
     check(bufs.vm.byte_field_count == 0 && bufs.vm.byte_arena_used == 0 && bufs.vm.next_root_id == root);
     check(supply(bufs, "\x01\0", @spans[..], "x"));
 }
@@ -193,7 +217,7 @@ public machine test_independent_sequence_homes_and_nested_descriptor_paths(
     ];
     check(supply(bufs, "\x01\x02", @spans[..], "abc"));
     check(|contents|::stage_byte_sequence(@mutable bufs.vm, 2, root, second, @spans[..], "xyz"));
-    let rows: @[|catalog|::StructuralRow] = @bufs.tables.structural_types[..2];
+    let rows: @[|catalog|::StructuralRow] = |st|::catalog_structural_types_prefix(@bufs.catalog_bufs, 2);
     let first_index: |st|::PathKey = |st|::path_append(first, |st|::SEG_KIND_INDEX, 1);
     let second_index: |st|::PathKey = |st|::path_append(second, |st|::SEG_KIND_INDEX, 0);
     let left: |st|::PlaceBinding = descriptor(|eng|::project_view(@bufs.vm, rows, home, first_index));

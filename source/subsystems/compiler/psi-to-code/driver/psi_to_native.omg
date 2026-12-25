@@ -15,6 +15,7 @@ use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_codec}/publication/closed_module.omg;
 use {psi_artifact_codec}/publication/synchronization.omg as codec_sync;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
 
 // Plans and verifies a single native target profile across layout, runtime ABI,
@@ -64,7 +65,7 @@ public machine compile_saved_psi_to_native_with_optimizations_and_buffers(
     mutable request: |psiart_bridge|::SavedPsiRequest = |psiart_bridge|::saved_psi_request_with_optimizations(selected_profile, optimizations);
     request.load_limits = load_limits;
     request.imports = imports;
-    |psiart_bridge|::compile_saved_psi_with_bufs(artifact_bytes, request, parameters, operations, arguments, workspace, image_output, ids, scratch)
+    |psiart_bridge|::compile_saved_psi_with_scalar_bufs(artifact_bytes, request, parameters, operations, arguments, workspace, image_output, ids, scratch)
 }
 
 public machine compile_saved_psi_to_native_with_buffers(
@@ -83,7 +84,7 @@ public machine compile_saved_psi_to_native_with_buffers(
     mutable request: |psiart_bridge|::SavedPsiRequest = |psiart_bridge|::saved_psi_request(selected_profile);
     request.load_limits = load_limits;
     request.imports = imports;
-    |psiart_bridge|::compile_saved_psi_with_bufs(artifact_bytes, request, parameters, operations, arguments, workspace, image_output, ids, scratch)
+    |psiart_bridge|::compile_saved_psi_with_scalar_bufs(artifact_bytes, request, parameters, operations, arguments, workspace, image_output, ids, scratch)
 }
 
 public machine compile_saved_psi_to_wasm_with_optimizations_and_buffers(
@@ -104,7 +105,7 @@ public machine compile_saved_psi_to_wasm_with_optimizations_and_buffers(
     mutable request: |psiart_bridge|::SavedPsiRequest = |psiart_bridge|::saved_psi_request_with_optimizations(selected_profile, optimizations);
     request.load_limits = load_limits;
     request.imports = imports;
-    |psiart_bridge|::compile_saved_psi_wasm_with_bufs(
+    |psiart_bridge|::compile_saved_psi_wasm_with_scalar_bufs(
         artifact_bytes,
         request,
         parameters,
@@ -135,7 +136,7 @@ public machine compile_saved_psi_to_wasm_with_buffers(
     mutable request: |psiart_bridge|::SavedPsiRequest = |psiart_bridge|::saved_psi_request(selected_profile);
     request.load_limits = load_limits;
     request.imports = imports;
-    |psiart_bridge|::compile_saved_psi_wasm_with_bufs(
+    |psiart_bridge|::compile_saved_psi_wasm_with_scalar_bufs(
         artifact_bytes,
         request,
         parameters,
@@ -190,13 +191,38 @@ public machine compile_verified_psi_program_with_optimizations(
     selected_profile: u8,
     optimizations: OptimizationSelections,
     program: @mutable |scalar_inspection|::ScalarProgram,
+    machines: @[|scalar_inspection|::MachineSummary],
     parameters: @mutable [|scalar_body|::ScalarValue],
     operations: @mutable [|scalar_body|::ScalarOperation],
     arguments: @mutable [u64],
+    block_rows: @mutable [|scalar_body|::ScalarBlock],
+    block_params: @mutable [|scalar_body|::ScalarValue],
+    block_literals: @[u8],
+    record_rows: @[|inputs|::Input],
+    proof_rows: @[[u64; 4]],
+    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
     workspace: @mutable |psiart_bridge|::PsiartCanonicalNativeWorkspace,
     image_output: @mutable [u8]
 ) -> |canonical_native|::CanonicalNativeResult {
-    |psiart_bridge|::compile_program_with_optimizations(selected_profile, optimizations, program, parameters, operations, arguments, workspace, image_output)
+    |psiart_bridge|::compile_program_with_optimizations(
+        selected_profile,
+        optimizations,
+        program,
+        machines,
+        parameters,
+        operations,
+        arguments,
+        block_rows,
+        block_params,
+        block_literals,
+        record_rows,
+        proof_rows,
+        rt_rows,
+        rr_rows,
+        workspace,
+        image_output
+    )
 }
 
 // Compiles a saved PSIART v4 artifact directly into a caller-mapped executable slice
@@ -256,13 +282,37 @@ public machine compile_saved_psi_to_wasm(
 public machine compile_verified_psi_program(
     selected_profile: u8,
     program: @mutable |scalar_inspection|::ScalarProgram,
+    machines: @[|scalar_inspection|::MachineSummary],
     parameters: @mutable [|scalar_body|::ScalarValue],
     operations: @mutable [|scalar_body|::ScalarOperation],
     arguments: @mutable [u64],
+    block_rows: @mutable [|scalar_body|::ScalarBlock],
+    block_params: @mutable [|scalar_body|::ScalarValue],
+    block_literals: @[u8],
+    record_rows: @[|inputs|::Input],
+    proof_rows: @[[u64; 4]],
+    rt_rows: @mutable [|scalar_body|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
     workspace: @mutable |psiart_bridge|::PsiartCanonicalNativeWorkspace,
     image_output: @mutable [u8]
 ) -> |canonical_native|::CanonicalNativeResult {
-    |psiart_bridge|::compile_program(selected_profile, program, parameters, operations, arguments, workspace, image_output)
+    |psiart_bridge|::compile_program(
+        selected_profile,
+        program,
+        machines,
+        parameters,
+        operations,
+        arguments,
+        block_rows,
+        block_params,
+        block_literals,
+        record_rows,
+        proof_rows,
+        rt_rows,
+        rr_rows,
+        workspace,
+        image_output
+    )
 }
 
 // Screens synchronization admission for a saved Psi module through

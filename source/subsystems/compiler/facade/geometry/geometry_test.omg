@@ -1,5 +1,7 @@
 use constraint_roots.omg;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as calling;
+use {psi_artifact_wire}/codecs/sections/structure/layout_catalog.omg as layouts;
 use {psi_declaration_encoding}/tags.omg;
 use geometry.omg as reader;
 use scalar_geometry.omg as geometry;
@@ -32,6 +34,10 @@ public machine test_boundary_and_calling_storage_roots()
     satisfies AnalysisGeometryTests::run
     crashes? Trap {
     mutable tables: |catalog|::ModuleCatalogTables;
+    mutable structural_types: [|structural|::StructuralRow; 7];
+    mutable boundary_machines: [|calling|::BoundaryMachineRow; 1];
+    mutable calling_abi_signatures: [|calling|::CallingAbiSignatureRow; 1];
+    mutable native_layouts: [|layouts|::NativeLayoutRecordRow; 1];
     mutable counts: |catalog|::ModuleSectionCounts;
     mutable bytes: [u8; 80];
     mutable roots: [u64; 7];
@@ -42,10 +48,10 @@ public machine test_boundary_and_calling_storage_roots()
     bytes[24] = |tags|::MULTIPLICITY_UNRESTRICTED;
     bytes[25] = |tags|::ACCESS_OWNED;
     counts.boundary_machine_count = 1;
-    tables.boundary_machines[0].structural_parameter_count = 1;
-    tables.boundary_machines[0].has_attachment = true;
-    tables.boundary_machines[0].attachment = 7;
-    tables.boundary_machines[0].result_structural_type = 13;
+    boundary_machines[0].structural_parameter_count = 1;
+    boundary_machines[0].has_attachment = true;
+    boundary_machines[0].attachment = 7;
+    boundary_machines[0].result_structural_type = 13;
 
     // ABI parameter, optional callback backing and a repeated parameter.
     bytes[38] = 19;
@@ -55,28 +61,46 @@ public machine test_boundary_and_calling_storage_roots()
     bytes[56] = 19;
     bytes[65] = |tags|::ACCESS_OWNED;
     counts.calling_abi_signature_count = 1;
-    tables.calling_abi_signatures[0].storage_ok = true;
-    tables.calling_abi_signatures[0].storage_parameters_start = 38;
-    tables.calling_abi_signatures[0].storage_parameter_count = 2;
-    tables.calling_abi_signatures[0].storage_has_result = true;
-    tables.calling_abi_signatures[0].storage_result_id = 29;
+    calling_abi_signatures[0].storage_ok = true;
+    calling_abi_signatures[0].storage_parameters_start = 38;
+    calling_abi_signatures[0].storage_parameter_count = 2;
+    calling_abi_signatures[0].storage_has_result = true;
+    calling_abi_signatures[0].storage_result_id = 29;
     counts.structural_type_count = 7;
-    tables.structural_types[0].header.type_id = 7;
-    tables.structural_types[1].header.type_id = 11;
-    tables.structural_types[2].header.type_id = 13;
-    tables.structural_types[3].header.type_id = 17;
-    tables.structural_types[4].header.type_id = 19;
-    tables.structural_types[5].header.type_id = 23;
-    tables.structural_types[6].header.type_id = 29;
+    structural_types[0].header.type_id = 7;
+    structural_types[1].header.type_id = 11;
+    structural_types[2].header.type_id = 13;
+    structural_types[3].header.type_id = 17;
+    structural_types[4].header.type_id = 19;
+    structural_types[5].header.type_id = 23;
+    structural_types[6].header.type_id = 29;
 
-    let count: u64 = |constraint_roots|::collect(@bytes[..], @tables, @counts, @mutable roots[..]);
+    let count: u64 = |constraint_roots|::collect(
+        @bytes[..],
+        @tables,
+        @structural_types[..],
+        @boundary_machines[..],
+        @calling_abi_signatures[..],
+        @native_layouts[..],
+        @counts,
+        @mutable roots[..]
+    );
     require_true(count == 6 && roots[0] == 7 && roots[1] == 11 && roots[2] == 13);
     require_true(roots[3] == 19 && roots[4] == 23 && roots[5] == 29);
 
     // A refused signature and an inactive boundary contribute no roots.
     counts.boundary_machine_count = 0;
-    tables.calling_abi_signatures[0].storage_ok = false;
-    require_true(|constraint_roots|::collect(@bytes[..], @tables, @counts, @mutable roots[..]) == 0);
+    calling_abi_signatures[0].storage_ok = false;
+    require_true(|constraint_roots|::collect(
+        @bytes[..],
+        @tables,
+        @structural_types[..],
+        @boundary_machines[..],
+        @calling_abi_signatures[..],
+        @native_layouts[..],
+        @counts,
+        @mutable roots[..]
+    ) == 0);
 }
 
 public machine test_wide_integer_reference_has_no_codec_word()

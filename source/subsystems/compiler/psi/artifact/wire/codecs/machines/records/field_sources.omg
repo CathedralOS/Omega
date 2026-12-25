@@ -13,6 +13,10 @@ use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
 
 public machine source(
     table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    record_rows: @[|inputs|::Input],
+    rt_rows: @[|scalar|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
     body: @|scalar|::ScalarBodyResult,
     args: @[u64],
     ops: @[|scalar|::ScalarOperation],
@@ -20,13 +24,17 @@ public machine source(
     field: u64,
     block: u64
 ) -> |conditions|::Term {
-    walk(table, body, args, ops, place, field, block, ops.length, ops.length +| body.block_count)
+    walk(table, block_rows, record_rows, rt_rows, rr_rows, body, args, ops, place, field, block, ops.length, ops.length +| body.block_count)
 }
 
 // A variable subscript can reuse a parameter fact only when every
 // possible element still comes from the same contiguous input span.
 public machine indexed(
     table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    record_rows: @[|inputs|::Input],
+    rt_rows: @[|scalar|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
     body: @|scalar|::ScalarBodyResult,
     args: @[u64],
     ops: @[|scalar|::ScalarOperation],
@@ -43,17 +51,17 @@ public machine indexed(
         // scalar record slots. Its extent identifies the whole input.
         place != 0 && place <= (body.layout.parameters.span.count as u64) && place <= body.layout.array_elements.length && body.layout.array_elements[place - 1].tag != 0 -> {
             let at: u64 = (body.layout.parameters.span.first as u64) +| (place - 1);
-            transition first == 0 && at < table.records.count && at < table.records.rows.length && table.records.rows[at].place == place && table.records.rows[at].access == |tags|::ACCESS_SHARED_BORROW
-                    && table.records.rows[at].array_extent == count {
+            transition first == 0 && at < table.records.count && at < record_rows.length && record_rows[at].place == place && record_rows[at].access == |tags|::ACCESS_SHARED_BORROW
+                    && record_rows[at].array_extent == count {
                 true -> |conditions|::Term::Indexed { place: place, first: 0, count: count, id: id, width: width },
                 false -> |conditions|::Term::Invalid
             }
         },
         count > body.layout.fields.length -> |conditions|::Term::Invalid,
         _ ->
-            match source(table, body, args, ops, place, first, block) {
+            match source(table, block_rows, record_rows, rt_rows, rr_rows, body, args, ops, place, first, block) {
                 |conditions|::Term::Field { place as owner, slot } ->
-                    match contiguous(table, body, args, ops, place, first, block, owner, slot, count) {
+                    match contiguous(table, block_rows, record_rows, rt_rows, rr_rows, body, args, ops, place, first, block, owner, slot, count) {
                         true -> |conditions|::Term::Indexed {
                                 place: owner,
                                 first: slot,
@@ -69,6 +77,10 @@ public machine indexed(
 
     machine contiguous(
         table: @|scalar|::ScalarBlocks,
+        block_rows: @[|scalar|::ScalarBlock],
+        record_rows: @[|inputs|::Input],
+        rt_rows: @[|scalar|::RuntimeIndex],
+        rr_rows: @[|inputs|::RecordResult],
         body: @|scalar|::ScalarBodyResult,
         args: @[u64],
         ops: @[|scalar|::ScalarOperation],
@@ -83,11 +95,12 @@ public machine indexed(
         transition remaining <= 1 {
             true -> true,
             false ->
-                match source(table, body, args, ops, place, first +| (remaining - 1), block) {
+                match source(table, block_rows, record_rows, rt_rows, rr_rows, body, args, ops, place, first +| (remaining - 1), block) {
                     |conditions|::Term::Field { place as place_id, slot as slot_entry } ->
                         match place_id == owner && slot_entry == slot +| (remaining - 1) {
                             false -> false,
-                            true -> contiguous(table, body, args, ops, place, first, block, owner, slot, remaining - 1)
+                            true ->
+                                contiguous(table, block_rows, record_rows, rt_rows, rr_rows, body, args, ops, place, first, block, owner, slot, remaining - 1)
                         },
                     _ -> false
                 }
@@ -97,6 +110,10 @@ public machine indexed(
 
 machine walk(
     table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    record_rows: @[|inputs|::Input],
+    rt_rows: @[|scalar|::RuntimeIndex],
+    rr_rows: @[|inputs|::RecordResult],
     body: @|scalar|::ScalarBodyResult,
     args: @[u64],
     ops: @[|scalar|::ScalarOperation],
@@ -109,24 +126,24 @@ machine walk(
     terminates by remaining {
     let invalid: |conditions|::Term = |conditions|::Term::Invalid;
     transition {
-        remaining == 0 || block >= table.rows.length || end > ops.length || place == 0 -> invalid,
-        end < table.rows[block].first_op -> invalid,
+        remaining == 0 || block >= block_rows.length || end > ops.length || place == 0 -> invalid,
+        end < block_rows[block].first_op -> invalid,
         // The shared parameter's descriptor is immutable for the whole
         // invocation. This proves only its length, never a byte value.
         field == 1 && place <= (body.layout.parameters.span.count as u64) && |sets|::contains (body.layout.byte_views, place) ->
-            parameter(@table.records, body.layout.parameters.span, place, field, true),
-        end == table.rows[block].first_op -> {
-            let target: u64 = table.rows[block].id;
-            let prior: u64 = |operand_ranges|::reaching_predecessor(table, body, @ops[..end], target);
+            parameter(@table.records, record_rows, body.layout.parameters.span, place, field, true),
+        end == block_rows[block].first_op -> {
+            let target: u64 = block_rows[block].id;
+            let prior: u64 = |operand_ranges|::reaching_predecessor(table, block_rows, body, @ops[..end], target);
             transition {
-                target == body.entry_block -> parameter(@table.records, body.layout.parameters.span, place, field, false),
-                prior >= table.rows.length -> invalid,
+                target == body.entry_block -> parameter(@table.records, record_rows, body.layout.parameters.span, place, field, false),
+                prior >= block_rows.length -> invalid,
                 _ -> {
-                    let row: |scalar|::ScalarBlock = table.rows[prior];
+                    let row: |scalar|::ScalarBlock = block_rows[prior];
                     let stop: u64 = row.first_op +| row.op_count;
                     transition stop <= end {
                         false -> invalid,
-                        true -> walk(table, body, args, ops, place, field, prior, stop, remaining - 1)
+                        true -> walk(table, block_rows, record_rows, rt_rows, rr_rows, body, args, ops, place, field, prior, stop, remaining - 1)
                     }
                 }
             }
@@ -137,10 +154,11 @@ machine walk(
                 write.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && write.left == place && write.constant == field -> value(write.right),
                 write.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED -> {
                     transition {
-                        write.left != place -> walk(table, body, args, ops, place, field, block, end - 1, remaining - 1),
-                        |scalar|::get_runtime_index(@table.runtime_indices, write.runtime_index_slot).value != 0 -> invalid,
+                        write.left != place ->
+                            walk(table, block_rows, record_rows, rt_rows, rr_rows, body, args, ops, place, field, block, end - 1, remaining - 1),
+                        |scalar|::get_runtime_index(@table.runtime_indices, rt_rows, write.runtime_index_slot).value != 0 -> invalid,
                         write.constant == field -> value(write.right),
-                        _ -> walk(table, body, args, ops, place, field, block, end - 1, remaining - 1)
+                        _ -> walk(table, block_rows, record_rows, rt_rows, rr_rows, body, args, ops, place, field, block, end - 1, remaining - 1)
                     }
                 },
                 (write.kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW || write.kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW) && write.left == place && field == 1 ->
@@ -156,15 +174,17 @@ machine walk(
                         false -> write.right
                     };
                     transition {
-                        write.left != place -> walk(table, body, args, ops, place, field, block, end - 1, remaining - 1),
+                        write.left != place ->
+                            walk(table, block_rows, record_rows, rt_rows, rr_rows, body, args, ops, place, field, block, end - 1, remaining - 1),
                         field < count -> |conditions|::Term::Constant { bits: 0 },
                         _ -> invalid
                     }
                 },
                 |scalar|::local_constructor(write.kind) && write.left == place -> {
-                    let term: |conditions|::Term = constructor(@table.records, args, write, field);
+                    let term: |conditions|::Term = constructor(@table.records, record_rows, args, write, field);
                     transition term {
-                        |conditions|::Term::Field { place as child, slot } -> walk(table, body, args, ops, child, slot, block, end - 1, remaining - 1),
+                        |conditions|::Term::Field { place as child, slot } ->
+                            walk(table, block_rows, record_rows, rt_rows, rr_rows, body, args, ops, child, slot, block, end - 1, remaining - 1),
                         _ -> term
                     }
                 },
@@ -172,46 +192,93 @@ machine walk(
                 // offset is relative to the source, before this copy.
                 |scalar|::record_copy(write.kind) -> {
                     transition {
-                        write.left != place -> walk(table, body, args, ops, place, field, block, end - 1, remaining - 1),
-                        |scalar|::get_runtime_index(@table.runtime_indices, write.runtime_index_slot).value != 0 -> {
+                        write.left != place ->
+                            walk(table, block_rows, record_rows, rt_rows, rr_rows, body, args, ops, place, field, block, end - 1, remaining - 1),
+                        |scalar|::get_runtime_index(@table.runtime_indices, rt_rows, write.runtime_index_slot).value != 0 -> {
                             // Writing an element through a mutable record view
                             // leaves the view's [pointer, length] descriptor intact.
                             // Reading a view element or writing a runtime-indexed
                             // fixed record array invalidates field tracking.
                             transition write.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE && |scalar|::get_runtime_index(
                                     @table.runtime_indices,
+                                    rt_rows,
                                     write.runtime_index_slot
                                 ).extent == 0 {
-                                true -> walk(table, body, args, ops, place, field, block, end - 1, remaining - 1),
+                                true -> walk(table, block_rows, record_rows, rt_rows, rr_rows, body, args, ops, place, field, block, end - 1, remaining - 1),
                                 false -> invalid
                             }
                         },
                         write.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE -> {
                             transition {
                                 field < write.constant_high || field >= write.constant_high +| write.constant ->
-                                    walk(table, body, args, ops, place, field, block, end - 1, remaining - 1),
-                                _ -> walk(table, body, args, ops, write.right, field -| write.constant_high, block, end - 1, remaining - 1)
+                                    walk(table, block_rows, record_rows, rt_rows, rr_rows, body, args, ops, place, field, block, end - 1, remaining - 1),
+                                _ ->
+                                    walk(
+                                        table,
+                                        block_rows,
+                                        record_rows,
+                                        rt_rows,
+                                        rr_rows,
+                                        body,
+                                        args,
+                                        ops,
+                                        write.right,
+                                        field -| write.constant_high,
+                                        block,
+                                        end - 1,
+                                        remaining - 1
+                                    )
                             }
                         },
                         field >= write.constant -> invalid,
-                        _ -> walk(table, body, args, ops, write.right, write.constant_high +| field, block, end - 1, remaining - 1)
+                        _ ->
+                            walk(
+                                table,
+                                block_rows,
+                                record_rows,
+                                rt_rows,
+                                rr_rows,
+                                body,
+                                args,
+                                ops,
+                                write.right,
+                                write.constant_high +| field,
+                                block,
+                                end - 1,
+                                remaining - 1
+                            )
                     }
                 },
                 write.kind == |structural|::OP_MOVE_STRUCTURAL_VALUE && write.left == place && write.constant != 0 -> {
                     transition field < write.constant {
-                        true -> walk(table, body, args, ops, write.right, write.constant_high +| field, block, end - 1, remaining - 1),
+                        true ->
+                            walk(
+                                table,
+                                block_rows,
+                                record_rows,
+                                rt_rows,
+                                rr_rows,
+                                body,
+                                args,
+                                ops,
+                                write.right,
+                                write.constant_high +| field,
+                                block,
+                                end - 1,
+                                remaining - 1
+                            ),
                         false -> invalid
                     }
                 },
                 (write.kind == |structural|::OP_MOVE_STRUCTURAL_VALUE || write.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT) && write.left == place ->
-                    walk(table, body, args, ops, write.right, field, block, end - 1, remaining - 1),
-                |scalar|::direct_call(write.kind) && |scalar|::get_record_result(@table.record_results, write.record_result_slot).place == place && field < write.returned.count && field < |scalar|::get_record_result(@table.record_results, write.record_result_slot).count ->
+                    walk(table, block_rows, record_rows, rt_rows, rr_rows, body, args, ops, write.right, field, block, end - 1, remaining - 1),
+                |scalar|::direct_call(write.kind) && |scalar|::get_record_result(@table.record_results, rr_rows, write.record_result_slot).place == place && field < write.returned.count && field < |scalar|::get_record_result(@table.record_results, rr_rows, write.record_result_slot).count ->
                     |conditions|::Term::Returned { index: write.returned.first +| field },
-                |scalar|::direct_call(write.kind) && |scalar|::get_record_result(@table.record_results, write.record_result_slot).place != place && (write.preserves_inputs || (write.record_arguments.count != 0 && !|inputs|::may_replace(@table.records, write.record_arguments, place))) ->
-                    walk(table, body, args, ops, place, field, block, end - 1, remaining - 1),
+                |scalar|::direct_call(write.kind) && |scalar|::get_record_result(@table.record_results, rr_rows, write.record_result_slot).place != place && (write.preserves_inputs || (write.record_arguments.count != 0 && !|inputs|::may_replace(@table.records, record_rows, write.record_arguments, place))) ->
+                    walk(table, block_rows, record_rows, rt_rows, rr_rows, body, args, ops, place, field, block, end - 1, remaining - 1),
                 |scalar|::direct_call(write.kind) || (|scalar|::local_record_operation(write.kind) && !|scalar|::local_constructor(write.kind) && write.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && write.kind != |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED && write.kind != |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL && write.kind != |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP && write.kind != |structural|::OP_BOOLEAN_STRUCTURAL_FIELD) ->
                     invalid,
-                _ -> walk(table, body, args, ops, place, field, block, end - 1, remaining - 1)
+                _ -> walk(table, block_rows, record_rows, rt_rows, rr_rows, body, args, ops, place, field, block, end - 1, remaining - 1)
             }
         }
     }
@@ -219,6 +286,7 @@ machine walk(
 
 machine parameter(
     records: @|inputs|::Table,
+    record_rows: @[|inputs|::Input],
     span: |inputs|::Span,
     place: u64,
     field: u64,
@@ -226,13 +294,13 @@ machine parameter(
 ) -> |conditions|::Term {
     let slot: u64 = (span.first as u64) +| (place -| 1);
     transition {
-        place == 0 || place >(span.count as u64) || slot >= records.count || slot >= records.rows.length -> |conditions|::Term::Invalid,
-        records.rows[slot].place != place || field >= records.rows[slot].count -> |conditions|::Term::Invalid,
+        place == 0 || place >(span.count as u64) || slot >= records.count || slot >= record_rows.length -> |conditions|::Term::Invalid,
+        record_rows[slot].place != place || field >= record_rows[slot].count -> |conditions|::Term::Invalid,
         // Only the shared descriptor can bypass the backward walk.
         // A mutable field reaches this point only at entry after every
         // intervening store, copy and call has been accounted for.
-        descriptor && records.rows[slot].access != |tags|::ACCESS_SHARED_BORROW -> |conditions|::Term::Invalid,
-        records.rows[slot].access == |tags|::ACCESS_WRITE_ONLY_BORROW -> |conditions|::Term::Invalid,
+        descriptor && record_rows[slot].access != |tags|::ACCESS_SHARED_BORROW -> |conditions|::Term::Invalid,
+        record_rows[slot].access == |tags|::ACCESS_WRITE_ONLY_BORROW -> |conditions|::Term::Invalid,
         _ -> |conditions|::Term::Field { place: place, slot: field }
     }
 }
@@ -241,24 +309,26 @@ machine parameter(
 // layout. Resolve a leaf by its offset before following its source.
 public machine constructor(
     records: @|inputs|::Table,
+    record_rows: @[|inputs|::Input],
     args: @[u64],
     operation: |scalar|::ScalarOperation,
     field: u64
 ) -> |conditions|::Term {
     let span: |inputs|::Span = operation.record_arguments;
-    let position: u64 = nested(records, span, field, span.count as u64);
+    let position: u64 = nested(records, record_rows, span, field, span.count as u64);
     transition {
         field == 0 && |scalar|::case_constructor(operation.kind) -> |conditions|::Term::Constant { bits: operation.right },
-        position < records.count && position < records.rows.length -> {
-            let input: |inputs|::Input = records.rows[position];
+        position < records.count && position < record_rows.length -> {
+            let input: |inputs|::Input = record_rows[position];
             |conditions|::Term::Field { place: input.place, slot: field -| input.destination_field }
         },
-        _ -> initializer(records, args, operation, field, operation.argument_count)
+        _ -> initializer(records, record_rows, args, operation, field, operation.argument_count)
     }
 }
 
 machine nested(
     records: @|inputs|::Table,
+    record_rows: @[|inputs|::Input],
     span: |inputs|::Span,
     field: u64,
     remaining: u64
@@ -266,12 +336,12 @@ machine nested(
     terminates by remaining {
     let slot: u64 = (span.first as u64) +| (remaining -| 1);
     transition {
-        remaining == 0 || slot >= records.count || slot >= records.rows.length -> records.rows.length,
+        remaining == 0 || slot >= records.count || slot >= record_rows.length -> record_rows.length,
         _ -> {
-            let input: |inputs|::Input = records.rows[slot];
+            let input: |inputs|::Input = record_rows[slot];
             transition field >= input.destination_field && field - input.destination_field < input.count {
                 true -> slot,
-                false -> nested(records, span, field, remaining - 1)
+                false -> nested(records, record_rows, span, field, remaining - 1)
             }
         }
     }
@@ -279,6 +349,7 @@ machine nested(
 
 machine initializer(
     records: @|inputs|::Table,
+    record_rows: @[|inputs|::Input],
     args: @[u64],
     operation: |scalar|::ScalarOperation,
     field: u64,
@@ -292,6 +363,7 @@ machine initializer(
         _ -> {
             let offset: u64 = operation.constant_high +| |scalar|::scalar_position(
                 records,
+                record_rows,
                 operation.record_arguments.first as u64,
                 operation.record_arguments.count as u64,
                 index
@@ -299,7 +371,7 @@ machine initializer(
             transition {
                 offset > field -> |conditions|::Term::Invalid,
                 offset == field -> value(args[slot]),
-                _ -> initializer(records, args, operation, field, remaining - 1)
+                _ -> initializer(records, record_rows, args, operation, field, remaining - 1)
             }
         }
     }

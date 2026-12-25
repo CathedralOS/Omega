@@ -305,6 +305,9 @@ machine arguments(
     args: @[u32],
     names: @[|syntax|::Range],
     work: @mutable |surface|::Declaration,
+    decl_text: @mutable [u8],
+    decl_methods: @mutable [|surface|::Method],
+    decl_params: @mutable [|surface|::TextSpan],
     index: u64
 ) -> bool8
     requires index <= args.length
@@ -313,12 +316,12 @@ machine arguments(
         index == args.length -> true,
         _ -> {
             let added: bool8 = match index < names.length {
-                true -> |surface|::append_parameter(work, declared(pool, names[index])),
-                false -> |surface|::append_parameter(work, spelling(args[index]))
+                true -> |surface|::append_parameter(work, decl_text, decl_methods, decl_params, declared(pool, names[index])),
+                false -> |surface|::append_parameter(work, decl_text, decl_methods, decl_params, spelling(args[index]))
             };
             transition added {
                 false -> false,
-                true -> arguments(pool, args, names, work, index + 1)
+                true -> arguments(pool, args, names, work, decl_text, decl_methods, decl_params, index + 1)
             }
         }
     }
@@ -331,7 +334,10 @@ machine method(
     service_name: @[u8],
     signature: u32,
     boundary_id: u64,
-    work: @mutable Workspace
+    work: @mutable Workspace,
+    decl_text: @mutable [u8],
+    decl_methods: @mutable [|surface|::Method],
+    decl_params: @mutable [|surface|::TextSpan]
 ) -> bool8 {
     let slot: u64 = (member as u64) -| 1;
     let offset: u64 = |types|::type_data_a(@typed.pool, signature) as u64;
@@ -355,6 +361,8 @@ machine method(
                     let text: @[u8] = spelling(result);
                     (result == |types|::TYPE_UNIT || text.length > 0) && |surface|::begin_method(
                         @mutable work.declaration,
+                        decl_text,
+                        decl_methods,
                         service_name,
                         name(resolved, member),
                         contract,
@@ -364,6 +372,9 @@ machine method(
                         @typed.pool.args[offset..offset + count],
                         @typed.boundary_types.parameters[..0],
                         @mutable work.declaration,
+                        decl_text,
+                        decl_methods,
+                        decl_params,
                         0
                     )
                 },
@@ -375,13 +386,17 @@ machine method(
                         (total_count as u64) != count || (result != |types|::TYPE_UNIT && text.length == 0) -> false,
                         start > typed.boundary_types.parameters.length || count > typed.boundary_types.parameters.length - start || start + count > typed.boundary_types.count ->
                             false,
-                        !|surface|::begin_method(@mutable work.declaration, service_name, name(resolved, member), contract, text) -> false,
+                        !|surface|::begin_method(@mutable work.declaration, decl_text, decl_methods, service_name, name(resolved, member), contract, text) ->
+                            false,
                         _ ->
                             arguments(
                                 @typed.boundary_types,
                                 @typed.pool.args[offset..offset + count],
                                 @typed.boundary_types.parameters[start..start + count],
                                 @mutable work.declaration,
+                                decl_text,
+                                decl_methods,
+                                decl_params,
                                 0
                             )
                     }
@@ -471,6 +486,9 @@ machine members(
     service_name: @[u8],
     provider: u32,
     work: @mutable Workspace,
+    decl_text: @mutable [u8],
+    decl_methods: @mutable [|surface|::Method],
+    decl_params: @mutable [|surface|::TextSpan],
     member: u32,
     remaining: u32
 ) -> bool8
@@ -491,6 +509,9 @@ machine members(
                 service_name,
                 provider,
                 work,
+                decl_text,
+                decl_methods,
+                decl_params,
                 |symbols|::next_sibling_symbol(resolved, member),
                 remaining - 1
             ),
@@ -513,6 +534,9 @@ machine members(
                         service_name,
                         provider,
                         work,
+                        decl_text,
+                        decl_methods,
+                        decl_params,
                         |symbols|::next_sibling_symbol(resolved, member),
                         remaining - 1
                     ),
@@ -527,7 +551,7 @@ machine members(
                     };
                     transition {
                         slot >= |types|::MAX_SYMBOLS || |types|::boundary_owner_at(typed, slot) != owner || sel_idx >= rows.length -> false,
-                        provider_of(program, resolved, typed, member, receiver, rows[sel_idx].provider_machine, app_sig) != provider || !method(resolved, typed, member, service_name, app_sig, boundary_id, work) ->
+                        provider_of(program, resolved, typed, member, receiver, rows[sel_idx].provider_machine, app_sig) != provider || !method(resolved, typed, member, service_name, app_sig, boundary_id, work, decl_text, decl_methods, decl_params) ->
                             false,
                         _ ->
                             members(
@@ -541,6 +565,9 @@ machine members(
                                 service_name,
                                 provider,
                                 work,
+                                decl_text,
+                                decl_methods,
+                                decl_params,
                                 |symbols|::next_sibling_symbol(resolved, member),
                                 remaining - 1
                             )
@@ -577,6 +604,10 @@ machine publish_one(
                 true -> false,
                 false -> {
                     let service_name: @[u8] = @name_buf[..name_len];
+                    mutable decl_text: [u8; |surface|::MAX_TEXT_BYTES];
+                    mutable decl_methods: [|surface|::Method; |surface|::MAX_METHODS];
+                    mutable decl_params: [|surface|::TextSpan; |surface|::MAX_TEXT_BYTES];
+                    mutable decl_indices: [u32; |surface|::MAX_TEXT_BYTES];
                     transition !members(
                             program,
                             resolved,
@@ -588,6 +619,9 @@ machine publish_one(
                             service_name,
                             provider,
                             work,
+                            @mutable decl_text[..],
+                            @mutable decl_methods[..],
+                            @mutable decl_params[..],
                             |symbols|::first_child_symbol(resolved, owner),
                             resolved.symbol_count
                         ) {
@@ -612,6 +646,10 @@ machine publish_one(
                                 package,
                                 name(resolved, provider),
                                 @mutable work.declaration,
+                                @decl_text[..],
+                                @decl_methods[..],
+                                @decl_params[..],
+                                @mutable decl_indices[..],
                                 @mutable work.encoded[..]
                             )
                         }

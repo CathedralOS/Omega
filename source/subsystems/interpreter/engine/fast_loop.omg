@@ -2785,6 +2785,7 @@ machine resume_fast_frame(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     machines: @[|catalog|::MachineEntryRow],
     stypes: @[|structural|::StructuralRow],
     vm: @mutable |st|::InterpreterState,
@@ -2801,10 +2802,10 @@ machine resume_fast_frame(
             let cleanup_mode0: u8 = frames_ro[fidx0].cleanup_mode;
             transition cleanup_mode0 != |st|::CLEANUP_NONE {
                 true -> {
-                    let outcome: |eng|::OpOutcome = |eng|::continue_cleanup_actions(semantic, summary, tables, vm, fidx0);
+                    let outcome: |eng|::OpOutcome = |eng|::continue_cleanup_actions(semantic, summary, tables, catalog_bufs, vm, fidx0);
                     match outcome.kind >= 2u8 {
                         true -> outcome.event,
-                        false -> resume_fast_frame(semantic, summary, tables, machines, stypes, vm, calls, pending)
+                        false -> resume_fast_frame(semantic, summary, tables, catalog_bufs, machines, stypes, vm, calls, pending)
                     }
                 },
                 false -> {
@@ -2838,16 +2839,16 @@ machine resume_fast_frame(
                                     transition {
                                         tr == 3u8 -> {
                                             flush_frame_cursor(vm, fidx, next_slot, next_op, next_rem);
-                                            resume_fast_frame(semantic, summary, tables, machines, stypes, vm, calls, pending)
+                                            resume_fast_frame(semantic, summary, tables, catalog_bufs, machines, stypes, vm, calls, pending)
                                         },
-                                        tr == 0u8 -> resume_fast_frame(semantic, summary, tables, machines, stypes, vm, calls, pending),
+                                        tr == 0u8 -> resume_fast_frame(semantic, summary, tables, catalog_bufs, machines, stypes, vm, calls, pending),
                                         tr == 1u8 -> ev,
                                         _ -> {
                                             flush_frame_cursor(vm, fidx, block_slot, op_index, 0u64);
-                                            let outcome: |eng|::OpOutcome = |eng|::exec_terminator_mode(semantic, summary, tables, vm, true);
+                                            let outcome: |eng|::OpOutcome = |eng|::exec_terminator_mode(semantic, summary, tables, catalog_bufs, vm, true);
                                             match outcome.kind >= 2u8 {
                                                 true -> outcome.event,
-                                                false -> resume_fast_frame(semantic, summary, tables, machines, stypes, vm, calls, pending)
+                                                false -> resume_fast_frame(semantic, summary, tables, catalog_bufs, machines, stypes, vm, calls, pending)
                                             }
                                         }
                                     }
@@ -2864,15 +2865,24 @@ machine resume_fast_frame(
                                     transition {
                                         step_res == 0u8 -> {
                                             flush_frame_cursor(vm, fidx, block_slot, op_index +% 1u64, ops_remaining - 1u64);
-                                            resume_fast_frame(semantic, summary, tables, machines, stypes, vm, calls, pending)
+                                            resume_fast_frame(semantic, summary, tables, catalog_bufs, machines, stypes, vm, calls, pending)
                                         },
-                                        step_res == 1u8 -> resume_fast_frame(semantic, summary, tables, machines, stypes, vm, calls, pending),
+                                        step_res == 1u8 -> resume_fast_frame(semantic, summary, tables, catalog_bufs, machines, stypes, vm, calls, pending),
                                         _ -> {
                                             flush_frame_cursor(vm, fidx, block_slot, op_index, ops_remaining);
-                                            let outcome: |eng|::OpOutcome = |eng|::exec_with_requests_mode(semantic, summary, tables, vm, calls, pending, true);
+                                            let outcome: |eng|::OpOutcome = |eng|::exec_with_requests_mode(
+                                                semantic,
+                                                summary,
+                                                tables,
+                                                catalog_bufs,
+                                                vm,
+                                                calls,
+                                                pending,
+                                                true
+                                            );
                                             match outcome.kind >= 2u8 {
                                                 true -> outcome.event,
-                                                false -> resume_fast_frame(semantic, summary, tables, machines, stypes, vm, calls, pending)
+                                                false -> resume_fast_frame(semantic, summary, tables, catalog_bufs, machines, stypes, vm, calls, pending)
                                             }
                                         }
                                     }
@@ -2890,6 +2900,7 @@ public machine run_fast_loop(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState,
     calls: @[|requests|::Site],
     pending: @mutable |requests|::Pending
@@ -2898,8 +2909,10 @@ public machine run_fast_loop(
     terminates? {
     let mcount: u64 = summary.counts.machine_count;
     let stcount: u64 = summary.counts.structural_type_count;
-    transition mcount <= tables.machines.length && stcount <= tables.structural_types.length {
+    let machines_all: @[|catalog|::MachineEntryRow] = |st|::catalog_machines(catalog_bufs);
+    let stypes_all: @[|structural|::StructuralRow] = |st|::catalog_structural_types(catalog_bufs);
+    transition mcount <= machines_all.length && stcount <= stypes_all.length {
         false -> |eng|::RunEvent::Malformed { code: 120u8 },
-        true -> resume_fast_frame(semantic, summary, tables, @tables.machines[..mcount], @tables.structural_types[..stcount], vm, calls, pending)
+        true -> resume_fast_frame(semantic, summary, tables, catalog_bufs, @machines_all[..mcount], @stypes_all[..stcount], vm, calls, pending)
     }
 }

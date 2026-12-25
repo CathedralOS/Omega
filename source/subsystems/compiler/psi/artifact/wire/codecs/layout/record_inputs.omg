@@ -100,8 +100,7 @@ public data Formals [copy] {
 
 public const MAX_INPUTS: u64 = 1024;
 
-public data Table {
-    rows: [Input; MAX_INPUTS];
+public data Table [copy] {
     count: u64;
 }
 
@@ -121,13 +120,15 @@ public machine borrowed(
 // indirect reference cannot establish disjointness by local ID alone.
 public machine may_replace(
     records: @Table,
+    record_rows: @[Input],
     span: Span,
     place: u64
 ) -> bool8 {
-    touches(records, span, place, span.count as u64)
+    touches(records, record_rows, span, place, span.count as u64)
 
     machine touches(
         records: @Table,
+        record_rows: @[Input],
         inputs: Span,
         place: u64,
         count: u64
@@ -136,12 +137,12 @@ public machine may_replace(
         let at: u64 = (inputs.first as u64) +| (count -| 1);
         transition {
             count == 0 -> false,
-            at >= records.count || at >= records.rows.length -> true,
+            at >= records.count || at >= record_rows.length -> true,
             // Only a well-formed argument can establish disjointness.
-            records.rows[at].place == 0 || records.rows[at].destination_field != 0 -> true,
-            records.rows[at].access != |tags|::ACCESS_OWNED && !borrowed(records.rows[at].access) -> true,
-            writable(records.rows[at].access) && (records.rows[at].place == place || records.rows[at].via != 0 || records.rows[at].reference) -> true,
-            _ -> touches(records, inputs, place, count - 1)
+            record_rows[at].place == 0 || record_rows[at].destination_field != 0 -> true,
+            record_rows[at].access != |tags|::ACCESS_OWNED && !borrowed(record_rows[at].access) -> true,
+            writable(record_rows[at].access) && (record_rows[at].place == place || record_rows[at].via != 0 || record_rows[at].reference) -> true,
+            _ -> touches(records, record_rows, inputs, place, count - 1)
         }
     }
 }
@@ -186,6 +187,7 @@ public machine record_use(
 // filled in by its parameter place declaration, before linking calls.
 public machine append(
     table: @mutable Table,
+    record_rows: @mutable [Input],
     span: @mutable Span,
     value: Input
 ) -> bool8 {
@@ -194,7 +196,7 @@ public machine append(
     let count: u16 = span.count;
     let fields: u64 = (span.fields as u64) +| value.count;
     transition {
-        slot >= table.rows.length || fields > 512 || count >= 64 || loans > count -> false,
+        slot > 65535 || slot >= record_rows.length || fields > 2048 || count >= 64 || loans > count -> false,
         span.count != 0 && (span.first as u64) + (span.count as u64) != slot -> false,
         _ -> {
             match span.count == 0 {
@@ -203,10 +205,10 @@ public machine append(
                 },
                 false -> {}
             };
-            table.rows[slot] = value;
+            record_rows[slot] = value;
             match borrowed(value.access) {
                 true -> {
-                    table.rows[slot].region = loans as u8;
+                    record_rows[slot].region = loans as u8;
                     span.loans = loans + 1;
                 },
                 false -> {}
@@ -250,13 +252,21 @@ machine same_storage(
 
 public machine matches(
     table: @Table,
+    record_rows: @[Input],
     actual: Span,
     expected: Span
 ) -> bool8 {
-    actual.count == expected.count && actual.fields == expected.fields && check(table, actual.first as u64, expected.first as u64, actual.count as u64)
+    actual.count == expected.count && actual.fields == expected.fields && check(
+        table,
+        record_rows,
+        actual.first as u64,
+        expected.first as u64,
+        actual.count as u64
+    )
 
     machine check(
         table: @Table,
+        record_rows: @[Input],
         left: u64,
         right: u64,
         remaining: u64
@@ -264,10 +274,10 @@ public machine matches(
         terminates by remaining {
         transition {
             remaining == 0 -> true,
-            left >= table.count || right >= table.count || left >= table.rows.length || right >= table.rows.length -> false,
-            table.rows[left].array_extent != table.rows[right].array_extent || !same_storage(table.rows[left], table.rows[right]) || table.rows[left].access != table.rows[right].access || table.rows[left].count != table.rows[right].count ->
+            left >= table.count || right >= table.count || left >= record_rows.length || right >= record_rows.length -> false,
+            record_rows[left].array_extent != record_rows[right].array_extent || !same_storage(record_rows[left], record_rows[right]) || record_rows[left].access != record_rows[right].access || record_rows[left].count != record_rows[right].count ->
                 false,
-            _ -> check(table, left + 1, right + 1, remaining - 1)
+            _ -> check(table, record_rows, left + 1, right + 1, remaining - 1)
         }
     }
 }
@@ -275,6 +285,7 @@ public machine matches(
 public machine forward_origins(
     origins: @mutable Origins,
     table: @Table,
+    record_rows: @[Input],
     caller: Span,
     result: RecordResult,
     arguments: Span,
@@ -285,13 +296,14 @@ public machine forward_origins(
         !result.reference || result.place <= (caller.count as u64) || |sets|::empty(callee.declared) -> false,
         _ -> {
             origins.sources = |sets|::set(origins.sources, result.place, false);
-            substitute(origins, table, caller.count as u64, arguments.first as u64, callee.declared, arguments.count as u64)
+            substitute(origins, table, record_rows, caller.count as u64, arguments.first as u64, callee.declared, arguments.count as u64)
         }
     }
 
     machine substitute(
         origins: @mutable Origins,
         table: @Table,
+        record_rows: @[Input],
         parameters: u64,
         start: u64,
         remaining: |sets|::PlaceSet,
@@ -301,18 +313,18 @@ public machine forward_origins(
         transition {
             |sets|::empty(remaining) -> true,
             count == 0 -> false,
-            !|sets|::contains (remaining, count) -> substitute(origins, table, parameters, start, remaining, count - 1),
+            !|sets|::contains (remaining, count) -> substitute(origins, table, record_rows, parameters, start, remaining, count - 1),
             _ -> {
                 let slot: u64 = start +| (count - 1);
                 transition {
-                    slot >= table.count || slot >= table.rows.length -> false,
+                    slot >= table.count || slot >= record_rows.length -> false,
                     _ -> {
-                        let actual: Input = table.rows[slot];
+                        let actual: Input = record_rows[slot];
                         transition {
                             actual.place == 0 || actual.place > parameters || !borrowed(actual.access) -> false,
                             _ -> {
                                 origins.sources = |sets|::set(origins.sources, actual.place, true);
-                                substitute(origins, table, parameters, start, |sets|::set(remaining, count, false), count - 1)
+                                substitute(origins, table, record_rows, parameters, start, |sets|::set(remaining, count, false), count - 1)
                             }
                         }
                     }
@@ -330,13 +342,10 @@ public data Loan [copy] {
     forwarded: u64;
 }
 
-public data LoanLinks {
-    rows: [Loan; MAX_INPUTS];
-}
-
 public machine link_loans(
-    links: @mutable LoanLinks,
+    links: @mutable [Loan],
     table: @Table,
+    record_rows: @[Input],
     caller: Span,
     actual: Span,
     callee: Span,
@@ -350,20 +359,20 @@ public machine link_loans(
             let slot: u64 = (actual.first as u64) + remaining - 1;
             let target: u64 = (callee.first as u64) + remaining;
             transition {
-                slot >= links.rows.length || slot >= table.rows.length || target > table.count || target > MAX_INPUTS -> false,
+                slot >= links.length || slot >= record_rows.length || target > table.count || target > record_rows.length -> false,
                 _ -> {
-                    let arg: Input = table.rows[slot];
+                    let arg: Input = record_rows[slot];
                     match arg.access == |tags|::ACCESS_SHARED_BORROW {
                         true -> {
                             let source: u64 = match arg.place > 0 && arg.place <= (caller.count as u64) {
                                 true -> (caller.first as u64) + arg.place,
                                 false -> 0
                             };
-                            links.rows[slot] = Loan { formal: target, forwarded: source };
+                            links[slot] = Loan { formal: target, forwarded: source };
                         },
                         false -> {}
                     };
-                    link_loans(links, table, caller, actual, callee, remaining - 1)
+                    link_loans(links, table, record_rows, caller, actual, callee, remaining - 1)
                 }
             }
         }
@@ -373,44 +382,45 @@ public machine link_loans(
 // Propagate only along the checked argument positions. Every additional
 // pass marks at least one new formal, even on a recursive call cycle.
 public machine resolve_loans(
-    links: @LoanLinks,
+    links: @[Loan],
     table: @mutable Table,
+    record_rows: @mutable [Input],
     remaining: u64
 ) -> bool8
     terminates by remaining {
     let count: u64 = table.count;
     mutable changed: bool8 = false;
     transition {
-        !propagate(links, table, @mutable changed, count) -> false,
+        !propagate(links, record_rows, @mutable changed, count) -> false,
         !changed -> true,
         remaining == 0 -> false,
-        _ -> resolve_loans(links, table, remaining - 1)
+        _ -> resolve_loans(links, table, record_rows, remaining - 1)
     }
 
     machine propagate(
-        links: @LoanLinks,
-        table: @mutable Table,
+        links: @[Loan],
+        record_rows: @mutable [Input],
         changed: @mutable bool8,
         count: u64
     ) -> bool8
         terminates by count {
         transition {
             count == 0 -> true,
-            count > links.rows.length || count > table.rows.length -> false,
+            count > links.length || count > record_rows.length -> false,
             _ -> {
                 let slot: u64 = count - 1;
-                let link: Loan = links.rows[slot];
+                let link: Loan = links[slot];
                 let formal: u64 = link.formal;
                 let source: u64 = link.forwarded;
                 transition {
-                    formal > table.rows.length || source > table.rows.length -> false,
+                    formal > record_rows.length || source > record_rows.length -> false,
                     _ -> {
-                        match formal != 0 && table.rows[formal - 1].observes_address {
+                        match formal != 0 && record_rows[formal - 1].observes_address {
                             true -> {
-                                table.rows[slot].observes_address = true;
-                                match source != 0 && table.rows[source - 1].access == |tags|::ACCESS_SHARED_BORROW && !table.rows[source - 1].observes_address {
+                                record_rows[slot].observes_address = true;
+                                match source != 0 && record_rows[source - 1].access == |tags|::ACCESS_SHARED_BORROW && !record_rows[source - 1].observes_address {
                                     true -> {
-                                        table.rows[source - 1].observes_address = true;
+                                        record_rows[source - 1].observes_address = true;
                                         $changed = true;
                                     },
                                     false -> {}
@@ -418,7 +428,7 @@ public machine resolve_loans(
                             },
                             false -> {}
                         };
-                        propagate(links, table, changed, slot)
+                        propagate(links, record_rows, changed, slot)
                     }
                 }
             }

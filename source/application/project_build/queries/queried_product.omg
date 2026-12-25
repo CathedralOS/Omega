@@ -155,10 +155,11 @@ public machine resume(
     encoded: @mutable [u8],
     payload: @mutable [u8],
     execution: @mutable |activation|::InterpreterWorkspace,
+    catalog_bufs: @|storage|::CatalogBuffers,
     vm: @mutable |storage|::InterpreterState
 ) -> |engine|::RecordStart
     terminates? {
-    resume_checked(source, artifact, entry, publication, build, author, member, pool, binding, page, product, encoded, payload, execution, vm).step
+    resume_checked(source, artifact, entry, publication, build, author, member, pool, binding, page, product, encoded, payload, execution, catalog_bufs, vm).step
 }
 
 public machine resume_checked_loaded(
@@ -177,6 +178,7 @@ public machine resume_checked_loaded(
     encoded: @mutable [u8],
     payload: @mutable [u8],
     execution: @mutable |activation|::InterpreterWorkspace,
+    catalog_bufs: @|storage|::CatalogBuffers,
     vm: @mutable |storage|::InterpreterState
 ) -> Outcome
     terminates? {
@@ -198,6 +200,7 @@ public machine resume_checked_loaded(
         encoded,
         payload,
         execution,
+        catalog_bufs,
         vm
     )
 }
@@ -217,6 +220,7 @@ public machine resume_checked(
     encoded: @mutable [u8],
     payload: @mutable [u8],
     execution: @mutable |activation|::InterpreterWorkspace,
+    catalog_bufs: @|storage|::CatalogBuffers,
     vm: @mutable |storage|::InterpreterState
 ) -> Outcome
     terminates? {
@@ -238,6 +242,7 @@ public machine resume_checked(
         encoded,
         payload,
         execution,
+        catalog_bufs,
         vm
     )
 }
@@ -259,6 +264,7 @@ public machine resume_checked_page_loaded(
     encoded: @mutable [u8],
     payload: @mutable [u8],
     execution: @mutable |activation|::InterpreterWorkspace,
+    catalog_bufs: @|storage|::CatalogBuffers,
     vm: @mutable |storage|::InterpreterState
 ) -> Outcome
     terminates? {
@@ -280,6 +286,7 @@ public machine resume_checked_page_loaded(
         encoded,
         payload,
         execution,
+        catalog_bufs,
         vm
     )
 }
@@ -300,6 +307,7 @@ public machine resume_checked_page(
     encoded: @mutable [u8],
     payload: @mutable [u8],
     execution: @mutable |activation|::InterpreterWorkspace,
+    catalog_bufs: @|storage|::CatalogBuffers,
     vm: @mutable |storage|::InterpreterState
 ) -> Outcome
     terminates? {
@@ -321,6 +329,7 @@ public machine resume_checked_page(
         encoded,
         payload,
         execution,
+        catalog_bufs,
         vm
     )
 }
@@ -343,6 +352,7 @@ machine resume_checked_with_roots(
     encoded: @mutable [u8],
     payload: @mutable [u8],
     execution: @mutable |activation|::InterpreterWorkspace,
+    catalog_bufs: @|storage|::CatalogBuffers,
     vm: @mutable |storage|::InterpreterState
 ) -> Outcome
     terminates? {
@@ -388,7 +398,7 @@ machine resume_checked_with_roots(
             let size: u64 = prepared.count;
             transition {
                 size == 0 || size > rows.length -> refuse_with(vm, 10u8 +| prepared.detail),
-                !|named|::admit(source, member, artifact, @execution.identities[..names], @execution.tables, @mutable execution.dependencies, vm) ->
+                !|named|::admit(source, member, artifact, @execution.identities[..names], @execution.tables, catalog_bufs, @mutable execution.dependencies, vm) ->
                     refuse_with(vm, 5u8),
                 _ -> {
                     let binding_ok: bool8 = match execution.dependencies.request_binding_ready {
@@ -433,6 +443,7 @@ machine resume_checked_with_roots(
                                 payload,
                                 @execution.identities[..names],
                                 @execution.tables,
+                                catalog_bufs,
                                 vm
                             )
                     };

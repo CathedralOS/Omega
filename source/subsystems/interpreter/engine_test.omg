@@ -48,6 +48,7 @@ public data EngineTestBufs [linear] {
     semantic: [u8; 4096];
     identities: [|prefix|::IdentitySlot; 16];
     tables: |catalog|::ModuleCatalogTables;
+    catalog_bufs: |st|::CatalogBuffers;
     vm: |st|::InterpreterState;
 }
 
@@ -61,12 +62,26 @@ public machine with_engine_bufs<const Test: EngineTestFn>()
         |st|::CreateStateOutcome::Failed -> {
             crash Trap;
         },
-        |st|::CreateStateOutcome::Ok { vm } -> {
-            mutable bufs: EngineTestBufs = EngineTestBufs { vm: move vm, .. };
-            Test(@mutable bufs);
-            let { semantic as _, identities as _, tables as _, vm as done_vm } = move bufs;
-            |st|::release_interpreter_state(move done_vm);
-        }
+        |st|::CreateStateOutcome::Ok { vm } ->
+            match |st|::create_catalog_buffers() {
+                |st|::CatalogBuffersOutcome::Failed -> {
+                    |st|::release_interpreter_state(move vm);
+                    crash Trap;
+                },
+                |st|::CatalogBuffersOutcome::Ok { buffers as cat_bufs } -> {
+                    mutable bufs: EngineTestBufs = EngineTestBufs { catalog_bufs: move cat_bufs, vm: move vm, .. };
+                    Test(@mutable bufs);
+                    let {
+                        semantic as _,
+                        identities as _,
+                        tables as _,
+                        catalog_bufs as done_cat,
+                        vm as done_vm
+                    } = move bufs;
+                    |st|::release_catalog_buffers(move done_cat);
+                    |st|::release_interpreter_state(move done_vm);
+                }
+            }
     }
 }
 
@@ -704,14 +719,17 @@ machine write_literal_places(
     first: u64,
     second: u64,
     third: u64
-) {
+)
+    crashes? Trap {
     let count: u32 = match {
         third != 0 -> 3,
         second != 0 -> 2,
         _ -> 1
     };
-    bufs.tables.machines[0].body.structural_places_start = writer.offset;
-    bufs.tables.machines[0].body.structural_place_count = count as u64;
+    let cat_722: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_722[0].body.structural_places_start = writer.offset;
+    let cat_723: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_723[0].body.structural_place_count = count as u64;
     _ = |wire|::write_u32(writer, @mutable bufs.semantic[..], count);
     declare(writer, @mutable bufs.semantic[..], first, type_id, 0);
     match count >= 2 {
@@ -722,7 +740,8 @@ machine write_literal_places(
         true -> declare(writer, @mutable bufs.semantic[..], third, type_id, 2),
         false -> {}
     };
-    bufs.tables.machines[0].body.structural_places_end = writer.offset;
+    let cat_734: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_734[0].body.structural_places_end = writer.offset;
 
     machine declare(
         out: @mutable |wire|::WireWriter,
@@ -805,15 +824,24 @@ machine register_entry_machine(
     empty_params_offset: u64,
     blocks_start_offset: u64,
     blocks_end_offset: u64
-) {
-    bufs.tables.machines[0u64].body.machine_id = 1u64;
-    bufs.tables.machines[0u64].body.entry_block = 10u64;
-    bufs.tables.machines[0u64].body.blocks_start = blocks_start_offset;
-    bufs.tables.machines[0u64].body.blocks_end = blocks_end_offset;
-    bufs.tables.machines[0u64].contract.parameters_start = empty_params_offset;
-    bufs.tables.machines[0u64].contract.structural_parameters_start = empty_params_offset;
-    bufs.tables.machines[0u64].contract.scalar_parameter_count = 0u64;
-    bufs.tables.machines[0u64].contract.structural_parameter_count = 0u64;
+)
+    crashes? Trap {
+    let cat_818: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_818[0u64].body.machine_id = 1u64;
+    let cat_819: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_819[0u64].body.entry_block = 10u64;
+    let cat_820: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_820[0u64].body.blocks_start = blocks_start_offset;
+    let cat_821: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_821[0u64].body.blocks_end = blocks_end_offset;
+    let cat_822: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_822[0u64].contract.parameters_start = empty_params_offset;
+    let cat_823: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_823[0u64].contract.structural_parameters_start = empty_params_offset;
+    let cat_824: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_824[0u64].contract.scalar_parameter_count = 0u64;
+    let cat_825: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_825[0u64].contract.structural_parameter_count = 0u64;
 }
 
 machine register_boundary(
@@ -822,11 +850,16 @@ machine register_boundary(
     boundary_id: u64,
     identity_index: u32
 )
-    requires row_index < 16u64 {
-    bufs.tables.boundary_machines[row_index].boundary_id = boundary_id;
-    bufs.tables.boundary_machines[row_index].identity = identity_index;
-    bufs.tables.boundary_machines[row_index].has_crash_routes = false;
-    bufs.tables.boundary_machines[row_index].crash_routes_start = 0u64;
+    requires row_index < 16u64
+    crashes? Trap {
+    let cat_835: @mutable [|st|::CatalogBoundaryRow] = test_boundary_machines_mut(@mutable bufs.catalog_bufs);
+    cat_835[row_index].boundary_id = boundary_id;
+    let cat_836: @mutable [|st|::CatalogBoundaryRow] = test_boundary_machines_mut(@mutable bufs.catalog_bufs);
+    cat_836[row_index].identity = identity_index;
+    let cat_837: @mutable [|st|::CatalogBoundaryRow] = test_boundary_machines_mut(@mutable bufs.catalog_bufs);
+    cat_837[row_index].has_crash_routes = false;
+    let cat_838: @mutable [|st|::CatalogBoundaryRow] = test_boundary_machines_mut(@mutable bufs.catalog_bufs);
+    cat_838[row_index].crash_routes_start = 0u64;
 }
 
 machine register_boundary_with_trap_route(
@@ -836,15 +869,20 @@ machine register_boundary_with_trap_route(
     boundary_id: u64,
     identity_index: u32
 )
-    requires row_index < 16u64 {
+    requires row_index < 16u64
+    crashes? Trap {
     let routes_start: u64 = writer.offset;
     let route_buckets: [|crash_wire|::Bucket; 1] = [|crash_wire|::Bucket { cause: |tags|::CRASH_CAUSE_TRAP, alternatives: |crash_wire|::Alternatives::Truth }];
     let empty_preds: [u8; 0] = [];
     _ = |crash_wire|::write(writer, @mutable bufs.semantic[..], @route_buckets[..], @empty_preds[..]);
-    bufs.tables.boundary_machines[row_index].boundary_id = boundary_id;
-    bufs.tables.boundary_machines[row_index].identity = identity_index;
-    bufs.tables.boundary_machines[row_index].has_crash_routes = true;
-    bufs.tables.boundary_machines[row_index].crash_routes_start = routes_start;
+    let cat_853: @mutable [|st|::CatalogBoundaryRow] = test_boundary_machines_mut(@mutable bufs.catalog_bufs);
+    cat_853[row_index].boundary_id = boundary_id;
+    let cat_854: @mutable [|st|::CatalogBoundaryRow] = test_boundary_machines_mut(@mutable bufs.catalog_bufs);
+    cat_854[row_index].identity = identity_index;
+    let cat_855: @mutable [|st|::CatalogBoundaryRow] = test_boundary_machines_mut(@mutable bufs.catalog_bufs);
+    cat_855[row_index].has_crash_routes = true;
+    let cat_856: @mutable [|st|::CatalogBoundaryRow] = test_boundary_machines_mut(@mutable bufs.catalog_bufs);
+    cat_856[row_index].crash_routes_start = routes_start;
 }
 
 machine run_module(
@@ -874,9 +912,9 @@ machine run_module_with_types(
         true -> {
             mutable summary: |mi|::ModuleSummary = make_single_machine_summary(boundary_count, identity_count);
             summary.counts.structural_type_count = structural_type_count;
-            let init_status: u8 = |eng|::init(@bufs.semantic[0u64..semantic_length], @summary, @bufs.tables, 10000u64, @mutable bufs.vm);
+            let init_status: u8 = |eng|::init(@bufs.semantic[0u64..semantic_length], @summary, @bufs.tables, @bufs.catalog_bufs, 10000u64, @mutable bufs.vm);
             require_ok(init_status == |eng|::INIT_OK);
-            drive_fixture(@bufs.semantic[0u64..semantic_length], @bufs.identities[..], @summary, @bufs.tables, @mutable bufs.vm)
+            drive_fixture(@bufs.semantic[0u64..semantic_length], @bufs.identities[..], @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm)
         }
     }
 
@@ -887,6 +925,7 @@ machine run_module_with_types(
         identities: @[|prefix|::IdentitySlot],
         summary: @|mi|::ModuleSummary,
         tables: @|catalog|::ModuleCatalogTables,
+        catalog_bufs: @|st|::CatalogBuffers,
         vm: @mutable |st|::InterpreterState
     ) -> |eng|::RunEvent
         terminates?
@@ -898,13 +937,13 @@ machine run_module_with_types(
                 let active_frame: |st|::CallFrame = vm_frame(vm, fidx);
                 let ops_rem: u64 = active_frame.ops_remaining;
                 let outcome: |eng|::OpOutcome = match {
-                    active_frame.cleanup_mode != |st|::CLEANUP_NONE -> |eng|::continue_cleanup_actions(semantic, summary, tables, vm, fidx),
-                    ops_rem > 0u64 -> fixture_operation(semantic, identities, summary, tables, vm, fidx),
-                    _ -> |eng|::exec_terminator(semantic, summary, tables, vm)
+                    active_frame.cleanup_mode != |st|::CLEANUP_NONE -> |eng|::continue_cleanup_actions(semantic, summary, tables, catalog_bufs, vm, fidx),
+                    ops_rem > 0u64 -> fixture_operation(semantic, identities, summary, tables, catalog_bufs, vm, fidx),
+                    _ -> |eng|::exec_terminator(semantic, summary, tables, catalog_bufs, vm)
                 };
                 transition outcome.kind == 2u8 {
                     true -> outcome.event,
-                    false -> drive_fixture(semantic, identities, summary, tables, vm)
+                    false -> drive_fixture(semantic, identities, summary, tables, catalog_bufs, vm)
                 }
             }
         }
@@ -919,6 +958,7 @@ machine fixture_operation(
     identities: @[|prefix|::IdentitySlot],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState,
     fidx: u64
 ) -> |eng|::OpOutcome
@@ -927,7 +967,7 @@ machine fixture_operation(
     let used: u64 = vm.work.usage.total_units;
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: frame.op_offset };
     let site: |operations|::Operation = |operations|::read_operation(@mutable reader, semantic);
-    let ordinary: |eng|::OpOutcome = |eng|::exec_one_op(semantic, summary, tables, vm);
+    let ordinary: |eng|::OpOutcome = |eng|::exec_one_op(semantic, summary, tables, catalog_bufs, vm);
     let synthetic_uninstalled: bool8 = (site.tag == 35u8 && vm.host_adapter_count == 0u64) || site.tag == 93u8 || site.tag == 131u8;
     transition synthetic_uninstalled {
         false -> ordinary,
@@ -936,7 +976,7 @@ machine fixture_operation(
             let check_frame: |st|::CallFrame = vm_frame(vm, fidx);
             require_ok(vm.work.usage.total_units == used && check_frame.op_offset == frame.op_offset && check_frame.ops_remaining == frame.ops_remaining);
             let count: u64 = summary.counts.structural_type_count;
-            transition count <= tables.structural_types.length && frame.ops_remaining > 0u64 {
+            transition count <= |st|::catalog_structural_types(catalog_bufs).length && frame.ops_remaining > 0u64 {
                 false -> {
                     crash Trap;
                 },
@@ -958,7 +998,8 @@ machine fixture_operation(
                                         semantic,
                                         summary,
                                         tables,
-                                        @tables.structural_types[..count],
+                                        catalog_bufs,
+                                        |st|::catalog_structural_types_prefix(catalog_bufs, count),
                                         vm,
                                         fidx,
                                         site.scalar.identity != 0,
@@ -971,7 +1012,7 @@ machine fixture_operation(
                                     |eng_scalar|::exec_atomic_access_op(
                                         @mutable reader,
                                         semantic,
-                                        @tables.structural_types[..count],
+                                        |st|::catalog_structural_types_prefix(catalog_bufs, count),
                                         vm,
                                         site.tag == 131u8,
                                         site.scalar.identity != 0,
@@ -1040,7 +1081,7 @@ public machine test_launch_indexes_every_published_structural_type(
     let overflow: |structural|::CatalogResult = |structural|::decode_structural_catalog(
         @bufs.semantic[..],
         0,
-        @mutable bufs.tables.structural_types[..],
+        test_structural_types_mut(@mutable bufs.catalog_bufs),
         @mutable bufs.tables.path_scratch[..],
         @mutable bufs.identities[..],
         @mutable ids[..]
@@ -1048,7 +1089,7 @@ public machine test_launch_indexes_every_published_structural_type(
     require_ok(overflow.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG && overflow.type_count == 0);
     mutable summary: |mi|::ModuleSummary = make_single_machine_summary(0, 0);
     summary.counts.structural_type_count = ids.length;
-    require_ok(|eng|::init(@bufs.semantic[..], @summary, @bufs.tables, 10000, @mutable bufs.vm) == |eng|::INIT_ERR_MALFORMED);
+    require_ok(|eng|::init(@bufs.semantic[..], @summary, @bufs.tables, @bufs.catalog_bufs, 10000, @mutable bufs.vm) == |eng|::INIT_ERR_MALFORMED);
 
     machine records(
         input: @mutable |publish|::CanonicalPublishInput,
@@ -1119,6 +1160,7 @@ public machine test_launch_indexes_every_published_structural_type(
             @mutable declarations[..],
             @mutable metadata,
             @mutable bufs.tables,
+            @mutable bufs.catalog_bufs,
             @mutable bufs.vm
         );
         require_ok(event in |eng|::RunEvent::CompleteUnit);
@@ -1136,13 +1178,14 @@ public machine test_launch_indexes_every_published_structural_type(
             @mutable declarations[..],
             @mutable metadata,
             @mutable bufs.tables,
+            @mutable bufs.catalog_bufs,
             @mutable bufs.vm,
             @mutable stdout[..],
             @mutable stderr[..]
         );
         require_ok(captured.event in |eng|::RunEvent::CompleteUnit);
         require_ok(captured.stdout_length == 0 && captured.stderr_length == 0 && !captured.stdout_overflow && !captured.stderr_overflow);
-        require_ok(bufs.tables.structural_types[count - 1].header.type_id == count);
+        require_ok(test_structural_types(@bufs.catalog_bufs)[count - 1].header.type_id == count);
         require_ok(bufs.vm.field_map_count == count && vm_zero_shape(@bufs.vm, count - 1).fields_end == count);
     }
 }
@@ -1169,21 +1212,21 @@ public machine test_dispatch_rechecks_actual_site(
         true -> {
             register_entry_machine(bufs, 0u64, blocks, length);
             let summary: |mi|::ModuleSummary = make_single_machine_summary(0u64, 0u64);
-            require_ok(|eng|::init(@bufs.semantic[..length], @summary, @bufs.tables, 3u64, @mutable bufs.vm) == |eng|::INIT_OK);
+            require_ok(|eng|::init(@bufs.semantic[..length], @summary, @bufs.tables, @bufs.catalog_bufs, 3u64, @mutable bufs.vm) == |eng|::INIT_OK);
 
             // Mutate only the trailer after indexing. A present crossing is never
             // dispatched, even on an otherwise local operation.
             bufs.semantic[term - 1u64] = 1u8;
-            require_refused(|eng|::exec_one_op(@bufs.semantic[..length], @summary, @bufs.tables, @mutable bufs.vm));
+            require_refused(|eng|::exec_one_op(@bufs.semantic[..length], @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm));
             require_ok(bufs.vm.work.usage.total_units == 0u64 && vm_frame(@bufs.vm, 0u64).op_offset == start && vm_frame(@bufs.vm, 0u64).ops_remaining == 1u64);
             bufs.semantic[term - 1u64] = 0u8;
-            let ok: |eng|::OpOutcome = |eng|::exec_one_op(@bufs.semantic[..length], @summary, @bufs.tables, @mutable bufs.vm);
+            let ok: |eng|::OpOutcome = |eng|::exec_one_op(@bufs.semantic[..length], @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm);
             require_ok(ok.kind == 0u8 && vm_frame(@bufs.vm, 0u64).op_offset == term);
             bufs.semantic[term] = 17u8;
-            require_refused(|eng|::exec_terminator(@bufs.semantic[..length], @summary, @bufs.tables, @mutable bufs.vm));
+            require_refused(|eng|::exec_terminator(@bufs.semantic[..length], @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm));
             bufs.semantic[term] = 13u8;
             bufs.semantic[length - 1u64] = 1u8;
-            require_refused(|eng|::exec_terminator(@bufs.semantic[..length], @summary, @bufs.tables, @mutable bufs.vm));
+            require_refused(|eng|::exec_terminator(@bufs.semantic[..length], @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm));
             require_ok(bufs.vm.work.usage.total_units == 1u64 && vm_frame(@bufs.vm, 0u64).op_offset == term && bufs.vm.frame_depth == 1u64);
             require_ok(!|eng_idx|::local_operation(35u8) && !|eng_idx|::local_operation(93u8) && !|eng_idx|::local_operation(119u8));
             require_ok(!|eng_idx|::local_operation(131u8) && !|eng_idx|::local_operation(139u8) && !|eng_idx|::local_operation(255u8));
@@ -1231,22 +1274,22 @@ public machine test_work_exhaustion_preserves_instruction(
             register_entry_machine(bufs, 0u64, blocks_off, length);
             let summary: |mi|::ModuleSummary = make_single_machine_summary(0u64, 0u64);
             let semantic: @[u8] = @bufs.semantic[..length];
-            require_ok(|eng|::init(semantic, @summary, @bufs.tables, 1u64, @mutable bufs.vm) == |eng|::INIT_OK);
-            let first: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+            require_ok(|eng|::init(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 1u64, @mutable bufs.vm) == |eng|::INIT_OK);
+            let first: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm);
             require_ok(first.kind == 0u8);
-            let operation: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+            let operation: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm);
             require_ok(operation.kind == 2u8);
             check_exhaustion(operation.event, |schedule|::site_operation(303u64), 1u64);
             require_ok(bufs.vm.scalar_top == 1u64);
             require_ok(|meter|::meter_replenish(@mutable bufs.vm.work, 1u64) == |meter|::WORK_OK);
-            let second: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+            let second: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm);
             require_ok(second.kind == 0u8);
-            let exit: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+            let exit: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm);
             require_ok(exit.kind == 2u8);
             check_exhaustion(exit.event, |schedule|::site_edge(901u64), 2u64);
             require_ok(bufs.vm.scalar_top == 2u64 && bufs.vm.frame_depth == 1u64);
             require_ok(|meter|::meter_replenish(@mutable bufs.vm.work, 1u64) == |meter|::WORK_OK);
-            let done: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+            let done: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm);
             require_ok(done.kind == 2u8);
             require_ok(is_complete_unit(done.event));
             require_ok(bufs.vm.work.usage.total_units == 3u64 && bufs.vm.work.work_remaining == 0u64);
@@ -1294,10 +1337,10 @@ machine check_conditional_work(
             register_entry_machine(bufs, 0u64, blocks_off, length);
             let summary: |mi|::ModuleSummary = make_single_machine_summary(0u64, 0u64);
             let semantic: @[u8] = @bufs.semantic[..length];
-            require_ok(|eng|::init(semantic, @summary, @bufs.tables, 1u64, @mutable bufs.vm) == |eng|::INIT_OK);
-            let condition_op: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+            require_ok(|eng|::init(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 1u64, @mutable bufs.vm) == |eng|::INIT_OK);
+            let condition_op: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm);
             require_ok(condition_op.kind == 0u8);
-            let event: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+            let event: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm);
             require_ok(event.kind == 2u8);
             check_exhaustion(event.event, |schedule|::site_edge(expected_edge), 1u64);
         }
@@ -1859,14 +1902,19 @@ machine write_bounded_owned_bytes_type(
     type_id: u64,
     capacity: u64
 )
-    requires row_index < 16u64 {
+    requires row_index < 16u64
+    crashes? Trap {
     let start: u64 = writer.offset;
     _ = |wire|::write_u8(writer, @mutable bufs.semantic[..], |sfield|::TAG_CARRIER_BOUNDED_OWNED);
     _ = |wire|::write_u64(writer, @mutable bufs.semantic[..], capacity);
-    bufs.tables.structural_types[row_index].header.type_id = type_id;
-    bufs.tables.structural_types[row_index].header.shape.shape_tag = |stype|::TAG_BYTE_SEQUENCE;
-    bufs.tables.structural_types[row_index].header.shape.offset = start;
-    bufs.tables.structural_types[row_index].payload_end = writer.offset;
+    let cat_1877: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_1877[row_index].header.type_id = type_id;
+    let cat_1878: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_1878[row_index].header.shape.shape_tag = |stype|::TAG_BYTE_SEQUENCE;
+    let cat_1879: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_1879[row_index].header.shape.offset = start;
+    let cat_1880: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_1880[row_index].payload_end = writer.offset;
 }
 
 // Both records declare field 77. A lookup by field number alone picks
@@ -1875,16 +1923,23 @@ machine write_byte_field_types(
     writer: @mutable |wire|::WireWriter,
     bufs: @mutable EngineTestBufs,
     shared: bool8
-) {
+)
+    crashes? Trap {
     write_byte_view_type(writer, bufs, |tags|::ACCESS_SHARED_BORROW, 0, 20);
-    bufs.tables.structural_types[1].header.type_id = 22;
-    bufs.tables.structural_types[1].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
-    bufs.tables.structural_types[1].header.shape.offset = writer.offset;
+    let cat_1891: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_1891[1].header.type_id = 22;
+    let cat_1892: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_1892[1].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
+    let cat_1893: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_1893[1].header.shape.offset = writer.offset;
     _ = |wire|::write_u32(writer, @mutable bufs.semantic[..], 1);
     write_byte_slot(writer, @mutable bufs.semantic[..], 77, 8, 20, shared);
-    bufs.tables.structural_types[2].header.type_id = 21;
-    bufs.tables.structural_types[2].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
-    bufs.tables.structural_types[2].header.shape.offset = writer.offset;
+    let cat_1896: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_1896[2].header.type_id = 21;
+    let cat_1897: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_1897[2].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
+    let cat_1898: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_1898[2].header.shape.offset = writer.offset;
     _ = |wire|::write_u32(writer, @mutable bufs.semantic[..], 1);
     write_byte_slot(writer, @mutable bufs.semantic[..], 77, 7, 20, shared);
 }
@@ -2850,14 +2905,21 @@ machine write_scalar_pair(
     writer: @mutable |wire|::WireWriter,
     source: |places|::ScalarTypeWire,
     target: |places|::ScalarTypeWire
-) {
-    bufs.tables.structural_types[0u64].header.type_id = 34u64;
-    bufs.tables.structural_types[0u64].header.shape.shape_tag = |stype|::TAG_PRIMITIVE_SCALAR;
-    bufs.tables.structural_types[0u64].header.shape.offset = writer.offset;
+)
+    crashes? Trap {
+    let cat_2865: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_2865[0u64].header.type_id = 34u64;
+    let cat_2866: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_2866[0u64].header.shape.shape_tag = |stype|::TAG_PRIMITIVE_SCALAR;
+    let cat_2867: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_2867[0u64].header.shape.offset = writer.offset;
     _ = |places|::encode_scalar_type_wire(writer, @mutable bufs.semantic[..], source);
-    bufs.tables.structural_types[1u64].header.type_id = 35u64;
-    bufs.tables.structural_types[1u64].header.shape.shape_tag = |stype|::TAG_PRIMITIVE_SCALAR;
-    bufs.tables.structural_types[1u64].header.shape.offset = writer.offset;
+    let cat_2869: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_2869[1u64].header.type_id = 35u64;
+    let cat_2870: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_2870[1u64].header.shape.shape_tag = |stype|::TAG_PRIMITIVE_SCALAR;
+    let cat_2871: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_2871[1u64].header.shape.offset = writer.offset;
     _ = |places|::encode_scalar_type_wire(writer, @mutable bufs.semantic[..], target);
 }
 
@@ -2867,12 +2929,17 @@ machine write_scalar_types(
     source: |places|::ScalarTypeWire,
     target: |places|::ScalarTypeWire,
     length: u64
-) {
+)
+    crashes? Trap {
     write_scalar_pair(bufs, writer, source, target);
-    bufs.tables.structural_types[2u64].header.type_id = 31u64;
-    bufs.tables.structural_types[2u64].header.shape.shape_tag = |stype|::TAG_FIXED_ARRAY;
-    bufs.tables.structural_types[2u64].header.shape.offset = writer.offset;
-    bufs.tables.structural_types[2u64].target_type = 34u64;
+    let cat_2883: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_2883[2u64].header.type_id = 31u64;
+    let cat_2884: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_2884[2u64].header.shape.shape_tag = |stype|::TAG_FIXED_ARRAY;
+    let cat_2885: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_2885[2u64].header.shape.offset = writer.offset;
+    let cat_2886: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_2886[2u64].target_type = 34u64;
     _ = |wire|::write_id(writer, @mutable bufs.semantic[..], 34u64);
     _ = |wire|::write_u8(writer, @mutable bufs.semantic[..], |stype|::EXTENT_LITERAL);
     _ = |wire|::write_u64(writer, @mutable bufs.semantic[..], length);
@@ -2891,11 +2958,16 @@ machine run_stored_reference(
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
     write_scalar_pair(bufs, @mutable writer, scalar_i64_type(), target);
-    bufs.tables.structural_types[2].header.type_id = 36;
-    bufs.tables.structural_types[2].header.shape.shape_tag = |stype|::TAG_REFERENCE;
-    bufs.tables.structural_types[2].header.shape.offset = writer.offset;
-    bufs.tables.structural_types[2].target_type = 35;
-    bufs.tables.structural_types[2].target_access = |tags|::ACCESS_SHARED_BORROW;
+    let cat_2905: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_2905[2].header.type_id = 36;
+    let cat_2906: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_2906[2].header.shape.shape_tag = |stype|::TAG_REFERENCE;
+    let cat_2907: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_2907[2].header.shape.offset = writer.offset;
+    let cat_2908: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_2908[2].target_type = 35;
+    let cat_2909: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_2909[2].target_access = |tags|::ACCESS_SHARED_BORROW;
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 35);
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |tags|::ACCESS_SHARED_BORROW);
     let blocks: u64 = writer.offset;
@@ -3182,18 +3254,23 @@ machine run_scalar_representation(
     write_scalar_types(bufs, @mutable writer, scalar_u32_type(), target, 2u64);
     match source {
         WordSource::Projected { array, member as _, copy_element as _ } -> {
-            bufs.tables.structural_types[1u64].header.shape.offset = writer.offset;
+            let cat_3196: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+            cat_3196[1u64].header.shape.offset = writer.offset;
             match array {
                 true -> {
-                    bufs.tables.structural_types[1u64].header.shape.shape_tag = |stype|::TAG_FIXED_ARRAY;
-                    bufs.tables.structural_types[1u64].target_type = 34u64;
+                    let cat_3199: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+                    cat_3199[1u64].header.shape.shape_tag = |stype|::TAG_FIXED_ARRAY;
+                    let cat_3200: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+                    cat_3200[1u64].target_type = 34u64;
                     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 34u64);
                     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |stype|::EXTENT_LITERAL);
                     _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 2u64);
                 },
                 false -> {
-                    bufs.tables.structural_types[1u64].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
-                    bufs.tables.structural_types[1u64].target_type = 0u64;
+                    let cat_3206: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+                    cat_3206[1u64].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
+                    let cat_3207: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+                    cat_3207[1u64].target_type = 0u64;
                     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2u32);
                     write_word_field(@mutable writer, @mutable bufs.semantic[..], 91u64, 9u32, 0u64);
                     write_word_field(@mutable writer, @mutable bufs.semantic[..], 77u64, 2u32, 0u64);
@@ -3204,9 +3281,12 @@ machine run_scalar_representation(
     };
     match records {
         true -> {
-            bufs.tables.structural_types[2u64].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
-            bufs.tables.structural_types[2u64].header.shape.offset = writer.offset;
-            bufs.tables.structural_types[2u64].target_type = 0u64;
+            let cat_3218: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+            cat_3218[2u64].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
+            let cat_3219: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+            cat_3219[2u64].header.shape.offset = writer.offset;
+            let cat_3220: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+            cat_3220[2u64].target_type = 0u64;
             _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2u32);
             write_word_field(@mutable writer, @mutable bufs.semantic[..], 91u64, 9u32, 0u64);
             write_word_field(@mutable writer, @mutable bufs.semantic[..], 77u64, 2u32, 0u64);
@@ -3215,9 +3295,12 @@ machine run_scalar_representation(
     };
     let row_type: u64 = match wrapped {
         true -> {
-            bufs.tables.structural_types[4u64].header.type_id = 37u64;
-            bufs.tables.structural_types[4u64].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
-            bufs.tables.structural_types[4u64].header.shape.offset = writer.offset;
+            let cat_3229: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+            cat_3229[4u64].header.type_id = 37u64;
+            let cat_3230: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+            cat_3230[4u64].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
+            let cat_3231: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+            cat_3231[4u64].header.shape.offset = writer.offset;
             _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1u32);
             write_word_field(
                 @mutable writer,
@@ -3235,10 +3318,14 @@ machine run_scalar_representation(
     };
     match nested {
         true -> {
-            bufs.tables.structural_types[3u64].header.type_id = 32u64;
-            bufs.tables.structural_types[3u64].header.shape.shape_tag = |stype|::TAG_FIXED_ARRAY;
-            bufs.tables.structural_types[3u64].header.shape.offset = writer.offset;
-            bufs.tables.structural_types[3u64].target_type = row_type;
+            let cat_3249: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+            cat_3249[3u64].header.type_id = 32u64;
+            let cat_3250: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+            cat_3250[3u64].header.shape.shape_tag = |stype|::TAG_FIXED_ARRAY;
+            let cat_3251: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+            cat_3251[3u64].header.shape.offset = writer.offset;
+            let cat_3252: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+            cat_3252[3u64].target_type = row_type;
             _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], row_type);
             _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |stype|::EXTENT_LITERAL);
             _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 2u64);
@@ -3720,7 +3807,8 @@ machine no_normal_fixture(
     callee: u64,
     returns: bool8,
     transfer: bool8
-) -> u64 {
+) -> u64
+    crashes? Trap {
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
     let start: u64 = writer.offset;
@@ -3767,10 +3855,14 @@ machine no_normal_fixture(
             _ = |wire|::write_bool(@mutable writer, @mutable bufs.semantic[..], false);
         }
     };
-    bufs.tables.machines[1u64] = bufs.tables.machines[0u64];
-    bufs.tables.machines[1u64].body.machine_id = 2u64;
-    bufs.tables.machines[1u64].body.blocks_start = next;
-    bufs.tables.machines[1u64].body.blocks_end = writer.offset;
+    let cat_3781: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_3781[1u64] = cat_3781[0u64];
+    let cat_3782: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_3782[1u64].body.machine_id = 2u64;
+    let cat_3783: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_3783[1u64].body.blocks_start = next;
+    let cat_3784: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_3784[1u64].body.blocks_end = writer.offset;
     writer.offset
 }
 
@@ -3791,15 +3883,15 @@ machine check_no_normal_call(
         },
         true -> {
             let semantic: @[u8] = @bufs.semantic[..length];
-            let status: u8 = |eng|::init(semantic, @summary, @bufs.tables, 10u64, @mutable bufs.vm);
+            let status: u8 = |eng|::init(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 10u64, @mutable bufs.vm);
             match callee != 2u64 || transfer {
                 true -> require_ok(status == |eng|::INIT_ERR_MALFORMED && bufs.vm.frame_depth == 0u64),
                 false -> {
                     require_ok(status == |eng|::INIT_OK);
-                    let call: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+                    let call: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm);
                     require_ok(call.kind == 1u8 && bufs.vm.frame_depth == 2u64);
                     require_ok(vm_frame(@bufs.vm, 1u64).no_normal && vm_frame(@bufs.vm, 1u64).machine_id == 2u64);
-                    let result: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+                    let result: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm);
                     require_ok(result.kind == 2u8);
                     match returns {
                         true -> require_ok(is_malformed(result.event)),
@@ -3967,10 +4059,14 @@ public machine test_dispatch_checks_the_active_callee_and_resumes_the_caller(
     register_entry_machine(bufs, 0u64, blocks, next);
     write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10u64, 0u32);
     write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 902u64);
-    bufs.tables.machines[1u64] = bufs.tables.machines[0u64];
-    bufs.tables.machines[1u64].body.machine_id = 2u64;
-    bufs.tables.machines[1u64].body.blocks_start = next;
-    bufs.tables.machines[1u64].body.blocks_end = writer.offset;
+    let cat_3981: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_3981[1u64] = cat_3981[0u64];
+    let cat_3982: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_3982[1u64].body.machine_id = 2u64;
+    let cat_3983: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_3983[1u64].body.blocks_start = next;
+    let cat_3984: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_3984[1u64].body.blocks_end = writer.offset;
     let length: u64 = writer.offset;
     transition length <= 4096u64 {
         false -> {
@@ -3980,17 +4076,17 @@ public machine test_dispatch_checks_the_active_callee_and_resumes_the_caller(
             let semantic: @[u8] = @bufs.semantic[..length];
             mutable summary: |mi|::ModuleSummary = make_single_machine_summary(0u64, 0u64);
             summary.counts.machine_count = 2u64;
-            require_ok(|eng|::init(semantic, @summary, @bufs.tables, 10u64, @mutable bufs.vm) == |eng|::INIT_OK);
+            require_ok(|eng|::init(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 10u64, @mutable bufs.vm) == |eng|::INIT_OK);
             // Simulate a stale row outside the active catalog after indexing.
             summary.counts.machine_count = 1u64;
-            require_refused(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm));
+            require_refused(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm));
             require_ok(bufs.vm.work.usage.total_units == 0u64 && bufs.vm.frame_depth == 1u64 && vm_frame(@bufs.vm, 0u64).op_offset == start);
             summary.counts.machine_count = 2u64;
-            let call: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+            let call: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm);
             require_ok(call.kind == 1u8 && bufs.vm.frame_depth == 2u64 && vm_frame(@bufs.vm, 1u64).machine_id == 2u64);
-            let popped: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+            let popped: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm);
             require_ok(popped.kind == 0u8 && bufs.vm.frame_depth == 1u64 && vm_frame(@bufs.vm, 0u64).op_offset == resume && vm_frame(@bufs.vm, 0u64).ops_remaining == 0u64);
-            let done: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+            let done: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm);
             require_ok(done.kind == 2u8 && is_complete_unit(done.event));
         }
     }
@@ -4061,10 +4157,14 @@ machine check_view_parameter(
     crashes? Trap {
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    bufs.tables.structural_types[0].header.type_id = 32;
-    bufs.tables.structural_types[0].header.shape.shape_tag = |stype|::TAG_ELEMENT_VIEW;
-    bufs.tables.structural_types[0].target_type = element;
-    bufs.tables.structural_types[0].target_access = target_access;
+    let cat_4075: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4075[0].header.type_id = 32;
+    let cat_4076: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4076[0].header.shape.shape_tag = |stype|::TAG_ELEMENT_VIEW;
+    let cat_4077: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4077[0].target_type = element;
+    let cat_4078: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4078[0].target_access = target_access;
     check_view_call(bufs, writer.offset, 1, scalar_u64_type(), formal, mode, accepted);
 }
 
@@ -4107,12 +4207,18 @@ machine check_view_call(
     let callee: u64 = writer.offset;
     write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 0);
     write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 902);
-    bufs.tables.machines[1] = bufs.tables.machines[0];
-    bufs.tables.machines[1].body.machine_id = 2;
-    bufs.tables.machines[1].body.blocks_start = callee;
-    bufs.tables.machines[1].body.blocks_end = writer.offset;
-    bufs.tables.machines[1].contract.structural_parameters_start = params;
-    bufs.tables.machines[1].contract.structural_parameter_count = 1;
+    let cat_4121: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_4121[1] = cat_4121[0];
+    let cat_4122: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_4122[1].body.machine_id = 2;
+    let cat_4123: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_4123[1].body.blocks_start = callee;
+    let cat_4124: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_4124[1].body.blocks_end = writer.offset;
+    let cat_4125: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_4125[1].contract.structural_parameters_start = params;
+    let cat_4126: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_4126[1].contract.structural_parameter_count = 1;
     let length: u64 = writer.offset;
     transition length <= 4096 {
         false -> {
@@ -4123,11 +4229,11 @@ machine check_view_call(
             mutable summary: |mi|::ModuleSummary = make_single_machine_summary(0, 0);
             summary.counts.machine_count = 2;
             summary.counts.structural_type_count = type_count;
-            require_ok(|eng|::init(semantic, @summary, @bufs.tables, 100, @mutable bufs.vm) == |eng|::INIT_OK);
-            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
-            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
-            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
-            let call: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+            require_ok(|eng|::init(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable bufs.vm) == |eng|::INIT_OK);
+            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm).kind == 0);
+            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm).kind == 0);
+            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm).kind == 0);
+            let call: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm);
             match accepted {
                 false -> {
                     require_ok(call.kind == 2 && is_malformed(call.event));
@@ -4180,13 +4286,19 @@ machine check_record_call(
     crashes? Trap {
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0u32);
-    bufs.tables.structural_types[0].header.type_id = 34;
-    bufs.tables.structural_types[0].header.shape.shape_tag = |stype|::TAG_PRIMITIVE_SCALAR;
-    bufs.tables.structural_types[0].header.shape.offset = writer.offset;
+    let cat_4194: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4194[0].header.type_id = 34;
+    let cat_4195: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4195[0].header.shape.shape_tag = |stype|::TAG_PRIMITIVE_SCALAR;
+    let cat_4196: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4196[0].header.shape.offset = writer.offset;
     _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], scalar_u32_type());
-    bufs.tables.structural_types[1].header.type_id = 31;
-    bufs.tables.structural_types[1].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
-    bufs.tables.structural_types[1].header.shape.offset = writer.offset;
+    let cat_4198: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4198[1].header.type_id = 31;
+    let cat_4199: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4199[1].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
+    let cat_4200: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4200[1].header.shape.offset = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
     write_word_field(@mutable writer, @mutable bufs.semantic[..], 91, 9, 0);
     write_word_field(@mutable writer, @mutable bufs.semantic[..], 77, 2, 0);
@@ -4210,12 +4322,18 @@ machine check_record_call(
     write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 1);
     write_record_call(@mutable writer, @mutable bufs.semantic[..], 301, 3, 8, |tags|::ACCESS_MUTABLE_BORROW);
     write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 903);
-    bufs.tables.machines[1] = bufs.tables.machines[0];
-    bufs.tables.machines[1].body.machine_id = 2;
-    bufs.tables.machines[1].body.blocks_start = relay;
-    bufs.tables.machines[1].body.blocks_end = writer.offset;
-    bufs.tables.machines[1].contract.structural_parameters_start = params;
-    bufs.tables.machines[1].contract.structural_parameter_count = 1;
+    let cat_4224: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_4224[1] = cat_4224[0];
+    let cat_4225: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_4225[1].body.machine_id = 2;
+    let cat_4226: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_4226[1].body.blocks_start = relay;
+    let cat_4227: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_4227[1].body.blocks_end = writer.offset;
+    let cat_4228: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_4228[1].contract.structural_parameters_start = params;
+    let cat_4229: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_4229[1].contract.structural_parameter_count = 1;
     let mutable_params: u64 = writer.offset;
     write_record_parameter(@mutable writer, @mutable bufs.semantic[..], 31, 0, |tags|::ACCESS_MUTABLE_BORROW);
     let callee: u64 = writer.offset;
@@ -4229,11 +4347,16 @@ machine check_record_call(
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 1);
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
     write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 902);
-    bufs.tables.machines[2] = bufs.tables.machines[1];
-    bufs.tables.machines[2].body.machine_id = 3;
-    bufs.tables.machines[2].body.blocks_start = callee;
-    bufs.tables.machines[2].body.blocks_end = writer.offset;
-    bufs.tables.machines[2].contract.structural_parameters_start = mutable_params;
+    let cat_4243: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_4243[2] = cat_4243[1];
+    let cat_4244: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_4244[2].body.machine_id = 3;
+    let cat_4245: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_4245[2].body.blocks_start = callee;
+    let cat_4246: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_4246[2].body.blocks_end = writer.offset;
+    let cat_4247: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_4247[2].contract.structural_parameters_start = mutable_params;
     let length: u64 = writer.offset;
     transition length <= 4096u64 {
         false -> {
@@ -4244,10 +4367,10 @@ machine check_record_call(
             mutable summary: |mi|::ModuleSummary = make_single_machine_summary(0, 0);
             summary.counts.machine_count = 3;
             summary.counts.structural_type_count = 2;
-            require_ok(|eng|::init(semantic, @summary, @bufs.tables, 100, @mutable bufs.vm) == |eng|::INIT_OK);
-            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
-            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
-            let call: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+            require_ok(|eng|::init(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable bufs.vm) == |eng|::INIT_OK);
+            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm).kind == 0);
+            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm).kind == 0);
+            let call: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm);
             match accepted {
                 false -> {
                     require_ok(call.kind == 2 && is_malformed(call.event));
@@ -4261,7 +4384,7 @@ machine check_record_call(
                     let field: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 2);
                     let initial: |st|::ScalarLookupResult = |st|::cell_get(@bufs.vm, received.binding.root_id, field);
                     require_ok(initial.found && initial.val.lo == 7);
-                    let forwarded: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+                    let forwarded: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm);
                     match mode == |tags|::ACCESS_SHARED_BORROW {
                         true -> {
                             // The requested and formal modes agree but the relay only holds a shared loan.
@@ -4270,16 +4393,16 @@ machine check_record_call(
                         },
                         false -> {
                             require_ok(forwarded.kind == 1 && bufs.vm.frame_depth == 3);
-                            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
-                            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
-                            require_ok(|eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
+                            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm).kind == 0);
+                            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm).kind == 0);
+                            require_ok(|eng|::exec_terminator(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm).kind == 0);
                             require_ok(bufs.vm.frame_depth == 2);
                             // Inspect the forwarded write while the relay still owns its copy.
                             let written: |st|::ScalarLookupResult = |st|::cell_get(@bufs.vm, received.binding.root_id, field);
                             require_ok(written.found && written.val.lo == 42);
-                            require_ok(|eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
+                            require_ok(|eng|::exec_terminator(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm).kind == 0);
                             require_ok(bufs.vm.frame_depth == 1);
-                            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
+                            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm).kind == 0);
                             let observed: |st|::ScalarLookupResult = |st|::frame_get_scalar(@bufs.vm, 2);
                             let expected: u64 = match mode == |tags|::ACCESS_OWNED {
                                 true -> 7,
@@ -4288,7 +4411,7 @@ machine check_record_call(
                             require_ok(observed.found && observed.val.lo == expected);
                             let retained: bool8 = |st|::cell_get(@bufs.vm, received.binding.root_id, field).found;
                             require_ok(retained == (mode != |tags|::ACCESS_OWNED));
-                            let done: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+                            let done: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm);
                             require_ok(done.kind == 2 && is_complete_unit(done.event));
                         }
                     }
@@ -4436,9 +4559,12 @@ machine run_zeroed_projection(
     crashes? Trap {
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    bufs.tables.structural_types[0].header.type_id = 2;
-    bufs.tables.structural_types[0].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
-    bufs.tables.structural_types[0].header.shape.offset = writer.offset;
+    let cat_4450: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4450[0].header.type_id = 2;
+    let cat_4451: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4451[0].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
+    let cat_4452: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4452[0].header.shape.offset = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
     write_record_field(@mutable writer, @mutable bufs.semantic[..], 1, 4, 0, scalar_u64_type());
     write_record_field(@mutable writer, @mutable bufs.semantic[..], 2, 5, 0, scalar);
@@ -4494,9 +4620,12 @@ machine run_zeroed_selection(
     crashes? Trap {
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    bufs.tables.structural_types[0].header.type_id = 21;
-    bufs.tables.structural_types[0].header.shape.shape_tag = sum_tag;
-    bufs.tables.structural_types[0].header.shape.offset = writer.offset;
+    let cat_4508: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4508[0].header.type_id = 21;
+    let cat_4509: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4509[0].header.shape.shape_tag = sum_tag;
+    let cat_4510: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4510[0].header.shape.offset = writer.offset;
     match sum_tag == |stype|::TAG_MIXED {
         true -> {
             _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
@@ -4509,22 +4638,32 @@ machine run_zeroed_selection(
     _ = |stype|::encode_case_header(@mutable writer, @mutable bufs.semantic[..], 2, 5017, 4, 1);
     write_word_field(@mutable writer, @mutable bufs.semantic[..], 82, 8, 24);
 
-    bufs.tables.structural_types[1].header.type_id = 22;
-    bufs.tables.structural_types[1].header.shape.shape_tag = |stype|::TAG_FIXED_ARRAY;
-    bufs.tables.structural_types[1].header.shape.offset = writer.offset;
-    bufs.tables.structural_types[1].target_type = 21;
+    let cat_4523: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4523[1].header.type_id = 22;
+    let cat_4524: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4524[1].header.shape.shape_tag = |stype|::TAG_FIXED_ARRAY;
+    let cat_4525: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4525[1].header.shape.offset = writer.offset;
+    let cat_4526: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4526[1].target_type = 21;
     _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], 21);
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |stype|::EXTENT_LITERAL);
     _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 2);
-    bufs.tables.structural_types[2].header.type_id = 23;
-    bufs.tables.structural_types[2].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
-    bufs.tables.structural_types[2].header.shape.offset = writer.offset;
+    let cat_4530: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4530[2].header.type_id = 23;
+    let cat_4531: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4531[2].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
+    let cat_4532: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4532[2].header.shape.offset = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
     write_word_field(@mutable writer, @mutable bufs.semantic[..], 91, 9, 22);
 
-    bufs.tables.structural_types[3].header.type_id = 24;
-    bufs.tables.structural_types[3].header.shape.shape_tag = |stype|::TAG_SUM;
-    bufs.tables.structural_types[3].header.shape.offset = writer.offset;
+    let cat_4536: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4536[3].header.type_id = 24;
+    let cat_4537: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4537[3].header.shape.shape_tag = |stype|::TAG_SUM;
+    let cat_4538: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4538[3].header.shape.offset = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
     _ = |stype|::encode_case_header(@mutable writer, @mutable bufs.semantic[..], 5, 6003, 6, 0);
     let blocks: u64 = writer.offset;
@@ -4574,15 +4713,21 @@ public machine test_canonical_nested_field_reads(
     crashes? Trap {
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    bufs.tables.structural_types[0].header.type_id = 31;
-    bufs.tables.structural_types[0].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
-    bufs.tables.structural_types[0].header.shape.offset = writer.offset;
+    let cat_4588: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4588[0].header.type_id = 31;
+    let cat_4589: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4589[0].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
+    let cat_4590: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4590[0].header.shape.offset = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
     write_word_field(@mutable writer, @mutable bufs.semantic[..], 91, 9, 0);
     write_record_field(@mutable writer, @mutable bufs.semantic[..], 77, 2, 0, scalar_bool_type());
-    bufs.tables.structural_types[1].header.type_id = 37;
-    bufs.tables.structural_types[1].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
-    bufs.tables.structural_types[1].header.shape.offset = writer.offset;
+    let cat_4594: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4594[1].header.type_id = 37;
+    let cat_4595: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4595[1].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
+    let cat_4596: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4596[1].header.shape.offset = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
     write_word_field(@mutable writer, @mutable bufs.semantic[..], 84, 5, 31);
 
@@ -4634,15 +4779,21 @@ public machine test_constructed_case_projects_nested_selection(
     crashes? Trap {
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    bufs.tables.structural_types[0].header.type_id = 21;
-    bufs.tables.structural_types[0].header.shape.shape_tag = |stype|::TAG_SUM;
-    bufs.tables.structural_types[0].header.shape.offset = writer.offset;
+    let cat_4648: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4648[0].header.type_id = 21;
+    let cat_4649: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4649[0].header.shape.shape_tag = |stype|::TAG_SUM;
+    let cat_4650: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4650[0].header.shape.offset = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
     _ = |stype|::encode_case_header(@mutable writer, @mutable bufs.semantic[..], 1, 6003, 1, 0);
     _ = |stype|::encode_case_header(@mutable writer, @mutable bufs.semantic[..], 2, 6009, 2, 0);
-    bufs.tables.structural_types[1].header.type_id = 22;
-    bufs.tables.structural_types[1].header.shape.shape_tag = |stype|::TAG_MIXED;
-    bufs.tables.structural_types[1].header.shape.offset = writer.offset;
+    let cat_4654: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4654[1].header.type_id = 22;
+    let cat_4655: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4655[1].header.shape.shape_tag = |stype|::TAG_MIXED;
+    let cat_4656: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4656[1].header.shape.offset = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
     write_word_field(@mutable writer, @mutable bufs.semantic[..], 80, 9, 21);
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
@@ -4727,22 +4878,31 @@ public machine test_zeroed_case_binds_typed_successor_scalar(
     crashes? Trap {
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    bufs.tables.structural_types[0].header.type_id = 34;
-    bufs.tables.structural_types[0].header.shape.shape_tag = |stype|::TAG_PRIMITIVE_SCALAR;
-    bufs.tables.structural_types[0].header.shape.offset = writer.offset;
+    let cat_4741: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4741[0].header.type_id = 34;
+    let cat_4742: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4742[0].header.shape.shape_tag = |stype|::TAG_PRIMITIVE_SCALAR;
+    let cat_4743: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4743[0].header.shape.offset = writer.offset;
     _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], scalar_u32_type());
-    bufs.tables.structural_types[1].header.type_id = 35;
-    bufs.tables.structural_types[1].header.shape.shape_tag = |stype|::TAG_SUM;
-    bufs.tables.structural_types[1].header.shape.offset = writer.offset;
+    let cat_4745: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4745[1].header.type_id = 35;
+    let cat_4746: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4746[1].header.shape.shape_tag = |stype|::TAG_SUM;
+    let cat_4747: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4747[1].header.shape.offset = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
     _ = |stype|::encode_case_header(@mutable writer, @mutable bufs.semantic[..], 1, 5001, 3, 1);
     write_word_field(@mutable writer, @mutable bufs.semantic[..], 91, 9, 0);
 
     // The common scalar and the case-specific record reuse field index 8.
     // Only the latter can supply the type of the nested dispatch subject.
-    bufs.tables.structural_types[2].header.type_id = 36;
-    bufs.tables.structural_types[2].header.shape.shape_tag = |stype|::TAG_MIXED;
-    bufs.tables.structural_types[2].header.shape.offset = writer.offset;
+    let cat_4754: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4754[2].header.type_id = 36;
+    let cat_4755: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4755[2].header.shape.shape_tag = |stype|::TAG_MIXED;
+    let cat_4756: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4756[2].header.shape.offset = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
     write_word_field(@mutable writer, @mutable bufs.semantic[..], 92, 8, 0);
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
@@ -4850,15 +5010,27 @@ machine write_byte_view_type(
     slot: u64,
     ty: u64
 )
-    requires slot < bufs.tables.structural_types.length {
-    bufs.tables.structural_types[slot].header.type_id = ty;
-    bufs.tables.structural_types[slot].header.shape.shape_tag = |stype|::TAG_BYTE_SEQUENCE;
-    bufs.tables.structural_types[slot].header.shape.offset = writer.offset;
-    _ = |wire|::write_u8(writer, @mutable bufs.semantic[..], |sfield|::TAG_CARRIER_BORROWED_VIEW);
-    _ = |wire|::write_u8(writer, @mutable bufs.semantic[..], access);
-    bufs.tables.structural_types[slot].header.no_code_affine_cleanup = true;
-    bufs.tables.structural_types[slot].header.descriptor_cleanup = true;
-    bufs.tables.structural_types[slot].payload_end = writer.offset;
+    crashes? Trap {
+    let st_rows_a: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    transition slot < st_rows_a.length {
+        false -> {},
+        true -> {
+            st_rows_a[slot].header.type_id = ty;
+            st_rows_a[slot].header.shape.shape_tag = |stype|::TAG_BYTE_SEQUENCE;
+            st_rows_a[slot].header.shape.offset = writer.offset;
+            _ = |wire|::write_u8(writer, @mutable bufs.semantic[..], |sfield|::TAG_CARRIER_BORROWED_VIEW);
+            _ = |wire|::write_u8(writer, @mutable bufs.semantic[..], access);
+            let st_rows_b: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+            transition slot < st_rows_b.length {
+                false -> {},
+                true -> {
+                    st_rows_b[slot].header.no_code_affine_cleanup = true;
+                    st_rows_b[slot].header.descriptor_cleanup = true;
+                    st_rows_b[slot].payload_end = writer.offset;
+                }
+            }
+        }
+    }
 }
 
 machine run_shared_view_array(
@@ -4870,17 +5042,24 @@ machine run_shared_view_array(
     crashes? Trap {
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    bufs.tables.structural_types[0].header.type_id = 30;
-    bufs.tables.structural_types[0].header.shape.shape_tag = |stype|::TAG_FIXED_ARRAY;
-    bufs.tables.structural_types[0].header.shape.offset = writer.offset;
+    let cat_4884: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4884[0].header.type_id = 30;
+    let cat_4885: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4885[0].header.shape.shape_tag = |stype|::TAG_FIXED_ARRAY;
+    let cat_4886: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4886[0].header.shape.offset = writer.offset;
     // The catalog retains the element type when decoding this array.
-    bufs.tables.structural_types[0].target_type = 31;
-    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], bufs.tables.structural_types[0].target_type);
+    let cat_4888: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4888[0].target_type = 31;
+    _ = |wire|::write_id(@mutable writer, @mutable bufs.semantic[..], test_structural_types(@bufs.catalog_bufs)[0].target_type);
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |stype|::EXTENT_LITERAL);
     _ = |wire|::write_u64(@mutable writer, @mutable bufs.semantic[..], 2);
-    bufs.tables.structural_types[1].header.type_id = 31;
-    bufs.tables.structural_types[1].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
-    bufs.tables.structural_types[1].header.shape.offset = writer.offset;
+    let cat_4892: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4892[1].header.type_id = 31;
+    let cat_4893: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4893[1].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
+    let cat_4894: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4894[1].header.shape.offset = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
     write_shared_field(@mutable writer, @mutable bufs.semantic[..]);
     write_byte_view_type(@mutable writer, bufs, access, 2, 32);
@@ -4925,13 +5104,19 @@ public machine test_record_entry_owns_the_returned_storage(
     crashes? Trap {
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    bufs.tables.structural_types[0].header.type_id = 34;
-    bufs.tables.structural_types[0].header.shape.shape_tag = |stype|::TAG_PRIMITIVE_SCALAR;
-    bufs.tables.structural_types[0].header.shape.offset = writer.offset;
+    let cat_4939: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4939[0].header.type_id = 34;
+    let cat_4940: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4940[0].header.shape.shape_tag = |stype|::TAG_PRIMITIVE_SCALAR;
+    let cat_4941: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4941[0].header.shape.offset = writer.offset;
     _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], scalar_u32_type());
-    bufs.tables.structural_types[1].header.type_id = 31;
-    bufs.tables.structural_types[1].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
-    bufs.tables.structural_types[1].header.shape.offset = writer.offset;
+    let cat_4943: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4943[1].header.type_id = 31;
+    let cat_4944: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4944[1].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
+    let cat_4945: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_4945[1].header.shape.offset = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
     write_word_field(@mutable writer, @mutable bufs.semantic[..], 77, 2, 0);
     write_shared_field(@mutable writer, @mutable bufs.semantic[..]);
@@ -4955,10 +5140,14 @@ public machine test_record_entry_owns_the_returned_storage(
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
     write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 902);
     register_entry_machine(bufs, 0, blocks, writer.offset);
-    bufs.tables.machines[0].contract.parameter_order_count = 1;
-    bufs.tables.machines[0].contract.parameter_order_start = order;
-    bufs.tables.machines[0].contract.structural_parameter_count = 1;
-    bufs.tables.machines[0].contract.structural_parameters_start = params;
+    let cat_4969: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_4969[0].contract.parameter_order_count = 1;
+    let cat_4970: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_4970[0].contract.parameter_order_start = order;
+    let cat_4971: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_4971[0].contract.structural_parameter_count = 1;
+    let cat_4972: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_4972[0].contract.structural_parameters_start = params;
     let length: u64 = writer.offset;
     transition length <= bufs.semantic.length {
         false -> {
@@ -4968,9 +5157,9 @@ public machine test_record_entry_owns_the_returned_storage(
             let semantic: @[u8] = @bufs.semantic[..length];
             mutable summary: |mi|::ModuleSummary = make_single_machine_summary(0, 0);
             summary.counts.structural_type_count = 3;
-            require_ok(|eng|::init(semantic, @summary, @bufs.tables, 100, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
+            require_ok(|eng|::init(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
             mutable input: |eng|::EntryInput = |eng|::EntryInput { record_type: 31, .. };
-            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_OK);
+            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_OK);
             require_ok(input.root_id != 0);
             let bytes: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 7);
             let view: |st|::PlaceLookupResult = |st|::byte_field_get(@bufs.vm, input.root_id, bytes);
@@ -4979,24 +5168,29 @@ public machine test_record_entry_owns_the_returned_storage(
             let path: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 2);
             let initial: |st|::ScalarLookupResult = |st|::cell_get(@bufs.vm, input.root_id, path);
             require_ok(initial.found && initial.val.tag == |vals|::VAL_INT && initial.val.width_bits == 32 && initial.val.lo == 0);
-            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
-            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
-            let done: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm).kind == 0);
+            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm).kind == 0);
+            let done: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm);
             require_ok(done.kind == 2 && is_complete_unit(done.event));
             let observed: |st|::ScalarLookupResult = |st|::cell_get(@bufs.vm, input.root_id, path);
             require_ok(observed.found && observed.val.lo == 42);
             input.record_type = 34;
-            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
+            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
             require_ok(input.root_id == 0 && bufs.vm.frame_depth == 0);
             input.record_type = 31;
-            bufs.tables.machines[0].contract.requires_count = 1;
-            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
-            bufs.tables.machines[0].contract.requires_count = 0;
-            bufs.tables.structural_types[1].header.shape.declares_requires = true;
-            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
-            bufs.tables.structural_types[1].header.shape.declares_requires = false;
-            bufs.tables.machines[0].contract.structural_parameters_start = shared;
-            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_MALFORMED);
+            let cat_5003: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+            cat_5003[0].contract.requires_count = 1;
+            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
+            let cat_5005: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+            cat_5005[0].contract.requires_count = 0;
+            let cat_5006: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+            cat_5006[1].header.shape.declares_requires = true;
+            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
+            let cat_5008: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+            cat_5008[1].header.shape.declares_requires = false;
+            let cat_5009: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+            cat_5009[0].contract.structural_parameters_start = shared;
+            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_MALFORMED);
             require_ok(input.root_id == 0 && bufs.vm.frame_depth == 0);
         }
     }
@@ -5020,16 +5214,23 @@ machine write_cli_entry(
     formal: u64,
     access: u8,
     nested: bool8
-) -> u64 {
+) -> u64
+    crashes? Trap {
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { role: |wire|::ROLE_CLOSED_PUBLICATION, .. };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
     write_byte_view_type(@mutable writer, bufs, |tags|::ACCESS_SHARED_BORROW, 0, 32);
-    bufs.tables.structural_types[1].header.type_id = 33;
-    bufs.tables.structural_types[1].header.shape.shape_tag = |stype|::TAG_ELEMENT_VIEW;
-    bufs.tables.structural_types[1].header.no_code_affine_cleanup = true;
-    bufs.tables.structural_types[1].header.descriptor_cleanup = true;
-    bufs.tables.structural_types[1].target_type = 32;
-    bufs.tables.structural_types[1].target_access = |tags|::ACCESS_SHARED_BORROW;
+    let cat_5038: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_5038[1].header.type_id = 33;
+    let cat_5039: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_5039[1].header.shape.shape_tag = |stype|::TAG_ELEMENT_VIEW;
+    let cat_5040: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_5040[1].header.no_code_affine_cleanup = true;
+    let cat_5041: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_5041[1].header.descriptor_cleanup = true;
+    let cat_5042: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_5042[1].target_type = 32;
+    let cat_5043: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_5043[1].target_access = |tags|::ACCESS_SHARED_BORROW;
     let order: u64 = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], 1);
@@ -5064,10 +5265,14 @@ machine write_cli_entry(
     };
     write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 902);
     register_entry_machine(bufs, 0, blocks, writer.offset);
-    bufs.tables.machines[0].contract.parameter_order_count = 1;
-    bufs.tables.machines[0].contract.parameter_order_start = order;
-    bufs.tables.machines[0].contract.structural_parameter_count = 1;
-    bufs.tables.machines[0].contract.structural_parameters_start = params;
+    let cat_5078: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_5078[0].contract.parameter_order_count = 1;
+    let cat_5079: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_5079[0].contract.parameter_order_start = order;
+    let cat_5080: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_5080[0].contract.structural_parameter_count = 1;
+    let cat_5081: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_5081[0].contract.structural_parameters_start = params;
     writer.offset
 }
 
@@ -5087,13 +5292,13 @@ public machine test_linux_cli_supplies_empty_list(
         },
         true -> {
             let empty: @[u8] = @bufs.semantic[..simple];
-            require_ok(|eng|::init(empty, @summary, @bufs.tables, 100, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
-            require_ok(|eng|::init_with_input(empty, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_OK);
+            require_ok(|eng|::init(empty, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
+            require_ok(|eng|::init_with_input(empty, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_OK);
             require_ok(vm_place(@bufs.vm, 0).root_id != 0 && bufs.vm.byte_field_count == 0 && bufs.vm.byte_arena_used == 0);
-            require_ok(|eng|::exec_one_op(empty, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
-            require_ok(|eng|::exec_one_op(empty, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
+            require_ok(|eng|::exec_one_op(empty, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm).kind == 0);
+            require_ok(|eng|::exec_one_op(empty, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm).kind == 0);
             require_ok(vm_scalar(@bufs.vm, 1).lo == 0);
-            let done: |eng|::OpOutcome = |eng|::exec_terminator(empty, @summary, @bufs.tables, @mutable bufs.vm);
+            let done: |eng|::OpOutcome = |eng|::exec_terminator(empty, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm);
             require_ok(done.kind == 2 && is_complete_unit(done.event));
         }
     }
@@ -5120,15 +5325,25 @@ public machine test_linux_cli_retains_nested_bytes_across_host_reuse(
         true -> {
             let semantic: @[u8] = @bufs.semantic[..length];
             mutable bytes: [u8; 3] = [45, 113, 120];
-            require_ok(|eng|::init_with_contents(semantic, @summary, @bufs.tables, 100, @mutable input, @spans[..], @bytes[..], @mutable bufs.vm) == |eng|::INIT_OK);
+            require_ok(|eng|::init_with_contents(
+                semantic,
+                @summary,
+                @bufs.tables,
+                @bufs.catalog_bufs,
+                100,
+                @mutable input,
+                @spans[..],
+                @bytes[..],
+                @mutable bufs.vm
+            ) == |eng|::INIT_OK);
             bytes[1] = 0;
             require_ok(bufs.vm.byte_field_count == 2 && bufs.vm.byte_arena_used == 3 && vm_byte_field(@bufs.vm, 0).binding.len == 0);
-            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
-            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
-            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
-            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
+            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm).kind == 0);
+            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm).kind == 0);
+            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm).kind == 0);
+            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm).kind == 0);
             require_ok(vm_scalar(@bufs.vm, 1).lo == 2 && vm_scalar(@bufs.vm, 2).lo == 3 && vm_scalar(@bufs.vm, 3).lo == 113);
-            let done: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+            let done: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm);
             require_ok(done.kind == 2 && is_complete_unit(done.event));
         }
     }
@@ -5149,7 +5364,7 @@ public machine test_linux_cli_rejects_wrong_shape_or_entry_obligations(
             crash Trap;
         },
         true -> {
-            require_ok(|eng|::init_with_input(@bufs.semantic[..flat], @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
+            require_ok(|eng|::init_with_input(@bufs.semantic[..flat], @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
         }
     };
     let writable: u64 = write_cli_entry(bufs, 33, |tags|::ACCESS_MUTABLE_BORROW, false);
@@ -5158,7 +5373,7 @@ public machine test_linux_cli_rejects_wrong_shape_or_entry_obligations(
             crash Trap;
         },
         true -> {
-            require_ok(|eng|::init_with_input(@bufs.semantic[..writable], @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
+            require_ok(|eng|::init_with_input(@bufs.semantic[..writable], @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
         }
     };
     let length: u64 = write_cli_entry(bufs, 33, |tags|::ACCESS_SHARED_BORROW, false);
@@ -5168,24 +5383,32 @@ public machine test_linux_cli_rejects_wrong_shape_or_entry_obligations(
         },
         true -> {
             let semantic: @[u8] = @bufs.semantic[..length];
-            bufs.tables.structural_types[1].target_access = |tags|::ACCESS_MUTABLE_BORROW;
-            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
-            bufs.tables.structural_types[1].target_access = |tags|::ACCESS_SHARED_BORROW;
-            bufs.tables.machines[0].contract.structural_parameter_count = 0;
-            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
-            bufs.tables.machines[0].contract.structural_parameter_count = 1;
-            bufs.tables.machines[0].contract.requires_count = 1;
-            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
-            bufs.tables.machines[0].contract.requires_count = 0;
-            bufs.tables.machines[0].contract.published_service_ceiling_count = 1;
-            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
-            bufs.tables.machines[0].contract.published_service_ceiling_count = 0;
+            let cat_5182: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+            cat_5182[1].target_access = |tags|::ACCESS_MUTABLE_BORROW;
+            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
+            let cat_5184: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+            cat_5184[1].target_access = |tags|::ACCESS_SHARED_BORROW;
+            let cat_5185: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+            cat_5185[0].contract.structural_parameter_count = 0;
+            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
+            let cat_5187: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+            cat_5187[0].contract.structural_parameter_count = 1;
+            let cat_5188: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+            cat_5188[0].contract.requires_count = 1;
+            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
+            let cat_5190: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+            cat_5190[0].contract.requires_count = 0;
+            let cat_5191: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+            cat_5191[0].contract.published_service_ceiling_count = 1;
+            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
+            let cat_5193: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+            cat_5193[0].contract.published_service_ceiling_count = 0;
             summary.counts.access_view_input_count = 1;
             bufs.tables.access_view_inputs[0].machine_id = 1;
-            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
+            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
             require_ok(bufs.vm.frame_depth == 0 && bufs.vm.byte_field_count == 0);
             bufs.tables.access_view_inputs[0].machine_id = 2;
-            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_OK);
+            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_OK);
         }
     }
 }
@@ -5213,6 +5436,7 @@ public machine test_linux_cli_refuses_unsupported_target_and_untrusted_artifact(
         @mutable bufs.semantic[..],
         @mutable metadata,
         @mutable bufs.tables,
+        @mutable bufs.catalog_bufs,
         @mutable bufs.vm
     );
     require_ok(
@@ -5234,6 +5458,7 @@ public machine test_linux_cli_refuses_unsupported_target_and_untrusted_artifact(
         @mutable bufs.semantic[..],
         @mutable metadata,
         @mutable bufs.tables,
+        @mutable bufs.catalog_bufs,
         @mutable bufs.vm
     );
     require_ok(
@@ -5289,25 +5514,36 @@ machine write_input_entry(
     access: u8,
     copied_type: u64,
     capture_list: bool8
-) -> u64 {
+) -> u64
+    crashes? Trap {
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { role: |wire|::ROLE_CLOSED_PUBLICATION, .. };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    bufs.tables.structural_types[0].header.type_id = 34;
-    bufs.tables.structural_types[0].header.shape.shape_tag = |stype|::TAG_PRIMITIVE_SCALAR;
-    bufs.tables.structural_types[0].header.shape.offset = writer.offset;
+    let cat_5306: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_5306[0].header.type_id = 34;
+    let cat_5307: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_5307[0].header.shape.shape_tag = |stype|::TAG_PRIMITIVE_SCALAR;
+    let cat_5308: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_5308[0].header.shape.offset = writer.offset;
     _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], scalar_u64_type());
-    bufs.tables.structural_types[1].header.type_id = 31;
-    bufs.tables.structural_types[1].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
-    bufs.tables.structural_types[1].header.shape.offset = writer.offset;
+    let cat_5310: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_5310[1].header.type_id = 31;
+    let cat_5311: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_5311[1].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
+    let cat_5312: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_5312[1].header.shape.offset = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 3);
     write_record_field(@mutable writer, @mutable bufs.semantic[..], 77, 2, 0, scalar_u64_type());
     write_word_field(@mutable writer, @mutable bufs.semantic[..], 4, 8, 33);
     write_shared_field(@mutable writer, @mutable bufs.semantic[..]);
     write_byte_view_type(@mutable writer, bufs, |tags|::ACCESS_SHARED_BORROW, 2, 32);
-    bufs.tables.structural_types[3].header.type_id = 33;
-    bufs.tables.structural_types[3].header.shape.shape_tag = |stype|::TAG_ELEMENT_VIEW;
-    bufs.tables.structural_types[3].target_type = 32;
-    bufs.tables.structural_types[3].target_access = |tags|::ACCESS_SHARED_BORROW;
+    let cat_5318: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_5318[3].header.type_id = 33;
+    let cat_5319: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_5319[3].header.shape.shape_tag = |stype|::TAG_ELEMENT_VIEW;
+    let cat_5320: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_5320[3].target_type = 32;
+    let cat_5321: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_5321[3].target_access = |tags|::ACCESS_SHARED_BORROW;
 
     let order: u64 = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
@@ -5379,10 +5615,14 @@ machine write_input_entry(
     write_op_trailer(@mutable writer, @mutable bufs.semantic[..]);
     write_return_unit_terminator(@mutable writer, @mutable bufs.semantic[..], 902);
     register_entry_machine(bufs, 0, blocks, writer.offset);
-    bufs.tables.machines[0].contract.parameter_order_count = 1;
-    bufs.tables.machines[0].contract.parameter_order_start = order;
-    bufs.tables.machines[0].contract.structural_parameter_count = 1;
-    bufs.tables.machines[0].contract.structural_parameters_start = params;
+    let cat_5393: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_5393[0].contract.parameter_order_count = 1;
+    let cat_5394: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_5394[0].contract.parameter_order_start = order;
+    let cat_5395: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_5395[0].contract.structural_parameter_count = 1;
+    let cat_5396: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_5396[0].contract.structural_parameters_start = params;
     writer.offset
 }
 
@@ -5406,27 +5646,27 @@ public machine test_record_entry_exposes_only_checked_initial_contents(
         },
         true -> {
             let semantic: @[u8] = @bufs.semantic[..length];
-            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_MALFORMED);
+            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_MALFORMED);
             require_ok(input.root_id == 0 && bufs.vm.frame_depth == 0);
             input.contents.sequence_field_id = 4;
             input.contents.has_scalar = true;
             input.contents.scalar = |st|::ScalarFieldOverride { field_id: 77, value: |vals|::u64_val(64), .. };
-            require_ok(|eng|::init_with_contents(semantic, @summary, @bufs.tables, 100, @mutable input, @spans[..], "-qx", @mutable bufs.vm) == |eng|::INIT_OK);
+            require_ok(|eng|::init_with_contents(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable input, @spans[..], "-qx", @mutable bufs.vm) == |eng|::INIT_OK);
             let path: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 2);
             let initial: |st|::ScalarLookupResult = |st|::cell_get(@bufs.vm, input.root_id, path);
             require_ok(initial.found && initial.val.lo == 64);
             let identifier: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 7);
             let empty: |st|::PlaceLookupResult = |st|::byte_field_get(@bufs.vm, input.root_id, identifier);
             require_ok(empty.found && empty.binding.len == 0 && empty.binding.access == |tags|::ACCESS_SHARED_BORROW);
-            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
-            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
-            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
-            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
+            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm).kind == 0);
+            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm).kind == 0);
+            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm).kind == 0);
+            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm).kind == 0);
             require_ok(vm_scalar(@bufs.vm, 1).lo == 2 && vm_scalar(@bufs.vm, 2).lo == 3 && vm_scalar(@bufs.vm, 3).lo == 113);
-            let done: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+            let done: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm);
             require_ok(done.kind == 2 && is_complete_unit(done.event));
             input.contents.scalar.field_id = 4;
-            require_ok(|eng|::init_with_contents(semantic, @summary, @bufs.tables, 100, @mutable input, @spans[..], "-qx", @mutable bufs.vm) == |eng|::INIT_ERR_MALFORMED);
+            require_ok(|eng|::init_with_contents(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable input, @spans[..], "-qx", @mutable bufs.vm) == |eng|::INIT_ERR_MALFORMED);
             require_ok(input.root_id == 0 && bufs.vm.frame_depth == 0);
         }
     }
@@ -5469,24 +5709,24 @@ machine check_copy(
         },
         true -> {
             let semantic: @[u8] = @bufs.semantic[..length];
-            require_ok(|eng|::init_with_contents(semantic, @summary, @bufs.tables, 100, @mutable input, spans, backing, @mutable bufs.vm) == |eng|::INIT_OK);
-            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
+            require_ok(|eng|::init_with_contents(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable input, spans, backing, @mutable bufs.vm) == |eng|::INIT_OK);
+            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm).kind == 0);
             match capture_list {
-                true -> require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0),
+                true -> require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm).kind == 0),
                 false -> {}
             };
-            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
-            let copied: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm).kind == 0);
+            let copied: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm);
             match valid {
                 false -> require_ok(is_malformed(copied.event)),
                 true -> {
                     require_ok(copied.kind == 0);
                     let item: |st|::PlaceLookupResult = |st|::frame_get_place(@bufs.vm, 10);
                     require_ok(item.found && item.binding.offset == 5 && item.binding.len == 3 && item.binding.access == |tags|::ACCESS_SHARED_BORROW);
-                    require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
-                    require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
+                    require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm).kind == 0);
+                    require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm).kind == 0);
                     require_ok(vm_scalar(@bufs.vm, 1).lo == 2 && vm_scalar(@bufs.vm, 2).lo == 3 && vm_scalar(@bufs.vm, 3).lo == 113);
-                    require_ok(is_complete_unit(|eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm).event));
+                    require_ok(is_complete_unit(|eng|::exec_terminator(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm).event));
                 }
             };
         }
@@ -5511,9 +5751,9 @@ public machine test_mutable_receiver_cannot_lend_its_shared_arguments_mutably(
         },
         true -> {
             let semantic: @[u8] = @bufs.semantic[..length];
-            require_ok(|eng|::init_with_contents(semantic, @summary, @bufs.tables, 100, @mutable input, @spans[..0], "", @mutable bufs.vm) == |eng|::INIT_OK);
-            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm).kind == 0);
-            let refused: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+            require_ok(|eng|::init_with_contents(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable input, @spans[..0], "", @mutable bufs.vm) == |eng|::INIT_OK);
+            require_ok(|eng|::exec_one_op(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm).kind == 0);
+            let refused: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm);
             require_ok(is_malformed(refused.event));
         }
     }
@@ -5528,15 +5768,21 @@ machine product_assignment(
     crashes? Trap {
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { role: |wire|::ROLE_CLOSED_PUBLICATION, .. };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    bufs.tables.structural_types[0].header.type_id = 30;
-    bufs.tables.structural_types[0].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
-    bufs.tables.structural_types[0].header.shape.offset = writer.offset;
+    let cat_5542: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_5542[0].header.type_id = 30;
+    let cat_5543: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_5543[0].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
+    let cat_5544: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_5544[0].header.shape.offset = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
     write_word_field(@mutable writer, @mutable bufs.semantic[..], 91, 9, 31);
     write_word_field(@mutable writer, @mutable bufs.semantic[..], 92, 10, 31);
-    bufs.tables.structural_types[1].header.type_id = 31;
-    bufs.tables.structural_types[1].header.shape.shape_tag = |stype|::TAG_SUM;
-    bufs.tables.structural_types[1].header.shape.offset = writer.offset;
+    let cat_5548: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_5548[1].header.type_id = 31;
+    let cat_5549: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_5549[1].header.shape.shape_tag = |stype|::TAG_SUM;
+    let cat_5550: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_5550[1].header.shape.offset = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
     _ = |stype|::encode_case_header(@mutable writer, @mutable bufs.semantic[..], 1, 5001, 3, 1);
     write_shared_field(@mutable writer, @mutable bufs.semantic[..]);
@@ -5805,12 +6051,13 @@ public machine test_literal_call_uses_the_current_machine_declaration(
         let helper: u64 = writer.offset;
         write_block_prefix(@mutable writer, @mutable right.semantic[..], 10, 0);
         write_return_unit_terminator(@mutable writer, @mutable right.semantic[..], 902);
-        right.tables.machines[1] = right.tables.machines[0];
-        right.tables.machines[1].body.machine_id = 2;
-        right.tables.machines[1].body.blocks_start = helper;
-        right.tables.machines[1].body.blocks_end = writer.offset;
-        right.tables.machines[1].contract.structural_parameters_start = params;
-        right.tables.machines[1].contract.structural_parameter_count = 1;
+        let m_rows_r: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable right.catalog_bufs);
+        m_rows_r[1] = m_rows_r[0];
+        m_rows_r[1].body.machine_id = 2;
+        m_rows_r[1].body.blocks_start = helper;
+        m_rows_r[1].body.blocks_end = writer.offset;
+        m_rows_r[1].contract.structural_parameters_start = params;
+        m_rows_r[1].contract.structural_parameter_count = 1;
         let length: u64 = writer.offset;
         transition length <= 4096u64 {
             false -> {
@@ -5821,8 +6068,8 @@ public machine test_literal_call_uses_the_current_machine_declaration(
                 mutable summary: |mi|::ModuleSummary = make_single_machine_summary(0, 0);
                 summary.counts.machine_count = 2;
                 summary.counts.structural_type_count = 1;
-                require_ok(|eng|::init(semantic, @summary, @right.tables, 100, @mutable right.vm) == |eng|::INIT_OK);
-                let literal: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @right.tables, @mutable right.vm);
+                require_ok(|eng|::init(semantic, @summary, @right.tables, @right.catalog_bufs, 100, @mutable right.vm) == |eng|::INIT_OK);
+                let literal: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @right.tables, @right.catalog_bufs, @mutable right.vm);
                 transition destination == 1 && declared == 20 && !duplicate {
                     false -> {
                         require_ok(!accepted && literal.kind == 2 && is_malformed(literal.event));
@@ -5830,7 +6077,7 @@ public machine test_literal_call_uses_the_current_machine_declaration(
                     },
                     true -> {
                         require_ok(literal.kind == 0);
-                        let call: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @right.tables, @mutable right.vm);
+                        let call: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @right.tables, @right.catalog_bufs, @mutable right.vm);
                         transition accepted {
                             false -> require_ok(call.kind == 2 && is_malformed(call.event)),
                             true -> {
@@ -5843,8 +6090,8 @@ public machine test_literal_call_uses_the_current_machine_declaration(
                                 require_ok(|st|::read_place_byte_at(semantic, @right.vm, arg.binding, 2).val.lo == 108);
                                 require_ok(|st|::read_place_byte_at(semantic, @right.vm, arg.binding, 3).val.lo == 108);
                                 require_ok(|st|::read_place_byte_at(semantic, @right.vm, arg.binding, 4).val.lo == 111);
-                                require_ok(|eng|::exec_terminator(semantic, @summary, @right.tables, @mutable right.vm).kind == 0);
-                                let exit: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @right.tables, @mutable right.vm);
+                                require_ok(|eng|::exec_terminator(semantic, @summary, @right.tables, @right.catalog_bufs, @mutable right.vm).kind == 0);
+                                let exit: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @right.tables, @right.catalog_bufs, @mutable right.vm);
                                 require_ok(exit.kind == 2 && is_complete_unit(exit.event));
                             }
                         }
@@ -5887,18 +6134,27 @@ public machine test_record_function_binds_owned_context(
     crashes? Trap {
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { role: |wire|::ROLE_CLOSED_PUBLICATION, .. };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    bufs.tables.structural_types[0].header.type_id = 34;
-    bufs.tables.structural_types[0].header.shape.shape_tag = |stype|::TAG_PRIMITIVE_SCALAR;
-    bufs.tables.structural_types[0].header.shape.offset = writer.offset;
+    let cat_5901: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_5901[0].header.type_id = 34;
+    let cat_5902: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_5902[0].header.shape.shape_tag = |stype|::TAG_PRIMITIVE_SCALAR;
+    let cat_5903: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_5903[0].header.shape.offset = writer.offset;
     _ = |places|::encode_scalar_type_wire(@mutable writer, @mutable bufs.semantic[..], scalar_u64_type());
-    bufs.tables.structural_types[1].header.type_id = 31;
-    bufs.tables.structural_types[1].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
-    bufs.tables.structural_types[1].header.shape.offset = writer.offset;
+    let cat_5905: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_5905[1].header.type_id = 31;
+    let cat_5906: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_5906[1].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
+    let cat_5907: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_5907[1].header.shape.offset = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
     write_record_field(@mutable writer, @mutable bufs.semantic[..], 77, 2, 0, scalar_u64_type());
-    bufs.tables.structural_types[2].header.type_id = 32;
-    bufs.tables.structural_types[2].header.shape.shape_tag = |stype|::TAG_OPAQUE;
-    bufs.tables.structural_types[2].header.shape.offset = 0;
+    let cat_5910: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_5910[2].header.type_id = 32;
+    let cat_5911: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_5911[2].header.shape.shape_tag = |stype|::TAG_OPAQUE;
+    let cat_5912: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_5912[2].header.shape.offset = 0;
     let order: u64 = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
     _ = |wire|::write_u8(@mutable writer, @mutable bufs.semantic[..], |callable|::PARAMETER_KIND_STRUCTURAL);
@@ -5915,12 +6171,18 @@ public machine test_record_function_binds_owned_context(
     write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 0);
     write_value_return(@mutable writer, @mutable bufs.semantic[..], true);
     register_entry_machine(bufs, 0, blocks, writer.offset);
-    bufs.tables.machines[0].contract.parameter_order_count = 2;
-    bufs.tables.machines[0].contract.parameter_order_start = order;
-    bufs.tables.machines[0].contract.structural_parameter_count = 2;
-    bufs.tables.machines[0].contract.structural_parameters_start = params;
-    bufs.tables.machines[0].contract.result_tag = |callable|::MACHINE_RESULT_STRUCTURAL;
-    bufs.tables.machines[0].contract.result_structural_type_id = 31;
+    let cat_5929: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_5929[0].contract.parameter_order_count = 2;
+    let cat_5930: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_5930[0].contract.parameter_order_start = order;
+    let cat_5931: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_5931[0].contract.structural_parameter_count = 2;
+    let cat_5932: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_5932[0].contract.structural_parameters_start = params;
+    let cat_5933: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_5933[0].contract.result_tag = |callable|::MACHINE_RESULT_STRUCTURAL;
+    let cat_5934: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_5934[0].contract.result_structural_type_id = 31;
     mutable summary: |mi|::ModuleSummary = make_single_machine_summary(0, 0);
     summary.counts.structural_type_count = 3;
     mutable input: |eng|::EntryInput = |eng|::EntryInput { record_type: 31, .. };
@@ -5933,13 +6195,13 @@ public machine test_record_function_binds_owned_context(
         },
         true -> {
             let semantic: @[u8] = @bufs.semantic[..length];
-            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
+            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
             input.context_type = 32;
-            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_OK);
+            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_OK);
             let context: |st|::PlaceLookupResult = |st|::frame_get_place(@bufs.vm, 8);
             require_ok(context.found && context.binding.type_id == 32 && context.binding.access == |tags|::ACCESS_OWNED);
             require_ok(|st|::opaque_identity(@bufs.vm, context.binding) == 2);
-            let done: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+            let done: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm);
             require_ok(done.event in |eng|::RunEvent::CompleteNonUnit && bufs.vm.frame_depth == 0);
             match bufs.vm.entry_result {
                 |st|::EntryResult::Structural { binding } -> {
@@ -5954,19 +6216,20 @@ public machine test_record_function_binds_owned_context(
             };
             // A gated input cannot use defaults. A typed writer runs after
             // the VM reset and before either owned argument is copied.
-            bufs.tables.structural_types[1].header.shape.declares_requires = true;
-            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
+            let cat_5968: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+            cat_5968[1].header.shape.declares_requires = true;
+            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
             summary.sections.semantic_len = length;
-            require_ok(|eng|::index_record_value(semantic, @summary, @bufs.tables, 100, @mutable bufs.vm));
+            require_ok(|eng|::index_record_value(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable bufs.vm));
             require_ok(bufs.vm.prepared_record.record_type == 31 && bufs.vm.prepared_record.context_type == 32);
             require_ok(bufs.vm.field_map_count > 0 && bufs.vm.next_root_id == 0 && bufs.vm.frame_depth == 0);
-            require_ok(|eng|::run_record_value(semantic, 0, @bufs.tables, @mutable bufs.vm) in |eng|::RunEvent::NoTargetEntry);
+            require_ok(|eng|::run_record_value(semantic, 0, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm) in |eng|::RunEvent::NoTargetEntry);
             require_ok(bufs.vm.prepared_record.machine_id == 0 && bufs.vm.entry_result in |st|::EntryResult::Absent);
-            require_ok(|eng|::index_record_value(semantic, @summary, @bufs.tables, 100, @mutable bufs.vm));
+            require_ok(|eng|::index_record_value(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable bufs.vm));
             let root: u64 = |st|::fresh_root_id(@mutable bufs.vm);
             let path: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 2);
             require_ok(|st|::append_initial_scalar(@mutable bufs.vm, root, path, |vals|::u64_val(73)));
-            require_ok(|eng|::run_record_value(semantic, root, @bufs.tables, @mutable bufs.vm) in |eng|::RunEvent::CompleteNonUnit);
+            require_ok(|eng|::run_record_value(semantic, root, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm) in |eng|::RunEvent::CompleteNonUnit);
             match bufs.vm.entry_result {
                 |st|::EntryResult::Structural { binding } -> {
                     let field: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 2);
@@ -5977,34 +6240,45 @@ public machine test_record_function_binds_owned_context(
                     crash Trap;
                 }
             };
-            bufs.tables.structural_types[1].header.shape.declares_requires = false;
-            bufs.tables.structural_types[2].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
-            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_OK);
+            let cat_5991: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+            cat_5991[1].header.shape.declares_requires = false;
+            let cat_5992: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+            cat_5992[2].header.shape.shape_tag = |stype|::TAG_RECORD_PACKED;
+            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_OK);
             let empty: |st|::PlaceLookupResult = |st|::frame_get_place(@bufs.vm, 8);
             require_ok(empty.found && |st|::opaque_identity(@bufs.vm, empty.binding) == 0);
-            bufs.tables.machines[0].contract.erased_proof_formal_count = 1;
-            require_ok(!|eng|::index_record_value(semantic, @summary, @bufs.tables, 100, @mutable bufs.vm));
+            let cat_5996: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+            cat_5996[0].contract.erased_proof_formal_count = 1;
+            require_ok(!|eng|::index_record_value(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable bufs.vm));
             require_ok(bufs.vm.prepared_record.machine_id == 0);
-            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
-            bufs.tables.machines[0].contract.erased_proof_formal_count = 0;
-            bufs.tables.structural_types[1].header.owns_linear_claim = true;
-            require_ok(!|eng|::index_record_value(semantic, @summary, @bufs.tables, 100, @mutable bufs.vm));
+            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
+            let cat_6000: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+            cat_6000[0].contract.erased_proof_formal_count = 0;
+            let cat_6001: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+            cat_6001[1].header.owns_linear_claim = true;
+            require_ok(!|eng|::index_record_value(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable bufs.vm));
             require_ok(bufs.vm.prepared_record.machine_id == 0);
-            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
-            bufs.tables.structural_types[1].header.owns_linear_claim = false;
-            bufs.tables.structural_types[2].header.shape.declares_requires = true;
-            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
-            bufs.tables.structural_types[2].header.shape.declares_requires = false;
-            bufs.tables.structural_types[2].header.shape.offset = bufs.tables.structural_types[1].header.shape.offset;
-            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
-            bufs.tables.structural_types[2].header.shape.offset = 0;
+            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
+            let cat_6005: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+            cat_6005[1].header.owns_linear_claim = false;
+            let cat_6006: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+            cat_6006[2].header.shape.declares_requires = true;
+            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
+            let cat_6008: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+            cat_6008[2].header.shape.declares_requires = false;
+            let cat_6009: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+            cat_6009[2].header.shape.offset = cat_6009[1].header.shape.offset;
+            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
+            let cat_6011: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+            cat_6011[2].header.shape.offset = 0;
             input.context_type = 31;
-            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
+            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
             input.context_type = 32;
-            bufs.tables.machines[0].contract.structural_parameters_start = borrowed;
-            require_ok(!|eng|::index_record_value(semantic, @summary, @bufs.tables, 100, @mutable bufs.vm));
+            let cat_6015: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+            cat_6015[0].contract.structural_parameters_start = borrowed;
+            require_ok(!|eng|::index_record_value(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable bufs.vm));
             require_ok(bufs.vm.prepared_record.machine_id == 0);
-            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
+            require_ok(|eng|::init_with_input(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 100, @mutable input, @mutable bufs.vm) == |eng|::INIT_ERR_ENTRY_PARAMS);
             require_ok(bufs.vm.entry_result in |st|::EntryResult::Absent && bufs.vm.frame_depth == 0);
         }
     }
@@ -6023,7 +6297,8 @@ public machine test_scalar_entry_returns_only_after_the_edge_is_paid(
     write_bool_const_op(@mutable writer, @mutable bufs.semantic[..], 101, 7, true);
     write_value_return(@mutable writer, @mutable bufs.semantic[..], false);
     register_entry_machine(bufs, 0, blocks, writer.offset);
-    bufs.tables.machines[0].contract.result_tag = |callable|::MACHINE_RESULT_SCALAR;
+    let cat_6037: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_6037[0].contract.result_tag = |callable|::MACHINE_RESULT_SCALAR;
     let summary: |mi|::ModuleSummary = make_single_machine_summary(0, 0);
     let length: u64 = writer.offset;
     transition length <= 4096u64 {
@@ -6032,14 +6307,14 @@ public machine test_scalar_entry_returns_only_after_the_edge_is_paid(
         },
         true -> {
             let semantic: @[u8] = @bufs.semantic[..length];
-            require_ok(|eng|::init(semantic, @summary, @bufs.tables, 1, @mutable bufs.vm) == |eng|::INIT_OK);
-            let step: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+            require_ok(|eng|::init(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 1, @mutable bufs.vm) == |eng|::INIT_OK);
+            let step: |eng|::OpOutcome = |eng|::exec_one_op(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm);
             require_ok(step.kind == 0);
-            let paused: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+            let paused: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm);
             check_exhaustion(paused.event, |schedule|::site_edge(901), 1);
             require_ok(bufs.vm.entry_result in |st|::EntryResult::Absent && bufs.vm.frame_depth == 1);
             require_ok(|meter|::meter_replenish(@mutable bufs.vm.work, 1) == |meter|::WORK_OK);
-            let done: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+            let done: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm);
             require_ok(done.event in |eng|::RunEvent::CompleteNonUnit && bufs.vm.scalar_top == 0 && bufs.vm.frame_depth == 0);
             require_ok(
                 match bufs.vm.entry_result {
@@ -6062,6 +6337,7 @@ public machine test_scalar_entry_returns_only_after_the_edge_is_paid(
                 @mutable scratch[..],
                 @mutable metadata,
                 @mutable bufs.tables,
+                @mutable bufs.catalog_bufs,
                 @mutable bufs.vm
             );
             require_ok(refused in |eng|::RunEvent::InvalidArtifact && bufs.vm.entry_result in |st|::EntryResult::Absent);
@@ -6081,7 +6357,8 @@ public machine test_entry_retains_the_returned_structural_projection(
     write_block_prefix(@mutable writer, @mutable bufs.semantic[..], 10, 0);
     write_value_return(@mutable writer, @mutable bufs.semantic[..], true);
     register_entry_machine(bufs, 0, blocks, writer.offset);
-    bufs.tables.machines[0].contract.result_tag = |callable|::MACHINE_RESULT_STRUCTURAL;
+    let cat_6095: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_6095[0].contract.result_tag = |callable|::MACHINE_RESULT_STRUCTURAL;
     let summary: |mi|::ModuleSummary = make_single_machine_summary(0, 0);
     let length: u64 = writer.offset;
     transition length <= 4096u64 {
@@ -6090,7 +6367,7 @@ public machine test_entry_retains_the_returned_structural_projection(
         },
         true -> {
             let semantic: @[u8] = @bufs.semantic[..length];
-            require_ok(|eng|::init(semantic, @summary, @bufs.tables, 2, @mutable bufs.vm) == |eng|::INIT_OK);
+            require_ok(|eng|::init(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 2, @mutable bufs.vm) == |eng|::INIT_OK);
             let root: u64 = |st|::fresh_root_id(@mutable bufs.vm);
             let path: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, 17);
             let place: |st|::PlaceBinding = |st|::PlaceBinding {
@@ -6102,7 +6379,7 @@ public machine test_entry_retains_the_returned_structural_projection(
             };
             require_ok(|st|::frame_set_place(@mutable bufs.vm, 7, place));
             require_ok(|st|::cell_set(@mutable bufs.vm, root, path, |vals|::bool_val(true)));
-            let done: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+            let done: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm);
             require_ok(done.event in |eng|::RunEvent::CompleteNonUnit && bufs.vm.place_top == 0 && bufs.vm.frame_depth == 0);
             match bufs.vm.entry_result {
                 |st|::EntryResult::Structural { binding } -> {
@@ -6114,9 +6391,9 @@ public machine test_entry_retains_the_returned_structural_projection(
                     crash Trap;
                 }
             };
-            require_ok(|eng|::init(semantic, @summary, @bufs.tables, 2, @mutable bufs.vm) == |eng|::INIT_OK);
+            require_ok(|eng|::init(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, 2, @mutable bufs.vm) == |eng|::INIT_OK);
             require_ok(bufs.vm.entry_result in |st|::EntryResult::Absent);
-            let missing: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @mutable bufs.vm);
+            let missing: |eng|::OpOutcome = |eng|::exec_terminator(semantic, @summary, @bufs.tables, @bufs.catalog_bufs, @mutable bufs.vm);
             require_ok(missing.event in |eng|::RunEvent::Malformed && bufs.vm.entry_result in |st|::EntryResult::Absent);
         }
     }
@@ -6132,9 +6409,12 @@ public machine test_mixed_scalar_payload_preserves_common_word(
     crashes? Trap {
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { role: |wire|::ROLE_CLOSED_PUBLICATION, .. };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    bufs.tables.structural_types[0].header.type_id = 22;
-    bufs.tables.structural_types[0].header.shape.shape_tag = |stype|::TAG_MIXED;
-    bufs.tables.structural_types[0].header.shape.offset = writer.offset;
+    let cat_6146: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_6146[0].header.type_id = 22;
+    let cat_6147: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_6147[0].header.shape.shape_tag = |stype|::TAG_MIXED;
+    let cat_6148: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_6148[0].header.shape.offset = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
     write_word_field(@mutable writer, @mutable bufs.semantic[..], 80, 9, 0);
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 2);
@@ -6176,8 +6456,10 @@ public machine test_mixed_scalar_payload_preserves_common_word(
     write_value_return(@mutable writer, @mutable bufs.semantic[..], true);
     let end: u64 = writer.offset;
     register_entry_machine(bufs, 0, blocks, end);
-    bufs.tables.machines[0].contract.result_tag = |callable|::MACHINE_RESULT_STRUCTURAL;
-    bufs.tables.machines[0].contract.result_structural_type_id = 22;
+    let cat_6190: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_6190[0].contract.result_tag = |callable|::MACHINE_RESULT_STRUCTURAL;
+    let cat_6191: @mutable [|st|::CatalogMachineRow] = test_machines_mut(@mutable bufs.catalog_bufs);
+    cat_6191[0].contract.result_structural_type_id = 22;
     require_ok(run_module_with_types(bufs, end, 0, 0, 1) in |eng|::RunEvent::CompleteNonUnit);
     require_ok(vm_scalar(@bufs.vm, 2).lo == 17 && vm_scalar(@bufs.vm, 3).lo == 29 && bufs.vm.cell_count == 2);
 
@@ -6213,9 +6495,12 @@ public machine test_scalar_case_constructor_uses_the_payload_cell(
     crashes? Trap {
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { role: |wire|::ROLE_CLOSED_PUBLICATION, .. };
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 0);
-    bufs.tables.structural_types[0].header.type_id = 21;
-    bufs.tables.structural_types[0].header.shape.shape_tag = |stype|::TAG_SUM;
-    bufs.tables.structural_types[0].header.shape.offset = writer.offset;
+    let cat_6227: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_6227[0].header.type_id = 21;
+    let cat_6228: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_6228[0].header.shape.shape_tag = |stype|::TAG_SUM;
+    let cat_6229: @mutable [|st|::CatalogStructuralRow] = test_structural_types_mut(@mutable bufs.catalog_bufs);
+    cat_6229[0].header.shape.offset = writer.offset;
     _ = |wire|::write_u32(@mutable writer, @mutable bufs.semantic[..], 1);
     _ = |stype|::encode_case_header(@mutable writer, @mutable bufs.semantic[..], 1, 5017, 3, 1);
     write_word_field(@mutable writer, @mutable bufs.semantic[..], 81, 9, 0);
@@ -6239,4 +6524,154 @@ public machine test_scalar_case_constructor_uses_the_payload_cell(
     register_entry_machine(bufs, 0, blocks, writer.offset);
     require_ok(is_complete_unit(run_module_with_types(bufs, writer.offset, 0, 0, 1)));
     require_ok(vm_scalar(@bufs.vm, 1).lo == 29);
+}
+
+public machine test_structural_types(
+    buffers: @|st|::CatalogBuffers
+) -> @[|st|::CatalogStructuralRow]
+    reaches none
+    crashes? Trap
+    ensures result.length >= |catalog|::MAX_STRUCTURAL_TYPES {
+    let rows: @[|st|::CatalogStructuralRow] = |st|::catalog_structural_types(buffers);
+    transition rows.length >= |catalog|::MAX_STRUCTURAL_TYPES {
+        true -> rows,
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_structural_types_mut(
+    buffers: @mutable |st|::CatalogBuffers
+) -> @mutable [|st|::CatalogStructuralRow]
+    reaches none
+    crashes? Trap
+    ensures result.length >= |catalog|::MAX_STRUCTURAL_TYPES {
+    let rows: @mutable [|st|::CatalogStructuralRow] = |st|::catalog_structural_types_mut(buffers);
+    transition rows.length >= |catalog|::MAX_STRUCTURAL_TYPES {
+        true -> rows,
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_boundary_machines(
+    buffers: @|st|::CatalogBuffers
+) -> @[|st|::CatalogBoundaryRow]
+    reaches none
+    crashes? Trap
+    ensures result.length >= |catalog|::MAX_MACHINES {
+    let rows: @[|st|::CatalogBoundaryRow] = |st|::catalog_boundary_machines(buffers);
+    transition rows.length >= |catalog|::MAX_MACHINES {
+        true -> rows,
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_boundary_machines_mut(
+    buffers: @mutable |st|::CatalogBuffers
+) -> @mutable [|st|::CatalogBoundaryRow]
+    reaches none
+    crashes? Trap
+    ensures result.length >= |catalog|::MAX_MACHINES {
+    let rows: @mutable [|st|::CatalogBoundaryRow] = |st|::catalog_boundary_machines_mut(buffers);
+    transition rows.length >= |catalog|::MAX_MACHINES {
+        true -> rows,
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_callable_contracts(
+    buffers: @|st|::CatalogBuffers
+) -> @[|st|::CatalogContractRow]
+    reaches none
+    crashes? Trap
+    ensures result.length >= |catalog|::MAX_MACHINES {
+    let rows: @[|st|::CatalogContractRow] = |st|::catalog_callable_contracts(buffers);
+    transition rows.length >= |catalog|::MAX_MACHINES {
+        true -> rows,
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_callable_contracts_mut(
+    buffers: @mutable |st|::CatalogBuffers
+) -> @mutable [|st|::CatalogContractRow]
+    reaches none
+    crashes? Trap
+    ensures result.length >= |catalog|::MAX_MACHINES {
+    let rows: @mutable [|st|::CatalogContractRow] = |st|::catalog_callable_contracts_mut(buffers);
+    transition rows.length >= |catalog|::MAX_MACHINES {
+        true -> rows,
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_callable_descriptors(
+    buffers: @|st|::CatalogBuffers
+) -> @[|st|::CatalogDescriptorRow]
+    reaches none
+    crashes? Trap
+    ensures result.length >= |catalog|::MAX_MACHINES {
+    let rows: @[|st|::CatalogDescriptorRow] = |st|::catalog_callable_descriptors(buffers);
+    transition rows.length >= |catalog|::MAX_MACHINES {
+        true -> rows,
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_callable_descriptors_mut(
+    buffers: @mutable |st|::CatalogBuffers
+) -> @mutable [|st|::CatalogDescriptorRow]
+    reaches none
+    crashes? Trap
+    ensures result.length >= |catalog|::MAX_MACHINES {
+    let rows: @mutable [|st|::CatalogDescriptorRow] = |st|::catalog_callable_descriptors_mut(buffers);
+    transition rows.length >= |catalog|::MAX_MACHINES {
+        true -> rows,
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_machines(
+    buffers: @|st|::CatalogBuffers
+) -> @[|st|::CatalogMachineRow]
+    reaches none
+    crashes? Trap
+    ensures result.length >= |catalog|::MAX_MACHINES {
+    let rows: @[|st|::CatalogMachineRow] = |st|::catalog_machines(buffers);
+    transition rows.length >= |catalog|::MAX_MACHINES {
+        true -> rows,
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_machines_mut(
+    buffers: @mutable |st|::CatalogBuffers
+) -> @mutable [|st|::CatalogMachineRow]
+    reaches none
+    crashes? Trap
+    ensures result.length >= |catalog|::MAX_MACHINES {
+    let rows: @mutable [|st|::CatalogMachineRow] = |st|::catalog_machines_mut(buffers);
+    transition rows.length >= |catalog|::MAX_MACHINES {
+        true -> rows,
+        false -> {
+            crash Trap;
+        }
+    }
 }

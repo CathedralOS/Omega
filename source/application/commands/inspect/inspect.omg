@@ -41,7 +41,11 @@ use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {psi_artifact_codec}/inspection/module_inspection.omg as mi;
 use {psi_artifact_codec}/inspection/module_observation_profile.omg as mobs;
 use {psi_artifact_codec}/inspection/module_psi_report.omg as mrep;
+use {psi_artifact_wire}/codecs/sections/calling/access_and_calling_catalog.omg as acatalog;
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as callable_cat;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
+use {psi_artifact_wire}/codecs/sections/structure/layout_catalog.omg as layouts;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_publication_records}/published_entry.omg as publication;
 use {system}/arguments/arguments.omg as argv;
@@ -70,6 +74,130 @@ public data InspectScratch {
     metadata: |publication|::PublishedEntryMetadata;
     tables: |catalog|::ModuleCatalogTables;
     obs_ws: |mobs|::ObservationProfileWorkspace;
+}
+
+data InspectCatalogBuffers [linear] {
+    structural_types: |db|::DynamicBuffer<|structural|::StructuralRow>;
+    boundary_machines: |db|::DynamicBuffer<|acatalog|::BoundaryMachineRow>;
+    calling_abi_signatures: |db|::DynamicBuffer<|acatalog|::CallingAbiSignatureRow>;
+    callable_descriptors: |db|::DynamicBuffer<|callable_cat|::MachineDescriptorRow>;
+    boundary_envelopes: |db|::DynamicBuffer<|callable_cat|::OptionalEnvelopeRow>;
+    machines: |db|::DynamicBuffer<|catalog|::MachineEntryRow>;
+    native_layouts: |db|::DynamicBuffer<|layouts|::NativeLayoutRecordRow>;
+}
+
+data InspectCatalogOutcome {
+    case Failed;
+    case Ok(buffers: InspectCatalogBuffers);
+}
+
+machine allocate_inspect_catalog_buffers_tail(
+    st_buf: |db|::DynamicBuffer<|structural|::StructuralRow>,
+    bm_buf: |db|::DynamicBuffer<|acatalog|::BoundaryMachineRow>,
+    abi_buf: |db|::DynamicBuffer<|acatalog|::CallingAbiSignatureRow>,
+    desc_buf: |db|::DynamicBuffer<|callable_cat|::MachineDescriptorRow>
+) -> InspectCatalogOutcome
+    reaches |vmem|::OsPageMemory {
+    match |db|::allocate_zeroed::<|callable_cat|::OptionalEnvelopeRow>(|catalog|::MAX_MACHINES) {
+        |db|::CreateOutcome::Failed -> {
+            |db|::release::<|structural|::StructuralRow>(move st_buf);
+            |db|::release::<|acatalog|::BoundaryMachineRow>(move bm_buf);
+            |db|::release::<|acatalog|::CallingAbiSignatureRow>(move abi_buf);
+            |db|::release::<|callable_cat|::MachineDescriptorRow>(move desc_buf);
+            InspectCatalogOutcome::Failed
+        },
+        |db|::CreateOutcome::Ok { buffer as benv_buf } ->
+            match |db|::allocate_zeroed::<|catalog|::MachineEntryRow>(|catalog|::MAX_MACHINES) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<|structural|::StructuralRow>(move st_buf);
+                    |db|::release::<|acatalog|::BoundaryMachineRow>(move bm_buf);
+                    |db|::release::<|acatalog|::CallingAbiSignatureRow>(move abi_buf);
+                    |db|::release::<|callable_cat|::MachineDescriptorRow>(move desc_buf);
+                    |db|::release::<|callable_cat|::OptionalEnvelopeRow>(move benv_buf);
+                    InspectCatalogOutcome::Failed
+                },
+                |db|::CreateOutcome::Ok { buffer as mach_buf } ->
+                    match |db|::allocate_zeroed::<|layouts|::NativeLayoutRecordRow>(|catalog|::MAX_STRUCTURAL_TYPES) {
+                        |db|::CreateOutcome::Failed -> {
+                            |db|::release::<|structural|::StructuralRow>(move st_buf);
+                            |db|::release::<|acatalog|::BoundaryMachineRow>(move bm_buf);
+                            |db|::release::<|acatalog|::CallingAbiSignatureRow>(move abi_buf);
+                            |db|::release::<|callable_cat|::MachineDescriptorRow>(move desc_buf);
+                            |db|::release::<|callable_cat|::OptionalEnvelopeRow>(move benv_buf);
+                            |db|::release::<|catalog|::MachineEntryRow>(move mach_buf);
+                            InspectCatalogOutcome::Failed
+                        },
+                        |db|::CreateOutcome::Ok { buffer as lay_buf } ->
+                            InspectCatalogOutcome::Ok {
+                                buffers: InspectCatalogBuffers {
+                                    structural_types: move st_buf,
+                                    boundary_machines: move bm_buf,
+                                    calling_abi_signatures: move abi_buf,
+                                    callable_descriptors: move desc_buf,
+                                    boundary_envelopes: move benv_buf,
+                                    machines: move mach_buf,
+                                    native_layouts: move lay_buf
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+machine allocate_inspect_catalog_buffers(
+) -> InspectCatalogOutcome
+    reaches |vmem|::OsPageMemory {
+    match |db|::allocate_zeroed::<|structural|::StructuralRow>(|catalog|::MAX_STRUCTURAL_TYPES) {
+        |db|::CreateOutcome::Failed -> InspectCatalogOutcome::Failed,
+        |db|::CreateOutcome::Ok { buffer as st_buf } ->
+            match |db|::allocate_zeroed::<|acatalog|::BoundaryMachineRow>(|catalog|::MAX_MACHINES) {
+                |db|::CreateOutcome::Failed -> {
+                    |db|::release::<|structural|::StructuralRow>(move st_buf);
+                    InspectCatalogOutcome::Failed
+                },
+                |db|::CreateOutcome::Ok { buffer as bm_buf } ->
+                    match |db|::allocate_zeroed::<|acatalog|::CallingAbiSignatureRow>(|catalog|::MAX_MACHINES) {
+                        |db|::CreateOutcome::Failed -> {
+                            |db|::release::<|structural|::StructuralRow>(move st_buf);
+                            |db|::release::<|acatalog|::BoundaryMachineRow>(move bm_buf);
+                            InspectCatalogOutcome::Failed
+                        },
+                        |db|::CreateOutcome::Ok { buffer as abi_buf } ->
+                            match |db|::allocate_zeroed::<|callable_cat|::MachineDescriptorRow>(|catalog|::MAX_MACHINES) {
+                                |db|::CreateOutcome::Failed -> {
+                                    |db|::release::<|structural|::StructuralRow>(move st_buf);
+                                    |db|::release::<|acatalog|::BoundaryMachineRow>(move bm_buf);
+                                    |db|::release::<|acatalog|::CallingAbiSignatureRow>(move abi_buf);
+                                    InspectCatalogOutcome::Failed
+                                },
+                                |db|::CreateOutcome::Ok { buffer as desc_buf } ->
+                                    allocate_inspect_catalog_buffers_tail(move st_buf, move bm_buf, move abi_buf, move desc_buf)
+                            }
+                    }
+            }
+    }
+}
+
+machine release_inspect_catalog_buffers(
+    buffers: InspectCatalogBuffers
+)
+    reaches |vmem|::OsPageMemory {
+    let {
+        structural_types,
+        boundary_machines,
+        calling_abi_signatures,
+        callable_descriptors,
+        boundary_envelopes,
+        machines,
+        native_layouts
+    } = move buffers;
+    |db|::release::<|structural|::StructuralRow>(move structural_types);
+    |db|::release::<|acatalog|::BoundaryMachineRow>(move boundary_machines);
+    |db|::release::<|acatalog|::CallingAbiSignatureRow>(move calling_abi_signatures);
+    |db|::release::<|callable_cat|::MachineDescriptorRow>(move callable_descriptors);
+    |db|::release::<|callable_cat|::OptionalEnvelopeRow>(move boundary_envelopes);
+    |db|::release::<|catalog|::MachineEntryRow>(move machines);
+    |db|::release::<|layouts|::NativeLayoutRecordRow>(move native_layouts);
 }
 
 machine allocate_bytes_buffer(
@@ -165,6 +293,8 @@ machine handle_profile_action(
     max_bytes: u64,
     profile: ProfileRequest,
     scratch: @mutable InspectScratch,
+    boundary_machines: @[|acatalog|::BoundaryMachineRow],
+    machines: @[|catalog|::MachineEntryRow],
     obs_buf: @mutable [u8],
     report_buf: @mutable [u8]
 ) -> bool8
@@ -189,6 +319,8 @@ machine handle_profile_action(
                                 ids,
                                 summary,
                                 @scratch.tables,
+                                boundary_machines,
+                                machines,
                                 false,
                                 @mutable scratch.obs_ws,
                                 obs_buf
@@ -252,6 +384,8 @@ machine handle_profile_action(
                                                 ids,
                                                 summary,
                                                 @scratch.tables,
+                                                boundary_machines,
+                                                machines,
                                                 false,
                                                 @report_buf[0u64..prof_len],
                                                 @mutable scratch.obs_ws,
@@ -377,6 +511,58 @@ machine inspect_bytes(
     obs_buf: @mutable [u8],
     report_buf: @mutable [u8]
 ) -> bool8
+    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
+    blocks?
+    terminates? {
+    transition allocate_inspect_catalog_buffers() {
+        InspectCatalogOutcome::Failed -> {
+            |err|::ErrorConsole::write_line("cannot inspect Psi artifact: virtual memory allocation failed");
+            false
+        },
+        InspectCatalogOutcome::Ok { buffers as owned } -> {
+            mutable cat_bufs: InspectCatalogBuffers = move owned;
+            let ok: bool8 = blocks? inspect_bytes_with_catalog(
+                artifact,
+                ids,
+                selected_machine,
+                has_max_bytes,
+                max_bytes,
+                profile,
+                scratch,
+                |db|::as_mut_slice::<|structural|::StructuralRow>(@mutable cat_bufs.structural_types),
+                |db|::as_mut_slice::<|acatalog|::BoundaryMachineRow>(@mutable cat_bufs.boundary_machines),
+                |db|::as_mut_slice::<|acatalog|::CallingAbiSignatureRow>(@mutable cat_bufs.calling_abi_signatures),
+                |db|::as_mut_slice::<|callable_cat|::MachineDescriptorRow>(@mutable cat_bufs.callable_descriptors),
+                |db|::as_mut_slice::<|callable_cat|::OptionalEnvelopeRow>(@mutable cat_bufs.boundary_envelopes),
+                |db|::as_mut_slice::<|catalog|::MachineEntryRow>(@mutable cat_bufs.machines),
+                |db|::as_mut_slice::<|layouts|::NativeLayoutRecordRow>(@mutable cat_bufs.native_layouts),
+                obs_buf,
+                report_buf
+            );
+            release_inspect_catalog_buffers(move cat_bufs);
+            ok
+        }
+    }
+}
+
+machine inspect_bytes_with_catalog(
+    artifact: @[u8],
+    ids: @mutable [|prefix|::IdentitySlot],
+    selected_machine: @[u8],
+    has_max_bytes: bool8,
+    max_bytes: u64,
+    profile: ProfileRequest,
+    scratch: @mutable InspectScratch,
+    structural_types: @mutable [|structural|::StructuralRow],
+    boundary_machines: @mutable [|acatalog|::BoundaryMachineRow],
+    calling_abi_signatures: @mutable [|acatalog|::CallingAbiSignatureRow],
+    callable_descriptors: @mutable [|callable_cat|::MachineDescriptorRow],
+    boundary_envelopes: @mutable [|callable_cat|::OptionalEnvelopeRow],
+    machines: @mutable [|catalog|::MachineEntryRow],
+    native_layouts: @mutable [|layouts|::NativeLayoutRecordRow],
+    obs_buf: @mutable [u8],
+    report_buf: @mutable [u8]
+) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardOutput + |process|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
     blocks?
     terminates? {
@@ -391,7 +577,21 @@ machine inspect_bytes(
         false -> base_limits
     };
     // Declaration decoding finishes before profile verification or report formatting reuses `report_buf`.
-    match |mi|::read(@artifact[0u64..length], limits, ids, report_buf, @mutable scratch.metadata, @mutable scratch.tables) {
+    match |mi|::read(
+            @artifact[0u64..length],
+            limits,
+            ids,
+            report_buf,
+            @mutable scratch.metadata,
+            @mutable scratch.tables,
+            structural_types,
+            boundary_machines,
+            calling_abi_signatures,
+            callable_descriptors,
+            boundary_envelopes,
+            machines,
+            native_layouts
+        ) {
         |mi|::ModuleInspection::Module { summary } -> {
             let sem_start: u64 = summary.sections.semantic_start;
             let sem_len: u64 = summary.sections.semantic_len;
@@ -418,6 +618,8 @@ machine inspect_bytes(
                         max_bytes,
                         profile,
                         scratch,
+                        boundary_machines,
+                        machines,
                         obs_buf,
                         report_buf
                     );
@@ -429,6 +631,10 @@ machine inspect_bytes(
                                 ids,
                                 @summary,
                                 @scratch.tables,
+                                structural_types,
+                                boundary_machines,
+                                callable_descriptors,
+                                machines,
                                 selected_machine,
                                 report_buf
                             );

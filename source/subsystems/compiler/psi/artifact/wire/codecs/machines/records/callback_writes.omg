@@ -173,6 +173,7 @@ public machine commit(
 // when this particular selection publishes no write to that formal.
 public machine apply(
     table: @|inputs|::Table,
+    record_rows: @[|inputs|::Input],
     actual: |inputs|::Span,
     parameters: |inputs|::Span,
     binder: u32,
@@ -181,7 +182,7 @@ public machine apply(
 ) -> bool8 {
     let begin: u64 = actual.first as u64;
     let end: u64 = begin + (actual.count as u64);
-    end <= table.count && end <= table.rows.length && begin <= end && walk(@table.rows[begin..end], parameters, binder, writes, out, 0)
+    end <= table.count && end <= record_rows.length && begin <= end && walk(@record_rows[begin..end], parameters, binder, writes, out, 0)
 
     machine walk(
         args: @[|inputs|::Input],

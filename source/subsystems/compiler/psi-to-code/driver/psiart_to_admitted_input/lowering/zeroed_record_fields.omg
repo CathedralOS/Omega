@@ -43,7 +43,7 @@ public data FieldBytes [copy] {
     byte_size: u32;
 }
 
-public const MAX_RECORD_FIELDS: u64 = 512u64;
+public const MAX_RECORD_FIELDS: u64 = 2048u64;
 
 public data RecordHome [copy] {
     reference: bool8;
@@ -51,28 +51,28 @@ public data RecordHome [copy] {
     count: u64;
     slot: u32;
     alignment: u16;
-    written: [u64; 8];
+    written: [u64; 32];
     tracked_count: u64;
     tracked: [|forwarding|::TrackedLocalValue; 64];
 }
 
 machine is_written_bit(
-    words: [u64; 8],
+    words: [u64; 32],
     position: u64
 ) -> bool8 {
     let word: u64 = position / 64u64;
-    transition word < 8u64 {
+    transition word < 32u64 {
         true -> (words[word] & (1u64 << (position % 64u64))) != 0u64,
         false -> false
     }
 }
 
 machine set_written_bit(
-    words: @mutable [u64; 8],
+    words: @mutable [u64; 32],
     position: u64
 ) {
     let word: u64 = position / 64u64;
-    match word < 8u64 {
+    match word < 32u64 {
         true -> {
             words[word] = words[word] | (1u64 << (position % 64u64));
         },
@@ -568,7 +568,7 @@ machine establish(
             },
             true -> {
                 let store: |zeroed|::ZeroedStoreOp = stores[index];
-                transition base < MAX_RECORD_FIELDS && index < MAX_RECORD_FIELDS - base && store.width_bytes > 0 && store.width_bytes <= 8 && store.byte_offset <= 1024 - store.width_bytes {
+                transition base < MAX_RECORD_FIELDS && index < MAX_RECORD_FIELDS - base && store.width_bytes > 0 && store.width_bytes <= 8 && store.byte_offset <= 16384 - store.width_bytes {
                     false -> false,
                     true -> {
                         fields_buf[base + index] = FieldBytes {
@@ -728,7 +728,7 @@ machine establish_record_array(
                 let field_index: u64 = index % fields_per_element;
                 let byte_offset: u64 = (element_index *| element_stride) +| offsets[field_index];
                 let width: u64 = widths[field_index];
-                transition base < MAX_RECORD_FIELDS && index < MAX_RECORD_FIELDS - base && width > 0 && width <= 8 && byte_offset <= 1024 && byte_offset <= 1024 - width {
+                transition base < MAX_RECORD_FIELDS && index < MAX_RECORD_FIELDS - base && width > 0 && width <= 8 && byte_offset <= 16384 && byte_offset <= 16384 - width {
                     false -> false,
                     true -> {
                         fields_buf[base + index] = FieldBytes { byte_offset: byte_offset as u32, byte_size: width as u32 };
@@ -1850,6 +1850,7 @@ machine initialize_record(
     operation: @|body|::ScalarOperation,
     values: @[u64],
     records: @|inputs|::Table,
+    record_rows: @[|inputs|::Input],
     field: u64,
     scalar: u64,
     nested: u64,
@@ -1865,9 +1866,9 @@ machine initialize_record(
     let slot: u64 = (operation.record_arguments.first as u64) +| nested;
     transition {
         remaining == 0 -> field == width && scalar == values.length && nested == count,
-        field >= width || (nested < count && (slot >= records.count || slot >= records.rows.length)) -> false,
-        nested < count && slot < records.rows.length && records.rows[slot].destination_field <= field -> {
-            let source: |inputs|::Input = records.rows[slot];
+        field >= width || (nested < count && (slot >= records.count || slot >= record_rows.length)) -> false,
+        nested < count && slot < record_rows.length && record_rows[slot].destination_field <= field -> {
+            let source: |inputs|::Input = record_rows[slot];
             let source_place: u64 = source.place;
             transition {
                 source.destination_field != field || source.count == 0 || source.count > width - field || source_place == 0 || source_place == operation.left ->
@@ -1902,6 +1903,7 @@ machine initialize_record(
                                 operation,
                                 values,
                                 records,
+                                record_rows,
                                 field +| source.count,
                                 scalar,
                                 nested + 1,
@@ -1923,6 +1925,7 @@ machine initialize_record(
                         operation,
                         values,
                         records,
+                        record_rows,
                         field +| source.count,
                         scalar,
                         nested + 1,
@@ -1956,6 +1959,7 @@ machine initialize_record(
                         operation,
                         values,
                         records,
+                        record_rows,
                         field +| 1,
                         scalar + 1,
                         nested,
@@ -2185,6 +2189,75 @@ public machine return_fields(
 // Machine parameters start at register one. Each block parameter
 // needs fresh registers beyond the compacted scalar definitions, shared
 // by every incoming edge regardless of block traversal order.
+public machine bind_block_parameters(
+    locals: @mutable LocalFields,
+    zext: @mutable [u8],
+    fields_buf: @mutable [FieldBytes],
+    homes_buf: @mutable [RecordHome],
+    arrays_buf: @mutable [ArrayHome],
+    records: @|inputs|::Table,
+    record_rows: @[|inputs|::Input],
+    blocks: @[|body|::ScalarBlock]
+) -> bool8
+    requires zext.length == LOCAL_ZERO_EXT_CAPACITY
+        && fields_buf.length == MAX_RECORD_FIELDS
+        && homes_buf.length == LOCAL_HOMES_CAPACITY
+        && arrays_buf.length == LOCAL_HOMES_CAPACITY {
+    let span: |inputs|::Span = locals.layout.parameters.span;
+    let count: u64 = |dense|::arity(records, record_rows, span);
+    count <= |ir|::MAX_ABSTRACT_CALL_ARGS && bind_span_rows(
+        locals,
+        zext,
+        fields_buf,
+        homes_buf,
+        arrays_buf,
+        records,
+        record_rows,
+        span.first as u64,
+        span.count as u64,
+        1,
+        1 +| count,
+        true
+    ) && walk_blocks(locals, zext, fields_buf, homes_buf, arrays_buf, records, record_rows, blocks, 0)
+
+    machine walk_blocks(
+        locals: @mutable LocalFields,
+        zext: @mutable [u8],
+        fields_buf: @mutable [FieldBytes],
+        homes_buf: @mutable [RecordHome],
+        arrays_buf: @mutable [ArrayHome],
+        records: @|inputs|::Table,
+        record_rows: @[|inputs|::Input],
+        blocks: @[|body|::ScalarBlock],
+        index: u64
+    ) -> bool8
+        requires zext.length == LOCAL_ZERO_EXT_CAPACITY
+            && fields_buf.length == MAX_RECORD_FIELDS
+            && homes_buf.length == LOCAL_HOMES_CAPACITY
+            && arrays_buf.length == LOCAL_HOMES_CAPACITY
+            && index <=
+        blocks.length
+        terminates by
+        blocks.length - index {
+        transition index == blocks.length {
+            true -> true,
+            false -> {
+                let span: |inputs|::Span = blocks[index].transfers.parameters;
+                let start: u64 = locals.next_register;
+                let end: u64 = start +| |dense|::arity(records, record_rows, span);
+                transition {
+                    end > |ir|::MAX_ABSTRACT_VREGS || !bind_span_rows(locals, zext, fields_buf, homes_buf, arrays_buf, records, record_rows, span.first as u64, span.count as u64, start, end, false) ->
+                        false,
+                    _ -> {
+                        locals.next_register = end;
+                        walk_blocks(locals, zext, fields_buf, homes_buf, arrays_buf, records, record_rows, blocks, index + 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine bind_parameters(
     locals: @mutable LocalFields,
     zext: @mutable [u8],
@@ -2192,6 +2265,7 @@ public machine bind_parameters(
     homes_buf: @mutable [RecordHome],
     arrays_buf: @mutable [ArrayHome],
     records: @|inputs|::Table,
+    record_rows: @[|inputs|::Input],
     blocks: @[|inputs|::BlockInputs]
 ) -> bool8
     requires zext.length == LOCAL_ZERO_EXT_CAPACITY
@@ -2199,20 +2273,21 @@ public machine bind_parameters(
         && homes_buf.length == LOCAL_HOMES_CAPACITY
         && arrays_buf.length == LOCAL_HOMES_CAPACITY {
     let span: |inputs|::Span = locals.layout.parameters.span;
-    let count: u64 = |dense|::arity(records, span);
-    count <= |ir|::MAX_ABSTRACT_CALL_ARGS && bind(
+    let count: u64 = |dense|::arity(records, record_rows, span);
+    count <= |ir|::MAX_ABSTRACT_CALL_ARGS && bind_span_rows(
         locals,
         zext,
         fields_buf,
         homes_buf,
         arrays_buf,
         records,
+        record_rows,
         span.first as u64,
         span.count as u64,
         1,
         1 +| count,
         true
-    ) && walk(locals, zext, fields_buf, homes_buf, arrays_buf, records, blocks, 0)
+    ) && walk(locals, zext, fields_buf, homes_buf, arrays_buf, records, record_rows, blocks, 0)
 
     machine walk(
         locals: @mutable LocalFields,
@@ -2221,6 +2296,7 @@ public machine bind_parameters(
         homes_buf: @mutable [RecordHome],
         arrays_buf: @mutable [ArrayHome],
         records: @|inputs|::Table,
+        record_rows: @[|inputs|::Input],
         blocks: @[|inputs|::BlockInputs],
         index: u64
     ) -> bool8
@@ -2237,48 +2313,49 @@ public machine bind_parameters(
             false -> {
                 let span: |inputs|::Span = blocks[index].parameters;
                 let start: u64 = locals.next_register;
-                let end: u64 = start +| |dense|::arity(records, span);
+                let end: u64 = start +| |dense|::arity(records, record_rows, span);
                 transition {
-                    end > |ir|::MAX_ABSTRACT_VREGS || !bind(locals, zext, fields_buf, homes_buf, arrays_buf, records, span.first as u64, span.count as u64, start, end, false) ->
+                    end > |ir|::MAX_ABSTRACT_VREGS || !bind_span_rows(locals, zext, fields_buf, homes_buf, arrays_buf, records, record_rows, span.first as u64, span.count as u64, start, end, false) ->
                         false,
                     _ -> {
                         locals.next_register = end;
-                        walk(locals, zext, fields_buf, homes_buf, arrays_buf, records, blocks, index + 1)
+                        walk(locals, zext, fields_buf, homes_buf, arrays_buf, records, record_rows, blocks, index + 1)
                     }
                 }
             }
         }
     }
+}
 
-    machine bind(
-        locals: @mutable LocalFields,
-        zext: @mutable [u8],
-        fields_buf: @mutable [FieldBytes],
-        homes_buf: @mutable [RecordHome],
-        arrays_buf: @mutable [ArrayHome],
-        records: @|inputs|::Table,
-        slot: u64,
-        remaining: u64,
-        base: u64,
-        end: u64,
-        incoming: bool8
-    ) -> bool8
-        requires zext.length == LOCAL_ZERO_EXT_CAPACITY
-            && fields_buf.length == MAX_RECORD_FIELDS
-            && homes_buf.length == LOCAL_HOMES_CAPACITY
-            && arrays_buf.length == LOCAL_HOMES_CAPACITY
-        terminates by remaining {
-        transition {
-            remaining == 0 -> base == end,
-            slot >= records.count || slot >= records.rows.length -> false,
-            _ -> {
-                let row: |inputs|::Input = records.rows[slot];
-                let width: u64 = |dense|::width(row);
-                transition {
-                    width == 0 || base > end || width > end - base -> false,
-                    !bind_input(locals, zext, fields_buf, homes_buf, arrays_buf, row, base, incoming) -> false,
-                    _ -> bind(locals, zext, fields_buf, homes_buf, arrays_buf, records, slot + 1, remaining - 1, base + width, end, incoming)
-                }
+machine bind_span_rows(
+    locals: @mutable LocalFields,
+    zext: @mutable [u8],
+    fields_buf: @mutable [FieldBytes],
+    homes_buf: @mutable [RecordHome],
+    arrays_buf: @mutable [ArrayHome],
+    records: @|inputs|::Table,
+    record_rows: @[|inputs|::Input],
+    slot: u64,
+    remaining: u64,
+    base: u64,
+    end: u64,
+    incoming: bool8
+) -> bool8
+    requires zext.length == LOCAL_ZERO_EXT_CAPACITY
+        && fields_buf.length == MAX_RECORD_FIELDS
+        && homes_buf.length == LOCAL_HOMES_CAPACITY
+        && arrays_buf.length == LOCAL_HOMES_CAPACITY
+    terminates by remaining {
+    transition {
+        remaining == 0 -> base == end,
+        slot >= records.count || slot >= record_rows.length -> false,
+        _ -> {
+            let row: |inputs|::Input = record_rows[slot];
+            let width: u64 = |dense|::width(row);
+            transition {
+                width == 0 || base > end || width > end - base -> false,
+                !bind_input(locals, zext, fields_buf, homes_buf, arrays_buf, row, base, incoming) -> false,
+                _ -> bind_span_rows(locals, zext, fields_buf, homes_buf, arrays_buf, records, record_rows, slot + 1, remaining - 1, base + width, end, incoming)
             }
         }
     }
@@ -2382,6 +2459,7 @@ public machine call_arguments(
     homes_buf: @mutable [RecordHome],
     arrays_buf: @mutable [ArrayHome],
     records: @|inputs|::Table,
+    record_rows: @[|inputs|::Input],
     slot: u64,
     remaining: u64,
     in_entry_chain: bool8,
@@ -2396,9 +2474,9 @@ public machine call_arguments(
     terminates by remaining {
     transition {
         remaining == 0 -> values.length == 0,
-        slot >= records.count || slot >= records.rows.length -> false,
+        slot >= records.count || slot >= record_rows.length -> false,
         _ -> {
-            let row: |inputs|::Input = records.rows[slot];
+            let row: |inputs|::Input = record_rows[slot];
             let count: u64 = |dense|::width(row);
             transition {
                 count == 0 || count > values.length -> false,
@@ -2415,6 +2493,7 @@ public machine call_arguments(
                         homes_buf,
                         arrays_buf,
                         records,
+                        record_rows,
                         slot + 1,
                         remaining - 1,
                         in_entry_chain,
@@ -2607,6 +2686,7 @@ machine prematerialize_place(
 
 machine prematerialize_block_ops(
     runtime_indices: @|body|::RuntimeIndexPool,
+    rt_rows: @[|body|::RuntimeIndex],
     ops: @[|body|::ScalarOperation],
     op_start: u64,
     op_offset: u64,
@@ -2631,7 +2711,7 @@ machine prematerialize_block_ops(
         false -> true,
         true -> {
             let operation: |body|::ScalarOperation = ops[op_start + op_offset];
-            let runtime_index: |body|::RuntimeIndex = |body|::get_runtime_index(runtime_indices, operation.runtime_index_slot);
+            let runtime_index: |body|::RuntimeIndex = |body|::get_runtime_index(runtime_indices, rt_rows, operation.runtime_index_slot);
             let needs_indexed_address: bool8 = runtime_index.value != 0u64 && (operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED
                 || operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || |body|::record_copy(operation.kind));
             let left_ok: bool8 = match needs_indexed_address {
@@ -2647,6 +2727,7 @@ machine prematerialize_block_ops(
                 true ->
                     prematerialize_block_ops(
                         runtime_indices,
+                        rt_rows,
                         ops,
                         op_start,
                         op_offset + 1u64,
@@ -2669,6 +2750,8 @@ machine prematerialize_block_ops(
 // every use without rejecting `dominates_uses == false` in `frame_address`.
 public machine prematerialize_indexed_parameters(
     blocks_table: @|body|::ScalarBlocks,
+    block_rows: @[|body|::ScalarBlock],
+    rt_rows: @[|body|::RuntimeIndex],
     ops: @[|body|::ScalarOperation],
     first_block: u64,
     block_offset: u64,
@@ -2685,14 +2768,14 @@ public machine prematerialize_indexed_parameters(
         && fields_buf.length == MAX_RECORD_FIELDS
         && homes_buf.length == LOCAL_HOMES_CAPACITY
         && arrays_buf.length == LOCAL_HOMES_CAPACITY
-        && first_block <= blocks_table.rows.length
-        && block_count <= blocks_table.rows.length - first_block
+        && first_block <= block_rows.length
+        && block_count <= block_rows.length - first_block
         && block_offset <= block_count
     terminates by block_count - block_offset {
     transition block_offset < block_count {
         false -> true,
         true -> {
-            let block_row: |body|::ScalarBlock = blocks_table.rows[first_block + block_offset];
+            let block_row: |body|::ScalarBlock = block_rows[first_block + block_offset];
             let block_first_op: u64 = block_row.first_op;
             let block_op_count: u64 = block_row.op_count;
             transition block_first_op <= ops.length && block_op_count <= ops.length - block_first_op {
@@ -2700,6 +2783,7 @@ public machine prematerialize_indexed_parameters(
                 true ->
                     match prematerialize_block_ops(
                             @blocks_table.runtime_indices,
+                            rt_rows,
                             ops,
                             block_first_op,
                             0u64,
@@ -2716,6 +2800,8 @@ public machine prematerialize_indexed_parameters(
                         true ->
                             prematerialize_indexed_parameters(
                                 blocks_table,
+                                block_rows,
+                                rt_rows,
                                 ops,
                                 first_block,
                                 block_offset + 1u64,
@@ -3017,6 +3103,7 @@ public machine edge_bindings(
     homes_buf: @mutable [RecordHome],
     arrays_buf: @mutable [ArrayHome],
     records: @|inputs|::Table,
+    record_rows: @[|inputs|::Input],
     actual: |inputs|::Span,
     formal: |inputs|::Span,
     operations: @mutable [|ir|::AdmittedOpInput],
@@ -3028,18 +3115,19 @@ public machine edge_bindings(
         && fields_buf.length == MAX_RECORD_FIELDS
         && homes_buf.length == LOCAL_HOMES_CAPACITY
         && arrays_buf.length == LOCAL_HOMES_CAPACITY {
-    |inputs|::matches(records, actual, formal) && walk(
+    |inputs|::matches(records, record_rows, actual, formal) && walk(
         locals,
         zext,
         fields_buf,
         homes_buf,
         arrays_buf,
         records,
+        record_rows,
         actual.first as u64,
         formal.first as u64,
         actual.count as u64,
         0,
-        |dense|::arity(records, actual),
+        |dense|::arity(records, record_rows, actual),
         operations,
         cursor,
         bindings,
@@ -3086,6 +3174,7 @@ public machine edge_bindings(
         homes_buf: @mutable [RecordHome],
         arrays_buf: @mutable [ArrayHome],
         records: @|inputs|::Table,
+        record_rows: @[|inputs|::Input],
         source: u64,
         target: u64,
         places: u64,
@@ -3104,10 +3193,10 @@ public machine edge_bindings(
         let index: u64 = bindings.count;
         transition {
             remaining == 0 -> places == 0,
-            places == 0 || source >= records.rows.length || target >= records.rows.length || index >= binding_rows.length -> false,
+            places == 0 || source >= record_rows.length || target >= record_rows.length || index >= binding_rows.length -> false,
             _ -> {
-                let from: |inputs|::Input = records.rows[source];
-                let to: |inputs|::Input = records.rows[target];
+                let from: |inputs|::Input = record_rows[source];
+                let to: |inputs|::Input = record_rows[target];
                 let width: u64 = |dense|::width(to);
                 let binding: |ir|::ScalarBinding = match from.reference || from.array_extent != 0 {
                     true -> address_binding(locals, @zext[..], @fields_buf[..], @homes_buf[..], @arrays_buf[..], from, to),
@@ -3152,6 +3241,7 @@ public machine edge_bindings(
                             homes_buf,
                             arrays_buf,
                             records,
+                            record_rows,
                             source + next,
                             target + next,
                             places -| next,
@@ -4613,6 +4703,7 @@ public machine lower_byte_literal(
 
 public machine lower(
     records: @|inputs|::Table,
+    record_rows: @[|inputs|::Input],
     arguments: @[u64],
     locals: @mutable LocalFields,
     zext: @mutable [u8],
@@ -4653,7 +4744,7 @@ public machine lower(
                 operation.record_arguments.count != 0 -> {
                     let slot: u64 = operation.record_arguments.first as u64;
                     mutable values: [u32; 1];
-                    operation.record_arguments.count == 1 && slot < records.count && slot < records.rows.length && records.rows[slot].place == operation.right
+                    operation.record_arguments.count == 1 && slot < records.count && slot < record_rows.length && record_rows[slot].place == operation.right
                         && reference(
                         operation.id,
                         locals,
@@ -4661,7 +4752,7 @@ public machine lower(
                         fields_buf,
                         homes_buf,
                         arrays_buf,
-                        records.rows[slot],
+                        record_rows[slot],
                         in_entry_chain,
                         out_ops,
                         @mutable cursor,
@@ -4856,7 +4947,7 @@ public machine lower(
                 tagged && operation.constant_high == 0 -> rejected,
                 !tagged && (width != operation.constant || operation.constant_high != 0) -> rejected,
                 !establish(locals, zext, fields_buf, homes_buf, arrays_buf, operation.left, operation.constant) -> rejected,
-                !initialize_record(locals, zext, fields_buf, homes_buf, arrays_buf, arguments, out_ops, @mutable cursor, @operation, @arguments[base..base + count], records, 0, 0, 0, count +| (operation.record_arguments.count as u64)) ->
+                !initialize_record(locals, zext, fields_buf, homes_buf, arrays_buf, arguments, out_ops, @mutable cursor, @operation, @arguments[base..base + count], records, record_rows, 0, 0, 0, count +| (operation.record_arguments.count as u64)) ->
                     rejected,
                 !tagged -> {
                     let ok: bool8 = materialize(locals, zext, fields_buf, homes_buf, arrays_buf, operation.left, operation.constant, out_ops, @mutable cursor);

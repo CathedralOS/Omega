@@ -5,6 +5,7 @@ use {lowered_program_names}/publication_facts.omg as facts;
 use {checked_program_to_psi}/production/group_bindings.omg as groups;
 use {checked_program_to_psi}/production/build_requests.omg as source;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
+use {omega_interpreter}/memory/storage.omg;
 use {omega_interpreter}/record_requests.omg as requests;
 use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
@@ -102,17 +103,19 @@ machine install(
     companion: @|source|::Companions,
     summary: @|inspection|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|storage|::CatalogBuffers,
     semantic: @[u8],
     names: @[|prefix|::IdentitySlot]
 ) -> bool8
     reaches |os_vm|::OsPageMemory {
     let types: u64 = summary.counts.structural_type_count;
     let declarations: u64 = summary.counts.boundary_machine_count;
+    let st_rows: @[|storage|::CatalogStructuralRow] = |storage|::catalog_structural_types(catalog_bufs);
+    let bm_rows: @[|storage|::CatalogBoundaryRow] = |storage|::catalog_boundary_machines(catalog_bufs);
     transition {
         companion.groups.count == 0 -> true,
-        types > tables.structural_types.length || declarations > tables.boundary_machines.length -> false,
-        _ ->
-            |adapter|::install(host, buffers, companion, summary, semantic, names, @tables.structural_types[..types], @tables.boundary_machines[..declarations])
+        types > st_rows.length || declarations > bm_rows.length -> false,
+        _ -> |adapter|::install(host, buffers, companion, summary, semantic, names, @st_rows[..types], @bm_rows[..declarations])
     }
 }
 

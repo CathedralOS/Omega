@@ -6,7 +6,9 @@ use service_surface.omg as ss;
 use commitment.omg as cmt;
 
 public data ServiceSurfaceTestBufs {
-    table: |id|::ProviderIdentityTable;
+    starts: [u64; 128];
+    lens: [u64; 128];
+    pool: [u8; 8192];
     dde: |dde|::DomainDigestEncoder;
 }
 
@@ -72,19 +74,43 @@ public machine test_provider_identity_table(
 )
     satisfies ServiceSurfaceTests::run
     crashes? Trap {
-    |id|::provider_table_init(@mutable bufs.table);
+    mutable cursors: |id|::ProviderIdentityCursors = |id|::provider_cursors_init();
     let read_name: [u8; 8] = "Fs::Read";
     let write_name: [u8; 9] = "Fs::Write";
-    let read_id: |id|::ProviderIdentityId = |id|::provider_table_intern(@mutable bufs.table, @read_name[..]);
-    let write_id: |id|::ProviderIdentityId = |id|::provider_table_intern(@mutable bufs.table, @write_name[..]);
-    let read_dup: |id|::ProviderIdentityId = |id|::provider_table_intern(@mutable bufs.table, @read_name[..]);
+    let read_id: |id|::ProviderIdentityId = |id|::provider_slices_intern(
+        @mutable bufs.starts[..],
+        @mutable bufs.lens[..],
+        @mutable bufs.pool[..],
+        @mutable cursors,
+        @read_name[..]
+    );
+    let write_id: |id|::ProviderIdentityId = |id|::provider_slices_intern(
+        @mutable bufs.starts[..],
+        @mutable bufs.lens[..],
+        @mutable bufs.pool[..],
+        @mutable cursors,
+        @write_name[..]
+    );
+    let read_dup: |id|::ProviderIdentityId = |id|::provider_slices_intern(
+        @mutable bufs.starts[..],
+        @mutable bufs.lens[..],
+        @mutable bufs.pool[..],
+        @mutable cursors,
+        @read_name[..]
+    );
     require_true(|id|::provider_id_is_valid(read_id) && read_id.raw == 1u32);
     require_true(|id|::provider_id_is_valid(write_id) && write_id.raw == 2u32);
     require_true(read_dup.raw == read_id.raw);
-    require_true(|id|::provider_table_find(@bufs.table, @write_name[..]).raw == 2u32);
-    let write_span: |id|::ProviderIdentitySpan = |id|::provider_table_span(@bufs.table, write_id);
+    require_true(|id|::provider_slices_find(@bufs.starts[..], @bufs.lens[..], cursors.count, @bufs.pool[..], cursors.pool_len, @write_name[..]).raw == 2u32);
+    let write_span: |id|::ProviderIdentitySpan = |id|::provider_slices_span(@bufs.starts[..], @bufs.lens[..], cursors.count, cursors.pool_len, write_id);
     require_true(write_span.start == 8u64 && write_span.len == 9u64);
-    let invalid_span: |id|::ProviderIdentitySpan = |id|::provider_table_span(@bufs.table, |id|::provider_id_invalid());
+    let invalid_span: |id|::ProviderIdentitySpan = |id|::provider_slices_span(
+        @bufs.starts[..],
+        @bufs.lens[..],
+        cursors.count,
+        cursors.pool_len,
+        |id|::provider_id_invalid()
+    );
     require_true(invalid_span.len == 0u64);
 }
 
@@ -175,7 +201,7 @@ public machine test_service_wire_order_and_membership_validation(
     require_true(!|ss|::split_nominated_entry_requirement(@no_separator[..]).ok);
 
     // Silence unused bufs.
-    |id|::provider_table_init(@mutable bufs.table);
+    bufs.starts[0] = 0u64;
 }
 
 public machine test_declared_type_signature_framing(
@@ -211,13 +237,49 @@ public machine test_validate_receiver_applications(
 )
     satisfies ServiceSurfaceTests::run
     crashes? Trap {
-    |id|::provider_table_init(@mutable bufs.table);
-    let trait_root_id: |id|::ProviderIdentityId = |id|::provider_table_intern(@mutable bufs.table, "Service::Io");
-    let trait_base_id: |id|::ProviderIdentityId = |id|::provider_table_intern(@mutable bufs.table, "Service::Base");
-    let req_alpha_id: |id|::ProviderIdentityId = |id|::provider_table_intern(@mutable bufs.table, "Service::Io::alpha");
-    let req_beta_id: |id|::ProviderIdentityId = |id|::provider_table_intern(@mutable bufs.table, "Service::Io::beta");
-    let req_foreign_id: |id|::ProviderIdentityId = |id|::provider_table_intern(@mutable bufs.table, "Service::Other::gamma");
-    let arg_u64_id: |id|::ProviderIdentityId = |id|::provider_table_intern(@mutable bufs.table, "u64");
+    mutable cursors: |id|::ProviderIdentityCursors = |id|::provider_cursors_init();
+    let trait_root_id: |id|::ProviderIdentityId = |id|::provider_slices_intern(
+        @mutable bufs.starts[..],
+        @mutable bufs.lens[..],
+        @mutable bufs.pool[..],
+        @mutable cursors,
+        "Service::Io"
+    );
+    let trait_base_id: |id|::ProviderIdentityId = |id|::provider_slices_intern(
+        @mutable bufs.starts[..],
+        @mutable bufs.lens[..],
+        @mutable bufs.pool[..],
+        @mutable cursors,
+        "Service::Base"
+    );
+    let req_alpha_id: |id|::ProviderIdentityId = |id|::provider_slices_intern(
+        @mutable bufs.starts[..],
+        @mutable bufs.lens[..],
+        @mutable bufs.pool[..],
+        @mutable cursors,
+        "Service::Io::alpha"
+    );
+    let req_beta_id: |id|::ProviderIdentityId = |id|::provider_slices_intern(
+        @mutable bufs.starts[..],
+        @mutable bufs.lens[..],
+        @mutable bufs.pool[..],
+        @mutable cursors,
+        "Service::Io::beta"
+    );
+    let req_foreign_id: |id|::ProviderIdentityId = |id|::provider_slices_intern(
+        @mutable bufs.starts[..],
+        @mutable bufs.lens[..],
+        @mutable bufs.pool[..],
+        @mutable cursors,
+        "Service::Other::gamma"
+    );
+    let arg_u64_id: |id|::ProviderIdentityId = |id|::provider_slices_intern(
+        @mutable bufs.starts[..],
+        @mutable bufs.lens[..],
+        @mutable bufs.pool[..],
+        @mutable cursors,
+        "u64"
+    );
 
     let method_reqs: [|id|::ProviderIdentityId; 2] = [req_alpha_id, req_beta_id];
     // Pool layout: [0..2] = ordered reqs, [2..4] = reversed reqs, [4..5] = foreign req, [5..6] = arg u64.
@@ -259,11 +321,35 @@ public machine test_validate_receiver_applications(
 
     // Valid roster passes.
     let valid_apps: [|ss|::ServiceReceiverApplicationView; 2] = [root_app, inherited_app];
-    require_true(|ss|::validate_receiver_applications(@bufs.table, trait_root_id, true, 11u64, 22u64, @method_reqs[..], @valid_apps[..], @id_pool[..]) == |ss|::RECEIVER_OK);
+    require_true(|ss|::validate_receiver_applications(
+        @bufs.starts[..],
+        @bufs.lens[..],
+        @bufs.pool[..],
+        cursors,
+        trait_root_id,
+        true,
+        11u64,
+        22u64,
+        @method_reqs[..],
+        @valid_apps[..],
+        @id_pool[..]
+    ) == |ss|::RECEIVER_OK);
 
     // Wrong root trait owner fails.
     let wrong_owner_apps: [|ss|::ServiceReceiverApplicationView; 1] = [inherited_app];
-    require_true(|ss|::validate_receiver_applications(@bufs.table, trait_root_id, true, 11u64, 22u64, @method_reqs[..], @wrong_owner_apps[..], @id_pool[..]) == |ss|::RECEIVER_ERR_ROOT_OWNER);
+    require_true(|ss|::validate_receiver_applications(
+        @bufs.starts[..],
+        @bufs.lens[..],
+        @bufs.pool[..],
+        cursors,
+        trait_root_id,
+        true,
+        11u64,
+        22u64,
+        @method_reqs[..],
+        @wrong_owner_apps[..],
+        @id_pool[..]
+    ) == |ss|::RECEIVER_ERR_ROOT_OWNER);
 
     // Unordered requirements fail.
     let unordered_root: |ss|::ServiceReceiverApplicationView = |ss|::ServiceReceiverApplicationView {
@@ -280,7 +366,19 @@ public machine test_validate_receiver_applications(
         requirement_len: 2u64
     };
     let unordered_apps: [|ss|::ServiceReceiverApplicationView; 1] = [unordered_root];
-    require_true(|ss|::validate_receiver_applications(@bufs.table, trait_root_id, true, 11u64, 22u64, @method_reqs[..], @unordered_apps[..], @id_pool[..]) == |ss|::RECEIVER_ERR_UNORDERED_REQUIREMENTS);
+    require_true(|ss|::validate_receiver_applications(
+        @bufs.starts[..],
+        @bufs.lens[..],
+        @bufs.pool[..],
+        cursors,
+        trait_root_id,
+        true,
+        11u64,
+        22u64,
+        @method_reqs[..],
+        @unordered_apps[..],
+        @id_pool[..]
+    ) == |ss|::RECEIVER_ERR_UNORDERED_REQUIREMENTS);
 
     // Foreign requirement in child application fails.
     let foreign_child: |ss|::ServiceReceiverApplicationView = |ss|::ServiceReceiverApplicationView {
@@ -297,15 +395,42 @@ public machine test_validate_receiver_applications(
         requirement_len: 1u64
     };
     let foreign_apps: [|ss|::ServiceReceiverApplicationView; 2] = [root_app, foreign_child];
-    require_true(|ss|::validate_receiver_applications(@bufs.table, trait_root_id, true, 11u64, 22u64, @method_reqs[..], @foreign_apps[..], @id_pool[..]) == |ss|::RECEIVER_ERR_FOREIGN_REQUIREMENT);
+    require_true(|ss|::validate_receiver_applications(
+        @bufs.starts[..],
+        @bufs.lens[..],
+        @bufs.pool[..],
+        cursors,
+        trait_root_id,
+        true,
+        11u64,
+        22u64,
+        @method_reqs[..],
+        @foreign_apps[..],
+        @id_pool[..]
+    ) == |ss|::RECEIVER_ERR_FOREIGN_REQUIREMENT);
 
     // Duplicate receiver application fails (both adjacent and non-adjacent).
     let duplicate_apps: [|ss|::ServiceReceiverApplicationView; 2] = [root_app, root_app];
-    require_true(|ss|::validate_receiver_applications(@bufs.table, trait_root_id, true, 11u64, 22u64, @method_reqs[..], @duplicate_apps[..], @id_pool[..]) == |ss|::RECEIVER_ERR_DUPLICATE_APPLICATION);
+    require_true(|ss|::validate_receiver_applications(
+        @bufs.starts[..],
+        @bufs.lens[..],
+        @bufs.pool[..],
+        cursors,
+        trait_root_id,
+        true,
+        11u64,
+        22u64,
+        @method_reqs[..],
+        @duplicate_apps[..],
+        @id_pool[..]
+    ) == |ss|::RECEIVER_ERR_DUPLICATE_APPLICATION);
 
     let non_adjacent_dup_apps: [|ss|::ServiceReceiverApplicationView; 3] = [root_app, inherited_app, root_app];
     require_true(|ss|::validate_receiver_applications(
-        @bufs.table,
+        @bufs.starts[..],
+        @bufs.lens[..],
+        @bufs.pool[..],
+        cursors,
         trait_root_id,
         true,
         11u64,
@@ -413,5 +538,5 @@ public machine test_provider_identity_slices_unbounded(
     );
     require_true(!|id|::provider_id_is_valid(pool_ovf) && tiny_cursors.count == 0u64 && tiny_cursors.pool_len == 0u64);
 
-    |id|::provider_table_init(@mutable bufs.table);
+    bufs.starts[0] = 0u64;
 }

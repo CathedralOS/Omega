@@ -9,6 +9,10 @@
 //    plus capacity overflow in `decode_machines_catalog`
 
 use codecs/sections/structure/module_catalog.omg as catalog;
+use codecs/sections/structure/structural_catalog.omg as structural;
+use codecs/sections/calling/access_and_calling_catalog.omg as access_calling;
+use codecs/sections/contracts/provider_and_schema_catalog.omg as provider_schema;
+use codecs/sections/structure/layout_catalog.omg as layouts;
 use codecs/sections/contracts/proof_and_crash_catalog.omg as proof_crash;
 use codecs/sections/structure/machine_body_catalog.omg as body;
 use codecs/machines/scalar_machine_body.omg as scalar;
@@ -19,10 +23,84 @@ use {wire}/codec_bytes.omg;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
 
+data TestCatalogSlices {
+    scalar_invariants: [|proof_crash|::InvariantSpan; |catalog|::MAX_MACHINES];
+    structural_types: [|structural|::StructuralRow; |catalog|::MAX_STRUCTURAL_TYPES];
+    boundary_machines: [|access_calling|::BoundaryMachineRow; |catalog|::MAX_MACHINES];
+    calling_abi_signatures: [|access_calling|::CallingAbiSignatureRow; |catalog|::MAX_MACHINES];
+    calling_policy_requests: [|access_calling|::CallingPolicyRequestRow; |catalog|::MAX_CALLING_POLICY_REQUESTS];
+    unoptimized_behavior: [|provider_schema|::UnoptimizedBehaviorRow; |catalog|::MAX_MACHINES];
+    callable_contracts: [|callable_contract|::CallableContractRow; |catalog|::MAX_MACHINES];
+    callable_descriptors: [|callable_contract|::MachineDescriptorRow; |catalog|::MAX_MACHINES];
+    machine_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
+    boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
+    declaration_contracts: [|callable_contract|::MachineContractSummary; |catalog|::MAX_MACHINES];
+    machines: [|catalog|::MachineEntryRow; |catalog|::MAX_MACHINES];
+    descriptor_edges: [u64; |catalog|::MAX_OPERATIONS];
+    native_layouts: [|layouts|::NativeLayoutRecordRow; |catalog|::MAX_STRUCTURAL_TYPES];
+}
+
 public data ModuleCatalogTestBuffers {
     encoded: [u8; 4096];
     identity_slots: [|prefix|::IdentitySlot; 32];
     tables: |catalog|::ModuleCatalogTables;
+    slices: TestCatalogSlices;
+}
+
+machine decode_test_semantic(
+    bytes: @[u8],
+    identity_slots: @mutable [|prefix|::IdentitySlot],
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    slices: @mutable TestCatalogSlices
+) -> |catalog|::SemanticModuleResult {
+    |catalog|::decode_semantic_module(
+        bytes,
+        identity_slots,
+        tables,
+        @mutable slices.scalar_invariants[..],
+        @mutable slices.structural_types[..],
+        @mutable slices.boundary_machines[..],
+        @mutable slices.calling_abi_signatures[..],
+        @mutable slices.calling_policy_requests[..],
+        @mutable slices.unoptimized_behavior[..],
+        @mutable slices.callable_contracts[..],
+        @mutable slices.callable_descriptors[..],
+        @mutable slices.machine_envelopes[..],
+        @mutable slices.boundary_envelopes[..],
+        @mutable slices.declaration_contracts[..],
+        @mutable slices.machines[..],
+        @mutable slices.descriptor_edges[..],
+        @mutable slices.native_layouts[..]
+    )
+}
+
+machine decode_test_catalog(
+    bytes: @[u8],
+    offset: u64,
+    identity_scratch: @mutable [|prefix|::IdentitySlot],
+    tables: @mutable |catalog|::ModuleCatalogTables,
+    slices: @mutable TestCatalogSlices
+) -> |catalog|::ModuleCatalogResult {
+    |catalog|::decode_module_catalog(
+        bytes,
+        offset,
+        identity_scratch,
+        tables,
+        @mutable slices.scalar_invariants[..],
+        @mutable slices.structural_types[..],
+        @mutable slices.boundary_machines[..],
+        @mutable slices.calling_abi_signatures[..],
+        @mutable slices.calling_policy_requests[..],
+        @mutable slices.unoptimized_behavior[..],
+        @mutable slices.callable_contracts[..],
+        @mutable slices.callable_descriptors[..],
+        @mutable slices.machine_envelopes[..],
+        @mutable slices.boundary_envelopes[..],
+        @mutable slices.declaration_contracts[..],
+        @mutable slices.machines[..],
+        @mutable slices.descriptor_edges[..],
+        @mutable slices.native_layouts[..]
+    )
 }
 
 public trait ModuleCatalogTests {
@@ -438,10 +516,11 @@ machine verify_empty_full_semantic_module(
     let encoded_capacity: u64 = buffers.encoded.length;
     require_true(total_length > 21u64 && total_length <= encoded_capacity);
 
-    let decoded: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+    let decoded: |catalog|::SemanticModuleResult = decode_test_semantic(
         @buffers.encoded[0u64..total_length],
         @mutable buffers.identity_slots[..],
-        @mutable buffers.tables
+        @mutable buffers.tables,
+        @mutable buffers.slices
     );
     require_true(decoded.status == |codec|::CODEC_OK);
     require_true(decoded.failed_section == |catalog|::SECTION_NONE);
@@ -460,10 +539,11 @@ machine verify_populated_full_semantic_module(
     let total_length: u64 = offsets.total_length;
     match total_length <= 4096u64 {
         true -> {
-            let decoded: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+            let decoded: |catalog|::SemanticModuleResult = decode_test_semantic(
                 @buffers.encoded[0u64..total_length],
                 @mutable buffers.identity_slots[..],
-                @mutable buffers.tables
+                @mutable buffers.tables,
+                @mutable buffers.slices
             );
             require_true(decoded.status == |codec|::CODEC_OK);
             require_true(decoded.failed_section == |catalog|::SECTION_NONE);
@@ -491,14 +571,14 @@ machine verify_populated_full_semantic_module(
             require_true(decoded.counts.assembly_linear_disposal_count == 1u64);
 
             // Verify retained machine rows (body + field-13 contract boundaries).
-            require_true(buffers.tables.machines[0u64].body.machine_id == 1u64);
-            require_true(buffers.tables.machines[0u64].body.block_count == 1u64);
-            require_true(buffers.tables.machines[0u64].body.operation_count == 2u64);
-            require_true(buffers.tables.machines[0u64].contract.contract_id == 100u64);
-            require_true(buffers.tables.machines[0u64].end == buffers.tables.machines[1u64].start);
-            require_true(buffers.tables.machines[1u64].body.machine_id == 2u64);
-            require_true(buffers.tables.machines[1u64].contract.contract_id == 200u64);
-            require_true(buffers.tables.declaration_contracts[0u64].contract_id == 10u64);
+            require_true(buffers.slices.machines[0u64].body.machine_id == 1u64);
+            require_true(buffers.slices.machines[0u64].body.block_count == 1u64);
+            require_true(buffers.slices.machines[0u64].body.operation_count == 2u64);
+            require_true(buffers.slices.machines[0u64].contract.contract_id == 100u64);
+            require_true(buffers.slices.machines[0u64].end == buffers.slices.machines[1u64].start);
+            require_true(buffers.slices.machines[1u64].body.machine_id == 2u64);
+            require_true(buffers.slices.machines[1u64].contract.contract_id == 200u64);
+            require_true(buffers.slices.declaration_contracts[0u64].contract_id == 10u64);
         },
         false -> {
             crash Trap;
@@ -517,10 +597,11 @@ machine verify_trailing_bytes_rejected_at_eof(
             let extended_length: u64 = total_length + 1u64;
             buffers.encoded[total_length] = 170u8;
 
-            let decoded: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+            let decoded: |catalog|::SemanticModuleResult = decode_test_semantic(
                 @buffers.encoded[0u64..extended_length],
                 @mutable buffers.identity_slots[..],
-                @mutable buffers.tables
+                @mutable buffers.tables,
+                @mutable buffers.slices
             );
             require_true(decoded.status == |codec|::CODEC_ERR_TRAILING_BYTES);
             require_true(decoded.failed_section == |catalog|::SECTION_EOF);
@@ -529,11 +610,12 @@ machine verify_trailing_bytes_rejected_at_eof(
             require_true(decoded.identity_count == 0u64);
             verify_zero_counts(decoded.counts);
 
-            let catalog_only: |catalog|::ModuleCatalogResult = |catalog|::decode_module_catalog(
+            let catalog_only: |catalog|::ModuleCatalogResult = decode_test_catalog(
                 @buffers.encoded[0u64..extended_length],
                 offsets.first_table_offset,
                 @mutable buffers.identity_slots[5..10],
-                @mutable buffers.tables
+                @mutable buffers.tables,
+                @mutable buffers.slices
             );
             require_true(catalog_only.status == |codec|::CODEC_ERR_TRAILING_BYTES);
             require_true(catalog_only.failed_section == |catalog|::SECTION_EOF);
@@ -555,10 +637,11 @@ machine verify_non_canonical_machine_id_order_rejected(
     let dup_length: u64 = dup_offsets.total_length;
     match dup_length <= 4096u64 {
         true -> {
-            let dup_result: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+            let dup_result: |catalog|::SemanticModuleResult = decode_test_semantic(
                 @buffers.encoded[0u64..dup_length],
                 @mutable buffers.identity_slots[..],
-                @mutable buffers.tables
+                @mutable buffers.tables,
+                @mutable buffers.slices
             );
             require_true(dup_result.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
             require_true(dup_result.failed_section == |catalog|::SECTION_MACHINES);
@@ -576,11 +659,12 @@ machine verify_non_canonical_machine_id_order_rejected(
     let dec_length: u64 = dec_offsets.total_length;
     match dec_length <= 4096u64 {
         true -> {
-            let dec_result: |catalog|::ModuleCatalogResult = |catalog|::decode_module_catalog(
+            let dec_result: |catalog|::ModuleCatalogResult = decode_test_catalog(
                 @buffers.encoded[0u64..dec_length],
                 dec_offsets.first_table_offset,
                 @mutable buffers.identity_slots[5..10],
-                @mutable buffers.tables
+                @mutable buffers.tables,
+                @mutable buffers.slices
             );
             require_true(dec_result.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER);
             require_true(dec_result.failed_section == |catalog|::SECTION_MACHINES);
@@ -609,10 +693,11 @@ machine verify_truncation_rollback_and_machine_capacity_limit(
             require_true(tail_cut <= total_length);
 
             // Truncated inside prefix
-            let prefix_trunc: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+            let prefix_trunc: |catalog|::SemanticModuleResult = decode_test_semantic(
                 @buffers.encoded[0u64..10u64],
                 @mutable buffers.identity_slots[..],
-                @mutable buffers.tables
+                @mutable buffers.tables,
+                @mutable buffers.slices
             );
             require_true(prefix_trunc.status == |codec|::CODEC_ERR_UNEXPECTED_END);
             require_true(prefix_trunc.failed_section == |catalog|::SECTION_SEMANTIC_PREFIX);
@@ -620,10 +705,11 @@ machine verify_truncation_rollback_and_machine_capacity_limit(
             verify_zero_counts(prefix_trunc.counts);
 
             // Truncated inside machines section
-            let machine_trunc: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+            let machine_trunc: |catalog|::SemanticModuleResult = decode_test_semantic(
                 @buffers.encoded[0u64..machines_cut],
                 @mutable buffers.identity_slots[..],
-                @mutable buffers.tables
+                @mutable buffers.tables,
+                @mutable buffers.slices
             );
             require_true(machine_trunc.status == |codec|::CODEC_ERR_UNEXPECTED_END);
             require_true(machine_trunc.failed_section == |catalog|::SECTION_MACHINES);
@@ -632,11 +718,12 @@ machine verify_truncation_rollback_and_machine_capacity_limit(
             verify_zero_counts(machine_trunc.counts);
 
             // Truncated inside tail applications section
-            let tail_trunc: |catalog|::ModuleCatalogResult = |catalog|::decode_module_catalog(
+            let tail_trunc: |catalog|::ModuleCatalogResult = decode_test_catalog(
                 @buffers.encoded[0u64..tail_cut],
                 offsets.first_table_offset,
                 @mutable buffers.identity_slots[5..10],
-                @mutable buffers.tables
+                @mutable buffers.tables,
+                @mutable buffers.slices
             );
             require_true(tail_trunc.status == |codec|::CODEC_ERR_UNEXPECTED_END);
             require_true(tail_trunc.failed_section == |catalog|::SECTION_TAIL_APPLICATIONS);
@@ -648,7 +735,7 @@ machine verify_truncation_rollback_and_machine_capacity_limit(
             let small_cap: |catalog|::MachinesCatalogResult = |catalog|::decode_machines_catalog(
                 @buffers.encoded[0u64..total_length],
                 machines_offset,
-                @mutable buffers.tables.machines[0u64..1u64]
+                @mutable buffers.slices.machines[0u64..1u64]
             );
             require_true(small_cap.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG);
             require_true(small_cap.machine_count == 0u64);
@@ -672,11 +759,12 @@ public machine test_structural_catalog_links()
         true -> {
             // The second structural type uses index 3. A table of length 3
             // ends at index 2 because slot zero represents absence.
-            let short: |catalog|::ModuleCatalogResult = |catalog|::decode_module_catalog(
+            let short: |catalog|::ModuleCatalogResult = decode_test_catalog(
                 @buffers.encoded[..length],
                 offsets.first_table_offset,
                 @mutable buffers.identity_slots[5..8],
-                @mutable buffers.tables
+                @mutable buffers.tables,
+                @mutable buffers.slices
             );
             require_true(short.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
             require_true(short.failed_section == |catalog|::SECTION_STRUCTURAL_TYPES);
@@ -735,10 +823,11 @@ public machine test_structural_catalog_links()
         let size: u64 = module.total_length;
         transition size <= 4096 {
             true -> {
-                let result: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+                let result: |catalog|::SemanticModuleResult = decode_test_semantic(
                     @buffers.encoded[..size],
                     @mutable buffers.identity_slots[..],
-                    @mutable buffers.tables
+                    @mutable buffers.tables,
+                    @mutable buffers.slices
                 );
                 require_true(result.status == |codec|::CODEC_OK && result.next == size);
                 // Type 7 is legal only as a referent. Type 8 is absent.
@@ -787,10 +876,11 @@ public machine test_structural_catalog_links()
             true -> {
                 let saved: u8 = buffers.encoded[position];
                 buffers.encoded[position] = replacement;
-                let result: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+                let result: |catalog|::SemanticModuleResult = decode_test_semantic(
                     @buffers.encoded[..length],
                     @mutable buffers.identity_slots[..],
-                    @mutable buffers.tables
+                    @mutable buffers.tables,
+                    @mutable buffers.slices
                 );
                 buffers.encoded[position] = saved;
                 require_true(result.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL);
@@ -826,10 +916,11 @@ public machine test_portable_entry_links()
         let length: u64 = offsets.total_length;
         transition length <= 4096 {
             true -> {
-                let result: |catalog|::SemanticModuleResult = |catalog|::decode_semantic_module(
+                let result: |catalog|::SemanticModuleResult = decode_test_semantic(
                     @buffers.encoded[..length],
                     @mutable buffers.identity_slots[..],
-                    @mutable buffers.tables
+                    @mutable buffers.tables,
+                    @mutable buffers.slices
                 );
                 match expected {
                     true -> {
@@ -1101,7 +1192,7 @@ machine decode_encoded_slice(
 ) -> |catalog|::SemanticModuleResult
     crashes? Trap {
     match length <= buffers.encoded.length {
-        true -> |catalog|::decode_semantic_module(@buffers.encoded[..length], @mutable buffers.identity_slots[..], @mutable buffers.tables),
+        true -> decode_test_semantic(@buffers.encoded[..length], @mutable buffers.identity_slots[..], @mutable buffers.tables, @mutable buffers.slices),
         false -> {
             crash Trap;
         }
@@ -1117,31 +1208,31 @@ public machine test_scalar_invariant_prefix_reuse_clears_only_touched_slots()
     let first_result: |catalog|::SemanticModuleResult = decode_encoded_slice(buffers, populated_len);
     require_true(first_result.status == |codec|::CODEC_OK && first_result.counts.scalar_block_invariant_count == 2u64);
     require_true(buffers.tables.dirty_scalar_invariant_limit == 2u64);
-    require_true(buffers.tables.scalar_invariants[0].start < buffers.tables.scalar_invariants[0].end);
-    require_true(buffers.tables.scalar_invariants[1].start < buffers.tables.scalar_invariants[1].end);
+    require_true(buffers.slices.scalar_invariants[0].start < buffers.slices.scalar_invariants[0].end);
+    require_true(buffers.slices.scalar_invariants[1].start < buffers.slices.scalar_invariants[1].end);
 
     // Sentinel beyond the dirty prefix verifies reuse clears only 0..dirty_scalar_invariant_limit.
-    buffers.tables.scalar_invariants[5] = |proof_crash|::InvariantSpan { start: 77u64, end: 88u64 };
+    buffers.slices.scalar_invariants[5] = |proof_crash|::InvariantSpan { start: 77u64, end: 88u64 };
 
     let empty_len: u64 = put_empty_full_module(@mutable buffers.encoded[..]);
     let second_result: |catalog|::SemanticModuleResult = decode_encoded_slice(buffers, empty_len);
     require_true(second_result.status == |codec|::CODEC_OK && second_result.counts.scalar_block_invariant_count == 0u64);
     require_true(buffers.tables.dirty_scalar_invariant_limit == 0u64);
-    require_true(buffers.tables.scalar_invariants[0].start == 0u64 && buffers.tables.scalar_invariants[0].end == 0u64);
-    require_true(buffers.tables.scalar_invariants[1].start == 0u64 && buffers.tables.scalar_invariants[1].end == 0u64);
-    require_true(buffers.tables.scalar_invariants[5].start == 77u64 && buffers.tables.scalar_invariants[5].end == 88u64);
+    require_true(buffers.slices.scalar_invariants[0].start == 0u64 && buffers.slices.scalar_invariants[0].end == 0u64);
+    require_true(buffers.slices.scalar_invariants[1].start == 0u64 && buffers.slices.scalar_invariants[1].end == 0u64);
+    require_true(buffers.slices.scalar_invariants[5].start == 77u64 && buffers.slices.scalar_invariants[5].end == 88u64);
 
     // Partial write followed by non-canonical order failure still records owner 3 so the next decode clears slot 2.
     let bad_len: u64 = put_module_with_scalar_invariants(@mutable buffers.encoded[..], 3u64, 3u64, 1u64);
     let failed_result: |catalog|::SemanticModuleResult = decode_encoded_slice(buffers, bad_len);
     require_true(failed_result.status == |codec|::CODEC_ERR_NON_CANONICAL_ORDER && failed_result.failed_section == |catalog|::SECTION_PROOF_AND_CRASH);
     require_true(buffers.tables.dirty_scalar_invariant_limit == 3u64);
-    require_true(buffers.tables.scalar_invariants[2].start < buffers.tables.scalar_invariants[2].end);
+    require_true(buffers.slices.scalar_invariants[2].start < buffers.slices.scalar_invariants[2].end);
 
     let cleanup_len: u64 = put_empty_full_module(@mutable buffers.encoded[..]);
     let third_result: |catalog|::SemanticModuleResult = decode_encoded_slice(buffers, cleanup_len);
     require_true(third_result.status == |codec|::CODEC_OK && third_result.counts.scalar_block_invariant_count == 0u64);
     require_true(buffers.tables.dirty_scalar_invariant_limit == 0u64);
-    require_true(buffers.tables.scalar_invariants[2].start == 0u64 && buffers.tables.scalar_invariants[2].end == 0u64);
-    require_true(buffers.tables.scalar_invariants[5].start == 77u64 && buffers.tables.scalar_invariants[5].end == 88u64);
+    require_true(buffers.slices.scalar_invariants[2].start == 0u64 && buffers.slices.scalar_invariants[2].end == 0u64);
+    require_true(buffers.slices.scalar_invariants[5].start == 77u64 && buffers.slices.scalar_invariants[5].end == 88u64);
 }

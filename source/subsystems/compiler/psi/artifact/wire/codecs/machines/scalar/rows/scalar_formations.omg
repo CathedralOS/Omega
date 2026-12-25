@@ -5,16 +5,13 @@ use {psi_wire_machine_wire}/machine_wire.omg as formation;
 use codecs/machines/scalar_machine_body.omg as scalar;
 use codecs/machines/scalar/admission/scalar_flow_analysis.omg as flow_analysis;
 
-public data RuntimeSites {
+public data RuntimeSites [copy] {
     count: u64;
-    ids: [u64; |scalar|::MAX_CALL_SITES];
 }
 
-public data TailSites {
+public data TailSites [copy] {
     count: u64;
     owner_edge: u64;
-    edges: [u64; |scalar|::MAX_BLOCKS];
-    callees: [u64; |scalar|::MAX_BLOCKS];
 }
 
 // Rust sorts formations by (kind, identity). The edge suffix interleaves
@@ -25,11 +22,14 @@ public machine read_formations(
     sites: @[|scalar|::CallSite],
     owner: u64,
     tails: @mutable TailSites,
+    tail_edges: @mutable [u64],
+    tail_callees: @mutable [u64],
     runtime: @mutable RuntimeSites,
+    runtime_ids: @mutable [u64],
     native_admission: bool8
 ) -> bool8 {
     let empty_exits: [u64; 0] = [];
-    read_formations_with_exits(bytes, cursor_position, sites, @empty_exits[..], owner, tails, runtime, native_admission)
+    read_formations_with_exits(bytes, cursor_position, sites, @empty_exits[..], owner, tails, tail_edges, tail_callees, runtime, runtime_ids, native_admission)
 }
 
 public machine read_formations_with_exits(
@@ -39,7 +39,10 @@ public machine read_formations_with_exits(
     exit_edges: @[u64],
     owner: u64,
     tails: @mutable TailSites,
+    tail_edges: @mutable [u64],
+    tail_callees: @mutable [u64],
     runtime: @mutable RuntimeSites,
+    runtime_ids: @mutable [u64],
     native_admission: bool8
 ) -> bool8 {
     mutable tail_count: u64 = 0u64;
@@ -51,11 +54,11 @@ public machine read_formations_with_exits(
         sites,
         exit_edges,
         owner,
-        @mutable tails.edges[..],
-        @mutable tails.callees[..],
+        tail_edges,
+        tail_callees,
         @mutable tail_count,
         @mutable tail_owner_edge,
-        @mutable runtime.ids[..],
+        runtime_ids,
         @mutable runtime_count,
         native_admission
     );
@@ -322,7 +325,7 @@ machine read_formations_core(
 }
 
 public machine matches_external_exit_edges(
-    table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
     body: @|scalar|::ScalarBodyResult,
     exit_edges: @[u64],
     index: u64
@@ -331,17 +334,20 @@ public machine matches_external_exit_edges(
     terminates by |scalar|::MAX_BLOCKS - index {
     transition {
         index == body.block_count -> true,
-        index >= |scalar|::MAX_BLOCKS || body.first_block >= |scalar|::MAX_BLOCKS - index -> false,
-        _ ->
-            match table.rows[body.first_block + index].exit {
+        index >= |scalar|::MAX_BLOCKS || body.first_block >= |scalar|::MAX_BLOCKS - index || body.first_block >= block_rows.length || index >= block_rows.length - body.first_block ->
+            false,
+        _ -> {
+            let row: |scalar|::ScalarBlock = block_rows[body.first_block + index];
+            match row.exit {
                 |scalar|::ScalarExit::ExternalCompletion { edge,.. } -> {
                     transition has_u64(exit_edges, edge, 0) {
-                        true -> matches_external_exit_edges(table, body, exit_edges, index + 1),
+                        true -> matches_external_exit_edges(block_rows, body, exit_edges, index + 1),
                         false -> false
                     }
                 },
-                _ -> matches_external_exit_edges(table, body, exit_edges, index + 1)
+                _ -> matches_external_exit_edges(block_rows, body, exit_edges, index + 1)
             }
+        }
     }
 
     machine has_u64(
@@ -364,17 +370,23 @@ public machine matches_external_exit_edges(
 // the incoming arguments against the destination block parameters.
 public machine validate_tails(
     table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    block_params: @[|scalar|::ScalarValue],
     body: @|scalar|::ScalarBodyResult,
     params: @[|scalar|::ScalarValue],
     tails: @TailSites,
+    tail_edges: @[u64],
+    tail_callees: @[u64],
     owner: u64,
     heads: @mutable [u64]
 ) -> bool8 {
-    validate_tails_slices(table, body, params, @tails.edges[..], @tails.callees[..], tails.count, tails.owner_edge, owner, heads)
+    validate_tails_slices(table, block_rows, block_params, body, params, tail_edges, tail_callees, tails.count, tails.owner_edge, owner, heads)
 }
 
 public machine validate_tails_slices(
     table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
+    block_params: @[|scalar|::ScalarValue],
     body: @|scalar|::ScalarBodyResult,
     params: @[|scalar|::ScalarValue],
     tail_edges: @[u64],
@@ -388,32 +400,36 @@ public machine validate_tails_slices(
         tail_count == 0 -> true,
         !body.cyclic || body.termination_guaranteed || tail_owner_edge == 0 || tail_count > tail_edges.length || tail_count > tail_callees.length -> false,
         _ -> {
-            let source: u64 = unique_edge_source(table, body, tail_owner_edge, 0, |scalar|::MAX_BLOCKS);
-            let root: u64 = destination(table, body, source);
+            let source: u64 = unique_edge_source(table, block_rows, body, tail_owner_edge, 0, |scalar|::MAX_BLOCKS);
+            let root: u64 = destination(block_rows, body, source);
             transition {
-                root >= |scalar|::MAX_BLOCKS || !signature_matches(table, table.rows[root], params, body.parameter_count, 0) -> false,
-                _ -> bind(table, body, tail_edges, tail_callees, tail_count, owner, heads, root, 0)
+                root >= |scalar|::MAX_BLOCKS || root >= block_rows.length || !signature_matches(block_params, block_rows[root], params, body.parameter_count, 0) ->
+                    false,
+                _ -> bind(table, block_rows, body, tail_edges, tail_callees, tail_count, owner, heads, root, 0)
             }
         }
     }
 
     machine destination(
-        table: @|scalar|::ScalarBlocks,
+        block_rows: @[|scalar|::ScalarBlock],
         body: @|scalar|::ScalarBodyResult,
         source: u64
     ) -> u64 {
-        transition source < |scalar|::MAX_BLOCKS {
+        transition source < |scalar|::MAX_BLOCKS && source < block_rows.length {
             false -> |scalar|::MAX_BLOCKS,
-            true ->
-                match table.rows[source].exit {
-                    |scalar|::ScalarExit::Jump { successor } -> |scalar|::block_index(table, body, successor.target, body.block_count),
+            true -> {
+                let row: |scalar|::ScalarBlock = block_rows[source];
+                match row.exit {
+                    |scalar|::ScalarExit::Jump { successor } -> |scalar|::block_index(block_rows, body, successor.target, body.block_count),
                     _ -> |scalar|::MAX_BLOCKS
                 }
+            }
         }
     }
 
     machine bind(
         table: @|scalar|::ScalarBlocks,
+        block_rows: @[|scalar|::ScalarBlock],
         body: @|scalar|::ScalarBodyResult,
         tail_edges: @[u64],
         tail_callees: @[u64],
@@ -429,17 +445,18 @@ public machine validate_tails_slices(
             index == tail_count -> true,
             index >= |scalar|::MAX_BLOCKS || index >= tail_edges.length || index >= tail_callees.length -> false,
             _ -> {
-                let source: u64 = unique_edge_source(table, body, tail_edges[index], 0, |scalar|::MAX_BLOCKS);
-                let target: u64 = destination(table, body, source);
+                let source: u64 = unique_edge_source(table, block_rows, body, tail_edges[index], 0, |scalar|::MAX_BLOCKS);
+                let target: u64 = destination(block_rows, body, source);
                 let callee: u64 = tail_callees[index];
                 transition {
-                    target >= |scalar|::MAX_BLOCKS || !|flow_analysis|::dominates(table, root, source, body.block_count) -> false,
-                    callee == owner && target == root -> bind(table, body, tail_edges, tail_callees, tail_count, owner, heads, root, index + 1),
-                    callee == owner || target == root || target >= heads.length || !|flow_analysis|::dominates(table, root, target, body.block_count) -> false,
+                    target >= |scalar|::MAX_BLOCKS || !|flow_analysis|::dominates(block_rows, root, source, body.block_count) -> false,
+                    callee == owner && target == root -> bind(table, block_rows, body, tail_edges, tail_callees, tail_count, owner, heads, root, index + 1),
+                    callee == owner || target == root || target >= heads.length || !|flow_analysis|::dominates(block_rows, root, target, body.block_count) ->
+                        false,
                     heads[target] != 0 && heads[target] != callee -> false,
                     _ -> {
                         heads[target] = callee;
-                        bind(table, body, tail_edges, tail_callees, tail_count, owner, heads, root, index + 1)
+                        bind(table, block_rows, body, tail_edges, tail_callees, tail_count, owner, heads, root, index + 1)
                     }
                 }
             }
@@ -449,6 +466,7 @@ public machine validate_tails_slices(
 
 public machine unique_edge_source(
     table: @|scalar|::ScalarBlocks,
+    block_rows: @[|scalar|::ScalarBlock],
     body: @|scalar|::ScalarBodyResult,
     edge: u64,
     index: u64,
@@ -458,10 +476,11 @@ public machine unique_edge_source(
     terminates by |scalar|::MAX_BLOCKS - index {
     transition {
         index == body.block_count -> found,
-        index >= |scalar|::MAX_BLOCKS || body.first_block >= |scalar|::MAX_BLOCKS - index -> |scalar|::MAX_BLOCKS,
+        index >= |scalar|::MAX_BLOCKS || body.first_block >= |scalar|::MAX_BLOCKS - index || body.first_block >= block_rows.length || index >= block_rows.length - body.first_block ->
+            |scalar|::MAX_BLOCKS,
         _ -> {
             let slot: u64 = body.first_block + index;
-            let exit: |scalar|::ScalarExit = table.rows[slot].exit;
+            let exit: |scalar|::ScalarExit = block_rows[slot].exit;
             let matches: bool8 = match exit {
                 |scalar|::ScalarExit::Jump { successor } -> successor.edge == edge,
                 |scalar|::ScalarExit::Return { edge as id, value as _ } -> id == edge,
@@ -473,16 +492,16 @@ public machine unique_edge_source(
                 |scalar|::ScalarExit::Crash { edge as id, cause as _ } -> id == edge
             };
             transition {
-                !matches -> unique_edge_source(table, body, edge, index + 1, found),
+                !matches -> unique_edge_source(table, block_rows, body, edge, index + 1, found),
                 found != |scalar|::MAX_BLOCKS -> |scalar|::MAX_BLOCKS,
-                _ -> unique_edge_source(table, body, edge, index + 1, slot)
+                _ -> unique_edge_source(table, block_rows, body, edge, index + 1, slot)
             }
         }
     }
 }
 
 public machine signature_matches(
-    table: @|scalar|::ScalarBlocks,
+    block_params: @[|scalar|::ScalarValue],
     row: |scalar|::ScalarBlock,
     params: @[|scalar|::ScalarValue],
     count: u64,
@@ -493,9 +512,9 @@ public machine signature_matches(
     transition {
         count != row.param_count -> false,
         index == count -> true,
-        index >= params.length || index >= |scalar|::MAX_BLOCK_PARAMS || row.first_param >= |scalar|::MAX_BLOCK_PARAMS - index -> false,
-        !|scalar|::same_qualified_type(table.params[row.first_param + index].scalar_type, params[index].scalar_type) -> false,
-        _ -> signature_matches(table, row, params, count, index + 1)
+        index >= params.length || row.first_param >= block_params.length || index >= block_params.length - row.first_param -> false,
+        !|scalar|::same_qualified_type(block_params[row.first_param + index].scalar_type, params[index].scalar_type) -> false,
+        _ -> signature_matches(block_params, row, params, count, index + 1)
     }
 }
 

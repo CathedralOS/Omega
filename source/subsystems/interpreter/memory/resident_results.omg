@@ -99,6 +99,7 @@ machine supply(
     semantic: @[u8],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    catalog_bufs: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState,
     serial: u64,
     reference: u64
@@ -109,12 +110,13 @@ machine supply(
     let call: |requests|::Pending = vm.waiting.call;
     let refused: |eng|::OpOutcome = |eng|::yield_op(|eng|::RunEvent::SynchronizationRefused);
     let frames_ro: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
+    let st_rows: @[|records|::StructuralRow] = |st|::catalog_structural_types(catalog_bufs);
     transition {
         call.available || serial == 0 || serial != vm.waiting.serial || serial != call.serial || reference != call.result_type -> refused,
-        depth == 0 || depth > frames_ro.length || depth != vm.waiting.depth || count > tables.structural_types.length -> refused,
+        depth == 0 || depth > frames_ro.length || depth != vm.waiting.depth || count > st_rows.length -> refused,
         _ -> {
             let frame: |st|::CallFrame = frames_ro[depth - 1u64];
-            let rows: @[|records|::StructuralRow] = @tables.structural_types[..count];
+            let rows: @[|records|::StructuralRow] = @st_rows[..count];
             let ty: u64 = target (rows, reference);
             let prior: u64 = vm.place_top;
             let distance: u64 = release_distance(semantic, frame.op_offset, frame.ops_remaining, call.result_place);
@@ -144,7 +146,7 @@ machine supply(
                     // Otherwise resume at the next ordinary metered operation.
                     let result: |eng|::OpOutcome = match {
                         !ready -> |eng|::yield_op(|eng|::RunEvent::Unavailable),
-                        distance == 1 -> |eng|::exec_one_op(semantic, summary, tables, vm),
+                        distance == 1 -> |eng|::exec_one_op(semantic, summary, tables, catalog_bufs, vm),
                         _ -> |eng|::cont_op()
                     };
                     match result.kind != 0 {

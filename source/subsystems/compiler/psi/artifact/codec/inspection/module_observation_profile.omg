@@ -1694,6 +1694,8 @@ public machine derive_and_encode_observation_profile(
     identities: @[|prefix|::IdentitySlot],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    boundary_machines: @[|access_calling|::BoundaryMachineRow],
+    machines: @[|catalog|::MachineEntryRow],
     has_invocation_scope: bool8,
     ws: @mutable ObservationProfileWorkspace,
     out: @mutable [u8]
@@ -1706,7 +1708,7 @@ public machine derive_and_encode_observation_profile(
     transition {
         has_invocation_scope -> fail_profile(PROFILE_ERR_NON_PORTABLE),
         out.length < |obs|::OBS_HEADER_LEN -> fail_profile(PROFILE_ERR_CAPACITY),
-        id_count > identities.length || mc_count > tables.machines.length || bm_count > tables.boundary_machines.length || sv_count > tables.services.length ->
+        id_count > identities.length || mc_count > machines.length || bm_count > boundary_machines.length || sv_count > tables.services.length ->
             fail_profile(PROFILE_ERR_MALFORMED_MODULE),
         _ ->
             match summary.entry {
@@ -1715,8 +1717,8 @@ public machine derive_and_encode_observation_profile(
                     transition hdr_status == |obs|::OBS_OK {
                         false -> fail_profile(PROFILE_ERR_ZERO_COMMITMENT),
                         true -> {
-                            let live_machines: @[|catalog|::MachineEntryRow] = @tables.machines[0u64..mc_count];
-                            let live_boundaries: @[|access_calling|::BoundaryMachineRow] = @tables.boundary_machines[0u64..bm_count];
+                            let live_machines: @[|catalog|::MachineEntryRow] = @machines[0u64..mc_count];
+                            let live_boundaries: @[|access_calling|::BoundaryMachineRow] = @boundary_machines[0u64..bm_count];
                             let live_services: @[|service_reach|::ServiceDeclarationRow] = @tables.services[0u64..sv_count];
                             let entry_lookup: LookupIndex = find_machine_index(live_machines, entry_id, 0u64);
                             transition entry_lookup.found && entry_lookup.index < live_machines.length {
@@ -1850,6 +1852,8 @@ public machine verify_module_observation_profile(
     identities: @[|prefix|::IdentitySlot],
     summary: @|mi|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
+    boundary_machines: @[|access_calling|::BoundaryMachineRow],
+    machines: @[|catalog|::MachineEntryRow],
     has_invocation_scope: bool8,
     supplied: @[u8],
     ws: @mutable ObservationProfileWorkspace,
@@ -1868,6 +1872,8 @@ public machine verify_module_observation_profile(
                         identities,
                         summary,
                         tables,
+                        boundary_machines,
+                        machines,
                         has_invocation_scope,
                         ws,
                         scratch_out

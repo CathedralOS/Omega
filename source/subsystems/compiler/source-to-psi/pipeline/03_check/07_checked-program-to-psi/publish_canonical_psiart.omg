@@ -1148,7 +1148,8 @@ public machine verify_canonical_psiart_closed_module(
         false -> {
             // Round trips retain checked operations, including their seals.
             // An empty target keeps every machine in the portable artifact.
-            match |scalar_inspection|::read_for_native_admission(bytes, limits, "", decoded_params, decoded_ops, arguments) {
+            mutable decoded_machines: [|scalar_inspection|::MachineSummary; 512];
+            match |scalar_inspection|::read_for_native_admission(bytes, limits, "", @mutable decoded_machines[..], decoded_params, decoded_ops, arguments) {
                 |scalar_inspection|::Inspection::Program { summary } -> {
                     let entry_machine_id: u64 = match summary.entry {
                         |semantic_prefix|::CallableEntry::Machine { id } -> id,

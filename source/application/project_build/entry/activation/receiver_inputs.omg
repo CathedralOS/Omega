@@ -279,7 +279,15 @@ machine launch(
 ) -> Invocation
     reaches |os_vm|::OsPageMemory
     terminates? {
-    match |inspection|::read_for_execution(artifact, |closed|::default_load_limits(), identities, declaration_scratch, metadata, tables) {
+    match |engine|::read_catalog_for_execution(
+            artifact,
+            |closed|::default_load_limits(),
+            identities,
+            declaration_scratch,
+            metadata,
+            tables,
+            @mutable buffers.catalog_bufs
+        ) {
         |inspection|::ModuleInspection::Module { summary } -> {
             let start: u64 = summary.sections.semantic_start;
             let size: u64 = summary.sections.semantic_len;
@@ -290,21 +298,22 @@ machine launch(
                 |prefix|::CallableEntry::Machine { id } -> id == selected && id != 0,
                 _ -> false
             };
+            let m_rows: @[|storage|::CatalogMachineRow] = |storage|::catalog_machines(@buffers.catalog_bufs);
+            let st_rows: @[|storage|::CatalogStructuralRow] = |storage|::catalog_structural_types(@buffers.catalog_bufs);
             transition {
                 !bound || start > artifact.length || size > artifact.length - start -> Invocation::InvalidPublication { reason: 20u8 },
                 !|closed|::digest32_eq(@summary.identity.program_fingerprint, @fingerprint) -> Invocation::InvalidPublication { reason: 21u8 },
-                count > tables.machines.length || types > tables.structural_types.length || names > identities.length ->
-                    Invocation::InvalidPublication { reason: 22u8 },
+                count > m_rows.length || types > st_rows.length || names > identities.length -> Invocation::InvalidPublication { reason: 22u8 },
                 _ -> {
                     session.program = summary.identity;
                     session.work_budget = work_budget;
                     let semantic: @[u8] = @artifact[start..start + size];
-                    let receiver: u64 = receiver_type(semantic, @tables.machines[..count], selected);
+                    let receiver: u64 = receiver_type(semantic, @m_rows[..count], selected);
                     mutable initial: InitialRecord = InitialRecord { .. };
                     let supplied: |arguments|::InitialValues = initial_contents(
                         semantic,
                         @identities[..names],
-                        @tables.structural_types[..types],
+                        @st_rows[..types],
                         receiver,
                         spans,
                         bytes,
@@ -336,6 +345,7 @@ machine launch(
                                         declaration_scratch,
                                         metadata,
                                         tables,
+                                        @mutable buffers.catalog_bufs,
                                         vm
                                     );
                                     // Only the interpreter knows the receiver root, even
@@ -348,6 +358,7 @@ machine launch(
                                         step,
                                         @summary,
                                         tables,
+                                        @buffers.catalog_bufs,
                                         semantic,
                                         @identities[..names]
                                     );
@@ -359,6 +370,7 @@ machine launch(
                                                 @session.calls[..request_count],
                                                 |binding_response|::refuse(),
                                                 tables,
+                                                @buffers.catalog_bufs,
                                                 vm
                                             )
                                     };
@@ -398,8 +410,9 @@ machine advance(
     let names: u64 = summary.identity_count;
     let types: u64 = summary.counts.structural_type_count;
     let receiver: u64 = session.host.receiver_type;
+    let st_rows: @[|storage|::CatalogStructuralRow] = |storage|::catalog_structural_types(@buffers.catalog_bufs);
     transition {
-        start > artifact.length || length > artifact.length - start || names > identities.length || types > tables.structural_types.length ->
+        start > artifact.length || length > artifact.length - start || names > identities.length || types > st_rows.length ->
             Invocation::InvalidPublication { reason: 24u8 },
         count > session.calls.length || receiver == 0 -> Invocation::InvalidReceiver,
         _ -> {
@@ -414,10 +427,11 @@ machine advance(
                 artifact,
                 semantic,
                 @identities[..names],
-                @tables.structural_types[..types],
+                @st_rows[..types],
                 @session.calls[..count],
                 step,
                 tables,
+                @buffers.catalog_bufs,
                 vm
             );
             transition result {
@@ -427,11 +441,11 @@ machine advance(
                         receiver,
                         invocation,
                         session.proof_path,
-                        |tests|::select(semantic, @identities[..names], @tables.structural_types[..types], receiver),
-                        |opts|::select(vm, semantic, @identities[..names], @tables.structural_types[..types], receiver),
+                        |tests|::select(semantic, @identities[..names], @st_rows[..types], receiver),
+                        |opts|::select(vm, semantic, @identities[..names], @st_rows[..types], receiver),
                         semantic,
                         @identities[..names],
-                        @tables.structural_types[..types],
+                        @st_rows[..types],
                         product_text
                     );
                     transition {
@@ -451,7 +465,7 @@ machine advance(
                     let selected: |product|::Destination = |product|::read(
                         semantic,
                         @identities[..names],
-                        @tables.structural_types[..types],
+                        @st_rows[..types],
                         vm,
                         receiver,
                         call.receiver_root,

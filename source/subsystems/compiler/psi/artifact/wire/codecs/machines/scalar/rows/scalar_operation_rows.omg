@@ -55,6 +55,12 @@ public machine read_operations(
     block_id: u64,
     body: @mutable |scalar|::ScalarBodyResult,
     table: @mutable |scalar|::ScalarBlocks,
+    block_literals: @mutable [u8],
+    record_rows: @mutable [|inputs|::Input],
+    rt_rows: @mutable [|scalar|::RuntimeIndex],
+    rr_rows: @mutable [|inputs|::RecordResult],
+    domain_rows: @mutable [|obligations|::Obligation],
+    route_rows: @mutable [|crash_routes|::RoutePredicates],
     arguments: @mutable [u64],
     count: u64,
     op_index: u64
@@ -123,15 +129,34 @@ public machine read_operations(
                         (result.scalar_type.tag == |places|::SCALAR_CALLABLE) != (operation.kind == |scalar|::SELECT_MACHINE) -> false,
                         !kind.ok || (operation.kind != |scalar|::CALL_MACHINE && unit != unit_operation(operation.kind)) || storage != storage_operation(operation.kind) || (!unit && !storage && result.id == 0) ->
                             false,
-                        (call && (site.block != block_id || next_site >= sites.length || boundary != (site.boundary != 0))) || (site.location.tag == |formation|::TAG_CALL_SITE_OPERATION && site.location.id == operation.id) != call || !(match operation.kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL { true -> |byte_views|::read_byte_sequence_literal(bytes, cursor_position, @mutable operation, locals, @mutable table.literals[..], @mutable table.literal_count), false -> read_operands(bytes, cursor_position, @mutable table.routes, @mutable table.runtime_indices, @mutable table.record_results, @mutable operation, site, @mutable table.records, arguments, locals, @produced, @mutable body.layout, block_id == body.entry_block) }) || !|row_fields|::byte_is(bytes, cursor_position, 0) ->
+                        (call && (site.block != block_id || next_site >= sites.length || boundary != (site.boundary != 0))) || (site.location.tag == |formation|::TAG_CALL_SITE_OPERATION && site.location.id == operation.id) != call || !(match operation.kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL { true -> |byte_views|::read_byte_sequence_literal(bytes, cursor_position, @mutable operation, locals, block_literals, @mutable table.literal_count), false -> read_operands(bytes, cursor_position, @mutable table.routes, route_rows, @mutable table.runtime_indices, rt_rows, @mutable table.record_results, rr_rows, @mutable operation, site, @mutable table.records, record_rows, arguments, locals, @produced, @mutable body.layout, block_id == body.entry_block) }) || !|row_fields|::byte_is(bytes, cursor_position, 0) ->
                             false,
                         !call && operation.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD && operation.result.scalar_type.qualifications != 0 -> false,
-                        !|obligations|::retain(locals, @mutable table.domains, @mutable operation) -> false,
-                        !admit_operation(body, table, operation, arguments.length, boundary) -> false,
+                        !|obligations|::retain(locals, @mutable table.domains, domain_rows, @mutable operation) -> false,
+                        !admit_operation(body, table, @rt_rows[..], @domain_rows[..], @route_rows[..], operation, arguments.length, boundary) -> false,
                         _ -> {
-                            |obligations|::join_stores(locals, @mutable table.domains, rows, body.operation_count, op_index, @mutable operation);
+                            |obligations|::join_stores(locals, @mutable table.domains, domain_rows, rows, body.operation_count, op_index, @mutable operation);
                             rows[op_index] = operation;
-                            read_operations(qualifications, locals, bytes, cursor_position, rows, sites, block_id, body, table, arguments, count, op_index + 1)
+                            read_operations(
+                                qualifications,
+                                locals,
+                                bytes,
+                                cursor_position,
+                                rows,
+                                sites,
+                                block_id,
+                                body,
+                                table,
+                                block_literals,
+                                record_rows,
+                                rt_rows,
+                                rr_rows,
+                                domain_rows,
+                                route_rows,
+                                arguments,
+                                count,
+                                op_index + 1
+                            )
                         }
                     }
                 }
@@ -145,6 +170,9 @@ public machine read_operations(
 public machine admit_operation(
     body: @mutable |scalar|::ScalarBodyResult,
     table: @|scalar|::ScalarBlocks,
+    rt_rows: @[|scalar|::RuntimeIndex],
+    domain_rows: @[|obligations|::Obligation],
+    route_rows: @[|crash_routes|::RoutePredicates],
     operation: |scalar|::ScalarOperation,
     capacity: u64,
     boundary: bool8
@@ -165,15 +193,16 @@ public machine admit_operation(
                 },
                 false -> {}
             };
-            let op_domain: |obligations|::Obligation = |obligations|::get_domain(@table.domains, operation.domain_slot);
+            let op_domain: |obligations|::Obligation = |obligations|::get_domain(@table.domains, domain_rows, operation.domain_slot);
             body.has_data_obligations = body.has_data_obligations || |obligations|::pending(@op_domain);
             body.has_safety_obligations = body.has_safety_obligations || operation.obligation != 0 || |scalar|::get_runtime_index(
                 @table.runtime_indices,
+                rt_rows,
                 operation.runtime_index_slot
             ).obligation != 0;
             body.has_indirect_call = body.has_indirect_call || boundary || operation.kind == |scalar|::CALL_MACHINE;
             body.has_opaque_local_write = body.has_opaque_local_write || operation.kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL || operation.kind == |structural|::OP_ELEMENT_VIEW_WRITE;
-            let op_routes: |crash_routes|::RoutePredicates = |crash_routes|::get_route(@table.routes, operation.route_slot);
+            let op_routes: |crash_routes|::RoutePredicates = |crash_routes|::get_route(@table.routes, route_rows, operation.route_slot);
             body.has_guarded_call = body.has_guarded_call || !|crash_routes|::unconditional(op_routes);
             body.has_trapping_integer = body.has_trapping_integer || operation.kind == |structural|::OP_TRAPPING_INTEGER;
             // EstablishReference creates one Loan before the operation.
@@ -211,11 +240,15 @@ public machine read_operands(
     bytes: @[u8],
     cursor_position: @mutable |cursor|::Cursor,
     routes: @mutable |crash_routes|::RoutePool,
+    route_rows: @mutable [|crash_routes|::RoutePredicates],
     runtime_indices: @mutable |scalar|::RuntimeIndexPool,
+    rt_rows: @mutable [|scalar|::RuntimeIndex],
     record_results: @mutable |scalar|::RecordResultPool,
+    rr_rows: @mutable [|inputs|::RecordResult],
     operation: @mutable |scalar|::ScalarOperation,
     site: |scalar|::CallSite,
     records: @mutable |inputs|::Table,
+    record_rows: @mutable [|inputs|::Input],
     arguments: @mutable [u64],
     locals: @mutable |local_records|::Locals,
     produced: @|result_wire|::DecodeOperationResult,
@@ -231,11 +264,15 @@ public machine read_operands(
                 bytes,
                 cursor_position,
                 routes,
+                route_rows,
                 runtime_indices,
+                rt_rows,
                 record_results,
+                rr_rows,
                 operation,
                 site,
                 records,
+                record_rows,
                 arguments,
                 locals,
                 produced,
@@ -249,11 +286,15 @@ machine read_non_leaf_operands(
     bytes: @[u8],
     cursor_position: @mutable |cursor|::Cursor,
     routes: @mutable |crash_routes|::RoutePool,
+    route_rows: @mutable [|crash_routes|::RoutePredicates],
     runtime_indices: @mutable |scalar|::RuntimeIndexPool,
+    rt_rows: @mutable [|scalar|::RuntimeIndex],
     record_results: @mutable |scalar|::RecordResultPool,
+    rr_rows: @mutable [|inputs|::RecordResult],
     operation: @mutable |scalar|::ScalarOperation,
     site: |scalar|::CallSite,
     records: @mutable |inputs|::Table,
+    record_rows: @mutable [|inputs|::Input],
     arguments: @mutable [u64],
     locals: @mutable |local_records|::Locals,
     produced: @|result_wire|::DecodeOperationResult,
@@ -329,8 +370,8 @@ machine read_non_leaf_operands(
                                                 field: replaced.first +| 1,
                                                 ..
                                             };
-                                            |scalar|::alloc_runtime_index(runtime_indices, @mutable operation.runtime_index_slot, rt_index) && idx_val != 0
-                                                && obl_id != 0 && replaced.array_rank == 1 && extent > 0 && elem_width > 0 && replaced.element_storage != 0
+                                            |scalar|::alloc_runtime_index(runtime_indices, rt_rows, @mutable operation.runtime_index_slot, rt_index)
+                                                && idx_val != 0 && obl_id != 0 && replaced.array_rank == 1 && extent > 0 && elem_width > 0 && replaced.element_storage != 0
                                                 && (entry || |sets|::contains (locals.addressed, store.destination))
                                         },
                                         runtime_indexed && target.byte_view -> {
@@ -340,8 +381,14 @@ machine read_non_leaf_operands(
                                             operation.constant = target.view_stride;
                                             operation.constant_high = target.view_field_count;
                                             let rt_index: |scalar|::RuntimeIndex = |scalar|::RuntimeIndex { value: idx_val, obligation: obl_id, .. };
-                                            |scalar|::alloc_runtime_index(runtime_indices, @mutable operation.runtime_index_slot, rt_index) && idx_val != 0
-                                                && obl_id != 0 && |byte_views|::view_copy_fields_match(locals, layout, target, store.value.place, 0)
+                                            |scalar|::alloc_runtime_index(runtime_indices, rt_rows, @mutable operation.runtime_index_slot, rt_index)
+                                                && idx_val != 0 && obl_id != 0 && |byte_views|::view_copy_fields_match(
+                                                locals,
+                                                layout,
+                                                target,
+                                                store.value.place,
+                                                0
+                                            )
                                         },
                                         runtime_indexed -> {
                                             locals.ordered = locals.ordered || !entry;
@@ -355,8 +402,8 @@ machine read_non_leaf_operands(
                                                 extent: target.extent,
                                                 ..
                                             };
-                                            |scalar|::alloc_runtime_index(runtime_indices, @mutable operation.runtime_index_slot, rt_index) && idx_val != 0
-                                                && obl_id != 0 && target.extent != 0 && target.fields_per_element > 0
+                                            |scalar|::alloc_runtime_index(runtime_indices, rt_rows, @mutable operation.runtime_index_slot, rt_index)
+                                                && idx_val != 0 && obl_id != 0 && target.extent != 0 && target.fields_per_element > 0
                                         },
                                         _ -> {
                                             let replaced: |local_records|::Member = match field_replace {
@@ -393,25 +440,40 @@ machine read_non_leaf_operands(
             source.ok && |local_records|::finish_reference(locals, operation.left, false)
         },
         operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED -> {
-            let ok: bool8 = |projections|::read_scalar_projection(bytes, cursor_position, operation, locals, layout, entry, runtime_indices);
+            let ok: bool8 = |projections|::read_scalar_projection(bytes, cursor_position, operation, locals, layout, entry, runtime_indices, rt_rows);
             locals.ordered = locals.ordered || (ok && operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && !entry && !locals.closed);
             ok
         },
         operation.kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE || operation.kind == |structural|::OP_ELEMENT_VIEW_SUBSLICE ->
-            |byte_views|::subslice(bytes, cursor_position, operation, locals, produced, runtime_indices),
+            |byte_views|::subslice(bytes, cursor_position, operation, locals, produced, runtime_indices, rt_rows),
         operation.kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW || operation.kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW ->
-            |byte_views|::establish_byte_view(bytes, cursor_position, operation, locals, produced, layout, entry, records, runtime_indices),
+            |byte_views|::establish_byte_view(
+                bytes,
+                cursor_position,
+                operation,
+                locals,
+                produced,
+                layout,
+                entry,
+                records,
+                record_rows,
+                runtime_indices,
+                rt_rows
+            ),
         operation.kind == |structural|::OP_ELEMENT_VIEW_WRITE ->
-            locals.open_reference == 0 && |element_views|::write_element_view(bytes, cursor_position, operation, locals, runtime_indices) && (!|local_records|::has_open_views(locals)
-                || (|local_records|::is_open_view(locals, operation.left) && !|local_records|::has_child_view(locals, operation.left, false))
-                || !|local_records|::open_view_aliases(locals, operation.left, false)),
+            locals.open_reference == 0 && |element_views|::write_element_view(bytes, cursor_position, operation, locals, runtime_indices, rt_rows)
+                && (!|local_records|::has_open_views(locals) || (|local_records|::is_open_view(locals, operation.left) && !|local_records|::has_child_view(
+                locals,
+                operation.left,
+                false
+            )) || !|local_records|::open_view_aliases(locals, operation.left, false)),
         |local_records|::has_open_views(locals) && locals.open_reference == 0 && (operation.kind == |structural|::OP_BYTE_SEQUENCE_READ || operation.kind == |structural|::OP_BYTE_SEQUENCE_PREDICATE || operation.kind == |structural|::OP_BYTE_SEQUENCE_EQUAL || operation.kind == |storage_ops|::OP_ELEMENT_VIEW_READ || operation.kind == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED || operation.kind == |structural|::OP_FIXED_ARRAY_LENGTH || operation.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH || operation.kind == |structural|::OP_ELEMENT_VIEW_LENGTH) ->
             match {
                 operation.kind == |structural|::OP_BYTE_SEQUENCE_PREDICATE ->
-                    |element_views|::read_byte_predicate(bytes, cursor_position, operation, locals, runtime_indices),
+                    |element_views|::read_byte_predicate(bytes, cursor_position, operation, locals, runtime_indices, rt_rows),
                 operation.kind == |structural|::OP_BYTE_SEQUENCE_EQUAL ->
-                    |element_views|::read_byte_equal(bytes, cursor_position, operation, locals, runtime_indices),
-                _ -> |element_views|::read_collection(bytes, cursor_position, operation, locals, runtime_indices)
+                    |element_views|::read_byte_equal(bytes, cursor_position, operation, locals, runtime_indices, rt_rows),
+                _ -> |element_views|::read_collection(bytes, cursor_position, operation, locals, runtime_indices, rt_rows)
             } && (operation.left == 0 || (|local_records|::is_open_view(locals, operation.left) && !|local_records|::has_child_view(
                 locals,
                 operation.left,
@@ -431,13 +493,14 @@ machine read_non_leaf_operands(
         produced.prefix.slot_id > 0 && produced.prefix.slot_id <= locals.slots.length && locals.slots[produced.prefix.slot_id - 1].byte_view && operation.kind != |structural|::OP_STRUCTURAL_LEAF_COPY ->
             false,
         operation.kind == |storage_ops|::OP_ESTABLISH_REFERENCE ->
-            |byte_views|::establish_reference(bytes, cursor_position, operation, locals, produced, layout, entry, records),
+            |byte_views|::establish_reference(bytes, cursor_position, operation, locals, produced, layout, entry, records, record_rows),
         produced.prefix.slot_id > 0 && produced.prefix.slot_id <= locals.slots.length && locals.slots[produced.prefix.slot_id - 1].referent != 0 && !|call_operands|::returns_record(operation.kind) ->
             false,
         |call_operands|::returns_record(operation.kind) -> {
             // Arguments cannot observe the destination of this call.
             transition {
-                !|call_operands|::call_operands(bytes, cursor_position, routes, operation, site, records, arguments, locals, entry) -> false,
+                !|call_operands|::call_operands(bytes, cursor_position, routes, route_rows, operation, site, records, record_rows, arguments, locals, entry) ->
+                    false,
                 _ -> {
                     let place: u64 = produced.prefix.slot_id;
                     let home: |local_records|::Place = |local_records|::establish(produced, operation.id, locals);
@@ -458,8 +521,8 @@ machine read_non_leaf_operands(
                             };
                             operation.result.scalar_type = |field_layout|::result_carrier(layout, record);
                             operation.kind = |scalar|::SCALAR_CALL;
-                            |scalar|::alloc_record_result(record_results, @mutable operation.record_result_slot, record) && home.live && record.storage != 0
-                                && (home.case_count == 0 || |local_records|::bind_sum(locals, place))
+                            |scalar|::alloc_record_result(record_results, rr_rows, @mutable operation.record_result_slot, record) && home.live
+                                && record.storage != 0 && (home.case_count == 0 || |local_records|::bind_sum(locals, place))
                         }
                     }
                 }
@@ -482,15 +545,16 @@ machine read_non_leaf_operands(
                 bytes,
                 cursor_position,
                 4
-            ) && |call_operands|::call_evidence(bytes, cursor_position, routes, operation, locals, false, false, 0)
+            ) && |call_operands|::call_evidence(bytes, cursor_position, routes, route_rows, operation, locals, false, false, 0)
         },
         |scalar|::direct_call(operation.kind) || operation.kind == |structural|::OP_CALL_STRUCTURAL_SCALAR ->
-            |call_operands|::call_operands(bytes, cursor_position, routes, operation, site, records, arguments, locals, entry),
-        operation.kind == |structural|::OP_BYTE_SEQUENCE_EQUAL -> |element_views|::read_byte_equal(bytes, cursor_position, operation, locals, runtime_indices),
+            |call_operands|::call_operands(bytes, cursor_position, routes, route_rows, operation, site, records, record_rows, arguments, locals, entry),
+        operation.kind == |structural|::OP_BYTE_SEQUENCE_EQUAL ->
+            |element_views|::read_byte_equal(bytes, cursor_position, operation, locals, runtime_indices, rt_rows),
         operation.kind == |structural|::OP_BYTE_SEQUENCE_PREDICATE ->
-            |element_views|::read_byte_predicate(bytes, cursor_position, operation, locals, runtime_indices),
+            |element_views|::read_byte_predicate(bytes, cursor_position, operation, locals, runtime_indices, rt_rows),
         operation.kind == |structural|::OP_BYTE_SEQUENCE_READ || operation.kind == |storage_ops|::OP_ELEMENT_VIEW_READ || operation.kind == |storage_ops|::OP_ELEMENT_VIEW_READ_PROJECTED || operation.kind == |structural|::OP_FIXED_ARRAY_LENGTH || operation.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH || operation.kind == |structural|::OP_ELEMENT_VIEW_LENGTH ->
-            |element_views|::read_collection(bytes, cursor_position, operation, locals, runtime_indices),
+            |element_views|::read_collection(bytes, cursor_position, operation, locals, runtime_indices, rt_rows),
         operation.kind == |structural|::OP_STRUCTURAL_CASE_MEMBERSHIP -> |projections|::read_membership(bytes, cursor_position, operation, locals),
         operation.kind == |structural|::OP_MOVE_STRUCTURAL_VALUE -> {
             locals.ordered = true;
@@ -531,6 +595,7 @@ machine read_non_leaf_operands(
                         cursor_position,
                         locals,
                         records,
+                        record_rows,
                         operation,
                         row.place_start,
                         @mutable arguments[..base + row.width],
@@ -593,6 +658,7 @@ machine read_non_leaf_operands(
                             operation.constant_high = home.count;
                             |scalar|::alloc_runtime_index(
                                 runtime_indices,
+                                rt_rows,
                                 @mutable operation.runtime_index_slot,
                                 |scalar|::RuntimeIndex { value: idx_val, obligation: obl_id, .. }
                             ) && idx_val != 0 && obl_id != 0 && readable_view && src_home.view_stride > 0 && src_home.view_stride <= 512 && home.live
@@ -609,6 +675,7 @@ machine read_non_leaf_operands(
                             operation.constant_high = 0;
                             |scalar|::alloc_runtime_index(
                                 runtime_indices,
+                                rt_rows,
                                 @mutable operation.runtime_index_slot,
                                 |scalar|::RuntimeIndex {
                                     value: idx_val,
@@ -640,6 +707,7 @@ machine read_non_leaf_operands(
                             operation.constant_high = 0;
                             |scalar|::alloc_runtime_index(
                                 runtime_indices,
+                                rt_rows,
                                 @mutable operation.runtime_index_slot,
                                 |scalar|::RuntimeIndex {
                                     value: idx_val,
@@ -745,6 +813,7 @@ machine read_non_leaf_operands(
                         cursor_position,
                         locals,
                         records,
+                        record_rows,
                         operation,
                         home.first,
                         @mutable arguments[..start + home.count],
@@ -754,10 +823,10 @@ machine read_non_leaf_operands(
             }
         },
         operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED || |scalar|::storage_observation(operation.kind) -> {
-            let ok: bool8 = |projections|::read_scalar_projection(bytes, cursor_position, operation, locals, layout, entry, runtime_indices);
+            let ok: bool8 = |projections|::read_scalar_projection(bytes, cursor_position, operation, locals, layout, entry, runtime_indices, rt_rows);
             transition {
                 !ok || operation.kind != |structural|::OP_STORAGE_ADDRESS -> ok,
-                _ -> |byte_views|::mark_address(locals, layout, records, operation.left, entry)
+                _ -> |byte_views|::mark_address(locals, layout, records, record_rows, operation.left, entry)
             }
         },
         operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE || operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ || operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || operation.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD || operation.kind == |structural|::OP_BOOLEAN_STRUCTURAL_FIELD -> {

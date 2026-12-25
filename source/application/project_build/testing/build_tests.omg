@@ -277,25 +277,64 @@ machine run_psi_capture(
                     |results|::Psi::Disabled
                 },
                 true -> {
-                    vm.cpu_observations = |storage|::CpuFeatureObservations::Absent;
-                    let capture: |engine|::CapturedExecution = |engine|::execute_compilation_capturing(
-                        artifact,
-                        fingerprint,
-                        entry_machine_id,
-                        target_name,
-                        work_budget,
-                        @mutable execution.identities[..],
-                        dec_scratch,
-                        @mutable execution.metadata,
-                        @mutable execution.tables,
-                        @mutable vm,
-                        psi_stdout,
-                        psi_stderr
-                    );
-                    |storage|::release_interpreter_state(move vm);
-                    |results|::Psi::Ran { capture: capture }
+                    transition |storage|::create_catalog_buffers() {
+                        |storage|::CatalogBuffersOutcome::Failed -> {
+                            |storage|::release_interpreter_state(move vm);
+                            |results|::Psi::Disabled
+                        },
+                        |storage|::CatalogBuffersOutcome::Ok { buffers as owned_cat } -> {
+                            mutable catalog_bufs: |storage|::CatalogBuffers = move owned_cat;
+                            vm.cpu_observations = |storage|::CpuFeatureObservations::Absent;
+                            let capture: |engine|::CapturedExecution = |engine|::execute_compilation_capturing(
+                                artifact,
+                                fingerprint,
+                                entry_machine_id,
+                                target_name,
+                                work_budget,
+                                @mutable execution.identities[..],
+                                dec_scratch,
+                                @mutable execution.metadata,
+                                @mutable execution.tables,
+                                @mutable catalog_bufs,
+                                @mutable vm,
+                                psi_stdout,
+                                psi_stderr
+                            );
+                            |storage|::release_catalog_buffers(move catalog_bufs);
+                            |storage|::release_interpreter_state(move vm);
+                            |results|::Psi::Ran { capture: capture }
+                        }
+                    }
                 }
             }
+        }
+    }
+}
+
+machine inspect_native_admission(
+    artifact: @[u8],
+    published: |frontend|::ApplicationPublication,
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    execution: @mutable |activation|::InterpreterWorkspace,
+    dec_scratch: @mutable [u8]
+) -> |native_admission|::Result
+    reaches |vm|::OsPageMemory {
+    transition |storage|::create_catalog_buffers() {
+        |storage|::CatalogBuffersOutcome::Failed -> |native_admission|::Result::Invalid,
+        |storage|::CatalogBuffersOutcome::Ok { buffers as owned_cat } -> {
+            mutable catalog_bufs: |storage|::CatalogBuffers = move owned_cat;
+            let inspected: |native_admission|::Result = |native_admission|::inspect(
+                artifact,
+                published,
+                publication,
+                @mutable execution.identities[..],
+                dec_scratch,
+                @mutable execution.metadata,
+                @mutable execution.tables,
+                @mutable catalog_bufs
+            );
+            |storage|::release_catalog_buffers(move catalog_bufs);
+            inspected
         }
     }
 }
@@ -373,14 +412,12 @@ machine run_single_entry<'a>(
                 // checks when comparison was requested but Psi is disabled.
                 compare && plan.psi -> blocks? |native_test|::run(directory, target, published, emission, @artifact_buf[..], native_stdout, native_stderr),
                 _ -> {
-                    let admission: |native_admission|::Result = |native_admission|::inspect(
+                    let admission: |native_admission|::Result = inspect_native_admission(
                         @artifact_buf[..published.written],
                         published,
                         @emission.publication,
-                        @mutable execution.identities[..],
-                        dec_scratch,
-                        @mutable execution.metadata,
-                        @mutable execution.tables
+                        execution,
+                        dec_scratch
                     );
                     match admission {
                         |native_admission|::Result::Invalid -> |results|::Native::EmissionFailed,
