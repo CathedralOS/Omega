@@ -1,4 +1,6 @@
 // Capacity constants and per-page scratch shared by hosted and standalone builds.
+use {system}/virtual_memory/pages.omg as vm_pages;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use {symbol_table}/source_selection.omg as sources;
 use {compiler_source_to_psi}/source-syntax/scalar_syntax.omg as syntax;
 use {compiler_source_to_psi}/driver/source_batch/stages/type_source_batch.omg as typing;
@@ -23,10 +25,112 @@ public const DEC_SCRATCH_BYTES: u64 = 1048576u64;
 // Work pages shared by every batch over one set of slabs. A single file or
 // saved snapshot occupies each at a time. No result survives here: parsing
 // and unpacking replace the previous file before a stage reads its rows.
+// The four large per-page tables live in demand-zeroed OS page mappings so
+// `Scratch`, `PageStorage`, and `ProjectStorage` stay under a few KiB inline
+// instead of embedding 32.11 MiB per copy across call frames and stack probes.
 public data Scratch [linear] {
     parsed: |syntax|::ParsedText;
-    types: |typing|::TypedPage;
-    facts: |preparation|::PreparedPage;
-    saved_types: |typing|::TypedPage;
-    saved_facts: |preparation|::PreparedPage;
+    types: |vm_pages|::PageBuffer<|typing|::TypedPage>;
+    facts: |vm_pages|::PageBuffer<|preparation|::PreparedPage>;
+    saved_types: |vm_pages|::PageBuffer<|typing|::TypedPage>;
+    saved_facts: |vm_pages|::PageBuffer<|preparation|::PreparedPage>;
+}
+
+public data ScratchOutcome {
+    case Ok(scratch: Scratch);
+    case Failed;
+}
+
+public machine create_scratch(
+) -> ScratchOutcome
+    reaches |vm|::OsPageMemory {
+    transition |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> ScratchOutcome::Failed,
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed } -> create_scratch_types(move parsed)
+    }
+}
+
+machine create_scratch_types(
+    parsed: |syntax|::ParsedText
+) -> ScratchOutcome
+    reaches |vm|::OsPageMemory {
+    transition |vm_pages|::allocate_zeroed::<|typing|::TypedPage>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            |syntax|::parsed_text_release(move parsed);
+            ScratchOutcome::Failed
+        },
+        |vm_pages|::ZeroedAllocation::Ready { storage as types } -> create_scratch_facts(move parsed, move types)
+    }
+}
+
+machine create_scratch_facts(
+    parsed: |syntax|::ParsedText,
+    types: |vm_pages|::PageBuffer<|typing|::TypedPage>
+) -> ScratchOutcome
+    reaches |vm|::OsPageMemory {
+    transition |vm_pages|::allocate_zeroed::<|preparation|::PreparedPage>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            |vm_pages|::release_plain::<|typing|::TypedPage>(move types);
+            |syntax|::parsed_text_release(move parsed);
+            ScratchOutcome::Failed
+        },
+        |vm_pages|::ZeroedAllocation::Ready { storage as facts } -> create_scratch_saved_types(move parsed, move types, move facts)
+    }
+}
+
+machine create_scratch_saved_types(
+    parsed: |syntax|::ParsedText,
+    types: |vm_pages|::PageBuffer<|typing|::TypedPage>,
+    facts: |vm_pages|::PageBuffer<|preparation|::PreparedPage>
+) -> ScratchOutcome
+    reaches |vm|::OsPageMemory {
+    transition |vm_pages|::allocate_zeroed::<|typing|::TypedPage>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            |vm_pages|::release_plain::<|preparation|::PreparedPage>(move facts);
+            |vm_pages|::release_plain::<|typing|::TypedPage>(move types);
+            |syntax|::parsed_text_release(move parsed);
+            ScratchOutcome::Failed
+        },
+        |vm_pages|::ZeroedAllocation::Ready { storage as saved_types } -> create_scratch_saved_facts(move parsed, move types, move facts, move saved_types)
+    }
+}
+
+machine create_scratch_saved_facts(
+    parsed: |syntax|::ParsedText,
+    types: |vm_pages|::PageBuffer<|typing|::TypedPage>,
+    facts: |vm_pages|::PageBuffer<|preparation|::PreparedPage>,
+    saved_types: |vm_pages|::PageBuffer<|typing|::TypedPage>
+) -> ScratchOutcome
+    reaches |vm|::OsPageMemory {
+    transition |vm_pages|::allocate_zeroed::<|preparation|::PreparedPage>(1u64) {
+        |vm_pages|::ZeroedAllocation::Failed -> {
+            |vm_pages|::release_plain::<|typing|::TypedPage>(move saved_types);
+            |vm_pages|::release_plain::<|preparation|::PreparedPage>(move facts);
+            |vm_pages|::release_plain::<|typing|::TypedPage>(move types);
+            |syntax|::parsed_text_release(move parsed);
+            ScratchOutcome::Failed
+        },
+        |vm_pages|::ZeroedAllocation::Ready { storage as saved_facts } ->
+            ScratchOutcome::Ok {
+                scratch: Scratch {
+                    parsed: move parsed,
+                    types: move types,
+                    facts: move facts,
+                    saved_types: move saved_types,
+                    saved_facts: move saved_facts
+                }
+            }
+    }
+}
+
+public machine release_scratch(
+    scratch: Scratch
+)
+    reaches |vm|::OsPageMemory {
+    let { parsed, types, facts, saved_types, saved_facts } = move scratch;
+    |vm_pages|::release_plain::<|preparation|::PreparedPage>(move saved_facts);
+    |vm_pages|::release_plain::<|typing|::TypedPage>(move saved_types);
+    |vm_pages|::release_plain::<|preparation|::PreparedPage>(move facts);
+    |vm_pages|::release_plain::<|typing|::TypedPage>(move types);
+    |syntax|::parsed_text_release(move parsed);
 }
