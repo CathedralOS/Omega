@@ -147,37 +147,25 @@ machine floating_stack_slot(
         false -> {
             let prefix_len: u64 = bytes.length - 4u64;
             let word: u32 = |cb|::u32_from_le_bytes(bytes[prefix_len], bytes[prefix_len + 1u64], bytes[prefix_len + 2u64], bytes[prefix_len + 3u64]);
-            transition (word & 4290773023u32) != opcode {
-                true -> OptU32 { some: false, value: 0u32 },
-                false -> {
-                    let base: u32 = (word >> 5u32) & 31u32;
-                    let low: u32 = ((word >> 10u32) & 4095u32) * 8u32;
-                    transition prefix_len == 0u64 {
-                        true -> OptU32 { some: base == 31u32, value: low },
-                        false -> {
-                            transition base != (addr_reg as u32) || low >= 4096u32 {
+            let base: u32 = (word >> 5u32) & 31u32;
+            let low: u32 = ((word >> 10u32) & 4095u32) * 8u32;
+            transition {
+                (word & 4290773023u32) != opcode -> OptU32 { some: false, value: 0u32 },
+                prefix_len == 0u64 -> OptU32 { some: base == 31u32, value: low },
+                base != (addr_reg as u32) || low >= 4096u32 -> OptU32 { some: false, value: 0u32 },
+                _ -> {
+                    let prefix: @[u8] = bytes[0u64..prefix_len];
+                    let pages_opt: OptU64 = decode_address_bytes(prefix, addr_reg, 31u8);
+                    transition {
+                        !all_shifted_page_steps(prefix, 0u64) -> OptU32 { some: false, value: 0u32 },
+                        !pages_opt.some || pages_opt.value > 4294967295u64 -> OptU32 { some: false, value: 0u32 },
+                        _ -> {
+                            let pages: u32 = pages_opt.value as u32;
+                            transition low > 4294967295u32 - pages {
                                 true -> OptU32 { some: false, value: 0u32 },
                                 false -> {
-                                    let prefix: @[u8] = bytes[0u64..prefix_len];
-                                    transition !all_shifted_page_steps(prefix, 0u64) {
-                                        true -> OptU32 { some: false, value: 0u32 },
-                                        false -> {
-                                            let pages_opt: OptU64 = decode_address_bytes(prefix, addr_reg, 31u8);
-                                            transition !pages_opt.some || pages_opt.value > 4294967295u64 {
-                                                true -> OptU32 { some: false, value: 0u32 },
-                                                false -> {
-                                                    let pages: u32 = pages_opt.value as u32;
-                                                    transition low > 4294967295u32 - pages {
-                                                        true -> OptU32 { some: false, value: 0u32 },
-                                                        false -> {
-                                                            let slot: u32 = pages + low;
-                                                            OptU32 { some: slot > 32760u32, value: slot }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
+                                    let slot: u32 = pages + low;
+                                    OptU32 { some: slot > 32760u32, value: slot }
                                 }
                             }
                         }

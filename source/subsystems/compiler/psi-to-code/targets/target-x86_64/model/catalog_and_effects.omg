@@ -2298,82 +2298,65 @@ public machine x86_64_normalized_foreign_call_decl(
         transition callback_index < callbacks.length {
             true -> {
                 let cb: ForeignCallbackSpec = callbacks[callback_index];
-                transition !cb.op_matches {
-                    true -> fail,
-                    false -> {
-                        match cb.is_field {
-                            true -> {
-                                transition fld_d >= 65535u16 || cb.field_bytes == 0u16 || cb_bytes > 65535u16 - cb.field_bytes {
-                                    true -> fail,
-                                    false ->
-                                        walk_cb(
-                                            callbacks,
-                                            callback_index + 1u64,
-                                            reg_d,
-                                            fld_d + 1u16,
-                                            stk_d,
-                                            cb_bytes + cb.field_bytes,
-                                            supervisor,
-                                            table_dispatch,
-                                            read_count,
-                                            write_count,
-                                            fail
-                                        )
-                                }
-                            },
-                            false -> {
-                                match cb.is_stack {
-                                    true -> {
-                                        transition stk_d >= 65535u16 || cb.stack_byte_offset > 2147483647u32 {
-                                            true -> fail,
-                                            false -> {
-                                                let sb: u16 = match cb.stack_byte_offset <= 127u32 {
-                                                    true -> 12u16,
-                                                    false -> 15u16
-                                                };
-                                                transition cb_bytes > 65535u16 - sb {
-                                                    true -> fail,
-                                                    false ->
-                                                        walk_cb(
-                                                            callbacks,
-                                                            callback_index + 1u64,
-                                                            reg_d,
-                                                            fld_d,
-                                                            stk_d + 1u16,
-                                                            cb_bytes + sb,
-                                                            supervisor,
-                                                            table_dispatch,
-                                                            read_count,
-                                                            write_count,
-                                                            fail
-                                                        )
-                                                }
-                                            }
-                                        }
-                                    },
-                                    false -> {
-                                        transition reg_d >= 65535u16 || cb_bytes > 65528u16 {
-                                            true -> fail,
-                                            false ->
-                                                walk_cb(
-                                                    callbacks,
-                                                    callback_index + 1u64,
-                                                    reg_d + 1u16,
-                                                    fld_d,
-                                                    stk_d,
-                                                    cb_bytes + 7u16,
-                                                    supervisor,
-                                                    table_dispatch,
-                                                    read_count,
-                                                    write_count,
-                                                    fail
-                                                )
-                                        }
-                                    }
-                                }
-                            }
+                transition {
+                    !cb.op_matches -> fail,
+                    cb.is_field -> {
+                        transition fld_d >= 65535u16 || cb.field_bytes == 0u16 || cb_bytes > 65535u16 - cb.field_bytes {
+                            true -> fail,
+                            false ->
+                                walk_cb(
+                                    callbacks,
+                                    callback_index + 1u64,
+                                    reg_d,
+                                    fld_d + 1u16,
+                                    stk_d,
+                                    cb_bytes + cb.field_bytes,
+                                    supervisor,
+                                    table_dispatch,
+                                    read_count,
+                                    write_count,
+                                    fail
+                                )
                         }
-                    }
+                    },
+                    cb.is_stack -> {
+                        let sb: u16 = match cb.stack_byte_offset <= 127u32 {
+                            true -> 12u16,
+                            false -> 15u16
+                        };
+                        transition stk_d >= 65535u16 || cb.stack_byte_offset > 2147483647u32 || cb_bytes > 65535u16 - sb {
+                            true -> fail,
+                            false ->
+                                walk_cb(
+                                    callbacks,
+                                    callback_index + 1u64,
+                                    reg_d,
+                                    fld_d,
+                                    stk_d + 1u16,
+                                    cb_bytes + sb,
+                                    supervisor,
+                                    table_dispatch,
+                                    read_count,
+                                    write_count,
+                                    fail
+                                )
+                        }
+                    },
+                    reg_d >= 65535u16 || cb_bytes > 65528u16 -> fail,
+                    _ ->
+                        walk_cb(
+                            callbacks,
+                            callback_index + 1u64,
+                            reg_d + 1u16,
+                            fld_d,
+                            stk_d,
+                            cb_bytes + 7u16,
+                            supervisor,
+                            table_dispatch,
+                            read_count,
+                            write_count,
+                            fail
+                        )
                 }
             },
             false -> finalize(reg_d, fld_d, stk_d, cb_bytes, supervisor, table_dispatch, read_count, write_count, fail)
