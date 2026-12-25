@@ -81,10 +81,10 @@ impl SeededGenerator {
     }
 }
 
-const PROGRAM_PRELUDE: &str = r#"use {omega}/language/core/authority/process_authority.omg;
-use {omega}/language/core/numeric/numeric_policy.omg;
-
-machine mix_digest(acc: u64, sample: u64) -> u64 {
+const PRELUDE_HELPERS: &[(&str, &str)] = &[
+    (
+        "mix_digest",
+        r#"machine mix_digest(acc: u64, sample: u64) -> u64 {
     let wrapped_acc: u64 in |numeric_policy|::Wrapping = acc as + |numeric_policy|::Wrapping;
     let wrapped_sample: u64 in |numeric_policy|::Wrapping = sample as + |numeric_policy|::Wrapping;
     let step_one: u64 in |numeric_policy|::Wrapping = (wrapped_acc ^ wrapped_sample) * 0x9e3779b97f4a7c15u64;
@@ -92,47 +92,88 @@ machine mix_digest(acc: u64, sample: u64) -> u64 {
     let finished: u64 in |numeric_policy|::Wrapping = step_two ^ (step_two >> 31u64);
     finished as - |numeric_policy|::Wrapping
 }
-
-machine bits_i64_to_u64(value: i64) -> u64 {
+"#,
+    ),
+    (
+        "bits_i64_to_u64",
+        r#"machine bits_i64_to_u64(value: i64) -> u64 {
     let bits: @u64 = @value as @u64;
     $bits
 }
-
-machine bits_f64_to_u64(value: f64) -> u64 {
+"#,
+    ),
+    (
+        "bits_f64_to_u64",
+        r#"machine bits_f64_to_u64(value: f64) -> u64 {
     let bits: @u64 = @value as @u64;
     $bits
 }
-
-machine bits_u8_to_i8(bits: u8) -> i8 {
+"#,
+    ),
+    (
+        "bits_u8_to_i8",
+        r#"machine bits_u8_to_i8(bits: u8) -> i8 {
     let value: @i8 = @bits as @i8;
     $value
 }
-
-machine bits_u16_to_i16(bits: u16) -> i16 {
+"#,
+    ),
+    (
+        "bits_u16_to_i16",
+        r#"machine bits_u16_to_i16(bits: u16) -> i16 {
     let value: @i16 = @bits as @i16;
     $value
 }
-
-machine bits_u32_to_i32(bits: u32) -> i32 {
+"#,
+    ),
+    (
+        "bits_u32_to_i32",
+        r#"machine bits_u32_to_i32(bits: u32) -> i32 {
     let value: @i32 = @bits as @i32;
     $value
 }
-
-machine wrap_add_u64(left: u64, right: u64) -> u64 {
+"#,
+    ),
+    (
+        "wrap_add_u64",
+        r#"machine wrap_add_u64(left: u64, right: u64) -> u64 {
     let wl: u64 in |numeric_policy|::Wrapping = left as + |numeric_policy|::Wrapping;
     let wr: u64 in |numeric_policy|::Wrapping = right as + |numeric_policy|::Wrapping;
     (wl + wr) as - |numeric_policy|::Wrapping
 }
-
-machine wrap_shl_u64(value: u64, shift: u64) -> u64
+"#,
+    ),
+    (
+        "wrap_shl_u64",
+        r#"machine wrap_shl_u64(value: u64, shift: u64) -> u64
     requires shift < 64u64
 {
     let wv: u64 in |numeric_policy|::Wrapping = value as + |numeric_policy|::Wrapping;
     let ws: u64 in |numeric_policy|::Wrapping = shift as + |numeric_policy|::Wrapping;
     (wv << ws) as - |numeric_policy|::Wrapping
 }
+"#,
+    ),
+];
 
-"#;
+fn render_program_prelude(body: &str) -> String {
+    let mut helpers = String::new();
+    for (name, definition) in PRELUDE_HELPERS {
+        let call_pattern = format!("{name}(");
+        if body.contains(&call_pattern) {
+            helpers.push_str(definition);
+            helpers.push('\n');
+        }
+    }
+    let mut prelude = String::from("use {omega}/language/core/authority/process_authority.omg;\n");
+    if body.contains("|numeric_policy|") || helpers.contains("|numeric_policy|") {
+        prelude.push_str("use {omega}/language/core/numeric/numeric_policy.omg;\n");
+    }
+    prelude.push('\n');
+    prelude.push_str(&helpers);
+    prelude.push_str(HEX_OUTPUT);
+    prelude
+}
 
 const HEX_OUTPUT: &str = r#"machine emit_hex_u64(value: u64) reaches |process_authority|::StandardOutput {
     let hex_chars: [u8; 16] = [48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102];
@@ -320,7 +361,11 @@ fn verify_three_way(family: &str, seed_index: usize, main_source: &str, expected
     let build_noopt = render_build_file(&case_name, host, &[]);
     let build_fullopt = render_build_file(&case_name, host, &full_opts);
 
-    let main_source = format!("{}\n{main_source}", output_declaration(host));
+    let main_source = format!(
+        "{}\n{}\n{main_source}",
+        output_declaration(host),
+        render_program_prelude(main_source)
+    );
     std::fs::write(root.join("main.omg"), &main_source).expect("write main.omg");
     std::fs::write(root.join("build_noopt.omg"), &build_noopt).expect("write build_noopt.omg");
     std::fs::write(root.join("build_fullopt.omg"), &build_fullopt)
@@ -460,7 +505,7 @@ fn generate_cfg_diamonds_early_return(seed_index: usize) -> String {
     let mod_mask = (1u64 << rng.range_u64(3, 5)) - 1;
 
     format!(
-        r#"{PROGRAM_PRELUDE}{HEX_OUTPUT}
+        r#"
 machine early_return_diamond(step: u64, carry: u64) -> u64 {{
     let w_step: u64 in |numeric_policy|::Wrapping = step as + |numeric_policy|::Wrapping;
     let w_carry: u64 in |numeric_policy|::Wrapping = carry as + |numeric_policy|::Wrapping;
@@ -530,7 +575,7 @@ fn generate_nested_loops_licm_fusion(seed_index: usize) -> String {
     let init_literal = init_vals.join(", ");
 
     format!(
-        r#"{PROGRAM_PRELUDE}{HEX_OUTPUT}
+        r#"
 machine inner_scan(outer_idx: u64, inv_x: u64, inv_y: u64, data: @[u64], acc_in: u64) -> u64
     requires data.length == {array_len}u64
 {{
@@ -627,7 +672,7 @@ fn generate_switch_jump_table_match_chains(seed_index: usize) -> String {
     let seed_start = rng.next_u64() & 0x0fff_ffff;
 
     format!(
-        r#"{PROGRAM_PRELUDE}{HEX_OUTPUT}
+        r#"
 data Packet [copy] {{
     case Empty;
     case Small(tag: u8, payload: u32);
@@ -732,7 +777,7 @@ fn generate_cse_gvn_aegraph_high_pressure(seed_index: usize) -> String {
     let init_b = rng.next_u64() & 0xffff_ffff;
 
     format!(
-        r#"{PROGRAM_PRELUDE}{HEX_OUTPUT}
+        r#"
 machine dag_pressure_kernel(in_a: u64, in_b: u64, in_c: u64) -> u64 {{
     let a: u64 in |numeric_policy|::Wrapping = in_a as + |numeric_policy|::Wrapping;
     let b: u64 in |numeric_policy|::Wrapping = in_b as + |numeric_policy|::Wrapping;
@@ -805,7 +850,7 @@ fn generate_bitpack_shift_mask_extension(seed_index: usize) -> String {
     let base_seed = rng.next_u64();
 
     format!(
-        r#"{PROGRAM_PRELUDE}{HEX_OUTPUT}
+        r#"
 machine bitpack_and_extend(raw: u64, step: u64) -> u64 {{
     // Zero- and sign-extension chains across u8/i8/u16/i16/u32/i32/u64/i64.
     let byte_u: u8 = (raw & 255u64) as u8;
@@ -877,7 +922,7 @@ fn generate_mutable_slices_dse_forwarding(seed_index: usize) -> String {
         .collect();
 
     format!(
-        r#"{PROGRAM_PRELUDE}{HEX_OUTPUT}
+        r#"
 machine mutate_window(window: @mutable [u64], tag: u64)
     requires window.length >= 4u64
 {{
@@ -972,7 +1017,7 @@ fn generate_struct_field_aliasing_views(seed_index: usize) -> String {
     let init_d = rng.range_u64(1, 60000);
 
     format!(
-        r#"{PROGRAM_PRELUDE}{HEX_OUTPUT}
+        r#"
 data InnerCounters [copy] {{
     tag: u8;
     small: u16;
@@ -1073,7 +1118,7 @@ fn generate_multi_callee_inlining_ipra(seed_index: usize) -> String {
     let cold_period = rng.range_u64(5, 9);
 
     format!(
-        r#"{PROGRAM_PRELUDE}{HEX_OUTPUT}
+        r#"
 machine leaf_alpha(v: u64, salt: u64) -> u64 {{
     let w_v: u64 in |numeric_policy|::Wrapping = v as + |numeric_policy|::Wrapping;
     let w_s: u64 in |numeric_policy|::Wrapping = salt as + |numeric_policy|::Wrapping;
@@ -1154,7 +1199,7 @@ fn generate_mixed_float_int_simd(seed_index: usize) -> String {
     let bias = format!("{:.2}f64", (rng.range_i32(-8, 8) as f64) * 0.25);
 
     format!(
-        r#"{PROGRAM_PRELUDE}{HEX_OUTPUT}
+        r#"
 machine float_slice_reduce(xs: @mutable [f64], ys: @[f32], bias: f64) -> u64
     requires xs.length == {len}u64 && ys.length == {len}u64
 {{
@@ -1228,7 +1273,7 @@ fn generate_kitchen_sink_chaos(seed_index: usize) -> String {
         .collect();
 
     format!(
-        r#"{PROGRAM_PRELUDE}{HEX_OUTPUT}
+        r#"
 data ChaosState [copy] {{
     acc: u64;
     bias: i32;
@@ -1476,10 +1521,7 @@ fn packet_trace(selector: u64, stamp: u64) -> String {
 
 #[test]
 fn case_switch_preserves_saved_values_and_adjacent_elements() {
-    let source = format!(
-        "{PROGRAM_PRELUDE}{HEX_OUTPUT}\n{}",
-        include_str!("../../fixtures/optimizations/run/case_switch/main.omg")
-    );
+    let source = include_str!("../../fixtures/optimizations/run/case_switch/main.omg");
     let guards = packet_trace(1, 254) + &packet_trace(6, 253);
     let mut local = packet_trace(0, 0);
     let mut element = packet_trace(8, 0);
@@ -1499,7 +1541,7 @@ fn case_switch_preserves_saved_values_and_adjacent_elements() {
         }
     }
     for profile_index in 0..3 {
-        verify_three_way("case_switch", profile_index, &source, Some(&expected));
+        verify_three_way("case_switch", profile_index, source, Some(&expected));
     }
 }
 
