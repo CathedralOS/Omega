@@ -1425,7 +1425,7 @@ public machine retain_ensures_parameters(
                 |ir|::LOCAL_NONE,
             _ -> {
                 let plain: bool8 = match tables.expressions.nodes[index - 1u64] {
-                    |exprs|::ExpressionNode::Name { members, extra } -> members.count == 1u32 && extra == 0u32,
+                    |exprs|::ExpressionNode::Name { members, extra } -> members.count == 1u32 && |pb_bool|::plain_name_extra(@tables.expressions, extra),
                     _ -> false
                 };
                 let local: u32 = |ir|::find_local_by_sym(program, target.param_start, target.param_count, resolved.expr_syms[index - 1u64]);

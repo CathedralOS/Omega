@@ -114,13 +114,24 @@ public machine record_predicate_summary(
             resolved.expr_syms[slot] != parameter || !|tside|::is_boolean_type(@typed.pool, typed.expr_types[slot]) -> missing,
             _ ->
                 match tables.expressions.nodes[slot] {
-                    |exprs|::ExpressionNode::Name { members, extra } if members.count <= 1 && extra == 0u32 ->
-                        |ir|::PredicateSummary {
-                            machine_symbol: machine_symbol,
-                            kind: |ir|::PRED_KIND_BOOL_PARAM,
-                            expected_bool: expected,
-                            ..
-                        },
+                    |exprs|::ExpressionNode::Name { members, extra } if members.count <= 1 -> {
+                        let plain: bool8 = match extra == 0u32 {
+                            true -> true,
+                            false -> {
+                                let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(@tables.expressions, extra);
+                                !|exprs|::has_application(application) && application.member.arena_index == 0u32
+                            }
+                        };
+                        match plain {
+                            true -> |ir|::PredicateSummary {
+                                    machine_symbol: machine_symbol,
+                                    kind: |ir|::PRED_KIND_BOOL_PARAM,
+                                    expected_bool: expected,
+                                    ..
+                                },
+                            false -> missing
+                        }
+                    },
                     _ -> missing
                 }
         }
