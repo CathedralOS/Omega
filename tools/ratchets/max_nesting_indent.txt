@@ -7,7 +7,6 @@
 64 source/application/arguments/commands/packages.omg
 60 source/application/arguments/commands/rewrite.omg
 60 source/application/arguments/commands/run.omg
-96 source/application/arguments/options/compile.omg
 56 source/application/commands/analyze/analyze.omg
 56 source/application/commands/complexity/complexity.omg
 56 source/application/commands/format.omg

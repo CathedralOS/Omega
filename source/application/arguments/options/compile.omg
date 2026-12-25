@@ -165,53 +165,20 @@ public machine validate_compile_flag_combinations(
     has_saved_disallowed_flags: bool8,
     has_build_dir: bool8
 ) -> CompileFlagValidation {
-    match no_opt && has_disabled_opts {
-        true -> CompileFlagValidation::NoOptWithDisableOptimization,
-        false ->
-            match check_only && (no_opt || has_disabled_opts) {
-                true -> CompileFlagValidation::CheckWithOptimizationRollback,
-                false ->
-                    match check_only && has_assumptions {
-                        true -> CompileFlagValidation::AssumptionsWithCheckOnly,
-                        false ->
-                            match floor_only && !check_only {
-                                true -> CompileFlagValidation::FloorOnlyRequiresCheck,
-                                false ->
-                                    match verify && !check_only {
-                                        true -> CompileFlagValidation::VerifyRequiresCheck,
-                                        false ->
-                                            match compare_tests && (check_only || has_emit_psi || is_saved_psi) {
-                                                true -> CompileFlagValidation::CompareTestsInvalidMode,
-                                                false ->
-                                                    match has_max_psi_out && !has_emit_psi {
-                                                        true -> CompileFlagValidation::MaxPsiOutputRequiresEmitPsi,
-                                                        false ->
-                                                            match has_max_psi_in && !is_saved_psi {
-                                                                true -> CompileFlagValidation::MaxPsiInputRequiresSavedPsi,
-                                                                false ->
-                                                                    match has_trusted_artifact && !is_saved_psi {
-                                                                        true -> CompileFlagValidation::TrustedRequiresSavedPsi,
-                                                                        false ->
-                                                                            match is_saved_psi && has_saved_disallowed_flags {
-                                                                                true -> CompileFlagValidation::SavedPsiDisallowedFlags,
-                                                                                false ->
-                                                                                    match has_emit_psi && (check_only || has_assumptions) {
-                                                                                        true -> CompileFlagValidation::EmitPsiDisallowedFlags,
-                                                                                        false ->
-                                                                                            match has_emit_psi && has_build_dir {
-                                                                                                true -> CompileFlagValidation::EmitPsiWithBuildDir,
-                                                                                                false -> CompileFlagValidation::Valid
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    match {
+        no_opt && has_disabled_opts -> CompileFlagValidation::NoOptWithDisableOptimization,
+        check_only && (no_opt || has_disabled_opts) -> CompileFlagValidation::CheckWithOptimizationRollback,
+        check_only && has_assumptions -> CompileFlagValidation::AssumptionsWithCheckOnly,
+        floor_only && !check_only -> CompileFlagValidation::FloorOnlyRequiresCheck,
+        verify && !check_only -> CompileFlagValidation::VerifyRequiresCheck,
+        compare_tests && (check_only || has_emit_psi || is_saved_psi) -> CompileFlagValidation::CompareTestsInvalidMode,
+        has_max_psi_out && !has_emit_psi -> CompileFlagValidation::MaxPsiOutputRequiresEmitPsi,
+        has_max_psi_in && !is_saved_psi -> CompileFlagValidation::MaxPsiInputRequiresSavedPsi,
+        has_trusted_artifact && !is_saved_psi -> CompileFlagValidation::TrustedRequiresSavedPsi,
+        is_saved_psi && has_saved_disallowed_flags -> CompileFlagValidation::SavedPsiDisallowedFlags,
+        has_emit_psi && (check_only || has_assumptions) -> CompileFlagValidation::EmitPsiDisallowedFlags,
+        has_emit_psi && has_build_dir -> CompileFlagValidation::EmitPsiWithBuildDir,
+        _ -> CompileFlagValidation::Valid
     }
 }
 
