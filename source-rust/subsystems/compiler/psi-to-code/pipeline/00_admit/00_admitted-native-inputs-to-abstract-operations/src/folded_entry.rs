@@ -283,7 +283,7 @@ fn folded_dependencies_for_rows(
         if row.plan.target.is_empty() {
             return Err("selected provider plan has no deployment target".into());
         }
-        if row.plan.target != target {
+        if row.plan.target.as_ref() != target {
             return Err("folded scalar evaluation received a plan for another target".into());
         }
         if reached.is_empty() {

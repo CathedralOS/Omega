@@ -457,7 +457,7 @@ impl ClosureIndex {
             .plans()
             .iter()
             .enumerate()
-            .filter(|(_, plan)| plan.target == deployment_target)
+            .filter(|(_, plan)| plan.target.as_ref() == deployment_target)
             .map(|(plan_index, plan)| (plan_index, plan.report_fingerprint()))
             .collect();
 

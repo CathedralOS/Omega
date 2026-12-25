@@ -110,7 +110,7 @@ pub(super) fn resolve_installation_reach(
             rows.push(provider_correspondence::InstallationReachRow {
                 requirement_identity: std::sync::Arc::from(requirement_identity),
                 provider_plan_report_identity: row.plan.report_fingerprint(),
-                provider_name: std::sync::Arc::from(row.plan.provider_type.as_str()),
+                provider_name: std::sync::Arc::from(row.plan.provider_type.as_ref()),
                 realization_name: std::sync::Arc::from(
                     module
                         .identities

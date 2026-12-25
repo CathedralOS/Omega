@@ -498,13 +498,13 @@ fn rejoin_system_call(
         return Err(invalid("has duplicate retained external rows"));
     }
     if external.binding != (ExternalBindingKind::Syscall { number })
-        || *external.target_name != selected_plan.target
+        || &*external.target_name != selected_plan.target.as_ref()
         || &*external.trait_name
             != selected_plan
                 .schema
                 .identity_text(selected_plan.schema.declaration.trait_name)
-        || *external.method != selected_row.method
-        || *external.provider_type != selected_plan.provider_type
+        || &*external.method != selected_row.method.as_ref()
+        || &*external.provider_type != selected_plan.provider_type.as_ref()
     {
         return Err(invalid(&format!(
             "does not rejoin the exact selected external row: retained binding {:?}, target `{}`, trait `{}`, method `{}`, provider `{}`; selected binding {:?}, target `{}`, trait `{}`, method `{}`, provider `{}`",

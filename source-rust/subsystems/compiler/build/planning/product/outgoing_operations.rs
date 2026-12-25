@@ -523,7 +523,7 @@ pub(super) fn query_checked_entry(
             }
             (
                 OutgoingOperationBinding::Replaceable {
-                    provider: Some(Arc::from(plan.provider_type.as_str())),
+                    provider: Some(Arc::from(plan.provider_type.as_ref())),
                     replacement_ceiling: ceiling.clone(),
                 },
                 ceiling,
@@ -550,7 +550,7 @@ pub(super) fn query_checked_entry(
                     let services = collect_declared_boundary_services(module, boundary);
                     (
                         OutgoingOperationBinding::CompilerIntrinsic {
-                            machine: Arc::from(machine.as_str()),
+                            machine: Arc::from(machine.as_ref()),
                         },
                         services,
                     )
@@ -1249,7 +1249,7 @@ fn describe_opaque_binding(binding: &ProviderBinding) -> (Arc<str>, Arc<str>) {
             Label::Debug(evaluated.selector()).to_string().into(),
         ),
         ProviderBinding::CompilerIntrinsic { machine } => {
-            ("compiler intrinsic".into(), Arc::from(machine.as_str()))
+            ("compiler intrinsic".into(), Arc::from(machine.as_ref()))
         }
         ProviderBinding::CheckedAdapter { .. } => ("checked adapter".into(), "unresolved".into()),
     }

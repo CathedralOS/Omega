@@ -110,7 +110,7 @@ impl PreparedReview {
             .map(|rows| {
                 rows.into_iter()
                     .map(|selected| ReviewedProviderRow {
-                        plan: std::sync::Arc::from(selected.plan.name.as_str()),
+                        plan: std::sync::Arc::from(selected.plan.name.as_ref()),
                         requirement: std::sync::Arc::from(
                             selected
                                 .plan
@@ -241,7 +241,7 @@ impl ReviewedNumericBinding {
         leaf: direct_boundary_bindings::DirectBoundaryLeaf,
     ) -> Result<Self, String> {
         let declaration = leaf.bound_calling_declaration(module)?;
-        if leaf.plan.target != target.target_name()
+        if leaf.plan.target.as_ref() != target.target_name()
             || declaration.declaration.as_ref().is_none_or(|source| {
                 source.execution != terminal_psi::CheckedBoundaryExecution::NumericPrimitive
             })

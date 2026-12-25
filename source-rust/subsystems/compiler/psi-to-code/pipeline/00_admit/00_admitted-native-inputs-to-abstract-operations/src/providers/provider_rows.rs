@@ -95,13 +95,14 @@ impl DirectBoundaryInput {
             name: format!(
                 "direct-boundary:{}:{}",
                 original.target, self.callable_identity
-            ),
-            provider_type: self.realization_owner.to_string(),
+            )
+            .into_boxed_str(),
+            provider_type: Box::from(self.realization_owner.as_ref()),
             provider_application: Default::default(),
             provider_type_package_identity: self.realization_package,
             // Direct callables carry no external provider declaration; target-bound
             // checked float machines keep their verified candidate declaration.
-            provider_declaration: self.provider_declaration.as_deref().map(str::to_owned),
+            provider_declaration: self.provider_declaration.as_deref().map(Box::from),
             row_numeric_realizations: vec![None],
             target: original.target.clone(),
             schema: original.schema.clone(),
@@ -317,7 +318,7 @@ pub fn direct_compiler_primitive_leaves(
             ));
         };
         let mut original = build_providers::plans::ProviderPlan {
-            target: target.to_owned(),
+            target: Box::from(target),
             schema: schema.clone(),
             ..Default::default()
         };
@@ -329,14 +330,14 @@ pub fn direct_compiler_primitive_leaves(
                 ..
             } => {
                 original.rows.push(build_providers::plans::ProviderPlanRow {
-                    method: method.name.to_string(),
+                    method: Box::from(method.name.as_ref()),
                     requirement_identity: coordinate,
                     declared_requirement_identity: coordinate,
                     calling_signature: None,
                     requirement_lifetime_partition: Vec::new(),
                     admitted_same_stack_bytes: 0,
                     binding: build_providers::plans::ProviderBinding::CompilerIntrinsic {
-                        machine: text(declaration.source.semantic_declaration)?.to_owned(),
+                        machine: Box::from(text(declaration.source.semantic_declaration)?),
                     },
                 });
                 let input = DirectBoundaryInput {
@@ -363,16 +364,15 @@ pub fn direct_compiler_primitive_leaves(
                 target_realization,
                 ..
             } => {
-                let provider_declaration =
-                    text(candidate.provider_declaration.identity())?.to_owned();
-                let provider_identity = text(candidate.provider_identity)?.to_owned();
-                let machine_identity = text(candidate.candidate_identity)?.to_owned();
-                let machine_coordinate = original.identities.intern(&machine_identity);
-                original.provider_declaration = Some(provider_declaration.clone());
-                original.provider_type = provider_identity.clone();
+                let provider_declaration = text(candidate.provider_declaration.identity())?;
+                let provider_identity = text(candidate.provider_identity)?;
+                let machine_identity = text(candidate.candidate_identity)?;
+                let machine_coordinate = original.identities.intern(machine_identity);
+                original.provider_declaration = Some(Box::from(provider_declaration));
+                original.provider_type = Box::from(provider_identity);
                 original.origin_package_identity = candidate.source_candidate_package_identity;
                 original.rows.push(build_providers::plans::ProviderPlanRow {
-                    method: method.name.to_string(),
+                    method: Box::from(method.name.as_ref()),
                     requirement_identity: coordinate,
                     declared_requirement_identity: coordinate,
                     calling_signature: None,
@@ -383,20 +383,24 @@ pub fn direct_compiler_primitive_leaves(
                         machine_package_identity: candidate.source_candidate_package_identity,
                     },
                 });
+                let provider_declaration_arc: std::sync::Arc<str> =
+                    std::sync::Arc::from(provider_declaration);
+                let provider_identity_arc: std::sync::Arc<str> =
+                    std::sync::Arc::from(provider_identity);
                 let input = DirectBoundaryInput {
                     declaration_identity: std::sync::Arc::from(text(
                         declaration.source.semantic_declaration,
                     )?),
                     callable_identity: std::sync::Arc::from(text(declaration.source.callable)?),
-                    provider_declaration: Some(std::sync::Arc::from(provider_declaration.as_str())),
-                    realization_owner: std::sync::Arc::from(provider_identity.as_str()),
+                    provider_declaration: Some(std::sync::Arc::clone(&provider_declaration_arc)),
+                    realization_owner: std::sync::Arc::clone(&provider_identity_arc),
                     realization_package: candidate.source_candidate_package_identity,
                 };
                 (
                     input,
                     direct_boundary_bindings::DirectBoundaryExecution::CheckedMachine {
-                        provider_declaration: std::sync::Arc::from(provider_declaration),
-                        provider_identity: std::sync::Arc::from(provider_identity),
+                        provider_declaration: provider_declaration_arc,
+                        provider_identity: provider_identity_arc,
                         machine_identity: std::sync::Arc::from(machine_identity),
                     },
                     Some(target_realization),

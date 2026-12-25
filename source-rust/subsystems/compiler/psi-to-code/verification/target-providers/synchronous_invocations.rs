@@ -376,7 +376,7 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
                             .text(binding.declared_requirement_identity),
                     )
                 {
-                    let key = (binding.method.as_str(), req_id);
+                    let key = (binding.method.as_ref(), req_id);
                     let start = method_index.partition_point(|&(name, req, _)| (name, req) < key);
                     for &(_, _, method_pos) in method_index[start..]
                         .iter()
@@ -1003,7 +1003,7 @@ mod tests {
             })
             .collect();
         ProviderPlan {
-            name: name.to_owned(),
+            name: Box::from(name),
             schema: ServiceSchema::from_declaration(std::sync::Arc::new(ServiceSurface {
                 trait_name,
                 trait_package_identity: root_pkg,
@@ -1098,8 +1098,8 @@ mod tests {
             }
             assert_eq!(indexed_count, linear_count);
             assert_eq!(
-                indexed_first.map(|(i, p)| (i, p.name.as_str())),
-                linear_first.map(|(i, p)| (i, p.name.as_str()))
+                indexed_first.map(|(i, p)| (i, p.name.as_ref())),
+                linear_first.map(|(i, p)| (i, p.name.as_ref()))
             );
         }
     }

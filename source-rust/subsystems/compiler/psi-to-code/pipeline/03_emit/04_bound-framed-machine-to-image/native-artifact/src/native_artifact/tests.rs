@@ -199,7 +199,7 @@ fn selected_plan_projection_retains_closed_and_unspecialized_requirements() {
         let row_requirement_identity = identities.intern(&format!("{name}::read"));
         ProviderPlan {
             name: name.into(),
-            provider_type: format!("{name}Provider"),
+            provider_type: format!("{name}Provider").into_boxed_str(),
             target: "macos_arm64".into(),
             schema: ServiceSchema::from_declaration(std::sync::Arc::new(ServiceSurface {
                 trait_name,

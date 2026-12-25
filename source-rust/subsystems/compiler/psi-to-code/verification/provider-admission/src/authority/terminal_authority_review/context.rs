@@ -394,7 +394,7 @@ impl<'a> ReviewContext<'a> {
             .unwrap_or(plan.identity_text(*machine_identity));
         let identities = &self.input.plan().identities;
         let matches_candidate = |candidate: &terminal_psi::ProviderCandidateConformance| {
-            identities.text(candidate.provider_identity) == Some(plan.provider_type.as_str())
+            identities.text(candidate.provider_identity) == Some(plan.provider_type.as_ref())
                 && identities.text(candidate.candidate_identity) == Some(realization_identity)
         };
         let mut found: Option<&'a terminal_psi::ProviderCandidateConformance> = None;
@@ -456,7 +456,7 @@ impl<'a> ReviewContext<'a> {
             .selected
             .selected_requirement_row(requirement)
             .ok_or_else(|| self.missing_requirement(requirement))?;
-        if plan.target != self.target_profile.target_name() {
+        if plan.target.as_ref() != self.target_profile.target_name() {
             return Err(format!(
                 "reachable requirement `{requirement}` selected target `{}` instead of exact profile `{}`",
                 plan.target,
@@ -486,7 +486,7 @@ impl<'a> ReviewContext<'a> {
             .selected
             .plans()
             .iter()
-            .filter(|plan| plan.target == target)
+            .filter(|plan| plan.target.as_ref() == target)
         {
             for row in &plan.rows {
                 let identity = plan.identities.text(row.requirement_identity);

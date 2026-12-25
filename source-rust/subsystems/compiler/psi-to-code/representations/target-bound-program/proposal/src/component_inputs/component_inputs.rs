@@ -132,9 +132,9 @@ pub(super) fn local_adapters(
             .provider_application
             .and_then(|index| module.identities.text(index));
         for plan in selected.plans() {
-            if plan.target.as_str() != choice.target.as_ref()
+            if plan.target.as_ref() != choice.target.as_ref()
                 || plan.provider_type_package_identity != choice.provider_package
-                || Some(plan.provider_type.as_str()) != provider_identity
+                || Some(plan.provider_type.as_ref()) != provider_identity
                 || plan.provider_declaration.as_deref() != provider_declaration
                 || plan.application_identity() != provider_application
                 || plan.schema.declaration.as_ref() != schema.surface.as_ref()
@@ -256,7 +256,7 @@ impl ComponentImport {
         let proposal = producer.native_realization_proposal();
         if self.plan != plan.identity_digest()
             || self.component.artifact() != producer.artifact()
-            || proposal.target_profile().target_name() != plan.target
+            || proposal.target_profile().target_name() != plan.target.as_ref()
             || !matches!(proposal.scope_source().root(), target_bound_program::NativeRoot::Component { export, .. } if export == selected)
         {
             return Err(

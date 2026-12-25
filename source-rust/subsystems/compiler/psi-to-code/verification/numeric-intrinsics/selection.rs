@@ -105,7 +105,7 @@ pub(crate) fn validate_retained_provider_owners(
                 }
                 continue;
             };
-            if realization.as_ref().is_some_and(String::is_empty) {
+            if realization.as_deref().is_some_and(str::is_empty) {
                 return Err("selected external realization has empty declaration identity".into());
             }
             let sealed = match realization.as_deref() {
@@ -143,7 +143,7 @@ pub(crate) fn validate_retained_provider_owners(
             let mut found = false;
             if let Some(indexed) = &external_index {
                 let requirement_text = selected.identities.text(row.requirement_identity);
-                let key = (requirement_text, machine.as_str());
+                let key = (requirement_text, machine.as_ref());
                 let start = indexed.partition_point(|entry| (entry.0, entry.1) < key);
                 for &(entry_req, entry_callable, provider_index) in &indexed[start..] {
                     if (entry_req, entry_callable) != key {
@@ -153,7 +153,7 @@ pub(crate) fn validate_retained_provider_owners(
                     if matches_external_selection(candidate, identities, selected, row, machine)
                         && realization.as_ref().is_none_or(|realization| {
                             identities.text(candidate.realization.machine.identity())
-                                == Some(realization.as_str())
+                                == Some(realization.as_ref())
                         })
                     {
                         found = true;
@@ -165,7 +165,7 @@ pub(crate) fn validate_retained_provider_owners(
                     matches_external_selection(candidate, identities, selected, row, machine)
                         && realization.as_ref().is_none_or(|realization| {
                             identities.text(candidate.realization.machine.identity())
-                                == Some(realization.as_str())
+                                == Some(realization.as_ref())
                         })
                 }) {
                     found = true;

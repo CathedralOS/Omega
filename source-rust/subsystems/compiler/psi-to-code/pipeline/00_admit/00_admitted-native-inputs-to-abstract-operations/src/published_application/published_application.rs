@@ -609,7 +609,7 @@ fn project_root<Publisher>(
     let mut direct_leaf_order = direct_leaves
         .iter()
         .enumerate()
-        .map(|(position, leaf)| (leaf.plan.name.as_str(), position))
+        .map(|(position, leaf)| (leaf.plan.name.as_ref(), position))
         .collect::<Vec<_>>();
     if !direct_leaf_order.is_sorted_by_key(|(name, _)| *name) {
         direct_leaf_order.sort_unstable_by_key(|(name, _)| *name);
@@ -619,10 +619,10 @@ fn project_root<Publisher>(
         .zip(realization.row_executions())
         .map(|(declaration, executions)| {
             let first =
-                direct_leaf_order.partition_point(|(name, _)| *name < declaration.name.as_str());
+                direct_leaf_order.partition_point(|(name, _)| *name < declaration.name.as_ref());
             let schema = direct_leaf_order[first..]
                 .iter()
-                .take_while(|(name, _)| *name == declaration.name.as_str())
+                .take_while(|(name, _)| *name == declaration.name.as_ref())
                 .map(|(_, position)| &direct_leaves[*position])
                 .find(|leaf| leaf.plan == *declaration)
                 .map_or(&declaration.schema, |leaf| &leaf.satisfied_schema);

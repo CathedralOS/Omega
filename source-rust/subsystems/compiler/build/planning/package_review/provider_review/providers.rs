@@ -390,7 +390,7 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
                 plan.name
             ))
         };
-        if plan.target != target.target_name() || plan.rows.is_empty() {
+        if plan.target.as_ref() != target.target_name() || plan.rows.is_empty() {
             return Err(incomplete());
         }
         let schema_name = plan
@@ -444,7 +444,7 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
                     )?;
                 methods.push(matched_native.method.clone());
                 rows.push(PackagePolicyProviderRow {
-                    method: row.method.clone(),
+                    method: row.method.as_ref().to_owned(),
                     requirement,
                     requirement_application: None,
                     realization: None,
@@ -459,14 +459,14 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
             methods.sort_by(|left, right| left.requirement.cmp(&right.requirement));
             rows.sort_by(|left, right| left.requirement.cmp(&right.requirement));
             plans.push(PackagePolicyProviderPlan {
-                plan_name: plan.name.clone(),
+                plan_name: plan.name.as_ref().to_owned(),
                 realizing_package: plan.origin_package_identity.or(Some(package)),
                 schema_declaration,
                 schema_application: reviewed_service.identity.application.clone(),
-                provider_type: plan.provider_type.clone(),
+                provider_type: plan.provider_type.as_ref().to_owned(),
                 provider_type_declaration: None,
                 provider_application: None,
-                target: plan.target.clone(),
+                target: plan.target.as_ref().to_owned(),
                 methods,
                 rows,
                 grants: Vec::new(),
@@ -513,7 +513,7 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
             };
         let matches_plan =
             |selection: &&source_compiler::compile_product::SideTableProviderSelection| {
-                (selection.provider.path.as_ref() == plan.provider_type.as_str()
+                (selection.provider.path.as_ref() == plan.provider_type.as_ref()
                     || short_name(&selection.provider.path) == short_name(&plan.provider_type))
                     && selection_matches_schema(selection)
             };
@@ -672,7 +672,7 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
                 };
                 for &sig_handle in ast.items.state_signatures(current_trait.machines) {
                     let sig = ast.items.state_signature(sig_handle);
-                    if sig.name.as_str(ast) == row.method {
+                    if sig.name.as_str(ast) == row.method.as_ref() {
                         matched_signatures.push(sig);
                     }
                 }
@@ -706,7 +706,7 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
                 .iter()
                 .find_map(|member| match member {
                     ConformanceMember::Machine(machine)
-                        if machine.name.as_str(ast) == row.method =>
+                        if machine.name.as_str(ast) == row.method.as_ref() =>
                     {
                         Some(machine)
                     }
@@ -977,7 +977,7 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
                 calling: Vec::new(),
             });
             rows.push(PackagePolicyProviderRow {
-                method: row.method.clone(),
+                method: row.method.as_ref().to_owned(),
                 requirement,
                 requirement_application: None,
                 realization: Some(realization),
@@ -1005,15 +1005,15 @@ pub(in crate::planning::package_review) fn selected_provider_plans(
         }
         rows.sort_by(|left, right| left.requirement.cmp(&right.requirement));
         plans.push(PackagePolicyProviderPlan {
-            plan_name: plan.name.clone(),
+            plan_name: plan.name.as_ref().to_owned(),
             realizing_package,
             schema_declaration,
             schema_application: matched_service
                 .and_then(|service| service.identity.application.clone()),
-            provider_type: plan.provider_type.clone(),
+            provider_type: plan.provider_type.as_ref().to_owned(),
             provider_type_declaration: Some(provider_declaration),
             provider_application: None,
-            target: plan.target.clone(),
+            target: plan.target.as_ref().to_owned(),
             methods,
             rows,
             grants: checked

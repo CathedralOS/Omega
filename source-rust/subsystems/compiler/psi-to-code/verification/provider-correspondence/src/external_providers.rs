@@ -250,11 +250,11 @@ pub fn matches_external_selection(
         && candidate
             .target
             .as_ref()
-            .is_none_or(|target| target.as_ref() == plan.target.as_str())
+            .is_none_or(|target| target.as_ref() == plan.target.as_ref())
         && match &candidate.provider {
             Some(provider) => {
                 provider.package == plan.provider_type_package_identity
-                    && identities.text(provider.identity) == Some(plan.provider_type.as_str())
+                    && identities.text(provider.identity) == Some(plan.provider_type.as_ref())
             }
             None => plan.provider_type.is_empty() && plan.provider_type_package_identity.is_none(),
         }
@@ -390,11 +390,11 @@ fn matches_sealed_native_candidate(
         && candidate
             .target
             .as_deref()
-            .is_none_or(|target| target == plan.target)
+            .is_none_or(|target| target == plan.target.as_ref())
         && match &candidate.provider {
             Some(provider) => {
                 provider.package == plan.provider_type_package_identity
-                    && identities.text(provider.identity) == Some(plan.provider_type.as_str())
+                    && identities.text(provider.identity) == Some(plan.provider_type.as_ref())
             }
             None => plan.provider_type.is_empty() && plan.provider_type_package_identity.is_none(),
         }
@@ -440,7 +440,7 @@ pub fn selected_sealed_native_provider<'a>(
             required_or_realized_declaration,
             realization,
             plan,
-            machine.as_str(),
+            machine.as_ref(),
         )
     });
     finish_sealed_selection(rows, identities)
@@ -458,7 +458,7 @@ pub(super) fn selected_sealed_native_provider_indexed<'a>(
         return Err("selected intrinsic row has another binding mechanism".into());
     };
     let rows = index
-        .sealed_candidates(machine.as_str())
+        .sealed_candidates(machine.as_ref())
         .iter()
         .map(|&(_, _, candidate)| candidate)
         .filter(|candidate| {
@@ -468,7 +468,7 @@ pub(super) fn selected_sealed_native_provider_indexed<'a>(
                 required_or_realized_declaration,
                 realization,
                 plan,
-                machine.as_str(),
+                machine.as_ref(),
             )
         });
     finish_sealed_selection(rows, identities)

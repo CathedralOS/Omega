@@ -151,7 +151,7 @@ fn a_reached_requirement_settles_to_its_one_declared_default() {
     };
     assert_eq!(
         module.identities.text(choice.provider_identity),
-        Some(plan.provider_type.as_str())
+        Some(plan.provider_type.as_ref())
     );
     let declarations = execution.realization().provider_declarations();
     let [declaration] = declarations else {
@@ -232,7 +232,7 @@ fn the_build_override_settles_its_reached_provider() {
         module.identities.text(choice.provider_declaration),
         Some("side_table::provider::Other")
     );
-    assert_eq!(plan.provider_type, published_provider);
+    assert_eq!(plan.provider_type.as_ref(), published_provider);
     let [candidate] = module.interfaces.provider_candidates.as_slice() else {
         panic!("one published implementation of the reached method")
     };

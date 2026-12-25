@@ -545,7 +545,7 @@ fn slot_target(
     SynchronousBoundaryTarget::Selected {
         plan: selected.plan_digest_for(plan),
         requirement: Some(std::sync::Arc::from(requirement)),
-        label: std::sync::Arc::from(plan.name.as_str()),
+        label: std::sync::Arc::from(plan.name.as_ref()),
     }
 }
 
@@ -574,7 +574,7 @@ pub fn matching_folded_constant_dependencies<'plan>(
     }
     let mut plans: Vec<_> = plans
         .into_iter()
-        .filter(|plan| plan.target == target)
+        .filter(|plan| plan.target.as_ref() == target)
         .map(|plan| (plan.identity_digest(), plan))
         .collect();
     let plans_indexed = plans.len() > 8;
@@ -652,7 +652,7 @@ pub fn matching_folded_constant_dependencies<'plan>(
                                     && candidate.source_requirement_identity
                                         == dependency.requirement
                                     && module.identities.text(candidate.provider_identity)
-                                        == Some(plan.provider_type.as_str())
+                                        == Some(plan.provider_type.as_ref())
                                     && module.identities.text(candidate.source_candidate_identity)
                                         == Some(plan.identity_text(*machine_identity))
                                     && candidate.source_candidate_package_identity
@@ -736,7 +736,7 @@ pub fn validate_selected_service_schemas(
             if module.identities.text(choice.provider_declaration)
                 != selected.provider_declaration.as_deref()
                 || module.identities.text(choice.provider_identity)
-                    != Some(plan.provider_type.as_str())
+                    != Some(plan.provider_type.as_ref())
             {
                 return Ok(());
             }
@@ -774,7 +774,7 @@ pub fn validate_selected_service_schemas(
             Ok(())
         };
         if let Some(ref index) = selection_index {
-            let key = (plan.target.as_str(), plan.provider_type_package_identity);
+            let key = (plan.target.as_ref(), plan.provider_type_package_identity);
             let begin = index.partition_point(|(candidate, _)| *candidate < key);
             let end = begin + index[begin..].partition_point(|(candidate, _)| *candidate == key);
             for &(_, pos) in &index[begin..end] {
@@ -782,7 +782,7 @@ pub fn validate_selected_service_schemas(
             }
         } else {
             for (pos, choice) in module.interfaces.provider_selections.iter().enumerate() {
-                if choice.target.as_ref() == plan.target.as_str()
+                if choice.target.as_ref() == plan.target.as_ref()
                     && choice.provider_package == plan.provider_type_package_identity
                 {
                     check_choice(pos)?;

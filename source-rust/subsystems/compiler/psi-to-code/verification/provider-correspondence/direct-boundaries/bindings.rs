@@ -219,7 +219,7 @@ impl DirectBoundaryLeaf {
         let DirectBoundaryExecution::Foreign(Ok(binding)) = &self.execution else {
             return Err("plain requirement has no completed foreign execution".into());
         };
-        if *binding.target_name != self.plan.target
+        if &*binding.target_name != self.plan.target.as_ref()
             || self.plan.provider_declaration.is_some()
             || !self.plan.provider_type.is_empty()
             || !binding.provider_type.is_empty()
@@ -231,7 +231,7 @@ impl DirectBoundaryLeaf {
             .identities
             .text(self.plan.rows[0].requirement_identity);
         let mut receipts = evaluated.iter().filter(|row| {
-            row.target().target_name() == self.plan.target
+            row.target().target_name() == self.plan.target.as_ref()
                 && row.receipt().producer_package().is_some()
                 && row.receipt().build_origin().is_some_and(|origin| {
                     identities.text(origin.requirement_identity) == Some(requirement_text)
@@ -573,7 +573,7 @@ impl DirectBoundaryLeaf {
                         || provider_identity.as_ref() != expected_provider
                         || machine_identity.as_ref() != expected_machine
                         || self.plan.provider_declaration.as_deref() != Some(expected_declaration)
-                        || self.plan.provider_type != expected_provider
+                        || self.plan.provider_type.as_ref() != expected_provider
                         || self.plan.origin_package_identity
                             != candidate.source_candidate_package_identity
                     {

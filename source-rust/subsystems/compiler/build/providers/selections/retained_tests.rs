@@ -44,7 +44,7 @@ fn direct_and_settled_joins_preserve_plan_order_and_evidence() {
     use super::SelectedProviderPlanFacts;
     let plan = |index: u8| {
         let mut plan = selected_plan();
-        plan.name = format!("provider-{index:02}");
+        plan.name = format!("provider-{index:02}").into_boxed_str();
         let package = semantic_vocabulary::PackageKeyIdentity::from_digest([index; 32]);
         let surface = std::sync::Arc::make_mut(&mut plan.schema.declaration);
         surface.trait_package_identity = package;
@@ -79,7 +79,7 @@ fn direct_and_settled_joins_preserve_plan_order_and_evidence() {
         assert_eq!(joined.plan_by_exact_evidence(key, member), Some(member));
         assert_eq!(
             joined.is_toolchain_settled(member),
-            member.name == "provider-02"
+            member.name.as_ref() == "provider-02"
         );
     }
     assert_eq!(joined.recovery_candidate().validate().unwrap(), joined);

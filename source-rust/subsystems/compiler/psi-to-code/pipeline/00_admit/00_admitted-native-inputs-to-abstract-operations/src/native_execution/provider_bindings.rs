@@ -26,7 +26,7 @@ fn selected_intrinsic_provenance<'a>(
     let mut original_order = original_plans
         .iter()
         .enumerate()
-        .map(|(position, plan)| (plan.name.as_str(), position))
+        .map(|(position, plan)| (plan.name.as_ref(), position))
         .collect::<Vec<_>>();
     if !original_order.is_sorted_by_key(|(name, _)| *name) {
         original_order.sort_unstable_by_key(|(name, _)| *name);
@@ -38,10 +38,10 @@ fn selected_intrinsic_provenance<'a>(
         .iter()
         .map(|plan| -> Result<_, Vec<Diagnostic>> {
             let original_first =
-                original_order.partition_point(|(name, _)| *name < plan.name.as_str());
+                original_order.partition_point(|(name, _)| *name < plan.name.as_ref());
             if let Some((_, position)) = original_order[original_first..]
                 .iter()
-                .take_while(|(name, _)| *name == plan.name.as_str())
+                .take_while(|(name, _)| *name == plan.name.as_ref())
                 .find(|(_, entry_position)| original_plans[*entry_position] == *plan)
             {
                 let row_executions = proposal
@@ -66,17 +66,17 @@ fn selected_intrinsic_provenance<'a>(
                 let mut order = direct_leaves
                     .iter()
                     .enumerate()
-                    .map(|(position, leaf)| (leaf.plan.name.as_str(), position))
+                    .map(|(position, leaf)| (leaf.plan.name.as_ref(), position))
                     .collect::<Vec<_>>();
                 if !order.is_sorted_by_key(|(name, _)| *name) {
                     order.sort_unstable_by_key(|(name, _)| *name);
                 }
                 order
             });
-            let leaf_first = leaf_order.partition_point(|(name, _)| *name < plan.name.as_str());
+            let leaf_first = leaf_order.partition_point(|(name, _)| *name < plan.name.as_ref());
             let leaf = leaf_order[leaf_first..]
                 .iter()
-                .take_while(|(name, _)| *name == plan.name.as_str())
+                .take_while(|(name, _)| *name == plan.name.as_ref())
                 .map(|(_, entry_position)| &direct_leaves[*entry_position])
                 .find(|leaf| leaf.plan == *plan)
                 .ok_or_else(|| {
