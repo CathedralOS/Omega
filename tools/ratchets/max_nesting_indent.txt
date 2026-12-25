@@ -1318,7 +1318,6 @@
 56 source/subsystems/package-manager/lockfile/lockfile.omg
 64 source/subsystems/package-manager/lockfile/roster/occurrence_roster.omg
 64 source/subsystems/package-manager/lockfile/target-and-acceptance/lockfile_target_validation.omg
-104 source/subsystems/package-manager/lockfile/wire/lockfile_wire.omg
 56 source/subsystems/package-manager/project/bundled-build-store/bundled_store_and_prep.omg
 60 source/subsystems/package-manager/project/services-and-command-state/project_services_and_command_state.omg
 76 source/subsystems/package-manager/review/audit/audit.omg
