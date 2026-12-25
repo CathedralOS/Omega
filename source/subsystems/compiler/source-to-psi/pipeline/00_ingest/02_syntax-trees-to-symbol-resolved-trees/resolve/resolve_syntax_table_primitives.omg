@@ -1108,6 +1108,9 @@ public machine request_implementation(
     }
 }
 
+// Reset only the per-machine expression/type worklist fields; do NOT zero
+// `stack.machine_len`, because `drain_nested_bodies` calls header and body
+// resolution while sibling nested machines remain queued on `machine_items`.
 public machine reset_work_stack(
     stack: @mutable WorkStack
 ) {
@@ -1116,7 +1119,6 @@ public machine reset_work_stack(
     stack.deferred_guarantee = false;
     stack.lexicographic = false;
     stack.len = 0u64;
-    stack.machine_len = 0u64;
 }
 
 // Translate alias validation into a resolver refusal. Direct applications
