@@ -250,11 +250,37 @@ public machine field_memberships(
             left == 0 -> true,
             left > rows.fields.length -> false,
             rows.fields[left - 1].id != member.id -> apply(rows, member, out, left - 1),
-            member.storage != 0 || member.first >= out.field_count || member.first >= out.fields.length -> false,
-            !|scalar|::same_type(|scalar|::admitted_type(rows.fields[left - 1].carrier), out.fields[member.first]) -> false,
+            member.storage == 0 -> {
+                transition {
+                    member.first >= out.field_count || member.first >= out.fields.length -> false,
+                    !|scalar|::same_type(|scalar|::admitted_type(rows.fields[left - 1].carrier), out.fields[member.first]) -> false,
+                    _ -> {
+                        out.fields[member.first].qualifications = rows.fields[left - 1].set;
+                        true
+                    }
+                }
+            },
+            member.nested || member.width == 0 || member.first >= out.field_count || member.width > out.field_count - member.first || member.first >= out.fields.length || member.width > out.fields.length - member.first ->
+                false,
+            _ -> apply_array(out, |scalar|::admitted_type(rows.fields[left - 1].carrier), rows.fields[left - 1].set, member.first, member.width)
+        }
+    }
+
+    machine apply_array(
+        out: @mutable |scalar|::FieldLayout,
+        carrier: |scalar|::ScalarType,
+        set: u64,
+        slot: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition {
+            remaining == 0 -> true,
+            slot >= out.fields.length -> false,
+            !|scalar|::same_type(carrier, out.fields[slot]) -> false,
             _ -> {
-                out.fields[member.first].qualifications = rows.fields[left - 1].set;
-                true
+                out.fields[slot].qualifications = set;
+                apply_array(out, carrier, set, slot + 1, remaining - 1)
             }
         }
     }

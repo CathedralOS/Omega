@@ -140,8 +140,8 @@ machine read_successor(
     }
 }
 
-machine edge_view_loans_only(
-    locals: @|local_records|::Locals,
+machine edge_loans_valid(
+    locals: @mutable |local_records|::Locals,
     records: @|inputs|::Table,
     record_rows: @[|inputs|::Input],
     span: @|inputs|::Span
@@ -149,7 +149,7 @@ machine edge_view_loans_only(
     check(locals, records, record_rows, span.first as u64, span.count as u64)
 
     machine check(
-        locals: @|local_records|::Locals,
+        locals: @mutable |local_records|::Locals,
         records: @|inputs|::Table,
         record_rows: @[|inputs|::Input],
         slot: u64,
@@ -162,9 +162,33 @@ machine edge_view_loans_only(
             _ -> {
                 let row: |inputs|::Input = record_rows[slot];
                 let place: u64 = row.place;
-                let ok: bool8 = !|inputs|::borrowed(row.access) || (place > 0 && place <= locals.slots.length && locals.slots[place - 1].byte_view);
+                let home_ok: bool8 = place > 0 && place <= locals.slots.length && (locals.slots[place - 1].byte_view || (locals.slots[place - 1].referent == 0
+                    && locals.slots[place - 1].storage != 0));
+                let ok: bool8 = !|inputs|::borrowed(row.access) || (row.projection.position == 0 && home_ok);
                 transition ok {
-                    true -> check(locals, records, record_rows, slot + 1, remaining - 1),
+                    true -> {
+                        match |inputs|::writable(row.access) && place > 0 && place <= locals.slots.length && !locals.slots[place - 1].byte_view
+                                && locals.slots[place - 1].block == 0 && |sets|::contains (locals.writable_parameters, place) {
+                            true -> {
+                                let home: |local_records|::Place = locals.slots[place - 1];
+                                match home.first >= 64 || home.count > 64 -| home.first {
+                                    true -> {
+                                        match place <= 64 {
+                                            true -> {
+                                                locals.written_beyond_64_roots = locals.written_beyond_64_roots | (1u64 <<% (place - 1));
+                                            },
+                                            false -> {
+                                                locals.written_beyond_64 = true;
+                                            }
+                                        };
+                                    },
+                                    false -> {}
+                                };
+                            },
+                            false -> {}
+                        };
+                        check(locals, records, record_rows, slot + 1, remaining - 1)
+                    },
                     false -> false
                 }
             }
@@ -198,7 +222,7 @@ machine edge_arguments(
         },
         _ ->
             |call_operands|::read_record_arguments(bytes, cursor_position, records, record_rows, span, locals, count.value as u64, |inputs|::Uses { .. })
-                && (span.loans == 0 || edge_view_loans_only(locals, records, @record_rows[..], span))
+                && (span.loans == 0 || edge_loans_valid(locals, records, @record_rows[..], span))
     }
 }
 

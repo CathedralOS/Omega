@@ -455,8 +455,10 @@ public machine validate_tails_slices_with_records(
     let has_records: bool8 = body.layout.parameters.span.count != 0;
     transition {
         tail_count == 0 -> true,
-        !body.cyclic || (body.termination_guaranteed && !body.has_ranked_scc) || tail_owner_edge == 0 || tail_count > tail_edges.length || tail_count > tail_callees.length ->
-            false,
+        !body.cyclic -> false,
+        body.termination_guaranteed && !body.has_ranked_scc -> false,
+        tail_owner_edge == 0 -> false,
+        tail_count > tail_edges.length || tail_count > tail_callees.length -> false,
         _ -> {
             let source: u64 = unique_edge_source(table, block_rows, body, tail_owner_edge, 0, |scalar|::MAX_BLOCKS);
             let root: u64 = destination(block_rows, body, source);
@@ -470,7 +472,7 @@ public machine validate_tails_slices_with_records(
             transition {
                 root >= |scalar|::MAX_BLOCKS || root >= block_rows.length || !signature_matches(block_params, block_rows[root], params, body.parameter_count, 0) || !records_match ->
                     false,
-                _ -> bind(table, block_rows, body, tail_edges, tail_callees, tail_count, owner, has_records, heads, root, 0)
+                _ -> bind(table, block_rows, body, tail_edges, tail_callees, tail_count, owner, false, heads, root, 0)
             }
         }
     }

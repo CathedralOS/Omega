@@ -14,7 +14,14 @@ public data Frame [copy] {
     // Callback substitution distinguishes a whole formal from a set
     // of field paths even if the flattened leaves happen to coincide.
     roots: u64;
+    beyond_64_roots: u64;
     has_paths: bool8;
+}
+
+data FieldMask [copy] {
+    valid: bool8;
+    bits: u64;
+    beyond_64: bool8;
 }
 
 machine range_mask(
@@ -39,6 +46,7 @@ public machine read(
     frame.precise = tag.value == 1;
     frame.fields = 0;
     frame.roots = 0;
+    frame.beyond_64_roots = 0;
     frame.has_paths = false;
     transition {
         !tag.ok || tag.value > 1 -> false,
@@ -46,7 +54,7 @@ public machine read(
         _ -> {
             let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, cursor_position);
             count.ok && count.value <= 64 && !locals.written_beyond_64 && read_paths(bytes, cursor_position, locals, frame, count.value as u64)
-                && (frame.fields & locals.written_parameters) == locals.written_parameters && (frame.roots & locals.written_beyond_64_roots) == locals.written_beyond_64_roots
+                && (frame.fields & locals.written_parameters) == locals.written_parameters && ((frame.roots | frame.beyond_64_roots) & locals.written_beyond_64_roots) == locals.written_beyond_64_roots
         }
     }
 }
@@ -72,12 +80,17 @@ machine read_paths(
                     mutable path: |homes|::FieldPath;
                     let whole_formal: bool8 = count.value == 0;
                     let root_bit: u64 = 1u64 <<% (formal.value as u64);
-                    let fields: u64 = match whole_formal {
-                        true -> range_mask(home.first, home.count),
+                    let mask: FieldMask = match whole_formal {
+                        true -> FieldMask {
+                                valid: true,
+                                bits: range_mask(home.first, home.count),
+                                beyond_64: false
+                            },
                         false -> read_field(bytes, cursor_position, locals, place, @mutable path, count.value as u64)
                     };
+                    let fields: u64 = mask.bits;
                     let whole_ok: bool8 = whole_formal && (home.count != 0 || home.extent != 0) && (frame.roots & root_bit) == 0 && (fields & frame.fields) == 0;
-                    let path_ok: bool8 = !whole_formal && fields != 0 && (fields & frame.fields) == 0;
+                    let path_ok: bool8 = !whole_formal && mask.valid && (fields & frame.fields) == 0;
                     transition !whole_ok && !path_ok {
                         true -> false,
                         false -> {
@@ -87,6 +100,12 @@ machine read_paths(
                                 },
                                 false -> {
                                     frame.has_paths = true;
+                                    match mask.beyond_64 {
+                                        true -> {
+                                            frame.beyond_64_roots = frame.beyond_64_roots | root_bit;
+                                        },
+                                        false -> {}
+                                    };
                                 }
                             };
                             frame.fields = frame.fields | fields;
@@ -106,17 +125,49 @@ machine read_field(
     place: u64,
     path: @mutable |homes|::FieldPath,
     remaining: u64
-) -> u64
+) -> FieldMask
     terminates by remaining {
     let field: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
     let depth: u64 = path.len;
     transition {
-        !field.ok || remaining == 0 || place == 0 || place > locals.slots.length -> 0,
+        !field.ok || remaining == 0 || place == 0 || place > locals.slots.length -> FieldMask { .. },
         remaining == 1 -> {
-            let index: u64 = |homes|::field_position(locals, place, path, field.value, false);
-            range_mask(locals.slots[place - 1].first +| index, 1)
+            let home_first: u64 = locals.slots[place - 1].first;
+            let member: |homes|::Member = |homes|::parameter_member(locals, place, path, field.value);
+            match member.id != 0 && member.width != 0 {
+                true -> {
+                    let start: u64 = home_first +| member.first;
+                    let beyond: bool8 = start >= 64 || member.width > 64 -| start;
+                    FieldMask {
+                        valid: true,
+                        bits: match beyond {
+                            true -> 0u64,
+                            false -> range_mask(start, member.width)
+                        },
+                        beyond_64: beyond
+                    }
+                },
+                false -> {
+                    let index: u64 = |homes|::field_position(locals, place, path, field.value, false);
+                    match index < locals.scalars.length {
+                        false -> FieldMask { .. },
+                        true -> {
+                            let start: u64 = home_first +| index;
+                            let beyond: bool8 = start >= 64;
+                            FieldMask {
+                                valid: true,
+                                bits: match beyond {
+                                    true -> 0u64,
+                                    false -> range_mask(start, 1)
+                                },
+                                beyond_64: beyond
+                            }
+                        }
+                    }
+                }
+            }
         },
-        depth >= path.segments.length -> 0,
+        depth >= path.segments.length -> FieldMask { .. },
         _ -> {
             path.segments[depth] = |paths|::CanonicalStructuralSegment { tag: |paths|::SEG_FIELD, value: field.value };
             path.len = depth + 1;

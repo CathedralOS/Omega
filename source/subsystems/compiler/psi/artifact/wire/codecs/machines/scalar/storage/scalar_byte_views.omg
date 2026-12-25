@@ -367,7 +367,7 @@ public machine establish_byte_view(
                         |element_views|::view_stride(target_element) == 0 || !|scalar|::same_type(source_element, target_element) -> false,
                         writable && array.byte_view && !array.view_mutable -> false,
                         writable && !array.byte_view && |local_records|::is_shared(locals, place) -> false,
-                        !array.byte_view && (!|local_records|::live_array(locals, place) || array.extent == 0) -> false,
+                        !array.byte_view && !|local_records|::live_array(locals, place) -> false,
                         !|local_records|::establish(produced, operation.id, locals).live -> false,
                         !|local_records|::add_open_view(locals, result) -> false,
                         _ -> {

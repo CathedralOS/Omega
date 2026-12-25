@@ -1906,9 +1906,12 @@ public machine test_cyclic_safe_locals_shared_views_and_call_sum_transfer_twins(
     locals.slots[1].referent = 1;
     |fixtures|::require_true(!|homes|::cyclic_safe_locals(@locals));
     locals.slots[1].referent = 0;
-    // Negative twin 3: fixed array local is not cyclic-safe.
+    // Non-linear fixed array local is cyclic-safe; linear fixed array remains refused.
     locals.slots[0].extent = 4;
+    |fixtures|::require_true(|homes|::cyclic_safe_locals(@locals));
+    locals.slots[0].multiplicity = |tags|::MULTIPLICITY_LINEAR;
     |fixtures|::require_true(!|homes|::cyclic_safe_locals(@locals));
+    locals.slots[0].multiplicity = |tags|::MULTIPLICITY_UNRESTRICTED;
     locals.slots[0].extent = 0;
 
     // 2. only_shared_immutable_views positive + negative twins.
