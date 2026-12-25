@@ -1,4 +1,5 @@
 use super::*;
+use std::path::PathBuf;
 
 mod source_map_tests {
     use source_text::Span;

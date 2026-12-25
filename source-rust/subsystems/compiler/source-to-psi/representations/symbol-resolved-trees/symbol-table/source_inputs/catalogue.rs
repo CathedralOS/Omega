@@ -374,8 +374,8 @@ impl SharedFileFactLedger {
         };
         let admitted = AdmittedSource::new(file);
         let facts = Arc::new(SharedFileFacts {
-            path: admitted.file.path.clone(),
-            package_root: admitted.file.package_root.clone(),
+            path: admitted.file.path.clone().into_boxed_path(),
+            package_root: admitted.file.package_root.clone().into_boxed_path(),
             package_identity: admitted.file.package_identity,
             origin: admitted.file.origin,
             resolution_stratum: admitted.file.resolution_stratum,
@@ -431,8 +431,8 @@ impl SharedFileFactLedger {
         };
         let admitted = AdmittedSource::new(file);
         let facts = Arc::new(SharedFileFacts {
-            path: admitted.file.path,
-            package_root: admitted.file.package_root,
+            path: admitted.file.path.into_boxed_path(),
+            package_root: admitted.file.package_root.into_boxed_path(),
             package_identity: admitted.file.package_identity,
             origin: admitted.file.origin,
             resolution_stratum: admitted.file.resolution_stratum,

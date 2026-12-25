@@ -33,7 +33,7 @@ use source_text::{SourceId, SourceSpan};
 use std::borrow::Borrow;
 use std::hash::BuildHasher;
 use std::num::NonZeroU32;
-use std::path::PathBuf;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -195,7 +195,7 @@ impl<K: Ord, V> FromIterator<(K, V)> for SortedKeyMap<K, V> {
     }
 }
 
-pub(super) type DependencyEdges = SortedKeyMap<String, PackageKeyIdentity>;
+pub(super) type DependencyEdges = SortedKeyMap<Box<str>, PackageKeyIdentity>;
 type ProductDependencies = SortedKeyMap<PackageKeyIdentity, DependencyEdges>;
 
 /// Controls private source access inside a captured Build invocation.
@@ -227,9 +227,9 @@ struct AdmittedSource {
     file: SourceFile,
     root_hash: u64, // Lookup hint only; always compare the full `package_root` on a collision.
     bundled: Option<AdmittedBundledFile>, // Authenticated against installed bytes at admission/decode.
-    logical_filename: Result<String, String>,
+    logical_filename: Result<Box<str>, Box<str>>,
     content_digest: [u8; 32], // BLAKE3 digest of `file.source` bytes.
-    digest: Result<[u8; 32], String>, // Toolchain identity digest for toolchain files, else `Ok(content_digest)`.
+    digest: Result<[u8; 32], Box<str>>, // Toolchain identity digest for toolchain files, else `Ok(content_digest)`.
 }
 
 impl AdmittedSource {
@@ -240,20 +240,24 @@ impl AdmittedSource {
                 &file,
                 content_digest,
             )
+            .map_err(String::into_boxed_str)
         } else {
             Ok(content_digest)
         };
         Self {
             root_hash: arena::BuildIndexHasher.hash_one(&file.package_root),
             bundled: recognize_bundled_file(&file),
-            logical_filename: file.logical_filename(),
+            logical_filename: file
+                .logical_filename()
+                .map(String::into_boxed_str)
+                .map_err(String::into_boxed_str),
             file,
             content_digest,
             digest,
         }
     }
 
-    fn toolchain_digest(&self) -> Option<&Result<[u8; 32], String>> {
+    fn toolchain_digest(&self) -> Option<&Result<[u8; 32], Box<str>>> {
         self.file.origin.is_toolchain().then_some(&self.digest)
     }
 }
@@ -333,7 +337,7 @@ fn admitted_rows_equal(left: &Arc<AdmittedSource>, right: &Arc<AdmittedSource>) 
 pub struct SourceMap {
     // --- Admitted files, active selection, and derived tables ---
     files: SourceFileRows,
-    selected_toolchain_identities: Result<Vec<(SourceId, [u8; 32])>, String>, // Selected toolchain identities in `SourceId` order (rebuilt on decode).
+    selected_toolchain_identities: Result<Vec<(SourceId, [u8; 32])>, Box<str>>, // Selected toolchain identities in `SourceId` order (rebuilt on decode).
     selection: SourceSelection,
     selected_ids: Option<Vec<SourceId>>, // Sorted active IDs when `selection` is `Explicit`, avoiding full-prefix scans.
     verified_catalogue: Option<(u64, usize)>, // Proven `(catalogue_id, prefix_len)` watermark; cleared on any in-place row edit.
@@ -342,7 +346,7 @@ pub struct SourceMap {
     // --- Scope routing and Build/Product provenance (serialized) ---
     source_rejoins: Vec<(SourceId, SourceId)>, // Producer-issued correspondence when an anonymous Build capture becomes a Product instance.
     product_dependencies: ProductDependencies, // Authorized `DependencyPurpose::Product` alias edges by requester.
-    query_dependencies: Option<(PathBuf, DependencyEdges)>, // Invocation-local routing before Build has a final declaration owner.
+    query_dependencies: Option<(Box<Path>, DependencyEdges)>, // Invocation-local routing before Build has a final declaration owner.
     returned_product: Option<ReturnedBuildProduct>,
 }
 
@@ -404,7 +408,7 @@ impl Record for SourceMap {
             let selection = SourceSelection::read(input)?;
             let source_rejoins = Vec::<(SourceId, SourceId)>::read(input)?;
             let product_dependencies = ProductDependencies::read(input)?;
-            let query_dependencies = Option::<(PathBuf, DependencyEdges)>::read(input)?;
+            let query_dependencies = Option::<(Box<Path>, DependencyEdges)>::read(input)?;
             let returned_product = Option::<ReturnedBuildProduct>::read(input)?;
             // Re-verify bundled files and toolchain digests against admitted bytes on decode.
             let files = SourceFileRows::from_local(
@@ -451,7 +455,7 @@ fn recognize_bundled_file(file: &SourceFile) -> Option<AdmittedBundledFile> {
 fn build_selected_toolchain_identities(
     files: &SourceFileRows,
     selection: &SourceSelection,
-) -> Result<Vec<(SourceId, [u8; 32])>, String> {
+) -> Result<Vec<(SourceId, [u8; 32])>, Box<str>> {
     let mut identities = Vec::new();
     for source in files.iter() {
         let file = &source.file;
@@ -470,7 +474,7 @@ fn build_selected_toolchain_identities(
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 struct ReturnedBuildProduct {
-    root: PathBuf,
+    root: Box<Path>,
     build: PackageKeyIdentity,
     product: PackageKeyIdentity,
 }
@@ -514,17 +518,17 @@ struct CheckedInstanceIndex {
 /// re-computing path/bundled classifications.
 #[derive(Debug)]
 struct SharedFileFacts {
-    path: PathBuf,
-    package_root: PathBuf,
+    path: Box<Path>,
+    package_root: Box<Path>,
     package_identity: Option<PackageKeyIdentity>,
     origin: SourceOrigin,
     resolution_stratum: SourceResolutionStratum,
     source: Arc<str>,
     root_hash: u64,
     bundled: Option<AdmittedBundledFile>,
-    logical_filename: Result<String, String>,
+    logical_filename: Result<Box<str>, Box<str>>,
     content_digest: [u8; 32],
-    digest: Result<[u8; 32], String>,
+    digest: Result<[u8; 32], Box<str>>,
 }
 
 const FILE_FACT_SHARD_COUNT: usize = 32;
@@ -596,7 +600,7 @@ impl Record for SourceCatalogue {
                 SourceSelection::All.write(output)?;
                 Vec::<(SourceId, SourceId)>::new().write(output)?;
                 ProductDependencies::new().write(output)?;
-                Option::<(PathBuf, DependencyEdges)>::None.write(output)?;
+                Option::<(Box<Path>, DependencyEdges)>::None.write(output)?;
                 Option::<ReturnedBuildProduct>::None.write(output)?;
                 Ok(())
             })

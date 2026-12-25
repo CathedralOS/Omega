@@ -67,7 +67,10 @@ impl SourceMap {
             .get(source_id.0)
             .and_then(|source| source.toolchain_digest())
         {
-            Some(digest) => digest.clone(),
+            Some(digest) => digest
+                .as_ref()
+                .copied()
+                .map_err(|error| error.as_ref().to_owned()),
             None => source_admission::source_identity::toolchain_source_identity_digest(file),
         }
     }
@@ -77,7 +80,7 @@ impl SourceMap {
     pub fn toolchain_source_identities(&self) -> Result<&[(SourceId, [u8; 32])], String> {
         match &self.selected_toolchain_identities {
             Ok(entries) => Ok(entries.as_slice()),
-            Err(error) => Err(error.clone()),
+            Err(error) => Err(error.as_ref().to_owned()),
         }
     }
 
@@ -93,7 +96,11 @@ impl SourceMap {
             if keep(file)
                 && let Some(digest) = source.toolchain_digest()
             {
-                identities.push((file.source_id, digest.clone()?));
+                let digest = digest
+                    .as_ref()
+                    .copied()
+                    .map_err(|error| error.as_ref().to_owned())?;
+                identities.push((file.source_id, digest));
             }
             Ok(())
         };
@@ -221,7 +228,7 @@ impl SourceMap {
                 match &row.logical_filename {
                     Ok(logical_filename) => CanonicalLocation::Logical {
                         root_ordinal,
-                        logical_filename: Cow::Borrowed(logical_filename.as_str()),
+                        logical_filename: Cow::Borrowed(logical_filename.as_ref()),
                     },
                     _ => CanonicalLocation::Raw {
                         path: file.path.to_string_lossy(),
@@ -434,7 +441,7 @@ impl SourceMap {
         let empty_source: Arc<str> = Arc::from("");
         let empty_digest = source_provenance::source_content_digest(b"");
         let empty_root_hash = arena::BuildIndexHasher.hash_one(std::path::Path::new(""));
-        let mut empty_logical_filename: Option<Result<String, String>> = None;
+        let mut empty_logical_filename: Option<Result<Box<str>, Box<str>>> = None;
         for (index, row) in self.files.iter().take(len).enumerate() {
             let file = &row.file;
             if kept_flags[index] {
@@ -457,7 +464,12 @@ impl SourceMap {
                     source: Arc::clone(&empty_source),
                 };
                 let logical_filename = empty_logical_filename
-                    .get_or_insert_with(|| placeholder.logical_filename())
+                    .get_or_insert_with(|| {
+                        placeholder
+                            .logical_filename()
+                            .map(String::into_boxed_str)
+                            .map_err(String::into_boxed_str)
+                    })
                     .clone();
                 files.push(Arc::new(AdmittedSource {
                     file: placeholder,
