@@ -5,6 +5,7 @@
 
 use operational.omg;
 use ceilings_and_crashes.omg as cc;
+use crashes.omg as cr;
 
 public trait CeilingsAndCrashesTests {
     machine run()
@@ -885,7 +886,7 @@ public machine test_crashes_route_coverage_and_goal_composition_twins()
     ];
 
     // Mirrors Rust `route_and_coverage_short_circuit_unconditional_buckets`.
-    let trap_route: |cc|::CrashRouteLookupResult = |cc|::crash_route_of_buckets(
+    let trap_route: |cc|::CrashRouteLookupResult = |cr|::crash_route_of_buckets(
         @buckets[..],
         0u32,
         3u32,
@@ -898,7 +899,7 @@ public machine test_crashes_route_coverage_and_goal_composition_twins()
     require_true(trap_route.found && (trap_route.root_index as u64) < trap_route.node_count);
     require_true(prop_kind_checked(@prop_buffer[..], trap_route.root_index) == |cc|::PROP_TRUTH);
 
-    let abort_route: |cc|::CrashRouteLookupResult = |cc|::crash_route_of_buckets(
+    let abort_route: |cc|::CrashRouteLookupResult = |cr|::crash_route_of_buckets(
         @buckets[..],
         0u32,
         3u32,
@@ -911,7 +912,7 @@ public machine test_crashes_route_coverage_and_goal_composition_twins()
     require_true(abort_route.found && (abort_route.root_index as u64) < abort_route.node_count);
     require_true(prop_kind_checked(@prop_buffer[..], abort_route.root_index) == |cc|::PROP_FALSEHOOD);
 
-    let missing_route: |cc|::CrashRouteLookupResult = |cc|::crash_route_of_buckets(
+    let missing_route: |cc|::CrashRouteLookupResult = |cr|::crash_route_of_buckets(
         @buckets[..],
         0u32,
         0u32,
@@ -923,7 +924,7 @@ public machine test_crashes_route_coverage_and_goal_composition_twins()
     );
     require_true(!missing_route.found);
 
-    let oom_coverage: |cc|::PropBuildResult = |cc|::crash_coverage_of_buckets(
+    let oom_coverage: |cc|::PropBuildResult = |cr|::crash_coverage_of_buckets(
         @buckets[..],
         0u32,
         3u32,
@@ -955,7 +956,7 @@ public machine test_crashes_route_coverage_and_goal_composition_twins()
         first_index: 0u32,
         second_index: 0u32
     };
-    let unless_truth: |cc|::PropBuildResult = |cc|::compose_crash_goal(
+    let unless_truth: |cc|::PropBuildResult = |cr|::compose_crash_goal(
         |cc|::SiteGuardDescriptor {
             kind: |cc|::SITE_GUARD_UNLESS,
             single_prop_index: 0u32,
@@ -969,7 +970,7 @@ public machine test_crashes_route_coverage_and_goal_composition_twins()
     );
     require_true((unless_truth.root_index as u64) < unless_truth.node_count && prop_kind_checked(@prop_buffer[..], unless_truth.root_index) == |cc|::PROP_TRUTH);
 
-    let route_false: |cc|::PropBuildResult = |cc|::compose_crash_goal(
+    let route_false: |cc|::PropBuildResult = |cr|::compose_crash_goal(
         |cc|::SiteGuardDescriptor {
             kind: |cc|::SITE_GUARD_ROUTE,
             single_prop_index: 0u32,
@@ -983,7 +984,7 @@ public machine test_crashes_route_coverage_and_goal_composition_twins()
     );
     require_true((route_false.root_index as u64) < route_false.node_count && prop_kind_checked(@prop_buffer[..], route_false.root_index) == |cc|::PROP_TRUTH);
 
-    let route_implication: |cc|::PropBuildResult = |cc|::compose_crash_goal(
+    let route_implication: |cc|::PropBuildResult = |cr|::compose_crash_goal(
         |cc|::SiteGuardDescriptor {
             kind: |cc|::SITE_GUARD_ROUTE,
             single_prop_index: 2u32,
@@ -997,7 +998,7 @@ public machine test_crashes_route_coverage_and_goal_composition_twins()
     );
     require_true((route_implication.root_index as u64) < route_implication.node_count && prop_kind_checked(@prop_buffer[..], route_implication.root_index) == |cc|::PROP_IMPLICATION);
 
-    let path_conj: |cc|::PropBuildResult = |cc|::compose_crash_goal(
+    let path_conj: |cc|::PropBuildResult = |cr|::compose_crash_goal(
         |cc|::SiteGuardDescriptor {
             kind: |cc|::SITE_GUARD_PATH,
             single_prop_index: 0u32,
@@ -1062,7 +1063,7 @@ public machine test_crashes_sites_cpu_obligations_and_trapping_integer_twins()
     ];
 
     // Positive twin 1: Trapping integer operation with Trap produces Disjunction(completes, coverage).
-    let trap_int_res: |cc|::CrashCoverageGoalResult = |cc|::evaluate_crash_coverage_goal(
+    let trap_int_res: |cc|::CrashCoverageGoalResult = |cr|::evaluate_crash_coverage_goal(
         1u64,
         1u64,
         0u32,
@@ -1088,7 +1089,7 @@ public machine test_crashes_sites_cpu_obligations_and_trapping_integer_twins()
     require_true(prop_kind_checked(@prop_buffer[..], trap_int_res.goal_root_index) == |cc|::PROP_DISJUNCTION);
 
     // Negative twin 1: Trapping integer operation with Abort refuses DETAIL_CRASH_TRAPPING_NON_TRAP_CAUSE.
-    let bad_trap_cause: |cc|::CrashCoverageGoalResult = |cc|::evaluate_crash_coverage_goal(
+    let bad_trap_cause: |cc|::CrashCoverageGoalResult = |cr|::evaluate_crash_coverage_goal(
         1u64,
         2u64,
         0u32,
@@ -1113,7 +1114,7 @@ public machine test_crashes_sites_cpu_obligations_and_trapping_integer_twins()
     require_true(bad_trap_cause.refusal.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && bad_trap_cause.refusal.detail_code == |cc|::DETAIL_CRASH_TRAPPING_NON_TRAP_CAUSE);
 
     // Positive twin 2: Dynamic CPU feature obligation produces Implication(Conjunction(SSE2, !feat), coverage).
-    let dynamic_cpu_res: |cc|::CrashCoverageGoalResult = |cc|::evaluate_crash_coverage_goal(
+    let dynamic_cpu_res: |cc|::CrashCoverageGoalResult = |cr|::evaluate_crash_coverage_goal(
         1u64,
         3u64,
         0u32,
@@ -1139,7 +1140,7 @@ public machine test_crashes_sites_cpu_obligations_and_trapping_integer_twins()
     require_true(prop_kind_checked(@prop_buffer[..], dynamic_cpu_res.goal_root_index) == |cc|::PROP_IMPLICATION);
 
     // Negative twin 2: Disabled CPU feature refuses REFUSAL_UNSUPPORTED.
-    let disabled_cpu_res: |cc|::CrashCoverageGoalResult = |cc|::evaluate_crash_coverage_goal(
+    let disabled_cpu_res: |cc|::CrashCoverageGoalResult = |cr|::evaluate_crash_coverage_goal(
         1u64,
         4u64,
         0u32,
@@ -1165,7 +1166,7 @@ public machine test_crashes_sites_cpu_obligations_and_trapping_integer_twins()
 
     // Disabled CPU feature guard discharge (#23894):
     // Positive twin 1: single disabled feature at Trap operation produces a CpuSupports(feature) guard.
-    let single_disabled_guard: |cc|::DisabledCpuGuardResult = |cc|::build_disabled_cpu_feature_guard(
+    let single_disabled_guard: |cr|::DisabledCpuGuardResult = |cr|::build_disabled_cpu_feature_guard(
         @disabled_cpu[..],
         1u64,
         |cc|::CRASH_SITE_OPERATION,
@@ -1199,7 +1200,7 @@ public machine test_crashes_sites_cpu_obligations_and_trapping_integer_twins()
             policy: |cc|::CPU_POLICY_DISABLED
         }
     ];
-    let multi_disabled_guard: |cc|::DisabledCpuGuardResult = |cc|::build_disabled_cpu_feature_guard(
+    let multi_disabled_guard: |cr|::DisabledCpuGuardResult = |cr|::build_disabled_cpu_feature_guard(
         @two_disabled_cpu[..],
         3u64,
         |cc|::CRASH_SITE_OPERATION,
@@ -1216,7 +1217,7 @@ public machine test_crashes_sites_cpu_obligations_and_trapping_integer_twins()
         && multi_first.atom_or_feature_id == 99u32 && multi_second.kind == |cc|::PROP_CPU_SUPPORTS && multi_second.atom_or_feature_id == 105u32);
 
     // Negative twin: non-Trap cause, non-Unsupported refusal, or non-disabled policy produces no guard.
-    let wrong_cause_guard: |cc|::DisabledCpuGuardResult = |cc|::build_disabled_cpu_feature_guard(
+    let wrong_cause_guard: |cr|::DisabledCpuGuardResult = |cr|::build_disabled_cpu_feature_guard(
         @disabled_cpu[..],
         1u64,
         |cc|::CRASH_SITE_OPERATION,
@@ -1226,7 +1227,7 @@ public machine test_crashes_sites_cpu_obligations_and_trapping_integer_twins()
         @mutable prop_buffer[..],
         0u64
     );
-    let dynamic_only_guard: |cc|::DisabledCpuGuardResult = |cc|::build_disabled_cpu_feature_guard(
+    let dynamic_only_guard: |cr|::DisabledCpuGuardResult = |cr|::build_disabled_cpu_feature_guard(
         @dynamic_cpu[..],
         1u64,
         |cc|::CRASH_SITE_OPERATION,
@@ -1239,7 +1240,7 @@ public machine test_crashes_sites_cpu_obligations_and_trapping_integer_twins()
     require_true(!wrong_cause_guard.has_guard && !dynamic_only_guard.has_guard);
 
     // Negative twin 3: Block site past end refuses DETAIL_CRASH_SITE_PAST_END.
-    let past_end_res: |cc|::CrashCoverageGoalResult = |cc|::evaluate_crash_coverage_goal(
+    let past_end_res: |cc|::CrashCoverageGoalResult = |cr|::evaluate_crash_coverage_goal(
         1u64,
         5u64,
         0u32,
@@ -1319,7 +1320,7 @@ public machine test_crashes_undeclared_postorder_and_narrowing_twins()
     mutable stack_cursors: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     mutable output_order: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
 
-    let order_count: u64 = |cc|::compute_callees_first_undeclared(
+    let order_count: u64 = |cr|::compute_callees_first_undeclared(
         @machines[..],
         4u64,
         @callee_indices[..],
@@ -1340,7 +1341,7 @@ public machine test_crashes_undeclared_postorder_and_narrowing_twins()
     mutable output_guards: [|cc|::CrashRouteGuardRow; 2] = [source_guards[0u64], source_guards[0u64]];
 
     // Uncalled wrapper with all sites impossible -> eliminates bucket completely.
-    let eliminated: |cc|::NarrowedCrashResult = |cc|::narrow_undeclared_crash_routes(
+    let eliminated: |cc|::NarrowedCrashResult = |cr|::narrow_undeclared_crash_routes(
         @source_buckets[..],
         0u32,
         1u32,
@@ -1355,7 +1356,7 @@ public machine test_crashes_undeclared_postorder_and_narrowing_twins()
     require_true(eliminated.changed && eliminated.bucket_count == 0u64);
 
     // Called wrapper with all sites impossible -> narrows to Falsehood predicate (atom 999).
-    let narrowed_called: |cc|::NarrowedCrashResult = |cc|::narrow_undeclared_crash_routes(
+    let narrowed_called: |cc|::NarrowedCrashResult = |cr|::narrow_undeclared_crash_routes(
         @source_buckets[..],
         0u32,
         1u32,
@@ -1371,7 +1372,7 @@ public machine test_crashes_undeclared_postorder_and_narrowing_twins()
     require_true(output_guards[0u64].kind == |cc|::GUARD_PREDICATE && output_guards[0u64].predicate_atom_id == 999u32);
 
     // Site not proved impossible -> keeps Truth unchanged.
-    let kept_truth: |cc|::NarrowedCrashResult = |cc|::narrow_undeclared_crash_routes(
+    let kept_truth: |cc|::NarrowedCrashResult = |cr|::narrow_undeclared_crash_routes(
         @source_buckets[..],
         0u32,
         1u32,
