@@ -105,6 +105,27 @@ machine saturating_add_u64(
     }
 }
 
+machine machine_row_verdict_error(
+    machine_entry: DischargedMachineRow
+) -> u64 {
+    match machine_entry.has_other_verdict_err {
+        true -> 4u64,
+        false ->
+            match machine_entry.has_use_err {
+                true -> 5u64,
+                false ->
+                    match machine_entry.has_window_err {
+                        true -> 6u64,
+                        false ->
+                            match machine_entry.conflict_count > 0u64 {
+                                true -> 7u64,
+                                false -> 0u64
+                            }
+                    }
+            }
+    }
+}
+
 machine aggregate_machines_loop(
     width: @ArrivalWitnessSpec,
     index: u64,
@@ -122,29 +143,19 @@ machine aggregate_machines_loop(
                         true -> aggregate_machines_loop(width, index + 1u64, acc_unproved),
                         false -> WitnessCheckOutcome { status: 0u64, unproved_total: acc_unproved }
                     },
-                false ->
-                    match machine_entry.has_other_verdict_err {
-                        true -> WitnessCheckOutcome { status: 4u64, unproved_total: 0u64 },
-                        false ->
-                            match machine_entry.has_use_err {
-                                true -> WitnessCheckOutcome { status: 5u64, unproved_total: 0u64 },
-                                false ->
-                                    match machine_entry.has_window_err {
-                                        true -> WitnessCheckOutcome { status: 6u64, unproved_total: 0u64 },
-                                        false ->
-                                            match machine_entry.conflict_count > 0u64 {
-                                                true -> WitnessCheckOutcome { status: 7u64, unproved_total: 0u64 },
-                                                false -> {
-                                                    let next_acc: u64 = saturating_add_u64(acc_unproved, machine_entry.unproved_count);
-                                                    match index < 3u64 {
-                                                        true -> aggregate_machines_loop(width, index + 1u64, next_acc),
-                                                        false -> WitnessCheckOutcome { status: 0u64, unproved_total: next_acc }
-                                                    }
-                                                }
-                                            }
-                                    }
+                false -> {
+                    let err_status: u64 = machine_row_verdict_error(machine_entry);
+                    match err_status != 0u64 {
+                        true -> WitnessCheckOutcome { status: err_status, unproved_total: 0u64 },
+                        false -> {
+                            let next_acc: u64 = saturating_add_u64(acc_unproved, machine_entry.unproved_count);
+                            match index < 3u64 {
+                                true -> aggregate_machines_loop(width, index + 1u64, next_acc),
+                                false -> WitnessCheckOutcome { status: 0u64, unproved_total: next_acc }
                             }
+                        }
                     }
+                }
             }
         }
     }

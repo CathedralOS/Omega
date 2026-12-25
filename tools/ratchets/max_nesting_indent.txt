@@ -1097,11 +1097,7 @@
 64 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/typing/types/type_truth.omg
 72 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/typing/values_and_order/natural_order.omg
 52 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/bounds/index_bounds.omg
-56 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/calls/arrivals_and_captured_contracts/arrivals.omg
-56 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/calls/arrivals_and_captured_contracts/callable_arrivals.omg
-56 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/calls/arrivals_and_captured_contracts/captured.omg
 80 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/calls/nominal_calls.omg
-64 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/dataflow/local_states.omg
 96 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/effects/effects_check/fx_control.omg
 88 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/effects/effects_check/gs_regime.omg
 56 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/effects/effects_check/operational.omg

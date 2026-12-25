@@ -311,6 +311,29 @@ machine verify_arrival_rows(
     }
 }
 
+machine admit_sorted_arrivals(
+    spec: @InvariantSpec
+) -> AdmitOutcome
+    requires spec.incoming_count <= 8u64 && spec.arrival_count <= 8u64 {
+    match spec.arrival_count < spec.incoming_count {
+        // Fail fast before allocating/sorting when fewer arrivals than incoming edges.
+        true -> AdmitOutcome { status: 3u64, did_sort: false },
+        false -> {
+            mutable sorted: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+            _ = copy_arrival_edges(spec, @mutable sorted[..], 0u64);
+            _ = sort_u64_loop(@mutable sorted[..], spec.arrival_count, 1u64);
+            match verify_incoming_exact_once(spec, @sorted[..], spec.arrival_count, 0u64) {
+                false -> AdmitOutcome { status: 3u64, did_sort: true },
+                true ->
+                    match verify_arrival_rows(spec, 0u64) {
+                        false -> AdmitOutcome { status: 4u64, did_sort: true },
+                        true -> AdmitOutcome { status: 0u64, did_sort: true }
+                    }
+            }
+        }
+    }
+}
+
 public machine admit_invariant(
     spec: @InvariantSpec
 ) -> AdmitOutcome {
@@ -330,24 +353,7 @@ public machine admit_invariant(
                                         false -> AdmitOutcome { status: 4u64, did_sort: false },
                                         true -> AdmitOutcome { status: 0u64, did_sort: false }
                                     },
-                                false ->
-                                    match spec.arrival_count < spec.incoming_count {
-                                        // Fail fast before allocating/sorting when fewer arrivals than incoming edges.
-                                        true -> AdmitOutcome { status: 3u64, did_sort: false },
-                                        false -> {
-                                            mutable sorted: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-                                            _ = copy_arrival_edges(spec, @mutable sorted[..], 0u64);
-                                            _ = sort_u64_loop(@mutable sorted[..], spec.arrival_count, 1u64);
-                                            match verify_incoming_exact_once(spec, @sorted[..], spec.arrival_count, 0u64) {
-                                                false -> AdmitOutcome { status: 3u64, did_sort: true },
-                                                true ->
-                                                    match verify_arrival_rows(spec, 0u64) {
-                                                        false -> AdmitOutcome { status: 4u64, did_sort: true },
-                                                        true -> AdmitOutcome { status: 0u64, did_sort: true }
-                                                    }
-                                            }
-                                        }
-                                    }
+                                false -> admit_sorted_arrivals(spec)
                             }
                         }
                     }
