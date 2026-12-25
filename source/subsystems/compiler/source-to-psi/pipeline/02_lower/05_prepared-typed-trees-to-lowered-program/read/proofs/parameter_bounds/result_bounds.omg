@@ -668,6 +668,7 @@ data UpperParamTarget [copy] {
     is_length: bool8;
     offset: u64;
     field_offset: u32;
+    field_offset_inner: u32;
 }
 
 public machine retain_result_upper_param(
@@ -717,7 +718,7 @@ public machine retain_result_upper_param(
         carrier,
         generation,
         param_handle,
-        !strict && !is_eq,
+        !strict,
         program
     );
     let resolved_target: UpperParamTarget = match direct_target.param_local != |ir|::LOCAL_NONE {
@@ -730,18 +731,29 @@ public machine retain_result_upper_param(
         !is_res -> false,
         resolved_target.param_local == |ir|::LOCAL_NONE ->
             match is_eq && !strict {
-                true -> try_retain_sum_bound(tables, resolved, typed, prepared, owner, target, carrier, generation, param_handle, program),
-                false -> !strict && try_retain_sub_bound(tables, resolved, typed, prepared, owner, target, carrier, generation, param_handle, program)
+                true -> try_retain_sum_bound(tables, resolved, typed, prepared, owner, target, carrier, generation, param_handle, false, program),
+                false ->
+                    !strict && (try_retain_sub_bound(tables, resolved, typed, prepared, owner, target, carrier, generation, param_handle, program)
+                        || try_retain_sum_bound(tables, resolved, typed, prepared, owner, target, carrier, generation, param_handle, true, program))
             },
         strict && resolved_target.offset != 0u64 -> false,
+        resolved_target.field_offset != 0u32 && resolved_target.field_offset_inner != 0u32 ->
+            !strict && resolved_target.offset == 0u64 && !resolved_target.is_length && |ir|::append_result_upper_bound_field2(
+                program,
+                owner,
+                resolved_target.param_local,
+                resolved_target.field_offset,
+                resolved_target.field_offset_inner,
+                is_eq
+            ),
         resolved_target.field_offset != 0u32 ->
-            !strict && !is_eq && resolved_target.offset == 0u64 && !resolved_target.is_length && |ir|::append_result_upper_bound_field(
+            !strict && resolved_target.offset == 0u64 && !resolved_target.is_length && |ir|::append_result_upper_bound_field(
                 program,
                 owner,
                 resolved_target.param_local,
                 resolved_target.field_offset,
                 false,
-                false
+                is_eq
             ),
         _ ->
             |ir|::append_result_upper_bound_exact(program, owner, resolved_target.param_local, resolved_target.is_length, resolved_target.offset, strict, is_eq)
@@ -797,6 +809,7 @@ public machine retain_result_upper_param(
         carrier: u32,
         generation: u32,
         handle: |rel|::PageHandle,
+        is_upper: bool8,
         program: @mutable |ir|::LoweredProgram
     ) -> bool8 {
         let idx: u64 = handle.arena_index as u64;
@@ -818,11 +831,11 @@ public machine retain_result_upper_param(
                         };
                         match {
                             left_base != |ir|::LOCAL_NONE && right_base != |ir|::LOCAL_NONE ->
-                                |ir|::append_result_sum_bound(program, owner, left_base, right_base, false),
+                                |ir|::append_result_sum_bound_ext(program, owner, left_base, right_base, false, is_upper),
                             left_base != |ir|::LOCAL_NONE && right_len != |ir|::LOCAL_NONE ->
-                                |ir|::append_result_sum_bound(program, owner, left_base, right_len, true),
+                                |ir|::append_result_sum_bound_ext(program, owner, left_base, right_len, true, is_upper),
                             right_base != |ir|::LOCAL_NONE && left_len != |ir|::LOCAL_NONE ->
-                                |ir|::append_result_sum_bound(program, owner, right_base, left_len, true),
+                                |ir|::append_result_sum_bound_ext(program, owner, right_base, left_len, true, is_upper),
                             _ -> false
                         }
                     },
@@ -875,26 +888,74 @@ public machine retain_result_upper_param(
                 }
             }
         };
+        let field2: UpperParamTarget = match allow_field && direct_local == |ir|::LOCAL_NONE && length_local == |ir|::LOCAL_NONE && field_subj.local == 0u32 {
+            false -> UpperParamTarget { .. },
+            true -> match_depth2_param_field(tables, resolved, typed, prepared, owner, carrier, generation, handle, program)
+        };
         match {
-            direct_local != |ir|::LOCAL_NONE -> UpperParamTarget {
+            direct_local != |ir|::LOCAL_NONE ->
+                UpperParamTarget {
                     param_local: direct_local,
                     is_length: false,
                     offset: 0u64,
-                    field_offset: 0u32
+                    field_offset: 0u32,
+                    field_offset_inner: 0u32
                 },
-            length_local != |ir|::LOCAL_NONE -> UpperParamTarget {
+            length_local != |ir|::LOCAL_NONE ->
+                UpperParamTarget {
                     param_local: length_local,
                     is_length: true,
                     offset: 0u64,
-                    field_offset: 0u32
+                    field_offset: 0u32,
+                    field_offset_inner: 0u32
                 },
-            field_subj.local != 0u32 -> UpperParamTarget {
+            field_subj.local != 0u32 ->
+                UpperParamTarget {
                     param_local: field_subj.local,
                     is_length: false,
                     offset: 0u64,
-                    field_offset: field_subj.field
+                    field_offset: field_subj.field,
+                    field_offset_inner: 0u32
                 },
+            field2.param_local != |ir|::LOCAL_NONE -> field2,
             _ -> UpperParamTarget { .. }
+        }
+
+        machine match_depth2_param_field(
+            tables: @|trees|::SyntaxTreeTables,
+            resolved: @|rside|::ResolvedSyntaxSideTable,
+            typed: @|tside|::TypedSyntaxSideTable,
+            prepared: @|pside|::PreparedSyntaxSideTable,
+            owner: u64,
+            carrier: u32,
+            generation: u32,
+            handle: |rel|::PageHandle,
+            program: @|ir|::LoweredProgram
+        ) -> UpperParamTarget {
+            let idx: u64 = handle.arena_index as u64;
+            transition handle.generation != generation || idx == 0u64 || idx > tables.expressions.count || idx > typed.expr_types.length || typed.expr_types[idx - 1u64] != carrier
+                    || owner >= program.machines.length {
+                true -> UpperParamTarget { .. },
+                false -> {
+                    mutable probe: |ir|::EnsuresFieldBound = |ir|::EnsuresFieldBound { .. };
+                    let mrow: |ir|::LoweredMachine = program.machines[owner];
+                    let ok: bool8 = |pb_lin|::extract_ensures_field_path(tables, resolved, typed, prepared, idx - 1u64, mrow, program, false, @mutable probe);
+                    let pid: u64 = probe.param_local as u64;
+                    transition ok && probe.param_local != 0u32 && probe.prefix_depth == 2u64 && !probe.has_index && probe.suffix_depth == 0u64
+                            && pid <= (program.local_count as u64) && pid <= program.locals.length && program.locals[pid - 1u64].is_param && !program.locals[pid - 1u64].is_mutable
+                            && probe.prefix_offsets[0] < 4294967295u32 && probe.prefix_offsets[1] < 4294967295u32 {
+                        true ->
+                            UpperParamTarget {
+                                param_local: probe.param_local,
+                                is_length: false,
+                                offset: 0u64,
+                                field_offset: probe.prefix_offsets[0] + 1u32,
+                                field_offset_inner: probe.prefix_offsets[1] + 1u32
+                            },
+                        false -> UpperParamTarget { .. }
+                    }
+                }
+            }
         }
     }
 
@@ -952,14 +1013,16 @@ public machine retain_result_upper_param(
                                             param_local: left_p.param_local,
                                             is_length: left_p.is_length,
                                             offset: literal_u64_value(tables, typed, prepared, carrier, generation, expression.right),
-                                            field_offset: 0u32
+                                            field_offset: 0u32,
+                                            field_offset_inner: 0u32
                                         },
                                     right_p.param_local != |ir|::LOCAL_NONE && has_literal_u64(tables, typed, prepared, carrier, generation, expression.left) ->
                                         UpperParamTarget {
                                             param_local: right_p.param_local,
                                             is_length: right_p.is_length,
                                             offset: literal_u64_value(tables, typed, prepared, carrier, generation, expression.left),
-                                            field_offset: 0u32
+                                            field_offset: 0u32,
+                                            field_offset_inner: 0u32
                                         },
                                     _ -> UpperParamTarget { .. }
                                 }
@@ -1068,10 +1131,85 @@ public machine retain_result_sentinel_or_upper(
                 false -> match_result_eq_const(tables, resolved, typed, prepared, target, carrier, generation, right_id)
             };
             transition {
-                left_sent.valid -> match_upper_clause(tables, resolved, typed, prepared, target, owner, carrier, generation, right_id, left_sent.value, program),
+                left_sent.valid ->
+                    match_upper_clause(tables, resolved, typed, prepared, target, owner, carrier, generation, right_id, left_sent.value, program)
+                        || try_retain_result_const_set(tables, resolved, typed, prepared, target, owner, carrier, generation, left_id, right_id, program),
                 right_sent.valid ->
-                    match_upper_clause(tables, resolved, typed, prepared, target, owner, carrier, generation, left_id, right_sent.value, program),
+                    match_upper_clause(tables, resolved, typed, prepared, target, owner, carrier, generation, left_id, right_sent.value, program)
+                        || try_retain_result_const_set(tables, resolved, typed, prepared, target, owner, carrier, generation, left_id, right_id, program),
                 _ -> false
+            }
+        }
+    }
+
+    machine try_retain_result_const_set(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        target: |ir|::LoweredMachine,
+        owner: u64,
+        carrier: u32,
+        generation: u32,
+        left_id: u64,
+        right_id: u64,
+        program: @mutable |ir|::LoweredProgram
+    ) -> bool8 {
+        mutable row: |ir|::ResultConstSet = |ir|::ResultConstSet { owner: owner, carrier: carrier, .. };
+        let ok: bool8 = collect_eq_consts(tables, resolved, typed, prepared, target, carrier, generation, left_id, @mutable row, 16u64) && collect_eq_consts(
+            tables,
+            resolved,
+            typed,
+            prepared,
+            target,
+            carrier,
+            generation,
+            right_id,
+            @mutable row,
+            16u64
+        );
+        ok && row.count >= 2u8 && |ir|::append_result_const_set(program, row)
+    }
+
+    machine collect_eq_consts(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        target: |ir|::LoweredMachine,
+        carrier: u32,
+        generation: u32,
+        expr_slot: u64,
+        row: @mutable |ir|::ResultConstSet,
+        fuel: u64
+    ) -> bool8
+        terminates by fuel {
+        transition fuel == 0u64 || expr_slot >= tables.expressions.nodes.length || expr_slot >= typed.call_targets.length || typed.call_targets[expr_slot] != 0u32 {
+            true -> false,
+            false -> {
+                let single: SentinelMatch = match_result_eq_const(tables, resolved, typed, prepared, target, carrier, generation, expr_slot);
+                transition single.valid {
+                    true -> {
+                        let cnt: u64 = row.count as u64;
+                        transition cnt >= row.values.length {
+                            true -> false,
+                            false -> {
+                                row.values[cnt] = single.value;
+                                row.count = (cnt + 1u64) as u8;
+                                true
+                            }
+                        }
+                    },
+                    false -> {
+                        let pair: |pb_lin|::Pair = |pb_lin|::binary_pair(tables, typed, expr_slot);
+                        transition pair.valid && pair.suffix == 0u64 && pair.operator in |exprs|::BinaryOperator::Or {
+                            true ->
+                                collect_eq_consts(tables, resolved, typed, prepared, target, carrier, generation, pair.left, row, fuel - 1u64)
+                                    && collect_eq_consts(tables, resolved, typed, prepared, target, carrier, generation, pair.right, row, fuel - 1u64),
+                            false -> false
+                        }
+                    }
+                }
             }
         }
     }

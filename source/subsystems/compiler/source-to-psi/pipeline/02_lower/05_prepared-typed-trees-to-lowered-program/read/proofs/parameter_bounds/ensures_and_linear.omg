@@ -179,6 +179,40 @@ public machine scalar_or_length_subject(
     }
 }
 
+machine peel_address_cast_subject(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    program: @|ir|::LoweredProgram,
+    target: |pb_root|::Target,
+    slot: u64
+) -> |ir|::GuardSubject {
+    transition slot < tables.expressions.nodes.length && slot < tables.expressions.count && slot < typed.expr_types.length {
+        false -> |ir|::GuardSubject { .. },
+        true ->
+            match tables.expressions.nodes[slot] {
+                |exprs|::ExpressionNode::Cast { slot as cast_slot } if (cast_slot as u64) < tables.expressions.cast_expressions.length -> {
+                    let cast: |exprs|::TableCastExpression = tables.expressions.cast_expressions[cast_slot as u64];
+                    let idx: u64 = cast.value.arena_index as u64;
+                    transition cast.form.tag == |semantics|::CAST_FORM_VALUE && idx > 0u64 && idx <= slot && idx <= typed.expr_types.length {
+                        false -> |ir|::GuardSubject { .. },
+                        true -> {
+                            let addr_inner: u64 = idx - 1u64;
+                            let from_ty: u32 = |tside|::runtime_carrier(typed, typed.expr_types[addr_inner]);
+                            let to_ty: u32 = |tside|::runtime_carrier(typed, typed.expr_types[slot]);
+                            match from_ty == |tside|::TYPE_ADDRESS && to_ty == |tside|::TYPE_U64 {
+                                true -> scalar_or_length_subject(tables, resolved, typed, prepared, program, target, addr_inner),
+                                false -> |ir|::GuardSubject { .. }
+                            }
+                        }
+                    }
+                },
+                _ -> |ir|::GuardSubject { .. }
+            }
+    }
+}
+
 public machine unsigned_widening_subject(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -203,37 +237,53 @@ public machine unsigned_widening_subject(
                         false -> |ir|::GuardSubject { .. }
                     }
                 },
-                false -> {
-                    transition slot < tables.expressions.nodes.length && slot < tables.expressions.count && slot < typed.expr_types.length {
-                        false -> |ir|::GuardSubject { .. },
-                        true ->
-                            match tables.expressions.nodes[slot] {
-                                |exprs|::ExpressionNode::Cast { slot as cast_slot } ->
-                                    match (cast_slot as u64) < tables.expressions.cast_expressions.length {
-                                        false -> |ir|::GuardSubject { .. },
-                                        true -> {
-                                            let cast: |exprs|::TableCastExpression = tables.expressions.cast_expressions[cast_slot as u64];
-                                            let idx: u64 = cast.value.arena_index as u64;
-                                            transition cast.form.tag == |semantics|::CAST_FORM_VALUE && idx > 0u64 && idx <= slot && idx <= typed.expr_types.length {
-                                                false -> |ir|::GuardSubject { .. },
-                                                true -> {
-                                                    let addr_inner: u64 = idx - 1u64;
-                                                    let from_ty: u32 = |tside|::runtime_carrier(typed, typed.expr_types[addr_inner]);
-                                                    let to_ty: u32 = |tside|::runtime_carrier(typed, typed.expr_types[slot]);
-                                                    match from_ty == |tside|::TYPE_ADDRESS && to_ty == |tside|::TYPE_U64 {
-                                                        true -> scalar_or_length_subject(tables, resolved, typed, prepared, program, target, addr_inner),
-                                                        false -> |ir|::GuardSubject { .. }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    },
-                                _ -> |ir|::GuardSubject { .. }
-                            }
-                    }
-                }
+                false -> peel_address_cast_subject(tables, resolved, typed, prepared, program, target, slot)
             }
         }
+    }
+}
+
+machine retain_sub_one_length_bound(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    left_expr: u64,
+    sub_value: |ir|::GuardSubject,
+    collection: |ir|::GuardSubject,
+    target: |pb_root|::Target,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8 {
+    transition target {
+        |pb_root|::Target::Machine { machine_index, postcondition } if !postcondition && machine_index < program.machines.length -> {
+            mutable ge_one: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound {
+                is_length: false,
+                owner: machine_index,
+                lower: true,
+                upper: false,
+                strict: false,
+                endpoint: 1u64,
+                ..
+            };
+            let ok: bool8 = |data_bounds|::param_projection(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                left_expr,
+                program.machines[machine_index],
+                program,
+                @mutable ge_one
+            );
+            transition ok && !(ge_one.is_length && ge_one.has_index) {
+                false -> false,
+                true -> {
+                    |data_bounds|::retain_param_field(program, ge_one);
+                    retain_guard(program, target, |tside|::TYPE_U64, |ir|::ScalarGuard::LengthBound { value: sub_value, collection: collection, strict: false })
+                }
+            }
+        },
+        _ -> false
     }
 }
 
@@ -355,7 +405,8 @@ public machine retain_not_equal_guard(
     match guard_subj.local != 0 && guard_subj.field == 0 && local_id <= program.locals.length {
         true -> {
             let carrier: u32 = program.locals[local_id - 1].type_id as u32;
-            match |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_INT && |tside|::type_data_b(@typed.pool, carrier) <= 64 {
+            let width: u32 = |tside|::type_data_b(@typed.pool, carrier);
+            match |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_INT && (width <= 64 || (width <= 128 && endpoint == 0i128)) {
                 true -> retain_guard(program, target, carrier, |ir|::ScalarGuard::NotEqual { subject: guard_subj, value: endpoint }),
                 false -> false
             }
@@ -519,7 +570,10 @@ machine record_parameter(
         id == 0 || id >(program.local_count as u64) || id > program.locals.length || value.field == 0 || value.is_length -> false,
         _ -> {
             let row: |ir|::LoweredLocal = program.locals[id - 1];
-            row.is_param && !row.is_mutable && |tside|::type_kind(@typed.pool, row.type_id as u32) == |tside|::TY_KIND_DATA
+            row.is_param && !row.is_mutable && (|tside|::type_kind(@typed.pool, row.type_id as u32) == |tside|::TY_KIND_DATA || |tside|::type_kind(
+                @typed.pool,
+                row.type_id as u32
+            ) == |tside|::TY_KIND_GENERIC_INSTANCE)
         }
     }
 }
@@ -536,7 +590,7 @@ machine record_parameter_or_ref(
             let row: |ir|::LoweredLocal = program.locals[id - 1];
             let kind: u8 = |tside|::type_kind(@typed.pool, row.type_id as u32);
             let inner: u8 = |tside|::type_kind(@typed.pool, |tside|::reference_carrier(@typed.pool, row.type_id as u32));
-            row.is_param && (kind == |tside|::TY_KIND_REFERENCE || !row.is_mutable) && inner == |tside|::TY_KIND_DATA
+            row.is_param && (kind == |tside|::TY_KIND_REFERENCE || !row.is_mutable) && (inner == |tside|::TY_KIND_DATA || inner == |tside|::TY_KIND_GENERIC_INSTANCE)
         }
     }
 }
@@ -670,40 +724,20 @@ public machine compound(
                                     let sub_value: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, sub_pair.left);
                                     let sub_subjects_ok: bool8 = sub_value.local != 0 && sub_value.field != 0 && collection.local != 0 && (collection.field != 0
                                         || record_parameter_or_ref(program, typed, sub_value));
-                                    transition target {
-                                        |pb_root|::Target::Machine { machine_index, postcondition } if !postcondition && sub_subjects_ok && machine_index < program.machines.length -> {
-                                            mutable ge_one: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound {
-                                                is_length: false,
-                                                owner: machine_index,
-                                                lower: true,
-                                                upper: false,
-                                                strict: false,
-                                                endpoint: 1u64,
-                                                ..
-                                            };
-                                            transition |data_bounds|::param_projection(
-                                                    tables,
-                                                    resolved,
-                                                    typed,
-                                                    prepared,
-                                                    sub_pair.left,
-                                                    program.machines[machine_index],
-                                                    program,
-                                                    @mutable ge_one
-                                                ) && !(ge_one.is_length && ge_one.has_index) {
-                                                false -> false,
-                                                true -> {
-                                                    |data_bounds|::retain_param_field(program, ge_one);
-                                                    retain_guard(
-                                                        program,
-                                                        target,
-                                                        |tside|::TYPE_U64,
-                                                        |ir|::ScalarGuard::LengthBound { value: sub_value, collection: collection, strict: false }
-                                                    )
-                                                }
-                                            }
-                                        },
-                                        _ -> false
+                                    match sub_subjects_ok {
+                                        true ->
+                                            retain_sub_one_length_bound(
+                                                tables,
+                                                resolved,
+                                                typed,
+                                                prepared,
+                                                sub_pair.left,
+                                                sub_value,
+                                                collection,
+                                                target,
+                                                program
+                                            ),
+                                        false -> false
                                     }
                                 }
                             }
@@ -1609,6 +1643,23 @@ public machine retain_ensures_field_bound_param(
     strict: bool8,
     program: @mutable |ir|::LoweredProgram
 ) -> bool8 {
+    retain_ensures_field_bound_param_mode(tables, resolved, typed, prepared, target, variable, input, lower, upper, strict, false, program)
+}
+
+machine retain_ensures_field_bound_param_mode(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    target: |pb_root|::Target,
+    variable: u64,
+    input: u64,
+    lower: bool8,
+    upper: bool8,
+    strict: bool8,
+    allow_param_field: bool8,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8 {
     transition target {
         |pb_root|::Target::Machine { machine_index, postcondition } -> {
             transition !postcondition || machine_index >= (program.machine_count as u64) || machine_index >= program.machines.length || variable >= typed.expr_types.length
@@ -1680,8 +1731,12 @@ public machine retain_ensures_field_bound_param(
                             let found: bool8 = match upper || lower {
                                 true ->
                                     extract_ensures_field_path(tables, resolved, typed, prepared, variable, row, program, false, @mutable bound)
-                                        && bound.param_local == 0 && bound.prefix_depth == 1,
-                                false -> extract_ensures_field_path(tables, resolved, typed, prepared, variable, row, program, true, @mutable bound)
+                                        && ((bound.param_local == 0u32 && bound.prefix_depth == 1u64) || (allow_param_field && !sibling && bound.param_local != 0u32
+                                        && bound.prefix_depth >= 1u64 && bound.prefix_depth <= 2u64)),
+                                false ->
+                                    extract_ensures_field_path(tables, resolved, typed, prepared, variable, row, program, true, @mutable bound)
+                                        && (!allow_param_field || bound.param_local == 0u32 || (!sibling && !bound.has_index && bound.suffix_depth == 0u64
+                                        && bound.prefix_depth >= 1u64 && bound.prefix_depth <= 2u64))
                             };
                             let appended: bool8 = found && |ir|::append_ensures_field_bound(program, bound, row.sym_id);
                             match appended && machine_index < program.guarantees.length {
@@ -1734,9 +1789,27 @@ public machine retain_result_field_guard_disjunction(
             let saved: u64 = program.ensures_field_bound_count;
             mutable stack: [u64; 16];
             stack[0] = body_slot;
-            let ok: bool8 = lower_conj(tables, resolved, typed, prepared, target_row, owner, generation, @mutable stack[..], 1u64, program, 32u64);
+            let allow_param_field: bool8 = guard_field == |ir|::GUARD_RESULT_BOOL;
+            let ok: bool8 = lower_conj(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                target_row,
+                owner,
+                generation,
+                allow_param_field,
+                @mutable stack[..],
+                1u64,
+                program,
+                32u64
+            );
             let after: u64 = program.ensures_field_bound_count;
-            transition ok && after > saved && after <= program.ensures_field_bounds.length {
+            transition ok && after > saved && after <= program.ensures_field_bounds.length && (!allow_param_field || all_bool_param_bounds(
+                    program,
+                    saved,
+                    after
+                )) {
                 true -> {
                     stamp_guard(program, saved, after, guard_field);
                     match owner < program.guarantees.length {
@@ -1775,22 +1848,30 @@ public machine retain_result_field_guard_disjunction(
                                 && op_idx <= slot && op_idx <= typed.expr_types.length && |tside|::type_kind(@typed.pool, typed.expr_types[op_idx - 1u64]) == |tside|::TY_KIND_BOOL {
                             false -> 0u32,
                             true -> {
-                                mutable probe: |ir|::EnsuresFieldBound = |ir|::EnsuresFieldBound { .. };
-                                let ok: bool8 = extract_ensures_field_path(
-                                    tables,
-                                    resolved,
-                                    typed,
-                                    prepared,
-                                    op_idx - 1u64,
-                                    target_row,
-                                    program,
-                                    false,
-                                    @mutable probe
-                                );
-                                match ok && probe.param_local == 0u32 && probe.prefix_depth == 1u64 && !probe.has_index && probe.suffix_depth == 0u64
-                                        && probe.prefix_offsets[0] < 4294967295u32 {
-                                    true -> probe.prefix_offsets[0] + 1u32,
-                                    false -> 0u32
+                                let bare_result: bool8 = (op_idx - 1u64) < tables.expressions.nodes.length && (op_idx - 1u64) < resolved.result_owner.length
+                                    && target_row.sym_id != 0u32 && (tables.expressions.nodes[op_idx - 1u64] in |exprs|::ExpressionNode::Name)
+                                    && resolved.result_owner[op_idx - 1u64] == target_row.sym_id;
+                                match bare_result {
+                                    true -> |ir|::GUARD_RESULT_BOOL,
+                                    false -> {
+                                        mutable probe: |ir|::EnsuresFieldBound = |ir|::EnsuresFieldBound { .. };
+                                        let ok: bool8 = extract_ensures_field_path(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            op_idx - 1u64,
+                                            target_row,
+                                            program,
+                                            false,
+                                            @mutable probe
+                                        );
+                                        match ok && probe.param_local == 0u32 && probe.prefix_depth == 1u64 && !probe.has_index && probe.suffix_depth == 0u64
+                                                && probe.prefix_offsets[0] < 4294967295u32 {
+                                            true -> probe.prefix_offsets[0] + 1u32,
+                                            false -> 0u32
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1817,6 +1898,27 @@ public machine retain_result_field_guard_disjunction(
         }
     }
 
+    machine all_bool_param_bounds(
+        program: @|ir|::LoweredProgram,
+        index: u64,
+        limit: u64
+    ) -> bool8
+        requires index <= limit && limit <= program.ensures_field_bounds.length
+        terminates by limit - index {
+        transition index >= limit {
+            true -> true,
+            false -> {
+                let row: |ir|::EnsuresFieldBound = program.ensures_field_bounds[index];
+                let ok: bool8 = row.param_local != 0u32 && row.value_param != 0u32 && !row.value_param_is_length && !row.has_index && row.suffix_depth == 0u64
+                    && row.prefix_depth >= 1u64 && row.prefix_depth <= 2u64 && row.result_peer == 0u32;
+                match ok {
+                    true -> all_bool_param_bounds(program, index + 1u64, limit),
+                    false -> false
+                }
+            }
+        }
+    }
+
     machine lower_conj(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -1825,6 +1927,7 @@ public machine retain_result_field_guard_disjunction(
         target_row: |ir|::LoweredMachine,
         owner: u64,
         generation: u32,
+        allow_param_field: bool8,
         stack: @mutable [u64],
         count: u64,
         program: @mutable |ir|::LoweredProgram,
@@ -1856,6 +1959,7 @@ public machine retain_result_field_guard_disjunction(
                                             target_row,
                                             owner,
                                             generation,
+                                            allow_param_field,
                                             stack,
                                             top + 2u64,
                                             program,
@@ -1864,8 +1968,21 @@ public machine retain_result_field_guard_disjunction(
                                     }
                                 }
                             },
-                            lower_leaf(tables, resolved, typed, prepared, target_row, owner, slot, program) ->
-                                lower_conj(tables, resolved, typed, prepared, target_row, owner, generation, stack, top, program, remaining - 1u64),
+                            lower_leaf(tables, resolved, typed, prepared, target_row, owner, slot, allow_param_field, program) ->
+                                lower_conj(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    target_row,
+                                    owner,
+                                    generation,
+                                    allow_param_field,
+                                    stack,
+                                    top,
+                                    program,
+                                    remaining - 1u64
+                                ),
                             _ -> false
                         }
                     }
@@ -1882,6 +1999,7 @@ public machine retain_result_field_guard_disjunction(
         target_row: |ir|::LoweredMachine,
         owner: u64,
         slot: u64,
+        allow_param_field: bool8,
         program: @mutable |ir|::LoweredProgram
     ) -> bool8 {
         let pair: Pair = binary_pair(tables, typed, slot);
@@ -1941,8 +2059,20 @@ public machine retain_result_field_guard_disjunction(
                                 )
                             },
                             is_eq ->
-                                retain_ensures_field_bound_param(tables, resolved, typed, prepared, target, pair.left, pair.right, false, false, false, program)
-                                    || retain_ensures_field_bound_param(
+                                retain_ensures_field_bound_param_mode(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    prepared,
+                                    target,
+                                    pair.left,
+                                    pair.right,
+                                    false,
+                                    false,
+                                    false,
+                                    allow_param_field,
+                                    program
+                                ) || retain_ensures_field_bound_param_mode(
                                     tables,
                                     resolved,
                                     typed,
@@ -1953,6 +2083,7 @@ public machine retain_result_field_guard_disjunction(
                                     false,
                                     false,
                                     false,
+                                    allow_param_field,
                                     program
                                 ),
                             _ -> {
@@ -1966,7 +2097,7 @@ public machine retain_result_field_guard_disjunction(
                                     true -> pair.left,
                                     false -> pair.right
                                 };
-                                retain_ensures_field_bound_param(
+                                retain_ensures_field_bound_param_mode(
                                     tables,
                                     resolved,
                                     typed,
@@ -1977,8 +2108,9 @@ public machine retain_result_field_guard_disjunction(
                                     false,
                                     true,
                                     strict,
+                                    allow_param_field,
                                     program
-                                ) || retain_ensures_field_bound_param(
+                                ) || retain_ensures_field_bound_param_mode(
                                     tables,
                                     resolved,
                                     typed,
@@ -1989,6 +2121,7 @@ public machine retain_result_field_guard_disjunction(
                                     true,
                                     false,
                                     strict,
+                                    allow_param_field,
                                     program
                                 )
                             }
@@ -3301,6 +3434,267 @@ public machine retain_result_case_disjunction(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+// Lower unsigned `requires x < K || x - K <= M` (and `<= K` / `< M` / symmetric arm order)
+// into a tightened `EntryRange::Bounded { minimum: 0, maximum: upper }` on `x`.
+public machine retain_sub_upper_disjunction(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    target: |pb_root|::Target,
+    left_slot: u64,
+    right_slot: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8 {
+    match target {
+        |pb_root|::Target::Machine { machine_index, postcondition } if !postcondition && machine_index < program.machines.length ->
+            try_ordered(tables, resolved, typed, prepared, target, left_slot, right_slot, program) || try_ordered(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                target,
+                right_slot,
+                left_slot,
+                program
+            ),
+        _ -> false
+    }
+
+    machine try_ordered(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        target: |pb_root|::Target,
+        low_arm: u64,
+        high_arm: u64,
+        program: @mutable |ir|::LoweredProgram
+    ) -> bool8 {
+        let lp: Pair = binary_pair(tables, typed, low_arm);
+        let hp: Pair = binary_pair(tables, typed, high_arm);
+        let low_lt: bool8 = lp.valid && lp.suffix == 0u64 && lp.operator in |exprs|::BinaryOperator::Less;
+        let low_le: bool8 = lp.valid && lp.suffix == 0u64 && lp.operator in |exprs|::BinaryOperator::LessOrEqual;
+        let hi_lt: bool8 = hp.valid && hp.suffix == 0u64 && hp.operator in |exprs|::BinaryOperator::Less;
+        let hi_le: bool8 = hp.valid && hp.suffix == 0u64 && hp.operator in |exprs|::BinaryOperator::LessOrEqual;
+        transition (!low_lt && !low_le) || (!hi_lt && !hi_le) || lp.left >= typed.expr_types.length || lp.right >= prepared.expr_const.length
+                || hp.right >= prepared.expr_const.length {
+            true -> false,
+            false -> {
+                let diff: Pair = binary_pair(tables, typed, hp.left);
+                transition !diff.valid || diff.suffix != 0u64 || !(diff.operator in |exprs|::BinaryOperator::Subtract) || diff.right >= prepared.expr_const.length {
+                    true -> false,
+                    false -> {
+                        let k1: i128 = natural(prepared, lp.right);
+                        let k2: i128 = natural(prepared, diff.right);
+                        let m_val: i128 = natural(prepared, hp.right);
+                        let subj_low: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, lp.left);
+                        let subj_diff: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, diff.left);
+                        let carrier: u32 = |tside|::runtime_carrier(typed, typed.expr_types[lp.left]);
+                        let width: u64 = |pb_flt|::integer_bit_width(typed, carrier);
+                        let unsigned_ok: bool8 = |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_INT && |tside|::type_data_a(@typed.pool, carrier) == 0u32
+                            && width > 0u64 && width <= 64u64;
+                        let carrier_max: i128 = match unsigned_ok {
+                            false -> -1i128,
+                            true ->
+                                match width {
+                                    8u64 -> 255i128,
+                                    16u64 -> 65535i128,
+                                    32u64 -> 4294967295i128,
+                                    64u64 -> 18446744073709551615i128,
+                                    _ -> -1i128
+                                }
+                        };
+                        transition !unsigned_ok || carrier_max < 0i128 || k1 <= 0i128 || k1 > carrier_max || k1 != k2 || m_val < 0i128 || m_val > carrier_max
+                                || subj_low.local == 0u32 || subj_low.field != 0u32 || subj_low.is_length || subj_diff.local != subj_low.local
+                                || subj_diff.field != 0u32 || subj_diff.is_length {
+                            true -> false,
+                            false -> {
+                                let low_max: i128 = match low_lt {
+                                    true -> k1 - 1i128,
+                                    false -> k1
+                                };
+                                let high_max_opt: i128 = match hi_lt {
+                                    true ->
+                                        match m_val == 0i128 {
+                                            true -> low_max,
+                                            false -> k1 + (m_val - 1i128)
+                                        },
+                                    false -> k1 + m_val
+                                };
+                                let best_max: i128 = match low_max > high_max_opt {
+                                    true -> low_max,
+                                    false -> high_max_opt
+                                };
+                                transition best_max < 0i128 || best_max > carrier_max {
+                                    true -> false,
+                                    false -> {
+                                        tighten_param_entry_max(program, subj_low.local, best_max)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Lower `!postcondition` `requires !flag || lower <= upper` (or `flag || ...`, symmetric arm order)
+// where `flag` is an immutable `bool8` parameter and `lower`/`upper` are unsigned scalar/length subjects.
+data BoolFlagMatch [copy] {
+    local: u32;
+    flag_value: bool8;
+}
+
+machine tighten_param_entry_max(
+    program: @mutable |ir|::LoweredProgram,
+    local_id: u32,
+    best_max: i128
+) -> bool8 {
+    let slot: u64 = (local_id as u64) -| 1u64;
+    transition slot >= program.locals.length || !program.locals[slot].is_param {
+        true -> false,
+        false -> {
+            let prior: |ir|::EntryRange = |ir|::local_entry_range_at(program, slot);
+            let next: |ir|::EntryRange = match prior {
+                |ir|::EntryRange::Unrestricted -> |ir|::EntryRange::Bounded { minimum: 0i128, maximum: best_max },
+                |ir|::EntryRange::Bounded { minimum, maximum } -> {
+                    let merged_max: i128 = match maximum < best_max {
+                        true -> maximum,
+                        false -> best_max
+                    };
+                    |ir|::EntryRange::Bounded { minimum: minimum, maximum: merged_max }
+                }
+            };
+            |ir|::set_local_entry_range(program, slot, next);
+            true
+        }
+    }
+}
+
+public machine retain_entry_cond_order_disjunction(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    typed: @|tside|::TypedSyntaxSideTable,
+    prepared: @|pside|::PreparedSyntaxSideTable,
+    target: |pb_root|::Target,
+    left_slot: u64,
+    right_slot: u64,
+    program: @mutable |ir|::LoweredProgram
+) -> bool8 {
+    match target {
+        |pb_root|::Target::Machine { machine_index, postcondition } if !postcondition && machine_index < program.machines.length ->
+            try_arm(tables, resolved, typed, prepared, target, machine_index, left_slot, right_slot, program) || try_arm(
+                tables,
+                resolved,
+                typed,
+                prepared,
+                target,
+                machine_index,
+                right_slot,
+                left_slot,
+                program
+            ),
+        _ -> false
+    }
+
+    machine match_bool_flag(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        target: |pb_root|::Target,
+        slot: u64,
+        program: @|ir|::LoweredProgram
+    ) -> BoolFlagMatch {
+        transition slot >= tables.expressions.nodes.length {
+            true -> BoolFlagMatch { .. },
+            false ->
+                match tables.expressions.nodes[slot] {
+                    |exprs|::ExpressionNode::Unary { expression } if expression.operator in |exprs|::UnaryOperator::LogicalNot -> {
+                        let inner: u64 = expression.operand.arena_index as u64;
+                        transition inner == 0u64 || inner > typed.expr_types.length {
+                            true -> BoolFlagMatch { .. },
+                            false -> {
+                                let subj: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, inner - 1u64);
+                                let lslot: u64 = (subj.local as u64) -| 1u64;
+                                match subj.local != 0u32 && subj.field == 0u32 && !subj.is_length && lslot < program.locals.length && program.locals[lslot].is_param
+                                        && !program.locals[lslot].is_mutable && |tside|::is_boolean_type(@typed.pool, program.locals[lslot].type_id as u32) {
+                                    true -> BoolFlagMatch { local: subj.local, flag_value: false },
+                                    false -> BoolFlagMatch { .. }
+                                }
+                            }
+                        }
+                    },
+                    _ -> {
+                        let subj: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, slot);
+                        let lslot: u64 = (subj.local as u64) -| 1u64;
+                        match subj.local != 0u32 && subj.field == 0u32 && !subj.is_length && lslot < program.locals.length && program.locals[lslot].is_param
+                                && !program.locals[lslot].is_mutable && |tside|::is_boolean_type(@typed.pool, program.locals[lslot].type_id as u32) {
+                            true -> BoolFlagMatch { local: subj.local, flag_value: true },
+                            false -> BoolFlagMatch { .. }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine try_arm(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        prepared: @|pside|::PreparedSyntaxSideTable,
+        target: |pb_root|::Target,
+        owner: u64,
+        flag_slot: u64,
+        ord_slot: u64,
+        program: @mutable |ir|::LoweredProgram
+    ) -> bool8 {
+        let bm: BoolFlagMatch = match_bool_flag(tables, resolved, typed, prepared, target, flag_slot, program);
+        let flag_local: u32 = bm.local;
+        let flag_val: bool8 = bm.flag_value;
+        let pair: Pair = binary_pair(tables, typed, ord_slot);
+        let fwd_le: bool8 = pair.valid && pair.suffix == 0u64 && pair.operator in |exprs|::BinaryOperator::LessOrEqual;
+        let fwd_lt: bool8 = pair.valid && pair.suffix == 0u64 && pair.operator in |exprs|::BinaryOperator::Less;
+        let rev_ge: bool8 = pair.valid && pair.suffix == 0u64 && pair.operator in |exprs|::BinaryOperator::GreaterOrEqual;
+        let rev_gt: bool8 = pair.valid && pair.suffix == 0u64 && pair.operator in |exprs|::BinaryOperator::Greater;
+        let is_fwd: bool8 = fwd_le || fwd_lt;
+        let is_strict: bool8 = fwd_lt || rev_gt;
+        let low_slot: u64 = match is_fwd {
+            true -> pair.left,
+            false -> pair.right
+        };
+        let high_slot: u64 = match is_fwd {
+            true -> pair.right,
+            false -> pair.left
+        };
+        transition flag_local == 0u32 || (!is_fwd && !rev_ge && !rev_gt) || low_slot >= typed.expr_types.length || high_slot >= typed.expr_types.length {
+            true -> false,
+            false -> {
+                let carrier: u32 = |tside|::runtime_carrier(typed, typed.expr_types[low_slot]);
+                let width: u64 = |pb_flt|::integer_bit_width(typed, carrier);
+                let unsigned_ok: bool8 = |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_INT && |tside|::type_data_a(@typed.pool, carrier) == 0u32
+                    && width > 0u64 && width <= 64u64 && |tside|::runtime_carrier(typed, typed.expr_types[high_slot]) == carrier;
+                let low_subj: |ir|::GuardSubject = unsigned_widening_subject(tables, resolved, typed, prepared, program, target, low_slot);
+                let high_subj: |ir|::GuardSubject = unsigned_widening_subject(tables, resolved, typed, prepared, program, target, high_slot);
+                unsigned_ok && low_subj.local != 0u32 && high_subj.local != 0u32 && |ir|::append_entry_cond_order(
+                    program,
+                    |ir|::EntryCondOrder {
+                        owner: owner,
+                        flag_local: flag_local,
+                        flag_value: flag_val,
+                        lower: low_subj,
+                        upper: high_subj,
+                        strict: is_strict
+                    }
+                )
             }
         }
     }

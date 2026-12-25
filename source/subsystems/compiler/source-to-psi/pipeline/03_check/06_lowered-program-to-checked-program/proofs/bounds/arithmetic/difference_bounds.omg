@@ -384,7 +384,10 @@ machine call_bool_guard_difference_bound(
             true -> DifferenceBound { .. },
             false -> {
                 let row: |ir|::ResultBoolGuard = program.result_bool_guards[index];
-                let found: DifferenceBound = match row.owner == callee_slot && |bounds|::unwrap_integer_carrier(facts, row.carrier) == carrier_ty {
+                let found: DifferenceBound = match row.row_kind == |ir|::RBG_KIND_BOOL_GUARD && row.owner == callee_slot && |bounds|::unwrap_integer_carrier(
+                        facts,
+                        row.carrier
+                    ) == carrier_ty {
                     false -> DifferenceBound { .. },
                     true ->
                         match row.predicate {
@@ -407,21 +410,19 @@ machine call_bool_guard_difference_bound(
                                     arg_v,
                                     value
                                 ) && matches_call_subject(program, facts, history, b_val, arg_l, lower)));
-                                match pair_ok {
-                                    false -> DifferenceBound { .. },
-                                    true ->
-                                        match upper.field == 0u32 {
-                                            true -> build_upper_bound(program, facts, verdict, arg_u, upper.is_length, want_upper_local, want_upper_length),
-                                            false ->
-                                                DifferenceBound {
-                                                    proved: true,
-                                                    strict: false,
-                                                    upper_local: 0u32,
-                                                    upper_is_length: true,
-                                                    upper_range: |checks|::Interval { .. },
-                                                    upper_val: arg_u,
-                                                    upper_field: upper.field
-                                                }
+                                match {
+                                    !pair_ok -> DifferenceBound { .. },
+                                    upper.field == 0u32 ->
+                                        build_upper_bound(program, facts, verdict, arg_u, upper.is_length, want_upper_local, want_upper_length),
+                                    _ ->
+                                        DifferenceBound {
+                                            proved: true,
+                                            strict: false,
+                                            upper_local: 0u32,
+                                            upper_is_length: true,
+                                            upper_range: |checks|::Interval { .. },
+                                            upper_val: arg_u,
+                                            upper_field: upper.field
                                         }
                                 }
                             },
