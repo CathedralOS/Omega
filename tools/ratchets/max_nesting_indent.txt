@@ -1171,7 +1171,7 @@
 72 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/control_flow/joins/inference.omg
 80 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/control_flow/joins/scope.omg
 64 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/dataflow/local_states.omg
-104 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/effects/effects_check/ceilings_and_crashes.omg
+92 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/effects/effects_check/ceilings_and_crashes.omg
 96 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/effects/effects_check/fx_control.omg
 88 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/effects/effects_check/gs_regime.omg
 56 source/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/effects/effects_check/operational.omg

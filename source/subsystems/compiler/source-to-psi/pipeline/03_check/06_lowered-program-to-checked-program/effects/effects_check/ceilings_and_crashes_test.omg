@@ -6,6 +6,7 @@
 use operational.omg;
 use ceilings_and_crashes.omg as cc;
 use crashes.omg as cr;
+use static_reach.omg as sr;
 
 public trait CeilingsAndCrashesTests {
     machine run()
@@ -1440,7 +1441,7 @@ public machine test_static_reach_validation_substitution_and_closure_twins()
     mutable pending_stack: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
 
     // Positive twin: complete static reach validation passes.
-    let valid_static: |cc|::CeilingRefusal = |cc|::validate_static_reach(
+    let valid_static: |cc|::CeilingRefusal = |sr|::validate_static_reach(
         1u64,
         @presence_rows[..],
         2u64,
@@ -1474,7 +1475,7 @@ public machine test_static_reach_validation_substitution_and_closure_twins()
     require_true(valid_static.reason == |cc|::REFUSAL_OK);
 
     // Negative twin 1: callback substitution mismatch refuses DETAIL_STATIC_CALLBACK_SUBSTITUTION_MISMATCH.
-    let bad_subst: |cc|::CeilingRefusal = |cc|::validate_static_reach(
+    let bad_subst: |cc|::CeilingRefusal = |sr|::validate_static_reach(
         1u64,
         @presence_rows[..],
         2u64,
@@ -1508,7 +1509,7 @@ public machine test_static_reach_validation_substitution_and_closure_twins()
     require_true(bad_subst.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && bad_subst.detail_code == |cc|::DETAIL_STATIC_CALLBACK_SUBSTITUTION_MISMATCH);
 
     // Negative twin 2: generic `terminates` with concrete non-termination refuses DETAIL_STATIC_GENERIC_TERMINATION_CONCRETE.
-    let bad_term: |cc|::CeilingRefusal = |cc|::validate_static_reach(
+    let bad_term: |cc|::CeilingRefusal = |sr|::validate_static_reach(
         1u64,
         @presence_rows[..],
         2u64,
@@ -1545,7 +1546,7 @@ public machine test_static_reach_validation_substitution_and_closure_twins()
     let empty_env: |cc|::CeilingEnvelope = |cc|::empty_envelope();
     let open_req_ceilings: [|cc|::RequirementCeilingRow; 1] = [|cc|::RequirementCeilingRow { machine_id: 2u64, has_envelope: false, has_source_declaration: false, envelope_matches_source: false, is_in_requirements: true, blocks_empty: true, has_named_declaration: false, has_runtime_envelope: false, reaches_authored: false, reaches_start: 0u32, reaches_end: 0u32, invokes_authored: false, invokes_start: 0u32, invokes_end: 0u32, has_suspension: false, may_suspend: false, has_blocking: false, may_block: false, may_diverge: false, envelope: empty_env, published_reach_start: 0u32, published_reach_end: 0u32, published_entries_start: 0u32, published_entries_end: 0u32, published_may_suspend: false, published_may_block: false, contract_terminates: true }];
     mutable applied_services: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let applied_res: |cc|::StaticCallReachResult = |cc|::apply_static_call_reach(
+    let applied_res: |cc|::StaticCallReachResult = |sr|::apply_static_call_reach(
         10u64,
         77u64,
         |cc|::CALLEE_MACHINE,
@@ -1566,7 +1567,7 @@ public machine test_static_reach_validation_substitution_and_closure_twins()
         && applied_services[0u64] == 10u64 && applied_services[1u64] == 20u64);
 
     // Unsubstituted call to machine 1 expands open requirement 2 -> `is_open == true`.
-    let unsubstituted_res: |cc|::StaticCallReachResult = |cc|::apply_static_call_reach(
+    let unsubstituted_res: |cc|::StaticCallReachResult = |sr|::apply_static_call_reach(
         99u64,
         88u64,
         |cc|::CALLEE_MACHINE,
@@ -1619,7 +1620,7 @@ public machine test_static_reach_validation_substitution_and_closure_twins()
     mutable closure_visited: [bool8; 3] = [false, false, false];
     mutable closure_worklist: [u32; 6] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     mutable closure_params: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let closure_res: |cc|::StaticClosureResult = |cc|::compute_static_reach_closure(
+    let closure_res: |cc|::StaticClosureResult = |sr|::compute_static_reach_closure(
         0u32,
         @closure_nodes[..],
         3u64,
@@ -1912,7 +1913,7 @@ public machine test_refinement_reach_and_static_applications_fail_closed_on_over
     mutable stack_eight: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     mutable stack_one: [u32; 1] = [0u32];
 
-    let bad_app_span_res: |cc|::CeilingRefusal = |cc|::validate_static_reach(
+    let bad_app_span_res: |cc|::CeilingRefusal = |sr|::validate_static_reach(
         1u64,
         @presence_rows[..],
         2u64,
@@ -1945,7 +1946,7 @@ public machine test_refinement_reach_and_static_applications_fail_closed_on_over
     );
     require_true(bad_app_span_res.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && bad_app_span_res.detail_code == |cc|::DETAIL_ANALYSIS_INCOMPLETE);
 
-    let stack_overflow_res: |cc|::CeilingRefusal = |cc|::validate_static_reach(
+    let stack_overflow_res: |cc|::CeilingRefusal = |sr|::validate_static_reach(
         1u64,
         @presence_rows[..],
         2u64,
@@ -1978,7 +1979,7 @@ public machine test_refinement_reach_and_static_applications_fail_closed_on_over
     );
     require_true(stack_overflow_res.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && stack_overflow_res.detail_code == |cc|::DETAIL_ANALYSIS_INCOMPLETE);
 
-    let budget_exhausted_res: |cc|::CeilingRefusal = |cc|::validate_static_reach(
+    let budget_exhausted_res: |cc|::CeilingRefusal = |sr|::validate_static_reach(
         1u64,
         @presence_rows[..],
         2u64,
@@ -2229,7 +2230,7 @@ public machine test_call_and_static_reach_overflow_and_bad_spans_fail_closed()
     let empty_env: |cc|::CeilingEnvelope = |cc|::empty_envelope();
     let req_ceilings: [|cc|::RequirementCeilingRow; 1] = [|cc|::RequirementCeilingRow { machine_id: 2u64, has_envelope: false, has_source_declaration: false, envelope_matches_source: false, is_in_requirements: true, blocks_empty: true, has_named_declaration: false, has_runtime_envelope: false, reaches_authored: false, reaches_start: 0u32, reaches_end: 0u32, invokes_authored: false, invokes_start: 0u32, invokes_end: 0u32, has_suspension: false, may_suspend: false, has_blocking: false, may_block: false, may_diverge: false, envelope: empty_env, published_reach_start: 0u32, published_reach_end: 0u32, published_entries_start: 0u32, published_entries_end: 0u32, published_may_suspend: false, published_may_block: false, contract_terminates: true }];
 
-    let apply_overflow: |cc|::StaticCallReachResult = |cc|::apply_static_call_reach(
+    let apply_overflow: |cc|::StaticCallReachResult = |sr|::apply_static_call_reach(
         10u64,
         77u64,
         |cc|::CALLEE_MACHINE,
@@ -2249,7 +2250,7 @@ public machine test_call_and_static_reach_overflow_and_bad_spans_fail_closed()
     require_true(apply_overflow.refusal.reason == |cc|::REFUSAL_FOREIGN_IDENTITY && apply_overflow.refusal.detail_code == |cc|::DETAIL_ANALYSIS_INCOMPLETE
         && !apply_overflow.has_contribution);
 
-    let apply_bad_param: |cc|::StaticCallReachResult = |cc|::apply_static_call_reach(
+    let apply_bad_param: |cc|::StaticCallReachResult = |sr|::apply_static_call_reach(
         10u64,
         77u64,
         |cc|::CALLEE_MACHINE,
