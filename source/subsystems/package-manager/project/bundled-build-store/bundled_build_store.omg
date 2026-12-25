@@ -1,4 +1,5 @@
 // Derive the in-process retention key from the captured tree and canonical targets.
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {wire}/hashes/digest_encoder.omg as dde;
 use bundled_store_and_prep.omg as bs;
 use {wire}/record_views.omg as views;
@@ -155,23 +156,46 @@ machine target_order(
 ) -> i8 {
     transition left.offset <= pool.length && left.length <= pool.length - left.offset && right.offset <= pool.length && right.length <= pool.length - right.offset {
         false -> 2i8,
-        true -> compare(@pool[left.offset..left.offset + left.length], @pool[right.offset..right.offset + right.length], 0)
+        true -> {
+            let left_bytes: @[u8] = @pool[left.offset..left.offset + left.length];
+            let right_bytes: @[u8] = @pool[right.offset..right.offset + right.length];
+            let min_length: u64 = match left_bytes.length <= right_bytes.length {
+                true -> left_bytes.length,
+                false -> right_bytes.length
+            };
+            compare(left_bytes, right_bytes, min_length, 0u64)
+        }
     }
 
     machine compare(
         left_slice: @[u8],
         bytes: @[u8],
-        index: u64
+        limit: u64,
+        byte_index: u64
     ) -> i8
-        requires index <= left_slice.length && index <= bytes.length
-        terminates by left_slice.length - index {
+        requires limit <= left_slice.length && limit <= bytes.length && byte_index <= limit
+        terminates by limit - byte_index {
         transition {
-            index == left_slice.length && index == bytes.length -> 0i8,
-            index == left_slice.length -> -1i8,
-            index == bytes.length -> 1i8,
-            left_slice[index] < bytes[index] -> -1i8,
-            left_slice[index] > bytes[index] -> 1i8,
-            _ -> compare(left_slice, bytes, index + 1)
+            limit >= 8u64 && byte_index <= limit - 8u64 && |byte_obs|::load_u64_le(left_slice, byte_index) == |byte_obs|::load_u64_le(bytes, byte_index) ->
+                compare(left_slice, bytes, limit, byte_index + 8u64),
+            byte_index < limit ->
+                match left_slice[byte_index] < bytes[byte_index] {
+                    true -> -1i8,
+                    false ->
+                        match left_slice[byte_index] > bytes[byte_index] {
+                            true -> 1i8,
+                            false -> compare(left_slice, bytes, limit, byte_index + 1u64)
+                        }
+                },
+            _ ->
+                match left_slice.length < bytes.length {
+                    true -> -1i8,
+                    false ->
+                        match left_slice.length > bytes.length {
+                            true -> 1i8,
+                            false -> 0i8
+                        }
+                }
         }
     }
 }
@@ -198,15 +222,20 @@ public machine canonicalize_targets_into(
             false -> |bs|::StoreCountResult { ok: true, len: byte_length },
             true -> {
                 let name: |views|::FieldSpan = targets[index];
-                let inner_index: u64 = lower_bound(pool, @out[..byte_length], name, 0);
-                transition {
-                    name.length == 0 || !|views|::field_span_within(name, pool.length) -> |bs|::StoreCountResult { ok: false, len: byte_length },
-                    inner_index < byte_length && target_order(pool, out[inner_index], name) == 0i8 -> collect(pool, targets, out, index + 1, byte_length),
-                    byte_length == out.length || inner_index > byte_length -> |bs|::StoreCountResult { ok: false, len: byte_length },
-                    _ -> {
-                        shift(out, inner_index, byte_length);
-                        out[inner_index] = name;
-                        collect(pool, targets, out, index + 1, byte_length + 1)
+                transition name.length == 0 || !|views|::field_span_within(name, pool.length) {
+                    true -> |bs|::StoreCountResult { ok: false, len: byte_length },
+                    false -> {
+                        let inner_index: u64 = lower_bound(pool, @out[..byte_length], name, 0u64, byte_length);
+                        transition {
+                            inner_index < byte_length && target_order(pool, out[inner_index], name) == 0i8 ->
+                                collect(pool, targets, out, index + 1, byte_length),
+                            byte_length == out.length || inner_index > byte_length -> |bs|::StoreCountResult { ok: false, len: byte_length },
+                            _ -> {
+                                shift(out, inner_index, byte_length);
+                                out[inner_index] = name;
+                                collect(pool, targets, out, index + 1, byte_length + 1)
+                            }
+                        }
                     }
                 }
             }
@@ -217,14 +246,34 @@ public machine canonicalize_targets_into(
         pool: @[u8],
         names: @[|views|::FieldSpan],
         name: |views|::FieldSpan,
-        index: u64
+        lower_index: u64,
+        remaining_span: u64
     ) -> u64
-        requires index <= names.length
+        requires lower_index <= names.length && remaining_span <= names.length - lower_index
         ensures result <= names.length
-        terminates by names.length - index {
-        transition index < names.length && target_order(pool, names[index], name) < 0i8 {
-            true -> lower_bound(pool, names, name, index + 1),
-            false -> index
+        terminates by remaining_span {
+        transition remaining_span == 0u64 {
+            true -> lower_index,
+            false -> {
+                let half_span: u64 = remaining_span / 2u64;
+                transition half_span < remaining_span && half_span < names.length - lower_index {
+                    false -> lower_index,
+                    true -> {
+                        let midpoint: u64 = lower_index + half_span;
+                        match target_order(pool, names[midpoint], name) < 0i8 {
+                            true -> {
+                                let next_lower: u64 = midpoint + 1u64;
+                                let next_span: u64 = remaining_span - half_span - 1u64;
+                                transition next_lower <= names.length && next_span <= names.length - next_lower && next_span < remaining_span {
+                                    true -> lower_bound(pool, names, name, next_lower, next_span),
+                                    false -> lower_index
+                                }
+                            },
+                            false -> lower_bound(pool, names, name, lower_index, half_span)
+                        }
+                    }
+                }
+            }
         }
     }
 

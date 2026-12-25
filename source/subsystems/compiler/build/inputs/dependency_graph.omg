@@ -3,6 +3,8 @@
 // Mirrors `source-rust/subsystems/compiler/build/inputs/package/graph/dependency_graph.rs`,
 // `package/construction.rs::is_snake_case`, and `declarations/{build_declaration,dependencies}.rs`.
 // Canonical BuildDeclarationKind tags (matching `build_declaration.rs`).
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+
 public const DECL_PACKAGE: u8 = 0u8;
 public const DECL_APPLICATION: u8 = 1u8;
 public const DECL_WORKSPACE: u8 = 2u8;
@@ -44,31 +46,25 @@ public machine digest_cmp(
     left: @PackageKeyDigest,
     right: @PackageKeyDigest
 ) -> i8 {
-    digest_cmp_at(left, right, 0u64)
+    let left_bytes: [u8; 32] = left.bytes;
+    let right_bytes: [u8; 32] = right.bytes;
+    digest_cmp_bytes(@left_bytes[..], @right_bytes[..], 0u64)
 }
 
-machine digest_cmp_at(
-    left: @PackageKeyDigest,
-    right: @PackageKeyDigest,
+machine digest_cmp_bytes(
+    left_bytes: @[u8],
+    right_bytes: @[u8],
     byte_index: u64
 ) -> i8
-    requires byte_index <= 32u64
+    requires left_bytes.length == 32u64 && right_bytes.length == 32u64 && byte_index <= 32u64
     terminates by 32u64 - byte_index {
-    transition byte_index < 32u64 {
-        false -> 0i8,
-        true -> {
-            let av: u8 = left.bytes[byte_index];
-            let bv: u8 = right.bytes[byte_index];
-            transition av < bv {
-                true -> -1i8,
-                false -> {
-                    transition av > bv {
-                        true -> 1i8,
-                        false -> digest_cmp_at(left, right, byte_index + 1u64)
-                    }
-                }
-            }
-        }
+    transition {
+        byte_index <= 24u64 && |byte_obs|::load_u64_le(left_bytes, byte_index) == |byte_obs|::load_u64_le(right_bytes, byte_index) ->
+            digest_cmp_bytes(left_bytes, right_bytes, byte_index + 8u64),
+        byte_index >= 32u64 -> 0i8,
+        left_bytes[byte_index] < right_bytes[byte_index] -> -1i8,
+        left_bytes[byte_index] > right_bytes[byte_index] -> 1i8,
+        _ -> digest_cmp_bytes(left_bytes, right_bytes, byte_index + 1u64)
     }
 }
 
@@ -76,7 +72,15 @@ public machine digest_eq(
     left: @PackageKeyDigest,
     right: @PackageKeyDigest
 ) -> bool8 {
-    digest_cmp(left, right) == 0i8
+    let left_bytes: [u8; 32] = left.bytes;
+    let right_bytes: [u8; 32] = right.bytes;
+    |byte_obs|::load_u64_le(@left_bytes[..], 0u64) == |byte_obs|::load_u64_le(@right_bytes[..], 0u64) && |byte_obs|::load_u64_le(@left_bytes[..], 8u64) == |byte_obs|::load_u64_le(
+        @right_bytes[..],
+        8u64
+    ) && |byte_obs|::load_u64_le(@left_bytes[..], 16u64) == |byte_obs|::load_u64_le(@right_bytes[..], 16u64) && |byte_obs|::load_u64_le(@left_bytes[..], 24u64) == |byte_obs|::load_u64_le(
+        @right_bytes[..],
+        24u64
+    )
 }
 
 // Lexicographical comparison of two byte spans inside `pool`.
@@ -88,14 +92,9 @@ public machine span_cmp(
     b_off: u64,
     b_len: u64
 ) -> i8 {
-    transition a_len <= pool.length && b_len <= pool.length {
+    transition a_len <= pool.length && b_len <= pool.length && a_off <= pool.length - a_len && b_off <= pool.length - b_len {
         false -> 2i8,
-        true -> {
-            transition a_off <= pool.length - a_len && b_off <= pool.length - b_len {
-                false -> 2i8,
-                true -> bytes_cmp_at(@pool[a_off..a_off + a_len], @pool[b_off..b_off + b_len], 0u64)
-            }
-        }
+        true -> bytes_cmp_at(@pool[a_off..a_off + a_len], @pool[b_off..b_off + b_len], 0u64)
     }
 }
 
@@ -104,32 +103,42 @@ machine bytes_cmp_at(
     bytes: @[u8],
     byte_index: u64
 ) -> i8
-    requires byte_index <= left_slice.length && byte_index <= bytes.length
-    terminates by left_slice.length - byte_index {
-    transition byte_index < left_slice.length && byte_index < bytes.length {
-        false -> {
-            transition left_slice.length < bytes.length {
-                true -> -1i8,
-                false -> {
-                    transition left_slice.length > bytes.length {
-                        true -> 1i8,
-                        false -> 0i8
-                    }
+    requires byte_index <= left_slice.length && byte_index <= bytes.length {
+    let min_length: u64 = match left_slice.length <= bytes.length {
+        true -> left_slice.length,
+        false -> bytes.length
+    };
+    scan(left_slice, bytes, min_length, byte_index)
+
+    machine scan(
+        left_bytes: @[u8],
+        right_bytes: @[u8],
+        limit: u64,
+        offset: u64
+    ) -> i8
+        requires limit <= left_bytes.length && limit <= right_bytes.length && offset <= limit
+        terminates by limit - offset {
+        transition {
+            limit >= 8u64 && offset <= limit - 8u64 && |byte_obs|::load_u64_le(left_bytes, offset) == |byte_obs|::load_u64_le(right_bytes, offset) ->
+                scan(left_bytes, right_bytes, limit, offset + 8u64),
+            offset < limit ->
+                match left_bytes[offset] < right_bytes[offset] {
+                    true -> -1i8,
+                    false ->
+                        match left_bytes[offset] > right_bytes[offset] {
+                            true -> 1i8,
+                            false -> scan(left_bytes, right_bytes, limit, offset + 1u64)
+                        }
+                },
+            _ ->
+                match left_bytes.length < right_bytes.length {
+                    true -> -1i8,
+                    false ->
+                        match left_bytes.length > right_bytes.length {
+                            true -> 1i8,
+                            false -> 0i8
+                        }
                 }
-            }
-        },
-        true -> {
-            let av: u8 = left_slice[byte_index];
-            let bv: u8 = bytes[byte_index];
-            transition av < bv {
-                true -> -1i8,
-                false -> {
-                    transition av > bv {
-                        true -> 1i8,
-                        false -> bytes_cmp_at(left_slice, bytes, byte_index + 1u64)
-                    }
-                }
-            }
         }
     }
 }

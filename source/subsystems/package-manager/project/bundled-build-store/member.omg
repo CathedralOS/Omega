@@ -1,6 +1,7 @@
 // dependencies/source/bundled.rs and source-acquisition/local/frozen_package.rs.
 // The catalog, filenames, executable bits and payload bytes all come from
 // the same complete, symlink-free toolchain capture. Never reopen a member.
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use catalog.omg;
 use {pm_dependency_declarations_edit}/identity.omg as keys;
 use {omega}/language/core/cryptography/blake3.omg;
@@ -48,7 +49,80 @@ machine equal(
     left: @[u8],
     right: @[u8]
 ) -> bool8 {
-    |views|::view_bytes_equal(left, |views|::FieldSpan { offset: 0, length: left.length }, right)
+    transition left.length == right.length {
+        false -> false,
+        true -> walk(left, right, 0u64)
+    }
+
+    machine walk(
+        left_bytes: @[u8],
+        right_bytes: @[u8],
+        byte_index: u64
+    ) -> bool8
+        requires left_bytes.length == right_bytes.length && byte_index <= left_bytes.length
+        terminates by left_bytes.length - byte_index {
+        transition {
+            byte_index >= left_bytes.length -> true,
+            left_bytes.length >= 8u64 && byte_index <= left_bytes.length - 8u64 ->
+                match |byte_obs|::load_u64_le(left_bytes, byte_index) == |byte_obs|::load_u64_le(right_bytes, byte_index) {
+                    true -> walk(left_bytes, right_bytes, byte_index + 8u64),
+                    false -> false
+                },
+            left_bytes.length >= 4u64 && byte_index <= left_bytes.length - 4u64 ->
+                match |byte_obs|::load_u32_le(left_bytes, byte_index) == |byte_obs|::load_u32_le(right_bytes, byte_index) {
+                    true -> walk(left_bytes, right_bytes, byte_index + 4u64),
+                    false -> false
+                },
+            _ ->
+                match left_bytes[byte_index] == right_bytes[byte_index] {
+                    true -> walk(left_bytes, right_bytes, byte_index + 1u64),
+                    false -> false
+                }
+        }
+    }
+}
+
+machine cmp_bytes(
+    left: @[u8],
+    right: @[u8]
+) -> i8 {
+    let min_len: u64 = match left.length <= right.length {
+        true -> left.length,
+        false -> right.length
+    };
+    scan(left, right, min_len, 0u64)
+
+    machine scan(
+        left_bytes: @[u8],
+        right_bytes: @[u8],
+        limit: u64,
+        byte_index: u64
+    ) -> i8
+        requires limit <= left_bytes.length && limit <= right_bytes.length && byte_index <= limit
+        terminates by limit - byte_index {
+        transition {
+            limit >= 8u64 && byte_index <= limit - 8u64 && |byte_obs|::load_u64_le(left_bytes, byte_index) == |byte_obs|::load_u64_le(right_bytes, byte_index) ->
+                scan(left_bytes, right_bytes, limit, byte_index + 8u64),
+            byte_index < limit ->
+                match left_bytes[byte_index] < right_bytes[byte_index] {
+                    true -> -1i8,
+                    false ->
+                        match left_bytes[byte_index] > right_bytes[byte_index] {
+                            true -> 1i8,
+                            false -> scan(left_bytes, right_bytes, limit, byte_index + 1u64)
+                        }
+                },
+            _ ->
+                match left_bytes.length < right_bytes.length {
+                    true -> -1i8,
+                    false ->
+                        match left_bytes.length > right_bytes.length {
+                            true -> 1i8,
+                            false -> 0i8
+                        }
+                }
+        }
+    }
 }
 
 machine before(
@@ -56,13 +130,10 @@ machine before(
     right: @[u8],
     index: u64
 ) -> bool8
-    requires index <= left.length
-    terminates by left.length - index {
-    transition {
-        index >= right.length -> false,
-        index == left.length -> true,
-        left[index] != right[index] -> left[index] < right[index],
-        _ -> before(left, right, index + 1)
+    requires index <= left.length {
+    transition index <= right.length {
+        false -> false,
+        true -> cmp_bytes(@left[index..], @right[index..]) < 0i8
     }
 }
 
@@ -161,40 +232,132 @@ machine select(
     }
 }
 
-machine collect(
+data DirSearchResult [copy] {
+    invalid: bool8;
+    index: u64;
+}
+
+machine lower_bound_directory(
+    bytes: @[u8],
+    entries: @[Entry],
+    directory: @[u8],
+    first: u64,
+    count: u64
+) -> DirSearchResult
+    requires first <= entries.length && count <= entries.length - first
+    ensures result.index <= entries.length
+    terminates by count {
+    transition count == 0u64 {
+        true -> DirSearchResult { invalid: false, index: first },
+        false -> {
+            let half: u64 = count / 2u64;
+            transition half < count && half < entries.length - first {
+                false -> DirSearchResult { invalid: true, index: 0u64 },
+                true -> {
+                    let mid: u64 = first + half;
+                    let row: Entry = entries[mid];
+                    transition row.start >= row.end || row.end > bytes.length || row.body > row.limit {
+                        true -> DirSearchResult { invalid: true, index: 0u64 },
+                        false ->
+                            match cmp_bytes(@bytes[row.start..row.end], directory) < 0i8 {
+                                true -> {
+                                    let next_first: u64 = mid + 1u64;
+                                    let next_count: u64 = count - half - 1u64;
+                                    transition next_first <= entries.length && next_count <= entries.length - next_first && next_count < count {
+                                        true -> lower_bound_directory(bytes, entries, directory, next_first, next_count),
+                                        false -> DirSearchResult { invalid: true, index: 0u64 }
+                                    }
+                                },
+                                false -> lower_bound_directory(bytes, entries, directory, first, half)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine past_directory_range(
+    path: @[u8],
+    directory: @[u8]
+) -> bool8 {
+    transition {
+        path.length <= directory.length -> true,
+        !equal(@path[..directory.length], directory) -> true,
+        _ -> path[directory.length] > 47u8
+    }
+}
+
+machine collect_sorted_member(
     package_key: @[u8; 32],
     bytes: @[u8],
     entries: @[Entry],
     directory: @[u8],
     limits: Limits,
-    output: @mutable [Entry],
-    index: u64,
-    root: u64,
-    count: u64,
-    used: u64
-) -> Result
-    requires index <= entries.length
-    terminates by entries.length - index {
+    output: @mutable [Entry]
+) -> Result {
+    let hit: DirSearchResult = lower_bound_directory(bytes, entries, directory, 0u64, entries.length);
     transition {
-        index == entries.length && root >= entries.length -> Result::MissingDirectory,
-        index == entries.length && count <= output.length -> finish(package_key, bytes, @output[..count], root, used),
-        index == entries.length -> Result::Capacity,
+        hit.invalid -> Result::InvalidLibrary,
+        hit.index >= entries.length -> Result::MissingDirectory,
         _ -> {
-            mutable row: Entry = entries[index];
+            let root_row: Entry = entries[hit.index];
             transition {
-                row.start >= row.end || row.end > bytes.length || row.body > row.limit -> Result::InvalidLibrary,
-                row.directory && equal(@bytes[row.start..row.end], directory) ->
-                    collect(package_key, bytes, entries, directory, limits, output, index + 1, index, count, used),
-                !select(@bytes[row.start..row.end], directory) -> collect(package_key, bytes, entries, directory, limits, output, index + 1, root, count, used),
-                root >= entries.length -> Result::MissingDirectory,
-                count >= output.length || count >= limits.entries || used > limits.bytes || row.limit - row.body > limits.bytes - used -> Result::Capacity,
-                _ -> {
-                    row.start = row.start +| directory.length +| 1;
-                    transition row.start < row.end && row.end <= bytes.length && fits(@bytes[row.start..row.end], limits.depth, 0) {
-                        false -> Result::Capacity,
-                        true -> {
-                            output[count] = row;
-                            collect(package_key, bytes, entries, directory, limits, output, index + 1, root, count + 1, used +| (row.limit - row.body))
+                root_row.start >= root_row.end || root_row.end > bytes.length || root_row.body > root_row.limit -> Result::InvalidLibrary,
+                !root_row.directory || !equal(@bytes[root_row.start..root_row.end], directory) -> Result::MissingDirectory,
+                _ -> scan_children(package_key, bytes, entries, directory, limits, output, hit.index + 1u64, hit.index, 0u64, 0u64)
+            }
+        }
+    }
+
+    machine scan_children(
+        package_key: @[u8; 32],
+        bytes: @[u8],
+        entries: @[Entry],
+        directory: @[u8],
+        limits: Limits,
+        output: @mutable [Entry],
+        index: u64,
+        root: u64,
+        count: u64,
+        used: u64
+    ) -> Result
+        requires index <= entries.length && count <= output.length
+        terminates by entries.length - index {
+        transition index == entries.length {
+            true -> finish(package_key, bytes, @output[..count], root, used),
+            false -> {
+                mutable row: Entry = entries[index];
+                transition row.start >= row.end || row.end > bytes.length || row.body > row.limit {
+                    true -> Result::InvalidLibrary,
+                    false -> {
+                        let path: @[u8] = @bytes[row.start..row.end];
+                        transition {
+                            past_directory_range(path, directory) -> finish(package_key, bytes, @output[..count], root, used),
+                            !select(path, directory) -> scan_children(package_key, bytes, entries, directory, limits, output, index + 1u64, root, count, used),
+                            count >= output.length || count >= limits.entries || used > limits.bytes || row.limit - row.body > limits.bytes - used ->
+                                Result::Capacity,
+                            _ -> {
+                                row.start = row.start +| directory.length +| 1u64;
+                                transition row.start < row.end && row.end <= bytes.length && fits(@bytes[row.start..row.end], limits.depth, 0) {
+                                    false -> Result::Capacity,
+                                    true -> {
+                                        output[count] = row;
+                                        scan_children(
+                                            package_key,
+                                            bytes,
+                                            entries,
+                                            directory,
+                                            limits,
+                                            output,
+                                            index + 1u64,
+                                            root,
+                                            count + 1u64,
+                                            used +| (row.limit - row.body)
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -354,19 +517,37 @@ machine compare(
     path: @[u8]
 ) -> Order {
     let length: u64 = root.length;
-    let skip: u64 = match length == 0 {
-        true -> 0,
-        false -> length +| 1
-    };
-    transition {
-        before(candidate, root, 0) -> Order::Earlier,
-        length > candidate.length || !equal(@candidate[..length], root) -> Order::Later,
-        candidate.length == length || (length != 0 && candidate[length] < 47) -> Order::Earlier,
-        length != 0 && candidate[length] > 47 -> Order::Later,
-        skip > candidate.length -> Order::Earlier,
-        before(@candidate[skip..], path, 0) -> Order::Earlier,
-        before(path, @candidate[skip..], 0) -> Order::Later,
-        _ -> Order::Same
+    transition length == 0u64 {
+        true -> {
+            let ord: i8 = cmp_bytes(candidate, path);
+            transition {
+                ord < 0i8 -> Order::Earlier,
+                ord > 0i8 -> Order::Later,
+                _ -> Order::Same
+            }
+        },
+        false -> {
+            let prefix_len: u64 = match candidate.length < length {
+                true -> candidate.length,
+                false -> length
+            };
+            let prefix_ord: i8 = cmp_bytes(@candidate[..prefix_len], @root[..prefix_len]);
+            transition {
+                prefix_ord < 0i8 -> Order::Earlier,
+                prefix_ord > 0i8 -> Order::Later,
+                candidate.length <= length -> Order::Earlier,
+                candidate[length] < 47u8 -> Order::Earlier,
+                candidate[length] > 47u8 -> Order::Later,
+                _ -> {
+                    let tail_ord: i8 = cmp_bytes(@candidate[length + 1u64..], path);
+                    transition {
+                        tail_ord < 0i8 -> Order::Earlier,
+                        tail_ord > 0i8 -> Order::Later,
+                        _ -> Order::Same
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -462,33 +643,56 @@ machine collect_entries(
     entries: @[Entry],
     directory: @[u8],
     limits: Limits,
-    output: @mutable [Entry],
-    index: u64,
-    root: u64,
-    count: u64,
-    used: u64
-) -> u64
-    requires index <= entries.length
-    terminates by entries.length - index {
+    output: @mutable [Entry]
+) -> u64 {
+    let hit: DirSearchResult = lower_bound_directory(bytes, entries, directory, 0u64, entries.length);
     transition {
-        index == entries.length && root < entries.length && count <= output.length -> count,
-        index == entries.length -> entries.length +| 1u64,
+        hit.invalid || hit.index >= entries.length -> entries.length +| 1u64,
         _ -> {
-            mutable row: Entry = entries[index];
+            let root_row: Entry = entries[hit.index];
             transition {
-                row.start >= row.end || row.end > bytes.length || row.body > row.limit -> entries.length +| 1u64,
-                row.directory && equal(@bytes[row.start..row.end], directory) ->
-                    collect_entries(bytes, entries, directory, limits, output, index + 1, index, count, used),
-                !select(@bytes[row.start..row.end], directory) -> collect_entries(bytes, entries, directory, limits, output, index + 1, root, count, used),
-                root >= entries.length -> entries.length +| 1u64,
-                count >= output.length || count >= limits.entries || used > limits.bytes || row.limit - row.body > limits.bytes - used -> entries.length +| 1u64,
-                _ -> {
-                    row.start = row.start +| directory.length +| 1;
-                    transition row.start < row.end && row.end <= bytes.length && fits(@bytes[row.start..row.end], limits.depth, 0) {
-                        false -> entries.length +| 1u64,
-                        true -> {
-                            output[count] = row;
-                            collect_entries(bytes, entries, directory, limits, output, index + 1, root, count + 1, used +| (row.limit - row.body))
+                root_row.start >= root_row.end || root_row.end > bytes.length || root_row.body > root_row.limit -> entries.length +| 1u64,
+                !root_row.directory || !equal(@bytes[root_row.start..root_row.end], directory) -> entries.length +| 1u64,
+                _ -> scan(bytes, entries, directory, limits, output, hit.index + 1u64, 0u64, 0u64)
+            }
+        }
+    }
+
+    machine scan(
+        bytes: @[u8],
+        entries: @[Entry],
+        directory: @[u8],
+        limits: Limits,
+        output: @mutable [Entry],
+        index: u64,
+        count: u64,
+        used: u64
+    ) -> u64
+        requires index <= entries.length && count <= output.length
+        terminates by entries.length - index {
+        transition index == entries.length {
+            true -> count,
+            false -> {
+                mutable row: Entry = entries[index];
+                transition row.start >= row.end || row.end > bytes.length || row.body > row.limit {
+                    true -> entries.length +| 1u64,
+                    false -> {
+                        let path: @[u8] = @bytes[row.start..row.end];
+                        transition {
+                            past_directory_range(path, directory) -> count,
+                            !select(path, directory) -> scan(bytes, entries, directory, limits, output, index + 1u64, count, used),
+                            count >= output.length || count >= limits.entries || used > limits.bytes || row.limit - row.body > limits.bytes - used ->
+                                entries.length +| 1u64,
+                            _ -> {
+                                row.start = row.start +| directory.length +| 1u64;
+                                transition row.start < row.end && row.end <= bytes.length && fits(@bytes[row.start..row.end], limits.depth, 0) {
+                                    false -> entries.length +| 1u64,
+                                    true -> {
+                                        output[count] = row;
+                                        scan(bytes, entries, directory, limits, output, index + 1u64, count + 1u64, used +| (row.limit - row.body))
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -546,7 +750,7 @@ public machine collect_retained_member(
                                 true -> Result::MissingPackage,
                                 false -> {
                                     let dir_name: @[u8] = @text[first..end];
-                                    let collected: u64 = collect_entries(bytes, entries, dir_name, limits, output, 0, entries.length, 0, 0);
+                                    let collected: u64 = collect_entries(bytes, entries, dir_name, limits, output);
                                     transition collected == count && collected <= output.length {
                                         false -> Result::InvalidLibrary,
                                         true ->
@@ -602,7 +806,7 @@ public machine acquire_verified(
                                     mutable hasher: |blake3|::Hasher;
                                     let directory: @[u8] = @text[first..end];
                                     let key: [u8; 32] = |keys|::package_key_identity_bundled(@mutable hasher, name, observed, directory);
-                                    collect(@key, bytes, entries, directory, limits, output, 0, entries.length, 0, 0)
+                                    collect_sorted_member(@key, bytes, entries, directory, limits, output)
                                 }
                             }
                         }

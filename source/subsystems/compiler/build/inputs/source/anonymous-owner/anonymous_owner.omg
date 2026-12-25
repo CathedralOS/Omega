@@ -9,6 +9,7 @@
 // - `selected_files.omg` — selected file capture retention
 // - `anonymous_owner_test.omg` — package tests
 
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {build_input_trees}/staged_output_tree.omg as tree;
 use {wire}/hashes/digest_encoder.omg as dde;
 use {wire}/record_views.omg as views;
@@ -134,25 +135,27 @@ public machine retain_revision_in_slice(
 }
 
 machine is_zero_digest(
-    depth: [u8; 32]
+    digest: [u8; 32]
 ) -> bool8 {
-    scan(@depth[..], 0u64)
+    (|byte_obs|::load_u64_le(@digest[..], 0u64) | |byte_obs|::load_u64_le(@digest[..], 8u64) | |byte_obs|::load_u64_le(@digest[..], 16u64) | |byte_obs|::load_u64_le(
+        @digest[..],
+        24u64
+    )) == 0u64
+}
 
-    machine scan(
-        bytes: @[u8],
-        index: u64
-    ) -> bool8
-        requires index <= bytes.length
-        terminates by bytes.length - index {
-        transition index < bytes.length {
-            true ->
-                match bytes[index] != 0u8 {
-                    true -> false,
-                    false -> scan(bytes, index + 1u64)
-                },
-            false -> true
-        }
-    }
+machine digest32_eq(
+    left: @[u8; 32],
+    right: @[u8; 32]
+) -> bool8 {
+    let left_bytes: [u8; 32] = $left;
+    let right_bytes: [u8; 32] = $right;
+    |byte_obs|::load_u64_le(@left_bytes[..], 0u64) == |byte_obs|::load_u64_le(@right_bytes[..], 0u64) && |byte_obs|::load_u64_le(@left_bytes[..], 8u64) == |byte_obs|::load_u64_le(
+        @right_bytes[..],
+        8u64
+    ) && |byte_obs|::load_u64_le(@left_bytes[..], 16u64) == |byte_obs|::load_u64_le(@right_bytes[..], 16u64) && |byte_obs|::load_u64_le(@left_bytes[..], 24u64) == |byte_obs|::load_u64_le(
+        @right_bytes[..],
+        24u64
+    )
 }
 
 // Encodes sorted captured source snapshot entries into `enc` (`anonymous_owner.rs::snapshot`).
@@ -467,7 +470,7 @@ machine snapshot_build(
             transition {
                 length == 0 || start > pool.length || length > pool.length - start -> false,
                 !relative_path(@pool[start..start + length], 0, 0) -> false,
-                |tree|::cmp_bytes(@pool[start..start + length], "build.omg") != 0 -> snapshot_build(pool, entries, local, found, index + 1),
+                length != 9u64 || |tree|::cmp_bytes(@pool[start..start + length], "build.omg") != 0 -> snapshot_build(pool, entries, local, found, index + 1),
                 !local || found || entry.kind != |tree|::ENTRY_FILE -> false,
                 _ -> snapshot_build(pool, entries, local, true, index + 1)
             }
@@ -507,8 +510,7 @@ machine shared_resolutions(
             _ -> {
                 let other: ResolvedDependencyEdgeRow = earlier[previous];
                 transition {
-                    |tree|::cmp_bytes(@edge.owner_digest[..], @other.owner_digest[..]) == 0 ->
-                        |tree|::cmp_bytes(@edge.resolution_digest[..], @other.resolution_digest[..]) == 0,
+                    digest32_eq(@edge.owner_digest, @other.owner_digest) -> digest32_eq(@edge.resolution_digest, @other.resolution_digest),
                     _ -> agrees(earlier, edge, previous + 1)
                 }
             }
@@ -527,7 +529,8 @@ machine relative_path(
     transition {
         offset < path.length && (path[offset] == 0 || path[offset] == 92) -> false,
         offset < path.length && path[offset] != 47 -> relative_path(path, start, offset + 1),
-        offset == start || |tree|::cmp_bytes(@path[start..offset], ".") == 0 || |tree|::cmp_bytes(@path[start..offset], "..") == 0 -> false,
+        offset == start || (offset - start == 1u64 && path[start] == 46u8) || (offset - start == 2u64 && path[start] == 46u8 && path[start + 1u64] == 46u8) ->
+            false,
         offset == path.length -> true,
         _ -> relative_path(path, offset + 1, offset + 1)
     }

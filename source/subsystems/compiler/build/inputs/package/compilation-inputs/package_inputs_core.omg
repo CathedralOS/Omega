@@ -5,6 +5,7 @@
 //
 // Mirrors `source-rust/subsystems/compiler/build/inputs/package/package.rs`.
 
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 use {build_package_entries_and_bindings}/package_build_entries.omg as entries;
 use {wire}/hashes/digest_encoder.omg as dde;
 
@@ -116,25 +117,15 @@ machine digest32_eq(
     left_slice: @[u8; 32],
     bytes: @[u8; 32]
 ) -> bool8 {
-    walk(left_slice, bytes, 0u64)
-
-    machine walk(
-        left_slice: @[u8; 32],
-        bytes: @[u8; 32],
-        index: u64
-    ) -> bool8
-        requires index <= 32u64
-        terminates by 32u64 - index {
-        transition index == 32u64 {
-            true -> true,
-            false -> {
-                transition left_slice[index] != bytes[index] {
-                    true -> false,
-                    false -> walk(left_slice, bytes, index + 1u64)
-                }
-            }
-        }
-    }
+    let left_bytes: [u8; 32] = $left_slice;
+    let right_bytes: [u8; 32] = $bytes;
+    |byte_obs|::load_u64_le(@left_bytes[..], 0u64) == |byte_obs|::load_u64_le(@right_bytes[..], 0u64) && |byte_obs|::load_u64_le(@left_bytes[..], 8u64) == |byte_obs|::load_u64_le(
+        @right_bytes[..],
+        8u64
+    ) && |byte_obs|::load_u64_le(@left_bytes[..], 16u64) == |byte_obs|::load_u64_le(@right_bytes[..], 16u64) && |byte_obs|::load_u64_le(@left_bytes[..], 24u64) == |byte_obs|::load_u64_le(
+        @right_bytes[..],
+        24u64
+    )
 }
 
 public machine name_spans_equal(
@@ -142,42 +133,35 @@ public machine name_spans_equal(
     left: NameSpan,
     right: NameSpan
 ) -> bool8 {
-    transition left.len != right.len {
-        true -> false,
-        false -> {
-            transition left.offset <= pool.length && right.offset <= pool.length {
-                false -> false,
-                true -> {
-                    transition left.len <= pool.length - left.offset && right.len <= pool.length - right.offset {
-                        false -> false,
-                        true -> walk(pool, left.offset, right.offset, left.len, 0u64)
-                    }
-                }
-            }
-        }
+    transition left.len == right.len && left.offset <= pool.length && right.offset <= pool.length && left.len <= pool.length - left.offset && right.len <= pool.length - right.offset {
+        false -> false,
+        true -> walk(@pool[left.offset..left.offset + left.len], @pool[right.offset..right.offset + right.len], 0u64)
     }
 
     machine walk(
-        pool: @[u8],
-        a_off: u64,
-        b_off: u64,
-        byte_length: u64,
-        index: u64
+        left_bytes: @[u8],
+        right_bytes: @[u8],
+        byte_index: u64
     ) -> bool8
-        requires a_off <= pool.length
-        requires b_off <= pool.length
-        requires byte_length <= pool.length - a_off
-        requires byte_length <= pool.length - b_off
-        requires index <= byte_length
-        terminates by byte_length - index {
-        transition index == byte_length {
-            true -> true,
-            false -> {
-                transition pool[a_off + index] != pool[b_off + index] {
-                    true -> false,
-                    false -> walk(pool, a_off, b_off, byte_length, index + 1u64)
+        requires left_bytes.length == right_bytes.length && byte_index <= left_bytes.length
+        terminates by left_bytes.length - byte_index {
+        transition {
+            byte_index >= left_bytes.length -> true,
+            left_bytes.length >= 8u64 && byte_index <= left_bytes.length - 8u64 ->
+                match |byte_obs|::load_u64_le(left_bytes, byte_index) == |byte_obs|::load_u64_le(right_bytes, byte_index) {
+                    true -> walk(left_bytes, right_bytes, byte_index + 8u64),
+                    false -> false
+                },
+            left_bytes.length >= 4u64 && byte_index <= left_bytes.length - 4u64 ->
+                match |byte_obs|::load_u32_le(left_bytes, byte_index) == |byte_obs|::load_u32_le(right_bytes, byte_index) {
+                    true -> walk(left_bytes, right_bytes, byte_index + 4u64),
+                    false -> false
+                },
+            _ ->
+                match left_bytes[byte_index] == right_bytes[byte_index] {
+                    true -> walk(left_bytes, right_bytes, byte_index + 1u64),
+                    false -> false
                 }
-            }
         }
     }
 }

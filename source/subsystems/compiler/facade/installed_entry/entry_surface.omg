@@ -22,7 +22,6 @@ public data Surface {
 
 data Method [copy] {
     requirement: u32;
-    parameters: [u32; |methods|::MAX_ENTRY_PARAMETERS];
     result: u32;
     ok: bool8;
 }
@@ -42,11 +41,12 @@ machine intern(
 
 machine collect(
     table: @mutable |ids|::ProviderIdentityTable,
-    row: @|methods|::Method
+    row: @|methods|::Method,
+    params: @mutable [u32]
 ) -> Method {
     mutable item: Method = Method { .. };
     item.requirement = intern(table, |text|::text(@row.requirement));
-    let complete: bool8 = collect_parameters(table, row, @mutable item, 0);
+    let complete: bool8 = row.parameter_count == params.length && collect_parameters(table, row, params, 0);
     let result: @[u8] = |text|::text(@row.result);
     item.result = intern(table, result);
     item.ok = row.closed && |targets|::bytes_eq(|text|::text(@row.name), "enter") && item.requirement != 0 && complete && (result.length == 0
@@ -57,20 +57,20 @@ machine collect(
 machine collect_parameters(
     table: @mutable |ids|::ProviderIdentityTable,
     row: @|methods|::Method,
-    item: @mutable Method,
+    params: @mutable [u32],
     index: u64
 ) -> bool8
-    requires index <= |methods|::MAX_ENTRY_PARAMETERS
-    terminates by |methods|::MAX_ENTRY_PARAMETERS - index {
+    requires index <= params.length
+    terminates by params.length - index {
     transition {
-        index == row.parameter_count -> true,
-        index >= |methods|::MAX_ENTRY_PARAMETERS -> false,
+        index == params.length -> true,
+        index >= row.parameters.length -> false,
         _ -> {
             let parameter: u32 = intern(table, |text|::text(@row.parameters[index]));
-            item.parameters[index] = parameter;
+            params[index] = parameter;
             transition parameter == 0 {
                 true -> false,
-                false -> collect_parameters(table, row, item, index + 1)
+                false -> collect_parameters(table, row, params, index + 1)
             }
         }
     }
@@ -112,6 +112,57 @@ machine before(
     }
 }
 
+machine encode_with_params(
+    path: @[u8],
+    application: @[u8],
+    calling: @|text|::Receiver,
+    entries: @|methods|::Entries,
+    output: @mutable [u8],
+    param_slots: @mutable [u32],
+    physical_param_count: u64
+) -> u64
+    requires physical_param_count <= param_slots.length
+    reaches |vm|::OsPageMemory {
+    mutable table: |ids|::ProviderIdentityTable;
+    |ids|::provider_table_init(@mutable table);
+    let physical: Method = collect(@mutable table, @entries.items[0], @mutable param_slots[..physical_param_count]);
+    let semantic: Method = collect(@mutable table, @entries.items[1], @mutable param_slots[physical_param_count..]);
+    let root: |receiver|::Receiver = register(@mutable table, application, path);
+    let first: |receiver|::Receiver = parent(@mutable table, |text|::text(@entries.items[1].owner));
+    let second: |receiver|::Receiver = parent(@mutable table, |text|::text(@entries.items[0].owner));
+    let argument: u32 = intern(@mutable table, |text|::text(@calling.argument));
+    let policy: |receiver|::Receiver = register(@mutable table, |text|::text(@calling.application), "Calling");
+    transition {
+        !physical.ok || !semantic.ok || argument == 0 || root.trait_name == 0 -> 0,
+        root.application == 0 || policy.application == 0 || first.application == 0 || second.application == 0 -> 0,
+        !before(@table, policy.trait_name, first.trait_name) || !before(@table, first.trait_name, second.trait_name) -> 0,
+        !before(@table, semantic.requirement, physical.requirement) -> 0,
+        _ -> {
+            let header: |wire|::WireCursor = write_header(output, @table, root.trait_name);
+            let requirements: [u32; 2] = [semantic.requirement, physical.requirement];
+            let args: [u32; 1] = [argument];
+            let none: @[u32] = @args[..0];
+            mutable cursor: |wire|::WireCursor = header;
+            transition {
+                header.code != |wire|::OK -> 0,
+                !write_receiver(output, @mutable cursor, @root, none, @requirements[..]) -> 0,
+                !write_receiver(output, @mutable cursor, @policy, @args[..], none) -> 0,
+                !write_receiver(output, @mutable cursor, @first, none, @requirements[..1]) -> 0,
+                !write_receiver(output, @mutable cursor, @second, none, @requirements[1..]) -> 0,
+                _ -> {
+                    cursor = |wire|::write_u32_le(output, cursor.offset, entries.count as u32);
+                    transition {
+                        cursor.code != |wire|::OK -> 0,
+                        !write_method(output, @mutable cursor, @entries.items[0], physical, @param_slots[..physical_param_count]) -> 0,
+                        !write_method(output, @mutable cursor, @entries.items[1], semantic, @param_slots[physical_param_count..]) -> 0,
+                        _ -> cursor.offset
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine encode(
     path: @[u8],
     application: @[u8],
@@ -120,43 +171,33 @@ public machine encode(
     output: @mutable [u8]
 ) -> u64
     reaches |vm|::OsPageMemory {
-    transition entries.count == 2 {
+    let p0_count: u64 = entries.items[0].parameter_count;
+    let p1_count: u64 = entries.items[1].parameter_count;
+    transition entries.count == 2 && p0_count <= entries.items[0].parameters.length && p1_count <= entries.items[1].parameters.length && p0_count <= 0x7FFF_FFFF_FFFF_FFFFu64 - p1_count {
         false -> 0,
         true -> {
-            mutable table: |ids|::ProviderIdentityTable;
-            |ids|::provider_table_init(@mutable table);
-            let physical: Method = collect(@mutable table, @entries.items[0]);
-            let semantic: Method = collect(@mutable table, @entries.items[1]);
-            let root: |receiver|::Receiver = register(@mutable table, application, path);
-            let first: |receiver|::Receiver = parent(@mutable table, |text|::text(@entries.items[1].owner));
-            let second: |receiver|::Receiver = parent(@mutable table, |text|::text(@entries.items[0].owner));
-            let argument: u32 = intern(@mutable table, |text|::text(@calling.argument));
-            let policy: |receiver|::Receiver = register(@mutable table, |text|::text(@calling.application), "Calling");
-            transition {
-                !physical.ok || !semantic.ok || argument == 0 || root.trait_name == 0 -> 0,
-                root.application == 0 || policy.application == 0 || first.application == 0 || second.application == 0 -> 0,
-                !before(@table, policy.trait_name, first.trait_name) || !before(@table, first.trait_name, second.trait_name) -> 0,
-                !before(@table, semantic.requirement, physical.requirement) -> 0,
-                _ -> {
-                    let header: |wire|::WireCursor = write_header(output, @table, root.trait_name);
-                    let requirements: [u32; 2] = [semantic.requirement, physical.requirement];
-                    let args: [u32; 1] = [argument];
-                    let none: @[u32] = @args[..0];
-                    mutable cursor: |wire|::WireCursor = header;
-                    transition {
-                        header.code != |wire|::OK -> 0,
-                        !write_receiver(output, @mutable cursor, @root, none, @requirements[..]) -> 0,
-                        !write_receiver(output, @mutable cursor, @policy, @args[..], none) -> 0,
-                        !write_receiver(output, @mutable cursor, @first, none, @requirements[..1]) -> 0,
-                        !write_receiver(output, @mutable cursor, @second, none, @requirements[1..]) -> 0,
-                        _ -> {
-                            cursor = |wire|::write_u32_le(output, cursor.offset, entries.count as u32);
-                            transition {
-                                cursor.code != |wire|::OK -> 0,
-                                !write_method(output, @mutable cursor, @entries.items[0], physical) -> 0,
-                                !write_method(output, @mutable cursor, @entries.items[1], semantic) -> 0,
-                                _ -> cursor.offset
-                            }
+            let total_params: u64 = p0_count + p1_count;
+            let initial_cap: u64 = match total_params > 0u64 {
+                true -> total_params,
+                false -> 1u64
+            };
+            transition |dynamic_buffer|::allocate::<u32>(initial_cap) {
+                |dynamic_buffer|::CreateOutcome::Failed -> 0,
+                |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+                    mutable param_buf: |dynamic_buffer|::DynamicBuffer<u32> = move buffer;
+                    transition |dynamic_buffer|::resize_zeroed_in_place::<u32>(@mutable param_buf, total_params) {
+                        false -> {
+                            |dynamic_buffer|::release::<u32>(move param_buf);
+                            0
+                        },
+                        true -> {
+                            let param_slice: @mutable [u32] = |dynamic_buffer|::as_mut_slice::<u32>(@mutable param_buf);
+                            let written: u64 = match p0_count <= param_slice.length {
+                                true -> encode_with_params(path, application, calling, entries, output, param_slice, p0_count),
+                                false -> 0
+                            };
+                            |dynamic_buffer|::release::<u32>(move param_buf);
+                            written
                         }
                     }
                 }
@@ -246,10 +287,11 @@ machine write_method(
     output: @mutable [u8],
     cursor: @mutable |wire|::WireCursor,
     row: @|methods|::Method,
-    item: Method
+    item: Method,
+    params: @[u32]
 ) -> bool8 {
     let count: u64 = row.parameter_count;
-    transition count <= item.parameters.length {
+    transition count <= params.length {
         false -> false,
         true -> {
             let header: |method|::Header = |method|::Header {
@@ -265,7 +307,7 @@ machine write_method(
                 @header,
                 |text|::text(@row.name),
                 |text|::text(@row.owner),
-                @item.parameters[..count]
+                @params[..count]
             );
             transition start.code == |wire|::OK {
                 false -> false,
