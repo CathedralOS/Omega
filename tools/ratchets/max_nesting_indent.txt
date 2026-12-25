@@ -350,7 +350,6 @@
 84 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/branches/x86_branch_relaxation.omg
 64 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/encoding/body-encoding/body_encoding.omg
 52 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/encoding/publication_and_control_encoding.omg
-96 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/functions/exit-contract/exit_contract.omg
 80 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/functions/frame-application/frame_application.omg
 72 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/layout/ordinary-layout-and-fallthrough/ordinary_fixups_and_fallthrough.omg
 56 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/encoding-and-layout/layout/pgo-layout/pgo_layout.omg
@@ -403,7 +402,6 @@
 68 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-pe/unwind/records.omg
 64 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image-pe/unwind/unwind.omg
 92 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image/final_image/exports_and_layout.omg
-96 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image/final_image/placed_region_inventories.omg
 60 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image/final_image/symbol_digest_and_builder.omg
 64 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image/imports_and_thunks.omg
 60 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image/relocations.omg

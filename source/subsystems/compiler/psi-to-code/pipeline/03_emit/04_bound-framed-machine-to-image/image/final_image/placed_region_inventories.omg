@@ -520,150 +520,118 @@ machine place_exec_walk_loop(
                     }
             },
         true -> {
-            let spec_idx: u64 = match use_order {
+            let spec_index: u64 = match use_order {
                 false -> index,
                 true -> order[index]
             };
-            match spec_idx < specs.length {
+            match spec_index < specs.length {
                 false -> PlaceWalkState {
                         status: INV_ERR_CAPACITY,
                         region_count: region_count,
                         gap_count: gap_count
                     },
                 true -> {
-                    let spec: FinalExecutableRegionSpec = specs[spec_idx];
-                    match !valid_exec_origin(spec.origin) {
-                        true -> PlaceWalkState {
+                    let spec: FinalExecutableRegionSpec = specs[spec_index];
+                    match {
+                        !valid_exec_origin(spec.origin) -> PlaceWalkState {
                                 status: INV_ERR_INVALID_ORIGIN,
                                 region_count: region_count,
                                 gap_count: gap_count
                             },
-                        false ->
-                            match spec.symbol_start > symbol_pool.length || spec.symbol_len > symbol_pool.length - spec.symbol_start {
-                                true -> PlaceWalkState {
-                                        status: INV_ERR_INVALID_SYMBOL_SPAN,
+                        spec.symbol_start > symbol_pool.length || spec.symbol_len > symbol_pool.length - spec.symbol_start ->
+                            PlaceWalkState {
+                                status: INV_ERR_INVALID_SYMBOL_SPAN,
+                                region_count: region_count,
+                                gap_count: gap_count
+                            },
+                        spec.byte_count == 0u64 -> PlaceWalkState {
+                                status: INV_ERR_ZERO_WIDTH,
+                                region_count: region_count,
+                                gap_count: gap_count
+                            },
+                        spec.section_offset > U64_MAX - spec.byte_count ->
+                            PlaceWalkState {
+                                status: INV_ERR_RANGE_OVERFLOW,
+                                region_count: region_count,
+                                gap_count: gap_count
+                            },
+                        spec.section_offset > text_bytes.length || spec.byte_count > text_bytes.length - spec.section_offset ->
+                            PlaceWalkState {
+                                status: INV_ERR_EXCEEDS_BYTES,
+                                region_count: region_count,
+                                gap_count: gap_count
+                            },
+                        spec.section_offset < cursor -> PlaceWalkState {
+                                status: INV_ERR_OVERLAP_OR_ORDER,
+                                region_count: region_count,
+                                gap_count: gap_count
+                            },
+                        _ -> {
+                            let need_gap: bool8 = spec.section_offset > cursor;
+                            let gap_status: u8 = match need_gap {
+                                false -> INV_OK,
+                                true -> push_gap_slice(enc, gap_domain, base_address, text_bytes, cursor, spec.section_offset - cursor, out_gaps, gap_count)
+                            };
+                            let next_gap_count: u64 = match need_gap && gap_count < out_gaps.length {
+                                false -> gap_count,
+                                true -> gap_count + 1u64
+                            };
+                            match {
+                                gap_status != INV_OK -> PlaceWalkState {
+                                        status: gap_status,
                                         region_count: region_count,
                                         gap_count: gap_count
                                     },
-                                false ->
-                                    match spec.byte_count == 0u64 {
-                                        true -> PlaceWalkState {
-                                                status: INV_ERR_ZERO_WIDTH,
-                                                region_count: region_count,
-                                                gap_count: gap_count
-                                            },
-                                        false ->
-                                            match spec.section_offset > U64_MAX - spec.byte_count {
-                                                true -> PlaceWalkState {
-                                                        status: INV_ERR_RANGE_OVERFLOW,
-                                                        region_count: region_count,
-                                                        gap_count: gap_count
-                                                    },
-                                                false ->
-                                                    match spec.section_offset > text_bytes.length || spec.byte_count > text_bytes.length - spec.section_offset {
-                                                        true ->
-                                                            PlaceWalkState {
-                                                                status: INV_ERR_EXCEEDS_BYTES,
-                                                                region_count: region_count,
-                                                                gap_count: gap_count
-                                                            },
-                                                        false ->
-                                                            match spec.section_offset < cursor {
-                                                                true ->
-                                                                    PlaceWalkState {
-                                                                        status: INV_ERR_OVERLAP_OR_ORDER,
-                                                                        region_count: region_count,
-                                                                        gap_count: gap_count
-                                                                    },
-                                                                false -> {
-                                                                    let need_gap: bool8 = spec.section_offset > cursor;
-                                                                    let gap_st: u8 = match need_gap {
-                                                                        false -> INV_OK,
-                                                                        true ->
-                                                                            push_gap_slice(
-                                                                                enc,
-                                                                                gap_domain,
-                                                                                base_address,
-                                                                                text_bytes,
-                                                                                cursor,
-                                                                                spec.section_offset - cursor,
-                                                                                out_gaps,
-                                                                                gap_count
-                                                                            )
-                                                                    };
-                                                                    match gap_st != INV_OK {
-                                                                        true ->
-                                                                            PlaceWalkState {
-                                                                                status: gap_st,
-                                                                                region_count: region_count,
-                                                                                gap_count: gap_count
-                                                                            },
-                                                                        false -> {
-                                                                            let next_gap_count: u64 = match need_gap && gap_count < out_gaps.length {
-                                                                                false -> gap_count,
-                                                                                true -> gap_count + 1u64
-                                                                            };
-                                                                            match spec.section_offset > U64_MAX - base_address {
-                                                                                true ->
-                                                                                    PlaceWalkState {
-                                                                                        status: INV_ERR_ADDRESS_OVERFLOW,
-                                                                                        region_count: region_count,
-                                                                                        gap_count: next_gap_count
-                                                                                    },
-                                                                                false ->
-                                                                                    match region_count >= out_regions.length {
-                                                                                        true ->
-                                                                                            PlaceWalkState {
-                                                                                                status: INV_ERR_CAPACITY,
-                                                                                                region_count: region_count,
-                                                                                                gap_count: next_gap_count
-                                                                                            },
-                                                                                        false -> {
-                                                                                            let end_off: u64 = spec.section_offset + spec.byte_count;
-                                                                                            let rs: @[u8] = @text_bytes[spec.section_offset..end_off];
-                                                                                            out_regions[region_count] = PlacedExecutableRegionRow {
-                                                                                                origin: spec.origin,
-                                                                                                section_offset: spec.section_offset,
-                                                                                                address: base_address + spec.section_offset,
-                                                                                                byte_count: spec.byte_count,
-                                                                                                byte_digest: digest_domain_bytes(enc, region_domain, rs),
-                                                                                                byte_report_fingerprint: byte_report_fp(rs),
-                                                                                                symbol_start: spec.symbol_start,
-                                                                                                symbol_len: spec.symbol_len,
-                                                                                                has_footprint: spec.has_footprint,
-                                                                                                footprint_digest: spec.footprint_digest,
-                                                                                                footprint_report_fingerprint: spec.footprint_report_fingerprint,
-                                                                                                has_entry_effects: spec.has_entry_effects,
-                                                                                                entry_effects_digest: spec.entry_effects_digest
-                                                                                            };
-                                                                                            place_exec_walk_loop(
-                                                                                                enc,
-                                                                                                region_domain,
-                                                                                                gap_domain,
-                                                                                                base_address,
-                                                                                                text_bytes,
-                                                                                                specs,
-                                                                                                symbol_pool,
-                                                                                                use_order,
-                                                                                                order,
-                                                                                                index + 1u64,
-                                                                                                end_off,
-                                                                                                out_regions,
-                                                                                                region_count + 1u64,
-                                                                                                out_gaps,
-                                                                                                next_gap_count
-                                                                                            )
-                                                                                        }
-                                                                                    }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                    }
-                                            }
-                                    }
+                                spec.section_offset > U64_MAX - base_address ->
+                                    PlaceWalkState {
+                                        status: INV_ERR_ADDRESS_OVERFLOW,
+                                        region_count: region_count,
+                                        gap_count: next_gap_count
+                                    },
+                                region_count >= out_regions.length ->
+                                    PlaceWalkState {
+                                        status: INV_ERR_CAPACITY,
+                                        region_count: region_count,
+                                        gap_count: next_gap_count
+                                    },
+                                _ -> {
+                                    let end_offset: u64 = spec.section_offset + spec.byte_count;
+                                    let region_slice: @[u8] = @text_bytes[spec.section_offset..end_offset];
+                                    out_regions[region_count] = PlacedExecutableRegionRow {
+                                        origin: spec.origin,
+                                        section_offset: spec.section_offset,
+                                        address: base_address + spec.section_offset,
+                                        byte_count: spec.byte_count,
+                                        byte_digest: digest_domain_bytes(enc, region_domain, region_slice),
+                                        byte_report_fingerprint: byte_report_fp(region_slice),
+                                        symbol_start: spec.symbol_start,
+                                        symbol_len: spec.symbol_len,
+                                        has_footprint: spec.has_footprint,
+                                        footprint_digest: spec.footprint_digest,
+                                        footprint_report_fingerprint: spec.footprint_report_fingerprint,
+                                        has_entry_effects: spec.has_entry_effects,
+                                        entry_effects_digest: spec.entry_effects_digest
+                                    };
+                                    place_exec_walk_loop(
+                                        enc,
+                                        region_domain,
+                                        gap_domain,
+                                        base_address,
+                                        text_bytes,
+                                        specs,
+                                        symbol_pool,
+                                        use_order,
+                                        order,
+                                        index + 1u64,
+                                        end_offset,
+                                        out_regions,
+                                        region_count + 1u64,
+                                        out_gaps,
+                                        next_gap_count
+                                    )
+                                }
                             }
+                        }
                     }
                 }
             }
@@ -892,133 +860,102 @@ machine replay_exec_regions_loop(
             },
         true -> {
             let row: PlacedExecutableRegionRow = regions[index];
-            match !valid_exec_origin(row.origin) {
-                true -> ReplayWalkState {
+            match {
+                !valid_exec_origin(row.origin) -> ReplayWalkState {
                         status: INV_ERR_INVALID_ORIGIN,
                         gap_index: gap_index,
                         gaps_ok: gaps_ok
                     },
-                false ->
-                    match row.symbol_start > symbol_pool.length || row.symbol_len > symbol_pool.length - row.symbol_start {
-                        true -> ReplayWalkState {
-                                status: INV_ERR_INVALID_SYMBOL_SPAN,
+                row.symbol_start > symbol_pool.length || row.symbol_len > symbol_pool.length - row.symbol_start ->
+                    ReplayWalkState {
+                        status: INV_ERR_INVALID_SYMBOL_SPAN,
+                        gap_index: gap_index,
+                        gaps_ok: gaps_ok
+                    },
+                row.byte_count == 0u64 -> ReplayWalkState {
+                        status: INV_ERR_ZERO_WIDTH,
+                        gap_index: gap_index,
+                        gaps_ok: gaps_ok
+                    },
+                row.section_offset > text_bytes.length || row.byte_count > text_bytes.length - row.section_offset ->
+                    ReplayWalkState {
+                        status: INV_ERR_EXCEEDS_BYTES,
+                        gap_index: gap_index,
+                        gaps_ok: gaps_ok
+                    },
+                row.section_offset < cursor -> ReplayWalkState {
+                        status: INV_ERR_OVERLAP_OR_ORDER,
+                        gap_index: gap_index,
+                        gaps_ok: gaps_ok
+                    },
+                _ -> {
+                    let need_gap: bool8 = row.section_offset > cursor;
+                    let gap_status: u8 = match need_gap {
+                        false -> INV_OK,
+                        true -> gap_matches_exact(enc, gap_domain, base_address, text_bytes, cursor, row.section_offset - cursor, gaps, gap_index, gaps_ok)
+                    };
+                    let next_gap_index: u64 = match need_gap && gap_index < gaps.length {
+                        false -> gap_index,
+                        true -> gap_index + 1u64
+                    };
+                    let next_gaps_ok: bool8 = match need_gap {
+                        false -> gaps_ok,
+                        true -> gaps_ok && gap_status == INV_OK
+                    };
+                    match {
+                        gap_status == INV_ERR_ADDRESS_OVERFLOW -> ReplayWalkState {
+                                status: INV_ERR_ADDRESS_OVERFLOW,
                                 gap_index: gap_index,
-                                gaps_ok: gaps_ok
+                                gaps_ok: false
                             },
-                        false ->
-                            match row.byte_count == 0u64 {
-                                true -> ReplayWalkState {
-                                        status: INV_ERR_ZERO_WIDTH,
-                                        gap_index: gap_index,
-                                        gaps_ok: gaps_ok
+                        row.section_offset > U64_MAX - base_address ->
+                            ReplayWalkState {
+                                status: INV_ERR_ADDRESS_OVERFLOW,
+                                gap_index: next_gap_index,
+                                gaps_ok: next_gaps_ok
+                            },
+                        row.address != base_address + row.section_offset ->
+                            ReplayWalkState {
+                                status: INV_ERR_REGION_ADDRESS_MISMATCH,
+                                gap_index: next_gap_index,
+                                gaps_ok: next_gaps_ok
+                            },
+                        _ -> {
+                            let end_offset: u64 = row.section_offset + row.byte_count;
+                            let region_slice: @[u8] = @text_bytes[row.section_offset..end_offset];
+                            let expected_digest: [u8; 32] = digest_domain_bytes(enc, region_domain, region_slice);
+                            match {
+                                !inv_digest32_eq(row.byte_digest, expected_digest) ->
+                                    ReplayWalkState {
+                                        status: INV_ERR_REGION_DIGEST_MISMATCH,
+                                        gap_index: next_gap_index,
+                                        gaps_ok: next_gaps_ok
                                     },
-                                false ->
-                                    match row.section_offset > text_bytes.length || row.byte_count > text_bytes.length - row.section_offset {
-                                        true -> ReplayWalkState {
-                                                status: INV_ERR_EXCEEDS_BYTES,
-                                                gap_index: gap_index,
-                                                gaps_ok: gaps_ok
-                                            },
-                                        false ->
-                                            match row.section_offset < cursor {
-                                                true -> ReplayWalkState {
-                                                        status: INV_ERR_OVERLAP_OR_ORDER,
-                                                        gap_index: gap_index,
-                                                        gaps_ok: gaps_ok
-                                                    },
-                                                false -> {
-                                                    let need_gap: bool8 = row.section_offset > cursor;
-                                                    let gst: u8 = match need_gap {
-                                                        false -> INV_OK,
-                                                        true ->
-                                                            gap_matches_exact(
-                                                                enc,
-                                                                gap_domain,
-                                                                base_address,
-                                                                text_bytes,
-                                                                cursor,
-                                                                row.section_offset - cursor,
-                                                                gaps,
-                                                                gap_index,
-                                                                gaps_ok
-                                                            )
-                                                    };
-                                                    match gst == INV_ERR_ADDRESS_OVERFLOW {
-                                                        true -> ReplayWalkState {
-                                                                status: INV_ERR_ADDRESS_OVERFLOW,
-                                                                gap_index: gap_index,
-                                                                gaps_ok: false
-                                                            },
-                                                        false -> {
-                                                            let next_gap_idx: u64 = match need_gap && gap_index < gaps.length {
-                                                                false -> gap_index,
-                                                                true -> gap_index + 1u64
-                                                            };
-                                                            let next_gaps_ok: bool8 = match need_gap {
-                                                                false -> gaps_ok,
-                                                                true -> gaps_ok && gst == INV_OK
-                                                            };
-                                                            match row.section_offset > U64_MAX - base_address {
-                                                                true ->
-                                                                    ReplayWalkState {
-                                                                        status: INV_ERR_ADDRESS_OVERFLOW,
-                                                                        gap_index: next_gap_idx,
-                                                                        gaps_ok: next_gaps_ok
-                                                                    },
-                                                                false ->
-                                                                    match row.address != base_address + row.section_offset {
-                                                                        true ->
-                                                                            ReplayWalkState {
-                                                                                status: INV_ERR_REGION_ADDRESS_MISMATCH,
-                                                                                gap_index: next_gap_idx,
-                                                                                gaps_ok: next_gaps_ok
-                                                                            },
-                                                                        false -> {
-                                                                            let end_off: u64 = row.section_offset + row.byte_count;
-                                                                            let rs: @[u8] = @text_bytes[row.section_offset..end_off];
-                                                                            let expected_dig: [u8; 32] = digest_domain_bytes(enc, region_domain, rs);
-                                                                            match !inv_digest32_eq(row.byte_digest, expected_dig) {
-                                                                                true ->
-                                                                                    ReplayWalkState {
-                                                                                        status: INV_ERR_REGION_DIGEST_MISMATCH,
-                                                                                        gap_index: next_gap_idx,
-                                                                                        gaps_ok: next_gaps_ok
-                                                                                    },
-                                                                                false ->
-                                                                                    match row.byte_report_fingerprint != byte_report_fp(rs) {
-                                                                                        true ->
-                                                                                            ReplayWalkState {
-                                                                                                status: INV_ERR_REGION_FP_MISMATCH,
-                                                                                                gap_index: next_gap_idx,
-                                                                                                gaps_ok: next_gaps_ok
-                                                                                            },
-                                                                                        false ->
-                                                                                            replay_exec_regions_loop(
-                                                                                                enc,
-                                                                                                region_domain,
-                                                                                                gap_domain,
-                                                                                                base_address,
-                                                                                                text_bytes,
-                                                                                                regions,
-                                                                                                symbol_pool,
-                                                                                                gaps,
-                                                                                                index + 1u64,
-                                                                                                end_off,
-                                                                                                next_gap_idx,
-                                                                                                next_gaps_ok
-                                                                                            )
-                                                                                    }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                    }
+                                row.byte_report_fingerprint != byte_report_fp(region_slice) ->
+                                    ReplayWalkState {
+                                        status: INV_ERR_REGION_FP_MISMATCH,
+                                        gap_index: next_gap_index,
+                                        gaps_ok: next_gaps_ok
+                                    },
+                                _ ->
+                                    replay_exec_regions_loop(
+                                        enc,
+                                        region_domain,
+                                        gap_domain,
+                                        base_address,
+                                        text_bytes,
+                                        regions,
+                                        symbol_pool,
+                                        gaps,
+                                        index + 1u64,
+                                        end_offset,
+                                        next_gap_index,
+                                        next_gaps_ok
+                                    )
                             }
+                        }
                     }
+                }
             }
         }
     }
@@ -1303,145 +1240,113 @@ machine place_data_walk_loop(
                     }
             },
         true -> {
-            let spec_idx: u64 = match use_order {
+            let spec_index: u64 = match use_order {
                 false -> index,
                 true -> order[index]
             };
-            match spec_idx < specs.length {
+            match spec_index < specs.length {
                 false -> PlaceWalkState {
                         status: INV_ERR_CAPACITY,
                         region_count: region_count,
                         gap_count: gap_count
                     },
                 true -> {
-                    let spec: FinalDataRegionSpec = specs[spec_idx];
-                    match !valid_data_origin(spec.origin) {
-                        true -> PlaceWalkState {
+                    let spec: FinalDataRegionSpec = specs[spec_index];
+                    match {
+                        !valid_data_origin(spec.origin) -> PlaceWalkState {
                                 status: INV_ERR_INVALID_ORIGIN,
                                 region_count: region_count,
                                 gap_count: gap_count
                             },
-                        false ->
-                            match spec.symbol_start > symbol_pool.length || spec.symbol_len > symbol_pool.length - spec.symbol_start {
-                                true -> PlaceWalkState {
-                                        status: INV_ERR_INVALID_SYMBOL_SPAN,
+                        spec.symbol_start > symbol_pool.length || spec.symbol_len > symbol_pool.length - spec.symbol_start ->
+                            PlaceWalkState {
+                                status: INV_ERR_INVALID_SYMBOL_SPAN,
+                                region_count: region_count,
+                                gap_count: gap_count
+                            },
+                        spec.byte_count == 0u64 -> PlaceWalkState {
+                                status: INV_ERR_ZERO_WIDTH,
+                                region_count: region_count,
+                                gap_count: gap_count
+                            },
+                        spec.section_offset > U64_MAX - spec.byte_count ->
+                            PlaceWalkState {
+                                status: INV_ERR_RANGE_OVERFLOW,
+                                region_count: region_count,
+                                gap_count: gap_count
+                            },
+                        spec.section_offset > data_bytes.length || spec.byte_count > data_bytes.length - spec.section_offset ->
+                            PlaceWalkState {
+                                status: INV_ERR_EXCEEDS_BYTES,
+                                region_count: region_count,
+                                gap_count: gap_count
+                            },
+                        spec.section_offset < cursor -> PlaceWalkState {
+                                status: INV_ERR_OVERLAP_OR_ORDER,
+                                region_count: region_count,
+                                gap_count: gap_count
+                            },
+                        _ -> {
+                            let need_gap: bool8 = spec.section_offset > cursor;
+                            let gap_status: u8 = match need_gap {
+                                false -> INV_OK,
+                                true -> push_gap_slice(enc, gap_domain, base_address, data_bytes, cursor, spec.section_offset - cursor, out_gaps, gap_count)
+                            };
+                            let next_gap_count: u64 = match need_gap && gap_count < out_gaps.length {
+                                false -> gap_count,
+                                true -> gap_count + 1u64
+                            };
+                            match {
+                                gap_status != INV_OK -> PlaceWalkState {
+                                        status: gap_status,
                                         region_count: region_count,
                                         gap_count: gap_count
                                     },
-                                false ->
-                                    match spec.byte_count == 0u64 {
-                                        true -> PlaceWalkState {
-                                                status: INV_ERR_ZERO_WIDTH,
-                                                region_count: region_count,
-                                                gap_count: gap_count
-                                            },
-                                        false ->
-                                            match spec.section_offset > U64_MAX - spec.byte_count {
-                                                true -> PlaceWalkState {
-                                                        status: INV_ERR_RANGE_OVERFLOW,
-                                                        region_count: region_count,
-                                                        gap_count: gap_count
-                                                    },
-                                                false ->
-                                                    match spec.section_offset > data_bytes.length || spec.byte_count > data_bytes.length - spec.section_offset {
-                                                        true ->
-                                                            PlaceWalkState {
-                                                                status: INV_ERR_EXCEEDS_BYTES,
-                                                                region_count: region_count,
-                                                                gap_count: gap_count
-                                                            },
-                                                        false ->
-                                                            match spec.section_offset < cursor {
-                                                                true ->
-                                                                    PlaceWalkState {
-                                                                        status: INV_ERR_OVERLAP_OR_ORDER,
-                                                                        region_count: region_count,
-                                                                        gap_count: gap_count
-                                                                    },
-                                                                false -> {
-                                                                    let need_gap: bool8 = spec.section_offset > cursor;
-                                                                    let gap_st: u8 = match need_gap {
-                                                                        false -> INV_OK,
-                                                                        true ->
-                                                                            push_gap_slice(
-                                                                                enc,
-                                                                                gap_domain,
-                                                                                base_address,
-                                                                                data_bytes,
-                                                                                cursor,
-                                                                                spec.section_offset - cursor,
-                                                                                out_gaps,
-                                                                                gap_count
-                                                                            )
-                                                                    };
-                                                                    match gap_st != INV_OK {
-                                                                        true ->
-                                                                            PlaceWalkState {
-                                                                                status: gap_st,
-                                                                                region_count: region_count,
-                                                                                gap_count: gap_count
-                                                                            },
-                                                                        false -> {
-                                                                            let next_gap_count: u64 = match need_gap && gap_count < out_gaps.length {
-                                                                                false -> gap_count,
-                                                                                true -> gap_count + 1u64
-                                                                            };
-                                                                            match spec.section_offset > U64_MAX - base_address {
-                                                                                true ->
-                                                                                    PlaceWalkState {
-                                                                                        status: INV_ERR_ADDRESS_OVERFLOW,
-                                                                                        region_count: region_count,
-                                                                                        gap_count: next_gap_count
-                                                                                    },
-                                                                                false ->
-                                                                                    match region_count >= out_regions.length {
-                                                                                        true ->
-                                                                                            PlaceWalkState {
-                                                                                                status: INV_ERR_CAPACITY,
-                                                                                                region_count: region_count,
-                                                                                                gap_count: next_gap_count
-                                                                                            },
-                                                                                        false -> {
-                                                                                            let end_off: u64 = spec.section_offset + spec.byte_count;
-                                                                                            let rs: @[u8] = @data_bytes[spec.section_offset..end_off];
-                                                                                            out_regions[region_count] = PlacedDataRegionRow {
-                                                                                                origin: spec.origin,
-                                                                                                section_offset: spec.section_offset,
-                                                                                                address: base_address + spec.section_offset,
-                                                                                                byte_count: spec.byte_count,
-                                                                                                byte_digest: digest_domain_bytes(enc, region_domain, rs),
-                                                                                                byte_report_fingerprint: byte_report_fp(rs),
-                                                                                                symbol_start: spec.symbol_start,
-                                                                                                symbol_len: spec.symbol_len
-                                                                                            };
-                                                                                            place_data_walk_loop(
-                                                                                                enc,
-                                                                                                region_domain,
-                                                                                                gap_domain,
-                                                                                                base_address,
-                                                                                                data_bytes,
-                                                                                                specs,
-                                                                                                symbol_pool,
-                                                                                                use_order,
-                                                                                                order,
-                                                                                                index + 1u64,
-                                                                                                end_off,
-                                                                                                out_regions,
-                                                                                                region_count + 1u64,
-                                                                                                out_gaps,
-                                                                                                next_gap_count
-                                                                                            )
-                                                                                        }
-                                                                                    }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                    }
-                                            }
-                                    }
+                                spec.section_offset > U64_MAX - base_address ->
+                                    PlaceWalkState {
+                                        status: INV_ERR_ADDRESS_OVERFLOW,
+                                        region_count: region_count,
+                                        gap_count: next_gap_count
+                                    },
+                                region_count >= out_regions.length ->
+                                    PlaceWalkState {
+                                        status: INV_ERR_CAPACITY,
+                                        region_count: region_count,
+                                        gap_count: next_gap_count
+                                    },
+                                _ -> {
+                                    let end_offset: u64 = spec.section_offset + spec.byte_count;
+                                    let region_slice: @[u8] = @data_bytes[spec.section_offset..end_offset];
+                                    out_regions[region_count] = PlacedDataRegionRow {
+                                        origin: spec.origin,
+                                        section_offset: spec.section_offset,
+                                        address: base_address + spec.section_offset,
+                                        byte_count: spec.byte_count,
+                                        byte_digest: digest_domain_bytes(enc, region_domain, region_slice),
+                                        byte_report_fingerprint: byte_report_fp(region_slice),
+                                        symbol_start: spec.symbol_start,
+                                        symbol_len: spec.symbol_len
+                                    };
+                                    place_data_walk_loop(
+                                        enc,
+                                        region_domain,
+                                        gap_domain,
+                                        base_address,
+                                        data_bytes,
+                                        specs,
+                                        symbol_pool,
+                                        use_order,
+                                        order,
+                                        index + 1u64,
+                                        end_offset,
+                                        out_regions,
+                                        region_count + 1u64,
+                                        out_gaps,
+                                        next_gap_count
+                                    )
+                                }
                             }
+                        }
                     }
                 }
             }
@@ -1676,133 +1581,102 @@ machine replay_data_regions_loop(
             },
         true -> {
             let row: PlacedDataRegionRow = regions[index];
-            match !valid_data_origin(row.origin) {
-                true -> ReplayWalkState {
+            match {
+                !valid_data_origin(row.origin) -> ReplayWalkState {
                         status: INV_ERR_INVALID_ORIGIN,
                         gap_index: gap_index,
                         gaps_ok: gaps_ok
                     },
-                false ->
-                    match row.symbol_start > symbol_pool.length || row.symbol_len > symbol_pool.length - row.symbol_start {
-                        true -> ReplayWalkState {
-                                status: INV_ERR_INVALID_SYMBOL_SPAN,
+                row.symbol_start > symbol_pool.length || row.symbol_len > symbol_pool.length - row.symbol_start ->
+                    ReplayWalkState {
+                        status: INV_ERR_INVALID_SYMBOL_SPAN,
+                        gap_index: gap_index,
+                        gaps_ok: gaps_ok
+                    },
+                row.byte_count == 0u64 -> ReplayWalkState {
+                        status: INV_ERR_ZERO_WIDTH,
+                        gap_index: gap_index,
+                        gaps_ok: gaps_ok
+                    },
+                row.section_offset > data_bytes.length || row.byte_count > data_bytes.length - row.section_offset ->
+                    ReplayWalkState {
+                        status: INV_ERR_EXCEEDS_BYTES,
+                        gap_index: gap_index,
+                        gaps_ok: gaps_ok
+                    },
+                row.section_offset < cursor -> ReplayWalkState {
+                        status: INV_ERR_OVERLAP_OR_ORDER,
+                        gap_index: gap_index,
+                        gaps_ok: gaps_ok
+                    },
+                _ -> {
+                    let need_gap: bool8 = row.section_offset > cursor;
+                    let gap_status: u8 = match need_gap {
+                        false -> INV_OK,
+                        true -> gap_matches_exact(enc, gap_domain, base_address, data_bytes, cursor, row.section_offset - cursor, gaps, gap_index, gaps_ok)
+                    };
+                    let next_gap_index: u64 = match need_gap && gap_index < gaps.length {
+                        false -> gap_index,
+                        true -> gap_index + 1u64
+                    };
+                    let next_gaps_ok: bool8 = match need_gap {
+                        false -> gaps_ok,
+                        true -> gaps_ok && gap_status == INV_OK
+                    };
+                    match {
+                        gap_status == INV_ERR_ADDRESS_OVERFLOW -> ReplayWalkState {
+                                status: INV_ERR_ADDRESS_OVERFLOW,
                                 gap_index: gap_index,
-                                gaps_ok: gaps_ok
+                                gaps_ok: false
                             },
-                        false ->
-                            match row.byte_count == 0u64 {
-                                true -> ReplayWalkState {
-                                        status: INV_ERR_ZERO_WIDTH,
-                                        gap_index: gap_index,
-                                        gaps_ok: gaps_ok
+                        row.section_offset > U64_MAX - base_address ->
+                            ReplayWalkState {
+                                status: INV_ERR_ADDRESS_OVERFLOW,
+                                gap_index: next_gap_index,
+                                gaps_ok: next_gaps_ok
+                            },
+                        row.address != base_address + row.section_offset ->
+                            ReplayWalkState {
+                                status: INV_ERR_REGION_ADDRESS_MISMATCH,
+                                gap_index: next_gap_index,
+                                gaps_ok: next_gaps_ok
+                            },
+                        _ -> {
+                            let end_offset: u64 = row.section_offset + row.byte_count;
+                            let region_slice: @[u8] = @data_bytes[row.section_offset..end_offset];
+                            let expected_digest: [u8; 32] = digest_domain_bytes(enc, region_domain, region_slice);
+                            match {
+                                !inv_digest32_eq(row.byte_digest, expected_digest) ->
+                                    ReplayWalkState {
+                                        status: INV_ERR_REGION_DIGEST_MISMATCH,
+                                        gap_index: next_gap_index,
+                                        gaps_ok: next_gaps_ok
                                     },
-                                false ->
-                                    match row.section_offset > data_bytes.length || row.byte_count > data_bytes.length - row.section_offset {
-                                        true -> ReplayWalkState {
-                                                status: INV_ERR_EXCEEDS_BYTES,
-                                                gap_index: gap_index,
-                                                gaps_ok: gaps_ok
-                                            },
-                                        false ->
-                                            match row.section_offset < cursor {
-                                                true -> ReplayWalkState {
-                                                        status: INV_ERR_OVERLAP_OR_ORDER,
-                                                        gap_index: gap_index,
-                                                        gaps_ok: gaps_ok
-                                                    },
-                                                false -> {
-                                                    let need_gap: bool8 = row.section_offset > cursor;
-                                                    let gst: u8 = match need_gap {
-                                                        false -> INV_OK,
-                                                        true ->
-                                                            gap_matches_exact(
-                                                                enc,
-                                                                gap_domain,
-                                                                base_address,
-                                                                data_bytes,
-                                                                cursor,
-                                                                row.section_offset - cursor,
-                                                                gaps,
-                                                                gap_index,
-                                                                gaps_ok
-                                                            )
-                                                    };
-                                                    match gst == INV_ERR_ADDRESS_OVERFLOW {
-                                                        true -> ReplayWalkState {
-                                                                status: INV_ERR_ADDRESS_OVERFLOW,
-                                                                gap_index: gap_index,
-                                                                gaps_ok: false
-                                                            },
-                                                        false -> {
-                                                            let next_gap_idx: u64 = match need_gap && gap_index < gaps.length {
-                                                                false -> gap_index,
-                                                                true -> gap_index + 1u64
-                                                            };
-                                                            let next_gaps_ok: bool8 = match need_gap {
-                                                                false -> gaps_ok,
-                                                                true -> gaps_ok && gst == INV_OK
-                                                            };
-                                                            match row.section_offset > U64_MAX - base_address {
-                                                                true ->
-                                                                    ReplayWalkState {
-                                                                        status: INV_ERR_ADDRESS_OVERFLOW,
-                                                                        gap_index: next_gap_idx,
-                                                                        gaps_ok: next_gaps_ok
-                                                                    },
-                                                                false ->
-                                                                    match row.address != base_address + row.section_offset {
-                                                                        true ->
-                                                                            ReplayWalkState {
-                                                                                status: INV_ERR_REGION_ADDRESS_MISMATCH,
-                                                                                gap_index: next_gap_idx,
-                                                                                gaps_ok: next_gaps_ok
-                                                                            },
-                                                                        false -> {
-                                                                            let end_off: u64 = row.section_offset + row.byte_count;
-                                                                            let rs: @[u8] = @data_bytes[row.section_offset..end_off];
-                                                                            let expected_dig: [u8; 32] = digest_domain_bytes(enc, region_domain, rs);
-                                                                            match !inv_digest32_eq(row.byte_digest, expected_dig) {
-                                                                                true ->
-                                                                                    ReplayWalkState {
-                                                                                        status: INV_ERR_REGION_DIGEST_MISMATCH,
-                                                                                        gap_index: next_gap_idx,
-                                                                                        gaps_ok: next_gaps_ok
-                                                                                    },
-                                                                                false ->
-                                                                                    match row.byte_report_fingerprint != byte_report_fp(rs) {
-                                                                                        true ->
-                                                                                            ReplayWalkState {
-                                                                                                status: INV_ERR_REGION_FP_MISMATCH,
-                                                                                                gap_index: next_gap_idx,
-                                                                                                gaps_ok: next_gaps_ok
-                                                                                            },
-                                                                                        false ->
-                                                                                            replay_data_regions_loop(
-                                                                                                enc,
-                                                                                                region_domain,
-                                                                                                gap_domain,
-                                                                                                base_address,
-                                                                                                data_bytes,
-                                                                                                regions,
-                                                                                                symbol_pool,
-                                                                                                gaps,
-                                                                                                index + 1u64,
-                                                                                                end_off,
-                                                                                                next_gap_idx,
-                                                                                                next_gaps_ok
-                                                                                            )
-                                                                                    }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                    }
+                                row.byte_report_fingerprint != byte_report_fp(region_slice) ->
+                                    ReplayWalkState {
+                                        status: INV_ERR_REGION_FP_MISMATCH,
+                                        gap_index: next_gap_index,
+                                        gaps_ok: next_gaps_ok
+                                    },
+                                _ ->
+                                    replay_data_regions_loop(
+                                        enc,
+                                        region_domain,
+                                        gap_domain,
+                                        base_address,
+                                        data_bytes,
+                                        regions,
+                                        symbol_pool,
+                                        gaps,
+                                        index + 1u64,
+                                        end_offset,
+                                        next_gap_index,
+                                        next_gaps_ok
+                                    )
                             }
+                        }
                     }
+                }
             }
         }
     }
