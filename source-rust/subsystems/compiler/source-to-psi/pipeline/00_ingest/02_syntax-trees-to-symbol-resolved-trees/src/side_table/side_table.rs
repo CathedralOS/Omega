@@ -237,7 +237,7 @@ fn resolve_test_groups(
                     let author = files.rejoined_source_id(files.get(group.author)?)?;
                     let mut targets = sink.side_table.product_aliases.iter().filter_map(
                         |(source, key, target)| {
-                            (*source == author && key == alias).then_some(*target)
+                            (*source == author && key.as_ref() == alias).then_some(*target)
                         },
                     );
                     let target = targets.next()?;

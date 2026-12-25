@@ -53,7 +53,7 @@ impl ProductNames<'_> {
                 .iter()
                 .filter_map(|(importer, name, source)| {
                     (*importer == author
-                        && name == alias
+                        && name.as_ref() == alias
                         && self.sources.source_is_selected(*source))
                     .then_some(*source)
                 });

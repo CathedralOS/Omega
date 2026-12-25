@@ -713,7 +713,7 @@ impl<'a> SideTableContext<'a> {
                 .domain_names
                 .binary_search_by_key(&symbol_id, |row| row.0.raw())
             {
-                let resolved_name = self.resolved.domain_names[index].1.as_str();
+                let resolved_name: &str = self.resolved.domain_names[index].1.as_ref();
                 let resolved_hash = fnv1a_hash_bytes(resolved_name.as_bytes());
                 if resolved_hash != declared_hash {
                     self.push_domain_name_edge(resolved_hash, slot);

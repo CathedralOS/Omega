@@ -423,7 +423,7 @@ fn register_boundary_trait_method_with_owner_and_signatures(
             .rows
             .get_mut(boundary_id)?
             .declaration
-            .state = std::sync::Arc::from(entry.as_str());
+            .state = std::sync::Arc::from(entry.as_ref());
     } else if context.sources.is_some()
         && let Ok(nominal) = context.nominal_source(
             source,

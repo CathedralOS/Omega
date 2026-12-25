@@ -236,7 +236,7 @@ impl ExternalBindingTable {
 
 #[derive(Debug, Clone)]
 pub struct SemanticDomainTable {
-    names: arena::RetainedRows<String>, // 1-based rows; IDs 1..=3 are pre-seeded (Wrapping, Saturating, Trapping).
+    names: arena::RetainedRows<Box<str>>, // 1-based rows; IDs 1..=3 are pre-seeded (Wrapping, Saturating, Trapping).
     by_name: Arc<FlatIndexMap<Arc<str>, SemanticDomainId>>, // Copy-on-write reverse index shared with the OnceLock seed.
 }
 
@@ -260,13 +260,13 @@ impl record_storage::Record for SemanticDomainTable {
         input: &mut record_storage::RecordReader<'_, Context>,
     ) -> Result<Self, record_storage::RecordError> {
         input.record(|input| {
-            let names = arena::RetainedRows::<String>::read(input)?;
+            let names = arena::RetainedRows::<Box<str>>::read(input)?;
             let mut by_name = FlatIndexMap::with_capacity(names.len());
             for (position, name) in names.iter().enumerate() {
                 let id =
                     SemanticDomainId(u32::try_from(position + 1).expect("domain table fits u32"));
-                if !by_name.contains_key(name.as_str()) {
-                    by_name.insert(Arc::<str>::from(name.as_str()), id);
+                if !by_name.contains_key(name.as_ref()) {
+                    by_name.insert(Arc::<str>::from(name.as_ref()), id);
                 }
             }
             Ok(Self {
@@ -288,9 +288,9 @@ impl Default for SemanticDomainTable {
                 by_name.insert(Arc::<str>::from("Trapping"), Self::TRAPPING);
                 Self {
                     names: vec![
-                        "Wrapping".to_owned(),
-                        "Saturating".to_owned(),
-                        "Trapping".to_owned(),
+                        Box::<str>::from("Wrapping"),
+                        Box::<str>::from("Saturating"),
+                        Box::<str>::from("Trapping"),
                     ]
                     .into(),
                     by_name: Arc::new(by_name),
@@ -321,7 +321,7 @@ impl SemanticDomainTable {
         if let Some(&existing) = self.by_name.get(name) {
             return existing;
         }
-        self.names.push(name.to_owned());
+        self.names.push(Box::from(name));
         let id = SemanticDomainId(u32::try_from(self.names.len()).expect("domain table fits u32"));
         Arc::make_mut(&mut self.by_name).insert(Arc::<str>::from(name), id);
         id
@@ -330,7 +330,7 @@ impl SemanticDomainTable {
     pub fn name(&self, id: SemanticDomainId) -> Option<&str> {
         id.0.checked_sub(1)
             .and_then(|index| self.names.get(index as usize))
-            .map(String::as_str)
+            .map(Box::as_ref)
     }
 
     pub fn lookup(&self, name: &str) -> Option<SemanticDomainId> {
@@ -508,7 +508,7 @@ pub struct ServiceReachApplication<A> {
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct ServiceReachDefinition<A> {
     pub symbol: symbols::SymbolHandle,
-    pub name: String,
+    pub name: Box<str>,
     pub application: Option<ServiceReachApplication<A>>,
     pub canonical: Option<ServiceReachId>,
     pub parents: Vec<ServiceReachId>,
@@ -640,7 +640,7 @@ impl<A: Clone + PartialEq> ServiceReachTable<A> {
         let is_unapplied = application.is_none();
         self.definitions.push(ServiceReachDefinition {
             symbol,
-            name: name.to_owned(),
+            name: Box::from(name),
             application,
             canonical: None,
             parents: Vec::new(),

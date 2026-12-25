@@ -474,13 +474,13 @@ pub(super) fn index_scoped_aliases(
             let same_instance = sources_share_instance(source_map, importer_source, target_source);
             sink.side_table.file_alias_spellings.push((
                 importer_source,
-                alias_text.to_owned(),
+                Box::from(alias_text),
                 target_source,
             ));
             if let Some(bundled_file) = source_map.bundled_core_file(target_source) {
                 sink.side_table.bundled_file_aliases.push((
                     importer_source,
-                    alias_text.to_owned(),
+                    Box::from(alias_text),
                     bundled_file,
                 ));
             }
@@ -489,7 +489,7 @@ pub(super) fn index_scoped_aliases(
             }) {
                 sink.side_table.product_aliases.push((
                     importer_source,
-                    alias_text.to_owned(),
+                    Box::from(alias_text),
                     target_source,
                 ));
             }
@@ -516,7 +516,7 @@ pub(super) fn index_scoped_aliases(
             if let Some(bundled_file) = BundledFile::from_core_module_components(&components) {
                 sink.side_table.bundled_file_aliases.push((
                     importer_source,
-                    alias_text.to_owned(),
+                    Box::from(alias_text),
                     bundled_file,
                 ));
             }
@@ -579,7 +579,7 @@ fn register_explicit_top_level_file_aliases(
             if let Some(alias) = symbols.names.spelling(alias_name) {
                 sink.side_table.file_alias_spellings.push((
                     importer_source,
-                    alias.to_owned(),
+                    Box::from(alias),
                     target_source,
                 ));
                 if let Some(bundled_file) =
@@ -587,7 +587,7 @@ fn register_explicit_top_level_file_aliases(
                 {
                     sink.side_table.bundled_file_aliases.push((
                         importer_source,
-                        alias.to_owned(),
+                        Box::from(alias),
                         bundled_file,
                     ));
                 }
@@ -599,7 +599,7 @@ fn register_explicit_top_level_file_aliases(
                 {
                     sink.side_table.product_aliases.push((
                         importer_source,
-                        alias.to_owned(),
+                        Box::from(alias),
                         target_source,
                     ));
                 }
@@ -644,7 +644,7 @@ fn register_explicit_top_level_file_aliases(
             })
         {
             if let Some(alias) = symbols.names.spelling(alias_name) {
-                let product_alias = (importer_source, alias.to_owned(), target_source);
+                let product_alias = (importer_source, Box::from(alias), target_source);
                 if !sink.side_table.product_aliases.contains(&product_alias) {
                     sink.side_table.product_aliases.push(product_alias);
                 }
@@ -949,7 +949,9 @@ pub(crate) fn index_all_declarations(
                     && let Some(entry) =
                         system_boundary_entry(owner.name.as_str(ast), method.name.as_str(ast))
                 {
-                    sink.side_table.system_entries.push((handle, entry));
+                    sink.side_table
+                        .system_entries
+                        .push((handle, entry.into_boxed_str()));
                 }
             }
         }
@@ -1542,7 +1544,7 @@ fn index_item(
             sink.bind_item_symbol(item_handle, domain_symbol);
             sink.side_table
                 .domain_names
-                .push((domain_symbol, leaf_domain_name.to_owned()));
+                .push((domain_symbol, Box::from(leaf_domain_name)));
             index_type_parameters(
                 ast,
                 sink,
