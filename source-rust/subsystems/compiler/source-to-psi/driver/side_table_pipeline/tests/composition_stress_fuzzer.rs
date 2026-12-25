@@ -1450,7 +1450,7 @@ fn in_memory_stage06_composition_stress_matrix() {
                 let (syntax, sources) = parse_fixture(&source);
                 let mut request = SideTablePipelineRequest::from_syntax_trees(syntax);
                 request.resolution.sources = Some(sources);
-                request.entry_machine_name = Some("main".to_owned());
+                request.entry_machine_name = Some(Box::from("main"));
                 let published = publish_syntax_via_side_tables(request)
                     .map_err(|errors| format!("false rejection: {errors:?}"))?;
                 let artifact = published

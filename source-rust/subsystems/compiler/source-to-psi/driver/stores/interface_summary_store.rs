@@ -140,7 +140,7 @@ impl UpstreamInterfaceLoadOutcome {
 /// reads and O(interface size) Stage 02 symbol/summary injection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RetainedUpstreamInterface {
-    pub package_name: String,
+    pub package_name: Box<str>,
     pub package_key: [u8; 32], // Admitted Section 6 `content_sha256` commitment (or explicit caller key via `admit_section6_interface_bytes`).
     pub admitted: AdmittedInterfaceSummary,
     pub section6_bytes: Vec<u8>, // Verified `PSISUM\0\0` wire bytes.
@@ -498,7 +498,7 @@ pub fn admit_section6_interface_bytes(
     let stage02_summary =
         project_to_stage02_interface_summary(package_name, &admitted, &aligned_view)?;
     Ok(RetainedUpstreamInterface {
-        package_name: package_name.to_owned(),
+        package_name: Box::from(package_name),
         package_key,
         admitted,
         section6_bytes: section6_bytes.to_vec(),

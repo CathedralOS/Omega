@@ -324,7 +324,7 @@ impl PackageHandoffDeclarations {
             if let Some((_, previous)) = result
                 .deferred_services
                 .iter()
-                .find(|(path, _)| path == &operand.path)
+                .find(|(path, _)| path.as_ref() == operand.path.as_str())
             {
                 if *previous != key {
                     return Err(invalid(
@@ -332,7 +332,9 @@ impl PackageHandoffDeclarations {
                     ));
                 }
             } else {
-                result.deferred_services.push((operand.path.clone(), key));
+                result
+                    .deferred_services
+                    .push((Box::from(operand.path.as_str()), key));
             }
         }
         let has_provider_selections = policy
@@ -775,13 +777,15 @@ fn capture_service_descriptions_without_materializing(
         if let Some((_, previous)) = result
             .deferred_services
             .iter()
-            .find(|(path, _)| path == &operand.path)
+            .find(|(path, _)| path.as_ref() == operand.path.as_str())
         {
             if *previous != key {
                 return None;
             }
         } else {
-            result.deferred_services.push((operand.path.clone(), key));
+            result
+                .deferred_services
+                .push((Box::from(operand.path.as_str()), key));
         }
     }
     Some(result)

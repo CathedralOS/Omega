@@ -70,10 +70,10 @@ fn merge_owned_advisories<V>(
 /// declaration across those stages, matching `FileImportAdvisories`.
 #[derive(Clone, Default)]
 pub struct DeclarationUsageAdvisories(
-    Vec<(AdvisoryKey, (&'static str, String, bool))>, // Sorted by `AdvisoryKey`; `(kind, name, used)` OR-merged across stages.
+    Vec<(AdvisoryKey, (&'static str, Box<str>, bool))>, // Sorted by `AdvisoryKey`; `(kind, name, used)` OR-merged across stages.
     /// Each own-package admission claim, by the same identity, and whether a
     /// root grant of some stage accepts it.
-    Vec<(AdvisoryKey, (String, bool))>, // Sorted by `AdvisoryKey`; `(name, granted)` OR-merged across stages.
+    Vec<(AdvisoryKey, (Box<str>, bool))>, // Sorted by `AdvisoryKey`; `(name, granted)` OR-merged across stages.
 );
 
 /// Side tables consulted for package-private declaration reachability.
@@ -583,7 +583,7 @@ impl DeclarationUsageAdvisories {
             let seen = reachable[item_idx];
             observed.push((
                 AdvisoryKey::new(&file.path, span.span.start, &file.source),
-                (kind_label, name.as_str(syntax).to_owned(), seen),
+                (kind_label, Box::from(name.as_str(syntax)), seen),
             ));
         }
         merge_owned_advisories(&mut self.0, observed, |existing, incoming| {
@@ -659,7 +659,7 @@ impl DeclarationUsageAdvisories {
             let granted = item_sym != 0 && granted_sorted.binary_search(&item_sym).is_ok();
             observed.push((
                 AdvisoryKey::new(&file.path, span.span.start, &file.source),
-                (machine.name.as_str(syntax).to_owned(), granted),
+                (Box::from(machine.name.as_str(syntax)), granted),
             ));
         }
         merge_owned_advisories(&mut self.1, observed, |existing, incoming| {
@@ -834,25 +834,25 @@ mod tests {
 
         let mut first = DeclarationUsageAdvisories::default();
         upsert_sorted_ref(&mut first.0, &path_b, 20, &src_b, || {
-            ("machine", "b".to_owned(), false)
+            ("machine", Box::from("b"), false)
         })
         .2 |= false;
         upsert_sorted_ref(&mut first.0, &path_a, 10, &src_a, || {
-            ("machine", "a".to_owned(), false)
+            ("machine", Box::from("a"), false)
         })
         .2 |= false;
         upsert_sorted_ref(&mut first.1, &path_a, 10, &src_a, || {
-            ("claim_a".to_owned(), false)
+            (Box::from("claim_a"), false)
         })
         .1 |= false;
 
         let mut second = DeclarationUsageAdvisories::default();
         upsert_sorted_ref(&mut second.0, &path_a, 10, &src_a, || {
-            ("machine", "a".to_owned(), false)
+            ("machine", Box::from("a"), false)
         })
         .2 |= true;
         upsert_sorted_ref(&mut second.1, &path_a, 10, &src_a, || {
-            ("claim_a".to_owned(), false)
+            (Box::from("claim_a"), false)
         })
         .1 |= true;
 
@@ -877,21 +877,21 @@ mod tests {
 
         let mut left = DeclarationUsageAdvisories::default();
         upsert_sorted_ref(&mut left.0, &path_a, 1, &src, || {
-            ("machine", "a".to_owned(), false)
+            ("machine", Box::from("a"), false)
         });
         upsert_sorted_ref(&mut left.0, &path_c, 3, &src, || {
-            ("const", "c".to_owned(), true)
+            ("const", Box::from("c"), true)
         });
 
         let mut right = DeclarationUsageAdvisories::default();
         upsert_sorted_ref(&mut right.0, &path_b, 2, &src, || {
-            ("data", "b".to_owned(), false)
+            ("data", Box::from("b"), false)
         });
         upsert_sorted_ref(&mut right.0, &path_c, 3, &src, || {
-            ("const", "c".to_owned(), false)
+            ("const", Box::from("c"), false)
         });
         upsert_sorted_ref(&mut right.0, &path_d, 4, &src, || {
-            ("domain", "d".to_owned(), true)
+            ("domain", Box::from("d"), true)
         });
 
         let mut empty = DeclarationUsageAdvisories::default();

@@ -11,7 +11,7 @@ use source_declarations::declaration_selection::{
     ProductDeclarationRequest, ProductEntryBinding, RootBindingSelection,
 };
 use source_text::{SourceId, SourceSpan, Span};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use terminal_psi::{OperationKind, TerminalMachine, TerminalModule, Terminator, direct_call_parts};
 
@@ -55,16 +55,16 @@ pub enum SourceRewriteFindingKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceRewriteFinding {
     pub source_id: SourceId,
-    pub path: PathBuf,
+    pub path: Box<Path>,
     pub kind: SourceRewriteFindingKind,
-    pub description: String,
+    pub description: Box<str>,
 }
 
 /// Captured original text for a writable source file observed during analysis.
 #[derive(Debug, Clone)]
 pub struct SourceRewriteSnapshot {
     pub source_id: SourceId,
-    pub path: PathBuf,
+    pub path: Box<Path>,
     pub source: Arc<str>,
 }
 
@@ -180,7 +180,7 @@ pub fn analyze_source_rewrites(
                 writable_sources[source_span.source_id.0] = true;
                 snapshots.push(SourceRewriteSnapshot {
                     source_id: file.source_id,
-                    path: file.path.clone(),
+                    path: Box::from(file.path.as_path()),
                     source: Arc::clone(&file.source),
                 });
             }
@@ -785,13 +785,14 @@ fn collect_call_markers(
         {
             findings.push(SourceRewriteFinding {
                 source_id: call_source_span.source_id,
-                path: file.path.clone(),
+                path: Box::from(file.path.as_path()),
                 kind: SourceRewriteFindingKind::CallMarker {
                     call_span: call_source_span.span,
                     strip_suspend,
                     strip_block,
                 },
-                description: format!("remove redundant call acknowledgement on `{callee_name}`"),
+                description: format!("remove redundant call acknowledgement on `{callee_name}`")
+                    .into(),
             });
         }
     });
@@ -823,13 +824,14 @@ fn collect_clause_findings(
         if provably_terminates {
             findings.push(SourceRewriteFinding {
                 source_id: source_span.source_id,
-                path: file.path.clone(),
+                path: Box::from(file.path.as_path()),
                 kind: SourceRewriteFindingKind::MachineTerminatesOptOut {
                     machine_span: source_span.span,
                 },
                 description: format!(
                     "remove unnecessary `terminates?` on private machine `{machine_name}`"
-                ),
+                )
+                .into(),
             });
         }
     }
@@ -844,13 +846,14 @@ fn collect_clause_findings(
         {
             findings.push(SourceRewriteFinding {
                 source_id: keyword_span.source_id,
-                path: file.path.clone(),
+                path: Box::from(file.path.as_path()),
                 kind: SourceRewriteFindingKind::MachineSuspendsOptOut {
                     keyword_span: keyword_span.span,
                 },
                 description: format!(
                     "private machine `{machine_name}` declares `suspends?` but never suspends"
-                ),
+                )
+                .into(),
             });
         }
         if machine.blocks
@@ -860,13 +863,14 @@ fn collect_clause_findings(
         {
             findings.push(SourceRewriteFinding {
                 source_id: keyword_span.source_id,
-                path: file.path.clone(),
+                path: Box::from(file.path.as_path()),
                 kind: SourceRewriteFindingKind::MachineBlocksOptOut {
                     keyword_span: keyword_span.span,
                 },
                 description: format!(
                     "private machine `{machine_name}` declares `blocks?` but never blocks"
-                ),
+                )
+                .into(),
             });
         }
         for contract in syntax.items.capability_contracts(machine.contracts) {
@@ -879,13 +883,14 @@ fn collect_clause_findings(
             {
                 findings.push(SourceRewriteFinding {
                     source_id: keyword_span.source_id,
-                    path: file.path.clone(),
+                    path: Box::from(file.path.as_path()),
                     kind: SourceRewriteFindingKind::MachineCrashesOptOut {
                         keyword_span: keyword_span.span,
                     },
                     description: format!(
                         "private machine `{machine_name}` declares `crashes? {cause:?}` but never crashes with `{cause:?}`"
-                    ),
+                    )
+                    .into(),
                 });
             }
         }
@@ -910,13 +915,14 @@ fn collect_clause_findings(
             let handler_span = handler_ident.source_span();
             findings.push(SourceRewriteFinding {
                 source_id: handler_span.source_id,
-                path: file.path.clone(),
+                path: Box::from(file.path.as_path()),
                 kind: SourceRewriteFindingKind::MachineInvokesClause {
                     clause_span: handler_span.span,
                 },
                 description: format!(
                     "private machine `{machine_name}` declares `invokes {handler_name}` but never invokes `{handler_name}`"
-                ),
+                )
+                .into(),
             });
         }
     }

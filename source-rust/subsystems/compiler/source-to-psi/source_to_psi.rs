@@ -134,7 +134,7 @@ pub fn compile_with_timings(
 #[inline]
 fn admit_portable(
     checked: &compile_product::CompletedProductSource,
-    unavailable: Vec<(String, Vec<Diagnostic>)>,
+    unavailable: Vec<(Box<str>, Vec<Diagnostic>)>,
 ) -> Result<(), Vec<Diagnostic>> {
     if !unavailable.is_empty() {
         return Err(unavailable
@@ -173,7 +173,7 @@ pub fn compile_for_target_with_advisories(
 /// One source judgment and its portable artifact. Each deployment settles its own
 /// provider demand against this judgment and retains its own target inputs.
 pub struct PublishedProductSource {
-    unavailable: Vec<(String, Vec<Diagnostic>)>, // Calling targets whose deployment entry failed; deferred to `for_target` / `admit_portable`.
+    unavailable: Vec<(Box<str>, Vec<Diagnostic>)>, // Calling targets whose deployment entry failed; deferred to `for_target` / `admit_portable`.
     artifact: PublishedPsi,
     checked: compile_product::CompletedProductSource,
     subject: Option<semantic_vocabulary::PackageKeyIdentity>,
@@ -185,7 +185,11 @@ impl PublishedProductSource {
     }
 
     pub fn for_target(&self, target: &str) -> Result<PublishedTargetProgram, Vec<Diagnostic>> {
-        if let Some((_, errors)) = self.unavailable.iter().find(|(name, _)| name == target) {
+        if let Some((_, errors)) = self
+            .unavailable
+            .iter()
+            .find(|(name, _)| name.as_ref() == target)
+        {
             return Err(errors.clone());
         }
         driver::published_target(
@@ -202,7 +206,7 @@ impl PublishedProductSource {
 struct DeploymentTargets<'a> {
     pub calling: Vec<&'a str>,
     pub realization: Vec<&'a str>,
-    pub unavailable: Vec<(String, Vec<Diagnostic>)>,
+    pub unavailable: Vec<(Box<str>, Vec<Diagnostic>)>,
 }
 
 impl<'a> ProductSourceInputs<'a> {
@@ -212,7 +216,7 @@ impl<'a> ProductSourceInputs<'a> {
         for &name in self.calling_targets {
             match self.deployment_entry(name) {
                 Ok(()) => calling.push(name),
-                Err(errors) => unavailable.push((name.to_owned(), errors)),
+                Err(errors) => unavailable.push((Box::from(name), errors)),
             }
         }
         let realization = self
@@ -240,7 +244,7 @@ pub struct CheckedDeployment {
 /// refusals belong to their target even when a sibling can be prepared.
 pub struct CheckedDeployments {
     source: CheckedDeployment,
-    admissions: Arc<[(String, Result<(), Vec<Diagnostic>>)]>,
+    admissions: Arc<[(Box<str>, Result<(), Vec<Diagnostic>>)]>,
 }
 
 impl CheckedDeployments {
@@ -249,13 +253,15 @@ impl CheckedDeployments {
     }
 
     pub fn contains(&self, target: &str) -> bool {
-        self.admissions.iter().any(|(name, _)| name == target)
+        self.admissions
+            .iter()
+            .any(|(name, _)| name.as_ref() == target)
     }
 
     pub fn for_target(&self, target: &str) -> Result<CheckedDeployment, Vec<Diagnostic>> {
         self.admissions
             .iter()
-            .find(|(name, _)| name == target)
+            .find(|(name, _)| name.as_ref() == target)
             .map(|(_, result)| result)
             .ok_or_else(|| unselected_deployment(target))?
             .as_ref()
@@ -289,7 +295,7 @@ impl StageSource<'_> {
             .map(|(name, errors)| (name, Err(errors)))
             .chain(targets.calling.iter().map(|&name| {
                 (
-                    name.to_owned(),
+                    Box::from(name),
                     compiled.admit_and_settle_dependency_uses(&source, name),
                 )
             }))

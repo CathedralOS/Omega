@@ -3515,7 +3515,7 @@ fn publish_additive_portable_for_entry(
         request.resolution.sources = Some(Arc::new(sources));
         request
     };
-    request.entry_machine_name = Some(entry_name.to_owned());
+    request.entry_machine_name = Some(Box::from(entry_name));
     let produced = publish_syntax_via_side_tables(request)?;
     produced.into_portable_publication().map_err(|error| {
         vec![diagnostics::Diagnostic::error(format!(
@@ -3542,7 +3542,7 @@ fn publish_additive_sample_entry_for_parity(
             &import_roots,
             &mut crate::CompileTimings::default(),
         )?;
-        request.entry_machine_name = Some(entry_name.to_owned());
+        request.entry_machine_name = Some(Box::from(entry_name));
         let produced = publish_syntax_via_side_tables(request)?;
         produced.into_portable_publication().map_err(|error| {
             vec![diagnostics::Diagnostic::error(format!(
@@ -8400,7 +8400,7 @@ fn generic_slice_return_specializations_do_not_alias_element_types() {
             &mut crate::CompileTimings::default(),
         )
         .and_then(|mut request| {
-            request.entry_machine_name = Some("exercise".to_owned());
+            request.entry_machine_name = Some(Box::from("exercise"));
             publish_syntax_via_side_tables(request)
         });
         let _ = std::fs::remove_dir_all(&dir);
@@ -8864,7 +8864,7 @@ fn resident_mut_slice_element_borrow_supports_atomic_records_and_refuses_unsound
             &mut crate::CompileTimings::default(),
         )
         .and_then(|mut request| {
-            request.entry_machine_name = Some(entry.to_owned());
+            request.entry_machine_name = Some(Box::from(entry));
             publish_syntax_via_side_tables(request)
         });
         let _ = std::fs::remove_dir_all(&dir);

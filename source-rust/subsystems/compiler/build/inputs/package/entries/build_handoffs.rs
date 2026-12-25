@@ -38,7 +38,7 @@ struct PackageBuildHandoffContents {
     selection_observation: Option<[u8; 32]>, // Must match `native.evaluation.observation_digest` when both are present.
     native: crate::package::native_bindings::NativeBuildOutputs,
     enabled_unsafe_atoms: language_core::core_vocabulary::UnsafeAtomSet,
-    deferred_services: Vec<(String, [u8; 32])>, // `(path, declaration_digest)` pairs deferred until Product lowering.
+    deferred_services: Vec<(Box<str>, [u8; 32])>, // `(path, declaration_digest)` pairs deferred until Product lowering.
 }
 
 impl PackageBuildHandoff {
@@ -102,11 +102,11 @@ impl PackageBuildHandoff {
         self
     }
 
-    pub fn deferred_services(&self) -> &[(String, [u8; 32])] {
+    pub fn deferred_services(&self) -> &[(Box<str>, [u8; 32])] {
         &self.contents.deferred_services
     }
 
-    pub fn with_deferred_services(mut self, deferred_services: Vec<(String, [u8; 32])>) -> Self {
+    pub fn with_deferred_services(mut self, deferred_services: Vec<(Box<str>, [u8; 32])>) -> Self {
         Arc::make_mut(&mut self.contents).deferred_services = deferred_services;
         self
     }
@@ -335,7 +335,7 @@ impl PackageCompilationInputs {
                 service_descriptions.push(
                     semantic_vocabulary::dependency_reach::DependencyServiceDescription {
                         requester: handoff.package(),
-                        path: std::sync::Arc::from(path.as_str()),
+                        path: std::sync::Arc::from(path.as_ref()),
                         declaration: *declaration,
                     },
                 );

@@ -127,14 +127,14 @@ fn execute(arguments: RewriteSourceArguments, output: DiagnosticOutput) -> i32 {
         candidates.push(RewriteCandidate {
             rule,
             target,
-            description: first.description,
+            description: first.description.into_string(),
         });
         while let Some(finding) = iter.next_if(|next| next.source_id.0 == source_id_raw) {
             let (rule, target) = convert_finding(finding.kind);
             candidates.push(RewriteCandidate {
                 rule,
                 target,
-                description: finding.description,
+                description: finding.description.into_string(),
             });
         }
         let edits = match plan_file_edits(&snap.source, &candidates) {
@@ -159,7 +159,7 @@ fn execute(arguments: RewriteSourceArguments, output: DiagnosticOutput) -> i32 {
         }
         planned_files.push((
             snap.source_id,
-            snap.path.clone(),
+            snap.path.to_path_buf(),
             Arc::clone(&snap.source),
             updated,
             edits,

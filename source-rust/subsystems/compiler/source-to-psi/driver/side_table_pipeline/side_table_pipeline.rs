@@ -137,7 +137,7 @@ pub struct SideTablePipelineRequest {
     pub compile_time_requests:
         Vec<crate::compile_time_invocations::side_table::SideTableExecutionRequest>,
     pub entry_specialization: Option<SpecId>,
-    pub entry_machine_name: Option<String>,
+    pub entry_machine_name: Option<Box<str>>,
     pub entry_binding: Option<crate::declaration_selection::ProductEntryBinding>,
     pub optimization: PsiOptimizationSelections,
     pub proof_policy: ProofWorkPolicy,
@@ -243,15 +243,24 @@ pub fn append_bundled_core_files(
 /// [`SideTablePipelineRequest::from_entry_file_with_imports`] to transitively load
 /// sibling `.omg` files and `{omega}/language/...` / `{system}/...` imports into
 /// a single [`SideTablePipelineRequest`].
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct SideTableImportRoots {
     /// Path to the bundled `source/library/` root (serving `{omega}/language/<pkg>/...`
     /// and `{<pkg>}/...` such as `{system}/console/console.omg`).
-    pub library_root: PathBuf,
+    pub library_root: Box<Path>,
     /// Additional named local package roots (`(package_name, directory_path)`),
     /// such as sibling packages referenced via `Source::Path { location: "..." }`
     /// in a sample's `build.omg`.
-    pub named_packages: Vec<(String, PathBuf)>,
+    pub named_packages: Vec<(Box<str>, Box<Path>)>,
+}
+
+impl Default for SideTableImportRoots {
+    fn default() -> Self {
+        Self {
+            library_root: Path::new("").into(),
+            named_packages: Vec::new(),
+        }
+    }
 }
 
 mod manifest;
@@ -259,7 +268,7 @@ mod manifest;
 impl SideTableImportRoots {
     pub fn with_library_root(library_root: impl Into<PathBuf>) -> Self {
         Self {
-            library_root: library_root.into(),
+            library_root: library_root.into().into_boxed_path(),
             named_packages: Vec::new(),
         }
     }
@@ -312,7 +321,7 @@ impl SideTableImportRoots {
                 let mut named = self
                     .named_packages
                     .iter()
-                    .filter(|(name, _)| name == pkg_name);
+                    .filter(|(name, _)| name.as_ref() == pkg_name);
                 if let Some((_, pkg_dir)) = named.next() {
                     if named.next().is_some() {
                         return None;
@@ -329,7 +338,7 @@ impl SideTableImportRoots {
                             return Some((
                                 canonical,
                                 source_admission::SourceOrigin::User,
-                                pkg_dir.clone(),
+                                pkg_dir.to_path_buf(),
                             ));
                         }
                     }
@@ -353,8 +362,8 @@ impl SideTableImportRoots {
         if self.library_root.as_os_str().is_empty() {
             return false;
         }
-        let canonical_lib =
-            std::fs::canonicalize(&self.library_root).unwrap_or_else(|_| self.library_root.clone());
+        let canonical_lib = std::fs::canonicalize(&self.library_root)
+            .unwrap_or_else(|_| self.library_root.to_path_buf());
         path.starts_with(&canonical_lib) || path.starts_with(&self.library_root)
     }
 }
@@ -599,7 +608,7 @@ impl SideTablePipelineRequest {
 
     /// Selects a named top-level monomorphic machine as the Stage 05 entry
     /// when `entry_specialization` is not explicitly specified.
-    pub fn with_entry_machine_name(mut self, name: impl Into<String>) -> Self {
+    pub fn with_entry_machine_name(mut self, name: impl Into<Box<str>>) -> Self {
         self.entry_machine_name = Some(name.into());
         self
     }
@@ -1118,7 +1127,7 @@ pub(crate) fn side_table_request_from_stage_source(
     request.proof_policy =
         ProofWorkPolicy::with_index_expansion_terms(product.proof_index_expansion_terms)
             .with_automatic_discharge(product.automatic_discharge);
-    request.entry_machine_name = entry_machine_name.map(str::to_owned);
+    request.entry_machine_name = entry_machine_name.map(Box::<str>::from);
     if entry_machine_name.is_none() {
         request.entry_binding = selected_root_binding(product).cloned();
     }

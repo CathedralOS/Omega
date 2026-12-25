@@ -242,9 +242,10 @@ impl SideTableImportRoots {
                 if !self
                     .named_packages
                     .iter()
-                    .any(|(selected, root)| selected == name && root == &path)
+                    .any(|(selected, root)| selected.as_ref() == name && root.as_ref() == path)
                 {
-                    self.named_packages.push((name.to_owned(), path.clone()));
+                    self.named_packages
+                        .push((Box::from(name), path.clone().into_boxed_path()));
                 }
             }
         }
@@ -261,7 +262,7 @@ mod tests {
             .join("tests/fixtures/manifest/tier1/alias_collision");
         let mut imports = SideTableImportRoots::default();
         imports.register_build_manifest_paths(&root);
-        let package = root.join("local_package");
+        let package = root.join("local_package").into_boxed_path();
         assert_eq!(
             imports.named_packages,
             vec![
