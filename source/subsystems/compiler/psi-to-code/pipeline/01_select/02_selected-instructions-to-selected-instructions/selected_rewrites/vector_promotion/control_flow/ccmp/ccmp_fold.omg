@@ -263,7 +263,8 @@ machine rewrite_compare_to_ccmp(
                         simple: old.simple,
                         other_origin_dep: old.other_origin_dep,
                         has_work_prov: old.has_work_prov,
-                        has_edge_prov: old.has_edge_prov
+                        has_edge_prov: old.has_edge_prov,
+                        protected_foreign: old.protected_foreign
                     };
                     1u64
                 },
@@ -288,7 +289,8 @@ machine rewrite_compare_to_ccmp(
                         simple: old.simple,
                         other_origin_dep: old.other_origin_dep,
                         has_work_prov: old.has_work_prov,
-                        has_edge_prov: old.has_edge_prov
+                        has_edge_prov: old.has_edge_prov,
+                        protected_foreign: old.protected_foreign
                     };
                     1u64
                 }
@@ -336,7 +338,8 @@ machine rewrite_select_to_mat_bool(
                 simple: old.simple,
                 other_origin_dep: old.other_origin_dep,
                 has_work_prov: old.has_work_prov,
-                has_edge_prov: old.has_edge_prov
+                has_edge_prov: old.has_edge_prov,
+                protected_foreign: old.protected_foreign
             };
             1u64
         }
@@ -1026,19 +1029,20 @@ machine clear_bool_limit(
     }
 }
 
-machine has_later_kept(
+machine has_later_kept_host(
+    insts: @[|cm|::InstRec],
     delete_flags: @[bool8],
     flag_index: u64,
     limit: u64
 ) -> bool8
     requires flag_index <= delete_flags.length
     terminates by delete_flags.length - flag_index {
-    transition flag_index >= limit || flag_index >= delete_flags.length {
+    transition flag_index >= limit || flag_index >= delete_flags.length || flag_index >= insts.length {
         true -> false,
         false -> {
-            transition !delete_flags[flag_index] {
+            transition !delete_flags[flag_index] && !insts[flag_index].protected_foreign {
                 true -> true,
-                false -> has_later_kept(delete_flags, flag_index + 1u64, limit)
+                false -> has_later_kept_host(insts, delete_flags, flag_index + 1u64, limit)
             }
         }
     }
@@ -1062,9 +1066,12 @@ machine cleanup_dead_mat_loop(
                 true -> cleanup_dead_mat_loop(inst_index, inst_count, can_transfer_work, insts, is_multi_def, use_counts, delete_flags),
                 false -> {
                     let ins: |cm|::InstRec = insts[inst_index];
-                    let ok: bool8 = ins.kind == |cm|::INST_MAT_I64 && ins.simple && !ins.writes_nzcv && ins.op_count == 1u8 && ins.op0_access == |cm|::ACCESS_DEF
-                        && !ins.other_origin_dep && use_count_at(use_counts, ins.op0) == 0u64 && !is_multi_def_at(is_multi_def, ins.op0);
-                    let host_ok: bool8 = has_later_kept(delete_flags, inst_index + 1u64, inst_count) || (!ins.has_edge_prov && (can_transfer_work
+                    let ok: bool8 = ins.kind == |cm|::INST_MAT_I64 && ins.simple && !ins.protected_foreign && !ins.writes_nzcv && ins.op_count == 1u8
+                        && ins.op0_access == |cm|::ACCESS_DEF && !ins.other_origin_dep && use_count_at(use_counts, ins.op0) == 0u64 && !is_multi_def_at(
+                        is_multi_def,
+                        ins.op0
+                    );
+                    let host_ok: bool8 = has_later_kept_host(insts, delete_flags, inst_index + 1u64, inst_count) || (!ins.has_edge_prov && (can_transfer_work
                         || !ins.has_work_prov));
                     _ = set_delete_if(ok && host_ok, delete_flags, inst_index);
                     cleanup_dead_mat_loop(inst_index, inst_count, can_transfer_work, insts, is_multi_def, use_counts, delete_flags)

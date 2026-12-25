@@ -55,6 +55,7 @@ public data InstRec [copy] {
     other_origin_dep: bool8;
     has_work_prov: bool8;
     has_edge_prov: bool8;
+    protected_foreign: bool8;
 }
 
 public machine inst_empty(
@@ -77,7 +78,8 @@ public machine inst_empty(
         simple: true,
         other_origin_dep: false,
         has_work_prov: false,
-        has_edge_prov: false
+        has_edge_prov: false,
+        protected_foreign: false
     }
 }
 

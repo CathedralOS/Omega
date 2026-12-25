@@ -1,0 +1,912 @@
+// Loop-carried scalar field promotion (loop SROA) for non-escaping local slots
+// and exclusively borrowed `@mutable` / owned structural parameters.
+// Mirrors:
+// `source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/
+// 02_selected-instructions-to-selected-instructions/src/selected_rewrites/
+// vector_promotion/cleanup/licm/loop_scalar_promotion.rs`.
+//
+// All tables, candidate lists, CSR graphs, rewrite maps, and bitsets are
+// caller-owned flat slices keyed by dense indices (zero fixed-capacity arrays
+// in non-test data declarations and zero hash maps).
+
+use dominators_and_pressure.omg as dp;
+
+public const LSP_MAX_PROMOTED_SCALAR_FIELDS_PER_LOOP: u64 = 6u64;
+public const LSP_MAX_DIRECT_INTERNAL_CALLS: u64 = 2u64;
+public const LSP_NO_INDEX: u64 = 18446744073709551615u64;
+public const LSP_NO_VREG: u32 = 4294967295u32;
+
+public const LSP_ARCH_AARCH64: u8 = 1u8;
+public const LSP_ARCH_X86_64: u8 = 2u8;
+public const LSP_ARCH_RISCV64: u8 = 3u8;
+public const LSP_ARCH_WASM32: u8 = 4u8;
+public const LSP_ARCH_WASM64: u8 = 5u8;
+public const LSP_ARCH_ALPHA: u8 = 6u8;
+
+public const LSP_ROOT_NONE: u8 = 0u8;
+public const LSP_ROOT_LOCAL: u8 = 1u8;
+public const LSP_ROOT_STRUCTURAL_PARAM: u8 = 2u8;
+public const LSP_ROOT_READ_ONLY_STATIC: u8 = 3u8;
+public const LSP_ROOT_READ_ONLY_STATIC_CONTENT: u8 = 4u8;
+public const LSP_ROOT_INCOMING: u8 = 5u8;
+public const LSP_ROOT_EXTERNAL: u8 = 6u8;
+
+public const LSP_ACCESS_SHARED: u8 = 1u8;
+public const LSP_ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const LSP_ACCESS_OWNED: u8 = 3u8;
+
+public const LSP_INST_OTHER: u8 = 0u8;
+public const LSP_INST_LOAD_8: u8 = 1u8;
+public const LSP_INST_LOAD_16: u8 = 2u8;
+public const LSP_INST_LOAD_32: u8 = 3u8;
+public const LSP_INST_LOAD_64: u8 = 4u8;
+public const LSP_INST_STORE: u8 = 5u8;
+public const LSP_INST_COPY_I64: u8 = 6u8;
+public const LSP_INST_ADDRESS_OFFSET: u8 = 7u8;
+public const LSP_INST_DIRECT_INTERNAL_CALL: u8 = 8u8;
+public const LSP_INST_FOREIGN_OR_BARRIER_CALL: u8 = 9u8;
+public const LSP_INST_OTHER_MEM_OP: u8 = 10u8;
+public const LSP_INST_COPY_BYTES: u8 = 11u8;
+public const LSP_INST_DIRECT_LOCAL_FRAME_ACCESS: u8 = 12u8;
+
+public const LSP_TERM_JUMP: u8 = 1u8;
+public const LSP_TERM_COND_BRANCH: u8 = 2u8;
+public const LSP_TERM_RETURN_OR_TAIL_CALL: u8 = 3u8;
+public const LSP_TERM_UNSUPPORTED_EXIT: u8 = 4u8;
+public const LSP_TERM_OTHER: u8 = 5u8;
+
+public const LSP_REPLACE_NONE: u8 = 0u8;
+public const LSP_REPLACE_COPY_I64: u8 = 1u8;
+public const LSP_REPLACE_ZEXT_U8: u8 = 2u8;
+public const LSP_REPLACE_ZEXT_U16: u8 = 3u8;
+public const LSP_REPLACE_ZEXT_U32: u8 = 4u8;
+
+public const LSP_EXIT_NO_ACTION: u8 = 0u8;
+public const LSP_EXIT_INLINE_BEFORE_TERM: u8 = 1u8;
+public const LSP_EXIT_PREPEND_TARGET: u8 = 2u8;
+public const LSP_EXIT_SPLIT_EDGE: u8 = 3u8;
+public const LSP_EXIT_REFUSED: u8 = 4u8;
+
+public data LspWidthOffset [copy] {
+    matched: bool8;
+    byte_offset: u32;
+    width: u8;
+}
+
+public data LspFieldKey [copy] {
+    root_kind: u8;
+    root_id: u64;
+    structural_access: u8;
+    total_offset: u32;
+    width: u8;
+}
+
+public data LspPtrOrigin [copy] {
+    valid: bool8;
+    root_kind: u8;
+    root_id: u64;
+    structural_access: u8;
+    base_offset: u32;
+    escaped: bool8;
+    is_view_place: bool8;
+}
+
+public data LspPtrEdge [copy] {
+    source_vreg: u32;
+    dest_vreg: u32;
+    has_offset: bool8;
+    byte_offset: u32;
+}
+
+public data LspLoopBlockMeta [copy] {
+    block_index: u64;
+    has_settlement: bool8;
+    is_source_origin: bool8;
+    terminator_kind: u8;
+    inst_start: u64;
+    inst_count: u64;
+}
+
+public data LspLoopInstMeta [copy] {
+    kind: u8;
+    byte_offset: u32;
+    store_byte_size: u8;
+    ptr_vreg: u32;
+    value_vreg: u32;
+    plain_operands: bool8;
+    has_implicit_or_clobber: bool8;
+    has_obligations: bool8;
+    value_is_gpr: bool8;
+    constraint_ok: bool8;
+    is_obligation_mem: bool8;
+}
+
+public data LspCandidate [copy] {
+    key: LspFieldKey;
+    effective_base_ptr: u32;
+    load_count: u64;
+    store_count: u64;
+    root_slot_size: u64;
+    root_escaped: bool8;
+    root_is_view_place: bool8;
+    disqualified: bool8;
+    load_row_ok: bool8;
+    store_row_ok: bool8;
+}
+
+public data LspCallBudgetResult [copy] {
+    admitted: bool8;
+    direct_call_count: u64;
+}
+
+public data LspExitEdgeMeta [copy] {
+    source_is_jump: bool8;
+    target_in_loop: bool8;
+    target_pred_count: u64;
+    target_is_entry: bool8;
+    target_settled: bool8;
+    target_is_source_origin: bool8;
+    has_structural_case: bool8;
+    has_structural_binding: bool8;
+    role_is_semantic: bool8;
+    has_psi_edge: bool8;
+}
+
+public data LspPreheaderMeta [copy] {
+    outside_pred_count: u64;
+    dominates_header: bool8;
+    is_unconditional_jump_to_header: bool8;
+    has_structural_case: bool8;
+    has_settlement: bool8;
+    copy_row_ok: bool8;
+    jump_row_ok: bool8;
+    allocatable_gprs: u64;
+    gpr_reserve: u64;
+}
+
+public data LspPromoteSummary [copy] {
+    admitted: bool8;
+    selected_count: u64;
+    gpr_headroom: u64;
+    direct_call_count: u64;
+}
+
+// Mirrors `loop_scalar_promotion.rs::scalar_load_width_and_offset`.
+public machine lsp_scalar_load_width_and_offset(
+    kind: u8,
+    byte_offset: u32
+) -> LspWidthOffset {
+    match kind {
+        1u8 -> LspWidthOffset { matched: true, byte_offset: byte_offset, width: 1u8 },
+        2u8 -> LspWidthOffset { matched: true, byte_offset: byte_offset, width: 2u8 },
+        3u8 -> LspWidthOffset { matched: true, byte_offset: byte_offset, width: 4u8 },
+        4u8 -> LspWidthOffset { matched: true, byte_offset: byte_offset, width: 8u8 },
+        _ -> LspWidthOffset { matched: false, byte_offset: 0u32, width: 0u8 }
+    }
+}
+
+// Mirrors `loop_scalar_promotion.rs::scalar_store_width_and_offset`.
+public machine lsp_scalar_store_width_and_offset(
+    kind: u8,
+    byte_offset: u32,
+    store_byte_size: u8
+) -> LspWidthOffset {
+    match kind == LSP_INST_STORE && (store_byte_size == 1u8 || store_byte_size == 2u8 || store_byte_size == 4u8 || store_byte_size == 8u8) {
+        true -> LspWidthOffset {
+                matched: true,
+                byte_offset: byte_offset,
+                width: store_byte_size
+            },
+        false -> LspWidthOffset { matched: false, byte_offset: 0u32, width: 0u8 }
+    }
+}
+
+// Mirrors `loop_scalar_promotion.rs::offset_fits_scalar_encoding`:
+// fails closed on `Wasm64`, `Alpha`, unknown architectures, and zero width.
+public machine lsp_offset_fits_scalar_encoding(
+    architecture: u8,
+    byte_offset: u32,
+    width: u8
+) -> bool8 {
+    let width_u32: u32 = width as u32;
+    transition width_u32 == 0u32 {
+        true -> false,
+        false ->
+            match architecture {
+                1u8 -> (byte_offset % width_u32) == 0u32 && (byte_offset / width_u32) <= 4095u32,
+                2u8 -> byte_offset <= 2147483647u32,
+                3u8 -> byte_offset <= 2047u32,
+                4u8 -> byte_offset <= 2047u32,
+                5u8 -> false,
+                6u8 -> false,
+                _ -> false
+            }
+    }
+}
+
+// Mirrors `loop_scalar_promotion.rs::ranges_overlap`.
+public machine lsp_ranges_overlap(
+    offset_a: u32,
+    width_a: u8,
+    offset_b: u32,
+    width_b: u8
+) -> bool8 {
+    let end_a: u64 = (offset_a as u64) + (width_a as u64);
+    let end_b: u64 = (offset_b as u64) + (width_b as u64);
+    (offset_a as u64) < end_b && (offset_b as u64) < end_a
+}
+
+// Mirrors `loop_scalar_promotion.rs::make_copy_or_zext_instruction` kind choice:
+// preserves exact sub-word zero-extension on stores back into `field_reg` and
+// uses `CopyI64` for 64-bit loads/stores.
+public machine lsp_replacement_copy_kind(
+    width: u8,
+    is_store: bool8
+) -> u8 {
+    transition !is_store {
+        true -> LSP_REPLACE_COPY_I64,
+        false ->
+            match width {
+                1u8 -> LSP_REPLACE_ZEXT_U8,
+                2u8 -> LSP_REPLACE_ZEXT_U16,
+                4u8 -> LSP_REPLACE_ZEXT_U32,
+                8u8 -> LSP_REPLACE_COPY_I64,
+                _ -> LSP_REPLACE_NONE
+            }
+    }
+}
+
+// Mirrors `loop_scalar_promotion.rs::promote_loop_scalar_fields_with_cfg`
+// preheader checks (unique outside pred, dominates header, unsettled jump
+// without structural case, valid copy/jump constraints, GPR reserve).
+public machine lsp_preheader_is_admissible(
+    meta: LspPreheaderMeta
+) -> bool8 {
+    meta.outside_pred_count == 1u64 && meta.dominates_header && meta.is_unconditional_jump_to_header && !meta.has_structural_case && !meta.has_settlement
+        && meta.copy_row_ok && meta.jump_row_ok && meta.allocatable_gprs > meta.gpr_reserve
+}
+
+// Mirrors the loop call-budget and terminator check: permits at most 2 direct
+// internal calls (flushed before and reloaded after), refuses foreign calls,
+// barriers, and trap/invoke/privilege-exit terminators.
+public machine lsp_check_loop_call_budget(
+    ordered_blocks: @[LspLoopBlockMeta],
+    insts: @[LspLoopInstMeta]
+) -> LspCallBudgetResult {
+    scan_blocks(ordered_blocks, insts, 0u64, 0u64)
+
+    machine scan_insts(
+        insts: @[LspLoopInstMeta],
+        start: u64,
+        count: u64,
+        offset: u64,
+        direct_calls: u64
+    ) -> LspCallBudgetResult
+        requires start <= insts.length && count <= insts.length - start && offset <= count
+        terminates by count - offset {
+        transition offset < count {
+            false -> LspCallBudgetResult { admitted: true, direct_call_count: direct_calls },
+            true -> {
+                let inst: LspLoopInstMeta = insts[start + offset];
+                match inst.kind == LSP_INST_FOREIGN_OR_BARRIER_CALL {
+                    true -> LspCallBudgetResult { admitted: false, direct_call_count: direct_calls },
+                    false ->
+                        match inst.kind == LSP_INST_DIRECT_INTERNAL_CALL {
+                            false -> scan_insts(insts, start, count, offset + 1u64, direct_calls),
+                            true -> {
+                                let next_calls: u64 = direct_calls +| 1u64;
+                                match next_calls > LSP_MAX_DIRECT_INTERNAL_CALLS {
+                                    true -> LspCallBudgetResult { admitted: false, direct_call_count: next_calls },
+                                    false -> scan_insts(insts, start, count, offset + 1u64, next_calls)
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine scan_blocks(
+        blocks: @[LspLoopBlockMeta],
+        insts: @[LspLoopInstMeta],
+        blk_idx: u64,
+        direct_calls: u64
+    ) -> LspCallBudgetResult
+        requires blk_idx <=
+        blocks.length
+        terminates by
+        blocks.length - blk_idx {
+        transition blk_idx < blocks.length {
+            false -> LspCallBudgetResult { admitted: true, direct_call_count: direct_calls },
+            true -> {
+                let blk: LspLoopBlockMeta = blocks[blk_idx];
+                transition blk.has_settlement || blk.terminator_kind == LSP_TERM_UNSUPPORTED_EXIT || blk.inst_start > insts.length || blk.inst_count > insts.length - blk.inst_start {
+                    true -> LspCallBudgetResult { admitted: false, direct_call_count: direct_calls },
+                    false -> {
+                        let res: LspCallBudgetResult = scan_insts(insts, blk.inst_start, blk.inst_count, 0u64, direct_calls);
+                        transition !res.admitted {
+                            true -> res,
+                            false -> scan_blocks(blocks, insts, blk_idx + 1u64, res.direct_call_count)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors the exit-edge writeback classification in `loop_scalar_promotion.rs`:
+// distinguishes inline jump writebacks, unique-pred source-block prepends,
+// critical semantic edge splits, and fail-closed refusals.
+public machine lsp_classify_exit_edge(
+    edge: LspExitEdgeMeta
+) -> u8 {
+    match edge.target_in_loop {
+        true -> LSP_EXIT_NO_ACTION,
+        false ->
+            match edge.has_structural_case {
+                true -> LSP_EXIT_REFUSED,
+                false ->
+                    match edge.source_is_jump {
+                        true -> LSP_EXIT_INLINE_BEFORE_TERM,
+                        false -> {
+                            let can_prepend: bool8 = edge.target_pred_count == 1u64 && !edge.target_is_entry && !edge.target_settled && !edge.has_structural_binding
+                                && edge.target_is_source_origin;
+                            let can_split: bool8 = edge.role_is_semantic && edge.has_psi_edge && edge.target_is_source_origin;
+                            match can_prepend {
+                                true -> LSP_EXIT_PREPEND_TARGET,
+                                false ->
+                                    match can_split {
+                                        true -> LSP_EXIT_SPLIT_EDGE,
+                                        false -> LSP_EXIT_REFUSED
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+// Mirrors natural loop discovery in `loop_scalar_promotion.rs` using CSR
+// predecessors, Euler-tour dominators, and caller-owned epoch marks.
+public machine lsp_collect_natural_loop(
+    num_blocks: u64,
+    header_idx: u64,
+    pred_offsets: @[u64],
+    pred_targets: @[u64],
+    dom_tin: @[u32],
+    dom_tout: @[u32],
+    epoch: u32,
+    in_loop_mark: @mutable [u32],
+    worklist: @mutable [u64],
+    ordered_out: @mutable [u64]
+) -> u64 {
+    transition epoch == 0u32 || num_blocks == 0u64 || header_idx >= num_blocks || pred_offsets.length <= num_blocks || in_loop_mark.length < num_blocks
+            || worklist.length < num_blocks || ordered_out.length < num_blocks || !|dp|::dp_is_reachable(dom_tin, header_idx) {
+        true -> 0u64,
+        false -> {
+            let span: |dp|::DpSpan = |dp|::dp_csr_neighbors(pred_offsets, pred_targets.length, header_idx);
+            let seeded: u64 = seed_backedges(pred_targets, span.start, span.end, header_idx, dom_tin, dom_tout, worklist, 0u64);
+            transition seeded == 0u64 {
+                true -> 0u64,
+                false -> {
+                    in_loop_mark[header_idx] = epoch;
+                    ordered_out[0u64] = header_idx;
+                    let total: u64 = expand_loop(
+                        num_blocks,
+                        pred_offsets,
+                        pred_targets,
+                        epoch,
+                        in_loop_mark,
+                        worklist,
+                        ordered_out,
+                        seeded,
+                        1u64,
+                        (num_blocks *| 2u64) +| (pred_targets.length *| 2u64) +| 4u64
+                    );
+                    insertion_sort_u64(ordered_out, total, 1u64);
+                    total
+                }
+            }
+        }
+    }
+
+    machine seed_backedges(
+        pred_targets: @[u64],
+        cursor: u64,
+        end_pos: u64,
+        header_idx: u64,
+        dom_tin: @[u32],
+        dom_tout: @[u32],
+        worklist: @mutable [u64],
+        work_len: u64
+    ) -> u64
+        requires end_pos <= pred_targets.length && cursor <= end_pos
+        terminates by end_pos - cursor {
+        transition cursor < end_pos {
+            false -> work_len,
+            true -> {
+                let pred_idx: u64 = pred_targets[cursor];
+                match |dp|::dp_dominates(dom_tin, dom_tout, header_idx, pred_idx) && work_len < worklist.length {
+                    true -> {
+                        worklist[work_len] = pred_idx;
+                        seed_backedges(pred_targets, cursor + 1u64, end_pos, header_idx, dom_tin, dom_tout, worklist, work_len + 1u64)
+                    },
+                    false -> seed_backedges(pred_targets, cursor + 1u64, end_pos, header_idx, dom_tin, dom_tout, worklist, work_len)
+                }
+            }
+        }
+    }
+
+    machine push_unmarked_preds(
+        pred_targets: @[u64],
+        cursor: u64,
+        end_pos: u64,
+        num_blocks: u64,
+        epoch: u32,
+        in_loop_mark: @[u32],
+        worklist: @mutable [u64],
+        work_len: u64
+    ) -> u64
+        requires end_pos <= pred_targets.length && cursor <= end_pos && num_blocks <= in_loop_mark.length
+        terminates by end_pos - cursor {
+        transition cursor < end_pos {
+            false -> work_len,
+            true -> {
+                let pred_idx: u64 = pred_targets[cursor];
+                match pred_idx < num_blocks && in_loop_mark[pred_idx] != epoch && work_len < worklist.length {
+                    true -> {
+                        worklist[work_len] = pred_idx;
+                        push_unmarked_preds(pred_targets, cursor + 1u64, end_pos, num_blocks, epoch, in_loop_mark, worklist, work_len + 1u64)
+                    },
+                    false -> push_unmarked_preds(pred_targets, cursor + 1u64, end_pos, num_blocks, epoch, in_loop_mark, worklist, work_len)
+                }
+            }
+        }
+    }
+
+    machine expand_one_node(
+        num_blocks: u64,
+        node: u64,
+        pred_offsets: @[u64],
+        pred_targets: @[u64],
+        epoch: u32,
+        in_loop_mark: @mutable [u32],
+        worklist: @mutable [u64],
+        ordered_out: @mutable [u64],
+        next_top: u64,
+        ordered_len: u64
+    ) -> u64
+        requires node < num_blocks && num_blocks <= in_loop_mark.length && num_blocks <= ordered_out.length && ordered_len < ordered_out.length {
+        in_loop_mark[node] = epoch;
+        ordered_out[ordered_len] = node;
+        let span: |dp|::DpSpan = |dp|::dp_csr_neighbors(pred_offsets, pred_targets.length, node);
+        push_unmarked_preds(pred_targets, span.start, span.end, num_blocks, epoch, @in_loop_mark[..], worklist, next_top)
+    }
+
+    machine expand_loop(
+        num_blocks: u64,
+        pred_offsets: @[u64],
+        pred_targets: @[u64],
+        epoch: u32,
+        in_loop_mark: @mutable [u32],
+        worklist: @mutable [u64],
+        ordered_out: @mutable [u64],
+        work_len: u64,
+        ordered_len: u64,
+        steps_left: u64
+    ) -> u64
+        requires num_blocks <= in_loop_mark.length
+            && num_blocks <= ordered_out.length
+            && num_blocks < pred_offsets.length
+            && ordered_len >= 1u64
+            && ordered_len <= ordered_out.length
+        ensures result >= 1u64 && result <= ordered_out.length
+        terminates by steps_left {
+        transition work_len == 0u64 || steps_left == 0u64 {
+            true -> ordered_len,
+            false -> {
+                let next_top: u64 = work_len - 1u64;
+                match next_top < worklist.length {
+                    false -> ordered_len,
+                    true -> {
+                        let node: u64 = worklist[next_top];
+                        match node < num_blocks && in_loop_mark[node] != epoch && ordered_len < ordered_out.length {
+                            false ->
+                                expand_loop(
+                                    num_blocks,
+                                    pred_offsets,
+                                    pred_targets,
+                                    epoch,
+                                    in_loop_mark,
+                                    worklist,
+                                    ordered_out,
+                                    next_top,
+                                    ordered_len,
+                                    steps_left - 1u64
+                                ),
+                            true -> {
+                                let pushed_len: u64 = expand_one_node(
+                                    num_blocks,
+                                    node,
+                                    pred_offsets,
+                                    pred_targets,
+                                    epoch,
+                                    in_loop_mark,
+                                    worklist,
+                                    ordered_out,
+                                    next_top,
+                                    ordered_len
+                                );
+                                expand_loop(
+                                    num_blocks,
+                                    pred_offsets,
+                                    pred_targets,
+                                    epoch,
+                                    in_loop_mark,
+                                    worklist,
+                                    ordered_out,
+                                    pushed_len,
+                                    ordered_len + 1u64,
+                                    steps_left - 1u64
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine shift_insert(
+        buffer: @mutable [u64],
+        pos: u64,
+        value: u64
+    )
+        requires pos < buffer.length
+        terminates by pos {
+        transition pos == 0u64 {
+            true -> {
+                buffer[0u64] = value;
+            },
+            false ->
+                match buffer[pos - 1u64] > value {
+                    false -> {
+                        buffer[pos] = value;
+                    },
+                    true -> {
+                        buffer[pos] = buffer[pos - 1u64];
+                        shift_insert(buffer, pos - 1u64, value)
+                    }
+                }
+        }
+    }
+
+    machine insertion_sort_u64(
+        buffer: @mutable [u64],
+        count: u64,
+        idx: u64
+    )
+        requires count <= buffer.length && idx <= count
+        terminates by count - idx {
+        transition idx < count {
+            false -> {},
+            true -> {
+                let value: u64 = buffer[idx];
+                shift_insert(buffer, idx, value);
+                insertion_sort_u64(buffer, count, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors the fixed-point `CopyI64` / `AddressOffset` pointer-origin
+// propagation inside `promote_loop_scalar_fields_with_cfg` with checked
+// offset addition.
+public machine lsp_propagate_ptr_origins(
+    edges: @[LspPtrEdge],
+    origins: @mutable [LspPtrOrigin],
+    max_passes: u64
+) -> u64
+    terminates by max_passes {
+    transition max_passes == 0u64 {
+        true -> 0u64,
+        false -> {
+            let added: u64 = sweep_edges(edges, origins, 0u64, 0u64);
+            match added == 0u64 {
+                true -> 0u64,
+                false -> added +| lsp_propagate_ptr_origins(edges, origins, max_passes - 1u64)
+            }
+        }
+    }
+
+    machine sweep_edges(
+        edges: @[LspPtrEdge],
+        origins: @mutable [LspPtrOrigin],
+        idx: u64,
+        added: u64
+    ) -> u64
+        requires idx <= edges.length
+        terminates by edges.length - idx {
+        transition idx < edges.length {
+            false -> added,
+            true -> {
+                let edge: LspPtrEdge = edges[idx];
+                let src_idx: u64 = edge.source_vreg as u64;
+                let dst_idx: u64 = edge.dest_vreg as u64;
+                match src_idx < origins.length && dst_idx < origins.length {
+                    false -> sweep_edges(edges, origins, idx + 1u64, added),
+                    true -> {
+                        let src_origin: LspPtrOrigin = origins[src_idx];
+                        let dst_origin: LspPtrOrigin = origins[dst_idx];
+                        match src_origin.valid && !dst_origin.valid {
+                            false -> sweep_edges(edges, origins, idx + 1u64, added),
+                            true -> {
+                                let delta: u32 = match edge.has_offset {
+                                    true -> edge.byte_offset,
+                                    false -> 0u32
+                                };
+                                match src_origin.base_offset <= 4294967295u32 - delta {
+                                    false -> sweep_edges(edges, origins, idx + 1u64, added),
+                                    true -> {
+                                        origins[dst_idx] = LspPtrOrigin {
+                                            valid: true,
+                                            root_kind: src_origin.root_kind,
+                                            root_id: src_origin.root_id,
+                                            structural_access: src_origin.structural_access,
+                                            base_offset: src_origin.base_offset + delta,
+                                            escaped: src_origin.escaped,
+                                            is_view_place: src_origin.is_view_place
+                                        };
+                                        sweep_edges(edges, origins, idx + 1u64, added +| 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lsp_same_root(
+    left: LspFieldKey,
+    right: LspFieldKey
+) -> bool8 {
+    left.root_kind == right.root_kind && left.root_id == right.root_id && left.structural_access == right.structural_access
+}
+
+machine lsp_candidate_is_eligible(
+    cand: LspCandidate,
+    architecture: u8,
+    direct_call_count: u64
+) -> bool8 {
+    let root_ok: bool8 = match cand.key.root_kind {
+        1u8 -> !cand.root_escaped && ((cand.key.total_offset as u64) +| (cand.key.width as u64)) <= cand.root_slot_size,
+        2u8 ->
+            !cand.root_is_view_place && (cand.key.structural_access == LSP_ACCESS_MUTABLE_BORROW || cand.key.structural_access == LSP_ACCESS_OWNED)
+                && !cand.root_escaped,
+        _ -> false
+    };
+    let min_accesses: u64 = 2u64 *| (direct_call_count +| 1u64);
+    let total_accesses: u64 = cand.load_count +| cand.store_count;
+    !cand.disqualified && root_ok && lsp_offset_fits_scalar_encoding(architecture, cand.key.total_offset, cand.key.width) && cand.store_count > 0u64
+        && total_accesses >= min_accesses && cand.load_row_ok && cand.store_row_ok
+}
+
+machine lsp_candidate_better(
+    candidate: LspCandidate,
+    current: LspCandidate
+) -> bool8 {
+    let cand_total: u64 = candidate.load_count +| candidate.store_count;
+    let cur_total: u64 = current.load_count +| current.store_count;
+    match cand_total != cur_total {
+        true -> cand_total > cur_total,
+        false ->
+            match candidate.key.total_offset != current.key.total_offset {
+                true -> candidate.key.total_offset < current.key.total_offset,
+                false -> candidate.key.width < current.key.width
+            }
+    }
+}
+
+// Mirrors overlap disqualification, profitability filtering, priority sorting
+// `(total_accesses desc, offset asc, width asc)`, and GPR headroom capping
+// (`min(allocatable_gprs - (peak_gpr + reserve), 6)`) from
+// `loop_scalar_promotion.rs::promote_loop_scalar_fields_with_cfg`.
+public machine lsp_select_viable_candidates(
+    candidates: @[LspCandidate],
+    count: u64,
+    architecture: u8,
+    direct_call_count: u64,
+    allocatable_gprs: u64,
+    peak_gpr: u64,
+    gpr_reserve: u64,
+    overlapping_scratch: @mutable [bool8],
+    selected_indices_out: @mutable [u64]
+) -> LspPromoteSummary {
+    let empty: LspPromoteSummary = LspPromoteSummary {
+        admitted: false,
+        selected_count: 0u64,
+        gpr_headroom: 0u64,
+        direct_call_count: direct_call_count
+    };
+    let reserved_peak: u64 = peak_gpr +| gpr_reserve;
+    let raw_headroom: u64 = match allocatable_gprs > reserved_peak {
+        true -> allocatable_gprs - reserved_peak,
+        false -> 0u64
+    };
+    let gpr_headroom: u64 = match raw_headroom <= LSP_MAX_PROMOTED_SCALAR_FIELDS_PER_LOOP {
+        true -> raw_headroom,
+        false -> LSP_MAX_PROMOTED_SCALAR_FIELDS_PER_LOOP
+    };
+    transition count == 0u64 || gpr_headroom == 0u64 || count > candidates.length || count > overlapping_scratch.length || count > selected_indices_out.length {
+        true -> empty,
+        false -> {
+            clear_flags(overlapping_scratch, count, 0u64);
+            mark_overlaps_outer(candidates, count, overlapping_scratch, 0u64);
+            let viable_count: u64 = collect_viable(
+                candidates,
+                count,
+                @overlapping_scratch[..],
+                architecture,
+                direct_call_count,
+                selected_indices_out,
+                0u64,
+                0u64
+            );
+            match viable_count >= 1u64 && viable_count <= count {
+                true -> {
+                    sort_indices(candidates, selected_indices_out, viable_count, 1u64);
+                },
+                false -> {}
+            };
+            let capped_count: u64 = match viable_count <= gpr_headroom {
+                true -> viable_count,
+                false -> gpr_headroom
+            };
+            LspPromoteSummary {
+                admitted: capped_count > 0u64,
+                selected_count: capped_count,
+                gpr_headroom: gpr_headroom,
+                direct_call_count: direct_call_count
+            }
+        }
+    }
+
+    machine clear_flags(
+        flags: @mutable [bool8],
+        count: u64,
+        idx: u64
+    )
+        requires count <= flags.length && idx <= count
+        terminates by count - idx {
+        transition idx < count {
+            false -> {},
+            true -> {
+                flags[idx] = false;
+                clear_flags(flags, count, idx + 1u64)
+            }
+        }
+    }
+
+    machine mark_overlaps_inner(
+        candidates: @[LspCandidate],
+        count: u64,
+        overlapping: @mutable [bool8],
+        left_idx: u64,
+        right_idx: u64
+    )
+        requires count <= candidates.length && count <= overlapping.length && left_idx < count && right_idx <= count
+        terminates by count - right_idx {
+        transition right_idx < count {
+            false -> {},
+            true -> {
+                let left: LspCandidate = candidates[left_idx];
+                let right: LspCandidate = candidates[right_idx];
+                match lsp_same_root(left.key, right.key) && lsp_ranges_overlap(left.key.total_offset, left.key.width, right.key.total_offset, right.key.width) {
+                    true -> {
+                        overlapping[left_idx] = true;
+                        overlapping[right_idx] = true;
+                    },
+                    false -> {}
+                };
+                mark_overlaps_inner(candidates, count, overlapping, left_idx, right_idx + 1u64)
+            }
+        }
+    }
+
+    machine mark_overlaps_outer(
+        candidates: @[LspCandidate],
+        count: u64,
+        overlapping: @mutable [bool8],
+        left_idx: u64
+    )
+        requires count <= candidates.length && count <= overlapping.length && left_idx <= count
+        terminates by count - left_idx {
+        transition left_idx < count {
+            false -> {},
+            true -> {
+                mark_overlaps_inner(candidates, count, overlapping, left_idx, left_idx + 1u64);
+                mark_overlaps_outer(candidates, count, overlapping, left_idx + 1u64)
+            }
+        }
+    }
+
+    machine collect_viable(
+        candidates: @[LspCandidate],
+        count: u64,
+        overlapping: @[bool8],
+        architecture: u8,
+        direct_call_count: u64,
+        out_indices: @mutable [u64],
+        idx: u64,
+        write_len: u64
+    ) -> u64
+        requires count <= candidates.length && count <= overlapping.length && count <= out_indices.length && idx <= count && write_len <= idx
+        ensures result <= count
+        terminates by count - idx {
+        transition idx < count {
+            false -> write_len,
+            true ->
+                match !overlapping[idx] && lsp_candidate_is_eligible(candidates[idx], architecture, direct_call_count) {
+                    false -> collect_viable(candidates, count, overlapping, architecture, direct_call_count, out_indices, idx + 1u64, write_len),
+                    true -> {
+                        out_indices[write_len] = idx;
+                        collect_viable(candidates, count, overlapping, architecture, direct_call_count, out_indices, idx + 1u64, write_len + 1u64)
+                    }
+                }
+        }
+    }
+
+    machine shift_index(
+        candidates: @[LspCandidate],
+        indices: @mutable [u64],
+        pos: u64,
+        cand_idx: u64
+    )
+        requires pos < indices.length && cand_idx < candidates.length
+        terminates by pos {
+        transition pos == 0u64 {
+            true -> {
+                indices[0u64] = cand_idx;
+            },
+            false -> {
+                let prev_idx: u64 = indices[pos - 1u64];
+                match prev_idx < candidates.length && lsp_candidate_better(candidates[cand_idx], candidates[prev_idx]) {
+                    false -> {
+                        indices[pos] = cand_idx;
+                    },
+                    true -> {
+                        indices[pos] = prev_idx;
+                        shift_index(candidates, indices, pos - 1u64, cand_idx)
+                    }
+                }
+            }
+        }
+    }
+
+    machine sort_indices(
+        candidates: @[LspCandidate],
+        indices: @mutable [u64],
+        count: u64,
+        idx: u64
+    )
+        requires count <= candidates.length && count <= indices.length && idx <= count
+        terminates by count - idx {
+        transition idx < count {
+            false -> {},
+            true -> {
+                let cand_idx: u64 = indices[idx];
+                match cand_idx < candidates.length {
+                    true -> {
+                        shift_index(candidates, indices, idx, cand_idx);
+                    },
+                    false -> {}
+                };
+                sort_indices(candidates, indices, count, idx + 1u64)
+            }
+        }
+    }
+}

@@ -340,3 +340,64 @@ public machine test_dag_block_exits_excludes_successor_params()
     );
     require_true(!exhausted);
 }
+
+public machine test_edge_transfer_arg_defs_are_window_barriers()
+    satisfies DagTests::run
+    crashes? Trap {
+    mutable edges: [|dag|::DagBlockEdge; 1];
+    edges[0u64] = |dag|::DagBlockEdge {
+        target_block: 0u32,
+        arg_start: 0u64,
+        arg_count: 2u64,
+        param_start: 0u64,
+        param_count: 0u64
+    };
+    mutable edge_regs: [u32; 2];
+    edge_regs[0u64] = 5u32;
+    edge_regs[1u64] = 6u32;
+    mutable edge_roles: [u8; 2];
+    edge_roles[0u64] = |dag|::DAG_EDGE_ROLE_ARGUMENT;
+    edge_roles[1u64] = |dag|::DAG_EDGE_ROLE_STRUCTURAL;
+    mutable barrier_bits: [u64; 1];
+    let ok: bool8 = |dag|::dag_collect_edge_transfer_args(@edges[..], @edge_regs[..], @edge_roles[..], 1u64, @mutable barrier_bits[..]);
+    require_true(ok);
+    require_true(barrier_bits[0u64] == (1u64 << 5u64));
+
+    mutable rows: [|dag|::DagInstruction; 3];
+    rows[0u64] = |dag|::DagInstruction {
+        kind: |dag|::DAG_KIND_IMMEDIATE_ALU,
+        output_reg: 1u32,
+        output_is_def: true,
+        work_settles_only_claimed_sites: true,
+        ..
+    };
+    rows[1u64] = |dag|::DagInstruction {
+        kind: |dag|::DAG_KIND_IMMEDIATE_ALU,
+        output_reg: 5u32,
+        output_is_def: true,
+        work_settles_only_claimed_sites: true,
+        ..
+    };
+    rows[2u64] = |dag|::DagInstruction {
+        kind: |dag|::DAG_KIND_IMMEDIATE_ALU,
+        output_reg: 2u32,
+        output_is_def: true,
+        work_settles_only_claimed_sites: true,
+        ..
+    };
+    require_true(|dag|::dag_instruction_defines_edge_transfer_arg(rows[1u64], @barrier_bits[..]));
+    require_true(!|dag|::dag_instruction_defines_edge_transfer_arg(rows[2u64], @barrier_bits[..]));
+    // Window stops at index 2 so row 1 (defining edge-transfer arg 5) is excluded.
+    let start_with_barrier: u64 = |dag|::dag_find_movable_window_start(@rows[..], 3u64, 3u64, @barrier_bits[..]);
+    require_true(start_with_barrier == 2u64);
+
+    // Without barriers the same 3 rows form one movable window.
+    mutable empty_bits: [u64; 1];
+    let start_without_barrier: u64 = |dag|::dag_find_movable_window_start(@rows[..], 3u64, 3u64, @empty_bits[..]);
+    require_true(start_without_barrier == 0u64);
+
+    // Unknown edge role tag fails closed.
+    edge_roles[0u64] = 99u8;
+    let bad_role: bool8 = |dag|::dag_collect_edge_transfer_args(@edges[..], @edge_regs[..], @edge_roles[..], 1u64, @mutable barrier_bits[..]);
+    require_true(!bad_role);
+}

@@ -1,0 +1,1227 @@
+// Safe speculation of one scalar read from published immutable literal bytes.
+// Mirrors:
+// `source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/
+// 02_selected-instructions-to-selected-instructions/src/selected_rewrites/
+// vector_promotion/control_flow/literal_speculation.rs`.
+//
+// Admits a scalar literal read in a diamond arm only when all 7 legality gates
+// hold: immutable published literal base (matching owner for inlined literals),
+// unique dominating base and index definitions before `insertion_limit`, proved
+// header index range, overflow-checked `0 <= min_offset` and
+// `max_end <= literal_length`, natural alignment on literal/base/disp/scale,
+// zero obligations/work/edges/clobbers/implicit state with plain `ReadPlace`
+// memory accesses, and at most one speculative load per converted diamond.
+
+public const LS_MAX_SPECULATIVE_LOADS_PER_DIAMOND: u8 = 1u8;
+public const LS_MAX_DEFINITION_CHAIN: u64 = 8u64;
+public const LS_NO_INDEX: u64 = 18446744073709551615u64;
+public const LS_NO_VREG: u32 = 4294967295u32;
+
+public const LS_OPERAND_USE: u8 = 1u8;
+public const LS_OPERAND_DEF: u8 = 2u8;
+public const LS_OPERAND_USE_DEF: u8 = 3u8;
+
+// Instruction kinds relevant to literal speculation (fail closed on all others).
+public const LS_KIND_OTHER: u8 = 0u8;
+public const LS_KIND_LOAD_8: u8 = 1u8;
+public const LS_KIND_LOAD_16: u8 = 2u8;
+public const LS_KIND_LOAD_32: u8 = 3u8;
+public const LS_KIND_LOAD_64: u8 = 4u8;
+public const LS_KIND_LOAD_8_INDEXED: u8 = 5u8;
+public const LS_KIND_LOAD_16_INDEXED: u8 = 6u8;
+public const LS_KIND_LOAD_32_INDEXED: u8 = 7u8;
+public const LS_KIND_LOAD_64_INDEXED: u8 = 8u8;
+public const LS_KIND_LOAD_INDEXED: u8 = 9u8;
+public const LS_KIND_IMAGE_ADDRESS: u8 = 10u8;
+public const LS_KIND_COPY_I64: u8 = 11u8;
+public const LS_KIND_ADDRESS_OFFSET: u8 = 12u8;
+public const LS_KIND_WRAPPING_ADD_I64_IMM: u8 = 13u8;
+public const LS_KIND_BITWISE_AND_I64_IMM: u8 = 14u8;
+public const LS_KIND_BITWISE_AND_I64_MASK: u8 = 15u8;
+public const LS_KIND_ZERO_EXTEND_U8: u8 = 16u8;
+public const LS_KIND_ZERO_EXTEND_U16: u8 = 17u8;
+public const LS_KIND_ZERO_EXTEND_U32: u8 = 18u8;
+public const LS_KIND_SHIFT_RIGHT_U64_IMM: u8 = 19u8;
+public const LS_KIND_MATERIALIZE_I64: u8 = 20u8;
+
+public const LS_ORIGIN_NONE: u8 = 0u8;
+public const LS_ORIGIN_ENTRY_PARAM: u8 = 1u8;
+public const LS_ORIGIN_BLOCK_PARAM: u8 = 2u8;
+public const LS_ORIGIN_INST_SCRATCH: u8 = 3u8;
+public const LS_ORIGIN_INST_RESULT: u8 = 4u8;
+
+public const LS_MEM_ROLE_READ_PLACE: u8 = 1u8;
+public const LS_MEM_ROLE_OTHER: u8 = 2u8;
+
+public const LS_IMAGE_BYTE_LITERAL: u8 = 1u8;
+public const LS_IMAGE_INLINED_BYTE_LITERAL: u8 = 2u8;
+public const LS_IMAGE_OTHER: u8 = 3u8;
+
+public data LsLoadShape [copy] {
+    valid: bool8;
+    base_vreg: u32;
+    has_index: bool8;
+    index_vreg: u32;
+    displacement: i128;
+    scale: i128;
+    width: i128;
+}
+
+public data LsInterval [copy] {
+    valid: bool8;
+    min_value: i128;
+    max_value: i128;
+}
+
+public data LsLiteralRef [copy] {
+    kind: u8;
+    owner_machine: u64;
+    operation_id: u64;
+    place_id: u64;
+}
+
+public data LsPublishedLiteral [copy] {
+    owner_machine: u64;
+    operation_id: u64;
+    place_id: u64;
+    length_bytes: u64;
+    alignment: u8;
+}
+
+public data LsResolvedBase [copy] {
+    found: bool8;
+    literal_index: u64;
+    base_offset: i128;
+}
+
+public data LsOperand [copy] {
+    vreg_id: u32;
+    access: u8;
+}
+
+public data LsInstruction [copy] {
+    inst_id: u32;
+    kind: u8;
+    op_start: u64;
+    op_count: u64;
+    byte_offset: i32;
+    byte_size: u8;
+    scale: u8;
+    imm_u64: u64;
+    imm_i128: i128;
+    imm_is_signed: bool8;
+    mask_width: u8;
+    shift_amount: u8;
+    image_ref_index: u64;
+    has_obligations: bool8;
+    has_work: bool8;
+    has_edges: bool8;
+    has_clobbers: bool8;
+    has_implicit_uses: bool8;
+    has_implicit_defs: bool8;
+}
+
+public data LsBlock [copy] {
+    inst_start: u64;
+    inst_count: u64;
+    term_op_start: u64;
+    term_op_count: u64;
+    succ_start: u64;
+    succ_count: u64;
+}
+
+public data LsVreg [copy] {
+    vreg_id: u32;
+    origin_kind: u8;
+    origin_block_index: u64;
+}
+
+public data LsMemAccess [copy] {
+    inst_id: u32;
+    role: u8;
+}
+
+public data LsHeaderRange [copy] {
+    vreg_id: u32;
+    min_value: i128;
+    max_value: i128;
+}
+
+public data LsDefResult [copy] {
+    kind: u8;
+    block_index: u64;
+    inst_index: u64;
+}
+
+public const LS_DEF_NONE: u8 = 0u8;
+public const LS_DEF_BLOCK_START: u8 = 1u8;
+public const LS_DEF_INSTRUCTION: u8 = 2u8;
+
+public data LsAdmitResult [copy] {
+    admitted: bool8;
+    next_speculated: u8;
+}
+
+machine ls_checked_add_i128(
+    left: i128,
+    right: i128
+) -> LsInterval {
+    let max_i128: i128 = 170141183460469231731687303715884105727i128;
+    let min_i128: i128 = -170141183460469231731687303715884105727i128 - 1i128;
+    match right > 0i128 && left > max_i128 - right {
+        true -> LsInterval { valid: false, min_value: 0i128, max_value: 0i128 },
+        false ->
+            match right < 0i128 && left < min_i128 - right {
+                true -> LsInterval { valid: false, min_value: 0i128, max_value: 0i128 },
+                false -> {
+                    let sum: i128 = left + right;
+                    LsInterval { valid: true, min_value: sum, max_value: sum }
+                }
+            }
+    }
+}
+
+machine ls_checked_mul_nonneg_i128(
+    left: i128,
+    right: i128
+) -> LsInterval {
+    let invalid: LsInterval = LsInterval { valid: false, min_value: 0i128, max_value: 0i128 };
+    match left < 0i128 || right < 0i128 {
+        true -> invalid,
+        false ->
+            match left == 0i128 || right == 0i128 {
+                true -> LsInterval { valid: true, min_value: 0i128, max_value: 0i128 },
+                false -> mul_loop(left, right, 0i128, 127u64, invalid)
+            }
+    }
+
+    machine mul_loop(
+        addend: i128,
+        multiplier: i128,
+        acc: i128,
+        steps_left: u64,
+        invalid: LsInterval
+    ) -> LsInterval
+        terminates by steps_left {
+        transition multiplier == 0i128 {
+            true -> LsInterval { valid: true, min_value: acc, max_value: acc },
+            false ->
+                match steps_left == 0u64 {
+                    true -> invalid,
+                    false -> {
+                        let next_acc_iv: LsInterval = match (multiplier & 1i128) != 0i128 {
+                            true -> ls_checked_add_i128(acc, addend),
+                            false -> LsInterval { valid: true, min_value: acc, max_value: acc }
+                        };
+                        match !next_acc_iv.valid {
+                            true -> invalid,
+                            false -> {
+                                let next_mult: i128 = multiplier >> 1u64;
+                                match next_mult == 0i128 {
+                                    true -> next_acc_iv,
+                                    false -> {
+                                        let doubled: LsInterval = ls_checked_add_i128(addend, addend);
+                                        match !doubled.valid {
+                                            true -> invalid,
+                                            false -> mul_loop(doubled.min_value, next_mult, next_acc_iv.min_value, steps_left - 1u64, invalid)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+machine ls_rem_euclid_zero(
+    value: i128,
+    divisor: i128
+) -> bool8 {
+    match divisor <= 0i128 {
+        true -> false,
+        false -> (value % divisor) == 0i128
+    }
+}
+
+// Mirrors `literal_speculation.rs::effective_interval`.
+public machine ls_effective_interval(
+    base_offset: i128,
+    shape: LsLoadShape,
+    minimum_index: i128,
+    maximum_index: i128,
+    literal_length: i128
+) -> LsInterval {
+    let invalid: LsInterval = LsInterval { valid: false, min_value: 0i128, max_value: 0i128 };
+    transition minimum_index < 0i128 || maximum_index < minimum_index || shape.width <= 0i128 || shape.scale < 0i128 || literal_length < 0i128 {
+        true -> invalid,
+        false -> {
+            let fixed: LsInterval = ls_checked_add_i128(base_offset, shape.displacement);
+            let min_scaled: LsInterval = ls_checked_mul_nonneg_i128(minimum_index, shape.scale);
+            let max_scaled: LsInterval = ls_checked_mul_nonneg_i128(maximum_index, shape.scale);
+            transition !fixed.valid || !min_scaled.valid || !max_scaled.valid {
+                true -> invalid,
+                false -> {
+                    let min_off: LsInterval = ls_checked_add_i128(fixed.min_value, min_scaled.min_value);
+                    let max_off: LsInterval = ls_checked_add_i128(fixed.min_value, max_scaled.min_value);
+                    transition !min_off.valid || !max_off.valid {
+                        true -> invalid,
+                        false -> {
+                            let max_end: LsInterval = ls_checked_add_i128(max_off.min_value, shape.width);
+                            transition !max_end.valid || min_off.min_value < 0i128 || max_end.min_value > literal_length {
+                                true -> invalid,
+                                false -> LsInterval {
+                                        valid: true,
+                                        min_value: min_off.min_value,
+                                        max_value: max_end.min_value
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `literal_speculation.rs::load_shape`.
+public machine ls_load_shape(
+    inst: LsInstruction,
+    operands: @[LsOperand]
+) -> LsLoadShape {
+    let none_shape: LsLoadShape = LsLoadShape {
+        valid: false,
+        base_vreg: LS_NO_VREG,
+        has_index: false,
+        index_vreg: LS_NO_VREG,
+        displacement: 0i128,
+        scale: 0i128,
+        width: 0i128
+    };
+    transition inst.op_start <= operands.length && inst.op_count <= operands.length - inst.op_start {
+        false -> none_shape,
+        true -> classify(inst, operands, none_shape)
+    }
+
+    machine direct_shape(
+        operands: @[LsOperand],
+        start: u64,
+        count: u64,
+        displacement: i128,
+        width: i128,
+        fallback: LsLoadShape
+    ) -> LsLoadShape
+        requires start <= operands.length && count <= operands.length - start {
+        transition count == 2u64 && operands.length >= 2u64 && start <= operands.length - 2u64 {
+            false -> fallback,
+            true -> {
+                let op0: LsOperand = operands[start];
+                let op1: LsOperand = operands[start + 1u64];
+                match op0.access == LS_OPERAND_USE && op1.access == LS_OPERAND_DEF {
+                    true ->
+                        LsLoadShape {
+                            valid: true,
+                            base_vreg: op0.vreg_id,
+                            has_index: false,
+                            index_vreg: LS_NO_VREG,
+                            displacement: displacement,
+                            scale: 0i128,
+                            width: width
+                        },
+                    false -> fallback
+                }
+            }
+        }
+    }
+
+    machine indexed_shape(
+        operands: @[LsOperand],
+        start: u64,
+        count: u64,
+        displacement: i128,
+        scale: i128,
+        width: i128,
+        fallback: LsLoadShape
+    ) -> LsLoadShape
+        requires start <= operands.length && count <= operands.length - start {
+        transition count == 3u64 && operands.length >= 3u64 && start <= operands.length - 3u64 {
+            false -> fallback,
+            true -> {
+                let op0: LsOperand = operands[start];
+                let op1: LsOperand = operands[start + 1u64];
+                let op2: LsOperand = operands[start + 2u64];
+                match op0.access == LS_OPERAND_USE && op1.access == LS_OPERAND_USE && op2.access == LS_OPERAND_DEF {
+                    true ->
+                        LsLoadShape {
+                            valid: true,
+                            base_vreg: op0.vreg_id,
+                            has_index: true,
+                            index_vreg: op1.vreg_id,
+                            displacement: displacement,
+                            scale: scale,
+                            width: width
+                        },
+                    false -> fallback
+                }
+            }
+        }
+    }
+
+    machine classify(
+        inst: LsInstruction,
+        operands: @[LsOperand],
+        fallback: LsLoadShape
+    ) -> LsLoadShape
+        requires inst.op_start <= operands.length && inst.op_count <= operands.length - inst.op_start {
+        match inst.kind {
+            1u8 -> direct_shape(operands, inst.op_start, inst.op_count, inst.byte_offset as i128, 1i128, fallback),
+            2u8 -> direct_shape(operands, inst.op_start, inst.op_count, inst.byte_offset as i128, 2i128, fallback),
+            3u8 -> direct_shape(operands, inst.op_start, inst.op_count, inst.byte_offset as i128, 4i128, fallback),
+            4u8 -> direct_shape(operands, inst.op_start, inst.op_count, inst.byte_offset as i128, 8i128, fallback),
+            5u8 -> indexed_shape(operands, inst.op_start, inst.op_count, 0i128, 1i128, 1i128, fallback),
+            6u8 -> indexed_shape(operands, inst.op_start, inst.op_count, 0i128, 2i128, 2i128, fallback),
+            7u8 -> indexed_shape(operands, inst.op_start, inst.op_count, 0i128, 4i128, 4i128, fallback),
+            8u8 -> indexed_shape(operands, inst.op_start, inst.op_count, 0i128, 8i128, 8i128, fallback),
+            9u8 ->
+                match inst.byte_size == 1u8 || inst.byte_size == 2u8 || inst.byte_size == 4u8 || inst.byte_size == 8u8 {
+                    true ->
+                        indexed_shape(operands, inst.op_start, inst.op_count, inst.byte_offset as i128, inst.scale as i128, inst.byte_size as i128, fallback),
+                    false -> fallback
+                },
+            _ -> fallback
+        }
+    }
+}
+
+// Mirrors `literal_speculation.rs::block_dominates_header`: removing `candidate`
+// disconnects `header` from `entry` (fails closed on unresolved targets).
+public machine ls_block_dominates_header(
+    blocks: @[LsBlock],
+    succ_targets: @[u64],
+    entry_index: u64,
+    header_index: u64,
+    candidate_index: u64,
+    visited: @mutable [bool8],
+    pending: @mutable [u64]
+) -> bool8 {
+    match candidate_index == header_index {
+        true -> true,
+        false ->
+            match entry_index >= blocks.length || header_index >= blocks.length || visited.length < blocks.length || pending.length < blocks.length {
+                true -> false,
+                false ->
+                    match entry_index == candidate_index {
+                        true -> true,
+                        false -> {
+                            clear_visited(visited, blocks.length, 0u64);
+                            visited[entry_index] = true;
+                            pending[0u64] = entry_index;
+                            dfs(blocks, succ_targets, header_index, candidate_index, visited, pending, 1u64, (blocks.length *| 2u64) +| 2u64)
+                        }
+                    }
+            }
+    }
+
+    machine clear_visited(
+        flags: @mutable [bool8],
+        count: u64,
+        idx: u64
+    )
+        requires count <= flags.length && idx <= count
+        terminates by count - idx {
+        transition idx < count {
+            false -> {},
+            true -> {
+                flags[idx] = false;
+                clear_visited(flags, count, idx + 1u64)
+            }
+        }
+    }
+
+    machine push_succs(
+        num_blocks: u64,
+        succ_targets: @[u64],
+        start: u64,
+        count: u64,
+        offset: u64,
+        candidate: u64,
+        visited: @mutable [bool8],
+        pending: @mutable [u64],
+        pending_len: u64
+    ) -> u64
+        requires start <= succ_targets.length
+            && count <= succ_targets.length - start
+            && offset <= count
+            && num_blocks <= visited.length
+            && num_blocks <= pending.length
+        terminates by count - offset {
+        transition offset < count {
+            false -> pending_len,
+            true -> {
+                let next_blk: u64 = succ_targets[start + offset];
+                match next_blk < num_blocks {
+                    false -> LS_NO_INDEX,
+                    true ->
+                        match next_blk != candidate && !visited[next_blk] {
+                            false -> push_succs(num_blocks, succ_targets, start, count, offset + 1u64, candidate, visited, pending, pending_len),
+                            true ->
+                                match pending_len < pending.length {
+                                    false -> LS_NO_INDEX,
+                                    true -> {
+                                        visited[next_blk] = true;
+                                        pending[pending_len] = next_blk;
+                                        push_succs(num_blocks, succ_targets, start, count, offset + 1u64, candidate, visited, pending, pending_len + 1u64)
+                                    }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine dfs_step(
+        blocks: @[LsBlock],
+        succ_targets: @[u64],
+        current: u64,
+        candidate: u64,
+        visited: @mutable [bool8],
+        pending: @mutable [u64],
+        top_idx: u64
+    ) -> u64
+        requires current <
+        blocks.length &&
+        blocks.length <= visited.length &&
+        blocks.length <= pending.length {
+        let blk_start: u64 = blocks[current].succ_start;
+        let blk_count: u64 = blocks[current].succ_count;
+        match blk_start <= succ_targets.length && blk_count <= succ_targets.length - blk_start {
+            false -> LS_NO_INDEX,
+            true -> push_succs(blocks.length, succ_targets, blk_start, blk_count, 0u64, candidate, visited, pending, top_idx)
+        }
+    }
+
+    machine dfs(
+        blocks: @[LsBlock],
+        succ_targets: @[u64],
+        header: u64,
+        candidate: u64,
+        visited: @mutable [bool8],
+        pending: @mutable [u64],
+        pending_len: u64,
+        steps_left: u64
+    ) -> bool8
+        requires
+        blocks.length <= visited.length &&
+        blocks.length <= pending.length
+        terminates by steps_left {
+        transition pending_len == 0u64 {
+            true -> true,
+            false ->
+                match steps_left == 0u64 {
+                    true -> false,
+                    false -> {
+                        let top_idx: u64 = pending_len - 1u64;
+                        match top_idx < pending.length {
+                            false -> false,
+                            true -> {
+                                let current: u64 = pending[top_idx];
+                                let next_len: u64 = match current == header || current >= blocks.length {
+                                    true -> LS_NO_INDEX,
+                                    false -> dfs_step(blocks, succ_targets, current, candidate, visited, pending, top_idx)
+                                };
+                                match next_len == LS_NO_INDEX {
+                                    true -> false,
+                                    false -> dfs(blocks, succ_targets, header, candidate, visited, pending, next_len, steps_left - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+machine ls_find_vreg_index(
+    vregs: @[LsVreg],
+    target_vreg: u32,
+    idx: u64
+) -> u64
+    requires idx <= vregs.length
+    terminates by vregs.length - idx {
+    transition idx < vregs.length {
+        false -> LS_NO_INDEX,
+        true ->
+            match vregs[idx].vreg_id == target_vreg {
+                true -> idx,
+                false -> ls_find_vreg_index(vregs, target_vreg, idx + 1u64)
+            }
+    }
+}
+
+machine ls_find_header_range(
+    ranges: @[LsHeaderRange],
+    target_vreg: u32,
+    idx: u64
+) -> LsInterval
+    requires idx <= ranges.length
+    terminates by ranges.length - idx {
+    transition idx < ranges.length {
+        false -> LsInterval { valid: false, min_value: 0i128, max_value: 0i128 },
+        true ->
+            match ranges[idx].vreg_id == target_vreg {
+                true -> LsInterval {
+                        valid: true,
+                        min_value: ranges[idx].min_value,
+                        max_value: ranges[idx].max_value
+                    },
+                false -> ls_find_header_range(ranges, target_vreg, idx + 1u64)
+            }
+    }
+}
+
+// Mirrors `literal_speculation.rs::published_byte_literal`: for `InlinedByteLiteral`
+// the owner machine must match `literal_ref.owner_machine`; for direct
+// `ByteLiteral` it must match `function_machine`.
+machine ls_lookup_published_literal(
+    literals: @[LsPublishedLiteral],
+    function_machine: u64,
+    literal_ref: LsLiteralRef,
+    idx: u64
+) -> u64
+    requires idx <= literals.length
+    terminates by literals.length - idx {
+    let required_owner: u64 = match literal_ref.kind {
+        1u8 -> function_machine,
+        2u8 -> literal_ref.owner_machine,
+        _ -> LS_NO_INDEX
+    };
+    transition required_owner == LS_NO_INDEX || idx >= literals.length {
+        true -> LS_NO_INDEX,
+        false -> {
+            let entry: LsPublishedLiteral = literals[idx];
+            match entry.owner_machine == required_owner && entry.operation_id == literal_ref.operation_id && entry.place_id == literal_ref.place_id {
+                true -> idx,
+                false -> ls_lookup_published_literal(literals, function_machine, literal_ref, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine ls_dominating_definition(
+    blocks: @[LsBlock],
+    insts: @[LsInstruction],
+    operands: @[LsOperand],
+    term_ops: @[LsOperand],
+    succ_targets: @[u64],
+    vregs: @[LsVreg],
+    entry_index: u64,
+    header_index: u64,
+    insertion_limit: u64,
+    target_vreg: u32,
+    visited: @mutable [bool8],
+    pending: @mutable [u64]
+) -> LsDefResult {
+    let none_def: LsDefResult = LsDefResult { kind: LS_DEF_NONE, block_index: 0u64, inst_index: 0u64 };
+    let vreg_idx: u64 = ls_find_vreg_index(vregs, target_vreg, 0u64);
+    transition vreg_idx >= vregs.length {
+        true -> none_def,
+        false -> {
+            let origin: LsVreg = vregs[vreg_idx];
+            let found: LsDefResult = scan_blocks(blocks, insts, operands, term_ops, target_vreg, 0u64, none_def);
+            transition found.kind == 255u8 {
+                true -> none_def,
+                false -> resolve_origin(origin, found, blocks, succ_targets, entry_index, header_index, insertion_limit, visited, pending, none_def)
+            }
+        }
+    }
+
+    machine op_span_defs(
+        ops: @[LsOperand],
+        start: u64,
+        count: u64,
+        offset: u64,
+        target_vreg: u32
+    ) -> u64
+        requires start <= ops.length && count <= ops.length - start && offset <= count
+        terminates by count - offset {
+        transition offset < count {
+            false -> 0u64,
+            true -> {
+                let op: LsOperand = ops[start + offset];
+                let hit: u64 = match op.vreg_id == target_vreg && (op.access == LS_OPERAND_DEF || op.access == LS_OPERAND_USE_DEF) {
+                    true -> 1u64,
+                    false -> 0u64
+                };
+                hit +| op_span_defs(ops, start, count, offset + 1u64, target_vreg)
+            }
+        }
+    }
+
+    machine scan_insts(
+        insts: @[LsInstruction],
+        operands: @[LsOperand],
+        blk_idx: u64,
+        start: u64,
+        count: u64,
+        offset: u64,
+        target_vreg: u32,
+        acc: LsDefResult
+    ) -> LsDefResult
+        requires start <= insts.length && count <= insts.length - start && offset <= count
+        terminates by count - offset {
+        transition offset < count {
+            false -> acc,
+            true -> {
+                let inst_idx: u64 = start + offset;
+                let inst_op_start: u64 = insts[inst_idx].op_start;
+                let inst_op_count: u64 = insts[inst_idx].op_count;
+                match inst_op_start <= operands.length && inst_op_count <= operands.length - inst_op_start {
+                    false -> LsDefResult { kind: 255u8, block_index: 0u64, inst_index: 0u64 },
+                    true -> {
+                        let defs: u64 = op_span_defs(operands, inst_op_start, inst_op_count, 0u64, target_vreg);
+                        transition defs > 1u64 || (defs == 1u64 && acc.kind != LS_DEF_NONE) {
+                            true -> LsDefResult { kind: 255u8, block_index: 0u64, inst_index: 0u64 },
+                            false -> {
+                                let next_acc: LsDefResult = match defs == 1u64 {
+                                    true -> LsDefResult {
+                                            kind: LS_DEF_INSTRUCTION,
+                                            block_index: blk_idx,
+                                            inst_index: inst_idx
+                                        },
+                                    false -> acc
+                                };
+                                scan_insts(insts, operands, blk_idx, start, count, offset + 1u64, target_vreg, next_acc)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_blocks(
+        blocks: @[LsBlock],
+        insts: @[LsInstruction],
+        operands: @[LsOperand],
+        term_ops: @[LsOperand],
+        target_vreg: u32,
+        blk_idx: u64,
+        acc: LsDefResult
+    ) -> LsDefResult
+        requires blk_idx <=
+        blocks.length
+        terminates by
+        blocks.length - blk_idx {
+        transition blk_idx < blocks.length {
+            false -> acc,
+            true -> {
+                let blk: LsBlock = blocks[blk_idx];
+                transition blk.inst_start <= insts.length && blk.inst_count <= insts.length - blk.inst_start && blk.term_op_start <= term_ops.length
+                        && blk.term_op_count <= term_ops.length - blk.term_op_start {
+                    false -> LsDefResult { kind: 255u8, block_index: 0u64, inst_index: 0u64 },
+                    true -> {
+                        let after_insts: LsDefResult = scan_insts(insts, operands, blk_idx, blk.inst_start, blk.inst_count, 0u64, target_vreg, acc);
+                        transition after_insts.kind == 255u8 {
+                            true -> after_insts,
+                            false ->
+                                match op_span_defs(term_ops, blk.term_op_start, blk.term_op_count, 0u64, target_vreg) > 0u64 {
+                                    true -> LsDefResult { kind: 255u8, block_index: 0u64, inst_index: 0u64 },
+                                    false -> scan_blocks(blocks, insts, operands, term_ops, target_vreg, blk_idx + 1u64, after_insts)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine resolve_origin(
+        origin: LsVreg,
+        found: LsDefResult,
+        blocks: @[LsBlock],
+        succ_targets: @[u64],
+        entry_index: u64,
+        header_index: u64,
+        insertion_limit: u64,
+        visited: @mutable [bool8],
+        pending: @mutable [u64],
+        fallback: LsDefResult
+    ) -> LsDefResult {
+        let candidate: LsDefResult = match origin.origin_kind == LS_ORIGIN_ENTRY_PARAM {
+            true ->
+                match found.kind == LS_DEF_NONE {
+                    true -> LsDefResult {
+                            kind: LS_DEF_BLOCK_START,
+                            block_index: entry_index,
+                            inst_index: 0u64
+                        },
+                    false -> fallback
+                },
+            false ->
+                match origin.origin_kind == LS_ORIGIN_BLOCK_PARAM {
+                    true ->
+                        match found.kind == LS_DEF_NONE && origin.origin_block_index < blocks.length {
+                            true -> LsDefResult {
+                                    kind: LS_DEF_BLOCK_START,
+                                    block_index: origin.origin_block_index,
+                                    inst_index: 0u64
+                                },
+                            false -> fallback
+                        },
+                    false ->
+                        match found.kind == LS_DEF_INSTRUCTION {
+                            false -> fallback,
+                            true -> {
+                                let inst_offset_ok: bool8 = match found.block_index == header_index && found.block_index < blocks.length {
+                                    false -> true,
+                                    true ->
+                                        found.inst_index >= blocks[found.block_index].inst_start && (found.inst_index - blocks[found.block_index].inst_start) < insertion_limit
+                                };
+                                match inst_offset_ok {
+                                    true -> found,
+                                    false -> fallback
+                                }
+                            }
+                        }
+                }
+        };
+        transition candidate.kind == LS_DEF_NONE {
+            true -> fallback,
+            false ->
+                match ls_block_dominates_header(blocks, succ_targets, entry_index, header_index, candidate.block_index, visited, pending) {
+                    true -> candidate,
+                    false -> fallback
+                }
+        }
+    }
+}
+
+machine ls_resolve_base(
+    blocks: @[LsBlock],
+    insts: @[LsInstruction],
+    operands: @[LsOperand],
+    term_ops: @[LsOperand],
+    succ_targets: @[u64],
+    vregs: @[LsVreg],
+    image_refs: @[LsLiteralRef],
+    published_literals: @[LsPublishedLiteral],
+    function_machine: u64,
+    entry_index: u64,
+    header_index: u64,
+    insertion_limit: u64,
+    register_id: u32,
+    depth: u64,
+    visited: @mutable [bool8],
+    pending: @mutable [u64]
+) -> LsResolvedBase
+    requires depth <= 9u64
+    terminates by 9u64 - depth {
+    let miss: LsResolvedBase = LsResolvedBase { found: false, literal_index: LS_NO_INDEX, base_offset: 0i128 };
+    transition depth > LS_MAX_DEFINITION_CHAIN {
+        true -> miss,
+        false -> {
+            let def: LsDefResult = ls_dominating_definition(
+                blocks,
+                insts,
+                operands,
+                term_ops,
+                succ_targets,
+                vregs,
+                entry_index,
+                header_index,
+                insertion_limit,
+                register_id,
+                visited,
+                pending
+            );
+            transition def.kind != LS_DEF_INSTRUCTION || def.inst_index >= insts.length {
+                true -> miss,
+                false -> {
+                    let inst: LsInstruction = insts[def.inst_index];
+                    match inst.kind {
+                        10u8 ->
+                            match inst.op_count == 1u64 && inst.image_ref_index < image_refs.length {
+                                false -> miss,
+                                true -> {
+                                    let lit_idx: u64 = ls_lookup_published_literal(published_literals, function_machine, image_refs[inst.image_ref_index], 0u64);
+                                    match lit_idx < published_literals.length {
+                                        true -> LsResolvedBase { found: true, literal_index: lit_idx, base_offset: 0i128 },
+                                        false -> miss
+                                    }
+                                }
+                            },
+                        11u8 ->
+                            match inst.op_count == 2u64 && inst.op_start < operands.length {
+                                false -> miss,
+                                true ->
+                                    ls_resolve_base(
+                                        blocks,
+                                        insts,
+                                        operands,
+                                        term_ops,
+                                        succ_targets,
+                                        vregs,
+                                        image_refs,
+                                        published_literals,
+                                        function_machine,
+                                        entry_index,
+                                        header_index,
+                                        insertion_limit,
+                                        operands[inst.op_start].vreg_id,
+                                        depth + 1u64,
+                                        visited,
+                                        pending
+                                    )
+                            },
+                        12u8 ->
+                            match inst.op_count == 2u64 && inst.op_start < operands.length {
+                                false -> miss,
+                                true -> {
+                                    let inner: LsResolvedBase = ls_resolve_base(
+                                        blocks,
+                                        insts,
+                                        operands,
+                                        term_ops,
+                                        succ_targets,
+                                        vregs,
+                                        image_refs,
+                                        published_literals,
+                                        function_machine,
+                                        entry_index,
+                                        header_index,
+                                        insertion_limit,
+                                        operands[inst.op_start].vreg_id,
+                                        depth + 1u64,
+                                        visited,
+                                        pending
+                                    );
+                                    add_resolved_offset(inner, inst.byte_offset as i128, miss)
+                                }
+                            },
+                        13u8 ->
+                            match inst.op_count == 2u64 && inst.op_start < operands.length {
+                                false -> miss,
+                                true -> {
+                                    let inner: LsResolvedBase = ls_resolve_base(
+                                        blocks,
+                                        insts,
+                                        operands,
+                                        term_ops,
+                                        succ_targets,
+                                        vregs,
+                                        image_refs,
+                                        published_literals,
+                                        function_machine,
+                                        entry_index,
+                                        header_index,
+                                        insertion_limit,
+                                        operands[inst.op_start].vreg_id,
+                                        depth + 1u64,
+                                        visited,
+                                        pending
+                                    );
+                                    add_resolved_offset(inner, inst.imm_i128, miss)
+                                }
+                            },
+                        _ -> miss
+                    }
+                }
+            }
+        }
+    }
+
+    machine add_resolved_offset(
+        inner: LsResolvedBase,
+        delta: i128,
+        miss: LsResolvedBase
+    ) -> LsResolvedBase {
+        transition !inner.found {
+            true -> miss,
+            false -> {
+                let sum: LsInterval = ls_checked_add_i128(inner.base_offset, delta);
+                match sum.valid {
+                    true -> LsResolvedBase {
+                            found: true,
+                            literal_index: inner.literal_index,
+                            base_offset: sum.min_value
+                        },
+                    false -> miss
+                }
+            }
+        }
+    }
+}
+
+machine ls_index_range(
+    blocks: @[LsBlock],
+    insts: @[LsInstruction],
+    operands: @[LsOperand],
+    term_ops: @[LsOperand],
+    succ_targets: @[u64],
+    vregs: @[LsVreg],
+    header_ranges: @[LsHeaderRange],
+    entry_index: u64,
+    header_index: u64,
+    insertion_limit: u64,
+    register_id: u32,
+    depth: u64,
+    visited: @mutable [bool8],
+    pending: @mutable [u64]
+) -> LsInterval
+    requires depth <= 9u64
+    terminates by 9u64 - depth {
+    let miss: LsInterval = LsInterval { valid: false, min_value: 0i128, max_value: 0i128 };
+    transition depth > LS_MAX_DEFINITION_CHAIN {
+        true -> miss,
+        false -> {
+            let def: LsDefResult = ls_dominating_definition(
+                blocks,
+                insts,
+                operands,
+                term_ops,
+                succ_targets,
+                vregs,
+                entry_index,
+                header_index,
+                insertion_limit,
+                register_id,
+                visited,
+                pending
+            );
+            transition def.kind == LS_DEF_NONE {
+                true -> miss,
+                false -> {
+                    let structural: LsInterval = match def.kind == LS_DEF_INSTRUCTION && def.inst_index < insts.length {
+                        false -> miss,
+                        true -> {
+                            let inst: LsInstruction = insts[def.inst_index];
+                            match inst.kind {
+                                14u8 ->
+                                    match inst.op_count == 2u64 {
+                                        true -> LsInterval {
+                                                valid: true,
+                                                min_value: 0i128,
+                                                max_value: inst.imm_u64 as i128
+                                            },
+                                        false -> miss
+                                    },
+                                15u8 ->
+                                    match inst.op_count == 2u64 && inst.mask_width < 64u8 {
+                                        true -> LsInterval {
+                                                valid: true,
+                                                min_value: 0i128,
+                                                max_value: (1i128 << (inst.mask_width as u64)) - 1i128
+                                            },
+                                        false -> miss
+                                    },
+                                16u8 ->
+                                    match inst.op_count == 2u64 {
+                                        true -> LsInterval { valid: true, min_value: 0i128, max_value: 255i128 },
+                                        false -> miss
+                                    },
+                                17u8 ->
+                                    match inst.op_count == 2u64 {
+                                        true -> LsInterval { valid: true, min_value: 0i128, max_value: 65535i128 },
+                                        false -> miss
+                                    },
+                                18u8 ->
+                                    match inst.op_count == 2u64 {
+                                        true -> LsInterval { valid: true, min_value: 0i128, max_value: 4294967295i128 },
+                                        false -> miss
+                                    },
+                                19u8 ->
+                                    match inst.op_count == 2u64 && inst.shift_amount < 64u8 {
+                                        true ->
+                                            LsInterval {
+                                                valid: true,
+                                                min_value: 0i128,
+                                                max_value: (18446744073709551615u64 >>(inst.shift_amount as u64)) as i128
+                                            },
+                                        false -> miss
+                                    },
+                                20u8 ->
+                                    match inst.op_count == 1u64 {
+                                        true -> {
+                                            let imm_val: i128 = match inst.imm_is_signed {
+                                                true -> inst.imm_i128,
+                                                false -> inst.imm_u64 as i128
+                                            };
+                                            LsInterval { valid: true, min_value: imm_val, max_value: imm_val }
+                                        },
+                                        false -> miss
+                                    },
+                                11u8 ->
+                                    match inst.op_count == 2u64 && inst.op_start < operands.length {
+                                        true ->
+                                            ls_index_range(
+                                                blocks,
+                                                insts,
+                                                operands,
+                                                term_ops,
+                                                succ_targets,
+                                                vregs,
+                                                header_ranges,
+                                                entry_index,
+                                                header_index,
+                                                insertion_limit,
+                                                operands[inst.op_start].vreg_id,
+                                                depth + 1u64,
+                                                visited,
+                                                pending
+                                            ),
+                                        false -> miss
+                                    },
+                                _ -> miss
+                            }
+                        }
+                    };
+                    let proved: LsInterval = ls_find_header_range(header_ranges, register_id, 0u64);
+                    let combined: LsInterval = match structural.valid && proved.valid {
+                        true -> {
+                            let lo: i128 = match structural.min_value >= proved.min_value {
+                                true -> structural.min_value,
+                                false -> proved.min_value
+                            };
+                            let hi: i128 = match structural.max_value <= proved.max_value {
+                                true -> structural.max_value,
+                                false -> proved.max_value
+                            };
+                            LsInterval { valid: lo <= hi, min_value: lo, max_value: hi }
+                        },
+                        false ->
+                            match structural.valid {
+                                true -> structural,
+                                false -> proved
+                            }
+                    };
+                    match combined.valid && combined.min_value <= combined.max_value {
+                        true -> combined,
+                        false -> miss
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine ls_mem_accesses_are_plain_reads(
+    accesses: @[LsMemAccess],
+    inst_id: u32,
+    idx: u64
+) -> bool8
+    requires idx <= accesses.length
+    terminates by accesses.length - idx {
+    transition idx < accesses.length {
+        false -> true,
+        true -> {
+            let entry: LsMemAccess = accesses[idx];
+            match entry.inst_id == inst_id && entry.role != LS_MEM_ROLE_READ_PLACE {
+                true -> false,
+                false -> ls_mem_accesses_are_plain_reads(accesses, inst_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `LiteralSpeculationSite::admits`: spends the per-diamond budget only
+// when all 7 safety and alignment obligations hold.
+public machine ls_admits_literal_speculation(
+    inst: LsInstruction,
+    speculated_so_far: u8,
+    blocks: @[LsBlock],
+    insts: @[LsInstruction],
+    operands: @[LsOperand],
+    term_ops: @[LsOperand],
+    succ_targets: @[u64],
+    vregs: @[LsVreg],
+    mem_accesses: @[LsMemAccess],
+    image_refs: @[LsLiteralRef],
+    published_literals: @[LsPublishedLiteral],
+    header_ranges: @[LsHeaderRange],
+    function_machine: u64,
+    entry_index: u64,
+    header_index: u64,
+    insertion_limit: u64,
+    visited: @mutable [bool8],
+    pending: @mutable [u64]
+) -> LsAdmitResult {
+    let refuse: LsAdmitResult = LsAdmitResult { admitted: false, next_speculated: speculated_so_far };
+    transition speculated_so_far >= LS_MAX_SPECULATIVE_LOADS_PER_DIAMOND {
+        true -> refuse,
+        false -> {
+            let shape: LsLoadShape = ls_load_shape(inst, operands);
+            transition !shape.valid || inst.has_obligations || inst.has_work || inst.has_edges || inst.has_clobbers || inst.has_implicit_uses
+                    || inst.has_implicit_defs || !ls_mem_accesses_are_plain_reads(mem_accesses, inst.inst_id, 0u64) {
+                true -> refuse,
+                false -> {
+                    let base: LsResolvedBase = ls_resolve_base(
+                        blocks,
+                        insts,
+                        operands,
+                        term_ops,
+                        succ_targets,
+                        vregs,
+                        image_refs,
+                        published_literals,
+                        function_machine,
+                        entry_index,
+                        header_index,
+                        insertion_limit,
+                        shape.base_vreg,
+                        0u64,
+                        visited,
+                        pending
+                    );
+                    transition !base.found || base.literal_index >= published_literals.length {
+                        true -> refuse,
+                        false -> {
+                            let literal: LsPublishedLiteral = published_literals[base.literal_index];
+                            let idx_iv: LsInterval = match shape.has_index {
+                                false -> LsInterval { valid: true, min_value: 0i128, max_value: 0i128 },
+                                true ->
+                                    ls_index_range(
+                                        blocks,
+                                        insts,
+                                        operands,
+                                        term_ops,
+                                        succ_targets,
+                                        vregs,
+                                        header_ranges,
+                                        entry_index,
+                                        header_index,
+                                        insertion_limit,
+                                        shape.index_vreg,
+                                        0u64,
+                                        visited,
+                                        pending
+                                    )
+                            };
+                            transition !idx_iv.valid {
+                                true -> refuse,
+                                false -> {
+                                    let effective: LsInterval = ls_effective_interval(
+                                        base.base_offset,
+                                        shape,
+                                        idx_iv.min_value,
+                                        idx_iv.max_value,
+                                        literal.length_bytes as i128
+                                    );
+                                    let aligned: bool8 = effective.valid && (literal.alignment as i128) >= shape.width && ls_rem_euclid_zero(
+                                        effective.min_value,
+                                        shape.width
+                                    ) && (!shape.has_index || ls_rem_euclid_zero(shape.scale, shape.width)) && ls_rem_euclid_zero(base.base_offset, shape.width)
+                                        && ls_rem_euclid_zero(shape.displacement, shape.width);
+                                    match aligned {
+                                        true -> LsAdmitResult { admitted: true, next_speculated: speculated_so_far + 1u8 },
+                                        false -> refuse
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

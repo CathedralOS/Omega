@@ -1,0 +1,984 @@
+// Full unrolling of tiny constant-bound counted loops (`trip_count` in `2..=8`)
+// for `vector_promotion`, replacing linear call-free loop bodies with
+// straight-line iterations so downstream passes see constant induction values
+// per iteration.
+// Mirrors:
+// `source-rust/subsystems/compiler/psi-to-code/pipeline/01_select/
+// 02_selected-instructions-to-selected-instructions/src/selected_rewrites/
+// vector_promotion/control_flow/loop_unroll.rs`.
+//
+// Coordinates with `selected_loop_optimization::scalar_loop` via
+// `should_defer_tiny_unroll_to_loop_optimization` so early unrolling does not
+// destroy 128-bit -> 256-bit vector loop widening opportunities.
+
+use {selected_loop_optimization}/scalar_loop.omg;
+use {selected_loop_optimization}/widening.omg;
+
+public const LU_MIN_TRIP_COUNT: u64 = 2u64;
+public const LU_MAX_TRIP_COUNT: u64 = 8u64;
+public const LU_MAX_BODY_BLOCKS: u64 = 4u64;
+public const LU_MAX_BODY_INSTRUCTIONS: u64 = 24u64;
+public const LU_MAX_EXPANDED_INSTRUCTIONS: u64 = 96u64;
+public const LU_NO_INDEX: u64 = 18446744073709551615u64;
+public const LU_NO_VREG: u32 = 4294967295u32;
+
+public const LU_CMP_NONE: u8 = 0u8;
+public const LU_CMP_UNSIGNED_LT: u8 = 1u8;
+public const LU_CMP_UNSIGNED_LE: u8 = 2u8;
+public const LU_CMP_SIGNED_LT: u8 = 3u8;
+public const LU_CMP_SIGNED_LE: u8 = 4u8;
+
+public const LU_TERM_OTHER: u8 = 0u8;
+public const LU_TERM_JUMP: u8 = 1u8;
+public const LU_TERM_U64_LT: u8 = 2u8;
+public const LU_TERM_U64_GE: u8 = 3u8;
+public const LU_TERM_I64_LT: u8 = 4u8;
+public const LU_TERM_I64_GE: u8 = 5u8;
+public const LU_TERM_U64_LE: u8 = 6u8;
+public const LU_TERM_U64_GT: u8 = 7u8;
+
+public const LU_INST_OTHER: u8 = 0u8;
+public const LU_INST_COMPARE_I64_IMM: u8 = 1u8;
+public const LU_INST_COMPARE_I64: u8 = 2u8;
+public const LU_INST_MATERIALIZE_I64: u8 = 3u8;
+public const LU_INST_WRAPPING_ADD_I64_IMM: u8 = 4u8;
+public const LU_INST_EXACT_ADD_I64_IMM: u8 = 5u8;
+public const LU_INST_WRAPPING_ADD_I64: u8 = 6u8;
+public const LU_INST_EXACT_ADD_I64: u8 = 7u8;
+
+public const LU_ACCESS_USE: u8 = 1u8;
+public const LU_ACCESS_DEF: u8 = 2u8;
+public const LU_ACCESS_USE_DEF: u8 = 3u8;
+
+public const LU_ORIGIN_NONE: u8 = 0u8;
+public const LU_ORIGIN_ENTRY_PARAM: u8 = 1u8;
+public const LU_ORIGIN_BLOCK_PARAM: u8 = 2u8;
+public const LU_ORIGIN_INST_SCRATCH: u8 = 3u8;
+public const LU_ORIGIN_INST_RESULT: u8 = 4u8;
+public const LU_ORIGIN_OTHER: u8 = 5u8;
+
+public data LuIntValue [copy] {
+    is_signed: bool8;
+    unsigned_val: u64;
+    signed_val: i64;
+}
+
+public data LuOperand [copy] {
+    vreg_id: u32;
+    access: u8;
+    is_plain: bool8;
+}
+
+public data LuInstruction [copy] {
+    kind: u8;
+    op_start: u64;
+    op_count: u64;
+    imm_value: LuIntValue;
+    has_obligations: bool8;
+    has_work: bool8;
+    has_edges: bool8;
+    has_implicit_uses: bool8;
+    has_implicit_defs: bool8;
+    has_clobbers: bool8;
+    is_call_or_barrier: bool8;
+    may_trap: bool8;
+}
+
+public data LuConstDef [copy] {
+    vreg_id: u32;
+    value: LuIntValue;
+}
+
+public data LuHeaderBranchMatch [copy] {
+    matched: bool8;
+    induction_vreg: u32;
+    comparison: u8;
+    limit_value: LuIntValue;
+    has_header_mat_bound: bool8;
+    header_mat_bound_vreg: u32;
+    body_block: u64;
+    exit_block: u64;
+    body_is_first_successor: bool8;
+}
+
+public data LuTripResult [copy] {
+    valid: bool8;
+    trip_count: u64;
+    final_value: LuIntValue;
+}
+
+public data LuBodyChainBlock [copy] {
+    pred_count: u64;
+    single_pred: u64;
+    has_settlement: bool8;
+    terminator_kind: u8;
+    jump_has_work_or_obligations: bool8;
+    jump_edge_plain: bool8;
+    jump_has_value_bindings: bool8;
+    jump_target: u64;
+}
+
+public data LuBodyChainResult [copy] {
+    valid: bool8;
+    body_len: u64;
+    latch_block: u64;
+}
+
+public data LuEdgeVregMeta [copy] {
+    vreg_id: u32;
+    is_fresh: bool8;
+    origin_kind: u8;
+    source_value: u64;
+    scalar_type_id: u32;
+    reg_class_id: u32;
+}
+
+public data LuEdgeBinding [copy] {
+    arg_vreg: u32;
+    param_vreg: u32;
+    expected_source_value: u64;
+    expected_scalar_type_id: u32;
+    dest_class_id: u32;
+}
+
+public data LuUnrollGateInput [copy] {
+    body_block_count: u64;
+    body_instruction_count: u64;
+    trip_count: u64;
+    architecture: u8;
+    has_step_instruction: bool8;
+    step_instruction_index: u64;
+    header_has_settlement: bool8;
+    header_has_mem_access: bool8;
+    header_term_work_or_ob: bool8;
+    header_edges_plain: bool8;
+    body_edge_has_bindings: bool8;
+    entry_edge_plain: bool8;
+    flags_live_on_body_or_exit: bool8;
+    bound_used_outside_compare: bool8;
+    body_vreg_escapes: bool8;
+    origin_anchor_blocks_unroll: bool8;
+    merged_work_only_claimed: bool8;
+    has_structural_or_case_remap: bool8;
+}
+
+public data LuUnrollPlan [copy] {
+    admitted: bool8;
+    deferred_to_loop_opt: bool8;
+    expanded_instruction_count: u64;
+}
+
+public machine lu_int_unsigned(
+    value: u64
+) -> LuIntValue {
+    LuIntValue { is_signed: false, unsigned_val: value, signed_val: 0i64 }
+}
+
+public machine lu_int_signed(
+    value: i64
+) -> LuIntValue {
+    LuIntValue { is_signed: true, unsigned_val: 0u64, signed_val: value }
+}
+
+machine lu_find_const_def(
+    const_defs: @[LuConstDef],
+    target_vreg: u32,
+    idx: u64
+) -> LuIntValue
+    requires idx <= const_defs.length
+    terminates by const_defs.length - idx {
+    transition idx < const_defs.length {
+        false -> lu_int_unsigned(0u64),
+        true ->
+            match const_defs[idx].vreg_id == target_vreg {
+                true -> const_defs[idx].value,
+                false -> lu_find_const_def(const_defs, target_vreg, idx + 1u64)
+            }
+    }
+}
+
+machine lu_has_const_def(
+    const_defs: @[LuConstDef],
+    target_vreg: u32,
+    idx: u64
+) -> bool8
+    requires idx <= const_defs.length
+    terminates by const_defs.length - idx {
+    transition idx < const_defs.length {
+        false -> false,
+        true ->
+            match const_defs[idx].vreg_id == target_vreg {
+                true -> true,
+                false -> lu_has_const_def(const_defs, target_vreg, idx + 1u64)
+            }
+    }
+}
+
+machine lu_all_ops_plain_use(
+    ops: @[LuOperand],
+    start: u64,
+    count: u64,
+    offset: u64
+) -> bool8
+    requires start <= ops.length && count <= ops.length - start && offset <= count
+    terminates by count - offset {
+    transition offset < count {
+        false -> true,
+        true -> {
+            let op: LuOperand = ops[start + offset];
+            match op.access == LU_ACCESS_USE && op.is_plain {
+                true -> lu_all_ops_plain_use(ops, start, count, offset + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+// Mirrors `loop_unroll.rs::match_constant_header_branch`: handles all 6
+// counted comparison terminators, swapped body/exit order, reversed operands,
+// `CompareI64Immediate`, and `CompareI64` against either a known constant or
+// a single header-local `MaterializeI64`.
+public machine lu_match_constant_header_branch(
+    header_insts: @[LuInstruction],
+    operands: @[LuOperand],
+    const_defs: @[LuConstDef],
+    terminator_kind: u8,
+    first_succ_block: u64,
+    second_succ_block: u64
+) -> LuHeaderBranchMatch {
+    let miss: LuHeaderBranchMatch = LuHeaderBranchMatch {
+        matched: false,
+        induction_vreg: LU_NO_VREG,
+        comparison: LU_CMP_NONE,
+        limit_value: lu_int_unsigned(0u64),
+        has_header_mat_bound: false,
+        header_mat_bound_vreg: LU_NO_VREG,
+        body_block: LU_NO_INDEX,
+        exit_block: LU_NO_INDEX,
+        body_is_first_successor: false
+    };
+    transition header_insts.length == 0u64 || header_insts.length > 2u64 {
+        true -> miss,
+        false -> {
+            let cmp_idx: u64 = header_insts.length - 1u64;
+            let cmp_inst: LuInstruction = header_insts[cmp_idx];
+            transition cmp_inst.has_obligations || cmp_inst.has_work || cmp_inst.has_edges || cmp_inst.has_implicit_uses || cmp_inst.op_start > operands.length
+                    || cmp_inst.op_count > operands.length - cmp_inst.op_start || !lu_all_ops_plain_use(operands, cmp_inst.op_start, cmp_inst.op_count, 0u64) {
+                true -> miss,
+                false -> {
+                    let raw_cmp: u8 = match terminator_kind {
+                        2u8 -> LU_CMP_UNSIGNED_LT,
+                        3u8 -> LU_CMP_UNSIGNED_LT,
+                        4u8 -> LU_CMP_SIGNED_LT,
+                        5u8 -> LU_CMP_SIGNED_LT,
+                        6u8 -> LU_CMP_UNSIGNED_LE,
+                        7u8 -> LU_CMP_UNSIGNED_LT,
+                        _ -> LU_CMP_NONE
+                    };
+                    let swap_body_exit: bool8 = terminator_kind == LU_TERM_U64_GE || terminator_kind == LU_TERM_I64_GE;
+                    let reversed_ops: bool8 = terminator_kind == LU_TERM_U64_GT;
+                    match raw_cmp == LU_CMP_NONE {
+                        true -> miss,
+                        false ->
+                            match cmp_idx <= header_insts.length && cmp_inst.op_start <= operands.length && cmp_inst.op_count <= operands.length - cmp_inst.op_start {
+                                true ->
+                                    match_compare(
+                                        header_insts,
+                                        operands,
+                                        const_defs,
+                                        cmp_inst,
+                                        cmp_idx,
+                                        raw_cmp,
+                                        swap_body_exit,
+                                        reversed_ops,
+                                        first_succ_block,
+                                        second_succ_block,
+                                        miss
+                                    ),
+                                false -> miss
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine match_compare(
+        header_insts: @[LuInstruction],
+        operands: @[LuOperand],
+        const_defs: @[LuConstDef],
+        cmp_inst: LuInstruction,
+        setup_len: u64,
+        raw_cmp: u8,
+        swap_body_exit: bool8,
+        reversed_ops: bool8,
+        body_block: u64,
+        exit_block: u64,
+        miss: LuHeaderBranchMatch
+    ) -> LuHeaderBranchMatch
+        requires setup_len <= header_insts.length && cmp_inst.op_start <= operands.length && cmp_inst.op_count <= operands.length - cmp_inst.op_start {
+        match cmp_inst.kind == LU_INST_COMPARE_I64_IMM {
+            true ->
+                match cmp_inst.op_count == 1u64 && !reversed_ops && setup_len == 0u64 && cmp_inst.op_start < operands.length {
+                    false -> miss,
+                    true ->
+                        LuHeaderBranchMatch {
+                            matched: true,
+                            induction_vreg: operands[cmp_inst.op_start].vreg_id,
+                            comparison: raw_cmp,
+                            limit_value: cmp_inst.imm_value,
+                            has_header_mat_bound: false,
+                            header_mat_bound_vreg: LU_NO_VREG,
+                            body_block: body_block,
+                            exit_block: exit_block,
+                            body_is_first_successor: !swap_body_exit
+                        }
+                },
+            false ->
+                match cmp_inst.kind == LU_INST_COMPARE_I64 && cmp_inst.op_count == 2u64 && operands.length >= 2u64 && cmp_inst.op_start <= operands.length - 2u64 {
+                    false -> miss,
+                    true -> {
+                        let left_vreg: u32 = operands[cmp_inst.op_start].vreg_id;
+                        let right_vreg: u32 = operands[cmp_inst.op_start + 1u64].vreg_id;
+                        let iv_vreg: u32 = match reversed_ops {
+                            true -> right_vreg,
+                            false -> left_vreg
+                        };
+                        let bound_vreg: u32 = match reversed_ops {
+                            true -> left_vreg,
+                            false -> right_vreg
+                        };
+                        match setup_len == 0u64 {
+                            true ->
+                                match lu_has_const_def(const_defs, bound_vreg, 0u64) {
+                                    false -> miss,
+                                    true ->
+                                        LuHeaderBranchMatch {
+                                            matched: true,
+                                            induction_vreg: iv_vreg,
+                                            comparison: raw_cmp,
+                                            limit_value: lu_find_const_def(const_defs, bound_vreg, 0u64),
+                                            has_header_mat_bound: false,
+                                            header_mat_bound_vreg: LU_NO_VREG,
+                                            body_block: body_block,
+                                            exit_block: exit_block,
+                                            body_is_first_successor: !swap_body_exit
+                                        }
+                                },
+                            false ->
+                                match setup_len == 1u64 && header_insts.length >= 1u64 {
+                                    false -> miss,
+                                    true ->
+                                        match_header_mat(
+                                            header_insts[0u64],
+                                            operands,
+                                            iv_vreg,
+                                            bound_vreg,
+                                            raw_cmp,
+                                            swap_body_exit,
+                                            body_block,
+                                            exit_block,
+                                            miss
+                                        )
+                                }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine match_header_mat(
+        mat_inst: LuInstruction,
+        operands: @[LuOperand],
+        iv_vreg: u32,
+        bound_vreg: u32,
+        raw_cmp: u8,
+        swap_body_exit: bool8,
+        body_block: u64,
+        exit_block: u64,
+        miss: LuHeaderBranchMatch
+    ) -> LuHeaderBranchMatch {
+        let pure_mat: bool8 = mat_inst.kind == LU_INST_MATERIALIZE_I64 && !mat_inst.has_obligations && !mat_inst.has_work && !mat_inst.has_edges
+            && !mat_inst.has_implicit_uses && !mat_inst.has_implicit_defs && !mat_inst.has_clobbers && mat_inst.op_count == 1u64 && mat_inst.op_start < operands.length;
+        transition !pure_mat {
+            true -> miss,
+            false -> {
+                let op0: LuOperand = operands[mat_inst.op_start];
+                match op0.access == LU_ACCESS_DEF && op0.is_plain && op0.vreg_id == bound_vreg {
+                    false -> miss,
+                    true ->
+                        LuHeaderBranchMatch {
+                            matched: true,
+                            induction_vreg: iv_vreg,
+                            comparison: raw_cmp,
+                            limit_value: mat_inst.imm_value,
+                            has_header_mat_bound: true,
+                            header_mat_bound_vreg: bound_vreg,
+                            body_block: body_block,
+                            exit_block: exit_block,
+                            body_is_first_successor: !swap_body_exit
+                        }
+                }
+            }
+        }
+    }
+}
+
+machine lu_as_unsigned(
+    value: LuIntValue
+) -> LuIntValue {
+    match !value.is_signed {
+        true -> value,
+        false ->
+            match value.signed_val >= 0i64 {
+                true -> lu_int_unsigned(value.signed_val as u64),
+                false -> LuIntValue { is_signed: true, unsigned_val: 0u64, signed_val: -1i64 }
+            }
+    }
+}
+
+machine lu_as_signed(
+    value: LuIntValue
+) -> LuIntValue {
+    match value.is_signed {
+        true -> value,
+        false ->
+            match value.unsigned_val <= 9223372036854775807u64 {
+                true -> lu_int_signed(value.unsigned_val as i64),
+                false -> LuIntValue {
+                        is_signed: false,
+                        unsigned_val: 18446744073709551615u64,
+                        signed_val: 0i64
+                    }
+            }
+    }
+}
+
+// Mirrors `loop_unroll.rs::compute_exact_trip_count`: enforces `2..=8` with
+// overflow-checked stepping and returns the final post-loop induction value.
+public machine lu_compute_exact_trip_count(
+    comparison: u8,
+    start_value: LuIntValue,
+    limit_value: LuIntValue,
+    step_value: u64
+) -> LuTripResult {
+    let invalid: LuTripResult = LuTripResult {
+        valid: false,
+        trip_count: 0u64,
+        final_value: lu_int_unsigned(0u64)
+    };
+    transition step_value == 0u64 {
+        true -> invalid,
+        false ->
+            match comparison == LU_CMP_UNSIGNED_LT || comparison == LU_CMP_UNSIGNED_LE {
+                true -> {
+                    let start_u: LuIntValue = lu_as_unsigned(start_value);
+                    let limit_u: LuIntValue = lu_as_unsigned(limit_value);
+                    transition start_u.is_signed || limit_u.is_signed {
+                        true -> invalid,
+                        false -> step_unsigned(start_u.unsigned_val, limit_u.unsigned_val, step_value, comparison == LU_CMP_UNSIGNED_LE, 0u64, invalid)
+                    }
+                },
+                false ->
+                    match comparison == LU_CMP_SIGNED_LT || comparison == LU_CMP_SIGNED_LE {
+                        false -> invalid,
+                        true -> {
+                            let start_s: LuIntValue = lu_as_signed(start_value);
+                            let limit_s: LuIntValue = lu_as_signed(limit_value);
+                            transition !start_s.is_signed || !limit_s.is_signed || step_value > 9223372036854775807u64 {
+                                true -> invalid,
+                                false -> step_signed(start_s.signed_val, limit_s.signed_val, step_value as i64, comparison == LU_CMP_SIGNED_LE, 0u64, invalid)
+                            }
+                        }
+                    }
+            }
+    }
+
+    machine step_unsigned(
+        current: u64,
+        limit: u64,
+        step: u64,
+        inclusive: bool8,
+        count: u64,
+        invalid: LuTripResult
+    ) -> LuTripResult
+        requires count <= LU_MAX_TRIP_COUNT
+        terminates by 9u64 - count {
+        let keep_going: bool8 = match inclusive {
+            true -> current <= limit,
+            false -> current < limit
+        };
+        match !keep_going {
+            true ->
+                match count >= LU_MIN_TRIP_COUNT {
+                    true -> LuTripResult {
+                            valid: true,
+                            trip_count: count,
+                            final_value: lu_int_unsigned(current)
+                        },
+                    false -> invalid
+                },
+            false ->
+                match count >= LU_MAX_TRIP_COUNT || current > 18446744073709551615u64 - step {
+                    true -> invalid,
+                    false -> step_unsigned(current + step, limit, step, inclusive, count + 1u64, invalid)
+                }
+        }
+    }
+
+    machine step_signed(
+        current: i64,
+        limit: i64,
+        step: i64,
+        inclusive: bool8,
+        count: u64,
+        invalid: LuTripResult
+    ) -> LuTripResult
+        requires count <= LU_MAX_TRIP_COUNT && step > 0i64
+        terminates by 9u64 - count {
+        let keep_going: bool8 = match inclusive {
+            true -> current <= limit,
+            false -> current < limit
+        };
+        match !keep_going {
+            true ->
+                match count >= LU_MIN_TRIP_COUNT {
+                    true -> LuTripResult {
+                            valid: true,
+                            trip_count: count,
+                            final_value: lu_int_signed(current)
+                        },
+                    false -> invalid
+                },
+            false ->
+                match count >= LU_MAX_TRIP_COUNT || current > 9223372036854775807i64 - step {
+                    true -> invalid,
+                    false -> step_signed(current + step, limit, step, inclusive, count + 1u64, invalid)
+                }
+        }
+    }
+}
+
+// Mirrors `loop_unroll.rs::iteration_induction_value`.
+public machine lu_iteration_induction_value(
+    comparison: u8,
+    start_value: LuIntValue,
+    step_value: u64,
+    iteration: u64
+) -> LuTripResult {
+    let invalid: LuTripResult = LuTripResult {
+        valid: false,
+        trip_count: 0u64,
+        final_value: lu_int_unsigned(0u64)
+    };
+    transition step_value != 0u64 && iteration > 18446744073709551615u64 / step_value {
+        true -> invalid,
+        false -> {
+            let delta: u64 = iteration *| step_value;
+            match comparison == LU_CMP_UNSIGNED_LT || comparison == LU_CMP_UNSIGNED_LE {
+                true -> {
+                    let start_u: LuIntValue = lu_as_unsigned(start_value);
+                    match !start_u.is_signed && start_u.unsigned_val <= 18446744073709551615u64 - delta {
+                        true -> LuTripResult {
+                                valid: true,
+                                trip_count: iteration,
+                                final_value: lu_int_unsigned(start_u.unsigned_val +| delta)
+                            },
+                        false -> invalid
+                    }
+                },
+                false ->
+                    match comparison == LU_CMP_SIGNED_LT || comparison == LU_CMP_SIGNED_LE {
+                        false -> invalid,
+                        true -> {
+                            let start_s: LuIntValue = lu_as_signed(start_value);
+                            match start_s.is_signed {
+                                true -> add_signed_step(start_s.signed_val, delta, iteration, invalid),
+                                false -> invalid
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    machine add_signed_step(
+        base_signed: i64,
+        step_delta: u64,
+        iter_count: u64,
+        invalid: LuTripResult
+    ) -> LuTripResult {
+        match base_signed >= 0i64 {
+            true -> {
+                let base_pos: u64 = base_signed as u64;
+                match step_delta <= 9223372036854775807u64 - base_pos {
+                    false -> invalid,
+                    true -> {
+                        let pos_sum: u64 = base_pos +| step_delta;
+                        match pos_sum <= 9223372036854775807u64 {
+                            true -> LuTripResult {
+                                    valid: true,
+                                    trip_count: iter_count,
+                                    final_value: lu_int_signed(pos_sum as i64)
+                                },
+                            false -> invalid
+                        }
+                    }
+                }
+            },
+            false -> {
+                let neg_mag: u64 = ((0i64 -| (base_signed +| 1i64)) as u64) +| 1u64;
+                match step_delta >= neg_mag {
+                    true -> {
+                        let pos_res: u64 = step_delta - neg_mag;
+                        match pos_res <= 9223372036854775807u64 {
+                            true -> LuTripResult {
+                                    valid: true,
+                                    trip_count: iter_count,
+                                    final_value: lu_int_signed(pos_res as i64)
+                                },
+                            false -> invalid
+                        }
+                    },
+                    false -> {
+                        let rem_neg: u64 = neg_mag - step_delta;
+                        let signed_neg: i64 = -1i64 -| ((rem_neg - 1u64) as i64);
+                        LuTripResult {
+                            valid: true,
+                            trip_count: iter_count,
+                            final_value: lu_int_signed(signed_neg)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `loop_unroll.rs::find_step_increment`: recognizes immediate and
+// constant-register wrapping/exact adds defining `next_iv_vreg` from `iv_vreg`.
+public machine lu_find_step_increment(
+    insts: @[LuInstruction],
+    operands: @[LuOperand],
+    const_defs: @[LuConstDef],
+    iv_vreg: u32,
+    next_iv_vreg: u32
+) -> u64 {
+    scan(insts, operands, const_defs, iv_vreg, next_iv_vreg, 0u64)
+
+    machine span_defines(
+        ops: @[LuOperand],
+        start: u64,
+        count: u64,
+        offset: u64,
+        target: u32
+    ) -> bool8
+        requires start <= ops.length && count <= ops.length - start && offset <= count
+        terminates by count - offset {
+        transition offset < count {
+            false -> false,
+            true -> {
+                let op: LuOperand = ops[start + offset];
+                match op.access == LU_ACCESS_DEF && op.vreg_id == target {
+                    true -> true,
+                    false -> span_defines(ops, start, count, offset + 1u64, target)
+                }
+            }
+        }
+    }
+
+    machine scan(
+        insts: @[LuInstruction],
+        operands: @[LuOperand],
+        const_defs: @[LuConstDef],
+        iv_vreg: u32,
+        next_iv_vreg: u32,
+        idx: u64
+    ) -> u64
+        requires idx <= insts.length
+        terminates by insts.length - idx {
+        transition idx < insts.length {
+            false -> 0u64,
+            true -> {
+                let inst: LuInstruction = insts[idx];
+                transition inst.op_start > operands.length || inst.op_count > operands.length - inst.op_start {
+                    true -> 0u64,
+                    false ->
+                        match span_defines(operands, inst.op_start, inst.op_count, 0u64, next_iv_vreg) {
+                            false -> scan(insts, operands, const_defs, iv_vreg, next_iv_vreg, idx + 1u64),
+                            true -> decode_step(inst, operands, const_defs, iv_vreg, next_iv_vreg)
+                        }
+                }
+            }
+        }
+    }
+
+    machine const_step_value(
+        const_defs: @[LuConstDef],
+        vreg_id: u32
+    ) -> u64 {
+        match lu_has_const_def(const_defs, vreg_id, 0u64) {
+            false -> 0u64,
+            true -> {
+                let step_val: LuIntValue = lu_as_unsigned(lu_find_const_def(const_defs, vreg_id, 0u64));
+                match !step_val.is_signed {
+                    true -> step_val.unsigned_val,
+                    false -> 0u64
+                }
+            }
+        }
+    }
+
+    machine decode_step(
+        inst: LuInstruction,
+        operands: @[LuOperand],
+        const_defs: @[LuConstDef],
+        iv_vreg: u32,
+        next_iv_vreg: u32
+    ) -> u64
+        requires inst.op_start <= operands.length && inst.op_count <= operands.length - inst.op_start {
+        match inst.kind == LU_INST_WRAPPING_ADD_I64_IMM || inst.kind == LU_INST_EXACT_ADD_I64_IMM {
+            true ->
+                match inst.op_count == 2u64 && operands.length >= 2u64 && inst.op_start <= operands.length - 2u64 {
+                    false -> 0u64,
+                    true -> {
+                        let lhs: LuOperand = operands[inst.op_start];
+                        let dst: LuOperand = operands[inst.op_start + 1u64];
+                        let step_u: LuIntValue = lu_as_unsigned(inst.imm_value);
+                        match lhs.access == LU_ACCESS_USE && lhs.vreg_id == iv_vreg && dst.access == LU_ACCESS_DEF && dst.vreg_id == next_iv_vreg
+                                && !step_u.is_signed {
+                            true -> step_u.unsigned_val,
+                            false -> 0u64
+                        }
+                    }
+                },
+            false ->
+                match (inst.kind == LU_INST_WRAPPING_ADD_I64 || inst.kind == LU_INST_EXACT_ADD_I64) && inst.op_count == 3u64 && operands.length >= 3u64
+                        && inst.op_start <= operands.length - 3u64 {
+                    false -> 0u64,
+                    true -> {
+                        let lhs: LuOperand = operands[inst.op_start];
+                        let rhs: LuOperand = operands[inst.op_start + 1u64];
+                        let dst: LuOperand = operands[inst.op_start + 2u64];
+                        let match_ops: bool8 = lhs.access == LU_ACCESS_USE && rhs.access == LU_ACCESS_USE && dst.access == LU_ACCESS_DEF && dst.vreg_id == next_iv_vreg;
+                        match match_ops && lhs.vreg_id == iv_vreg {
+                            true -> const_step_value(const_defs, rhs.vreg_id),
+                            false ->
+                                match match_ops && rhs.vreg_id == iv_vreg {
+                                    true -> const_step_value(const_defs, lhs.vreg_id),
+                                    false -> 0u64
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+// Mirrors the linear body-chain walk in `loop_unroll.rs::unroll_tiny_constant_loops`:
+// accepts `body_start -> ... -> latch -> header` with `<= 4` unsettled,
+// single-predecessor blocks and plain jump edges without internal bindings.
+public machine lu_discover_linear_body_chain(
+    blocks: @[LuBodyChainBlock],
+    header_block: u64,
+    body_start_block: u64,
+    exit_block: u64,
+    body_out: @mutable [u64]
+) -> LuBodyChainResult {
+    let miss: LuBodyChainResult = LuBodyChainResult { valid: false, body_len: 0u64, latch_block: LU_NO_INDEX };
+    transition body_start_block == header_block || exit_block == header_block || body_start_block == exit_block || header_block >= blocks.length
+            || body_start_block >= blocks.length || body_out.length < LU_MAX_BODY_BLOCKS {
+        true -> miss,
+        false -> walk(blocks, header_block, exit_block, body_start_block, header_block, body_out, 0u64, miss)
+    }
+
+    machine contains_block(
+        buf: @[u64],
+        len: u64,
+        target: u64,
+        idx: u64
+    ) -> bool8
+        requires len <= buf.length && idx <= len
+        terminates by len - idx {
+        transition idx < len {
+            false -> false,
+            true ->
+                match buf[idx] == target {
+                    true -> true,
+                    false -> contains_block(buf, len, target, idx + 1u64)
+                }
+        }
+    }
+
+    machine walk(
+        blocks: @[LuBodyChainBlock],
+        header_block: u64,
+        exit_block: u64,
+        cur_block: u64,
+        expected_pred: u64,
+        body_out: @mutable [u64],
+        body_len: u64,
+        miss: LuBodyChainResult
+    ) -> LuBodyChainResult
+        requires body_len <= LU_MAX_BODY_BLOCKS && body_out.length >= LU_MAX_BODY_BLOCKS
+        terminates by LU_MAX_BODY_BLOCKS - body_len {
+        transition body_len >= LU_MAX_BODY_BLOCKS || cur_block >= blocks.length || contains_block(@body_out[..], body_len, cur_block, 0u64) {
+            true -> miss,
+            false -> {
+                let blk: LuBodyChainBlock = blocks[cur_block];
+                transition blk.pred_count != 1u64 || blk.single_pred != expected_pred || blk.has_settlement || blk.terminator_kind != LU_TERM_JUMP
+                        || blk.jump_has_work_or_obligations || !blk.jump_edge_plain {
+                    true -> miss,
+                    false -> {
+                        body_out[body_len] = cur_block;
+                        let next_len: u64 = body_len + 1u64;
+                        match blk.jump_target == header_block {
+                            true -> LuBodyChainResult { valid: true, body_len: next_len, latch_block: cur_block },
+                            false ->
+                                match blk.jump_has_value_bindings || blk.jump_target == exit_block {
+                                    true -> miss,
+                                    false -> walk(blocks, header_block, exit_block, blk.jump_target, cur_block, body_out, next_len, miss)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `validate_edge_remap` in `loop_unroll.rs`: verifies post-loop edge
+// value bindings preserve scalar type, register class, and compatible origins
+// (upgrading freshly created `InstructionScratch` defs to `InstructionResult`).
+public machine lu_validate_and_upgrade_edge_remap(
+    bindings: @[LuEdgeBinding],
+    vregs: @mutable [LuEdgeVregMeta]
+) -> bool8 {
+    scan(bindings, vregs, 0u64)
+
+    machine find_meta(
+        vregs: @[LuEdgeVregMeta],
+        target_vreg: u32,
+        idx: u64
+    ) -> u64
+        requires idx <= vregs.length
+        terminates by vregs.length - idx {
+        transition idx < vregs.length {
+            false -> LU_NO_INDEX,
+            true ->
+                match vregs[idx].vreg_id == target_vreg {
+                    true -> idx,
+                    false -> find_meta(vregs, target_vreg, idx + 1u64)
+                }
+        }
+    }
+
+    machine validate_one_binding(
+        binding: LuEdgeBinding,
+        vregs: @mutable [LuEdgeVregMeta],
+        meta_idx: u64
+    ) -> bool8
+        requires meta_idx < vregs.length {
+        let meta: LuEdgeVregMeta = vregs[meta_idx];
+        transition meta.scalar_type_id != binding.expected_scalar_type_id || meta.reg_class_id != binding.dest_class_id {
+            true -> false,
+            false ->
+                match meta.is_fresh {
+                    true ->
+                        match meta.origin_kind == LU_ORIGIN_INST_SCRATCH {
+                            true -> {
+                                vregs[meta_idx] = LuEdgeVregMeta {
+                                    vreg_id: meta.vreg_id,
+                                    is_fresh: meta.is_fresh,
+                                    origin_kind: LU_ORIGIN_INST_RESULT,
+                                    source_value: binding.expected_source_value,
+                                    scalar_type_id: meta.scalar_type_id,
+                                    reg_class_id: meta.reg_class_id
+                                };
+                                true
+                            },
+                            false -> meta.origin_kind == LU_ORIGIN_INST_RESULT && meta.source_value == binding.expected_source_value
+                        },
+                    false ->
+                        (meta.origin_kind == LU_ORIGIN_ENTRY_PARAM || meta.origin_kind == LU_ORIGIN_BLOCK_PARAM || meta.origin_kind == LU_ORIGIN_INST_RESULT)
+                            && meta.source_value == binding.expected_source_value
+                }
+        }
+    }
+
+    machine scan(
+        bindings: @[LuEdgeBinding],
+        vregs: @mutable [LuEdgeVregMeta],
+        idx: u64
+    ) -> bool8
+        requires idx <= bindings.length
+        terminates by bindings.length - idx {
+        transition idx < bindings.length {
+            false -> true,
+            true -> {
+                let binding: LuEdgeBinding = bindings[idx];
+                let meta_idx: u64 = find_meta(@vregs[..], binding.arg_vreg, 0u64);
+                match meta_idx >= vregs.length {
+                    true -> false,
+                    false ->
+                        match validate_one_binding(binding, vregs, meta_idx) {
+                            true -> scan(bindings, vregs, idx + 1u64),
+                            false -> false
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors the full unroll admission gate in `loop_unroll.rs`, delegating the
+// 128-bit vector-widening deferral check directly to
+// `selected_loop_optimization::scalar_loop::should_defer_tiny_unroll_to_loop_optimization`.
+public machine lu_evaluate_unroll_plan(
+    gate: LuUnrollGateInput,
+    widen_body_insts: @[|widening|::WidenBodyInstRow],
+    widen_inst_count: u64,
+    widen_keys: @|widening|::WideningKeyAvail
+) -> LuUnrollPlan
+    requires widen_inst_count <= widen_body_insts.length {
+    let refused: LuUnrollPlan = LuUnrollPlan {
+        admitted: false,
+        deferred_to_loop_opt: false,
+        expanded_instruction_count: 0u64
+    };
+    transition gate.header_has_settlement || gate.header_has_mem_access || gate.header_term_work_or_ob || !gate.header_edges_plain || gate.body_edge_has_bindings
+            || !gate.entry_edge_plain || gate.flags_live_on_body_or_exit || gate.bound_used_outside_compare || gate.body_vreg_escapes || gate.origin_anchor_blocks_unroll
+            || !gate.merged_work_only_claimed || gate.has_structural_or_case_remap {
+        true -> refused,
+        false ->
+            match gate.trip_count < LU_MIN_TRIP_COUNT || gate.trip_count > LU_MAX_TRIP_COUNT || gate.body_instruction_count == 0u64 || gate.body_instruction_count > LU_MAX_BODY_INSTRUCTIONS
+                    || gate.body_instruction_count > LU_MAX_EXPANDED_INSTRUCTIONS / gate.trip_count {
+                true -> refused,
+                false -> {
+                    let defer: bool8 = |scalar_loop|::should_defer_tiny_unroll_to_loop_optimization(
+                        gate.architecture,
+                        gate.body_block_count,
+                        gate.trip_count,
+                        widen_body_insts,
+                        widen_inst_count,
+                        gate.step_instruction_index,
+                        gate.has_step_instruction,
+                        widen_keys
+                    );
+                    match defer {
+                        true -> LuUnrollPlan {
+                                admitted: false,
+                                deferred_to_loop_opt: true,
+                                expanded_instruction_count: 0u64
+                            },
+                        false ->
+                            LuUnrollPlan {
+                                admitted: true,
+                                deferred_to_loop_opt: false,
+                                expanded_instruction_count: gate.body_instruction_count *| gate.trip_count
+                            }
+                    }
+                }
+            }
+    }
+}

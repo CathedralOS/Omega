@@ -1,0 +1,8 @@
+use literal_speculation_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "literal_speculation" };
+    _ = builder.tests.group::<|test|::LiteralSpeculationTests::run>();
+}

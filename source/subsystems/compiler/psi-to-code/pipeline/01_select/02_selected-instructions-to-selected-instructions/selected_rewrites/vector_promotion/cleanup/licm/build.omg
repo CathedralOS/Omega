@@ -1,8 +1,12 @@
 use licm_test.omg as test;
+use dominators_and_pressure_test.omg as dp_test;
+use loop_scalar_promotion_test.omg as lsp_test;
 
 machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "licm" };
     _ = builder.tests.group::<|test|::LicmTests::run, |test|::run_licm_test>();
+    _ = builder.tests.group::<|dp_test|::DominatorsAndPressureTests::run>();
+    _ = builder.tests.group::<|lsp_test|::LoopScalarPromotionTests::run>();
 }

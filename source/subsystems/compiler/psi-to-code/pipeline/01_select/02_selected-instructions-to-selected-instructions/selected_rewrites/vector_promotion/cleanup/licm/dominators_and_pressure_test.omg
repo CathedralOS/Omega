@@ -1,0 +1,260 @@
+use dominators_and_pressure.omg as dp;
+
+public trait DominatorsAndPressureTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_lookup_block_pos_sorted_and_unsorted()
+    satisfies DominatorsAndPressureTests::run
+    crashes? Trap {
+    mutable sorted_ids: [u32; 4];
+    sorted_ids[0u64] = 0u32;
+    sorted_ids[1u64] = 2u32;
+    sorted_ids[2u64] = 5u32;
+    sorted_ids[3u64] = 9u32;
+    mutable map_empty: [u64; 1];
+    require_true(|dp|::dp_lookup_block_pos(@sorted_ids[..], true, @map_empty[..], 0u32) == 0u64);
+    require_true(|dp|::dp_lookup_block_pos(@sorted_ids[..], true, @map_empty[..], 5u32) == 2u64);
+    require_true(|dp|::dp_lookup_block_pos(@sorted_ids[..], true, @map_empty[..], 7u32) == |dp|::DP_NO_INDEX);
+
+    mutable unsorted_map: [u64; 4];
+    unsorted_map[0u64] = 2u64;
+    unsorted_map[1u64] = 0u64;
+    unsorted_map[2u64] = |dp|::DP_NO_INDEX;
+    unsorted_map[3u64] = 1u64;
+    require_true(|dp|::dp_lookup_block_pos(@sorted_ids[..], false, @unsorted_map[..], 0u32) == 2u64);
+    require_true(|dp|::dp_lookup_block_pos(@sorted_ids[..], false, @unsorted_map[..], 2u32) == |dp|::DP_NO_INDEX);
+    require_true(|dp|::dp_lookup_block_pos(@sorted_ids[..], false, @unsorted_map[..], 10u32) == |dp|::DP_NO_INDEX);
+}
+
+public machine test_dominators_cyclic_loop_and_acyclic_diamond()
+    satisfies DominatorsAndPressureTests::run
+    crashes? Trap {
+    // Cyclic CFG: 0 -> 1 -> 2 -> {1, 3}, 4 unreachable.
+    mutable succ_off: [u64; 6];
+    succ_off[0u64] = 0u64;
+    succ_off[1u64] = 1u64;
+    succ_off[2u64] = 2u64;
+    succ_off[3u64] = 4u64;
+    succ_off[4u64] = 4u64;
+    succ_off[5u64] = 4u64;
+    mutable succ_tgt: [u64; 4];
+    succ_tgt[0u64] = 1u64;
+    succ_tgt[1u64] = 2u64;
+    succ_tgt[2u64] = 1u64;
+    succ_tgt[3u64] = 3u64;
+
+    mutable pred_off: [u64; 6];
+    pred_off[0u64] = 0u64;
+    pred_off[1u64] = 0u64;
+    pred_off[2u64] = 2u64;
+    pred_off[3u64] = 3u64;
+    pred_off[4u64] = 4u64;
+    pred_off[5u64] = 4u64;
+    mutable pred_tgt: [u64; 4];
+    pred_tgt[0u64] = 0u64;
+    pred_tgt[1u64] = 2u64;
+    pred_tgt[2u64] = 1u64;
+    pred_tgt[3u64] = 2u64;
+
+    mutable visited: [bool8; 5];
+    mutable rpo: [u64; 5];
+    mutable rpo_pos: [u64; 5];
+    mutable dfs_stack: [|dp|::DpDfsFrame; 16];
+    let rpo_res: |dp|::DpDomResult = |dp|::dp_has_backedge_rpo(
+        5u64,
+        0u64,
+        @succ_off[..],
+        @succ_tgt[..],
+        @mutable visited[..],
+        @mutable rpo[..],
+        @mutable rpo_pos[..],
+        @mutable dfs_stack[..]
+    );
+    require_true(rpo_res.admitted && rpo_res.has_backedge && rpo_res.rpo_len == 4u64);
+
+    mutable idom: [u64; 5];
+    mutable child_counts: [u32; 5];
+    mutable child_offsets: [u32; 6];
+    mutable child_targets: [u64; 5];
+    mutable euler_stack: [|dp|::DpEulerFrame; 16];
+    mutable dom_tin: [u32; 5];
+    mutable dom_tout: [u32; 5];
+    let dom_ok: bool8 = |dp|::dp_compute_dominators_from_rpo(
+        5u64,
+        0u64,
+        @pred_off[..],
+        @pred_tgt[..],
+        @rpo[..],
+        rpo_res.rpo_len,
+        @rpo_pos[..],
+        @mutable idom[..],
+        @mutable child_counts[..],
+        @mutable child_offsets[..],
+        @mutable child_targets[..],
+        @mutable euler_stack[..],
+        @mutable dom_tin[..],
+        @mutable dom_tout[..]
+    );
+    require_true(dom_ok);
+    require_true(|dp|::dp_is_reachable(@dom_tin[..], 0u64));
+    require_true(|dp|::dp_is_reachable(@dom_tin[..], 3u64));
+    require_true(!|dp|::dp_is_reachable(@dom_tin[..], 4u64));
+    require_true(|dp|::dp_dominates(@dom_tin[..], @dom_tout[..], 0u64, 3u64));
+    require_true(|dp|::dp_dominates(@dom_tin[..], @dom_tout[..], 1u64, 2u64));
+    require_true(|dp|::dp_dominates(@dom_tin[..], @dom_tout[..], 2u64, 3u64));
+    require_true(!|dp|::dp_dominates(@dom_tin[..], @dom_tout[..], 2u64, 1u64));
+    require_true(!|dp|::dp_dominates(@dom_tin[..], @dom_tout[..], 0u64, 4u64));
+
+    // Acyclic diamond: 0 -> {1, 2}, 1 -> 3, 2 -> 3.
+    mutable a_off: [u64; 5];
+    a_off[0u64] = 0u64;
+    a_off[1u64] = 2u64;
+    a_off[2u64] = 3u64;
+    a_off[3u64] = 4u64;
+    a_off[4u64] = 4u64;
+    mutable a_tgt: [u64; 4];
+    a_tgt[0u64] = 1u64;
+    a_tgt[1u64] = 2u64;
+    a_tgt[2u64] = 3u64;
+    a_tgt[3u64] = 3u64;
+    let acyclic_res: |dp|::DpDomResult = |dp|::dp_has_backedge_rpo(
+        4u64,
+        0u64,
+        @a_off[..],
+        @a_tgt[..],
+        @mutable visited[..],
+        @mutable rpo[..],
+        @mutable rpo_pos[..],
+        @mutable dfs_stack[..]
+    );
+    require_true(acyclic_res.admitted && !acyclic_res.has_backedge);
+}
+
+public machine test_loop_pressure_liveness_and_peak()
+    satisfies DominatorsAndPressureTests::run
+    crashes? Trap {
+    // Two-block loop: 0 -> {1}, 1 -> {0} with v0 defined in 0, v1 passed as block param in 0 and used in 1.
+    // v2 is used on exit edge of 1 only (edge_out_uses).
+    mutable ordered: [u64; 2];
+    ordered[0u64] = 0u64;
+    ordered[1u64] = 1u64;
+    mutable block_to_local: [u64; 2];
+    block_to_local[0u64] = 0u64;
+    block_to_local[1u64] = 1u64;
+    mutable succ_off: [u64; 3];
+    succ_off[0u64] = 0u64;
+    succ_off[1u64] = 1u64;
+    succ_off[2u64] = 2u64;
+    mutable succ_tgt: [u64; 2];
+    succ_tgt[0u64] = 1u64;
+    succ_tgt[1u64] = 0u64;
+    mutable block_params: [u64; 2];
+    block_params[0u64] = 2u64;
+    mutable edge_out: [u64; 2];
+    edge_out[1u64] = 4u64;
+    mutable use_sets: [u64; 2];
+    use_sets[1u64] = 2u64;
+    mutable def_sets: [u64; 2];
+    def_sets[0u64] = 3u64;
+    mutable live_in: [u64; 2];
+    mutable live_out: [u64; 2];
+    mutable l_succ_off: [u64; 3];
+    mutable l_succ_tgt: [u64; 2];
+    mutable l_pred_cnt: [u64; 2];
+    mutable l_pred_off: [u64; 3];
+    mutable l_pred_tgt: [u64; 2];
+    mutable cursors: [u64; 2];
+    mutable scratch_out: [u64; 1];
+    mutable worklist: [u64; 2];
+    mutable in_worklist: [bool8; 2];
+
+    let solved: bool8 = |dp|::dp_solve_loop_pressure_liveness_worklist(
+        2u64,
+        1u64,
+        @ordered[..],
+        @block_to_local[..],
+        @succ_off[..],
+        @succ_tgt[..],
+        @block_params[..],
+        @edge_out[..],
+        @use_sets[..],
+        @def_sets[..],
+        @mutable live_in[..],
+        @mutable live_out[..],
+        @mutable l_succ_off[..],
+        @mutable l_succ_tgt[..],
+        @mutable l_pred_cnt[..],
+        @mutable l_pred_off[..],
+        @mutable l_pred_tgt[..],
+        @mutable cursors[..],
+        @mutable scratch_out[..],
+        @mutable worklist[..],
+        @mutable in_worklist[..]
+    );
+    require_true(solved);
+    // Block 1 sees edge_out bit 2 (4) and does NOT see block 0's block_param bit 1 (2) across backedge.
+    require_true(live_out[1u64] == 4u64);
+    // Block 0 sees v1 (2) and v2 (4) live out into block 1.
+    require_true(live_out[0u64] == 6u64);
+
+    // Measure peak live registers in ordered blocks with a def-only spike in block 0.
+    mutable blocks: [|dp|::DpPressureBlock; 2];
+    blocks[0u64] = |dp|::DpPressureBlock {
+        inst_start: 0u64,
+        inst_count: 1u64,
+        term_op_start: 0u64,
+        term_op_count: 0u64,
+        edge_arg_start: 0u64,
+        edge_arg_count: 0u64,
+        param_start: 0u64,
+        param_count: 0u64
+    };
+    blocks[1u64] = |dp|::DpPressureBlock {
+        inst_start: 1u64,
+        inst_count: 0u64,
+        term_op_start: 0u64,
+        term_op_count: 0u64,
+        edge_arg_start: 0u64,
+        edge_arg_count: 0u64,
+        param_start: 0u64,
+        param_count: 0u64
+    };
+    mutable insts: [|dp|::DpPressureInst; 1];
+    insts[0u64] = |dp|::DpPressureInst { op_start: 0u64, op_count: 1u64 };
+    mutable inst_ops: [|dp|::DpInstOperand; 1];
+    inst_ops[0u64] = |dp|::DpInstOperand { vreg_id: 0u32, access: |dp|::DP_OPERAND_DEF };
+    mutable term_ops: [|dp|::DpInstOperand; 1];
+    mutable vreg_ord: [u64; 3];
+    vreg_ord[0u64] = 0u64;
+    vreg_ord[1u64] = 1u64;
+    vreg_ord[2u64] = 2u64;
+    mutable live_scratch: [u64; 1];
+    let peak: |dp|::DpPeakResult = |dp|::dp_measure_ordered_peak_live(
+        2u64,
+        1u64,
+        @ordered[..],
+        @blocks[..],
+        @insts[..],
+        @inst_ops[..],
+        @term_ops[..],
+        @vreg_ord[..],
+        @live_out[..],
+        @mutable live_scratch[..]
+    );
+    // Block 0 live_out = {v1, v2} (2), def of v0 spikes to {v0, v1, v2} (3).
+    require_true(peak.valid && peak.peak_live == 3u64);
+}
