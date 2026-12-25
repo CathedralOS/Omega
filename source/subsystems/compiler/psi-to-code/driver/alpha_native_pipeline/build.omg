@@ -1,3 +1,4 @@
+use alpha_native_pipeline_test.omg as tests;
 use {omega}/build/dependency.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
@@ -38,4 +39,5 @@ machine build(
         |dependency|::from_source(Source::Path { location: "../../pipeline/02_allocate/03_selected-instructions-to-bound-framed-machine/allocate_pipeline" }),
         @system_allowed[..]
     );
+    _ = builder.tests.group::<|tests|::AlphaDriverTests::run>();
 }
