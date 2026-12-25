@@ -3347,3 +3347,248 @@ public machine test_byte_sequence_equal_extra_args_and_invalid_vreg_refusal(
     );
     require_ok(bad_status == |bound_ir|::ALLOC_REFUSAL_INVALID_VREG);
 }
+
+public machine test_linear_fast_path_aarch64_single_block_and_custody(
+    bufs: @mutable AllocateTestBuffers
+)
+    satisfies AllocatePipelineTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    bufs.selected.admitted = true;
+    bufs.selected.refusal_code = |selected_ir|::REWRITE_OK;
+    bufs.selected.refusal_site = 0u64;
+    bufs.selected.target_arch = |selected_ir|::SEL_ARCH_AARCH64;
+    bufs.selected.entry_machine_id = 1u64;
+    bufs.selected.function_count = 1u64;
+    bufs.selected.block_count = 1u64;
+    bufs.selected.instruction_count = 3u64;
+    bufs.selected.vreg_count = 5u64;
+    bufs.si_functions[0] = |selected_ir|::SelectedFunctionEntry {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        parameter_count: 2u64,
+        blocks_start: 0u64,
+        blocks_len: 1u64,
+        ..
+    };
+    bufs.si_blocks[0] = |selected_ir|::SelectedBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 3u64,
+        ..
+    };
+    bufs.si_instructions[0] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 3u16,
+        source_left_vreg: 1u16,
+        source_right_vreg: 2u16,
+        ..
+    };
+    bufs.si_instructions[1] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_COPY_I64,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 4u16,
+        source_left_vreg: 3u16,
+        ..
+    };
+    bufs.si_instructions[2] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_XOR_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 5u16,
+        source_left_vreg: 4u16,
+        source_right_vreg: 1u16,
+        ..
+    };
+    bufs.si_terminators[0] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 5u64,
+        ..
+    };
+    let darwin_st: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.selected,
+        @bufs.si_functions[..],
+        @bufs.si_blocks[..],
+        @bufs.si_instructions[..],
+        @bufs.si_terminators[..],
+        @bufs.si_trapping[..],
+        @bufs.si_arg_vregs[..],
+        @bufs.si_arg_param_bits[..],
+        |frame_proto|::ABI_DARWIN_AAPCS64,
+        @mutable bufs.bound,
+        @mutable bufs.bf_functions[..],
+        @mutable bufs.bf_parameter_moves[..],
+        @mutable bufs.bf_blocks[..],
+        @mutable bufs.bf_instructions[..],
+        @mutable bufs.bf_terminators[..],
+        @mutable bufs.bf_trapping[..],
+        @mutable bufs.bf_arg_rows[..]
+    );
+    require_ok(darwin_st == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
+    require_ok(bufs.bound.spilled_vreg_count == 0u64 && bufs.bound.allocated_vreg_count == 5u64);
+    require_ok(bufs.bf_instructions[0].source_left_preg == 0u8 && bufs.bf_instructions[0].source_right_preg == 1u8);
+    require_ok(bufs.bf_instructions[1].destination_preg == bufs.bf_instructions[0].destination_preg);
+    require_ok(bufs.bf_instructions[2].destination_preg != |bound_ir|::PHYS_REG_NONE);
+    require_ok(bufs.bf_instructions[2].destination_preg != 0u8 && bufs.bf_instructions[2].source_right_preg == 0u8);
+    require_ok(bufs.bf_terminators[0].condition_preg == bufs.bf_instructions[2].destination_preg);
+    require_ok(!bufs.bf_functions[0].has_calls && bufs.bf_functions[0].return_custody_kind == |frame_proto|::CUSTODY_LIVE_LINK_REGISTER);
+    require_ok(|bound_ir|::bound_program_frames_aligned_16(@bufs.bound, @bufs.bf_functions[..]));
+
+    let linux_st: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.selected,
+        @bufs.si_functions[..],
+        @bufs.si_blocks[..],
+        @bufs.si_instructions[..],
+        @bufs.si_terminators[..],
+        @bufs.si_trapping[..],
+        @bufs.si_arg_vregs[..],
+        @bufs.si_arg_param_bits[..],
+        |frame_proto|::ABI_AAPCS64,
+        @mutable bufs.bound,
+        @mutable bufs.bf_functions[..],
+        @mutable bufs.bf_parameter_moves[..],
+        @mutable bufs.bf_blocks[..],
+        @mutable bufs.bf_instructions[..],
+        @mutable bufs.bf_terminators[..],
+        @mutable bufs.bf_trapping[..],
+        @mutable bufs.bf_arg_rows[..]
+    );
+    require_ok(linux_st == |bound_ir|::ALLOC_OK && bufs.bound.admitted);
+    require_ok(bufs.bf_terminators[0].condition_preg == bufs.bf_instructions[2].destination_preg && bufs.bf_functions[0].return_custody_kind == |frame_proto|::CUSTODY_LIVE_LINK_REGISTER);
+}
+
+public machine test_linear_fast_path_small_multiblock_x64_and_arm64(
+    bufs: @mutable AllocateTestBuffers
+)
+    satisfies AllocatePipelineTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    bufs.selected.admitted = true;
+    bufs.selected.refusal_code = |selected_ir|::REWRITE_OK;
+    bufs.selected.refusal_site = 0u64;
+    bufs.selected.target_arch = |selected_ir|::SEL_ARCH_X86_64;
+    bufs.selected.entry_machine_id = 1u64;
+    bufs.selected.function_count = 1u64;
+    bufs.selected.block_count = 3u64;
+    bufs.selected.instruction_count = 3u64;
+    bufs.selected.vreg_count = 5u64;
+    bufs.si_functions[0] = |selected_ir|::SelectedFunctionEntry {
+        machine_id: 1u64,
+        entry_block_id: 1u64,
+        parameter_count: 2u64,
+        blocks_start: 0u64,
+        blocks_len: 3u64,
+        ..
+    };
+    bufs.si_blocks[0] = |selected_ir|::SelectedBlockEntry {
+        block_id: 1u64,
+        instructions_start: 0u64,
+        instructions_len: 1u64,
+        ..
+    };
+    bufs.si_blocks[1] = |selected_ir|::SelectedBlockEntry {
+        block_id: 2u64,
+        instructions_start: 1u64,
+        instructions_len: 1u64,
+        ..
+    };
+    bufs.si_blocks[2] = |selected_ir|::SelectedBlockEntry {
+        block_id: 3u64,
+        instructions_start: 2u64,
+        instructions_len: 1u64,
+        ..
+    };
+    bufs.si_instructions[0] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RR,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 3u16,
+        source_left_vreg: 1u16,
+        source_right_vreg: 2u16,
+        ..
+    };
+    bufs.si_instructions[1] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_ADD_RI,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 4u16,
+        source_left_vreg: 3u16,
+        immediate_value: 7u64,
+        ..
+    };
+    bufs.si_instructions[2] = |selected_ir|::SelectedInstructionEntry {
+        opcode: |selected_ir|::SEL_OP_SUB_RI,
+        register_class: |selected_ir|::SEL_REG_CLASS_GPR64,
+        destination_vreg: 5u16,
+        source_left_vreg: 3u16,
+        immediate_value: 3u64,
+        ..
+    };
+    bufs.si_terminators[0] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_COND_BRANCH,
+        condition_vreg: 1u64,
+        branch_condition_kind: 2u64,
+        taken_target_block: 2u64,
+        fallthrough_target_block: 3u64,
+        ..
+    };
+    bufs.si_terminators[1] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 4u64,
+        ..
+    };
+    bufs.si_terminators[2] = |selected_ir|::SelectedTerminatorEntry {
+        terminator_kind: |selected_ir|::SEL_TERM_RETURN_VALUE,
+        condition_vreg: 5u64,
+        ..
+    };
+    let x64_st: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.selected,
+        @bufs.si_functions[..],
+        @bufs.si_blocks[..],
+        @bufs.si_instructions[..],
+        @bufs.si_terminators[..],
+        @bufs.si_trapping[..],
+        @bufs.si_arg_vregs[..],
+        @bufs.si_arg_param_bits[..],
+        |frame_proto|::ABI_SYSV_AMD64,
+        @mutable bufs.bound,
+        @mutable bufs.bf_functions[..],
+        @mutable bufs.bf_parameter_moves[..],
+        @mutable bufs.bf_blocks[..],
+        @mutable bufs.bf_instructions[..],
+        @mutable bufs.bf_terminators[..],
+        @mutable bufs.bf_trapping[..],
+        @mutable bufs.bf_arg_rows[..]
+    );
+    require_ok(x64_st == |bound_ir|::ALLOC_OK && bufs.bound.admitted && bufs.bound.spilled_vreg_count == 0u64);
+    require_ok(bufs.bf_instructions[0].destination_preg == bufs.bf_instructions[1].source_left_preg);
+    require_ok(bufs.bf_instructions[0].destination_preg == bufs.bf_instructions[2].source_left_preg);
+    require_ok(bufs.bf_terminators[1].condition_preg == bufs.bf_instructions[1].destination_preg);
+    require_ok(bufs.bf_terminators[2].condition_preg == bufs.bf_instructions[2].destination_preg);
+    require_ok(bufs.bf_functions[0].return_custody_kind == |frame_proto|::CUSTODY_CALLER_STACK_SLOT);
+
+    bufs.selected.target_arch = |selected_ir|::SEL_ARCH_AARCH64;
+    let arm_st: u32 = |allocator|::allocate_selected_instructions(
+        @bufs.selected,
+        @bufs.si_functions[..],
+        @bufs.si_blocks[..],
+        @bufs.si_instructions[..],
+        @bufs.si_terminators[..],
+        @bufs.si_trapping[..],
+        @bufs.si_arg_vregs[..],
+        @bufs.si_arg_param_bits[..],
+        |frame_proto|::ABI_DARWIN_AAPCS64,
+        @mutable bufs.bound,
+        @mutable bufs.bf_functions[..],
+        @mutable bufs.bf_parameter_moves[..],
+        @mutable bufs.bf_blocks[..],
+        @mutable bufs.bf_instructions[..],
+        @mutable bufs.bf_terminators[..],
+        @mutable bufs.bf_trapping[..],
+        @mutable bufs.bf_arg_rows[..]
+    );
+    require_ok(arm_st == |bound_ir|::ALLOC_OK && bufs.bound.admitted && bufs.bound.spilled_vreg_count == 0u64);
+    require_ok(bufs.bf_instructions[0].destination_preg == bufs.bf_instructions[1].source_left_preg);
+    require_ok(bufs.bf_instructions[0].destination_preg == bufs.bf_instructions[2].source_left_preg);
+    require_ok(bufs.bf_functions[0].return_custody_kind == |frame_proto|::CUSTODY_LIVE_LINK_REGISTER);
+    require_ok(|bound_ir|::bound_program_frames_aligned_16(@bufs.bound, @bufs.bf_functions[..]));
+}
