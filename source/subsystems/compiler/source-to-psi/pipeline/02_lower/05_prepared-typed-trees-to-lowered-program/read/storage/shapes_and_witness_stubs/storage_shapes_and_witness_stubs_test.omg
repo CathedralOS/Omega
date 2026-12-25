@@ -127,6 +127,9 @@ public machine test_finite_reach_lazy_cycle_and_invocations()
     let inv_res: |svc|::InvocationsResult = |svc|::lower_invocations(@authored[..], 3u64, @params[..], 2u64);
     assert_true((inv_res.error_code == 0u64) && (inv_res.count == 2u64) && inv_res.sorted);
     assert_true((inv_res.targets[0u64] == 1000u64) && (inv_res.targets[1u64] == 2005u64));
+    // Truncated authored_len or param_len fails closed instead of silently dropping entries.
+    assert_true(|svc|::lower_invocations(@authored[..], 9u64, @params[..], 2u64).error_code == 2u64);
+    assert_true(|svc|::lower_invocations(@authored[..], 3u64, @params[..], 9u64).error_code == 2u64);
 
     // Callback boolean bounds stops scanning once both Trap and Abort are seen.
     mutable causes: [u64; 8];
