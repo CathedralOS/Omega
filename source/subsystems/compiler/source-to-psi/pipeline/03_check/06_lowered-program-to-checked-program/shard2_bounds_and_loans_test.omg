@@ -3075,7 +3075,8 @@ machine build_ordered_field_window_program(
                     position: 0u32,
                     source_has_field: true,
                     source_position: 0u32,
-                    result_is_length: true
+                    result_is_length: true,
+                    ..
                 }
             );
             program.result_field_identity_count = 1u64;

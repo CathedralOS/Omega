@@ -3353,7 +3353,8 @@ machine build_nested_call_result_field_identity_program(
             position: 0u32,
             source_has_field: true,
             source_position: source_field,
-            result_is_length: false
+            result_is_length: false,
+            ..
         }
     );
     program.result_field_identity_count = 1u64;
@@ -4685,7 +4686,8 @@ machine build_peer_identity_forwarding_program(
             result_is_length: false,
             parameter: m0_state,
             source_has_field: true,
-            source_position: 1u32
+            source_position: 1u32,
+            ..
         }
     );
     match mode == 2u8 {
@@ -4702,7 +4704,8 @@ machine build_peer_identity_forwarding_program(
                     result_is_length: false,
                     parameter: m0_state,
                     source_has_field: true,
-                    source_position: 2u32
+                    source_position: 2u32,
+                    ..
                 }
             );
             program.result_field_identity_count = 2u64;
@@ -5010,7 +5013,8 @@ machine build_chained_identity_and_joined_peer_precond_program(
             result_is_length: false,
             parameter: m1_state,
             source_has_field: true,
-            source_position: 2u32
+            source_position: 2u32,
+            ..
         }
     );
     _ = |ir|::set_result_field_identities_at(
@@ -5022,7 +5026,8 @@ machine build_chained_identity_and_joined_peer_precond_program(
             result_is_length: false,
             parameter: m2_state,
             source_has_field: true,
-            source_position: 2u32
+            source_position: 2u32,
+            ..
         }
     );
     match mode == 3u8 {
@@ -5039,7 +5044,8 @@ machine build_chained_identity_and_joined_peer_precond_program(
                     result_is_length: false,
                     parameter: m0_state,
                     source_has_field: true,
-                    source_position: 2u32
+                    source_position: 2u32,
+                    ..
                 }
             );
             program.result_field_identity_count = 3u64;
@@ -5506,7 +5512,8 @@ machine build_dominated_sum_and_guard_order_program(
             result_is_length: false,
             parameter: m0_st,
             source_has_field: true,
-            source_position: 2u32
+            source_position: 2u32,
+            ..
         }
     );
     _ = |ir|::set_result_field_identities_at(
@@ -5518,7 +5525,8 @@ machine build_dominated_sum_and_guard_order_program(
             result_is_length: false,
             parameter: m3_st,
             source_has_field: true,
-            source_position: 2u32
+            source_position: 2u32,
+            ..
         }
     );
     match mode == 3u8 {
@@ -5535,7 +5543,8 @@ machine build_dominated_sum_and_guard_order_program(
                     result_is_length: false,
                     parameter: m1_pend,
                     source_has_field: false,
-                    source_position: 0u32
+                    source_position: 0u32,
+                    ..
                 }
             );
             program.result_field_identity_count = 3u64;
@@ -13365,7 +13374,8 @@ public machine check_cast_length_identity_and_byte_domain_ensures_twins(
                 position: 0u32,
                 source_has_field: false,
                 source_position: 0u32,
-                result_is_length: true
+                result_is_length: true,
+                ..
             }
         ));
         |checker|::check_lowered_program(program, verdict);
@@ -13590,6 +13600,283 @@ public machine check_cast_length_identity_and_byte_domain_ensures_twins(
                 };
             }
         };
+
+        |checker|::check_lowered_program(program, verdict);
+        let ok: bool8 = match expect_admit {
+            true -> |checker|::is_admitted(verdict),
+            false -> !verdict.admitted && verdict.refusal.kind == expect_refusal
+        };
+        match ok {
+            true -> 0i32,
+            false -> ((mode as i32) + 1i32) * 100i32 + (verdict.refusal.kind as i32)
+        }
+    }
+}
+
+public machine test_deep_result_length_field_paths_twins()
+    satisfies ResultProofTests::run
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    require_ok(check_deep_result_length_field_paths_twins() == 0i32);
+}
+
+public machine check_deep_result_length_field_paths_twins(
+) -> i32
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    // 0: positive depth-3 `as_chunk_mut_slice` -> depth-2 `as_page_mut_slice(@mutable chunk.page_run)`
+    let r0: i32 = run_case(0u8, true, 0u8);
+    // 1: positive depth-3 `as_chunk_mut_slice` -> depth-1 `as_mut_slice(@mutable chunk.page_run.run)`
+    let r1: i32 = match r0 == 0i32 {
+        true -> run_case(1u8, true, 0u8),
+        false -> r0
+    };
+    // 2: negative twin — wrong outer field `@mutable chunk.other_page_run`
+    let r2: i32 = match r1 == 0i32 {
+        true -> run_case(2u8, false, |checks|::CHECK_REFUSAL_POSTCONDITION),
+        false -> r1
+    };
+    // 3: negative twin — callee promises wrong inner field offset (`other_run.count`)
+    let r3: i32 = match r2 == 0i32 {
+        true -> run_case(3u8, false, |checks|::CHECK_REFUSAL_POSTCONDITION),
+        false -> r2
+    };
+    // 4: negative twin — nested write mutates `chunk.page_run.run.count = 0` before call
+    match r3 == 0i32 {
+        true -> run_case(4u8, false, |checks|::CHECK_REFUSAL_POSTCONDITION),
+        false -> r3
+    }
+
+    machine run_case(
+        mode: u8,
+        expect_admit: bool8,
+        expect_refusal: u8
+    ) -> i32
+        crashes? Trap
+        reaches |vm|::OsPageMemory {
+        mutable program: |ir|::LoweredProgram = s06_test_make_program();
+        mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
+        let rc: i32 = run_inner(@mutable program, @mutable verdict, mode, expect_admit, expect_refusal);
+        |checks|::verdict_release(move verdict);
+        |ir|::lowered_program_release(move program);
+        rc
+    }
+
+    machine run_inner(
+        program: @mutable |ir|::LoweredProgram,
+        verdict: @mutable |checks|::CheckedProgramVerdict,
+        mode: u8,
+        expect_admit: bool8,
+        expect_refusal: u8
+    ) -> i32
+        crashes? Trap
+        reaches |vm|::OsPageMemory {
+        |fixture_types|::seed(@mutable program.types);
+        let slice_u8: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
+        let mut_slice: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, slice_u8, |types|::REF_ACCESS_MUTABLE, 0u32);
+        // Run (sym 10): { count: u64 (off 0) }
+        // PageRun (sym 11): { run: Run (off 0), other_run: Run (off 1) }
+        // SlabChunk (sym 12): { base: u64 (off 0), page_run: PageRun (off 1), other_page_run: PageRun (off 2) }
+        let run_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 10u32, 0u32, 0u32);
+        let mut_run: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, run_ty, |types|::REF_ACCESS_MUTABLE, 0u32);
+        let page_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 11u32, 0u32, 0u32);
+        let mut_page: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, page_ty, |types|::REF_ACCESS_MUTABLE, 0u32);
+        let chunk_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 12u32, 0u32, 0u32);
+        let mut_chunk: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, chunk_ty, |types|::REF_ACCESS_MUTABLE, 0u32);
+
+        |ir|::init_lowered_program(program);
+        |ir|::set_record_at(program, 9u64, |ir|::SourceRecord::Fields { first: 0u32, count: 1u32 });
+        |ir|::set_record_at(program, 10u64, |ir|::SourceRecord::Fields { first: 1u32, count: 2u32 });
+        |ir|::set_record_at(program, 11u64, |ir|::SourceRecord::Fields { first: 3u32, count: 3u32 });
+        _ = |ir|::set_fields_at(program, 0u64, |ir|::SourceField { symbol: 13u32, type_id: |types|::TYPE_U64,.. });
+        _ = |ir|::set_fields_at(program, 1u64, |ir|::SourceField { symbol: 14u32, type_id: run_ty,.. });
+        _ = |ir|::set_fields_at(program, 2u64, |ir|::SourceField { symbol: 15u32, type_id: run_ty,.. });
+        _ = |ir|::set_fields_at(program, 3u64, |ir|::SourceField { symbol: 16u32, type_id: |types|::TYPE_U64,.. });
+        _ = |ir|::set_fields_at(program, 4u64, |ir|::SourceField { symbol: 17u32, type_id: page_ty,.. });
+        _ = |ir|::set_fields_at(program, 5u64, |ir|::SourceField { symbol: 18u32, type_id: page_ty,.. });
+        program.field_count = 6u64;
+        _ = |types|::set_sym_type(@mutable program.types, 12u64, |types|::TYPE_U64);
+        _ = |types|::set_sym_type(@mutable program.types, 13u64, run_ty);
+        _ = |types|::set_sym_type(@mutable program.types, 14u64, run_ty);
+        _ = |types|::set_sym_type(@mutable program.types, 15u64, |types|::TYPE_U64);
+        _ = |types|::set_sym_type(@mutable program.types, 16u64, page_ty);
+        _ = |types|::set_sym_type(@mutable program.types, 17u64, page_ty);
+
+        // Machine 0: `as_mut_slice(run: @mutable Run) -> @mutable [u8]` (depth 1: `run.count`)
+        let p_run: u32 = |ir|::append_local(program, 1u32, mut_run, true, true);
+        let b0: u32 = |ir|::append_block(program);
+        _ = |ir|::append_inst(program, b0, |ir|::OP_PARAM, mut_run, p_run, 0u32, 0u64);
+        let b0_run: u32 = |ir|::append_inst(program, b0, |ir|::OP_LOAD_LOCAL, mut_run, p_run, 0u32, 0u64);
+        let b0_cnt: u32 = |ir|::append_inst(program, b0, |ir|::OP_FIELD_READ, |types|::TYPE_U64, b0_run, 0u32, 0u64);
+        // Self-call or boundary-backed? Use a valid empty/window? Even simpler: Machine 0 has `result_field_identity` and `OP_CALL`? No, check_lowered_program checks Machine 0 too!
+        // Make Machine 0 return a real `OP_COLLECTION_WINDOW` from a 32-byte array param? Wait: keep Machine 0 simple by giving it `arr: @mutable [u8; 32]` + `run: @mutable Run` with `run.count <= 32`!
+        let arr32_u8: u32 = |fixture_types|::intern_array(@mutable program.types.pool, |types|::TYPE_U8, |types|::FixedArrayLength::Literal { value: 32u64 });
+        let mut_arr32: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, arr32_u8, |types|::REF_ACCESS_MUTABLE, 0u32);
+        let p_arr0: u32 = |ir|::append_local(program, 2u32, mut_arr32, true, false);
+        let b0_arr: u32 = |ir|::append_inst(program, b0, |ir|::OP_PARAM, mut_arr32, p_arr0, 0u32, 0u64);
+        let b0_zero: u32 = |ir|::append_inst(program, b0, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+        let b0_win: u32 = |ir|::append_inst(program, b0, |ir|::OP_COLLECTION_WINDOW, mut_slice, b0_arr, b0_zero, b0_cnt as u64);
+        |ir|::set_block_terminator(program, b0, |ir|::TERM_RETURN, b0_win, 0u32, 0u32, 0u32);
+        _ = |ir|::set_machines_at(
+            program,
+            0u64,
+            |ir|::LoweredMachine {
+                sym_id: 20u32,
+                spec_id: 1u32,
+                param_start: 0u32,
+                param_count: 2u32,
+                local_start: 0u32,
+                local_count: 2u32,
+                return_type: mut_slice,
+                entry_block: b0,
+                block_start: 0u32,
+                block_count: 1u32,
+                ..
+            }
+        );
+        // Field bound: Run.count <= 32 so `OP_COLLECTION_WINDOW` is in bounds for all Run values.
+        mutable fb_run: |ir|::FieldBound = |ir|::FieldBound { owner: 10u32, depth: 1u64, upper: true, endpoint: 32u64, .. };
+        fb_run.offsets[0] = 0u32;
+        _ = |ir|::set_field_bounds_at(program, 0u64, fb_run);
+        program.field_bound_count = 1u64;
+        require_ok(|ir|::append_result_field_identity(
+            program,
+            |ir|::ResultFieldIdentity {
+                owner: 0u64,
+                parameter: p_run,
+                position: 0u32,
+                source_has_field: true,
+                source_position: 0u32,
+                result_is_length: true,
+                ..
+            }
+        ));
+
+        // Machine 1: `as_page_mut_slice(page_run: @mutable PageRun, arr: @mutable [u8; 32]) -> @mutable [u8]`
+        // depth 2: `page_run.run.count` (or `page_run.other_run.count` when mode == 3)
+        let p_page: u32 = |ir|::append_local(program, 3u32, mut_page, true, true);
+        let p_arr1: u32 = |ir|::append_local(program, 4u32, mut_arr32, true, false);
+        let b1: u32 = |ir|::append_block(program);
+        _ = |ir|::append_inst(program, b1, |ir|::OP_PARAM, mut_page, p_page, 0u32, 0u64);
+        let b1_arr: u32 = |ir|::append_inst(program, b1, |ir|::OP_PARAM, mut_arr32, p_arr1, 0u32, 0u64);
+        let b1_page: u32 = |ir|::append_inst(program, b1, |ir|::OP_LOAD_LOCAL, mut_page, p_page, 0u32, 0u64);
+        let m1_run_off: u32 = match mode == 3u8 {
+            true -> 1u32,
+            false -> 0u32
+        };
+        let b1_run_f: u32 = |ir|::append_inst(program, b1, |ir|::OP_FIELD_READ, run_ty, b1_page, m1_run_off, 0u64);
+        let b1_run_mut: u32 = |ir|::append_inst(program, b1, |ir|::OP_BORROW, mut_run, b1_run_f, |types|::REF_ACCESS_MUTABLE, 0u64);
+        let a1: u32 = program.arg_count;
+        _ = |ir|::set_args_at(program, a1 as u64, b1_run_mut);
+        _ = |ir|::set_args_at(program, (a1 as u64) + 1u64, b1_arr);
+        program.arg_count = a1 +| 2u32;
+        let b1_call: u32 = |ir|::append_inst(program, b1, |ir|::OP_CALL, mut_slice, 1u32, a1, 2u64);
+        |ir|::set_block_terminator(program, b1, |ir|::TERM_RETURN, b1_call, 0u32, 0u32, 0u32);
+        _ = |ir|::set_machines_at(
+            program,
+            1u64,
+            |ir|::LoweredMachine {
+                sym_id: 21u32,
+                spec_id: 2u32,
+                param_start: 2u32,
+                param_count: 2u32,
+                local_start: 2u32,
+                local_count: 2u32,
+                return_type: mut_slice,
+                entry_block: b1,
+                block_start: 1u32,
+                block_count: 1u32,
+                ..
+            }
+        );
+        require_ok(|ir|::append_result_field_identity(
+            program,
+            |ir|::ResultFieldIdentity {
+                owner: 1u64,
+                parameter: p_page,
+                position: m1_run_off + 1u32,
+                source_has_field: true,
+                source_position: 0u32,
+                result_is_length: true,
+                ..
+            }
+        ));
+
+        // Machine 2: `as_chunk_mut_slice(chunk: @mutable SlabChunk, arr: @mutable [u8; 32]) -> @mutable [u8]`
+        // depth 3: `chunk.page_run.run.count` (position = 1 + 1 = 2, extra_prefix_depth = 1, extra_prefix[0] = 0, source_position = 0)
+        let p_chunk: u32 = |ir|::append_local(program, 5u32, mut_chunk, true, true);
+        let p_arr2: u32 = |ir|::append_local(program, 6u32, mut_arr32, true, false);
+        let b2: u32 = |ir|::append_block(program);
+        _ = |ir|::append_inst(program, b2, |ir|::OP_PARAM, mut_chunk, p_chunk, 0u32, 0u64);
+        let b2_arr: u32 = |ir|::append_inst(program, b2, |ir|::OP_PARAM, mut_arr32, p_arr2, 0u32, 0u64);
+        match mode == 4u8 {
+            true -> {
+                let mw_ch: u32 = |ir|::append_inst(program, b2, |ir|::OP_LOAD_LOCAL, mut_chunk, p_chunk, 0u32, 0u64);
+                let mw_pr: u32 = |ir|::append_inst(program, b2, |ir|::OP_FIELD_READ, page_ty, mw_ch, 1u32, 0u64);
+                let mw_rn: u32 = |ir|::append_inst(program, b2, |ir|::OP_FIELD_READ, run_ty, mw_pr, 0u32, 0u64);
+                let mw_z: u32 = |ir|::append_inst(program, b2, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0u32, 0u32, 0u64);
+                _ = |ir|::append_inst(program, b2, |ir|::OP_FIELD_WRITE, |types|::TYPE_U64, mw_rn, mw_z, 0u64);
+            },
+            false -> {}
+        };
+        let b2_ch: u32 = |ir|::append_inst(program, b2, |ir|::OP_LOAD_LOCAL, mut_chunk, p_chunk, 0u32, 0u64);
+        let outer_off: u32 = match mode == 2u8 {
+            true -> 2u32,
+            false -> 1u32
+        };
+        let b2_pr: u32 = |ir|::append_inst(program, b2, |ir|::OP_FIELD_READ, page_ty, b2_ch, outer_off, 0u64);
+        let b2_call: u32 = match mode == 1u8 {
+            true -> {
+                // Direct 2-step prefix call to depth-1 Machine 0 (`as_mut_slice(@mutable chunk.page_run.run)`)
+                let b2_rn: u32 = |ir|::append_inst(program, b2, |ir|::OP_FIELD_READ, run_ty, b2_pr, 0u32, 0u64);
+                let b2_rn_mut: u32 = |ir|::append_inst(program, b2, |ir|::OP_BORROW, mut_run, b2_rn, |types|::REF_ACCESS_MUTABLE, 0u64);
+                let a2: u32 = program.arg_count;
+                _ = |ir|::set_args_at(program, a2 as u64, b2_rn_mut);
+                _ = |ir|::set_args_at(program, (a2 as u64) + 1u64, b2_arr);
+                program.arg_count = a2 +| 2u32;
+                |ir|::append_inst(program, b2, |ir|::OP_CALL, mut_slice, 1u32, a2, 2u64)
+            },
+            false -> {
+                // 1-step prefix call to depth-2 Machine 1 (`as_page_mut_slice(@mutable chunk.page_run)`)
+                let b2_pr_mut: u32 = |ir|::append_inst(program, b2, |ir|::OP_BORROW, mut_page, b2_pr, |types|::REF_ACCESS_MUTABLE, 0u64);
+                let a2: u32 = program.arg_count;
+                _ = |ir|::set_args_at(program, a2 as u64, b2_pr_mut);
+                _ = |ir|::set_args_at(program, (a2 as u64) + 1u64, b2_arr);
+                program.arg_count = a2 +| 2u32;
+                |ir|::append_inst(program, b2, |ir|::OP_CALL, mut_slice, 2u32, a2, 2u64)
+            }
+        };
+        |ir|::set_block_terminator(program, b2, |ir|::TERM_RETURN, b2_call, 0u32, 0u32, 0u32);
+        _ = |ir|::set_machines_at(
+            program,
+            2u64,
+            |ir|::LoweredMachine {
+                sym_id: 22u32,
+                spec_id: 3u32,
+                param_start: 4u32,
+                param_count: 2u32,
+                local_start: 4u32,
+                local_count: 2u32,
+                return_type: mut_slice,
+                entry_block: b2,
+                block_start: 2u32,
+                block_count: 1u32,
+                ..
+            }
+        );
+        program.machine_count = 3u32;
+        mutable goal3: |ir|::ResultFieldIdentity = |ir|::ResultFieldIdentity {
+            owner: 2u64,
+            parameter: p_chunk,
+            position: 2u32,
+            source_has_field: true,
+            source_position: 0u32,
+            result_is_length: true,
+            extra_prefix_depth: 1u8,
+            ..
+        };
+        goal3.extra_prefix[0] = 0u32;
+        require_ok(|ir|::append_result_field_identity(program, goal3));
 
         |checker|::check_lowered_program(program, verdict);
         let ok: bool8 = match expect_admit {

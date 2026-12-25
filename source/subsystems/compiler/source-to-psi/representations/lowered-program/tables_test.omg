@@ -992,7 +992,8 @@ public machine test_lowered_program_prefix_reset_and_fail_closed_fallback(
             position: 3u32,
             source_has_field: true,
             source_position: 4u32,
-            result_is_length: false
+            result_is_length: false,
+            ..
         }
     ));
     require_true(|lpir|::append_result_lower_bound(

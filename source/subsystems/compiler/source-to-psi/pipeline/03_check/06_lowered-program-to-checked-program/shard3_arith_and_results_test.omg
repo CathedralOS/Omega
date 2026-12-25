@@ -10337,7 +10337,8 @@ machine run_zero_dirty_preserving_call_case_build(
             position: preserved_field,
             source_has_field: true,
             source_position: preserved_field,
-            result_is_length: false
+            result_is_length: false,
+            ..
         }
     );
     program.result_field_identity_count = 1u64;
@@ -10678,7 +10679,8 @@ machine run_mut_slice_ordered_window_case_build(
             position: 0u32,
             source_has_field: true,
             source_position: 0u32,
-            result_is_length: true
+            result_is_length: true,
+            ..
         }
     );
     program.result_field_identity_count = 1u64;
@@ -11069,7 +11071,8 @@ machine run_embed_result_field_identity_case_build(
             position: 1u32,
             source_has_field: true,
             source_position: 1u32,
-            result_is_length: false
+            result_is_length: false,
+            ..
         }
     );
     program.result_field_identity_count = 1u64;

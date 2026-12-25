@@ -661,6 +661,8 @@ public data ResultFieldIdentity [copy] {
     source_has_field: bool8;
     source_position: u32;
     result_is_length: bool8;
+    extra_prefix_depth: u8;
+    extra_prefix: [u32; 6];
 }
 
 public data DerefPostcondition [copy] {
