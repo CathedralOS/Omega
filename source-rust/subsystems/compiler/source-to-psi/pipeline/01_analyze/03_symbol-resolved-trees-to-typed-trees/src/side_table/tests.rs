@@ -7387,3 +7387,111 @@ fn atomic_bool_resident_carrier_is_bool8_and_matches_atomic_bool8() {
         "AtomicBool::load must not implicitly convert bool8 to bool16"
     );
 }
+
+#[test]
+fn multi_lifetime_struct_member_projection_isolates_field_lifetimes() {
+    let prelude = "
+        data Parked<'back, 'work> {
+            stack: @'back u8;
+            work: @'work u8;
+        }
+        data Permit<'permit> {
+            slot: @'permit u8;
+        }
+        data Crossed<'back, 'work, 'permit> {
+            owner: Parked<'back, 'work>;
+            permit: Permit<'permit>;
+            tag: u32;
+        }
+        data Holder<'a, 'b> {
+            first: @'a u8;
+            second: @'b u8;
+        }
+        data Wrapper<T> {
+            inner: T;
+            tag: u32;
+        }
+        machine take_parked<'back, 'work>(
+            parked: Parked<'back, 'work>,
+            tag: u32
+        ) -> Parked<'back, 'work> {
+            move parked
+        }
+    ";
+
+    // Positive: projecting `crossed.owner` carries only `'left_back` and `'left`,
+    // never the sibling `permit` field's `'right` lifetime.
+    let valid = format!(
+        "{prelude}
+        machine ok<'left_back, 'left, 'right>(
+            crossed: Crossed<'left_back, 'left, 'right>,
+            wrapped: Wrapper<Parked<'left_back, 'left>>
+        ) -> Parked<'left_back, 'left> {{
+            let again: Parked<'left_back, 'left> = take_parked(move crossed.owner, crossed.tag);
+            let permit: Permit<'right> = move crossed.permit;
+            let from_wrapper: Parked<'left_back, 'left> = move wrapped.inner;
+            move again
+        }}"
+    );
+    let typed = parse_resolve_and_type(&valid);
+    assert!(
+        typed.is_ok(),
+        "field projection on multi-lifetime struct must not pull sibling lifetimes: {:?}",
+        typed.typing_diagnostics()
+    );
+
+    // Negative 1: storing `crossed.permit` (carrying `'right`) under `Permit<'left>` must fail closed.
+    let bad_permit = format!(
+        "{prelude}
+        machine bad_permit<'left_back, 'left, 'right>(
+            crossed: Crossed<'left_back, 'left, 'right>
+        ) {{
+            let wrong: Permit<'left> = move crossed.permit;
+        }}"
+    );
+    let typed = parse_resolve_and_type(&bad_permit);
+    assert!(
+        typed
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::InvalidLifetimeArgument),
+        "projected field carrying unrelated lifetime must still be rejected: {:?}",
+        typed.typing_diagnostics()
+    );
+
+    // Negative 2: storing `crossed.owner` (carrying `'left_back, 'left`) under `Parked<'left_back, 'right>` must fail closed.
+    let bad_owner = format!(
+        "{prelude}
+        machine bad_owner<'left_back, 'left, 'right>(
+            crossed: Crossed<'left_back, 'left, 'right>
+        ) {{
+            let wrong: Parked<'left_back, 'right> = take_parked(move crossed.owner, crossed.tag);
+        }}"
+    );
+    let typed = parse_resolve_and_type(&bad_owner);
+    assert!(
+        typed
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::InvalidLifetimeArgument),
+        "mismatched projected multi-lifetime field must still be rejected: {:?}",
+        typed.typing_diagnostics()
+    );
+
+    // Negative 3: reference field `holder.first` (`@'a u8`) stored under `@'b u8` must fail closed.
+    let bad_ref = format!(
+        "{prelude}
+        machine bad_ref<'a, 'b>(holder: Holder<'a, 'b>) {{
+            let wrong: @'b u8 = holder.first;
+        }}"
+    );
+    let typed = parse_resolve_and_type(&bad_ref);
+    assert!(
+        typed
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::InvalidLifetimeArgument),
+        "projected reference field with mismatched outer lifetime must still be rejected: {:?}",
+        typed.typing_diagnostics()
+    );
+}

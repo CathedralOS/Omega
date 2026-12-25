@@ -1245,6 +1245,375 @@ impl<'input> SideTableTyper<'input> {
         }
     }
 
+    fn collect_written_type_names<'a>(
+        ast: &'a SyntaxTrees,
+        reference: TypeReferenceHandle,
+        out: &mut Vec<&'a str>,
+    ) {
+        let mut stack = vec![reference];
+        let mut steps = 0usize;
+        while let Some(current) = stack.pop() {
+            if !current.is_valid() || steps >= 64 {
+                continue;
+            }
+            steps += 1;
+            match ast.type_references.type_reference(current) {
+                TypeReferenceNode::Named(ident) => {
+                    let name = ident.as_str(ast);
+                    if !out.contains(&name) {
+                        out.push(name);
+                    }
+                }
+                TypeReferenceNode::Reference { referee, .. }
+                | TypeReferenceNode::FixedArray {
+                    element_type: referee,
+                    ..
+                }
+                | TypeReferenceNode::Slice {
+                    element_type: referee,
+                }
+                | TypeReferenceNode::Constrained {
+                    base_type: referee, ..
+                } => stack.push(*referee),
+                TypeReferenceNode::Generic { arguments, .. } => {
+                    for &arg in ast.type_references.type_reference_handles(*arguments) {
+                        stack.push(arg);
+                    }
+                }
+                TypeReferenceNode::StaticSelection(selection)
+                | TypeReferenceNode::ConstructorCarrier(selection) => {
+                    if selection.type_reference.is_valid() {
+                        stack.push(selection.type_reference);
+                    }
+                    if let Some(app) = &selection.application {
+                        for arg in &app.arguments {
+                            if arg.type_reference.is_valid() {
+                                stack.push(arg.type_reference);
+                            }
+                        }
+                    }
+                }
+                TypeReferenceNode::Callable { signature } => {
+                    if signature.is_valid() {
+                        let sig = ast.items.state_signature(*signature);
+                        for &param_handle in ast.items.state_parameters(sig.parameters) {
+                            stack.push(ast.items.state_parameter(param_handle).type_reference);
+                        }
+                        if sig.return_type.is_valid() {
+                            stack.push(sig.return_type);
+                        }
+                    }
+                }
+                TypeReferenceNode::ConstExpression(_)
+                | TypeReferenceNode::SomeOpening(_)
+                | TypeReferenceNode::Unit => {}
+            }
+        }
+    }
+
+    fn carrier_generic_arguments(
+        &self,
+        carrier: TypeReferenceHandle,
+    ) -> Option<(Vec<&'input str>, Vec<TypeReferenceHandle>)> {
+        match self.ast.type_references.type_reference(carrier) {
+            TypeReferenceNode::Generic {
+                lifetime_arguments,
+                arguments,
+                ..
+            } => Some((
+                lifetime_arguments
+                    .iter()
+                    .map(|ident| ident.as_str(self.ast))
+                    .collect(),
+                self.ast
+                    .type_references
+                    .type_reference_handles(*arguments)
+                    .to_vec(),
+            )),
+            TypeReferenceNode::StaticSelection(selection)
+            | TypeReferenceNode::ConstructorCarrier(selection) => {
+                if let Some(app) = &selection.application {
+                    let mut type_args = Vec::with_capacity(app.arguments.len());
+                    for arg in &app.arguments {
+                        type_args.push(arg.type_reference);
+                    }
+                    Some((
+                        app.lifetime_arguments
+                            .iter()
+                            .map(|ident| ident.as_str(self.ast))
+                            .collect(),
+                        type_args,
+                    ))
+                } else {
+                    Some((Vec::new(), Vec::new()))
+                }
+            }
+            TypeReferenceNode::Named(_) => Some((Vec::new(), Vec::new())),
+            TypeReferenceNode::Reference { .. }
+            | TypeReferenceNode::Constrained { .. }
+            | TypeReferenceNode::FixedArray { .. }
+            | TypeReferenceNode::Slice { .. }
+            | TypeReferenceNode::Callable { .. }
+            | TypeReferenceNode::ConstExpression(_)
+            | TypeReferenceNode::SomeOpening(_)
+            | TypeReferenceNode::Unit => None,
+        }
+    }
+
+    fn resolve_lifetime_in_env(
+        &self,
+        env: Option<&[(&'input str, Option<LifetimeBinding>)]>,
+        name: &'input str,
+    ) -> Option<LifetimeBinding> {
+        match env {
+            None => self.lifetime_binding(name),
+            Some(bindings) => bindings
+                .iter()
+                .rev()
+                .find(|(formal, _)| *formal == name)
+                .and_then(|(_, binding)| *binding),
+        }
+    }
+
+    fn resolve_member_projected_type_and_env(
+        &self,
+        expr: ExpressionHandle,
+    ) -> Option<(
+        TypeReferenceHandle,
+        Option<Vec<(&'input str, Option<LifetimeBinding>)>>,
+    )> {
+        let mut chain: Vec<(Option<u32>, &'input str)> = Vec::new();
+        let mut cursor = expr;
+        for _ in 0..FIELD_DEPTH {
+            let unwrapped = self.unwrap_transparent_return_expr(cursor);
+            let unwrapped = if let ExpressionNode::Borrow(borrow) =
+                self.ast.expressions.expression(unwrapped)
+            {
+                self.unwrap_transparent_return_expr(borrow.target)
+            } else {
+                unwrapped
+            };
+            match self.ast.expressions.expression(unwrapped) {
+                ExpressionNode::Member(member_handle) => {
+                    let member = self.ast.expressions.member(*member_handle);
+                    chain.push((member.position, member.member.as_str(self.ast)));
+                    cursor = member.receiver;
+                }
+                ExpressionNode::Name { members, .. } => {
+                    let ident = self
+                        .ast
+                        .expressions
+                        .identifier_path_members(*members)
+                        .last()?;
+                    let binding_name = ident.as_str(self.ast);
+                    let &(_, root_ref) = self
+                        .state_binding_type_refs
+                        .iter()
+                        .rev()
+                        .find(|(candidate_name, _)| *candidate_name == binding_name)?;
+                    if !root_ref.is_valid() || chain.is_empty() {
+                        return None;
+                    }
+                    let mut current_ref = root_ref;
+                    let mut env: Option<Vec<(&'input str, Option<LifetimeBinding>)>> = None;
+                    for &(position, field_name) in chain.iter().rev() {
+                        let mut carrier = current_ref;
+                        for _ in 0..FIELD_DEPTH {
+                            let mut peeled = carrier;
+                            for _ in 0..8 {
+                                match self.ast.type_references.type_reference(peeled) {
+                                    TypeReferenceNode::Constrained { base_type, .. } => {
+                                        peeled = *base_type;
+                                    }
+                                    TypeReferenceNode::Reference { referee, .. } => {
+                                        peeled = *referee;
+                                    }
+                                    TypeReferenceNode::FixedArray { .. }
+                                    | TypeReferenceNode::Slice { .. }
+                                    | TypeReferenceNode::Generic { .. }
+                                    | TypeReferenceNode::StaticSelection(_)
+                                    | TypeReferenceNode::ConstructorCarrier(_)
+                                    | TypeReferenceNode::Callable { .. }
+                                    | TypeReferenceNode::ConstExpression(_)
+                                    | TypeReferenceNode::Named(_)
+                                    | TypeReferenceNode::SomeOpening(_)
+                                    | TypeReferenceNode::Unit => break,
+                                }
+                            }
+                            carrier = peeled;
+                            let symbol = self.resolved.type_symbol(self.dense_index, carrier)?;
+                            match self.root_declaration(symbol)? {
+                                Item::TypeAlias(alias) => {
+                                    if !self
+                                        .ast
+                                        .items
+                                        .type_parameters(alias.type_parameters)
+                                        .is_empty()
+                                    {
+                                        return None;
+                                    }
+                                    let (lt_args, _) = self.carrier_generic_arguments(carrier)?;
+                                    if lt_args.len() != alias.lifetime_parameters.len() {
+                                        return None;
+                                    }
+                                    let next_env: Vec<_> = alias
+                                        .lifetime_parameters
+                                        .iter()
+                                        .zip(lt_args)
+                                        .map(|(formal, actual)| {
+                                            (
+                                                formal.as_str(self.ast),
+                                                self.resolve_lifetime_in_env(
+                                                    env.as_deref(),
+                                                    actual,
+                                                ),
+                                            )
+                                        })
+                                        .collect();
+                                    env = Some(next_env);
+                                    carrier = if alias.expansion.is_valid() {
+                                        alias.expansion
+                                    } else {
+                                        alias.authored_expansion
+                                    };
+                                }
+                                Item::Data(data) => {
+                                    let (lt_args, type_args) =
+                                        self.carrier_generic_arguments(carrier)?;
+                                    if lt_args.len() != data.lifetime_parameters.len() {
+                                        return None;
+                                    }
+                                    let mut field_ref = None;
+                                    let mut field_ordinal = 0u32;
+                                    for member in self.ast.items.data_members(data.members) {
+                                        let DataMember::Field(field) = member else {
+                                            continue;
+                                        };
+                                        let matched = match position {
+                                            Some(pos) => field_ordinal == pos,
+                                            None => field.name.as_str(self.ast) == field_name,
+                                        };
+                                        if matched {
+                                            field_ref = Some(field.type_reference);
+                                            break;
+                                        }
+                                        field_ordinal += 1;
+                                    }
+                                    let field_ref = field_ref?;
+                                    let external_type_params: Vec<_> = self
+                                        .ast
+                                        .items
+                                        .type_parameters(data.type_parameters)
+                                        .iter()
+                                        .filter(|param| {
+                                            !matches!(
+                                                param.kind,
+                                                syntax_trees::item::TypeParameterKind::SomeType
+                                            )
+                                        })
+                                        .collect();
+                                    let peeled_field = self.peel_layout_storage_type_ref(field_ref);
+                                    if let TypeReferenceNode::Named(ident) =
+                                        self.ast.type_references.type_reference(peeled_field)
+                                        && let Some(param_idx) =
+                                            external_type_params.iter().position(|p| {
+                                                p.name.as_str(self.ast) == ident.as_str(self.ast)
+                                            })
+                                    {
+                                        let &arg_ref = type_args.get(param_idx)?;
+                                        if !arg_ref.is_valid() {
+                                            return None;
+                                        }
+                                        current_ref = arg_ref;
+                                        break;
+                                    }
+                                    if !external_type_params.is_empty() {
+                                        let mut written_types = Vec::new();
+                                        Self::collect_written_type_names(
+                                            self.ast,
+                                            field_ref,
+                                            &mut written_types,
+                                        );
+                                        for (param_idx, param) in
+                                            external_type_params.iter().enumerate()
+                                        {
+                                            let param_name = param.name.as_str(self.ast);
+                                            if !written_types.contains(&param_name) {
+                                                continue;
+                                            }
+                                            let &arg_ref = type_args.get(param_idx)?;
+                                            if arg_ref.is_valid() {
+                                                let mut arg_lts = Vec::new();
+                                                Self::collect_written_lifetimes(
+                                                    self.ast,
+                                                    arg_ref,
+                                                    &mut arg_lts,
+                                                );
+                                                if !arg_lts.is_empty() {
+                                                    return None;
+                                                }
+                                            }
+                                        }
+                                    }
+                                    let next_env: Vec<_> = data
+                                        .lifetime_parameters
+                                        .iter()
+                                        .zip(lt_args)
+                                        .map(|(formal, actual)| {
+                                            (
+                                                formal.as_str(self.ast),
+                                                self.resolve_lifetime_in_env(
+                                                    env.as_deref(),
+                                                    actual,
+                                                ),
+                                            )
+                                        })
+                                        .collect();
+                                    env = Some(next_env);
+                                    current_ref = field_ref;
+                                    break;
+                                }
+                                Item::Capability(_)
+                                | Item::Conformance(_)
+                                | Item::Const(_)
+                                | Item::Domain(_)
+                                | Item::Measure(_)
+                                | Item::Package(_)
+                                | Item::Use(_)
+                                | Item::Machine(_)
+                                | Item::Trait(_) => return None,
+                            }
+                        }
+                    }
+                    return Some((current_ref, env));
+                }
+                ExpressionNode::Match(_)
+                | ExpressionNode::Block(_)
+                | ExpressionNode::SavedSubject(_)
+                | ExpressionNode::ArrayLiteral(_)
+                | ExpressionNode::Atomic(_)
+                | ExpressionNode::Binary(_)
+                | ExpressionNode::Boolean(_)
+                | ExpressionNode::Cast(_)
+                | ExpressionNode::Call(_)
+                | ExpressionNode::Float(_)
+                | ExpressionNode::UndeterminedNaN(_)
+                | ExpressionNode::Indexed(_)
+                | ExpressionNode::Integer(_)
+                | ExpressionNode::Membership(_)
+                | ExpressionNode::Borrow(_)
+                | ExpressionNode::Range(_)
+                | ExpressionNode::RequirementBinding(_)
+                | ExpressionNode::StructLiteral(_)
+                | ExpressionNode::String(_)
+                | ExpressionNode::Unary(_)
+                | ExpressionNode::TypeExpression(_)
+                | ExpressionNode::ZeroValue(_) => return None,
+            }
+        }
+        None
+    }
+
     fn collect_positional_inner_lifetimes(
         &self,
         actual: ExpressionHandle,
@@ -1262,26 +1631,57 @@ impl<'input> SideTableTyper<'input> {
             } else {
                 unwrapped
             };
-        let ExpressionNode::Name { members, .. } = self.ast.expressions.expression(target_expr)
-        else {
-            return false;
-        };
-        let Some(ident) = self
-            .ast
-            .expressions
-            .identifier_path_members(*members)
-            .last()
-        else {
-            return false;
-        };
-        let binding_name = ident.as_str(self.ast);
-        let Some(&(_, type_ref)) = self
-            .state_binding_type_refs
-            .iter()
-            .rev()
-            .find(|(candidate_name, _)| *candidate_name == binding_name)
-        else {
-            return false;
+        let (type_ref, env) = match self.ast.expressions.expression(target_expr) {
+            ExpressionNode::Name { members, .. } => {
+                let Some(ident) = self
+                    .ast
+                    .expressions
+                    .identifier_path_members(*members)
+                    .last()
+                else {
+                    return false;
+                };
+                let binding_name = ident.as_str(self.ast);
+                let Some(&(_, type_ref)) = self
+                    .state_binding_type_refs
+                    .iter()
+                    .rev()
+                    .find(|(candidate_name, _)| *candidate_name == binding_name)
+                else {
+                    return false;
+                };
+                (type_ref, None)
+            }
+            ExpressionNode::Member(_) => {
+                let Some((projected_ref, env)) =
+                    self.resolve_member_projected_type_and_env(target_expr)
+                else {
+                    return false;
+                };
+                (projected_ref, env)
+            }
+            ExpressionNode::Match(_)
+            | ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::Call(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Range(_)
+            | ExpressionNode::RequirementBinding(_)
+            | ExpressionNode::StructLiteral(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_)
+            | ExpressionNode::TypeExpression(_)
+            | ExpressionNode::ZeroValue(_) => return false,
         };
         if !type_ref.is_valid() {
             return false;
@@ -1310,7 +1710,8 @@ impl<'input> SideTableTyper<'input> {
         }
         for (position, &formal_name) in formal_inner_lifetimes.iter().enumerate() {
             if formal_name == target_lifetime
-                && let Some(binding) = self.lifetime_binding(actual_inner_names[position])
+                && let Some(binding) =
+                    self.resolve_lifetime_in_env(env.as_deref(), actual_inner_names[position])
             {
                 Self::push_unique_parameter_lifetime(out, binding);
             }
@@ -1477,7 +1878,68 @@ impl<'input> SideTableTyper<'input> {
                         Self::push_unique_parameter_lifetime(out, lt);
                     } else {
                         let member = self.ast.expressions.member(*member_handle);
-                        pending.push((member.receiver, false));
+                        let receiver = self.unwrap_transparent_return_expr(member.receiver);
+                        if member.position.is_none()
+                            && let ExpressionNode::StructLiteral(lit_handle) =
+                                self.ast.expressions.expression(receiver)
+                            && let Some(field) = self
+                                .ast
+                                .expressions
+                                .struct_fields(
+                                    self.ast.expressions.struct_literal(*lit_handle).fields,
+                                )
+                                .iter()
+                                .find(|field| {
+                                    field.name.as_str(self.ast) == member.member.as_str(self.ast)
+                                })
+                        {
+                            pending.push((field.value, on_outer));
+                        } else if let Some((field_ref, env)) =
+                            self.resolve_member_projected_type_and_env(expr)
+                        {
+                            let mut peeled = field_ref;
+                            for _ in 0..8 {
+                                if let TypeReferenceNode::Constrained { base_type, .. } =
+                                    self.ast.type_references.type_reference(peeled)
+                                {
+                                    peeled = *base_type;
+                                } else {
+                                    break;
+                                }
+                            }
+                            if on_outer {
+                                if let TypeReferenceNode::Reference {
+                                    lifetime: Some(lt), ..
+                                } = self.ast.type_references.type_reference(peeled)
+                                    && let Some(binding) = self.resolve_lifetime_in_env(
+                                        env.as_deref(),
+                                        lt.as_str(self.ast),
+                                    )
+                                {
+                                    Self::push_unique_parameter_lifetime(out, binding);
+                                }
+                            } else {
+                                let inner_ref =
+                                    if let TypeReferenceNode::Reference { referee, .. } =
+                                        self.ast.type_references.type_reference(peeled)
+                                    {
+                                        *referee
+                                    } else {
+                                        peeled
+                                    };
+                                let mut names = Vec::new();
+                                Self::collect_written_lifetimes(self.ast, inner_ref, &mut names);
+                                for name in names {
+                                    if let Some(binding) =
+                                        self.resolve_lifetime_in_env(env.as_deref(), name)
+                                    {
+                                        Self::push_unique_parameter_lifetime(out, binding);
+                                    }
+                                }
+                            }
+                        } else {
+                            pending.push((member.receiver, false));
+                        }
                     }
                 }
                 ExpressionNode::ArrayLiteral(_)
