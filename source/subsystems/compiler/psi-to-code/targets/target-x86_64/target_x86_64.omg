@@ -160,3 +160,205 @@ public machine x86_preservation_storage_catalog(
         group_unit_pool_out
     )
 }
+
+// --- PR 1 facade exports (inspection, frame protocol, physical model) ---
+
+public machine x86_64_selected_system_call_effects(
+    target: |tp|::NativeTarget,
+    model_identity: @[u8; 32],
+    canonical_identity: @[u8; 32],
+    is_normalized_foreign_call: bool8,
+    alternative_variant: u32,
+    expected_alternative_variant: u32,
+    constraints: @[|cc|::RegisterInstructionConstraint],
+    operand_pool: @[|cc|::RegisterOperandConstraint],
+    operand_views: @[u16],
+    operand_accesses: @[u8],
+    number: i64,
+    bytes: @[u8]
+) -> |insp|::SelectedSystemCallEffects {
+    |insp|::selected_system_call_effects(
+        target,
+        model_identity,
+        canonical_identity,
+        is_normalized_foreign_call,
+        alternative_variant,
+        expected_alternative_variant,
+        constraints,
+        operand_pool,
+        operand_views,
+        operand_accesses,
+        number,
+        bytes
+    )
+}
+
+public machine x86_64_selected_table_call_effects(
+    table_addr: |fe|::TableAddressResult,
+    alternative_variant: u32,
+    row: |cc|::RegisterInstructionConstraint,
+    operand_pool: @[|cc|::RegisterOperandConstraint],
+    views: @[u16],
+    accesses: @[u8],
+    bytes: @[u8]
+) -> |insp|::SelectedTableCallEffects {
+    |insp|::selected_table_call_effects(table_addr, alternative_variant, row, operand_pool, views, accesses, bytes)
+}
+
+public machine x86_64_plan_system_v_frame_protocol(
+    model_identity: @[u8; 32],
+    canonical_identity: @[u8; 32],
+    frame_size_bytes: u64,
+    probe: |fp|::X86_64StackProbe,
+    slots: @[|fp|::X86_64FrameSlot]
+) -> |fp|::X86_64FrameProtocolPlanResult {
+    |fp|::plan_system_v_amd64_frame_protocol(model_identity, canonical_identity, frame_size_bytes, probe, slots)
+}
+
+public machine x86_64_use_vex_xmm_saves(
+    plan: |fp|::X86_64FrameProtocolPlan
+) -> bool8 {
+    |fp|::use_vex_xmm_saves(plan)
+}
+
+public machine x86_64_with_vex_xmm_saves(
+    plan: |fp|::X86_64FrameProtocolPlan,
+    enabled: bool8
+) -> |fp|::X86_64FrameProtocolPlan {
+    |fp|::with_vex_xmm_saves(plan, enabled)
+}
+
+public machine x86_64_canonical_view_id_named(
+    name: @[u8]
+) -> |pm|::OptViewId {
+    |pm|::canonical_view_id_named(name)
+}
+
+public machine x86_64_machine_register(
+    model_identity: @[u8; 32],
+    canonical_identity: @[u8; 32],
+    views: @[|rv|::RegisterView],
+    view_id: u16
+) -> |pm|::OptMachineRegister {
+    |pm|::x86_64_machine_register(model_identity, canonical_identity, views, view_id)
+}
+
+// --- PR 2 facade exports (constraint keys & register-constraint catalog) ---
+
+public machine x86_64_call_bank(
+    abi: u8,
+    keys_out: @mutable [|cc|::RegisterConstraintKey]
+) -> |ck|::X86SelectedKeysLayout {
+    |ck|::x86_64_call_bank(abi, keys_out)
+}
+
+public machine x86_64_selected_constraint_keys(
+    target: |tp|::NativeTarget,
+    keys_out: @mutable [|cc|::RegisterConstraintKey]
+) -> |ck|::X86SelectedKeysLayout {
+    |ck|::x86_64_selected_constraint_keys(target, keys_out)
+}
+
+public machine x86_64_required_register_constraints(
+    keys_out: @mutable [|cc|::RegisterConstraintKey]
+) -> |ck|::KeyEmitResult {
+    |ck|::x86_64_required_register_constraints(keys_out)
+}
+
+public machine x86_64_register_constraint_catalog_for(
+    model_arch: u8,
+    rows: @mutable [|cc|::RegisterInstructionConstraint],
+    op_pool: @mutable [|cc|::RegisterOperandConstraint],
+    unit_pool: @mutable [u16],
+    required: @mutable [|cc|::RegisterConstraintKey]
+) -> |ck|::CallRowPoolCursor {
+    |ce|::x86_64_register_constraint_catalog_for(model_arch, rows, op_pool, unit_pool, required)
+}
+
+public machine x86_64_validate_register_constraint_catalog(
+    enc: @mutable |dde|::DomainDigestEncoder,
+    scratch: @mutable [u8],
+    physical_identity: @[u8; 32],
+    is_canonical_identity: bool8,
+    catalog_arch: u8,
+    model_arch: u8,
+    model_unit_count: u64,
+    model_views: @[|rv|::RegisterView],
+    model_classes: @[|rv|::RegisterClass],
+    model_view_pool: @[u16],
+    required: @[|cc|::RegisterConstraintKey],
+    constraints: @[|cc|::RegisterInstructionConstraint],
+    operand_pool: @[|cc|::RegisterOperandConstraint],
+    unit_pool: @[u16],
+    canonical_required: @[|cc|::RegisterConstraintKey],
+    canonical_rows: @[|cc|::RegisterInstructionConstraint],
+    canonical_operands: @[|cc|::RegisterOperandConstraint],
+    canonical_units: @[u16]
+) -> |ce|::X86CatalogValidationResult {
+    |ce|::validate_x86_64_register_constraint_catalog(
+        enc,
+        scratch,
+        physical_identity,
+        is_canonical_identity,
+        catalog_arch,
+        model_arch,
+        model_unit_count,
+        model_views,
+        model_classes,
+        model_view_pool,
+        required,
+        constraints,
+        operand_pool,
+        unit_pool,
+        canonical_required,
+        canonical_rows,
+        canonical_operands,
+        canonical_units
+    )
+}
+
+// --- PR 3 facade exports (machine-effect declarations & catalog validator) ---
+
+public machine x86_64_machine_effect_decl(
+    semantic: u16,
+    variant: u32
+) -> |ce|::X86MachineEffectDecl {
+    |ce|::x86_64_machine_effect_decl(semantic, variant)
+}
+
+public machine x86_64_atomic_machine_effect_decl(
+    atomic_op: u8
+) -> |ce|::X86MachineEffectDecl {
+    |ce|::x86_64_atomic_machine_effect_decl(atomic_op)
+}
+
+public machine x86_64_saturating_machine_effect_decl(
+    sat_op: u8,
+    carrier: u8
+) -> |ce|::X86MachineEffectDecl {
+    |ce|::x86_64_saturating_machine_effect_decl(sat_op, carrier)
+}
+
+public machine x86_64_trapping_integer_machine_effect_decl(
+    trap_op: u8,
+    carrier: u8,
+    source_is_signed: bool8
+) -> |ce|::X86MachineEffectDecl {
+    |ce|::x86_64_trapping_integer_machine_effect_decl(trap_op, carrier, source_is_signed)
+}
+
+public machine x86_64_machine_effect_catalog(
+    target: |tp|::NativeTarget,
+    catalog_arch: u8,
+    decls_out: @mutable [|ce|::X86MachineEffectDecl]
+) -> |ce|::X86MachineEffectCatalogResult {
+    |ce|::x86_64_machine_effect_catalog(target, catalog_arch, decls_out)
+}
+
+public machine x86_64_validate_machine_effect_catalog(
+    target: |tp|::NativeTarget,
+    catalog_arch: u8,
+    decls: @[|ce|::X86MachineEffectDecl]
+) -> |ce|::X86MachineEffectCatalogResult {
+    |ce|::validate_x86_64_machine_effect_catalog(target, catalog_arch, decls)
+}

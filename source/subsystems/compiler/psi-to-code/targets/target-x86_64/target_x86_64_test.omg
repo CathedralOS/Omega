@@ -55,6 +55,7 @@ public data TargetX86Bufs {
     canon_units: [u16; 256];
     key_buf: [|cc|::RegisterConstraintKey; 1088];
     canon_keys: [|cc|::RegisterConstraintKey; 64];
+    effect_decls: [|ce|::X86MachineEffectDecl; 256];
 }
 
 public trait TargetX86Tests {
@@ -1048,7 +1049,7 @@ public machine test_catalog_and_machine_effects(
     let or_imm: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_BITWISE_OR_I64_IMMEDIATE, 0u32);
     let xor_imm: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_BITWISE_XOR_I64_IMMEDIATE, 0u32);
     assert_true(ext_word.ok && ext_word.min_bytes == 6u16 && ext_word.max_bytes == 11u16 && ext_word.clobbers_cond_flags);
-    assert_true(shl_imm.ok && shl_imm.min_bytes == 3u16 && shl_imm.max_bytes == 7u16 && shr_u_imm.ok && shr_u_imm.min_bytes == 3u16 && shr_i_imm.ok
+    assert_true(shl_imm.ok && shl_imm.min_bytes == 3u16 && shl_imm.max_bytes == 8u16 && shr_u_imm.ok && shr_u_imm.min_bytes == 3u16 && shr_i_imm.ok
         && shr_i_imm.min_bytes == 3u16 && ror64_imm.ok && ror64_imm.min_bytes == 3u16 && ror32_imm.ok && ror32_imm.min_bytes == 2u16 && ror32_imm.max_bytes == 7u16);
     assert_true(and_mask.ok && and_mask.min_bytes == 3u16 && and_mask.max_bytes == 10u16 && and_imm.ok && and_imm.min_bytes == 3u16 && and_imm.max_bytes == 10u16
         && or_imm.ok && or_imm.min_bytes == 4u16 && or_imm.max_bytes == 10u16 && xor_imm.ok && xor_imm.min_bytes == 4u16 && xor_imm.max_bytes == 10u16);
@@ -1068,7 +1069,7 @@ public machine test_catalog_and_machine_effects(
     assert_true(vzu.ok && vzu.min_bytes == 3u16 && vzu.clobber_count == 16u8);
 
     let scan: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_SCAN_BYTE_SEQUENCE, 0u32);
-    assert_true(scan.ok && scan.min_bytes == 16u16 && scan.max_bytes == 48u16 && scan.memory == |ce|::MEM_SCAN_BYTE_SEQUENCE);
+    assert_true(scan.ok && scan.min_bytes == 13u16 && !scan.has_max && scan.memory == |ce|::MEM_SCAN_BYTE_SEQUENCE);
 
     // `#19892`: full u32 x86-64 address projection (`3..=21` bytes) and memory effect declarations (`memory.rs`).
     let addr_off: |ce|::X86MachineEffectDecl = |ce|::x86_64_machine_effect_decl(|ce|::MSEM_ADDRESS_OFFSET, 0u32);
@@ -2301,4 +2302,282 @@ public machine test_packed_simd_and_x86_catalog_validation(
             false -> false
         }
     }
+}
+
+public machine test_machine_effect_catalog_parity_validator_and_facade(
+    bufs: @mutable TargetX86Bufs
+)
+    satisfies TargetX86Tests::run
+    crashes? Trap {
+    // 1. BMI1/BMI2 & 3-op `lea` ShiftLeftImmediate (`#26940`, `#26008`).
+    let blsr: |ce|::X86MachineEffectDecl = |x86_ep|::x86_64_machine_effect_decl(|ce|::MSEM_BMI1_BLSR_I64, 0u32);
+    assert_true(blsr.ok && blsr.size_kind == |fe|::SIZE_EXACT && blsr.min_bytes == 5u16 && blsr.max_bytes == 5u16 && blsr.read_mask == 1u16 && blsr.write_mask == 2u16
+        && blsr.clobbers_cond_flags && blsr.clobber_count == 1u8);
+    assert_true(!|x86_ep|::x86_64_machine_effect_decl(|ce|::MSEM_BMI1_BLSR_I64, 1u32).ok);
+
+    let andn: |ce|::X86MachineEffectDecl = |x86_ep|::x86_64_machine_effect_decl(|ce|::MSEM_BMI1_ANDN_I64, 0u32);
+    let bzhi: |ce|::X86MachineEffectDecl = |x86_ep|::x86_64_machine_effect_decl(|ce|::MSEM_BMI2_BZHI_U64, 0u32);
+    let bmi2_sh: |ce|::X86MachineEffectDecl = |x86_ep|::x86_64_machine_effect_decl(|ce|::MSEM_BMI2_WRAPPING_SHIFT_I64, 0u32);
+    assert_true(andn.ok && andn.min_bytes == 5u16 && andn.read_mask == 3u16 && andn.write_mask == 4u16 && andn.clobbers_cond_flags);
+    assert_true(bzhi.ok && bzhi.min_bytes == 5u16 && bzhi.clobbers_cond_flags);
+    assert_true(bmi2_sh.ok && bmi2_sh.size_kind == |fe|::SIZE_EXACT && bmi2_sh.min_bytes == 5u16 && !bmi2_sh.clobbers_cond_flags);
+
+    let shl_imm: |ce|::X86MachineEffectDecl = |x86_ep|::x86_64_machine_effect_decl(|ce|::MSEM_SHIFT_LEFT_I64_IMMEDIATE, 0u32);
+    assert_true(shl_imm.ok && shl_imm.min_bytes == 3u16 && shl_imm.has_max && shl_imm.max_bytes == 8u16 && shl_imm.clobbers_cond_flags);
+
+    // 2. Bulk-byte vector/streaming ops (`VectorZeroBytes` 85B, `VectorCopyBytes` 94B, `StreamingCopy` 138..=150B).
+    let vzero: |ce|::X86MachineEffectDecl = |x86_ep|::x86_64_machine_effect_decl(|ce|::MSEM_VECTOR_ZERO_BYTES, 0u32);
+    let vcopy: |ce|::X86MachineEffectDecl = |x86_ep|::x86_64_machine_effect_decl(|ce|::MSEM_VECTOR_COPY_BYTES, 0u32);
+    let scopy: |ce|::X86MachineEffectDecl = |x86_ep|::x86_64_machine_effect_decl(|ce|::MSEM_STREAMING_COPY, 0u32);
+    let copy_b: |ce|::X86MachineEffectDecl = |x86_ep|::x86_64_machine_effect_decl(|ce|::MSEM_COPY_BYTES, 0u32);
+    let zero_b: |ce|::X86MachineEffectDecl = |x86_ep|::x86_64_machine_effect_decl(|ce|::MSEM_ZERO_BYTES, 0u32);
+    assert_true(vzero.ok && vzero.size_kind == |fe|::SIZE_EXACT && vzero.min_bytes == 85u16 && vzero.max_bytes == 85u16 && vzero.memory == |ce|::MEM_ZERO_BYTES
+        && vzero.trap == |fe|::TRAP_MAY_ARCHITECTURAL_FAULT && vzero.read_mask == 3u16 && vzero.write_mask == 4u16);
+    assert_true(vcopy.ok && vcopy.size_kind == |fe|::SIZE_EXACT && vcopy.min_bytes == 94u16 && vcopy.max_bytes == 94u16 && vcopy.memory == |ce|::MEM_COPY_BYTES
+        && vcopy.trap == |fe|::TRAP_MAY_ARCHITECTURAL_FAULT && vcopy.read_mask == 7u16 && vcopy.write_mask == 24u16);
+    assert_true(scopy.ok && scopy.size_kind == |fe|::SIZE_ENCODER_RESOLVED && scopy.min_bytes == 138u16 && scopy.has_max && scopy.max_bytes == 150u16
+        && scopy.memory == |ce|::MEM_COPY_BYTES && scopy.clobbers_cond_flags);
+    assert_true(copy_b.ok && copy_b.size_kind == |fe|::SIZE_EXACT && copy_b.min_bytes == 60u16 && zero_b.ok && zero_b.min_bytes == 54u16);
+
+    // 3. Atomic*, Saturating*, and TrappingInteger* parameterized families.
+    let atom_load: |ce|::X86MachineEffectDecl = |x86_ep|::x86_64_atomic_machine_effect_decl(|fe|::ATOMIC_OP_LOAD);
+    let atom_and: |ce|::X86MachineEffectDecl = |x86_ep|::x86_64_atomic_machine_effect_decl(|fe|::ATOMIC_OP_FETCH_AND);
+    let atom_cas: |ce|::X86MachineEffectDecl = |x86_ep|::x86_64_atomic_machine_effect_decl(|fe|::ATOMIC_OP_COMPARE_EXCHANGE);
+    assert_true(atom_load.ok && atom_load.memory == |fe|::MEM_ATOMIC_POINTER && atom_load.barrier == |fe|::BARRIER_EXTERNAL_EFFECT && atom_load.trap == |fe|::TRAP_MAY_ARCHITECTURAL_FAULT
+        && !atom_load.has_max && atom_load.min_bytes == 1u16 && !atom_load.clobbers_cond_flags);
+    assert_true(atom_and.ok && atom_and.control == |fe|::CTRL_ATOMIC_RETRY_UNTIL_COMMIT && atom_and.clobbers_cond_flags && atom_and.clobber_count == 5u8);
+    assert_true(atom_cas.ok && atom_cas.read_mask == 7u16 && atom_cas.write_mask == 24u16 && atom_cas.clobber_count == 5u8);
+    assert_true(!|x86_ep|::x86_64_atomic_machine_effect_decl(99u8).ok);
+
+    let sat_add_u64: |ce|::X86MachineEffectDecl = |x86_ep|::x86_64_saturating_machine_effect_decl(|fe|::SAT_OP_ADD, 7u8);
+    let sat_div_i64: |ce|::X86MachineEffectDecl = |x86_ep|::x86_64_saturating_machine_effect_decl(|fe|::SAT_OP_DIVIDE, 3u8);
+    let sat_rem_u64: |ce|::X86MachineEffectDecl = |x86_ep|::x86_64_saturating_machine_effect_decl(|fe|::SAT_OP_REMAINDER, 7u8);
+    assert_true(sat_add_u64.ok && sat_add_u64.min_bytes == 19u16 && sat_add_u64.write_mask == 4u16 && sat_add_u64.trap == |fe|::TRAP_NEVER && sat_add_u64.clobber_count == 1u8);
+    assert_true(sat_div_i64.ok && sat_div_i64.min_bytes == 26u16 && sat_div_i64.trap == |fe|::TRAP_MAY_ARCHITECTURAL_FAULT && sat_div_i64.clobber_count == 5u8);
+    assert_true(sat_rem_u64.ok && sat_rem_u64.min_bytes == 9u16 && sat_rem_u64.trap == |fe|::TRAP_MAY_ARCHITECTURAL_FAULT && sat_rem_u64.clobber_count == 1u8);
+    assert_true(!|x86_ep|::x86_64_saturating_machine_effect_decl(9u8, 7u8).ok);
+    assert_true(!|x86_ep|::x86_64_saturating_machine_effect_decl(|fe|::SAT_OP_ADD, 8u8).ok);
+
+    let trap_add: |ce|::X86MachineEffectDecl = |x86_ep|::x86_64_trapping_integer_machine_effect_decl(|fe|::TRAP_OP_ADD, 3u8, true);
+    let trap_cvt: |ce|::X86MachineEffectDecl = |x86_ep|::x86_64_trapping_integer_machine_effect_decl(|fe|::TRAP_OP_CONVERT, 0u8, true);
+    assert_true(trap_add.ok && trap_add.trap == |fe|::TRAP_TRAPPING_INTEGER && trap_add.barrier == |fe|::BARRIER_EXTERNAL_EFFECT && trap_add.control == |fe|::CTRL_FALL_THROUGH_OR_TRAP
+        && trap_add.read_mask == 3u16 && trap_add.write_mask == 12u16);
+    assert_true(trap_cvt.ok && trap_cvt.read_mask == 1u16 && trap_cvt.write_mask == 6u16 && trap_cvt.min_bytes > 0u16);
+    assert_true(!|x86_ep|::x86_64_trapping_integer_machine_effect_decl(9u8, 3u8, true).ok);
+
+    // 4. Packed SSE / AVX / AVX2 / AVX-512 effect rows.
+    let sse_fma: |ce|::X86MachineEffectDecl = |x86_ep|::x86_64_machine_effect_decl(|ce|::MSEM_PACKED_FMA_F32X4_REG, 0u32);
+    let sse_shuf_gen: |ce|::X86MachineEffectDecl = |x86_ep|::x86_64_machine_effect_decl(|ce|::MSEM_PACKED_SHUFFLE_GENERAL_I16X8_REG, 0u32);
+    let avx2_min: |ce|::X86MachineEffectDecl = |x86_ep|::x86_64_machine_effect_decl(|ce|::MSEM_PACKED_MIN_F32X8_REG, 0u32);
+    let avx2_vnni: |ce|::X86MachineEffectDecl = |x86_ep|::x86_64_machine_effect_decl(|ce|::MSEM_PACKED_AVX_VNNI_DOT_ADD_U8_I8X32_REG, 0u32);
+    let avx512_zero: |ce|::X86MachineEffectDecl = |x86_ep|::x86_64_machine_effect_decl(|ce|::MSEM_PACKED_MATERIALIZE_ZERO_512, 0u32);
+    let avx512_fma: |ce|::X86MachineEffectDecl = |x86_ep|::x86_64_machine_effect_decl(|ce|::MSEM_PACKED_FMA_F32X16, 0u32);
+    let avx512_ld: |ce|::X86MachineEffectDecl = |x86_ep|::x86_64_machine_effect_decl(|ce|::MSEM_PACKED_LOAD_512, 0u32);
+    let vptern512: |ce|::X86MachineEffectDecl = |x86_ep|::x86_64_machine_effect_decl(|ce|::MSEM_VPTERNLOGD_512, 0u32);
+    assert_true(sse_fma.ok && sse_fma.min_bytes == 5u16 && sse_fma.max_bytes == 10u16 && sse_fma.read_mask == 7u16 && sse_fma.write_mask == 8u16);
+    assert_true(sse_shuf_gen.ok && sse_shuf_gen.min_bytes == 84u16 && sse_shuf_gen.max_bytes == 101u16 && sse_shuf_gen.clobber_count == 4u8);
+    assert_true(avx2_min.ok && avx2_min.min_bytes == 34u16 && avx2_min.max_bytes == 52u16 && avx2_min.clobber_count == 8u8);
+    assert_true(avx2_vnni.ok && avx2_vnni.min_bytes == 5u16 && avx2_vnni.max_bytes == 6u16 && avx2_vnni.read_mask == 7u16);
+    assert_true(avx512_zero.ok && avx512_zero.size_kind == |fe|::SIZE_EXACT && avx512_zero.min_bytes == 6u16 && avx512_zero.write_mask == 1u16);
+    assert_true(avx512_fma.ok && avx512_fma.size_kind == |fe|::SIZE_EXACT && avx512_fma.min_bytes == 6u16 && avx512_fma.read_mask == 7u16 && avx512_fma.write_mask == 8u16);
+    assert_true(avx512_ld.ok && avx512_ld.memory == |ce|::MEM_PACKED_VEC_LOAD && avx512_ld.min_bytes == 6u16 && avx512_ld.max_bytes == 11u16);
+    assert_true(vptern512.ok && vptern512.size_kind == |fe|::SIZE_EXACT && vptern512.min_bytes == 7u16 && vptern512.read_mask == 7u16 && vptern512.write_mask == 8u16);
+
+    // 5. `x86_64_machine_effect_catalog` + `validate_x86_64_machine_effect_catalog` positive & fail-closed checks.
+    let lin: |tp|::NativeTarget = |tp|::target_linux_x64();
+    let mac: |tp|::NativeTarget = |tp|::target_macos_x64();
+    let win: |tp|::NativeTarget = |tp|::target_windows_x64();
+    let built: |ce|::X86MachineEffectCatalogResult = |x86_ep|::x86_64_machine_effect_catalog(lin, |tp|::ARCH_X86_64, @mutable bufs.effect_decls[..]);
+    assert_true(built.ok && built.error_code == |ce|::EFF_ERR_NONE && built.count == (|ce|::MSEM_CATALOG_MAX as u64));
+
+    let v_lin: |ce|::X86MachineEffectCatalogResult = |x86_ep|::x86_64_validate_machine_effect_catalog(lin, |tp|::ARCH_X86_64, @bufs.effect_decls[0u64..234u64]);
+    let v_mac: |ce|::X86MachineEffectCatalogResult = |x86_ep|::x86_64_validate_machine_effect_catalog(mac, |tp|::ARCH_X86_64, @bufs.effect_decls[0u64..234u64]);
+    let v_win: |ce|::X86MachineEffectCatalogResult = |x86_ep|::x86_64_validate_machine_effect_catalog(win, |tp|::ARCH_X86_64, @bufs.effect_decls[0u64..234u64]);
+    assert_true(v_lin.ok && v_lin.count == 234u64 && v_mac.ok && v_win.ok);
+
+    // 5a. Architecture mismatch & capacity exceeded fail closed.
+    let bad_arch: |ce|::X86MachineEffectCatalogResult = |x86_ep|::x86_64_machine_effect_catalog(
+        |tp|::target_linux_arm64(),
+        |tp|::ARCH_X86_64,
+        @mutable bufs.effect_decls[..]
+    );
+    assert_true(!bad_arch.ok && bad_arch.error_code == |ce|::EFF_ERR_ARCH_MISMATCH);
+    let too_small: |ce|::X86MachineEffectCatalogResult = |x86_ep|::x86_64_machine_effect_catalog(
+        lin,
+        |tp|::ARCH_X86_64,
+        @mutable bufs.effect_decls[0u64..16u64]
+    );
+    assert_true(!too_small.ok && too_small.error_code == |ce|::EFF_ERR_CAPACITY_EXCEEDED);
+    let empty_val: |ce|::X86MachineEffectCatalogResult = |x86_ep|::x86_64_validate_machine_effect_catalog(
+        lin,
+        |tp|::ARCH_X86_64,
+        @bufs.effect_decls[0u64..0u64]
+    );
+    assert_true(!empty_val.ok && empty_val.error_code == |ce|::EFF_ERR_EMPTY_CATALOG);
+
+    // Rebuild full catalog cleanly after small-slice test, then inject mutations to verify fail-closed checks.
+    assert_true(|x86_ep|::x86_64_machine_effect_catalog(lin, |tp|::ARCH_X86_64, @mutable bufs.effect_decls[..]).ok);
+
+    // 5b. Duplicate semantic kind fails closed.
+    let saved_row1: |ce|::X86MachineEffectDecl = bufs.effect_decls[1u64];
+    bufs.effect_decls[1u64] = bufs.effect_decls[0u64];
+    let dup_val: |ce|::X86MachineEffectCatalogResult = |x86_ep|::x86_64_validate_machine_effect_catalog(
+        lin,
+        |tp|::ARCH_X86_64,
+        @bufs.effect_decls[0u64..234u64]
+    );
+    assert_true(!dup_val.ok && dup_val.error_code == |ce|::EFF_ERR_UNSORTED_OR_DUPLICATE && dup_val.bad_index == 1u64);
+    bufs.effect_decls[1u64] = saved_row1;
+
+    // 5c. Unsorted semantic kinds fail closed.
+    let saved_row0: |ce|::X86MachineEffectDecl = bufs.effect_decls[0u64];
+    bufs.effect_decls[0u64] = saved_row1;
+    bufs.effect_decls[1u64] = saved_row0;
+    let unsort_val: |ce|::X86MachineEffectCatalogResult = |x86_ep|::x86_64_validate_machine_effect_catalog(
+        lin,
+        |tp|::ARCH_X86_64,
+        @bufs.effect_decls[0u64..234u64]
+    );
+    assert_true(!unsort_val.ok && unsort_val.error_code == |ce|::EFF_ERR_UNSORTED_OR_DUPLICATE && unsort_val.bad_index == 1u64);
+    bufs.effect_decls[0u64] = saved_row0;
+    bufs.effect_decls[1u64] = saved_row1;
+
+    // 5d. Invalid byte bounds fail closed.
+    bufs.effect_decls[0u64].min_bytes = 20u16;
+    bufs.effect_decls[0u64].max_bytes = 5u16;
+    let bad_bounds: |ce|::X86MachineEffectCatalogResult = |x86_ep|::x86_64_validate_machine_effect_catalog(
+        lin,
+        |tp|::ARCH_X86_64,
+        @bufs.effect_decls[0u64..234u64]
+    );
+    assert_true(!bad_bounds.ok && bad_bounds.error_code == |ce|::EFF_ERR_INVALID_SIZE_BOUNDS && bad_bounds.bad_index == 0u64);
+    bufs.effect_decls[0u64] = saved_row0;
+
+    // 5e. Inconsistent memory/trap effect fails closed (`Load64` at index 33 with `TRAP_NEVER`).
+    let saved_load64: |ce|::X86MachineEffectDecl = bufs.effect_decls[33u64];
+    bufs.effect_decls[33u64].trap = |fe|::TRAP_NEVER;
+    let bad_eff: |ce|::X86MachineEffectCatalogResult = |x86_ep|::x86_64_validate_machine_effect_catalog(
+        lin,
+        |tp|::ARCH_X86_64,
+        @bufs.effect_decls[0u64..234u64]
+    );
+    assert_true(!bad_eff.ok && bad_eff.error_code == |ce|::EFF_ERR_INVALID_EFFECT_CONSISTENCY && bad_eff.bad_index == 33u64);
+    bufs.effect_decls[33u64] = saved_load64;
+
+    // 5f. Canonical semantic drift fails closed (valid bounds + consistent effects, wrong width).
+    bufs.effect_decls[1u64].min_bytes = 8u16;
+    bufs.effect_decls[1u64].max_bytes = 8u16;
+    let bad_drift: |ce|::X86MachineEffectCatalogResult = |x86_ep|::x86_64_validate_machine_effect_catalog(
+        lin,
+        |tp|::ARCH_X86_64,
+        @bufs.effect_decls[0u64..234u64]
+    );
+    assert_true(!bad_drift.ok && bad_drift.error_code == |ce|::EFF_ERR_TARGET_SEMANTIC_MISMATCH && bad_drift.bad_index == 1u64);
+    bufs.effect_decls[1u64] = saved_row1;
+
+    // 5g. Structural error (`alt_count == 0`) fails closed.
+    bufs.effect_decls[0u64].alt_count = 0u8;
+    let bad_struct: |ce|::X86MachineEffectCatalogResult = |x86_ep|::x86_64_validate_machine_effect_catalog(
+        lin,
+        |tp|::ARCH_X86_64,
+        @bufs.effect_decls[0u64..234u64]
+    );
+    assert_true(!bad_struct.ok && bad_struct.error_code == |ce|::EFF_ERR_STRUCTURAL && bad_struct.bad_index == 0u64);
+    bufs.effect_decls[0u64] = saved_row0;
+
+    // 6. Facade exports from `target_x86_64.omg` for PR 1, PR 2, and PR 3.
+    let zero_id: [u8; 32] = |af|::digest32_zero();
+    let probe: |fp|::X86_64StackProbe = |fp|::X86_64StackProbe {
+        interval_bytes: |fp|::X86_64_STACK_PROBE_INTERVAL_BYTES,
+        touches: 0u32
+    };
+    let empty_slots: [|fp|::X86_64FrameSlot; 0] = [];
+    let plan_res: |fp|::X86_64FrameProtocolPlanResult = |x86_ep|::x86_64_plan_system_v_frame_protocol(@zero_id, @zero_id, 64u64, probe, @empty_slots[..]);
+    assert_true(plan_res.error == |fp|::FRAME_OK && !|x86_ep|::x86_64_use_vex_xmm_saves(plan_res.plan));
+    assert_true(|x86_ep|::x86_64_use_vex_xmm_saves(|x86_ep|::x86_64_with_vex_xmm_saves(plan_res.plan, true)));
+
+    let view_rax: |pm|::OptViewId = |x86_ep|::x86_64_canonical_view_id_named("rax");
+    assert_true(view_rax.some && view_rax.view_id == |pm|::VIEW_RAX);
+
+    let req_res: |ck|::KeyEmitResult = |x86_ep|::x86_64_required_register_constraints(@mutable bufs.key_buf[..]);
+    assert_true(req_res.ok && req_res.count == 1070u64);
+    let sel_res: |ck|::X86SelectedKeysLayout = |x86_ep|::x86_64_selected_constraint_keys(lin, @mutable bufs.key_buf[..]);
+    assert_true(sel_res.ok && sel_res.has_linux_syscalls);
+    let bank_res: |ck|::X86SelectedKeysLayout = |x86_ep|::x86_64_call_bank(|ck|::ABI_SYSTEM_V, @mutable bufs.key_buf[..]);
+    assert_true(bank_res.ok && bank_res.total_written == 452u64);
+
+    let p_lay: |pm|::X86PhysicalModelLayout = |pm|::build_x86_64_physical_register_model(
+        @mutable bufs.units[..],
+        @mutable bufs.views[..],
+        @mutable bufs.classes[..],
+        @mutable bufs.conventions[..],
+        @mutable bufs.reservations[..],
+        @mutable bufs.name_pool[..],
+        @mutable bufs.unit_pool[..],
+        @mutable bufs.view_pool[..]
+    );
+    assert_true(p_lay.ok && p_lay.unit_count == 116u64 && p_lay.view_count == 121u64);
+    mutable phys_id: [u8; 32] = |af|::digest32_zero();
+    phys_id[0u64] = 29u8;
+    let mreg: |pm|::OptMachineRegister = |x86_ep|::x86_64_machine_register(@phys_id, @phys_id, @bufs.views[..], |pm|::VIEW_RAX);
+    assert_true(mreg.some);
+
+    let reg_cat: |ck|::CallRowPoolCursor = |x86_ep|::x86_64_register_constraint_catalog_for(
+        |tp|::ARCH_X86_64,
+        @mutable bufs.call_rows[..],
+        @mutable bufs.call_ops[..],
+        @mutable bufs.call_units[..],
+        @mutable bufs.key_buf[..]
+    );
+    assert_true(reg_cat.ok && reg_cat.row_len == 34u64);
+    let reg_val: |ce|::X86CatalogValidationResult = |x86_ep|::x86_64_validate_register_constraint_catalog(
+        @mutable bufs.enc,
+        @mutable bufs.digest_scratch[..],
+        @phys_id,
+        true,
+        |tp|::ARCH_X86_64,
+        |tp|::ARCH_X86_64,
+        116u64,
+        @bufs.views[..],
+        @bufs.classes[..],
+        @bufs.view_pool[..],
+        @bufs.key_buf[0u64..34u64],
+        @bufs.call_rows[0u64..34u64],
+        @bufs.call_ops[..],
+        @bufs.call_units[..],
+        @bufs.canon_keys[0u64..0u64],
+        @bufs.canon_rows[0u64..0u64],
+        @bufs.canon_ops[..],
+        @bufs.canon_units[..]
+    );
+    assert_true(reg_val.error_code == |ce|::CAT_ERR_NONE);
+
+    // Exercise `x86_64_selected_system_call_effects` and `x86_64_selected_table_call_effects` facade entrypoints.
+    let empty_u16: [u16; 0] = [];
+    let empty_u8: [u8; 0] = [];
+    let bad_sys: |insp|::SelectedSystemCallEffects = |x86_ep|::x86_64_selected_system_call_effects(
+        |tp|::target_windows_x64(),
+        @phys_id,
+        @phys_id,
+        true,
+        0u32,
+        0u32,
+        @bufs.call_rows[0u64..0u64],
+        @bufs.call_ops[..],
+        @empty_u16[..],
+        @empty_u8[..],
+        0i64,
+        @empty_u8[..]
+    );
+    assert_true(!bad_sys.some);
+    let bad_tbl: |insp|::SelectedTableCallEffects = |x86_ep|::x86_64_selected_table_call_effects(
+        |fe|::TableAddressResult { some: false, register: 0u8, byte_offset: 0u32 },
+        0u32,
+        bufs.call_rows[0u64],
+        @bufs.call_ops[..],
+        @empty_u16[..],
+        @empty_u8[..],
+        @empty_u8[..]
+    );
+    assert_true(!bad_tbl.some);
 }
