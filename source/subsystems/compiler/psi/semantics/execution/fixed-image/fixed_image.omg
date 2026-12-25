@@ -4,6 +4,16 @@ public const SEALED_NONE: u8 = 0u8;
 public const SEALED_FIXED_IMAGE: u8 = 1u8;
 public const SEALED_LINEAR_MEMORY: u8 = 2u8;
 public const SEALED_HOSTED: u8 = 3u8;
+public const SEALED_OWNED_PROVIDER: u8 = 4u8;
+
+// Mirror of `foundation/language-core/intrinsics/sealed_intrinsics.omg` primary tags.
+public const SI_TAG_OWNED_PROVIDER_DATA: u8 = 15u8;
+public const SI_TAG_HOSTED_REQUIREMENT: u8 = 19u8;
+public const SI_TAG_HOSTED_PRIMITIVE: u8 = 20u8;
+public const SI_TAG_FIXED_IMAGE_REQUIREMENT: u8 = 21u8;
+public const SI_TAG_FIXED_IMAGE_REALIZATION: u8 = 22u8;
+public const SI_TAG_WASM_REQUIREMENT: u8 = 23u8;
+public const SI_TAG_WASM_REALIZATION: u8 = 24u8;
 
 public const TARGET_CLASS_HOSTED: u8 = 0u8;
 public const TARGET_CLASS_FIXED_IMAGE: u8 = 1u8;
@@ -35,6 +45,7 @@ public const SEL_ERR_MISSING_CAPABILITY: u8 = 6u8;
 public const SEL_ERR_COMPETING_PRIMITIVE: u8 = 7u8;
 public const SEL_ERR_MEMBER_MISMATCH: u8 = 8u8;
 public const SEL_ERR_UNKNOWN_INTRINSIC: u8 = 9u8;
+public const SEL_ERR_OWNED_PROVIDER_REQUIRES_LOAD: u8 = 10u8;
 
 public data ObligationFlags [copy] {
     unconditional_termination: bool8;
@@ -225,6 +236,58 @@ machine row_matches_choice(
     }
 }
 
+public machine classify_sealed_intrinsic_kind(
+    sealed_intrinsic_tag: u8
+) -> u8
+    reaches none {
+    match sealed_intrinsic_tag {
+        15u8 -> SEALED_OWNED_PROVIDER,
+        19u8 -> SEALED_HOSTED,
+        20u8 -> SEALED_HOSTED,
+        21u8 -> SEALED_FIXED_IMAGE,
+        22u8 -> SEALED_FIXED_IMAGE,
+        23u8 -> SEALED_LINEAR_MEMORY,
+        24u8 -> SEALED_LINEAR_MEMORY,
+        _ -> SEALED_NONE
+    }
+}
+
+machine evaluate_matched_supply_row(
+    choice: ProviderChoice,
+    row: ExternalSupplyRow,
+    has_match: bool8
+) -> u8
+    reaches none {
+    let custody_ok: bool8 = choice.custody_is_toolchain && !choice.has_provider_application && choice.composition_is_fused;
+    match custody_ok {
+        false -> SEL_ERR_BUNDLED_CUSTODY,
+        true ->
+            match row.sealed_kind {
+                1u8 -> {
+                    let target_ok: bool8 = choice.target_class == TARGET_CLASS_FIXED_IMAGE && row.has_supply_target && row.supply_target_id == choice.target_id;
+                    match {
+                        !target_ok -> SEL_ERR_FIXED_IMAGE_TARGET,
+                        has_match -> SEL_ERR_COMPETING_FIXED_IMAGE,
+                        !row.member_verified -> SEL_ERR_MEMBER_MISMATCH,
+                        _ -> SEL_MATCHED
+                    }
+                },
+                2u8 -> {
+                    let primitive_ok: bool8 = !row.has_supply_target && choice.target_class == TARGET_CLASS_LINEAR_MEMORY;
+                    match {
+                        !primitive_ok -> SEL_ERR_MISSING_CAPABILITY,
+                        has_match -> SEL_ERR_COMPETING_PRIMITIVE,
+                        !row.member_verified -> SEL_ERR_MEMBER_MISMATCH,
+                        _ -> SEL_MATCHED
+                    }
+                },
+                3u8 -> SEL_ERR_HOSTED_UNADMITTED,
+                4u8 -> SEL_ERR_OWNED_PROVIDER_REQUIRES_LOAD,
+                _ -> SEL_ERR_UNKNOWN_INTRINSIC
+            }
+    }
+}
+
 machine select_loop(
     choice: ProviderChoice,
     supplies: @[ExternalSupplyRow],
@@ -235,65 +298,23 @@ machine select_loop(
     requires index <= supplies.length
     terminates by supplies.length - index {
     transition index < supplies.length {
+        false -> {
+            transition has_match {
+                true -> SelectionResult { status: SEL_MATCHED, matched_position: matched_pos },
+                false -> SelectionResult { status: SEL_NONE, matched_position: 0u64 }
+            }
+        },
         true -> {
             let row: ExternalSupplyRow = supplies[index];
             transition row_matches_choice(choice, row) {
                 false -> select_loop(choice, supplies, index + 1u64, has_match, matched_pos),
                 true -> {
-                    let custody_ok: bool8 = choice.custody_is_toolchain && !choice.has_provider_application && choice.composition_is_fused;
-                    transition custody_ok {
-                        false -> SelectionResult { status: SEL_ERR_BUNDLED_CUSTODY, matched_position: 0u64 },
-                        true -> {
-                            transition row.sealed_kind {
-                                1u8 -> {
-                                    let target_ok: bool8 = choice.target_class == TARGET_CLASS_FIXED_IMAGE && row.has_supply_target && row.supply_target_id == choice.target_id;
-                                    transition target_ok {
-                                        false -> SelectionResult { status: SEL_ERR_FIXED_IMAGE_TARGET, matched_position: 0u64 },
-                                        true -> {
-                                            transition has_match {
-                                                true -> SelectionResult {
-                                                        status: SEL_ERR_COMPETING_FIXED_IMAGE,
-                                                        matched_position: 0u64
-                                                    },
-                                                false -> {
-                                                    transition row.member_verified {
-                                                        true -> select_loop(choice, supplies, index + 1u64, true, index),
-                                                        false -> SelectionResult { status: SEL_ERR_MEMBER_MISMATCH, matched_position: 0u64 }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                },
-                                2u8 -> {
-                                    let primitive_ok: bool8 = !row.has_supply_target && choice.target_class == TARGET_CLASS_LINEAR_MEMORY;
-                                    transition primitive_ok {
-                                        false -> SelectionResult { status: SEL_ERR_MISSING_CAPABILITY, matched_position: 0u64 },
-                                        true -> {
-                                            transition has_match {
-                                                true -> SelectionResult { status: SEL_ERR_COMPETING_PRIMITIVE, matched_position: 0u64 },
-                                                false -> {
-                                                    transition row.member_verified {
-                                                        true -> select_loop(choice, supplies, index + 1u64, true, index),
-                                                        false -> SelectionResult { status: SEL_ERR_MEMBER_MISMATCH, matched_position: 0u64 }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                },
-                                3u8 -> SelectionResult { status: SEL_ERR_HOSTED_UNADMITTED, matched_position: 0u64 },
-                                _ -> SelectionResult { status: SEL_ERR_UNKNOWN_INTRINSIC, matched_position: 0u64 }
-                            }
-                        }
+                    let row_status: u8 = evaluate_matched_supply_row(choice, row, has_match);
+                    transition row_status == SEL_MATCHED {
+                        true -> select_loop(choice, supplies, index + 1u64, true, index),
+                        false -> SelectionResult { status: row_status, matched_position: 0u64 }
                     }
                 }
-            }
-        },
-        false -> {
-            transition has_match {
-                true -> SelectionResult { status: SEL_MATCHED, matched_position: matched_pos },
-                false -> SelectionResult { status: SEL_NONE, matched_position: 0u64 }
             }
         }
     }
@@ -410,37 +431,26 @@ public machine advance_code_placement(
     quiescence_proved: bool8
 ) -> u8
     reaches none {
-    match current.spent || (current.writable && current.executable) {
-        true -> EXEC_INST_ERR_INVALID_TRANSITION,
-        false ->
-            match current.phase == PLACEMENT_DECODED_ADMITTED && next_phase == PLACEMENT_MATERIALIZED_RW_NO_EXEC {
+    match {
+        current.spent || (current.writable && current.executable) -> EXEC_INST_ERR_INVALID_TRANSITION,
+        current.phase == PLACEMENT_DECODED_ADMITTED && next_phase == PLACEMENT_MATERIALIZED_RW_NO_EXEC -> EXEC_INST_OK,
+        current.phase == PLACEMENT_MATERIALIZED_RW_NO_EXEC && next_phase == PLACEMENT_FROZEN_RO_NO_EXEC -> EXEC_INST_OK,
+        current.phase == PLACEMENT_FROZEN_RO_NO_EXEC && next_phase == PLACEMENT_VALIDATED_FINAL_BYTES -> {
+            match final_bytes_digest != 0u64 && final_bytes_digest == current.final_bytes_digest {
                 true -> EXEC_INST_OK,
-                false ->
-                    match current.phase == PLACEMENT_MATERIALIZED_RW_NO_EXEC && next_phase == PLACEMENT_FROZEN_RO_NO_EXEC {
-                        true -> EXEC_INST_OK,
-                        false ->
-                            match current.phase == PLACEMENT_FROZEN_RO_NO_EXEC && next_phase == PLACEMENT_VALIDATED_FINAL_BYTES {
-                                true ->
-                                    match final_bytes_digest != 0u64 && final_bytes_digest == current.final_bytes_digest {
-                                        true -> EXEC_INST_OK,
-                                        false -> EXEC_INST_ERR_MISSING_COMMITMENT
-                                    },
-                                false ->
-                                    match current.phase == PLACEMENT_VALIDATED_FINAL_BYTES && next_phase == PLACEMENT_INSTALLED_RX {
-                                        true -> validate_wx_and_audience(wx_mode, audience, visibility_completed, quiescence_proved),
-                                        false ->
-                                            match current.phase == PLACEMENT_INSTALLED_RX && next_phase == PLACEMENT_RETIRED_RW {
-                                                true ->
-                                                    match quiescence_proved {
-                                                        true -> EXEC_INST_OK,
-                                                        false -> EXEC_INST_ERR_QUIESCENCE_REQUIRED
-                                                    },
-                                                false -> EXEC_INST_ERR_INVALID_TRANSITION
-                                            }
-                                    }
-                            }
-                    }
+                false -> EXEC_INST_ERR_MISSING_COMMITMENT
             }
+        },
+        current.phase == PLACEMENT_VALIDATED_FINAL_BYTES && next_phase == PLACEMENT_INSTALLED_RX -> {
+            validate_wx_and_audience(wx_mode, audience, visibility_completed, quiescence_proved)
+        },
+        current.phase == PLACEMENT_INSTALLED_RX && next_phase == PLACEMENT_RETIRED_RW -> {
+            match quiescence_proved {
+                true -> EXEC_INST_OK,
+                false -> EXEC_INST_ERR_QUIESCENCE_REQUIRED
+            }
+        },
+        _ -> EXEC_INST_ERR_INVALID_TRANSITION
     }
 }
 
@@ -507,39 +517,249 @@ public data ProviderLoadRequest [copy] {
     policy_admits_imports: bool8;
 }
 
+public const PROVIDER_LOAD_ERR_EXCLUSION_DROPPED: u8 = 8u8;
+public const PROVIDER_LOAD_ERR_RESOURCE_PROVISION_EXCEEDED: u8 = 9u8;
+public const PROVIDER_LOAD_ERR_NATIVE_PLACEMENT_UNAUTHORIZED: u8 = 10u8;
+public const PROVIDER_LOAD_ERR_REQUIREMENT_NOT_MATERIALIZABLE: u8 = 11u8;
+public const PROVIDER_LOAD_ERR_FORGED_CONSTRUCTION_ORIGIN: u8 = 12u8;
+public const PROVIDER_LOAD_ERR_UNACCOUNTED_STAGED_RESOURCES: u8 = 13u8;
+
+public const PROVIDER_ORIGIN_LOAD_PROVIDER: u8 = 0u8;
+public const PROVIDER_ORIGIN_STRUCT_LITERAL: u8 = 1u8;
+public const PROVIDER_ORIGIN_ZERO_PROVISIONED: u8 = 2u8;
+public const PROVIDER_ORIGIN_RAW_CODE_ADDRESS: u8 = 3u8;
+public const PROVIDER_ORIGIN_COPIED_QUALIFICATION: u8 = 4u8;
+public const PROVIDER_ORIGIN_DISPLAY_NAME_MATCH: u8 = 5u8;
+
+public data ProviderLoadPolicyInput [copy] {
+    request: ProviderLoadRequest;
+    construction_origin: u8;
+    requirement_closed_materializable: bool8;
+    exclusions_preserved: bool8;
+    reuses_weaker_policy_receipt: bool8;
+    stack_demand_bytes: u64;
+    stack_provision_bytes: u64;
+    work_demand_units: u64;
+    work_provision_units: u64;
+    uses_native_placement: bool8;
+    native_placement_authorized: bool8;
+    staged_resources_accounted: bool8;
+}
+
+public const PROVIDER_CARRIER_OK: u8 = 0u8;
+public const PROVIDER_CARRIER_ERR_NOT_OWNED_PROVIDER_INTRINSIC: u8 = 1u8;
+public const PROVIDER_CARRIER_ERR_COPY_FORBIDDEN: u8 = 2u8;
+public const PROVIDER_CARRIER_ERR_ZERO_INIT_FORBIDDEN: u8 = 3u8;
+public const PROVIDER_CARRIER_ERR_DIRECT_CONSTRUCTION_FORBIDDEN: u8 = 4u8;
+public const PROVIDER_CARRIER_ERR_DIRECT_FIELD_ACCESS_FORBIDDEN: u8 = 5u8;
+public const PROVIDER_CARRIER_ERR_MISSING_ERA_PIN: u8 = 6u8;
+
+public data OwnedProviderCarrierCheck [copy] {
+    sealed_intrinsic_tag: u8;
+    is_copyable: bool8;
+    is_zero_provisioned: bool8;
+    constructed_by_load_provider: bool8;
+    attempts_direct_field_access: bool8;
+    installed_era_pin: u64;
+}
+
+public const PROVIDER_CUSTODY_OK: u8 = 0u8;
+public const PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN: u8 = 1u8;
+public const PROVIDER_CUSTODY_ERR_ACTIVE_BORROW_LOAN: u8 = 2u8;
+public const PROVIDER_CUSTODY_ERR_COPY_CANNOT_MINT_PIN: u8 = 3u8;
+public const PROVIDER_CUSTODY_ERR_REPLACEMENT_NOT_ADMITTED: u8 = 4u8;
+public const PROVIDER_CUSTODY_ERR_ERA_NOT_QUIESCENT: u8 = 5u8;
+public const PROVIDER_CUSTODY_ERR_VIEW_UNRETAINED_BACKING: u8 = 6u8;
+public const PROVIDER_CUSTODY_ERR_UNESTABLISHED_TRANSFER: u8 = 7u8;
+public const PROVIDER_CUSTODY_ERR_UNKNOWN_OPERATION: u8 = 8u8;
+
+public const PROVIDER_OP_GET_BORROW: u8 = 0u8;
+public const PROVIDER_OP_MOVE_TRANSFER: u8 = 1u8;
+public const PROVIDER_OP_REPLACE_OVERWRITE: u8 = 2u8;
+public const PROVIDER_OP_COPY_DUPLICATE: u8 = 3u8;
+public const PROVIDER_OP_CHECKED_DUPLICATE: u8 = 4u8;
+public const PROVIDER_OP_RETIRE_ERA: u8 = 5u8;
+public const PROVIDER_OP_VIEW_BACKING: u8 = 6u8;
+public const PROVIDER_OP_CUSTODY_TRANSFER: u8 = 7u8;
+
+public data OwnedProviderCustodyState [copy] {
+    installed_era_pin: u64;
+    active_borrow_loans: u64;
+    active_extracted_callable_loans: u64;
+    active_era_pins: u64;
+    foreign_or_leaked_retention: bool8;
+    replacement_admission_status: u8;
+    checked_duplication_is_non_copy: bool8;
+    view_backing_detached_or_permanent: bool8;
+    view_linked_to_era_pin_input: bool8;
+    custody_established_not_postcondition_only: bool8;
+    receiver_acknowledgement_or_receipt: bool8;
+}
+
 public machine validate_load_provider_admission(
-    req: ProviderLoadRequest,
+    request: ProviderLoadRequest,
     expected_requirement_id: u64,
     expected_target_profile: u8
 ) -> u8
     reaches none {
-    match !req.verified_component_admitted || !req.policy_admits_imports {
-        true -> PROVIDER_LOAD_ERR_UNVERIFIED_COMPONENT,
-        false ->
-            match req.description_image_digest == 0u64 || req.description_image_digest != req.actual_image_digest {
-                true -> PROVIDER_LOAD_ERR_IMAGE_BINDING_MISMATCH,
-                false ->
-                    match expected_requirement_id == 0u64 || req.exported_requirement_id != expected_requirement_id {
-                        true -> PROVIDER_LOAD_ERR_REQUIREMENT_MISMATCH,
-                        false ->
-                            match req.target_profile != expected_target_profile {
-                                true -> PROVIDER_LOAD_ERR_TARGET_MISMATCH,
-                                false ->
-                                    match req.placement_phase != PLACEMENT_INSTALLED_RX {
-                                        true -> PROVIDER_LOAD_ERR_PLACEMENT_INCOMPLETE,
-                                        false ->
-                                            match req.wx_mode != WX_HARDWARE_ENFORCED && req.wx_mode != WX_CONVENTION_ONLY {
-                                                true -> PROVIDER_LOAD_ERR_WX_UNSUPPORTED,
-                                                false ->
-                                                    match req.installed_era_pin == 0u64 {
-                                                        true -> PROVIDER_LOAD_ERR_MISSING_ERA_PIN,
-                                                        false -> PROVIDER_LOAD_OK
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
+    match {
+        !request.verified_component_admitted || !request.policy_admits_imports -> PROVIDER_LOAD_ERR_UNVERIFIED_COMPONENT,
+        request.description_image_digest == 0u64 || request.description_image_digest != request.actual_image_digest -> {
+            PROVIDER_LOAD_ERR_IMAGE_BINDING_MISMATCH
+        },
+        expected_requirement_id == 0u64 || request.exported_requirement_id != expected_requirement_id -> {
+            PROVIDER_LOAD_ERR_REQUIREMENT_MISMATCH
+        },
+        request.target_profile != expected_target_profile -> PROVIDER_LOAD_ERR_TARGET_MISMATCH,
+        request.placement_phase != PLACEMENT_INSTALLED_RX -> PROVIDER_LOAD_ERR_PLACEMENT_INCOMPLETE,
+        request.wx_mode != WX_HARDWARE_ENFORCED && request.wx_mode != WX_CONVENTION_ONLY -> PROVIDER_LOAD_ERR_WX_UNSUPPORTED,
+        _ -> {
+            match request.installed_era_pin == 0u64 {
+                true -> PROVIDER_LOAD_ERR_MISSING_ERA_PIN,
+                false -> PROVIDER_LOAD_OK
             }
+        }
+    }
+}
+
+/// Full `ProviderLoader::load_provider` policy, authority, resource, behavior-exclusion,
+/// and construction-origin admission (`wiki/spec/build/component_publication.md:75-100`).
+public machine validate_load_provider_policy(
+    policy_input: ProviderLoadPolicyInput,
+    expected_requirement_id: u64,
+    expected_target_profile: u8
+) -> u8
+    reaches none {
+    match {
+        policy_input.construction_origin != PROVIDER_ORIGIN_LOAD_PROVIDER -> PROVIDER_LOAD_ERR_FORGED_CONSTRUCTION_ORIGIN,
+        !policy_input.requirement_closed_materializable -> PROVIDER_LOAD_ERR_REQUIREMENT_NOT_MATERIALIZABLE,
+        !policy_input.staged_resources_accounted -> PROVIDER_LOAD_ERR_UNACCOUNTED_STAGED_RESOURCES,
+        policy_input.uses_native_placement && !policy_input.native_placement_authorized -> {
+            PROVIDER_LOAD_ERR_NATIVE_PLACEMENT_UNAUTHORIZED
+        },
+        !policy_input.exclusions_preserved || policy_input.reuses_weaker_policy_receipt -> PROVIDER_LOAD_ERR_EXCLUSION_DROPPED,
+        policy_input.stack_demand_bytes > policy_input.stack_provision_bytes || policy_input.work_demand_units > policy_input.work_provision_units -> {
+            PROVIDER_LOAD_ERR_RESOURCE_PROVISION_EXCEEDED
+        },
+        _ -> validate_load_provider_admission(policy_input.request, expected_requirement_id, expected_target_profile)
+    }
+}
+
+/// Validates sealing invariants for the compiler-sealed `SI_OWNED_PROVIDER_DATA` carrier
+/// (`Provider<Requirement>`): affine (non-`[copy]`), non-zero-provisioned, constructible
+/// only via `ProviderLoader::load_provider`, no direct external field access, and non-zero
+/// era pin custody (`wiki/spec/build/component_publication.md:97-116`).
+public machine validate_owned_provider_carrier(
+    carrier: OwnedProviderCarrierCheck
+) -> u8
+    reaches none {
+    match {
+        classify_sealed_intrinsic_kind(carrier.sealed_intrinsic_tag) != SEALED_OWNED_PROVIDER -> {
+            PROVIDER_CARRIER_ERR_NOT_OWNED_PROVIDER_INTRINSIC
+        },
+        carrier.is_copyable -> PROVIDER_CARRIER_ERR_COPY_FORBIDDEN,
+        carrier.is_zero_provisioned -> PROVIDER_CARRIER_ERR_ZERO_INIT_FORBIDDEN,
+        !carrier.constructed_by_load_provider -> PROVIDER_CARRIER_ERR_DIRECT_CONSTRUCTION_FORBIDDEN,
+        carrier.attempts_direct_field_access -> PROVIDER_CARRIER_ERR_DIRECT_FIELD_ACCESS_FORBIDDEN,
+        _ -> {
+            match carrier.installed_era_pin == 0u64 {
+                true -> PROVIDER_CARRIER_ERR_MISSING_ERA_PIN,
+                false -> PROVIDER_CARRIER_OK
+            }
+        }
+    }
+}
+
+machine provider_has_active_loans(
+    state: OwnedProviderCustodyState
+) -> bool8
+    reaches none {
+    state.active_borrow_loans > 0u64 || state.active_extracted_callable_loans > 0u64
+}
+
+/// Validates `Provider<Requirement>` calling (`Provider::get`), move, sequential replacement,
+/// duplication, era retirement, view retention, and custody transfer operations
+/// (`wiki/spec/build/component_publication.md:101-126`).
+public machine validate_owned_provider_custody_op(
+    state: OwnedProviderCustodyState,
+    operation: u8
+) -> u8
+    reaches none {
+    match operation {
+        0u8 -> {
+            match state.installed_era_pin == 0u64 {
+                true -> PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN,
+                false -> PROVIDER_CUSTODY_OK
+            }
+        },
+        1u8 -> {
+            match {
+                state.installed_era_pin == 0u64 -> PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN,
+                _ -> {
+                    match provider_has_active_loans(state) {
+                        true -> PROVIDER_CUSTODY_ERR_ACTIVE_BORROW_LOAN,
+                        false -> PROVIDER_CUSTODY_OK
+                    }
+                }
+            }
+        },
+        2u8 -> {
+            match {
+                state.installed_era_pin == 0u64 -> PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN,
+                provider_has_active_loans(state) -> PROVIDER_CUSTODY_ERR_ACTIVE_BORROW_LOAN,
+                _ -> {
+                    match state.replacement_admission_status != PROVIDER_LOAD_OK {
+                        true -> PROVIDER_CUSTODY_ERR_REPLACEMENT_NOT_ADMITTED,
+                        false -> PROVIDER_CUSTODY_OK
+                    }
+                }
+            }
+        },
+        3u8 -> PROVIDER_CUSTODY_ERR_COPY_CANNOT_MINT_PIN,
+        4u8 -> {
+            match {
+                state.installed_era_pin == 0u64 -> PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN,
+                _ -> {
+                    match state.checked_duplication_is_non_copy {
+                        true -> PROVIDER_CUSTODY_OK,
+                        false -> PROVIDER_CUSTODY_ERR_COPY_CANNOT_MINT_PIN
+                    }
+                }
+            }
+        },
+        5u8 -> {
+            match {
+                state.installed_era_pin == 0u64 -> PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN,
+                _ -> {
+                    let quiescent: bool8 = !provider_has_active_loans(state) && state.active_era_pins == 0u64 && !state.foreign_or_leaked_retention;
+                    match quiescent {
+                        true -> PROVIDER_CUSTODY_OK,
+                        false -> PROVIDER_CUSTODY_ERR_ERA_NOT_QUIESCENT
+                    }
+                }
+            }
+        },
+        6u8 -> {
+            let backing_retained: bool8 = state.view_backing_detached_or_permanent || (state.installed_era_pin != 0u64 && state.view_linked_to_era_pin_input);
+            match backing_retained {
+                true -> PROVIDER_CUSTODY_OK,
+                false -> PROVIDER_CUSTODY_ERR_VIEW_UNRETAINED_BACKING
+            }
+        },
+        7u8 -> {
+            match {
+                state.installed_era_pin == 0u64 -> PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN,
+                provider_has_active_loans(state) -> PROVIDER_CUSTODY_ERR_ACTIVE_BORROW_LOAN,
+                _ -> {
+                    let transfer_ok: bool8 = state.custody_established_not_postcondition_only && state.receiver_acknowledgement_or_receipt;
+                    match transfer_ok {
+                        true -> PROVIDER_CUSTODY_OK,
+                        false -> PROVIDER_CUSTODY_ERR_UNESTABLISHED_TRANSFER
+                    }
+                }
+            }
+        },
+        _ -> PROVIDER_CUSTODY_ERR_UNKNOWN_OPERATION
     }
 }
 
@@ -570,28 +790,27 @@ public machine verify_boundary_contract_obligations(
     input: BoundaryContractCheckInput
 ) -> u8
     reaches none {
-    match !input.flags.normal_qualifications_empty && !input.normal_qualifications_verified {
-        true -> BOUNDARY_CONTRACT_ERR_NORMAL_QUALIFICATIONS,
-        false ->
-            match !input.flags.scalar_domain_requirements_empty && !input.scalar_domain_requirements_verified {
-                true -> BOUNDARY_CONTRACT_ERR_SCALAR_DOMAINS,
-                false ->
-                    match !input.flags.reference_outputs_empty && !input.reference_outputs_verified {
-                        true -> BOUNDARY_CONTRACT_ERR_REFERENCE_OUTPUTS,
-                        false ->
-                            match !input.flags.content_guarantees_empty && !input.content_guarantees_verified {
-                                true -> BOUNDARY_CONTRACT_ERR_CONTENT_GUARANTEES,
-                                false ->
-                                    match !input.flags.result_reference_regions_empty && !input.result_reference_regions_verified {
-                                        true -> BOUNDARY_CONTRACT_ERR_RESULT_REGIONS,
-                                        false ->
-                                            match !input.flags.program_local_root_introductions_empty && !input.program_local_root_introductions_authorized {
-                                                true -> BOUNDARY_CONTRACT_ERR_ROOT_INTRODUCTIONS,
-                                                false -> BOUNDARY_CONTRACT_OK
-                                            }
-                                    }
-                            }
-                    }
+    match {
+        !input.flags.normal_qualifications_empty && !input.normal_qualifications_verified -> {
+            BOUNDARY_CONTRACT_ERR_NORMAL_QUALIFICATIONS
+        },
+        !input.flags.scalar_domain_requirements_empty && !input.scalar_domain_requirements_verified -> {
+            BOUNDARY_CONTRACT_ERR_SCALAR_DOMAINS
+        },
+        !input.flags.reference_outputs_empty && !input.reference_outputs_verified -> {
+            BOUNDARY_CONTRACT_ERR_REFERENCE_OUTPUTS
+        },
+        !input.flags.content_guarantees_empty && !input.content_guarantees_verified -> {
+            BOUNDARY_CONTRACT_ERR_CONTENT_GUARANTEES
+        },
+        !input.flags.result_reference_regions_empty && !input.result_reference_regions_verified -> {
+            BOUNDARY_CONTRACT_ERR_RESULT_REGIONS
+        },
+        _ -> {
+            match !input.flags.program_local_root_introductions_empty && !input.program_local_root_introductions_authorized {
+                true -> BOUNDARY_CONTRACT_ERR_ROOT_INTRODUCTIONS,
+                false -> BOUNDARY_CONTRACT_OK
             }
+        }
     }
 }
