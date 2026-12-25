@@ -1157,22 +1157,14 @@ public machine retain_result_sentinel_or_upper(
         program: @mutable |ir|::LoweredProgram
     ) -> bool8 {
         mutable row: |ir|::ResultConstSet = |ir|::ResultConstSet { owner: owner, carrier: carrier, .. };
-        let ok: bool8 = collect_eq_consts(tables, resolved, typed, prepared, target, carrier, generation, left_id, @mutable row, 16u64) && collect_eq_consts(
-            tables,
-            resolved,
-            typed,
-            prepared,
-            target,
-            carrier,
-            generation,
-            right_id,
-            @mutable row,
-            16u64
-        );
+        mutable pending: [u64; 16];
+        pending[0u64] = left_id;
+        pending[1u64] = right_id;
+        let ok: bool8 = drain_eq_consts(tables, resolved, typed, prepared, target, carrier, generation, @mutable pending, 2u64, @mutable row, 32u64);
         ok && row.count >= 2u8 && |ir|::append_result_const_set(program, row)
     }
 
-    machine collect_eq_consts(
+    machine drain_eq_consts(
         tables: @|trees|::SyntaxTreeTables,
         resolved: @|rside|::ResolvedSyntaxSideTable,
         typed: @|tside|::TypedSyntaxSideTable,
@@ -1180,34 +1172,70 @@ public machine retain_result_sentinel_or_upper(
         target: |ir|::LoweredMachine,
         carrier: u32,
         generation: u32,
-        expr_slot: u64,
+        pending: @mutable [u64; 16],
+        pending_count: u64,
         row: @mutable |ir|::ResultConstSet,
-        fuel: u64
+        remaining_steps: u64
     ) -> bool8
-        terminates by fuel {
-        transition fuel == 0u64 || expr_slot >= tables.expressions.nodes.length || expr_slot >= typed.call_targets.length || typed.call_targets[expr_slot] != 0u32 {
-            true -> false,
-            false -> {
-                let single: SentinelMatch = match_result_eq_const(tables, resolved, typed, prepared, target, carrier, generation, expr_slot);
-                transition single.valid {
-                    true -> {
-                        let cnt: u64 = row.count as u64;
-                        transition cnt >= row.values.length {
-                            true -> false,
-                            false -> {
-                                row.values[cnt] = single.value;
-                                row.count = (cnt + 1u64) as u8;
-                                true
-                            }
-                        }
-                    },
+        requires pending_count <= 16u64
+        terminates by remaining_steps {
+        transition {
+            pending_count == 0u64 -> true,
+            remaining_steps == 0u64 -> false,
+            _ -> {
+                let next_count: u64 = pending_count - 1u64;
+                let expr_slot: u64 = pending[next_count];
+                transition expr_slot >= tables.expressions.nodes.length || expr_slot >= typed.call_targets.length || typed.call_targets[expr_slot] != 0u32 {
+                    true -> false,
                     false -> {
-                        let pair: |pb_lin|::Pair = |pb_lin|::binary_pair(tables, typed, expr_slot);
-                        transition pair.valid && pair.suffix == 0u64 && pair.operator in |exprs|::BinaryOperator::Or {
-                            true ->
-                                collect_eq_consts(tables, resolved, typed, prepared, target, carrier, generation, pair.left, row, fuel - 1u64)
-                                    && collect_eq_consts(tables, resolved, typed, prepared, target, carrier, generation, pair.right, row, fuel - 1u64),
-                            false -> false
+                        let single: SentinelMatch = match_result_eq_const(tables, resolved, typed, prepared, target, carrier, generation, expr_slot);
+                        transition single.valid {
+                            true -> {
+                                let count: u64 = row.count as u64;
+                                transition count >= row.values.length {
+                                    true -> false,
+                                    false -> {
+                                        row.values[count] = single.value;
+                                        row.count = (count + 1u64) as u8;
+                                        drain_eq_consts(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            target,
+                                            carrier,
+                                            generation,
+                                            pending,
+                                            next_count,
+                                            row,
+                                            remaining_steps - 1u64
+                                        )
+                                    }
+                                }
+                            },
+                            false -> {
+                                let pair: |pb_lin|::Pair = |pb_lin|::binary_pair(tables, typed, expr_slot);
+                                transition pair.valid && pair.suffix == 0u64 && pair.operator in |exprs|::BinaryOperator::Or && next_count + 2u64 <= 16u64 {
+                                    false -> false,
+                                    true -> {
+                                        pending[next_count] = pair.left;
+                                        pending[next_count + 1u64] = pair.right;
+                                        drain_eq_consts(
+                                            tables,
+                                            resolved,
+                                            typed,
+                                            prepared,
+                                            target,
+                                            carrier,
+                                            generation,
+                                            pending,
+                                            next_count + 2u64,
+                                            row,
+                                            remaining_steps - 1u64
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
