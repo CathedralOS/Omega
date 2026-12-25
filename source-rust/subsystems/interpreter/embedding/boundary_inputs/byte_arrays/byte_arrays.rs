@@ -336,6 +336,86 @@ impl TerminalExecution<'_> {
         })
     }
 
+    fn byte_region_sequence_binding(
+        &self,
+        region: &crate::storage::reference::ReferenceByteRegion,
+        offset: usize,
+        length: usize,
+        access: StructuralAccess,
+        presentation: &TerminalStructuralValue,
+        source_place: semantic_vocabulary::PlaceId,
+    ) -> Result<ByteSequenceBinding, TerminalInterpretError> {
+        let end = offset.checked_add(length).ok_or(malformed())?;
+        if end > region.byte_length {
+            return Err(malformed());
+        }
+        match &region.endpoint {
+            crate::storage::primitive_storage::PrimitiveStorageEndpoint::RepresentationByte(
+                byte,
+            ) => {
+                let start = byte.index.checked_add(offset).ok_or(malformed())?;
+                let stop = start.checked_add(length).ok_or(malformed())?;
+                let view = byte
+                    .view
+                    .subslice(start, stop, access)
+                    .ok_or(malformed())?
+                    .with_descriptor_home(presentation.clone());
+                Ok(ByteSequenceBinding::Representation(std::sync::Arc::new(
+                    view,
+                )))
+            }
+            crate::storage::primitive_storage::PrimitiveStorageEndpoint::ArrayElement {
+                array,
+                index,
+            } => {
+                let start = index.checked_add(offset).ok_or(malformed())?;
+                let shifted = crate::storage::reference::ReferenceByteRegion {
+                    endpoint:
+                        crate::storage::primitive_storage::PrimitiveStorageEndpoint::ArrayElement {
+                            array: array.clone(),
+                            index: start,
+                        },
+                    byte_length: length,
+                };
+                let layout =
+                    crate::storage::element_views::representation::single_unsigned_byte_layout()?;
+                let representation =
+                    self.representation_view_from_byte_region(&shifted, access, layout)?;
+                let view = ElementView::representation(
+                    representation,
+                    presentation.clone(),
+                    access,
+                    source_place,
+                );
+                Ok(ByteSequenceBinding::Representation(std::sync::Arc::new(
+                    view,
+                )))
+            }
+            crate::storage::primitive_storage::PrimitiveStorageEndpoint::ViewByte {
+                bytes,
+                index,
+            } => {
+                if access != StructuralAccess::SharedBorrow {
+                    return Err(malformed());
+                }
+                let start = index.checked_add(offset).ok_or(malformed())?;
+                let stop = start.checked_add(length).ok_or(malformed())?;
+                let sub = bytes
+                    .subslice(start, stop)
+                    .ok_or(malformed())?
+                    .with_descriptor_home(presentation.clone());
+                Ok(ByteSequenceBinding::Immutable(sub))
+            }
+            crate::storage::primitive_storage::PrimitiveStorageEndpoint::CaseTagByte { .. }
+            | crate::storage::primitive_storage::PrimitiveStorageEndpoint::Projection { .. }
+            | crate::storage::primitive_storage::PrimitiveStorageEndpoint::Scalar(_)
+            | crate::storage::primitive_storage::PrimitiveStorageEndpoint::ScalarField(_)
+            | crate::storage::primitive_storage::PrimitiveStorageEndpoint::OwnedArrayElement {
+                ..
+            } => Err(malformed()),
+        }
+    }
+
     pub(crate) fn establish_byte_array_binding(
         &self,
         source: &StructuralArgument,
@@ -432,6 +512,35 @@ impl TerminalExecution<'_> {
             return Ok((presentation.clone(), ByteSequenceBinding::Immutable(bytes)));
         }
         let backing = self.element_collection_storage(source)?;
+        if let Some(region) = backing.byte_region {
+            let selected = backing.collection.ok_or_else(|| {
+                malformed().in_reference_formation("byte view byte-region backing")
+            })?;
+            let length = byte_array_length(&self.structural_types(), selected.structural_type)
+                .ok_or_else(|| {
+                    malformed().in_reference_formation("byte view byte-region array type")
+                })?;
+            if (source.access == StructuralAccess::MutableBorrow
+                && !selected.qualifications.is_empty())
+                || collection.extent != terminal_semantics::CollectionExtent::Fixed(length)
+                || region.byte_length as u128 != u128::from(length)
+            {
+                return Err(malformed()
+                    .in_reference_formation("byte view byte-region qualifications or extent"));
+            }
+            let length = usize::try_from(length).map_err(|_| malformed())?;
+            let binding = self
+                .byte_region_sequence_binding(
+                    &region,
+                    0,
+                    length,
+                    source.access,
+                    presentation,
+                    source.place,
+                )
+                .map_err(|error| error.in_reference_formation("byte view byte-region binding"))?;
+            return Ok((presentation.clone(), binding));
+        }
         if let Some(tip @ crate::storage::reference::AggregateViewTip::Aggregate { view, .. }) =
             backing.view
         {
@@ -695,9 +804,35 @@ impl TerminalExecution<'_> {
             path: window.backing_path.to_vec(),
             access: argument.access,
         };
+        let backing = self.element_collection_storage(&backing_argument)?;
+        if let Some(region) = backing.byte_region {
+            let mut referent = backing.collection.ok_or(malformed())?;
+            if region.byte_length as u128 != u128::from(length) {
+                return Err(malformed());
+            }
+            let start = usize::try_from(window.offset).map_err(|_| malformed())?;
+            let slice_length = usize::try_from(window.length).map_err(|_| malformed())?;
+            referent.structural_type = parameter.structural_type;
+            referent.qualifications = parameter.qualifications.clone();
+            if let Some(segment @ StructuralPathSegment::FixedRange { .. }) = argument.path.last() {
+                referent.path.push(segment.clone());
+            }
+            let binding = self.byte_region_sequence_binding(
+                &region,
+                start,
+                slice_length,
+                parameter.access,
+                &referent,
+                argument.place,
+            )?;
+            if parameter.access == StructuralAccess::MutableBorrow {
+                binding.validate_mutable_referent(self, &referent)?;
+            }
+            return Ok(Some((referent, binding)));
+        }
         let (mut referent, array) = self.byte_array_storage_staged(
             &backing_argument,
-            self.element_collection_storage(&backing_argument)?,
+            backing,
             identity_cursor,
             local_array_roots,
         )?;

@@ -492,32 +492,54 @@ impl TerminalExecution<'_> {
                 }
                 terminal_semantics::CollectionExtent::Fixed(length) => {
                     let CollectionStorage {
-                        collection, home, ..
-                    } = self.element_collection_storage(source)?;
-                    let collection = match collection {
-                        Some(collection) => collection,
-                        None => {
-                            let (root, _) = self.array_storage_root_staged(
-                                source.place,
-                                &mut cursor,
-                                &mut crate::storage::runtime_rows::DensePlaceRows::new_local(
-                                    self.local_account.as_ref(),
-                                ),
-                            )?;
-                            crate::engine::custody::project_structural_value(
-                                &self.structural_types(),
-                                &root,
-                                &source.path,
-                            )?
-                        }
-                    };
-                    ElementView::structural(
                         collection,
-                        usize::try_from(length).map_err(|_| malformed())?,
-                        access,
                         home,
-                        source.place,
-                    )
+                        byte_region,
+                        ..
+                    } = self.element_collection_storage(source)?;
+                    if let Some(region) = byte_region {
+                        let expected_length = usize::try_from(length).map_err(|_| malformed())?;
+                        let representation = self.representation_view_from_byte_region(
+                            &region,
+                            access,
+                            source_layout.clone(),
+                        )?;
+                        if representation.length != expected_length {
+                            return Err(malformed());
+                        }
+                        ElementView::representation(
+                            representation,
+                            collection.ok_or(malformed())?,
+                            access,
+                            source.place,
+                        )
+                        .detached_descriptor()
+                    } else {
+                        let collection = match collection {
+                            Some(collection) => collection,
+                            None => {
+                                let (root, _) = self.array_storage_root_staged(
+                                    source.place,
+                                    &mut cursor,
+                                    &mut crate::storage::runtime_rows::DensePlaceRows::new_local(
+                                        self.local_account.as_ref(),
+                                    ),
+                                )?;
+                                crate::engine::custody::project_structural_value(
+                                    &self.structural_types(),
+                                    &root,
+                                    &source.path,
+                                )?
+                            }
+                        };
+                        ElementView::structural(
+                            collection,
+                            usize::try_from(length).map_err(|_| malformed())?,
+                            access,
+                            home,
+                            source.place,
+                        )
+                    }
                 }
                 terminal_semantics::CollectionExtent::Parameter { .. }
                 | terminal_semantics::CollectionExtent::Application(_)
@@ -878,26 +900,48 @@ impl TerminalExecution<'_> {
                     view
                 } else {
                     let CollectionStorage {
-                        collection, home, ..
+                        collection,
+                        home,
+                        byte_region,
+                        ..
                     } = self.element_collection_storage(source)?;
-                    let collection = match collection {
-                        Some(collection) => collection,
-                        None => {
-                            let (root, _) = self.array_storage_root_staged(
-                                source.place,
-                                &mut cursor,
-                                &mut crate::storage::runtime_rows::DensePlaceRows::new_local(
-                                    self.local_account.as_ref(),
-                                ),
-                            )?;
-                            crate::engine::custody::project_structural_value(
-                                &self.structural_types(),
-                                &root,
-                                &source.path,
-                            )?
+                    if let Some(region) = byte_region {
+                        let layout = terminal_semantics::representation_element_layout(
+                            self.structural_types(),
+                            element,
+                        )
+                        .ok_or(malformed())?;
+                        let representation =
+                            self.representation_view_from_byte_region(&region, access, layout)?;
+                        if representation.length != extent {
+                            return Err(malformed());
                         }
-                    };
-                    ElementView::structural(collection, extent, access, home, source.place)
+                        ElementView::representation(
+                            representation,
+                            descriptor_value.clone(),
+                            access,
+                            source.place,
+                        )
+                    } else {
+                        let collection = match collection {
+                            Some(collection) => collection,
+                            None => {
+                                let (root, _) = self.array_storage_root_staged(
+                                    source.place,
+                                    &mut cursor,
+                                    &mut crate::storage::runtime_rows::DensePlaceRows::new_local(
+                                        self.local_account.as_ref(),
+                                    ),
+                                )?;
+                                crate::engine::custody::project_structural_value(
+                                    &self.structural_types(),
+                                    &root,
+                                    &source.path,
+                                )?
+                            }
+                        };
+                        ElementView::structural(collection, extent, access, home, source.place)
+                    }
                 };
                 let view = if let Some(window) = &selected_window {
                     view.subslice(window.start, window.end, access)
@@ -955,6 +999,7 @@ impl TerminalExecution<'_> {
                     path: source.path.clone(),
                 }),
                 view: None,
+                byte_region: None,
             });
         }
         let selected =
@@ -973,10 +1018,15 @@ impl TerminalExecution<'_> {
                 .transpose()?
                 .flatten(),
         };
+        let byte_region = match selected.byte_region {
+            Some(region) => Some(region),
+            None => self.reference_byte_region(&selected.value)?,
+        };
         Ok(CollectionStorage {
             collection: Some(selected.value),
             home,
             view: selected.view_tip,
+            byte_region,
         })
     }
 
