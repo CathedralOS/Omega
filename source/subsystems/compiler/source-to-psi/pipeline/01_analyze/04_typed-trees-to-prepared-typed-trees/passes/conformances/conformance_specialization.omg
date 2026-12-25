@@ -4,6 +4,9 @@
 // - Capture-group uniqueness lookup (`prepare_conformance_capture_bodies`)
 // - Named conformance call routing (`named_conformances::serve`)
 
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
 public const CONF_PREFLIGHT_CLOSE: u8 = 0u8;
 public const CONF_PREFLIGHT_SKIP_NON_CONFORMANCE: u8 = 1u8;
 public const CONF_PREFLIGHT_SKIP_LIFETIMES_OR_EMPTY: u8 = 2u8;
@@ -140,14 +143,144 @@ machine collect_unique_owned_members_checked_loop(
     }
 }
 
+const OWNED_MEMBER_HASH_THRESHOLD: u64 = 16u64;
+
+data OwnedMemberSlot [copy] {
+    member_id: u32;
+    occupied: u8;
+}
+
+machine mix_owned_member_id(
+    value: u32
+) -> u64 {
+    let wide: u64 = value as u64;
+    let left: u64 = (wide ^ (wide >>% 30u64)) *% 13787848793156543929u64;
+    let right: u64 = (left ^ (left >>% 27u64)) *% 10723151780598845931u64;
+    right ^ (right >>% 31u64)
+}
+
+machine next_pow2_owned_buckets(
+    needed: u64,
+    current: u64,
+    shifts_left: u64
+) -> u64
+    requires current > 0u64
+    terminates by shifts_left {
+    transition shifts_left == 0u64 || current >= needed || current >= 9223372036854775808u64 {
+        true -> current,
+        false -> next_pow2_owned_buckets(needed, current + current, shifts_left - 1u64)
+    }
+}
+
+// Returns true when `needle` was already present, false when newly inserted.
+// Fails closed to true only if `probes_remaining` reaches zero (full table unreachable at load <= 0.5).
+machine probe_or_insert_owned_member(
+    slots: @mutable [OwnedMemberSlot],
+    needle: u32,
+    slot_index: u64,
+    probes_remaining: u64
+) -> bool8
+    requires slots.length > 0u64 && slot_index < slots.length
+    terminates by probes_remaining {
+    transition probes_remaining == 0u64 {
+        true -> true,
+        false -> {
+            let entry: OwnedMemberSlot = slots[slot_index];
+            transition entry.occupied == 0u8 {
+                true -> {
+                    slots[slot_index] = OwnedMemberSlot { member_id: needle, occupied: 1u8 };
+                    false
+                },
+                false -> {
+                    transition entry.member_id == needle {
+                        true -> true,
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 == slots.length {
+                                true -> 0u64,
+                                false -> slot_index + 1u64
+                            };
+                            probe_or_insert_owned_member(slots, needle, next_slot, probes_remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_unique_owned_members_hashed_loop(
+    rows: @[ConformanceRowSpec],
+    cursor: u64,
+    slots: @mutable [OwnedMemberSlot],
+    mask: u64,
+    out: @mutable [u32],
+    out_len: u64
+) -> CollectOwnedMembersResult
+    requires cursor <= rows.length
+    requires out_len <= out.length
+    requires slots.length > 0u64
+    ensures result.count <= out.length
+    terminates by rows.length - cursor {
+    transition cursor == rows.length {
+        true -> CollectOwnedMembersResult { ok: true, count: out_len },
+        false -> {
+            let row: ConformanceRowSpec = rows[cursor];
+            transition row.owns_realization && !row.already_captured {
+                false -> collect_unique_owned_members_hashed_loop(rows, cursor + 1u64, slots, mask, out, out_len),
+                true -> {
+                    let bucket: u64 = mix_owned_member_id(row.realization_machine) & mask;
+                    transition bucket >= slots.length {
+                        true -> CollectOwnedMembersResult { ok: false, count: out_len },
+                        false -> {
+                            let already_listed: bool8 = probe_or_insert_owned_member(slots, row.realization_machine, bucket, slots.length);
+                            transition already_listed {
+                                true -> collect_unique_owned_members_hashed_loop(rows, cursor + 1u64, slots, mask, out, out_len),
+                                false -> {
+                                    transition out_len < out.length {
+                                        false -> CollectOwnedMembersResult { ok: false, count: out_len },
+                                        true -> {
+                                            out[out_len] = row.realization_machine;
+                                            collect_unique_owned_members_hashed_loop(rows, cursor + 1u64, slots, mask, out, out_len + 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Fail-closed variant of `collect_missing_owned_members`: reports `ok = false`
 // when a distinct missing owned member exceeds `missing_out.length`.
+// For `rows.length > 16`, uses an O(N) open-addressed table keyed by `realization_machine`.
 public machine collect_missing_owned_members_checked(
     rows: @[ConformanceRowSpec],
     missing_out: @mutable [u32]
 ) -> CollectOwnedMembersResult
+    reaches |vm|::OsPageMemory
     ensures result.count <= missing_out.length {
-    collect_unique_owned_members_checked_loop(rows, 0u64, missing_out, 0u64)
+    transition rows.length <= OWNED_MEMBER_HASH_THRESHOLD || rows.length > 9223372036854775807u64 {
+        true -> collect_unique_owned_members_checked_loop(rows, 0u64, missing_out, 0u64),
+        false -> {
+            let bucket_count: u64 = next_pow2_owned_buckets(rows.length + rows.length, 64u64, 57u64);
+            match |dyn|::allocate_zeroed::<OwnedMemberSlot>(bucket_count) {
+                |dyn|::CreateOutcome::Failed -> collect_unique_owned_members_checked_loop(rows, 0u64, missing_out, 0u64),
+                |dyn|::CreateOutcome::Ok { buffer } -> {
+                    mutable table: |dyn|::DynamicBuffer<OwnedMemberSlot> = move buffer;
+                    let slots: @mutable [OwnedMemberSlot] = |dyn|::as_mut_slice::<OwnedMemberSlot>(@mutable table);
+                    let outcome: CollectOwnedMembersResult = match slots.length == bucket_count && bucket_count > 0u64 {
+                        true -> collect_unique_owned_members_hashed_loop(rows, 0u64, slots, bucket_count - 1u64, missing_out, 0u64),
+                        false -> collect_unique_owned_members_checked_loop(rows, 0u64, missing_out, 0u64)
+                    };
+                    |dyn|::release::<OwnedMemberSlot>(move table);
+                    outcome
+                }
+            }
+        }
+    }
 }
 
 // Mirrors `specialize_conformance` `copied_members` deduplication and
@@ -156,8 +289,9 @@ public machine collect_missing_owned_members(
     rows: @[ConformanceRowSpec],
     missing_out: @mutable [u32]
 ) -> u64
+    reaches |vm|::OsPageMemory
     ensures result <= missing_out.length {
-    collect_unique_owned_members_checked_loop(rows, 0u64, missing_out, 0u64).count
+    collect_missing_owned_members_checked(rows, missing_out).count
 }
 
 machine scan_capture_groups(

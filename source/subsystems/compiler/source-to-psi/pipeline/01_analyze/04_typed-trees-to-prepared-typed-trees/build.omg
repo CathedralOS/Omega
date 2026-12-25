@@ -28,7 +28,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "passes/applications/call_sites" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "passes/applications/callable_binder" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "passes/specialization/const_value_substitution" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "passes" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "passes" }), @vm_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "passes/applications/requirement_applications" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "passes/applications/specialization_applications" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "passes/specialization/specialization_index" }));

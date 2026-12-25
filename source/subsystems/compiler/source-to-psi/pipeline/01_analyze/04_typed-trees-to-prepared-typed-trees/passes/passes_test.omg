@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use {compiler_checked_output}/counts.omg as output;
 use {typed_trees_native_locators_and_expression_spans}/expression_span_storage.omg as spans;
 use {typed_trees_selection_and_scoped_occurrences}/declaration_selection.omg as selection;
@@ -15,6 +16,7 @@ use rewrites/reflected_fields_rewrite.omg as rfr;
 
 public trait Stage04PreparationPassesTests {
     machine run()
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -1721,6 +1723,7 @@ public machine test_reflected_statement_replacement_splicing()
 
 public machine test_conformance_preflight_and_owned_member_dedup()
     satisfies Stage04PreparationPassesTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. Conformance preflight accepts valid closed-arity lifetime-free conformances and
     //    rejects non-conformances, lifetime-parameterized apps, and arity mismatches.
@@ -3004,6 +3007,7 @@ machine init_splice_inputs_4200(
 
 public machine test_stage04_passes_above_4096_and_checked_owned_members()
     satisfies Stage04PreparationPassesTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. `domains_and_math_defs` beyond old 4,096 cap.
     mutable params: [u32; 4200];
@@ -3214,4 +3218,41 @@ public machine test_preparation_inputs_and_refusals()
     require_true(rfr_ok.err_kind == |rfr|::CLOSE_ERR_NONE && rfr_ok.total_statement_count == 5u64);
     let rfr_bad: |rfr|::RecordClosePlan = |rfr|::plan_record_close_emission(|rfr|::RECORD_OP_INSPECT, 2u64, 1u64, true, true, 2u64);
     require_true(rfr_bad.err_kind == |rfr|::CLOSE_ERR_CALLBACK_HAS_ARGS);
+}
+
+machine fill_owned_member_rows_256(
+    rows: @mutable [|cspec|::ConformanceRowSpec],
+    index: u64
+)
+    requires rows.length == 256u64 && index <= 256u64
+    terminates by 256u64 - index {
+    transition index == 256u64 {
+        true -> {},
+        false -> {
+            // 128 distinct member IDs (0..127), each repeated twice across 256 rows;
+            // includes ID 0u32 to prove zero-sentinel collision safety.
+            let member_id: u32 = (index & 127u64) as u32;
+            rows[index] = |cspec|::ConformanceRowSpec {
+                realization_machine: member_id,
+                owns_realization: true,
+                already_captured: false
+            };
+            fill_owned_member_rows_256(rows, index + 1u64)
+        }
+    }
+}
+
+public machine test_owned_member_dedup_hash_path_128_distinct()
+    satisfies Stage04PreparationPassesTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable rows: [|cspec|::ConformanceRowSpec; 256];
+    fill_owned_member_rows_256(@mutable rows[..], 0u64);
+    mutable out_full: [u32; 128];
+    let ok_res: |cspec|::CollectOwnedMembersResult = |cspec|::collect_missing_owned_members_checked(@rows[..], @mutable out_full[..]);
+    require_true(ok_res.ok && ok_res.count == 128u64 && out_full[0u64] == 0u32 && out_full[127u64] == 127u32);
+    // Negative twin: 127-slot output fails closed instead of silently dropping member 127.
+    mutable out_short: [u32; 127];
+    let short_res: |cspec|::CollectOwnedMembersResult = |cspec|::collect_missing_owned_members_checked(@rows[..], @mutable out_short[..]);
+    require_true(!short_res.ok && short_res.count == 127u64);
 }

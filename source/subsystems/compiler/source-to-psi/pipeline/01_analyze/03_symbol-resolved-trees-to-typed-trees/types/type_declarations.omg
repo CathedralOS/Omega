@@ -3220,26 +3220,17 @@ machine check_overload(
         let prior: u32 = get_sym_type(typed, (index + 1) as u32);
         let prior_id: u32 = parameter_identity(prior, typed);
         let count: u64 = |tside|::type_data_b(@typed.pool, identity) as u64;
-        let entries: [|call_select|::OverloadGroupEntry; 2] = [
-            |call_select|::OverloadGroupEntry {
-                bucket_key: item.group,
-                ordinal: index as u32,
-                callable_identity: prior_id
-            },
-            |call_select|::OverloadGroupEntry {
-                bucket_key: item.group,
-                ordinal: slot as u32,
-                callable_identity: identity
-            }
-        ];
-        let collision: |call_select|::DuplicateOverloadResult = |call_select|::check_duplicate_result_overloads(@entries[..]);
+        // Equivalent to `check_duplicate_result_overloads([prior, slot])` within `item.group`,
+        // avoiding a temporary 2-element array and keeping overload checking free of page allocation.
+        let collision_found: bool8 = identity != |call_select|::CALL_SEL_ABSENT && prior_id == identity;
+        let collision_ordinal: u32 = slot as u32;
         transition (prior == |tside|::TYPE_NONE || prior_id == |tside|::TYPE_NONE) {
             true -> {
                 |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, 0, 0);
                 false
             },
             false -> {
-                transition (collision.found && result_dispatch(typed, (index + 1) as u32) == result_dispatch(typed, (slot + 1) as u32) && same_modifiers(
+                transition (collision_found && result_dispatch(typed, (index + 1) as u32) == result_dispatch(typed, (slot + 1) as u32) && same_modifiers(
                         parameters,
                         |rside|::machine_overloads_get(resolved, index).parameters,
                         item.parameters,
@@ -3247,14 +3238,7 @@ machine check_overload(
                         0
                     )) {
                     true -> {
-                        |tside|::record_refusal(
-                            typed,
-                            |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH,
-                            span.start as u64,
-                            span.end as u64,
-                            collision.callable_identity,
-                            collision.earliest_ordinal
-                        );
+                        |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, span.start as u64, span.end as u64, identity, collision_ordinal);
                         false
                     },
                     false -> true

@@ -4,6 +4,9 @@
 // Direct calls enter from expressions/call_resolution.omg. Compare the Rust
 // Stage 03 selector in src/side_table/calls.rs (select_direct_call).
 
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
 public const CALL_SEL_ABSENT: u32 = 4294967295u32;
 
 public const CARRIER_STATUS_NONE: u32 = 0u32;
@@ -435,11 +438,243 @@ machine scan_duplicate_overloads(
     }
 }
 
+const DUP_OVERLOAD_HASH_THRESHOLD: u64 = 16u64;
+
+data DuplicateOverloadSlot [copy] {
+    callable_identity: u32;
+    generation: u32;
+}
+
+machine mix_overload_identity(
+    value: u32
+) -> u64 {
+    let wide: u64 = value as u64;
+    let left: u64 = (wide ^ (wide >>% 30u64)) *% 13787848793156543929u64;
+    let right: u64 = (left ^ (left >>% 27u64)) *% 10723151780598845931u64;
+    right ^ (right >>% 31u64)
+}
+
+machine next_pow2_overload_buckets(
+    needed: u64,
+    current: u64,
+    shifts_left: u64
+) -> u64
+    requires current > 0u64
+    terminates by shifts_left {
+    transition shifts_left == 0u64 || current >= needed || current >= 9223372036854775808u64 {
+        true -> current,
+        false -> next_pow2_overload_buckets(needed, current + current, shifts_left - 1u64)
+    }
+}
+
+// Returns true when `identity` was already seen in the current `generation`,
+// false when newly inserted.
+machine probe_or_insert_overload_id(
+    slots: @mutable [DuplicateOverloadSlot],
+    identity: u32,
+    generation: u32,
+    slot_index: u64,
+    probes_remaining: u64
+) -> bool8
+    requires slots.length > 0u64 && slot_index < slots.length
+    terminates by probes_remaining {
+    transition probes_remaining == 0u64 {
+        true -> true,
+        false -> {
+            let entry: DuplicateOverloadSlot = slots[slot_index];
+            transition entry.generation != generation {
+                true -> {
+                    slots[slot_index] = DuplicateOverloadSlot { callable_identity: identity, generation: generation };
+                    false
+                },
+                false -> {
+                    transition entry.callable_identity == identity {
+                        true -> true,
+                        false -> {
+                            let next_slot: u64 = match slot_index + 1u64 == slots.length {
+                                true -> 0u64,
+                                false -> slot_index + 1u64
+                            };
+                            probe_or_insert_overload_id(slots, identity, generation, next_slot, probes_remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_duplicate_overloads_hashed(
+    entries: @[OverloadGroupEntry],
+    cursor: u64,
+    bucket_start: u64,
+    has_bucket: bool8,
+    bucket_key: u32,
+    generation: u32,
+    slots: @mutable [DuplicateOverloadSlot],
+    mask: u64,
+    found: bool8,
+    earliest_ordinal: u32,
+    dup_identity: u32
+) -> DuplicateOverloadResult
+    requires bucket_start <= cursor
+    requires cursor <= entries.length
+    requires slots.length > 0u64
+    terminates by entries.length - cursor {
+    transition cursor == entries.length {
+        true -> DuplicateOverloadResult {
+                found: found,
+                earliest_ordinal: earliest_ordinal,
+                callable_identity: dup_identity
+            },
+        false -> {
+            let row: OverloadGroupEntry = entries[cursor];
+            let same_bucket: bool8 = has_bucket && (row.bucket_key == bucket_key);
+            let is_valid_id: bool8 = row.callable_identity != CALL_SEL_ABSENT;
+            let better_ordinal: bool8 = !found || (row.ordinal < earliest_ordinal);
+            transition same_bucket {
+                false -> {
+                    transition generation == 4294967295u32 {
+                        true -> scan_duplicate_overloads(entries, cursor, cursor, false, row.bucket_key, found, earliest_ordinal, dup_identity),
+                        false -> {
+                            let next_gen: u32 = match has_bucket {
+                                true -> generation + 1u32,
+                                false -> generation
+                            };
+                            // Seed the new bucket's first identity so subsequent rows check against it.
+                            let bucket: u64 = mix_overload_identity(row.callable_identity) & mask;
+                            transition is_valid_id && bucket < slots.length {
+                                true -> {
+                                    _ = probe_or_insert_overload_id(slots, row.callable_identity, next_gen, bucket, slots.length);
+                                    scan_duplicate_overloads_hashed(
+                                        entries,
+                                        cursor + 1u64,
+                                        cursor,
+                                        true,
+                                        row.bucket_key,
+                                        next_gen,
+                                        slots,
+                                        mask,
+                                        found,
+                                        earliest_ordinal,
+                                        dup_identity
+                                    )
+                                },
+                                false ->
+                                    scan_duplicate_overloads_hashed(
+                                        entries,
+                                        cursor + 1u64,
+                                        cursor,
+                                        true,
+                                        row.bucket_key,
+                                        next_gen,
+                                        slots,
+                                        mask,
+                                        found,
+                                        earliest_ordinal,
+                                        dup_identity
+                                    )
+                            }
+                        }
+                    }
+                },
+                true -> {
+                    let bucket: u64 = mix_overload_identity(row.callable_identity) & mask;
+                    transition !is_valid_id || bucket >= slots.length {
+                        true ->
+                            scan_duplicate_overloads_hashed(
+                                entries,
+                                cursor + 1u64,
+                                bucket_start,
+                                true,
+                                row.bucket_key,
+                                generation,
+                                slots,
+                                mask,
+                                found,
+                                earliest_ordinal,
+                                dup_identity
+                            ),
+                        false -> {
+                            // Always insert valid IDs even when `better_ordinal` is false so later
+                            // rows in this bucket with smaller ordinals still detect collisions.
+                            let seen: bool8 = probe_or_insert_overload_id(slots, row.callable_identity, generation, bucket, slots.length);
+                            transition seen && better_ordinal {
+                                true ->
+                                    scan_duplicate_overloads_hashed(
+                                        entries,
+                                        cursor + 1u64,
+                                        bucket_start,
+                                        true,
+                                        row.bucket_key,
+                                        generation,
+                                        slots,
+                                        mask,
+                                        true,
+                                        row.ordinal,
+                                        row.callable_identity
+                                    ),
+                                false ->
+                                    scan_duplicate_overloads_hashed(
+                                        entries,
+                                        cursor + 1u64,
+                                        bucket_start,
+                                        true,
+                                        row.bucket_key,
+                                        generation,
+                                        slots,
+                                        mask,
+                                        found,
+                                        earliest_ordinal,
+                                        dup_identity
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Single-pass duplicate result-domain overload check over entries pre-grouped by `(bucket_key, ordinal)`.
+// For `entries.length > 16`, uses a generation-stamped open-addressed hash table so each bucket resets in O(1).
 public machine check_duplicate_result_overloads(
     entries: @[OverloadGroupEntry]
-) -> DuplicateOverloadResult {
-    scan_duplicate_overloads(entries, 0u64, 0u64, false, 0u32, false, CALL_SEL_ABSENT, CALL_SEL_ABSENT)
+) -> DuplicateOverloadResult
+    reaches |vm|::OsPageMemory {
+    transition entries.length <= DUP_OVERLOAD_HASH_THRESHOLD || entries.length > 9223372036854775807u64 {
+        true -> scan_duplicate_overloads(entries, 0u64, 0u64, false, 0u32, false, CALL_SEL_ABSENT, CALL_SEL_ABSENT),
+        false -> {
+            let bucket_count: u64 = next_pow2_overload_buckets(entries.length + entries.length, 64u64, 57u64);
+            match |dyn|::allocate_zeroed::<DuplicateOverloadSlot>(bucket_count) {
+                |dyn|::CreateOutcome::Failed -> scan_duplicate_overloads(entries, 0u64, 0u64, false, 0u32, false, CALL_SEL_ABSENT, CALL_SEL_ABSENT),
+                |dyn|::CreateOutcome::Ok { buffer } -> {
+                    mutable table: |dyn|::DynamicBuffer<DuplicateOverloadSlot> = move buffer;
+                    let slots: @mutable [DuplicateOverloadSlot] = |dyn|::as_mut_slice::<DuplicateOverloadSlot>(@mutable table);
+                    let outcome: DuplicateOverloadResult = match slots.length == bucket_count && bucket_count > 0u64 {
+                        true ->
+                            scan_duplicate_overloads_hashed(
+                                entries,
+                                0u64,
+                                0u64,
+                                false,
+                                0u32,
+                                1u32,
+                                slots,
+                                bucket_count - 1u64,
+                                false,
+                                CALL_SEL_ABSENT,
+                                CALL_SEL_ABSENT
+                            ),
+                        false -> scan_duplicate_overloads(entries, 0u64, 0u64, false, 0u32, false, CALL_SEL_ABSENT, CALL_SEL_ABSENT)
+                    };
+                    |dyn|::release::<DuplicateOverloadSlot>(move table);
+                    outcome
+                }
+            }
+        }
+    }
 }
 
 machine scan_slice_u32(
