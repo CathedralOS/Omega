@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
 use product/queries/query_answers.omg as answers;
 use {build_evaluation_host_product_queries}/description_contents.omg as contents;
@@ -13,6 +14,7 @@ public trait QueryAnswerTests {
     machine run(
         product: @mutable |symbols|::ResolvedSyntaxSideTable
     )
+        reaches |os_vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -85,7 +87,7 @@ machine prepare(
     files.page.package_root = |custody|::TextSpan { start: 0, len: 2 };
     let owner: u32 = add(product, @mutable files.rows[..], 0, |symbols|::KIND_TRAIT, |symbols|::ROOT_SYMBOL, 22, "Ops");
     check(owner != 0 && (owner as u64) <= product.symbol_is_boundary_trait.length);
-    product.symbol_is_boundary_trait[(owner - 1) as u64] = true;
+    |symbols|::symbol_is_boundary_trait_set(product, (owner - 1) as u64, true);
     let method: u32 = add(product, @mutable files.rows[..], 1, |symbols|::KIND_STATE, owner, 36, "run");
     _ = add(product, @mutable files.rows[..], 2, |symbols|::KIND_PARAMETER, method, 40, "this");
     files.rows[1].identity = span(0, 3);

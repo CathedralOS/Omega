@@ -777,7 +777,7 @@ public machine test_complete_schema_stages_once_and_rolls_back_on_exhaustion(
     let prior_cases: u64 = |storage|::MAX_CASE_CELLS - 1;
     buffers.vm.case_count = prior_cases;
     let grown_root: u64 = stage_schema(@fixture, @mutable buffers.vm, @input);
-    check(grown_root == 2 && buffers.vm.case_count == prior_cases + 3296 && buffers.vm.cases.length >= buffers.vm.case_count);
+    check(grown_root == 2 && buffers.vm.case_count == prior_cases + 3296 && |storage|::opt_len(@buffers.vm.cases) >= buffers.vm.case_count);
     buffers.vm.case_count = 0;
     buffers.vm.cell_count = 1;
     buffers.vm.next_root_id = prior;

@@ -1,6 +1,7 @@
 use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {lowered_program_names}/lowered_types.omg as published_types;
 use {lowered_program_names}/publication_facts.omg as published;
+use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
 use activation/receiver_inputs_test.omg as fixtures;
 use activation/returned_native_test.omg as returned;
 use host/bindings/installed_requests.omg as installed;
@@ -33,11 +34,39 @@ public trait NativeImportSelectionTests {
         crashes? Trap;
 }
 
-data Page {
+data Page [linear] {
     file: |custody|::SourceFile;
     items: [|imports|::Row; 2];
     members: [|ids|::Identifier; 9];
     resolved: |symbols|::ResolvedSyntaxSideTable;
+}
+
+machine page_create(
+) -> Page
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    mutable resolved: |symbols|::ResolvedSyntaxSideTable = match |symbols|::resolved_syntax_side_table_create() {
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as created } -> move created,
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    };
+    mutable empty_items: [|imports|::Row; 2];
+    mutable empty_members: [|ids|::Identifier; 9];
+    Page {
+        file: |custody|::SourceFile { .. },
+        items: empty_items,
+        members: empty_members,
+        resolved: move resolved
+    }
+}
+
+machine page_release(
+    input: Page
+)
+    reaches |os_vm|::OsPageMemory {
+    let { file as _, items as _, members as _, resolved } = move input;
+    |symbols|::resolved_syntax_side_table_release(move resolved);
 }
 
 machine page(
@@ -69,7 +98,7 @@ machine page(
     input.items[1] = |imports|::declared(|imports|::local_root(), 4, 9, 1, alias, |pages|::span(66, alias.source_span.span.end as u64));
     |symbols|::init_side_table(@mutable input.resolved);
     input.resolved.has_file_selection = true;
-    input.resolved.module_in_build_scope[0] = true;
+    |symbols|::module_in_build_scope_set(@mutable input.resolved, 0, true);
 }
 
 machine author(
@@ -91,7 +120,7 @@ machine author(
         position.span.end as u64
     );
     |pages|::check(id > 0 && (id as u64) <= |symbols|::MAX_SYMBOLS);
-    input.resolved.machine_name_spans[(id - 1) as u64] = position;
+    |symbols|::machine_name_spans_set(@mutable input.resolved, (id - 1) as u64, position);
 }
 
 machine install(
@@ -112,7 +141,7 @@ machine install(
         start: written.span.start as u64,
         end: written.span.end as u64
     };
-    operand.subject.name = |published|::intern_name(@mutable buffer.companion.native_names, path);
+    operand.subject.name = |companion_names|::intern_name(@mutable buffer.companion.native_names, path);
     buffer.companion.calls[0].request = |source|::Request::PrepareNative {
         occurrence: 5,
         selecting_machine: |published|::Origin {
@@ -189,7 +218,7 @@ public machine test_clock_import_follows_the_executed_binding_and_refuses_anothe
     // The Linux poll binding from source/library/system/build.omg.
     let pool: @[u8] = |declarations|::clock_build();
     let text: @[u8] = @pool[2..];
-    mutable input: Page;
+    mutable input: Page = page_create();
     page(
         @mutable input,
         text.length,
@@ -230,9 +259,9 @@ public machine test_clock_import_follows_the_executed_binding_and_refuses_anothe
     b.session.native.rows[0].declaration.selecting_machine = other;
     selects(b, @input, text, 0, "");
     b.session.native.rows[0].declaration.selecting_machine = original;
-    input.resolved.module_in_build_scope[0] = false;
+    |symbols|::module_in_build_scope_set(@mutable input.resolved, 0, false);
     selects(b, @input, text, 0, "");
-    input.resolved.module_in_build_scope[0] = true;
+    |symbols|::module_in_build_scope_set(@mutable input.resolved, 0, true);
     input.file.source_id.index = 1;
     selects(b, @input, text, 0, "");
     input.file.source_id.index = 0;
@@ -242,6 +271,7 @@ public machine test_clock_import_follows_the_executed_binding_and_refuses_anothe
     selects(b, @input, text, 0, "time/platforms/linux/x86_64/clock_native.omg");
     b.session.native.owner.fingerprint[0] = 1;
     selects(b, @input, text, 0, "");
+    page_release(move input);
 }
 
 public machine test_function_field_reuses_the_issuing_page_for_both_executions(
@@ -253,7 +283,7 @@ public machine test_function_field_reuses_the_issuing_page_for_both_executions(
     crashes? Trap {
     // The UEFI binding, reduced to take its reflected locator as an argument.
     let text: @[u8] = "use {omega}/language/core/process/external_binding.omg as native;\nuse firmware/platforms/uefi/x86_64/handoff.omg as uefi_handoff;\nmachine configure_uefi_boot_services<'selection>(builder: @mutable BuildPlan, allocate_pages: |native|::FunctionFieldBinding<'selection>) {\n    Build::bind_native::<|uefi_handoff|::UefiBootServices::allocate_pages>(builder, uefi_x86_64, allocate_pages);\n}";
-    mutable input: Page;
+    mutable input: Page = page_create();
     page(
         @mutable input,
         text.length,
@@ -289,4 +319,5 @@ public machine test_function_field_reuses_the_issuing_page_for_both_executions(
     selects(b, @input, text, 1, "");
     |installed|::clear(@mutable b.session, @mutable b.session_buffers);
     selects(b, @input, text, 0, "");
+    page_release(move input);
 }

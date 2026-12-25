@@ -1,6 +1,7 @@
 use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {lowered_program_names}/lowered_types.omg as published_types;
 use {lowered_program_names}/publication_facts.omg as published;
+use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
 use host/native/native_requests.omg as adapter;
 use host/native/native_imports.omg as imports;
 use host/native/native_sites.omg as sites;
@@ -10,7 +11,6 @@ use host/dependencies/dependency_requests.omg as dependencies;
 use {omega_interpreter}/engine.omg;
 use {checked_program_to_psi}/production/build_requests.omg as source;
 use {checked_program_to_psi}/production/native_selections.omg as native;
-use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use activation/receiver_inputs_test.omg as fixtures;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {build_host_native_bindings}/locator_decoder.omg as decoder;
@@ -299,7 +299,7 @@ machine publish(
     operand.source_span.span.end = 29;
     operand.subject.written.start = 32;
     operand.subject.written.end = 42;
-    operand.subject.name = |published|::intern_name(@mutable companion.native_names, "|io|::Read");
+    operand.subject.name = |companion_names|::intern_name(@mutable companion.native_names, "|io|::Read");
     companion.count = 3;
     companion.calls[0] = |source|::Call {
         machine_id: 1,
@@ -386,13 +386,13 @@ public machine test_native_companion_preserves_the_preparation_across_an_unrelat
     // Reusing the compiler scratch space cannot redirect an installed call.
     buffers.companion.native_names.count = 0;
     buffers.companion.native_names.byte_len = 0;
-    _ = |published|::intern_name(@mutable buffers.companion.native_names, "|io|::Send");
+    _ = |companion_names|::intern_name(@mutable buffers.companion.native_names, "|io|::Send");
     buffers.companion.calls[0] = buffers.companion.calls[1];
     let saved: |sites|::Declaration = bindings.selections[0].declaration;
     check(saved.occurrence == 5 && saved.selecting_machine.source_id == 2 && saved.selecting_machine.span.start == 4);
     check(saved.operand.source_span.span.start == 18 && saved.operand.subject.written.start == 32);
-    check(saved.operand.subject.name != 0 && |symbols|::lookup_name_id(@bindings.names, "|io|::Read") == saved.operand.subject.name);
-    check(|symbols|::lookup_name_id(@bindings.names, "|io|::Send") == 0);
+    check(saved.operand.subject.name != 0 && |companion_names|::lookup_name_id(@bindings.names, "|io|::Read") == saved.operand.subject.name);
+    check(|companion_names|::lookup_name_id(@bindings.names, "|io|::Send") == 0);
     check(|tickets|::dispatch(@mutable field_value.host, @mutable buffers.session_buffers.activation, field_value.owner, prepare, args) in |tickets|::Result::Ticket);
     buffers.vm.waiting.call.site.operation_id = 8;
     check(execute(@mutable field_value, @mutable buffers.session_buffers.activation, @mutable bindings, @buffers.vm) in |sites|::Outcome::Other);
@@ -511,7 +511,7 @@ public machine test_native_pause_uses_the_installed_receiver_and_publishes_only_
     check(imported(buffers.session.host.native_bindings.locators[0]).syscall_number == 257);
     let declaration: |sites|::Declaration = buffers.session.host.native_bindings.selections[0].declaration;
     check(declaration.occurrence == 5 && declaration.selecting_machine.source_id == 2);
-    check(|symbols|::lookup_name_id(@buffers.session.host.native_bindings.names, "|io|::Read") == declaration.operand.subject.name);
+    check(|companion_names|::lookup_name_id(@buffers.session.host.native_bindings.names, "|io|::Read") == declaration.operand.subject.name);
     check(buffers.session.host.registrations.count == 0);
     |installed|::clear(@mutable buffers.session, @mutable buffers.session_buffers);
     check(buffers.session.host.native_bindings.count == 0 && buffers.session.host.roots.native_count == 0);

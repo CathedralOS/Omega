@@ -129,9 +129,9 @@ public machine vm_field_id(
     index: u64
 ) -> u64
     crashes? Trap {
-    let slice: @[u64] = |dyn|::as_slice::<u64>(@vm.field_ids);
+    let slice: @[|storage|::FieldMeta] = |storage|::opt_as_slice::<|storage|::FieldMeta>(@vm.field_meta);
     transition index < slice.length {
-        true -> slice[index],
+        true -> slice[index].field_id,
         false -> {
             crash Trap;
         }
@@ -143,9 +143,9 @@ public machine vm_field_case_id(
     index: u64
 ) -> u64
     crashes? Trap {
-    let slice: @[u64] = |dyn|::as_slice::<u64>(@vm.field_case_ids);
+    let slice: @[|storage|::FieldMeta] = |storage|::opt_as_slice::<|storage|::FieldMeta>(@vm.field_meta);
     transition index < slice.length {
-        true -> slice[index],
+        true -> slice[index].case_id,
         false -> {
             crash Trap;
         }
@@ -157,9 +157,9 @@ public machine vm_field_identity(
     index: u64
 ) -> u32
     crashes? Trap {
-    let slice: @[u32] = |dyn|::as_slice::<u32>(@vm.field_identities);
+    let slice: @[|storage|::FieldMeta] = |storage|::opt_as_slice::<|storage|::FieldMeta>(@vm.field_meta);
     transition index < slice.length {
-        true -> slice[index],
+        true -> slice[index].identity,
         false -> {
             crash Trap;
         }
@@ -198,16 +198,8 @@ public machine set_tmp_place(
             crash Trap;
         },
         false -> {
-            check(|dyn|::ensure_len_zeroed_in_place::<|storage|::PlaceBinding>(@mutable vm.tmp_places, index + 1u64));
-            let slice: @mutable [|storage|::PlaceBinding] = |dyn|::as_mut_slice::<|storage|::PlaceBinding>(@mutable vm.tmp_places);
-            transition index < slice.length {
-                true -> {
-                    slice[index] = value;
-                },
-                false -> {
-                    crash Trap;
-                }
-            }
+            check(|storage|::opt_ensure_len_zeroed_in_place::<|storage|::PlaceBinding>(@mutable vm.tmp_places, index + 1u64));
+            check(|storage|::opt_set_at::<|storage|::PlaceBinding>(@mutable vm.tmp_places, index, value));
         }
     }
 }
@@ -224,16 +216,8 @@ public machine set_tmp_scalar(
             crash Trap;
         },
         false -> {
-            check(|dyn|::ensure_len_zeroed_in_place::<|values|::ScalarVal>(@mutable vm.tmp_scalars, index + 1u64));
-            let slice: @mutable [|values|::ScalarVal] = |dyn|::as_mut_slice::<|values|::ScalarVal>(@mutable vm.tmp_scalars);
-            transition index < slice.length {
-                true -> {
-                    slice[index] = value;
-                },
-                false -> {
-                    crash Trap;
-                }
-            }
+            check(|storage|::opt_ensure_len_zeroed_in_place::<|values|::ScalarVal>(@mutable vm.tmp_scalars, index + 1u64));
+            check(|storage|::opt_set_at::<|values|::ScalarVal>(@mutable vm.tmp_scalars, index, value));
         }
     }
 }
@@ -330,11 +314,13 @@ public machine set_array_extent(
             crash Trap;
         },
         false -> {
-            check(|dyn|::ensure_len_zeroed_in_place::<|storage|::ArrayShape>(@mutable vm.array_shapes, index + 1u64));
-            let slice: @mutable [|storage|::ArrayShape] = |dyn|::as_mut_slice::<|storage|::ArrayShape>(@mutable vm.array_shapes);
+            check(|storage|::opt_ensure_len_zeroed_in_place::<|storage|::ArrayShape>(@mutable vm.array_shapes, index + 1u64));
+            let slice: @[|storage|::ArrayShape] = |storage|::opt_as_slice::<|storage|::ArrayShape>(@vm.array_shapes);
             transition index < slice.length {
                 true -> {
-                    slice[index].extent = extent;
+                    mutable entry: |storage|::ArrayShape = slice[index];
+                    entry.extent = extent;
+                    check(|storage|::opt_set_at::<|storage|::ArrayShape>(@mutable vm.array_shapes, index, entry));
                 },
                 false -> {
                     crash Trap;
@@ -356,11 +342,13 @@ public machine set_array_element(
             crash Trap;
         },
         false -> {
-            check(|dyn|::ensure_len_zeroed_in_place::<|storage|::ArrayShape>(@mutable vm.array_shapes, index + 1u64));
-            let slice: @mutable [|storage|::ArrayShape] = |dyn|::as_mut_slice::<|storage|::ArrayShape>(@mutable vm.array_shapes);
+            check(|storage|::opt_ensure_len_zeroed_in_place::<|storage|::ArrayShape>(@mutable vm.array_shapes, index + 1u64));
+            let slice: @[|storage|::ArrayShape] = |storage|::opt_as_slice::<|storage|::ArrayShape>(@vm.array_shapes);
             transition index < slice.length {
                 true -> {
-                    slice[index].element = element;
+                    mutable entry: |storage|::ArrayShape = slice[index];
+                    entry.element = element;
+                    check(|storage|::opt_set_at::<|storage|::ArrayShape>(@mutable vm.array_shapes, index, entry));
                 },
                 false -> {
                     crash Trap;
