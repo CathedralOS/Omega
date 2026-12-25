@@ -256,50 +256,27 @@ machine mentions_value_loop(
         false -> {
             let top_idx: u64 = sp - 1u64;
             let node_idx: u64 = stack[top_idx];
-            match node_idx >= nodes.length || node_idx >= visited.length {
-                true -> true,
-                false ->
-                    match visited[node_idx] {
-                        true -> mentions_value_loop(nodes, node_args, stack, top_idx, visited, rem_unvisited),
-                        false ->
-                            match rem_unvisited == 0u64 {
-                                true -> true,
-                                false -> {
-                                    visited[node_idx] = true;
-                                    let node: ScalarTermNode = nodes[node_idx];
-                                    match node.kind == SCALAR_VALUE {
-                                        true -> true,
-                                        false ->
-                                            match node.kind == SCALAR_LITERAL {
-                                                true -> mentions_value_loop(nodes, node_args, stack, top_idx, visited, rem_unvisited - 1u64),
-                                                false ->
-                                                    match node.kind == SCALAR_DECL_APP {
-                                                        true ->
-                                                            match node.arg_count <= stack.length - top_idx {
-                                                                true -> {
-                                                                    let next_sp: u64 = push_u64_slice_step(
-                                                                        node_args,
-                                                                        node.arg_start,
-                                                                        node.arg_count,
-                                                                        0u64,
-                                                                        stack,
-                                                                        top_idx
-                                                                    );
-                                                                    let next_rem: u64 = rem_unvisited - 1u64;
-                                                                    match (1073741825u64 * next_rem + next_sp) < (1073741825u64 * rem_unvisited + sp) {
-                                                                        true -> mentions_value_loop(nodes, node_args, stack, next_sp, visited, next_rem),
-                                                                        false -> true
-                                                                    }
-                                                                },
-                                                                false -> true
-                                                            },
-                                                        false -> true
-                                                    }
-                                            }
-                                    }
-                                }
+            match {
+                node_idx >= nodes.length || node_idx >= visited.length -> true,
+                visited[node_idx] -> mentions_value_loop(nodes, node_args, stack, top_idx, visited, rem_unvisited),
+                rem_unvisited == 0u64 -> true,
+                _ -> {
+                    visited[node_idx] = true;
+                    let node: ScalarTermNode = nodes[node_idx];
+                    let next_rem: u64 = rem_unvisited - 1u64;
+                    match {
+                        node.kind == SCALAR_VALUE -> true,
+                        node.kind == SCALAR_LITERAL -> mentions_value_loop(nodes, node_args, stack, top_idx, visited, next_rem),
+                        node.kind == SCALAR_DECL_APP && node.arg_count <= stack.length - top_idx -> {
+                            let next_sp: u64 = push_u64_slice_step(node_args, node.arg_start, node.arg_count, 0u64, stack, top_idx);
+                            match (1073741825u64 * next_rem + next_sp) < (1073741825u64 * rem_unvisited + sp) {
+                                true -> mentions_value_loop(nodes, node_args, stack, next_sp, visited, next_rem),
+                                false -> true
                             }
+                        },
+                        _ -> true
                     }
+                }
             }
         }
     }
@@ -368,6 +345,143 @@ machine copy_u64_range_step(
     }
 }
 
+data LowerScalarFrameStep [copy] {
+    ok: bool8;
+    next_sp: u64;
+    next_arg_sp: u64;
+    has_child_pos: bool8;
+    child_pos: u64;
+    next_val_cursor: u64;
+    next_arg_cursor: u64;
+    next_free_vals: u64;
+}
+
+machine lower_scalar_frame_fail(
+    val_cursor: u64,
+    arg_cursor: u64
+) -> LowerScalarFrameStep
+    ensures !result.ok {
+    LowerScalarFrameStep {
+        ok: false,
+        next_sp: 0u64,
+        next_arg_sp: 0u64,
+        has_child_pos: false,
+        child_pos: 0u64,
+        next_val_cursor: val_cursor,
+        next_arg_cursor: arg_cursor,
+        next_free_vals: 0u64
+    }
+}
+
+machine store_lowered_child_position(
+    arg_buf: @mutable [u64],
+    buf_base: u64,
+    cur_arg: u64,
+    has_child_pos: bool8,
+    child_pos: u64
+) {
+    match has_child_pos && cur_arg > 0u64 {
+        false -> {},
+        true -> {
+            let slot_index: u64 = cur_arg - 1u64;
+            match slot_index <= 18446744073709551615u64 - buf_base && (buf_base + slot_index) < arg_buf.length {
+                true -> {
+                    arg_buf[buf_base + slot_index] = child_pos;
+                },
+                false -> {}
+            }
+        }
+    }
+}
+
+machine lower_scalar_decl_app_frame(
+    nodes: @[ScalarTermNode],
+    node_args: @[u64],
+    node: ScalarTermNode,
+    out_values: @mutable [ClauseValue],
+    out_args: @mutable [u64],
+    frame_node: @mutable [u64],
+    frame_next_arg: @mutable [u64],
+    frame_buf_base: @mutable [u64],
+    arg_buf: @mutable [u64],
+    sp: u64,
+    top: u64,
+    arg_sp: u64,
+    has_child_pos: bool8,
+    child_pos: u64,
+    val_base: u64,
+    val_cursor: u64,
+    arg_cursor: u64,
+    free_vals: u64
+) -> LowerScalarFrameStep
+    requires frame_node.length <= 1048576u64
+    requires sp > 0u64 && top == sp - 1u64 && sp <= 1048576u64 && free_vals <= 1048576u64
+    requires top < frame_node.length && top < frame_next_arg.length && top < frame_buf_base.length
+    requires val_cursor >= val_base
+    ensures !result.ok
+        || (result.next_sp <= 1048576u64 && result.next_free_vals <= 1048576u64 && (1048577u64 * result.next_free_vals + result.next_sp) < (1048577u64 * free_vals + sp)) {
+    let cur_arg: u64 = frame_next_arg[top];
+    let buf_base: u64 = frame_buf_base[top];
+    store_lowered_child_position(arg_buf, buf_base, cur_arg, has_child_pos, child_pos);
+    match {
+        cur_arg < node.arg_count && node.arg_start <= node_args.length && cur_arg < node_args.length - node.arg_start && sp < frame_node.length && sp < frame_next_arg.length && sp < frame_buf_base.length && free_vals > 0u64 -> {
+            let child_node: u64 = node_args[node.arg_start + cur_arg];
+            let child_buf_len: u64 = match child_node < nodes.length && nodes[child_node].kind == SCALAR_DECL_APP {
+                true -> nodes[child_node].arg_count,
+                false -> 0u64
+            };
+            match arg_sp <= arg_buf.length && child_buf_len <= arg_buf.length - arg_sp {
+                false -> lower_scalar_frame_fail(val_cursor, arg_cursor),
+                true -> {
+                    frame_next_arg[top] = cur_arg + 1u64;
+                    frame_node[sp] = child_node;
+                    frame_next_arg[sp] = 0u64;
+                    frame_buf_base[sp] = arg_sp;
+                    LowerScalarFrameStep {
+                        ok: true,
+                        next_sp: sp + 1u64,
+                        next_arg_sp: arg_sp + child_buf_len,
+                        has_child_pos: false,
+                        child_pos: 0u64,
+                        next_val_cursor: val_cursor,
+                        next_arg_cursor: arg_cursor,
+                        next_free_vals: free_vals - 1u64
+                    }
+                }
+            }
+        },
+        cur_arg < node.arg_count -> lower_scalar_frame_fail(val_cursor, arg_cursor),
+        arg_cursor <= out_args.length && node.arg_count <= out_args.length - arg_cursor && val_cursor < out_values.length -> {
+            _ = copy_u64_range_step(arg_buf, buf_base, out_args, arg_cursor, node.arg_count, 0u64);
+            let cursor_position: u64 = val_cursor - val_base;
+            out_values[val_cursor] = ClauseValue {
+                carrier: ClauseCarrier { kind: CARRIER_SCALAR, id: node.scalar_type },
+                op_kind: OP_APPLICATION,
+                scalar_node: 0u64,
+                decl: node.decl,
+                case_id: 0u64,
+                subject: 0u64,
+                arg_start: arg_cursor,
+                arg_count: node.arg_count,
+                input_root: 0u64,
+                input_has_path: false,
+                formal_pos: 0u64
+            };
+            LowerScalarFrameStep {
+                ok: true,
+                next_sp: top,
+                next_arg_sp: buf_base,
+                has_child_pos: true,
+                child_pos: cursor_position,
+                next_val_cursor: val_cursor + 1u64,
+                next_arg_cursor: arg_cursor + node.arg_count,
+                next_free_vals: free_vals
+            }
+        },
+        _ -> lower_scalar_frame_fail(val_cursor, arg_cursor)
+    }
+}
+
 machine lower_scalar_postorder_loop(
     nodes: @[ScalarTermNode],
     node_args: @[u64],
@@ -390,180 +504,111 @@ machine lower_scalar_postorder_loop(
     requires sp <= 1048576u64
     requires free_vals <= 1048576u64
     terminates by 1048577u64 * free_vals + sp {
-    match sp == 0u64 {
-        true -> LowerScalarStepOut {
+    match {
+        sp == 0u64 -> LowerScalarStepOut {
                 ok: has_child_pos,
                 position: child_pos,
                 next_val_cursor: val_cursor,
                 next_arg_cursor: arg_cursor
             },
-        false ->
-            match val_cursor < val_base {
-                true -> lower_fail(val_cursor, arg_cursor),
-                false -> {
-                    let top: u64 = sp - 1u64;
-                    match top < frame_node.length && top < frame_next_arg.length && top < frame_buf_base.length {
-                        true -> {
-                            let node_idx: u64 = frame_node[top];
-                            match node_idx >= nodes.length {
-                                true -> lower_fail(val_cursor, arg_cursor),
-                                false -> {
-                                    let node: ScalarTermNode = nodes[node_idx];
-                                    match node.kind == SCALAR_DECL_APP {
-                                        true -> {
-                                            let cur_arg: u64 = frame_next_arg[top];
-                                            let buf_base: u64 = frame_buf_base[top];
-                                            match has_child_pos && cur_arg > 0u64 {
-                                                true -> {
-                                                    let slot_idx: u64 = cur_arg - 1u64;
-                                                    match slot_idx <= 18446744073709551615u64 - buf_base {
-                                                        true -> {
-                                                            let dst_idx: u64 = buf_base + slot_idx;
-                                                            match dst_idx < arg_buf.length {
-                                                                true -> {
-                                                                    arg_buf[dst_idx] = child_pos;
-                                                                },
-                                                                false -> {}
-                                                            };
-                                                        },
-                                                        false -> {}
-                                                    };
-                                                },
-                                                false -> {}
-                                            };
-                                            match cur_arg < node.arg_count {
-                                                true ->
-                                                    match node.arg_start <= node_args.length && cur_arg < node_args.length - node.arg_start && sp < frame_node.length
-                                                            && sp < frame_next_arg.length && sp < frame_buf_base.length && free_vals > 0u64 {
-                                                        true -> {
-                                                            let child_node: u64 = node_args[node.arg_start + cur_arg];
-                                                            let child_buf_len: u64 = match child_node < nodes.length && nodes[child_node].kind == SCALAR_DECL_APP {
-                                                                true -> nodes[child_node].arg_count,
-                                                                false -> 0u64
-                                                            };
-                                                            match arg_sp <= arg_buf.length && child_buf_len <= arg_buf.length - arg_sp {
-                                                                true -> {
-                                                                    frame_next_arg[top] = cur_arg + 1u64;
-                                                                    frame_node[sp] = child_node;
-                                                                    frame_next_arg[sp] = 0u64;
-                                                                    frame_buf_base[sp] = arg_sp;
-                                                                    lower_scalar_postorder_loop(
-                                                                        nodes,
-                                                                        node_args,
-                                                                        out_values,
-                                                                        out_args,
-                                                                        frame_node,
-                                                                        frame_next_arg,
-                                                                        frame_buf_base,
-                                                                        arg_buf,
-                                                                        sp + 1u64,
-                                                                        arg_sp + child_buf_len,
-                                                                        false,
-                                                                        0u64,
-                                                                        val_base,
-                                                                        val_cursor,
-                                                                        arg_cursor,
-                                                                        free_vals - 1u64
-                                                                    )
-                                                                },
-                                                                false -> lower_fail(val_cursor, arg_cursor)
-                                                            }
-                                                        },
-                                                        false -> lower_fail(val_cursor, arg_cursor)
-                                                    },
-                                                false ->
-                                                    match arg_cursor <= out_args.length && node.arg_count <= out_args.length - arg_cursor && val_cursor < out_values.length {
-                                                        true -> {
-                                                            _ = copy_u64_range_step(arg_buf, buf_base, out_args, arg_cursor, node.arg_count, 0u64);
-                                                            let cursor_position: u64 = val_cursor - val_base;
-                                                            out_values[val_cursor] = ClauseValue {
-                                                                carrier: ClauseCarrier { kind: CARRIER_SCALAR, id: node.scalar_type },
-                                                                op_kind: OP_APPLICATION,
-                                                                scalar_node: 0u64,
-                                                                decl: node.decl,
-                                                                case_id: 0u64,
-                                                                subject: 0u64,
-                                                                arg_start: arg_cursor,
-                                                                arg_count: node.arg_count,
-                                                                input_root: 0u64,
-                                                                input_has_path: false,
-                                                                formal_pos: 0u64
-                                                            };
-                                                            lower_scalar_postorder_loop(
-                                                                nodes,
-                                                                node_args,
-                                                                out_values,
-                                                                out_args,
-                                                                frame_node,
-                                                                frame_next_arg,
-                                                                frame_buf_base,
-                                                                arg_buf,
-                                                                top,
-                                                                buf_base,
-                                                                true,
-                                                                cursor_position,
-                                                                val_base,
-                                                                val_cursor + 1u64,
-                                                                arg_cursor + node.arg_count,
-                                                                free_vals
-                                                            )
-                                                        },
-                                                        false -> lower_fail(val_cursor, arg_cursor)
-                                                    }
-                                            }
-                                        },
-                                        false ->
-                                            match val_cursor < out_values.length {
-                                                true -> {
-                                                    let scan_position: u64 = val_cursor - val_base;
-                                                    out_values[val_cursor] = ClauseValue {
-                                                        carrier: ClauseCarrier { kind: CARRIER_SCALAR, id: node.scalar_type },
-                                                        op_kind: OP_SCALAR,
-                                                        scalar_node: node_idx,
-                                                        decl: ClauseDeclaration {
-                                                            kind: 0u8,
-                                                            decl_id: 0u64,
-                                                            has_supplier: false,
-                                                            supplier: 0u64
-                                                        },
-                                                        case_id: 0u64,
-                                                        subject: 0u64,
-                                                        arg_start: 0u64,
-                                                        arg_count: 0u64,
-                                                        input_root: 0u64,
-                                                        input_has_path: false,
-                                                        formal_pos: 0u64
-                                                    };
-                                                    let restore_arg_sp: u64 = frame_buf_base[top];
-                                                    lower_scalar_postorder_loop(
-                                                        nodes,
-                                                        node_args,
-                                                        out_values,
-                                                        out_args,
-                                                        frame_node,
-                                                        frame_next_arg,
-                                                        frame_buf_base,
-                                                        arg_buf,
-                                                        top,
-                                                        restore_arg_sp,
-                                                        true,
-                                                        scan_position,
-                                                        val_base,
-                                                        val_cursor + 1u64,
-                                                        arg_cursor,
-                                                        free_vals
-                                                    )
-                                                },
-                                                false -> lower_fail(val_cursor, arg_cursor)
-                                            }
-                                    }
-                                }
+        val_cursor < val_base -> lower_fail(val_cursor, arg_cursor),
+        sp - 1u64 < frame_node.length && sp - 1u64 < frame_next_arg.length && sp - 1u64 < frame_buf_base.length -> {
+            let top: u64 = sp - 1u64;
+            let node_idx: u64 = frame_node[top];
+            match node_idx < nodes.length {
+                false -> lower_fail(val_cursor, arg_cursor),
+                true -> {
+                    let node: ScalarTermNode = nodes[node_idx];
+                    match {
+                        node.kind == SCALAR_DECL_APP -> {
+                            let step: LowerScalarFrameStep = lower_scalar_decl_app_frame(
+                                nodes,
+                                node_args,
+                                node,
+                                out_values,
+                                out_args,
+                                frame_node,
+                                frame_next_arg,
+                                frame_buf_base,
+                                arg_buf,
+                                sp,
+                                top,
+                                arg_sp,
+                                has_child_pos,
+                                child_pos,
+                                val_base,
+                                val_cursor,
+                                arg_cursor,
+                                free_vals
+                            );
+                            match step.ok {
+                                false -> lower_fail(step.next_val_cursor, step.next_arg_cursor),
+                                true ->
+                                    lower_scalar_postorder_loop(
+                                        nodes,
+                                        node_args,
+                                        out_values,
+                                        out_args,
+                                        frame_node,
+                                        frame_next_arg,
+                                        frame_buf_base,
+                                        arg_buf,
+                                        step.next_sp,
+                                        step.next_arg_sp,
+                                        step.has_child_pos,
+                                        step.child_pos,
+                                        val_base,
+                                        step.next_val_cursor,
+                                        step.next_arg_cursor,
+                                        step.next_free_vals
+                                    )
                             }
                         },
-                        false -> lower_fail(val_cursor, arg_cursor)
+                        val_cursor < out_values.length -> {
+                            let scan_position: u64 = val_cursor - val_base;
+                            out_values[val_cursor] = ClauseValue {
+                                carrier: ClauseCarrier { kind: CARRIER_SCALAR, id: node.scalar_type },
+                                op_kind: OP_SCALAR,
+                                scalar_node: node_idx,
+                                decl: ClauseDeclaration {
+                                    kind: 0u8,
+                                    decl_id: 0u64,
+                                    has_supplier: false,
+                                    supplier: 0u64
+                                },
+                                case_id: 0u64,
+                                subject: 0u64,
+                                arg_start: 0u64,
+                                arg_count: 0u64,
+                                input_root: 0u64,
+                                input_has_path: false,
+                                formal_pos: 0u64
+                            };
+                            lower_scalar_postorder_loop(
+                                nodes,
+                                node_args,
+                                out_values,
+                                out_args,
+                                frame_node,
+                                frame_next_arg,
+                                frame_buf_base,
+                                arg_buf,
+                                top,
+                                frame_buf_base[top],
+                                true,
+                                scan_position,
+                                val_base,
+                                val_cursor + 1u64,
+                                arg_cursor,
+                                free_vals
+                            )
+                        },
+                        _ -> lower_fail(val_cursor, arg_cursor)
                     }
                 }
             }
+        },
+        _ -> lower_fail(val_cursor, arg_cursor)
     }
 }
 
@@ -734,6 +779,306 @@ machine slot_arg_budget(
     }
 }
 
+data CopyIdentityFrameStep [copy] {
+    ok: bool8;
+    next_sp: u64;
+    next_val_cursor: u64;
+    next_arg_cursor: u64;
+    next_rem_unstarted: u64;
+    next_rem_stack_args: u64;
+}
+
+machine copy_identity_frame_fail(
+    val_cursor: u64,
+    arg_cursor: u64
+) -> CopyIdentityFrameStep
+    ensures !result.ok {
+    CopyIdentityFrameStep {
+        ok: false,
+        next_sp: 0u64,
+        next_val_cursor: val_cursor,
+        next_arg_cursor: arg_cursor,
+        next_rem_unstarted: 0u64,
+        next_rem_stack_args: 0u64
+    }
+}
+
+machine try_push_identity_child_slot(
+    in_values: @[ClauseValue],
+    span: ClauseIdentitySpan,
+    frame_slot: @mutable [u64],
+    frame_next_arg: @mutable [u64],
+    sp: u64,
+    child_slot: u64,
+    val_cursor: u64,
+    arg_cursor: u64,
+    rem_unstarted: u64,
+    rem_stack_args: u64
+) -> CopyIdentityFrameStep
+    requires frame_slot.length <= 1048576u64
+    requires frame_slot.length == frame_next_arg.length
+    requires sp <= frame_slot.length && sp <= 1048576u64
+    requires rem_unstarted <= 1048576u64 && rem_stack_args <= 1048576u64
+    ensures !result.ok
+        || (result.next_sp <= frame_slot.length && result.next_sp <= 1048576u64 && result.next_rem_unstarted <= 1048576u64 && result.next_rem_stack_args <= 1048576u64 && (2097154u64 * result.next_rem_unstarted + result.next_rem_stack_args + result.next_sp) < (2097154u64 * rem_unstarted + rem_stack_args + sp)) {
+    match sp < frame_slot.length && rem_unstarted > 0u64 && rem_stack_args > 0u64 && !slot_on_stack_loop(@frame_slot[..], sp, child_slot, 0u64) {
+        false -> copy_identity_frame_fail(val_cursor, arg_cursor),
+        true -> {
+            let after_arg: u64 = rem_stack_args - 1u64;
+            let child_budget: u64 = slot_arg_budget(in_values, span, child_slot);
+            let next_unstarted: u64 = rem_unstarted - 1u64;
+            let next_sp: u64 = sp + 1u64;
+            match child_budget <= 1048576u64 - after_arg {
+                false -> copy_identity_frame_fail(val_cursor, arg_cursor),
+                true -> {
+                    let next_args: u64 = after_arg + child_budget;
+                    match (2097154u64 * next_unstarted + next_args + next_sp) < (2097154u64 * rem_unstarted + rem_stack_args + sp) {
+                        false -> copy_identity_frame_fail(val_cursor, arg_cursor),
+                        true -> {
+                            frame_slot[sp] = child_slot;
+                            frame_next_arg[sp] = 0u64;
+                            CopyIdentityFrameStep {
+                                ok: true,
+                                next_sp: next_sp,
+                                next_val_cursor: val_cursor,
+                                next_arg_cursor: arg_cursor,
+                                next_rem_unstarted: next_unstarted,
+                                next_rem_stack_args: next_args
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine step_copy_identity_app_or_cons(
+    in_values: @[ClauseValue],
+    in_args: @[u64],
+    span: ClauseIdentitySpan,
+    value: ClauseValue,
+    slot: u64,
+    out_values: @mutable [ClauseValue],
+    out_args: @mutable [u64],
+    remap_present: @mutable [bool8],
+    remap_pos: @mutable [u64],
+    frame_slot: @mutable [u64],
+    frame_next_arg: @mutable [u64],
+    sp: u64,
+    top: u64,
+    val_base: u64,
+    val_cursor: u64,
+    arg_cursor: u64,
+    rem_unstarted: u64,
+    rem_stack_args: u64
+) -> CopyIdentityFrameStep
+    requires frame_slot.length <= 1048576u64 && frame_slot.length == frame_next_arg.length
+    requires sp > 0u64 && top == sp - 1u64 && sp <= frame_slot.length && sp <= 1048576u64
+    requires slot < remap_present.length && slot < remap_pos.length
+    requires val_cursor >= val_base
+    requires rem_unstarted <= 1048576u64 && rem_stack_args <= 1048576u64
+    ensures !result.ok
+        || (result.next_sp <= frame_slot.length && result.next_sp <= 1048576u64 && result.next_rem_unstarted <= 1048576u64 && result.next_rem_stack_args <= 1048576u64 && (2097154u64 * result.next_rem_unstarted + result.next_rem_stack_args + result.next_sp) < (2097154u64 * rem_unstarted + rem_stack_args + sp)) {
+    let cur_arg: u64 = frame_next_arg[top];
+    match {
+        cur_arg < value.arg_count && value.arg_start <= in_args.length && cur_arg < in_args.length - value.arg_start && rem_stack_args > 0u64 -> {
+            let arg_slot: u64 = in_args[value.arg_start + cur_arg];
+            frame_next_arg[top] = cur_arg + 1u64;
+            let need_push: bool8 = arg_slot >= remap_present.length || !remap_present[arg_slot];
+            match need_push {
+                true ->
+                    try_push_identity_child_slot(
+                        in_values,
+                        span,
+                        frame_slot,
+                        frame_next_arg,
+                        sp,
+                        arg_slot,
+                        val_cursor,
+                        arg_cursor,
+                        rem_unstarted,
+                        rem_stack_args
+                    ),
+                false ->
+                    CopyIdentityFrameStep {
+                        ok: true,
+                        next_sp: sp,
+                        next_val_cursor: val_cursor,
+                        next_arg_cursor: arg_cursor,
+                        next_rem_unstarted: rem_unstarted,
+                        next_rem_stack_args: rem_stack_args - 1u64
+                    }
+            }
+        },
+        cur_arg < value.arg_count -> copy_identity_frame_fail(val_cursor, arg_cursor),
+        arg_cursor <= out_args.length && value.arg_count <= out_args.length - arg_cursor && val_cursor < out_values.length -> {
+            _ = copy_remapped_args_step(in_args, value.arg_start, remap_pos, out_args, arg_cursor, value.arg_count, 0u64);
+            let cursor_position: u64 = val_cursor - val_base;
+            out_values[val_cursor] = ClauseValue {
+                carrier: value.carrier,
+                op_kind: value.op_kind,
+                scalar_node: value.scalar_node,
+                decl: value.decl,
+                case_id: value.case_id,
+                subject: value.subject,
+                arg_start: arg_cursor,
+                arg_count: value.arg_count,
+                input_root: value.input_root,
+                input_has_path: value.input_has_path,
+                formal_pos: value.formal_pos
+            };
+            remap_present[slot] = true;
+            remap_pos[slot] = cursor_position;
+            CopyIdentityFrameStep {
+                ok: true,
+                next_sp: top,
+                next_val_cursor: val_cursor + 1u64,
+                next_arg_cursor: arg_cursor + value.arg_count,
+                next_rem_unstarted: rem_unstarted,
+                next_rem_stack_args: rem_stack_args
+            }
+        },
+        _ -> copy_identity_frame_fail(val_cursor, arg_cursor)
+    }
+}
+
+machine step_copy_identity_value(
+    in_values: @[ClauseValue],
+    in_args: @[u64],
+    nodes: @[ScalarTermNode],
+    node_args: @[u64],
+    span: ClauseIdentitySpan,
+    slot: u64,
+    out_values: @mutable [ClauseValue],
+    out_args: @mutable [u64],
+    remap_present: @mutable [bool8],
+    remap_pos: @mutable [u64],
+    frame_slot: @mutable [u64],
+    frame_next_arg: @mutable [u64],
+    scalar_frame_node: @mutable [u64],
+    scalar_frame_next_arg: @mutable [u64],
+    scalar_frame_buf_base: @mutable [u64],
+    scalar_arg_buf: @mutable [u64],
+    sp: u64,
+    top: u64,
+    val_base: u64,
+    val_cursor: u64,
+    arg_cursor: u64,
+    rem_unstarted: u64,
+    rem_stack_args: u64
+) -> CopyIdentityFrameStep
+    requires frame_slot.length <= 1048576u64 && frame_slot.length == frame_next_arg.length
+    requires sp > 0u64 && top == sp - 1u64 && sp <= frame_slot.length && sp <= 1048576u64
+    requires slot < span.value_count && slot < remap_present.length && slot < remap_pos.length
+    requires span.value_start <= in_values.length && slot < in_values.length - span.value_start
+    requires val_cursor >= val_base
+    requires rem_unstarted <= 1048576u64 && rem_stack_args <= 1048576u64
+    ensures !result.ok
+        || (result.next_sp <= frame_slot.length && result.next_sp <= 1048576u64 && result.next_rem_unstarted <= 1048576u64 && result.next_rem_stack_args <= 1048576u64 && (2097154u64 * result.next_rem_unstarted + result.next_rem_stack_args + result.next_sp) < (2097154u64 * rem_unstarted + rem_stack_args + sp)) {
+    let value: ClauseValue = in_values[span.value_start + slot];
+    let subj: u64 = value.subject;
+    let subj_done: bool8 = subj < remap_present.length && remap_present[subj];
+    match {
+        value.op_kind == OP_SCALAR && has_declaration_application(nodes, value.scalar_node) -> {
+            let lowered: LowerScalarStepOut = lower_scalar_identity_term_step(
+                nodes,
+                node_args,
+                value.scalar_node,
+                out_values,
+                out_args,
+                val_base,
+                val_cursor,
+                arg_cursor,
+                scalar_frame_node,
+                scalar_frame_next_arg,
+                scalar_frame_buf_base,
+                scalar_arg_buf
+            );
+            match lowered.ok {
+                false -> copy_identity_frame_fail(lowered.next_val_cursor, lowered.next_arg_cursor),
+                true -> {
+                    remap_present[slot] = true;
+                    remap_pos[slot] = lowered.position;
+                    CopyIdentityFrameStep {
+                        ok: true,
+                        next_sp: top,
+                        next_val_cursor: lowered.next_val_cursor,
+                        next_arg_cursor: lowered.next_arg_cursor,
+                        next_rem_unstarted: rem_unstarted,
+                        next_rem_stack_args: rem_stack_args
+                    }
+                }
+            }
+        },
+        value.op_kind == OP_APPLICATION || value.op_kind == OP_CONSTRUCTION ->
+            step_copy_identity_app_or_cons(
+                in_values,
+                in_args,
+                span,
+                value,
+                slot,
+                out_values,
+                out_args,
+                remap_present,
+                remap_pos,
+                frame_slot,
+                frame_next_arg,
+                sp,
+                top,
+                val_base,
+                val_cursor,
+                arg_cursor,
+                rem_unstarted,
+                rem_stack_args
+            ),
+        value.op_kind == OP_CASE_TEST && !subj_done ->
+            try_push_identity_child_slot(in_values, span, frame_slot, frame_next_arg, sp, subj, val_cursor, arg_cursor, rem_unstarted, rem_stack_args),
+        value.op_kind == OP_CASE_TEST && subj < remap_pos.length && val_cursor < out_values.length -> {
+            let scan_position: u64 = val_cursor - val_base;
+            out_values[val_cursor] = ClauseValue {
+                carrier: value.carrier,
+                op_kind: OP_CASE_TEST,
+                scalar_node: 0u64,
+                decl: value.decl,
+                case_id: value.case_id,
+                subject: remap_pos[subj],
+                arg_start: 0u64,
+                arg_count: 0u64,
+                input_root: 0u64,
+                input_has_path: false,
+                formal_pos: 0u64
+            };
+            remap_present[slot] = true;
+            remap_pos[slot] = scan_position;
+            CopyIdentityFrameStep {
+                ok: true,
+                next_sp: top,
+                next_val_cursor: val_cursor + 1u64,
+                next_arg_cursor: arg_cursor,
+                next_rem_unstarted: rem_unstarted,
+                next_rem_stack_args: rem_stack_args
+            }
+        },
+        value.op_kind == OP_CASE_TEST -> copy_identity_frame_fail(val_cursor, arg_cursor),
+        val_cursor < out_values.length -> {
+            let byte_position: u64 = val_cursor - val_base;
+            out_values[val_cursor] = value;
+            remap_present[slot] = true;
+            remap_pos[slot] = byte_position;
+            CopyIdentityFrameStep {
+                ok: true,
+                next_sp: top,
+                next_val_cursor: val_cursor + 1u64,
+                next_arg_cursor: arg_cursor,
+                next_rem_unstarted: rem_unstarted,
+                next_rem_stack_args: rem_stack_args
+            }
+        },
+        _ -> copy_identity_frame_fail(val_cursor, arg_cursor)
+    }
+}
+
 machine copy_identity_postorder_loop(
     in_values: @[ClauseValue],
     in_args: @[u64],
@@ -765,399 +1110,103 @@ machine copy_identity_postorder_loop(
     requires rem_unstarted <= 1048576u64
     requires rem_stack_args <= 1048576u64
     terminates by 2097154u64 * rem_unstarted + rem_stack_args + sp {
-    match sp == 0u64 {
-        true ->
-            match root_slot < remap_present.length && root_slot < remap_pos.length && remap_present[root_slot] {
-                true -> LowerScalarStepOut {
-                        ok: true,
-                        position: remap_pos[root_slot],
-                        next_val_cursor: val_cursor,
-                        next_arg_cursor: arg_cursor
-                    },
-                false -> lower_fail(val_cursor, arg_cursor)
+    match {
+        sp == 0u64 && root_slot < remap_present.length && root_slot < remap_pos.length && remap_present[root_slot] ->
+            LowerScalarStepOut {
+                ok: true,
+                position: remap_pos[root_slot],
+                next_val_cursor: val_cursor,
+                next_arg_cursor: arg_cursor
             },
-        false ->
-            match val_cursor < val_base {
-                true -> lower_fail(val_cursor, arg_cursor),
-                false -> {
-                    let top: u64 = sp - 1u64;
-                    let slot: u64 = frame_slot[top];
-                    match slot >= span.value_count || slot >= remap_present.length || slot >= remap_pos.length || span.value_start > in_values.length
-                            || slot >= in_values.length - span.value_start {
-                        true -> lower_fail(val_cursor, arg_cursor),
-                        false ->
-                            match remap_present[slot] {
-                                true ->
-                                    copy_identity_postorder_loop(
-                                        in_values,
-                                        in_args,
-                                        nodes,
-                                        node_args,
-                                        span,
-                                        out_values,
-                                        out_args,
-                                        remap_present,
-                                        remap_pos,
-                                        frame_slot,
-                                        frame_next_arg,
-                                        scalar_frame_node,
-                                        scalar_frame_next_arg,
-                                        scalar_frame_buf_base,
-                                        scalar_arg_buf,
-                                        top,
-                                        root_slot,
-                                        val_base,
-                                        val_cursor,
-                                        arg_cursor,
-                                        rem_unstarted,
-                                        rem_stack_args
-                                    ),
-                                false -> {
-                                    let value: ClauseValue = in_values[span.value_start + slot];
-                                    match value.op_kind == OP_SCALAR && has_declaration_application(nodes, value.scalar_node) {
-                                        true -> {
-                                            let lowered: LowerScalarStepOut = lower_scalar_identity_term_step(
-                                                nodes,
-                                                node_args,
-                                                value.scalar_node,
-                                                out_values,
-                                                out_args,
-                                                val_base,
-                                                val_cursor,
-                                                arg_cursor,
-                                                scalar_frame_node,
-                                                scalar_frame_next_arg,
-                                                scalar_frame_buf_base,
-                                                scalar_arg_buf
-                                            );
-                                            match lowered.ok {
-                                                true -> {
-                                                    remap_present[slot] = true;
-                                                    remap_pos[slot] = lowered.position;
-                                                    copy_identity_postorder_loop(
-                                                        in_values,
-                                                        in_args,
-                                                        nodes,
-                                                        node_args,
-                                                        span,
-                                                        out_values,
-                                                        out_args,
-                                                        remap_present,
-                                                        remap_pos,
-                                                        frame_slot,
-                                                        frame_next_arg,
-                                                        scalar_frame_node,
-                                                        scalar_frame_next_arg,
-                                                        scalar_frame_buf_base,
-                                                        scalar_arg_buf,
-                                                        top,
-                                                        root_slot,
-                                                        val_base,
-                                                        lowered.next_val_cursor,
-                                                        lowered.next_arg_cursor,
-                                                        rem_unstarted,
-                                                        rem_stack_args
-                                                    )
-                                                },
-                                                false -> lowered
-                                            }
-                                        },
-                                        false ->
-                                            match value.op_kind == OP_APPLICATION || value.op_kind == OP_CONSTRUCTION {
-                                                true -> {
-                                                    let cur_arg: u64 = frame_next_arg[top];
-                                                    match cur_arg < value.arg_count {
-                                                        true ->
-                                                            match value.arg_start <= in_args.length && cur_arg < in_args.length - value.arg_start
-                                                                    && rem_stack_args > 0u64 {
-                                                                true -> {
-                                                                    let arg_slot: u64 = in_args[value.arg_start + cur_arg];
-                                                                    frame_next_arg[top] = cur_arg + 1u64;
-                                                                    let after_arg: u64 = rem_stack_args - 1u64;
-                                                                    let need_push: bool8 = arg_slot >= remap_present.length || !remap_present[arg_slot];
-                                                                    match need_push {
-                                                                        true ->
-                                                                            match sp < frame_slot.length && rem_unstarted > 0u64 && !slot_on_stack_loop(
-                                                                                    @frame_slot[..],
-                                                                                    sp,
-                                                                                    arg_slot,
-                                                                                    0u64
-                                                                                ) {
-                                                                                false -> lower_fail(val_cursor, arg_cursor),
-                                                                                true -> {
-                                                                                    let child_b: u64 = slot_arg_budget(in_values, span, arg_slot);
-                                                                                    let next_unstarted: u64 = rem_unstarted - 1u64;
-                                                                                    let next_sp: u64 = sp + 1u64;
-                                                                                    match child_b <= 1048576u64 - after_arg {
-                                                                                        false -> lower_fail(val_cursor, arg_cursor),
-                                                                                        true -> {
-                                                                                            let next_args: u64 = after_arg + child_b;
-                                                                                            match (2097154u64 * next_unstarted + next_args + next_sp) < (2097154u64 * rem_unstarted + rem_stack_args + sp) {
-                                                                                                false -> lower_fail(val_cursor, arg_cursor),
-                                                                                                true -> {
-                                                                                                    frame_slot[sp] = arg_slot;
-                                                                                                    frame_next_arg[sp] = 0u64;
-                                                                                                    copy_identity_postorder_loop(
-                                                                                                        in_values,
-                                                                                                        in_args,
-                                                                                                        nodes,
-                                                                                                        node_args,
-                                                                                                        span,
-                                                                                                        out_values,
-                                                                                                        out_args,
-                                                                                                        remap_present,
-                                                                                                        remap_pos,
-                                                                                                        frame_slot,
-                                                                                                        frame_next_arg,
-                                                                                                        scalar_frame_node,
-                                                                                                        scalar_frame_next_arg,
-                                                                                                        scalar_frame_buf_base,
-                                                                                                        scalar_arg_buf,
-                                                                                                        next_sp,
-                                                                                                        root_slot,
-                                                                                                        val_base,
-                                                                                                        val_cursor,
-                                                                                                        arg_cursor,
-                                                                                                        next_unstarted,
-                                                                                                        next_args
-                                                                                                    )
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            },
-                                                                        false ->
-                                                                            copy_identity_postorder_loop(
-                                                                                in_values,
-                                                                                in_args,
-                                                                                nodes,
-                                                                                node_args,
-                                                                                span,
-                                                                                out_values,
-                                                                                out_args,
-                                                                                remap_present,
-                                                                                remap_pos,
-                                                                                frame_slot,
-                                                                                frame_next_arg,
-                                                                                scalar_frame_node,
-                                                                                scalar_frame_next_arg,
-                                                                                scalar_frame_buf_base,
-                                                                                scalar_arg_buf,
-                                                                                sp,
-                                                                                root_slot,
-                                                                                val_base,
-                                                                                val_cursor,
-                                                                                arg_cursor,
-                                                                                rem_unstarted,
-                                                                                after_arg
-                                                                            )
-                                                                    }
-                                                                },
-                                                                false -> lower_fail(val_cursor, arg_cursor)
-                                                            },
-                                                        false ->
-                                                            match arg_cursor <= out_args.length && value.arg_count <= out_args.length - arg_cursor
-                                                                    && val_cursor < out_values.length {
-                                                                true -> {
-                                                                    _ = copy_remapped_args_step(
-                                                                        in_args,
-                                                                        value.arg_start,
-                                                                        remap_pos,
-                                                                        out_args,
-                                                                        arg_cursor,
-                                                                        value.arg_count,
-                                                                        0u64
-                                                                    );
-                                                                    let cursor_position: u64 = val_cursor - val_base;
-                                                                    out_values[val_cursor] = ClauseValue {
-                                                                        carrier: value.carrier,
-                                                                        op_kind: value.op_kind,
-                                                                        scalar_node: value.scalar_node,
-                                                                        decl: value.decl,
-                                                                        case_id: value.case_id,
-                                                                        subject: value.subject,
-                                                                        arg_start: arg_cursor,
-                                                                        arg_count: value.arg_count,
-                                                                        input_root: value.input_root,
-                                                                        input_has_path: value.input_has_path,
-                                                                        formal_pos: value.formal_pos
-                                                                    };
-                                                                    remap_present[slot] = true;
-                                                                    remap_pos[slot] = cursor_position;
-                                                                    copy_identity_postorder_loop(
-                                                                        in_values,
-                                                                        in_args,
-                                                                        nodes,
-                                                                        node_args,
-                                                                        span,
-                                                                        out_values,
-                                                                        out_args,
-                                                                        remap_present,
-                                                                        remap_pos,
-                                                                        frame_slot,
-                                                                        frame_next_arg,
-                                                                        scalar_frame_node,
-                                                                        scalar_frame_next_arg,
-                                                                        scalar_frame_buf_base,
-                                                                        scalar_arg_buf,
-                                                                        top,
-                                                                        root_slot,
-                                                                        val_base,
-                                                                        val_cursor + 1u64,
-                                                                        arg_cursor + value.arg_count,
-                                                                        rem_unstarted,
-                                                                        rem_stack_args
-                                                                    )
-                                                                },
-                                                                false -> lower_fail(val_cursor, arg_cursor)
-                                                            }
-                                                    }
-                                                },
-                                                false ->
-                                                    match value.op_kind == OP_CASE_TEST {
-                                                        true -> {
-                                                            let subj: u64 = value.subject;
-                                                            let subj_done: bool8 = subj < remap_present.length && remap_present[subj];
-                                                            match !subj_done {
-                                                                true ->
-                                                                    match sp < frame_slot.length && rem_unstarted > 0u64 && rem_stack_args > 0u64
-                                                                            && !slot_on_stack_loop(@frame_slot[..], sp, subj, 0u64) {
-                                                                        true -> {
-                                                                            let after_arg: u64 = rem_stack_args - 1u64;
-                                                                            let child_b: u64 = slot_arg_budget(in_values, span, subj);
-                                                                            let next_unstarted: u64 = rem_unstarted - 1u64;
-                                                                            let next_sp: u64 = sp + 1u64;
-                                                                            match child_b <= 1048576u64 - after_arg {
-                                                                                false -> lower_fail(val_cursor, arg_cursor),
-                                                                                true -> {
-                                                                                    let next_args: u64 = after_arg + child_b;
-                                                                                    match (2097154u64 * next_unstarted + next_args + next_sp) < (2097154u64 * rem_unstarted + rem_stack_args + sp) {
-                                                                                        false -> lower_fail(val_cursor, arg_cursor),
-                                                                                        true -> {
-                                                                                            frame_slot[sp] = subj;
-                                                                                            frame_next_arg[sp] = 0u64;
-                                                                                            copy_identity_postorder_loop(
-                                                                                                in_values,
-                                                                                                in_args,
-                                                                                                nodes,
-                                                                                                node_args,
-                                                                                                span,
-                                                                                                out_values,
-                                                                                                out_args,
-                                                                                                remap_present,
-                                                                                                remap_pos,
-                                                                                                frame_slot,
-                                                                                                frame_next_arg,
-                                                                                                scalar_frame_node,
-                                                                                                scalar_frame_next_arg,
-                                                                                                scalar_frame_buf_base,
-                                                                                                scalar_arg_buf,
-                                                                                                next_sp,
-                                                                                                root_slot,
-                                                                                                val_base,
-                                                                                                val_cursor,
-                                                                                                arg_cursor,
-                                                                                                next_unstarted,
-                                                                                                next_args
-                                                                                            )
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        },
-                                                                        false -> lower_fail(val_cursor, arg_cursor)
-                                                                    },
-                                                                false ->
-                                                                    match subj < remap_pos.length && val_cursor < out_values.length {
-                                                                        true -> {
-                                                                            let scan_position: u64 = val_cursor - val_base;
-                                                                            out_values[val_cursor] = ClauseValue {
-                                                                                carrier: value.carrier,
-                                                                                op_kind: OP_CASE_TEST,
-                                                                                scalar_node: 0u64,
-                                                                                decl: value.decl,
-                                                                                case_id: value.case_id,
-                                                                                subject: remap_pos[subj],
-                                                                                arg_start: 0u64,
-                                                                                arg_count: 0u64,
-                                                                                input_root: 0u64,
-                                                                                input_has_path: false,
-                                                                                formal_pos: 0u64
-                                                                            };
-                                                                            remap_present[slot] = true;
-                                                                            remap_pos[slot] = scan_position;
-                                                                            copy_identity_postorder_loop(
-                                                                                in_values,
-                                                                                in_args,
-                                                                                nodes,
-                                                                                node_args,
-                                                                                span,
-                                                                                out_values,
-                                                                                out_args,
-                                                                                remap_present,
-                                                                                remap_pos,
-                                                                                frame_slot,
-                                                                                frame_next_arg,
-                                                                                scalar_frame_node,
-                                                                                scalar_frame_next_arg,
-                                                                                scalar_frame_buf_base,
-                                                                                scalar_arg_buf,
-                                                                                top,
-                                                                                root_slot,
-                                                                                val_base,
-                                                                                val_cursor + 1u64,
-                                                                                arg_cursor,
-                                                                                rem_unstarted,
-                                                                                rem_stack_args
-                                                                            )
-                                                                        },
-                                                                        false -> lower_fail(val_cursor, arg_cursor)
-                                                                    }
-                                                            }
-                                                        },
-                                                        false ->
-                                                            match val_cursor < out_values.length {
-                                                                true -> {
-                                                                    let byte_position: u64 = val_cursor - val_base;
-                                                                    out_values[val_cursor] = value;
-                                                                    remap_present[slot] = true;
-                                                                    remap_pos[slot] = byte_position;
-                                                                    copy_identity_postorder_loop(
-                                                                        in_values,
-                                                                        in_args,
-                                                                        nodes,
-                                                                        node_args,
-                                                                        span,
-                                                                        out_values,
-                                                                        out_args,
-                                                                        remap_present,
-                                                                        remap_pos,
-                                                                        frame_slot,
-                                                                        frame_next_arg,
-                                                                        scalar_frame_node,
-                                                                        scalar_frame_next_arg,
-                                                                        scalar_frame_buf_base,
-                                                                        scalar_arg_buf,
-                                                                        top,
-                                                                        root_slot,
-                                                                        val_base,
-                                                                        val_cursor + 1u64,
-                                                                        arg_cursor,
-                                                                        rem_unstarted,
-                                                                        rem_stack_args
-                                                                    )
-                                                                },
-                                                                false -> lower_fail(val_cursor, arg_cursor)
-                                                            }
-                                                    }
-                                            }
-                                    }
-                                }
-                            }
+        sp == 0u64 || val_cursor < val_base -> lower_fail(val_cursor, arg_cursor),
+        _ -> {
+            let top: u64 = sp - 1u64;
+            let slot: u64 = frame_slot[top];
+            match {
+                slot >= span.value_count || slot >= remap_present.length || slot >= remap_pos.length || span.value_start > in_values.length || slot >= in_values.length - span.value_start ->
+                    lower_fail(val_cursor, arg_cursor),
+                remap_present[slot] ->
+                    copy_identity_postorder_loop(
+                        in_values,
+                        in_args,
+                        nodes,
+                        node_args,
+                        span,
+                        out_values,
+                        out_args,
+                        remap_present,
+                        remap_pos,
+                        frame_slot,
+                        frame_next_arg,
+                        scalar_frame_node,
+                        scalar_frame_next_arg,
+                        scalar_frame_buf_base,
+                        scalar_arg_buf,
+                        top,
+                        root_slot,
+                        val_base,
+                        val_cursor,
+                        arg_cursor,
+                        rem_unstarted,
+                        rem_stack_args
+                    ),
+                _ -> {
+                    let step: CopyIdentityFrameStep = step_copy_identity_value(
+                        in_values,
+                        in_args,
+                        nodes,
+                        node_args,
+                        span,
+                        slot,
+                        out_values,
+                        out_args,
+                        remap_present,
+                        remap_pos,
+                        frame_slot,
+                        frame_next_arg,
+                        scalar_frame_node,
+                        scalar_frame_next_arg,
+                        scalar_frame_buf_base,
+                        scalar_arg_buf,
+                        sp,
+                        top,
+                        val_base,
+                        val_cursor,
+                        arg_cursor,
+                        rem_unstarted,
+                        rem_stack_args
+                    );
+                    match step.ok {
+                        false -> lower_fail(step.next_val_cursor, step.next_arg_cursor),
+                        true ->
+                            copy_identity_postorder_loop(
+                                in_values,
+                                in_args,
+                                nodes,
+                                node_args,
+                                span,
+                                out_values,
+                                out_args,
+                                remap_present,
+                                remap_pos,
+                                frame_slot,
+                                frame_next_arg,
+                                scalar_frame_node,
+                                scalar_frame_next_arg,
+                                scalar_frame_buf_base,
+                                scalar_arg_buf,
+                                step.next_sp,
+                                root_slot,
+                                val_base,
+                                step.next_val_cursor,
+                                step.next_arg_cursor,
+                                step.next_rem_unstarted,
+                                step.next_rem_stack_args
+                            )
                     }
                 }
             }
+        }
     }
 }
 
@@ -1876,6 +1925,120 @@ machine compact_named_scalars_flags_step(
     }
 }
 
+machine bind_law_formal_carrier(
+    values: @mutable [ClauseValue],
+    value_index: u64,
+    value: ClauseValue,
+    formal_position: u64,
+    formal_present: @mutable [bool8],
+    formal_carriers: @mutable [ClauseCarrier]
+) -> bool8
+    requires value_index < values.length
+    requires formal_position < formal_present.length
+    requires formal_position < formal_carriers.length {
+    match formal_present[formal_position] && !carrier_eq(formal_carriers[formal_position], value.carrier) {
+        true -> false,
+        false -> {
+            formal_present[formal_position] = true;
+            formal_carriers[formal_position] = value.carrier;
+            values[value_index] = ClauseValue {
+                carrier: value.carrier,
+                op_kind: OP_FORMAL,
+                scalar_node: 0u64,
+                decl: value.decl,
+                case_id: 0u64,
+                subject: 0u64,
+                arg_start: 0u64,
+                arg_count: 0u64,
+                input_root: 0u64,
+                input_has_path: false,
+                formal_pos: formal_position
+            };
+            true
+        }
+    }
+}
+
+machine rewrite_one_law_scalar_value(
+    values: @mutable [ClauseValue],
+    value_index: u64,
+    value: ClauseValue,
+    nodes: @[ScalarTermNode],
+    node_args: @[u64],
+    struct_count: u64,
+    named_scalars: @[u64],
+    named_scalar_count: u64,
+    formal_present: @mutable [bool8],
+    formal_carriers: @mutable [ClauseCarrier],
+    mentions_stack: @mutable [u64],
+    mentions_visited: @mutable [bool8]
+) -> bool8
+    requires value_index < values.length {
+    match value.scalar_node < nodes.length {
+        false -> false,
+        true -> {
+            let node: ScalarTermNode = nodes[value.scalar_node];
+            match node.kind == SCALAR_VALUE {
+                false -> !mentions_value_slice(nodes, node_args, value.scalar_node, mentions_stack, mentions_visited),
+                true -> {
+                    let scalar_offset: u64 = find_u64_in_slice_step(named_scalars, 0u64, named_scalar_count, node.value_id, 0u64);
+                    match scalar_offset < named_scalar_count && struct_count <= formal_present.length && scalar_offset < formal_present.length - struct_count
+                            && struct_count <= formal_carriers.length && scalar_offset < formal_carriers.length - struct_count {
+                        false -> false,
+                        true -> bind_law_formal_carrier(values, value_index, value, struct_count + scalar_offset, formal_present, formal_carriers)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine rewrite_one_law_value(
+    values: @mutable [ClauseValue],
+    value_index: u64,
+    nodes: @[ScalarTermNode],
+    node_args: @[u64],
+    structural_params: @[u64],
+    struct_start: u64,
+    struct_count: u64,
+    named_scalars: @[u64],
+    named_scalar_count: u64,
+    formal_present: @mutable [bool8],
+    formal_carriers: @mutable [ClauseCarrier],
+    mentions_stack: @mutable [u64],
+    mentions_visited: @mutable [bool8]
+) -> bool8
+    requires value_index < values.length {
+    let value: ClauseValue = values[value_index];
+    match {
+        value.op_kind == OP_INPUT && value.input_has_path -> false,
+        value.op_kind == OP_INPUT -> {
+            let formal_position: u64 = find_u64_in_slice_step(structural_params, struct_start, struct_count, value.input_root, 0u64);
+            match formal_position < struct_count && formal_position < formal_present.length && formal_position < formal_carriers.length {
+                false -> false,
+                true -> bind_law_formal_carrier(values, value_index, value, formal_position, formal_present, formal_carriers)
+            }
+        },
+        value.op_kind == OP_SCALAR ->
+            rewrite_one_law_scalar_value(
+                values,
+                value_index,
+                value,
+                nodes,
+                node_args,
+                struct_count,
+                named_scalars,
+                named_scalar_count,
+                formal_present,
+                formal_carriers,
+                mentions_stack,
+                mentions_visited
+            ),
+        value.op_kind == OP_FORMAL || value.op_kind == OP_PROJECTED_INPUT -> false,
+        _ -> true
+    }
+}
+
 machine rewrite_law_values_step(
     values: @mutable [ClauseValue],
     val_start: u64,
@@ -1895,174 +2058,47 @@ machine rewrite_law_values_step(
 ) -> bool8
     requires offset <= val_count
     terminates by val_count - offset {
-    match offset == val_count {
-        true -> true,
-        false ->
-            match val_start <= values.length && offset < values.length - val_start {
-                true -> {
-                    let value: ClauseValue = values[val_start + offset];
-                    match value.op_kind == OP_INPUT {
-                        true ->
-                            match value.input_has_path {
-                                true -> false,
-                                false -> {
-                                    let position: u64 = find_u64_in_slice_step(structural_params, struct_start, struct_count, value.input_root, 0u64);
-                                    match position < struct_count && position < formal_present.length && position < formal_carriers.length {
-                                        true -> {
-                                            let clash: bool8 = formal_present[position] && !carrier_eq(formal_carriers[position], value.carrier);
-                                            match clash {
-                                                true -> false,
-                                                false -> {
-                                                    formal_present[position] = true;
-                                                    formal_carriers[position] = value.carrier;
-                                                    values[val_start + offset] = ClauseValue {
-                                                        carrier: value.carrier,
-                                                        op_kind: OP_FORMAL,
-                                                        scalar_node: 0u64,
-                                                        decl: value.decl,
-                                                        case_id: 0u64,
-                                                        subject: 0u64,
-                                                        arg_start: 0u64,
-                                                        arg_count: 0u64,
-                                                        input_root: 0u64,
-                                                        input_has_path: false,
-                                                        formal_pos: position
-                                                    };
-                                                    rewrite_law_values_step(
-                                                        values,
-                                                        val_start,
-                                                        val_count,
-                                                        nodes,
-                                                        node_args,
-                                                        structural_params,
-                                                        struct_start,
-                                                        struct_count,
-                                                        named_scalars,
-                                                        named_scalar_count,
-                                                        formal_present,
-                                                        formal_carriers,
-                                                        mentions_stack,
-                                                        mentions_visited,
-                                                        offset + 1u64
-                                                    )
-                                                }
-                                            }
-                                        },
-                                        false -> false
-                                    }
-                                }
-                            },
-                        false ->
-                            match value.op_kind == OP_SCALAR {
-                                true ->
-                                    match value.scalar_node < nodes.length {
-                                        true -> {
-                                            let node: ScalarTermNode = nodes[value.scalar_node];
-                                            match node.kind == SCALAR_VALUE {
-                                                true -> {
-                                                    let rel: u64 = find_u64_in_slice_step(named_scalars, 0u64, named_scalar_count, node.value_id, 0u64);
-                                                    match rel < named_scalar_count && struct_count <= formal_present.length && rel < formal_present.length - struct_count
-                                                            && struct_count <= formal_carriers.length && rel < formal_carriers.length - struct_count {
-                                                        true -> {
-                                                            let cursor_position: u64 = struct_count + rel;
-                                                            let clash: bool8 = formal_present[cursor_position] && !carrier_eq(
-                                                                formal_carriers[cursor_position],
-                                                                value.carrier
-                                                            );
-                                                            match clash {
-                                                                true -> false,
-                                                                false -> {
-                                                                    formal_present[cursor_position] = true;
-                                                                    formal_carriers[cursor_position] = value.carrier;
-                                                                    values[val_start + offset] = ClauseValue {
-                                                                        carrier: value.carrier,
-                                                                        op_kind: OP_FORMAL,
-                                                                        scalar_node: 0u64,
-                                                                        decl: value.decl,
-                                                                        case_id: 0u64,
-                                                                        subject: 0u64,
-                                                                        arg_start: 0u64,
-                                                                        arg_count: 0u64,
-                                                                        input_root: 0u64,
-                                                                        input_has_path: false,
-                                                                        formal_pos: cursor_position
-                                                                    };
-                                                                    rewrite_law_values_step(
-                                                                        values,
-                                                                        val_start,
-                                                                        val_count,
-                                                                        nodes,
-                                                                        node_args,
-                                                                        structural_params,
-                                                                        struct_start,
-                                                                        struct_count,
-                                                                        named_scalars,
-                                                                        named_scalar_count,
-                                                                        formal_present,
-                                                                        formal_carriers,
-                                                                        mentions_stack,
-                                                                        mentions_visited,
-                                                                        offset + 1u64
-                                                                    )
-                                                                }
-                                                            }
-                                                        },
-                                                        false -> false
-                                                    }
-                                                },
-                                                false ->
-                                                    match mentions_value_slice(nodes, node_args, value.scalar_node, mentions_stack, mentions_visited) {
-                                                        true -> false,
-                                                        false ->
-                                                            rewrite_law_values_step(
-                                                                values,
-                                                                val_start,
-                                                                val_count,
-                                                                nodes,
-                                                                node_args,
-                                                                structural_params,
-                                                                struct_start,
-                                                                struct_count,
-                                                                named_scalars,
-                                                                named_scalar_count,
-                                                                formal_present,
-                                                                formal_carriers,
-                                                                mentions_stack,
-                                                                mentions_visited,
-                                                                offset + 1u64
-                                                            )
-                                                    }
-                                            }
-                                        },
-                                        false -> false
-                                    },
-                                false ->
-                                    match value.op_kind == OP_FORMAL || value.op_kind == OP_PROJECTED_INPUT {
-                                        true -> false,
-                                        false ->
-                                            rewrite_law_values_step(
-                                                values,
-                                                val_start,
-                                                val_count,
-                                                nodes,
-                                                node_args,
-                                                structural_params,
-                                                struct_start,
-                                                struct_count,
-                                                named_scalars,
-                                                named_scalar_count,
-                                                formal_present,
-                                                formal_carriers,
-                                                mentions_stack,
-                                                mentions_visited,
-                                                offset + 1u64
-                                            )
-                                    }
-                            }
-                    }
-                },
-                false -> false
+    match {
+        offset == val_count -> true,
+        val_start > values.length || offset >= values.length - val_start -> false,
+        _ -> {
+            let rewritten: bool8 = rewrite_one_law_value(
+                values,
+                val_start + offset,
+                nodes,
+                node_args,
+                structural_params,
+                struct_start,
+                struct_count,
+                named_scalars,
+                named_scalar_count,
+                formal_present,
+                formal_carriers,
+                mentions_stack,
+                mentions_visited
+            );
+            match rewritten {
+                false -> false,
+                true ->
+                    rewrite_law_values_step(
+                        values,
+                        val_start,
+                        val_count,
+                        nodes,
+                        node_args,
+                        structural_params,
+                        struct_start,
+                        struct_count,
+                        named_scalars,
+                        named_scalar_count,
+                        formal_present,
+                        formal_carriers,
+                        mentions_stack,
+                        mentions_visited,
+                        offset + 1u64
+                    )
             }
+        }
     }
 }
 
