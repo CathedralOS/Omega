@@ -1,4 +1,5 @@
 use collections/byte_observation.omg as byte_obs;
+use collections/slice.omg as slice_ops;
 use cryptography/siphash.omg;
 use types/option.omg;
 use collections/dense.omg;
@@ -76,50 +77,16 @@ machine hash(
     requires index <= bytes.length
     terminates by bytes.length - index {
     transition {
-        bytes.length - index >= 8u64 -> hash(bytes, index + 8u64, (state ^ |byte_obs|::load_u64_le(bytes, index)) *% 11400714819323198485u64),
-        bytes.length - index >= 4u64 -> hash(bytes, index + 4u64, (state ^ (|byte_obs|::load_u32_le(bytes, index) as u64)) *% 11400714819323198485u64),
+        bytes.length - index >= 8u64 -> {
+            let mixed: u64 = (state ^ |byte_obs|::load_u64_le(bytes, index)) *% 11400714819323198485u64;
+            hash(bytes, index + 8u64, mixed ^ (mixed >> 32u64))
+        },
+        bytes.length - index >= 4u64 -> {
+            let mixed: u64 = (state ^ (|byte_obs|::load_u32_le(bytes, index) as u64)) *% 11400714819323198485u64;
+            hash(bytes, index + 4u64, mixed ^ (mixed >> 32u64))
+        },
         index < bytes.length -> hash(bytes, index + 1u64, (state ^ (bytes[index] as u64)) *% 1099511628211u64),
-        _ -> state ^ (state >> 32u64)
-    }
-}
-
-machine equal(
-    left: @[u8],
-    right: @[u8],
-    index: u64
-) -> bool8
-    requires index <= left.length, index <= right.length
-    terminates by left.length - index {
-    transition left.length != right.length {
-        true -> false,
-        false -> equal_same_length(left, right, index)
-    }
-
-    machine equal_same_length(
-        left: @[u8],
-        right: @[u8],
-        index: u64
-    ) -> bool8
-        requires left.length == right.length && index <= left.length
-        terminates by left.length - index {
-        transition {
-            left.length - index >= 8u64 ->
-                match |byte_obs|::load_u64_le(left, index) == |byte_obs|::load_u64_le(right, index) {
-                    true -> equal_same_length(left, right, index + 8u64),
-                    false -> false
-                },
-            left.length - index >= 4u64 ->
-                match |byte_obs|::load_u32_le(left, index) == |byte_obs|::load_u32_le(right, index) {
-                    true -> equal_same_length(left, right, index + 4u64),
-                    false -> false
-                },
-            index < left.length ->
-                match left[index] == right[index] {
-                    true -> equal_same_length(left, right, index + 1u64),
-                    false -> false
-                },
-            _ -> true
-        }
+        _ -> state
     }
 }
 
@@ -133,7 +100,7 @@ machine matches_key(
         true -> {
             let span: Span = spans[index];
             match span.start <= span.end && span.end <= keys.length && span.end - span.start == key.length {
-                true -> equal(@keys[span.start..span.end], key, 0u64),
+                true -> |slice_ops|::bytes_equal(@keys[span.start..span.end], key),
                 _ -> false
             }
         },
@@ -198,7 +165,7 @@ public machine lookup<Tag, const Capacity: u64, const Bytes: u64>(
         true -> |option|::Optional::<|dense|::Id<Tag>>::Some {
                 value: |dense|::Id::<Tag> { index: pool.buckets[slot] - 1u64 }
             },
-        _ -> |option|::Optional::<|dense|::Id<Tag>>::None
+        _ -> |option|::Optional::None
     }
 }
 
@@ -220,37 +187,20 @@ public machine resolve<'storage, Tag, const Capacity: u64, const Bytes: u64>(
             let span: Span = pool.spans[id.index];
             match span.start <= span.end && span.end <= pool.keys.length {
                 true -> |option|::Optional::<@'storage [u8]>::Some { value: view(@pool.keys[..], span) },
-                _ -> |option|::Optional::<@'storage [u8]>::None
+                _ -> |option|::Optional::None
             }
         },
-        _ -> |option|::Optional::<@'storage [u8]>::None
+        _ -> |option|::Optional::None
     }
 }
 
 machine store(
     bytes: @mutable [u8],
     key: @[u8],
-    offset: u64,
-    index: u64
+    offset: u64
 )
-    requires index <= key.length, offset <= bytes.length, key.length <= bytes.length - offset
-    terminates by key.length - index {
-    let position: u64 = offset + index;
-    transition {
-        key.length - index >= 8u64 && bytes.length >= 8u64 && position <= bytes.length - 8u64 -> {
-            |byte_obs|::store_u64_le(bytes, position, |byte_obs|::load_u64_le(key, index));
-            store(bytes, key, offset, index + 8u64)
-        },
-        key.length - index >= 4u64 && bytes.length >= 4u64 && position <= bytes.length - 4u64 -> {
-            |byte_obs|::store_u32_le(bytes, position, |byte_obs|::load_u32_le(key, index));
-            store(bytes, key, offset, index + 4u64)
-        },
-        index < key.length -> {
-            bytes[position] = key[index];
-            store(bytes, key, offset, index + 1u64)
-        },
-        _ -> {}
-    }
+    requires offset <= bytes.length, key.length <= bytes.length - offset {
+    _ = |slice_ops|::copy_bytes_range(key, bytes, 0u64, offset, key.length);
 }
 
 // Probe before checking capacity so duplicates succeed even when storage is full.
@@ -272,19 +222,19 @@ public machine intern<Tag, const Capacity: u64, const Bytes: u64>(
                     match index < pool.spans.length && offset <= pool.keys.length && key.length <= pool.keys.length - offset {
                         true -> {
                             let end: u64 = offset + key.length;
-                            store(@mutable pool.keys[..], key, offset, 0u64);
+                            store(@mutable pool.keys[..], key, offset);
                             pool.spans[index] = Span { start: offset, end: end };
                             pool.used = end;
                             pool.count = index + 1u64;
                             pool.buckets[slot] = index + 1u64;
                             Result::<Tag>::Inserted { id: |dense|::Id::<Tag> { index: index } }
                         },
-                        _ -> Result::<Tag>::Full
+                        _ -> Result::Full
                     }
                 }
             }
         },
-        _ -> Result::<Tag>::Full
+        _ -> Result::Full
     }
 }
 
