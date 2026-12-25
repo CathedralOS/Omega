@@ -355,9 +355,12 @@ fn inspect_arm64_instruction_words(user_bytes: &[u8]) -> Arm64InstructionSummary
         if (word & 0x3FFF_FC00) == 0x089F_FC00 {
             summary.stlr_count += 1;
         }
-        // STNP (64-bit GPR): 10 101 0 000 0 imm7 Rt2 Rn Rt
-        if (word & 0xFFC0_0000) == 0xA800_0000 {
+        // STNP (64-bit GPR: 0xA800_0000, 64-bit SIMD D: 0x6C00_0000, 128-bit SIMD Q: 0xAC00_0000)
+        // A paired 128-bit Q `stnp` clears 32 bytes (two 16-byte chunks).
+        if (word & 0xFFC0_0000) == 0xA800_0000 || (word & 0xFFC0_0000) == 0x6C00_0000 {
             summary.stnp_count += 1;
+        } else if (word & 0xFFC0_0000) == 0xAC00_0000 {
+            summary.stnp_count += 2;
         }
     }
     summary

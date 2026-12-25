@@ -397,6 +397,7 @@ impl SelectedInstructionKind {
             | Self::PackedDeinterleave3U8x16MemToRegs
             | Self::PackedDeinterleave4U8x16MemToRegs => (Bits128, Role::Load, false),
             Self::PackedStore128 { .. }
+            | Self::PackedStore128Streaming { .. }
             | Self::PackedStore32 { .. }
             | Self::PackedStore32Indexed
             | Self::PackedStore128Indexed { .. }

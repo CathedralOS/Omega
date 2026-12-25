@@ -636,6 +636,9 @@ impl SelectedConstraintKeys {
             }
             MachineSemanticKind::PackedLoad128Pair => return self.rows.packed_load128_pair,
             MachineSemanticKind::PackedStore128Pair => return self.rows.packed_store128_pair,
+            MachineSemanticKind::PackedStore128Streaming => {
+                return self.rows.packed_store_128_streaming;
+            }
             MachineSemanticKind::PackedMaterializeZero => {
                 return self.rows.packed_materialize_zero;
             }

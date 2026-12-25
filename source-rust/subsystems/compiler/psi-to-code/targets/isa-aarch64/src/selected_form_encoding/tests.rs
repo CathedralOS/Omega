@@ -5626,6 +5626,54 @@ fn load_and_store_pair_forms_encode_and_reject_invalid_operands() {
     )
     .unwrap();
     assert_eq!(enc_vstp.bytes(), &0xad1f_94c4_u32.to_le_bytes());
+    let streaming_single = Kind::PackedStore128Streaming { byte_offset: 504 };
+    let streaming_ops = vs(p, &["x6", "q4"]);
+    let enc_stream_single = encode_aarch64_selected_form(
+        p,
+        streaming_single,
+        key(Fam::PackedStore128Streaming),
+        &streaming_ops,
+    )
+    .unwrap();
+    // mov d31, v4.d[1] = 0x5e18_049f; stnp d4, d31, [x6, #504] = 0x6c1f_fcc4
+    let mut expected_stream_single = Vec::new();
+    expected_stream_single.extend_from_slice(&0x5e18_049f_u32.to_le_bytes());
+    expected_stream_single.extend_from_slice(&0x6c1f_fcc4_u32.to_le_bytes());
+    assert_eq!(enc_stream_single.bytes(), expected_stream_single.as_slice());
+    rejects_every_bit_flip(
+        p,
+        streaming_single,
+        key(Fam::PackedStore128Streaming),
+        &streaming_ops,
+        enc_stream_single.bytes(),
+    );
+    // When source occupies v31, scratch switches to v30 so lane 0 is preserved.
+    let v31_ops = vs(p, &["x1", "q31"]);
+    let enc_stream_v31 = encode_aarch64_selected_form(
+        p,
+        Kind::PackedStore128Streaming { byte_offset: 0 },
+        key(Fam::PackedStore128Streaming),
+        &v31_ops,
+    )
+    .unwrap();
+    let mut expected_v31 = Vec::new();
+    expected_v31.extend_from_slice(&0x5e18_07fe_u32.to_le_bytes());
+    expected_v31.extend_from_slice(&0x6c00_783f_u32.to_le_bytes());
+    assert_eq!(enc_stream_v31.bytes(), expected_v31.as_slice());
+    // Reject misaligned and out-of-range offsets.
+    for bad_offset in [4_u32, 512_u32] {
+        assert!(
+            encode_aarch64_selected_form(
+                p,
+                Kind::PackedStore128Streaming {
+                    byte_offset: bad_offset,
+                },
+                key(Fam::PackedStore128Streaming),
+                &streaming_ops,
+            )
+            .is_err()
+        );
+    }
     let streaming_pair = Kind::PackedStore128Pair {
         byte_offset: 1008,
         streaming: true,

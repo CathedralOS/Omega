@@ -240,6 +240,7 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedConvertF32x4ToI32x4Saturating
         | SelectedInstructionKind::PackedLoad128 { .. }
         | SelectedInstructionKind::PackedStore128 { .. }
+        | SelectedInstructionKind::PackedStore128Streaming { .. }
         | SelectedInstructionKind::PackedUdotAddU8x16ToU32x4
         | SelectedInstructionKind::PackedSdotAddI8x16ToI32x4
         | SelectedInstructionKind::PackedUsdotAddU8I8x16ToI32x4

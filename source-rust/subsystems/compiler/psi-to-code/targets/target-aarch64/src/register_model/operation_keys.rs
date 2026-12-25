@@ -757,6 +757,8 @@ pub const AARCH64_PACKED_LOAD128_PAIR: RegisterConstraintKey =
     RegisterConstraintKey::instruction(1255);
 pub const AARCH64_PACKED_STORE128_PAIR: RegisterConstraintKey =
     RegisterConstraintKey::instruction(1256);
+pub const AARCH64_PACKED_STORE_128_STREAMING: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(2001);
 
 pub const AARCH64_STORE: RegisterConstraintKey = RegisterConstraintKey::instruction(15);
 
@@ -771,7 +773,7 @@ pub const AARCH64_BYTE_LITERAL_IMAGE_ADDRESS: RegisterConstraintKey =
 
 // Static base roster of required AArch64 constraints; `constraint_catalog`
 // appends dynamic call-family and Linux syscall keys to `catalog.required`.
-pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 396] = [
+pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 397] = [
     AARCH64_AAPCS64_CALL,
     AARCH64_DARWIN_CALL,
     AARCH64_AAPCS64_RETURN,
@@ -1148,6 +1150,7 @@ pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 396] = 
     AARCH64_STORE64_PAIR,
     AARCH64_PACKED_LOAD128_PAIR,
     AARCH64_PACKED_STORE128_PAIR,
+    AARCH64_PACKED_STORE_128_STREAMING,
     AARCH64_PACKED_LOAD_128_FRAME_PAIR,
     AARCH64_PACKED_STORE_128_FRAME_PAIR,
     AARCH64_PACKED_DOT_ADD_U8X16_TO_U32X4,

@@ -76,6 +76,7 @@ machine_semantic_kinds! {
     { fixed PackedShuffleU32x4 },
     { fixed PackedLoad128 },
     { fixed PackedStore128 },
+    { fixed PackedStore128Streaming },
     { fixed PackedUdotAddU8x16ToU32x4 },
     { fixed PackedSdotAddI8x16ToI32x4 },
     { fixed PackedUsdotAddU8I8x16ToI32x4 },

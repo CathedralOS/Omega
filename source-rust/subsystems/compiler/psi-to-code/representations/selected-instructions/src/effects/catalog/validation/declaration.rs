@@ -334,6 +334,7 @@ pub(super) fn validate_declaration_header(
             crate::MachineMemoryEffect::PackedVectorLoadBytesV1
         }
         MachineSemanticKind::PackedStore128
+        | MachineSemanticKind::PackedStore128Streaming
         | MachineSemanticKind::PackedStore512
         | MachineSemanticKind::PackedStore256
         | MachineSemanticKind::PackedStore64
@@ -617,6 +618,7 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedStore256Indexed
         | MachineSemanticKind::PackedStore64Indexed
         | MachineSemanticKind::PackedStore128Pair
+        | MachineSemanticKind::PackedStore128Streaming
         | MachineSemanticKind::PackedDeinterleave3U8x16MemToRegs
         | MachineSemanticKind::PackedInterleave3U8x16RegsToMem
         | MachineSemanticKind::PackedDeinterleave4U8x16MemToRegs

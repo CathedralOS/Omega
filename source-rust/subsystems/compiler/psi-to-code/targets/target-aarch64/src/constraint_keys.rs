@@ -419,6 +419,7 @@ fn build_aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Select
             store64_pair: Some(crate::AARCH64_STORE64_PAIR),
             packed_load128_pair: Some(crate::AARCH64_PACKED_LOAD128_PAIR),
             packed_store128_pair: Some(crate::AARCH64_PACKED_STORE128_PAIR),
+            packed_store_128_streaming: Some(crate::AARCH64_PACKED_STORE_128_STREAMING),
             multiply_i64_immediate: None,
             multiply_add_i64: Some(crate::AARCH64_MULTIPLY_ADD_I64),
             vzeroupper: None,

@@ -42,7 +42,6 @@ macos_arm64 u64x4 | repeated scalar memory accesses alongside packed operations 
 macos_arm64 u64x8 | no packed computation | bit_and bit_not bit_or bit_xor clamp cmp_ge cmp_gt cmp_le cmp_lt max min select swap_bytes
 macos_arm64 u64x8 | no packed transfer | high low store_le_bytes
 macos_arm64 u8x16 | no packed computation | reduce_and reduce_or reduce_xor
-macos_arm64 u8x16 | no packed transfer | store_stream
 macos_arm64 u8x16 | repeated scalar memory accesses alongside packed operations | rotate_elements_left rotate_elements_right shift_elements_left shift_elements_right
 macos_arm64 u8x32 | no packed computation | shift_elements_left shift_elements_right
 macos_arm64 u8x64 | control-flow or call cycle | bit_and_into bit_or_into bit_xor_into saturating_add_into saturating_sub_into wrapping_add_into wrapping_sub_into

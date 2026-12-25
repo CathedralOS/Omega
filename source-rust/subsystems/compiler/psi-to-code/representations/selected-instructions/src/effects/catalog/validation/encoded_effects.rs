@@ -597,6 +597,12 @@ pub(super) fn validate_encoded_effects(
             16,
             true,
         )),
+        MachineSemanticKind::PackedStore128Streaming => Some((
+            crate::MachineMemoryEffect::PackedVectorStoreBytesV1,
+            false,
+            16,
+            false,
+        )),
         MachineSemanticKind::PackedStore64 | MachineSemanticKind::PackedStore64Indexed => Some((
             crate::MachineMemoryEffect::PackedVectorStoreBytesV1,
             false,

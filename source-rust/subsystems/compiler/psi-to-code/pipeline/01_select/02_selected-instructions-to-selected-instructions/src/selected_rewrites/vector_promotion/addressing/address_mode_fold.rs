@@ -637,28 +637,28 @@ pub(super) fn fold_load_store_addressing_modes_with_policy_and_scratch(
                             global_addr_off.get(ptr.0).copied().unwrap_or((ptr, 0));
                         #[allow(clippy::wildcard_enum_match_arm)]
                         // Pair-mate scanner only recognizes 8-byte scalar and 16-byte packed loads/stores at +16.
-                        let mate_bit = match inst.kind {
-                            SelectedInstructionKind::Load64 { byte_offset }
-                                if eff_base_off.checked_add(byte_offset) == Some(8) =>
-                            {
-                                1u8 << 0
-                            }
-                            SelectedInstructionKind::Store {
-                                byte_offset,
-                                byte_size: 8,
-                            } if eff_base_off.checked_add(byte_offset) == Some(8) => 1u8 << 1,
-                            SelectedInstructionKind::PackedLoad128 { byte_offset }
-                                if eff_base_off.checked_add(byte_offset) == Some(16) =>
-                            {
-                                1u8 << 2
-                            }
-                            SelectedInstructionKind::PackedStore128 { byte_offset }
-                                if eff_base_off.checked_add(byte_offset) == Some(16) =>
-                            {
-                                1u8 << 3
-                            }
-                            _ => 0,
-                        };
+                        let mate_bit =
+                            match inst.kind {
+                                SelectedInstructionKind::Load64 { byte_offset }
+                                    if eff_base_off.checked_add(byte_offset) == Some(8) =>
+                                {
+                                    1u8 << 0
+                                }
+                                SelectedInstructionKind::Store {
+                                    byte_offset,
+                                    byte_size: 8,
+                                } if eff_base_off.checked_add(byte_offset) == Some(8) => 1u8 << 1,
+                                SelectedInstructionKind::PackedLoad128 { byte_offset }
+                                    if eff_base_off.checked_add(byte_offset) == Some(16) =>
+                                {
+                                    1u8 << 2
+                                }
+                                SelectedInstructionKind::PackedStore128 { byte_offset }
+                                | SelectedInstructionKind::PackedStore128Streaming {
+                                    byte_offset,
+                                } if eff_base_off.checked_add(byte_offset) == Some(16) => 1u8 << 3,
+                                _ => 0,
+                            };
                         if mate_bit != 0 {
                             *aarch64_pair_mate_mask.get_or_insert_with(eff_base.0, || 0) |=
                                 mate_bit;

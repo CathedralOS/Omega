@@ -1506,7 +1506,8 @@ fn unaddressed_effects_match(
             },
         )
         | (
-            SelectedInstructionKind::PackedStore128 { .. },
+            SelectedInstructionKind::PackedStore128 { .. }
+            | SelectedInstructionKind::PackedStore128Streaming { .. },
             MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
                 pointer_operand: 0,
                 byte_count: 16,
@@ -1738,6 +1739,7 @@ fn unaddressed_effects_match(
                 | SelectedInstructionKind::PackedStore512 { .. } | SelectedInstructionKind::PackedStoreInteger512 { .. }
                 | SelectedInstructionKind::PackedStore256 { .. }
                 | SelectedInstructionKind::PackedStore128 { .. }
+                | SelectedInstructionKind::PackedStore128Streaming { .. }
                 | SelectedInstructionKind::PackedStore64 { .. }
                 | SelectedInstructionKind::PackedStore32 { .. }
                 | SelectedInstructionKind::PackedStore32Indexed

@@ -14,6 +14,7 @@ enum PairKind {
     Store64,
     PackedLoad128,
     PackedStore128,
+    PackedStore128Streaming,
 }
 
 impl PairKind {
@@ -24,14 +25,14 @@ impl PairKind {
     const fn stride(self) -> u32 {
         match self {
             Self::Load64 | Self::Store64 => 8,
-            Self::PackedLoad128 | Self::PackedStore128 => 16,
+            Self::PackedLoad128 | Self::PackedStore128 | Self::PackedStore128Streaming => 16,
         }
     }
 
     const fn max_offset(self) -> u32 {
         match self {
             Self::Load64 | Self::Store64 => 504,
-            Self::PackedLoad128 | Self::PackedStore128 => 1008,
+            Self::PackedLoad128 | Self::PackedStore128 | Self::PackedStore128Streaming => 1008,
         }
     }
 }
@@ -51,7 +52,11 @@ fn classify_candidate(inst: &SelectedInstruction) -> Option<PairCandidate> {
         })
         || !inst.implicit_uses.is_empty()
         || !inst.implicit_defs.is_empty()
-        || !inst.clobbers.is_empty()
+        || (!inst.clobbers.is_empty()
+            && !matches!(
+                inst.kind,
+                SelectedInstructionKind::PackedStore128Streaming { .. }
+            ))
         || !inst.provenance.edges.is_empty()
         || inst.provenance.has_any_obligations()
     {
@@ -70,6 +75,9 @@ fn classify_candidate(inst: &SelectedInstruction) -> Option<PairCandidate> {
         }
         SelectedInstructionKind::PackedStore128 { byte_offset } => {
             (PairKind::PackedStore128, byte_offset)
+        }
+        SelectedInstructionKind::PackedStore128Streaming { byte_offset } => {
+            (PairKind::PackedStore128Streaming, byte_offset)
         }
         _ => return None,
     };
@@ -119,7 +127,7 @@ fn block_has_two_pair_candidates(
                 PairKind::Load64 => has_load64,
                 PairKind::Store64 => has_store64,
                 PairKind::PackedLoad128 => has_vec_load,
-                PairKind::PackedStore128 => has_vec_store,
+                PairKind::PackedStore128 | PairKind::PackedStore128Streaming => has_vec_store,
             };
             if enabled {
                 found += 1;
@@ -1103,7 +1111,7 @@ pub(super) fn pair_aarch64_loads_and_stores(
                 PairKind::Load64 => load64_pair,
                 PairKind::Store64 => store64_pair,
                 PairKind::PackedLoad128 => vec_load_pair,
-                PairKind::PackedStore128 => vec_store_pair,
+                PairKind::PackedStore128 | PairKind::PackedStore128Streaming => vec_store_pair,
             };
             let Some((pair_key, pair_row)) = pair_target else {
                 i1 += 1;
@@ -1268,6 +1276,12 @@ pub(super) fn pair_aarch64_loads_and_stores(
                         byte_offset: low_off,
                         streaming: false,
                     },
+                    PairKind::PackedStore128Streaming => {
+                        SelectedInstructionKind::PackedStore128Pair {
+                            byte_offset: low_off,
+                            streaming: true,
+                        }
+                    }
                 };
                 if c1.kind.is_load() {
                     // Place Load*Pair at i1 and delete i2.

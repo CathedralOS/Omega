@@ -289,6 +289,7 @@ impl SelectedInstructionKind {
             | Self::PackedConvertI32x4ToF32x4
             | Self::PackedConvertF32x4ToI32x4Saturating
             | Self::PackedStore128 { .. }
+            | Self::PackedStore128Streaming { .. }
             | Self::PackedStore64 { .. }
             | Self::PackedStore32 { .. }
             | Self::PackedStore32Indexed
@@ -1347,7 +1348,8 @@ impl SelectedInstructionKind {
             Self::PackedStore512 { byte_offset } => Some((true, byte_offset, 64)),
             Self::PackedStore256 { byte_offset } => Some((true, byte_offset, 32)),
             Self::PackedStore128Pair { byte_offset, .. } => Some((true, byte_offset, 32)),
-            Self::PackedStore128 { byte_offset } => Some((true, byte_offset, 16)),
+            Self::PackedStore128 { byte_offset }
+            | Self::PackedStore128Streaming { byte_offset } => Some((true, byte_offset, 16)),
             Self::PackedStore64 { byte_offset } => Some((true, byte_offset, 8)),
             Self::PackedStore32 { byte_offset } => Some((true, byte_offset, 4)),
             Self::InvokeNoNormal { .. }

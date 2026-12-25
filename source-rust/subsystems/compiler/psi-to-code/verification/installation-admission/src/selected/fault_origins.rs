@@ -177,6 +177,7 @@ pub fn classify(kind: &Kind) -> machine_code::fault_origins::FaultOperation {
                 | Kind::Store64Pair { .. }
                 | Kind::PackedLoad128Pair { .. }
                 | Kind::PackedStore128Pair { .. }
+                | Kind::PackedStore128Streaming { .. }
                 | Kind::AtomicAccess { .. }
                 | Kind::ReturnUnit
                 | Kind::ReturnScalar

@@ -1242,7 +1242,8 @@ fn classify_memory_instruction(instruction: &SelectedInstruction) -> Option<Memo
             },
         }),
         SelectedInstructionKind::Store64Pair { byte_offset }
-        | SelectedInstructionKind::PackedStore128 { byte_offset } => Some(MemoryOpInfo {
+        | SelectedInstructionKind::PackedStore128 { byte_offset }
+        | SelectedInstructionKind::PackedStore128Streaming { byte_offset } => Some(MemoryOpInfo {
             access: AccessKind::Write,
             width: 16,
             addressing: MemoryAddressing::BaseOffset {

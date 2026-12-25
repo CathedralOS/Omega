@@ -1372,6 +1372,9 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         }
         SelectedInstructionKind::PackedLoad128 { .. } => MachineSemanticKind::PackedLoad128,
         SelectedInstructionKind::PackedStore128 { .. } => MachineSemanticKind::PackedStore128,
+        SelectedInstructionKind::PackedStore128Streaming { .. } => {
+            MachineSemanticKind::PackedStore128Streaming
+        }
         SelectedInstructionKind::PackedUdotAddU8x16ToU32x4 => {
             MachineSemanticKind::PackedUdotAddU8x16ToU32x4
         }

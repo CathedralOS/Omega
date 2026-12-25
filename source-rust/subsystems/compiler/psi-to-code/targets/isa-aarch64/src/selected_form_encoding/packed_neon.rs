@@ -175,6 +175,7 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedCmpGtI64x2
             | Kind::PackedLoad128 { .. }
             | Kind::PackedStore128 { .. }
+            | Kind::PackedStore128Streaming { .. }
             | Kind::PackedUdotAddU8x16ToU32x4
             | Kind::PackedSdotAddI8x16ToI32x4
             | Kind::PackedUsdotAddU8I8x16ToI32x4

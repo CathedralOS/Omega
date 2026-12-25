@@ -150,6 +150,7 @@ impl Evidence {
         let store = matches!(
             kind,
             PackedStore128 { .. }
+                | PackedStore128Streaming { .. }
                 | PackedStore128Pair { .. }
                 | PackedStore256 { .. }
                 | PackedStore512 { .. }
