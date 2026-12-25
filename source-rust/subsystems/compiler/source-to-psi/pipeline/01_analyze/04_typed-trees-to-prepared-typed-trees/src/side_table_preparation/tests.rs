@@ -4045,3 +4045,145 @@ fn build_spec_const_env_ignores_untagged_type_ids() {
         "untagged GenericParam TypeId must not bind as a const integer"
     );
 }
+
+#[test]
+fn applied_generic_conformance_static_call_uses_receiver_type_arguments() {
+    let mut syntax = SyntaxTrees::new(SourceId(6));
+
+    // Generic conformance `Policy<T>` with member `plan(arg: u64)`.
+    let body_lit = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(1)));
+    let body_stmt = syntax
+        .statements
+        .insert(StatementNode::Expression(body_lit));
+    let body_stmt_handle = syntax.items.append_statement_handle(body_stmt);
+    let plan_state = syntax.items.insert_state(&State {
+        name: Identifier::generated("entry"),
+        statements: HandleSpan::from_parts(body_stmt_handle, 1),
+        ..Default::default()
+    });
+    let plan_state_handle = syntax.items.append_state_handle(plan_state);
+    let plan_member = syntax
+        .items
+        .append_conformance_member(ConformanceMember::Machine(Machine {
+            name: Identifier::generated("plan"),
+            states: HandleSpan::from_parts(plan_state_handle, 1),
+            ..Default::default()
+        }));
+    let t_param = syntax.items.append_type_parameter(TypeParameter {
+        name: Identifier::generated("T"),
+        kind: syntax_trees::item::TypeParameterKind::Type,
+        bounds: Default::default(),
+    });
+    let conformance_item = syntax.push_root_item(Item::Conformance(ConformanceItem {
+        is_public: true,
+        alias: Some(Identifier::generated("Policy")),
+        type_parameters: HandleSpan::from_parts(t_param, 1),
+        trait_name: Identifier::generated("Layout"),
+        members: HandleSpan::from_parts(plan_member, 1),
+        ..Default::default()
+    }));
+
+    // Caller `wrapper` calls `Policy::<u32>::plan(arg)` where `arg` has type `u64`.
+    let u32_arg_ref = syntax
+        .type_references
+        .insert(syntax_trees::types::TypeReferenceNode::Named(
+            Identifier::generated("u32"),
+        ));
+    let recv_args = syntax
+        .type_references
+        .insert_type_reference_handles([u32_arg_ref]);
+    let recv_type_ref =
+        syntax
+            .type_references
+            .insert(syntax_trees::types::TypeReferenceNode::Generic {
+                base_name: Identifier::generated("Policy"),
+                lifetime_arguments: Vec::new(),
+                arguments: recv_args,
+            });
+    let receiver_expr = syntax
+        .expressions
+        .insert(ExpressionNode::TypeExpression(recv_type_ref));
+    let arg_expr = syntax
+        .expressions
+        .insert(ExpressionNode::Integer(IntegerLiteral::from_value(9)));
+    let call_args = syntax.expressions.insert_expression_handles([arg_expr]);
+    let call_expr =
+        syntax
+            .expressions
+            .insert(ExpressionNode::Call(Box::new(TableCallExpression {
+                callee: ExpressionHandle::invalid(),
+                receiver: receiver_expr,
+                target: Identifier::generated("plan"),
+                target_is_static: true,
+                is_runtime_invoke: false,
+                lifetime_arguments: Box::new([]),
+                machine_arguments: Box::new([]),
+                arguments: call_args,
+                evidence_arguments: HandleSpan::empty(),
+                operational_acknowledgement: Default::default(),
+            })));
+    let call_stmt = syntax
+        .statements
+        .insert(StatementNode::Expression(call_expr));
+    let call_stmt_handle = syntax.items.append_statement_handle(call_stmt);
+    let wrapper_state = syntax.items.insert_state(&State {
+        name: Identifier::generated("entry"),
+        statements: HandleSpan::from_parts(call_stmt_handle, 1),
+        ..Default::default()
+    });
+    let wrapper_state_handle = syntax.items.append_state_handle(wrapper_state);
+    let wrapper_item = syntax.push_root_item(Item::Machine(Machine {
+        name: Identifier::generated("wrapper"),
+        states: HandleSpan::from_parts(wrapper_state_handle, 1),
+        ..Default::default()
+    }));
+
+    let dense_index = syntax.dense_index();
+    let mut resolved = ResolvedSideTable::from_dense_index(&dense_index);
+    let policy_sym = SymbolId::from_zero_based(10);
+    let wrapper_sym = SymbolId::from_zero_based(12);
+    let expected_plan_sym = super::synthesized_conformance_method_symbol(policy_sym.raw(), 0);
+    resolved.bind_item_symbol(&dense_index, conformance_item, policy_sym);
+    resolved.bind_item_symbol(&dense_index, wrapper_item, wrapper_sym);
+    resolved.bind_expression_symbol(&dense_index, receiver_expr, policy_sym);
+    // Leave `call_expr` unresolved on the call node to verify fallback to `receiver_expr`.
+
+    let mut typed = build_typed_side_table(&syntax, 20);
+    let u32_slot = dense_index.type_reference_slot(u32_arg_ref).unwrap();
+    typed.bind_type_reference_type(u32_slot, TypeId::U32);
+    let arg_slot = dense_index.expression_slot(arg_expr).unwrap();
+    typed.bind_expression_type(arg_slot, TypeId::U64);
+
+    let prepared = prepare_syntax_side_table(&syntax, &dense_index, &resolved, &typed);
+    assert!(
+        prepared.is_ok(),
+        "unexpected refusals: {:?}",
+        prepared.refusals()
+    );
+    let wrapper_spec = prepared
+        .find_monomorphic_specialization(wrapper_sym.raw())
+        .expect("wrapper monomorphic specialization");
+    let call_slot = dense_index.expression_slot(call_expr).unwrap();
+    let local_idx = prepared
+        .local_expression_index(wrapper_spec, call_slot)
+        .expect("call expression in wrapper body");
+    let Some(PreparedCallTarget::Machine { spec_id }) =
+        prepared.closed_call_target(wrapper_spec, local_idx)
+    else {
+        panic!(
+            "expected closed Machine target, got {:?}",
+            prepared.closed_call_target(wrapper_spec, local_idx)
+        );
+    };
+    let callee_spec = prepared
+        .specialization(spec_id)
+        .expect("plan specialization");
+    assert_eq!(callee_spec.declaration_symbol_id, expected_plan_sym);
+    assert_eq!(
+        prepared.specialization_type_args(spec_id),
+        &[TypeId::U32.raw()],
+        "conformance static call must use receiver type arg `u32`, not value arg `u64`"
+    );
+}
