@@ -503,7 +503,7 @@ impl ClauseBindings for Scope<'_, '_> {
         }
         let before = self.facts.premises.len();
         let mut flat = Vec::new();
-        super::scope::conjuncts(premise, &mut flat);
+        crate::proofs::conjuncts::append(premise, &mut flat);
         self.facts.premises.reserve(flat.len());
         for item in flat {
             self.facts.premises.push(item.clone());

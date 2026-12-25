@@ -47,6 +47,8 @@ Formation builds the control-flow graph and value-type context once for each mac
 
 Establishment routes (`Issuance::Only` / `IssuedBy`) and writer rules (`allow_writers`) are decoupled under [domains.md](../../../../../../../wiki/spec/language/domains.md) and [access.md](../../../../../../../wiki/spec/resources/access.md#plans-and-admitted-supply): field writes beneath an issued value are governed by `allow_writers`, predicates, `Content`, and borrows rather than `Issuance::Only`.
 
+[Conjunct collection](src/proofs/conjuncts.rs) gives declaration checks and control-flow joins the same ordered view of a premise. A disjunction stays whole because neither alternative follows independently.
+
 ## Find the code
 
 Start at [`judge_compilation`](src/verdict/verdict.rs) to follow the checks in order. [Publication](src/publication/publication.rs) issues the checked program after acceptance.

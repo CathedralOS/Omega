@@ -69,6 +69,8 @@ An opt-out supplies no ordinary progress evidence.
 
 ## Exact arithmetic
 
+[Guard facts](proofs/bounds/arithmetic/guard_facts.omg) collect the comparisons implied by a dominating edge in right-first order. A true conjunction or false disjunction establishes each operand. Instruction checks consume those rows without walking the expression again. A proof covering all alternatives requires a complete traversal, including on search exhaustion.
+
 [Instruction checking](engine/check_instruction.omg) records each missing [exact arithmetic proof](../../../representations/lowered-program/lowered_program_ir.omg) as an operation safety obligation. The [verdict](verdict/verdict_checks/verdict.omg) counts these obligations before admission. The first unproved instruction identifies the diagnostic site unless a structural refusal already explains the failure. This applies even when compilation stops at checking. [Canonical publication](../07_checked-program-to-psi/production/publication/values/scalar_operations.omg) also verifies the proof against its instruction slot before selecting a scalar operation.
 
 The [checked value table](../../../representations/checked-program/checked_program_verdict.omg) records one closed interval for each known single-word integer range. The endpoints fit both i64 and u64. Widening, immutable reads and control-flow joins preserve the mathematical values. [Integer bounds](proofs/bounds/arithmetic/integer_bounds.omg) computes sums, differences and products with the [arithmetic prover](proofs/arithmetic/bounds_and_images.omg) before testing the result against the destination carrier. A strict order can prove a positive difference while leaving the upper bound too large for a signed result.

@@ -253,7 +253,7 @@ pub(super) struct Scope<'a, 'activity> {
     pub(super) module: &'a TerminalModule,
     pub(super) type_index: &'a terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>,
     pub(super) diagnostic: MachineId,
-    pub(super) inputs: Vec<ValueDeclaration>,
+    pub(super) inputs: &'a [ValueDeclaration],
     pub(super) result: Option<ValueDeclaration>,
     pub(super) roots: Vec<Root>,
     pub(super) subject_root: Option<(PlaceId, usize)>, // Temporary alias mapping a domain predicate's subject place to a contract root index.
@@ -269,7 +269,7 @@ impl<'a, 'activity> Scope<'a, 'activity> {
         module: &'a TerminalModule,
         type_index: &'a terminal_semantics::descriptor_lifetimes::StructuralTypeIndex<'a>,
         diagnostic: MachineId,
-        inputs: Vec<ValueDeclaration>,
+        inputs: &'a [ValueDeclaration],
         structural_parameters: &[terminal_psi::StructuralParameterDeclaration],
         result: &terminal_psi::TerminalMachineResult,
         activity: &'activity mut crate::ProofSearchActivity,
@@ -312,7 +312,7 @@ impl<'a, 'activity> Scope<'a, 'activity> {
             module,
             type_index,
             diagnostic,
-            inputs: Vec::new(),
+            inputs: &[],
             result: None,
             roots: vec![Root {
                 place: subject,
@@ -594,7 +594,7 @@ impl Scope<'_, '_> {
     ) -> Checked<bool> {
         let mut pending = Vec::new();
         for clause in clauses {
-            conjuncts(clause, &mut pending);
+            crate::proofs::conjuncts::append(clause, &mut pending);
         }
         let mut complete = true;
         while !pending.is_empty() {
@@ -657,17 +657,6 @@ impl Scope<'_, '_> {
             other @ ScalarType::BooleanBits(_)
             | other @ ScalarType::IeeeFloat(_)
             | other @ ScalarType::Callable(_) => Ok(other),
-        }
-    }
-}
-
-pub(super) fn conjuncts<'a>(clause: &'a Proposition, out: &mut Vec<&'a Proposition>) {
-    let mut pending = vec![clause];
-    while let Some(clause) = pending.pop() {
-        if let Proposition::Conjunction(parts) = clause {
-            pending.extend(parts.iter().rev());
-        } else {
-            out.push(clause);
         }
     }
 }

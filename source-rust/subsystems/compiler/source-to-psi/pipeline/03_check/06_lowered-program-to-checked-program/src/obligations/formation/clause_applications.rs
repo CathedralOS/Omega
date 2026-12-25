@@ -30,7 +30,7 @@ pub(super) fn check(
             module,
             &type_index,
             declaration.diagnostic,
-            declaration.inputs.clone(),
+            &declaration.inputs,
             &declaration.places,
             &declaration.result,
             activity,

@@ -205,6 +205,7 @@ mod control_flow {
     pub(crate) mod sync_termination;
 }
 mod proofs {
+    pub(crate) mod conjuncts;
     #[path = "equality/equality.rs"]
     pub(crate) mod equality;
     #[path = "known/known.rs"]

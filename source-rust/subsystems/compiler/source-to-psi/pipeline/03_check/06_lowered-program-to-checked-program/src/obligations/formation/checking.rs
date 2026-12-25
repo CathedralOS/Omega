@@ -222,7 +222,7 @@ pub(crate) fn module(
             module,
             type_index: &type_index,
             diagnostic,
-            inputs: definition.parameters.clone(),
+            inputs: &definition.parameters,
             result: None,
             roots: record_inputs,
             subject_root: None,
@@ -273,7 +273,7 @@ pub(crate) fn module(
             module,
             type_index: &type_index,
             diagnostic,
-            inputs: boundary.scalar_contract_parameters().ok_or_else(|| {
+            inputs: &boundary.scalar_contract_parameters().ok_or_else(|| {
                 crate::refusal(
                     RefusalReason::ForeignIdentity,
                     diagnostic,
@@ -318,7 +318,7 @@ pub(crate) fn module(
                 module,
                 type_index: &type_index,
                 diagnostic,
-                inputs: vec![ValueDeclaration {
+                inputs: &[ValueDeclaration {
                     id: predicate.subject,
                     scalar_type: domain.carrier,
                     qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
