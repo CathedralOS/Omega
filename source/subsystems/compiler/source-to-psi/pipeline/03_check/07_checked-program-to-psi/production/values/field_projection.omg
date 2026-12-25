@@ -190,6 +190,10 @@ public machine append_path(
 // Its storage is the referent's declaration, not the enclosing record's.
 public data Place [copy] {
     id: u64;
+    // Temporary whole-array view established beneath a direct array subslice,
+    // released immediately after this subslice in LIFO order.
+    parent_view: u64;
+    storage: u64;
     // One-based instruction that issued this block-local host loan.
     // Local aliases carry the origin but never own its release.
     resident_source: u32;
@@ -199,13 +203,9 @@ public data Place [copy] {
     // A checked zero-based byte prefix can serve length and index reads.
     // It has no whole place to pass, return or widen to its backing.
     prefix: u32;
-    // Temporary whole-array view established beneath a direct array subslice,
-    // released immediately after this subslice in LIFO order.
-    parent_view: u64;
-    storage: u64;
-    access: u8;
     first_seg: u32;
     seg_count: u32;
+    access: u8;
 }
 
 public machine whole(

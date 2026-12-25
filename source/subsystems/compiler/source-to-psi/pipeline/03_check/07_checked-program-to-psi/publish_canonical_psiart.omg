@@ -168,9 +168,9 @@ public data CanonicalPsiPublishWorkspace {
     local_end: u64;
     local_places: [|projection|::Place; |lowered_ir|::MAX_LOWERED_LOCALS];
     val_remap: [u64; |lowered_ir|::MAX_LOWERED_INSTS];
-    val_types: [|scalar_body|::ScalarType; |lowered_ir|::MAX_LOWERED_INSTS];
+    val_types: [u16; |lowered_ir|::MAX_LOWERED_INSTS];
     local_val: [u64; |lowered_ir|::MAX_LOWERED_LOCALS];
-    local_types: [|scalar_body|::ScalarType; |lowered_ir|::MAX_LOWERED_LOCALS];
+    local_types: [u16; |lowered_ir|::MAX_LOWERED_LOCALS];
     // High-water marks of touched scratch prefixes so fresh OS demand-zero
     // workspaces stay unfaulted and reused workspaces clear O(dirty).
     dirty_inst_count: u64;
@@ -180,6 +180,7 @@ public data CanonicalPsiPublishWorkspace {
     dirty_type_count: u64;
     dirty_join_place_count: u64;
     block_byte_values_dirty: bool8;
+    value_places_dirty: bool8;
     diagnostic_step: u8;
     diagnostic_code: u8;
     diagnostic_machine: u64;
@@ -933,7 +934,7 @@ machine stage_selected(
                     workspace.diagnostic_code = CANONICAL_PUB_CAPACITY;
                     failed_publish_result(CANONICAL_PUB_CAPACITY, 0, 0)
                 },
-                !|boundary_calls|::publish_reach(program, resolved, entry_id, numbering, @mutable workspace.boundaries, @mutable workspace.input, 0) -> {
+                (program.service_closure_count != 0 || program.reach.row_count != 0 || program.entries.row_count != 0) && !|boundary_calls|::publish_reach(program, resolved, entry_id, numbering, @mutable workspace.boundaries, @mutable workspace.input, 0) -> {
                     workspace.diagnostic_step = 3u8;
                     workspace.diagnostic_code = refusal_status(CANONICAL_PUB_INVALID_OPERAND, workspace.input.exhausted);
                     failed_publish_result(workspace.diagnostic_code, 0, 0)
@@ -943,7 +944,7 @@ machine stage_selected(
                     workspace.diagnostic_code = refusal_status(CANONICAL_PUB_INVALID_OPERAND, workspace.input.exhausted);
                     failed_publish_result(workspace.diagnostic_code, 0, 0)
                 },
-                !|native_bindings|::collect_published_native_bindings(program, typed, @workspace.boundaries.applications[..boundary_count], @mutable workspace.published_native_bindings[..], @mutable workspace.published_native_binding_count, @mutable workspace.published_native_bytes[..], @mutable workspace.published_native_bytes_used) -> {
+                boundary_count != 0 && !|native_bindings|::collect_published_native_bindings(program, typed, @workspace.boundaries.applications[..boundary_count], @mutable workspace.published_native_bindings[..], @mutable workspace.published_native_binding_count, @mutable workspace.published_native_bytes[..], @mutable workspace.published_native_bytes_used) -> {
                     workspace.diagnostic_step = 5u8;
                     workspace.diagnostic_code = CANONICAL_PUB_CAPACITY;
                     failed_publish_result(CANONICAL_PUB_CAPACITY, 0, 0)

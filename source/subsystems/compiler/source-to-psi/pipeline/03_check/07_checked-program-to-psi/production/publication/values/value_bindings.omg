@@ -1,36 +1,142 @@
 use production/values/field_projection.omg as projection;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {lowered_program_names}/lowered_types.omg as typed_table;
 use {lowered_program_names}/lowered_program_ir.omg as lowered_ir;
+
+const TAG_SCALAR_BOOLEAN: u8 = 1u8;
+const TAG_SCALAR_INTEGER: u8 = 2u8;
+const TAG_SCALAR_IEEE_FLOAT: u8 = 3u8;
+const TAG_SCALAR_BOOLEAN_BITS: u8 = 5u8;
+const TAG_UNIT_RESULT: u8 = 255u8;
 
 machine is_fixed_integer_scalar(
     scalar_type: |scalar_body|::ScalarType
 ) -> bool8 {
-    let integer_tag: u8 = |scalar_body|::unsigned_type(64u16).tag;
-    scalar_type.tag == integer_tag && scalar_type.width > 0u16 && scalar_type.width <= 64u16
+    scalar_type.tag == TAG_SCALAR_INTEGER && scalar_type.width > 0u16 && scalar_type.width <= 64u16
 }
 
 machine is_unit_scalar(
     scalar_type: |scalar_body|::ScalarType
 ) -> bool8 {
-    |scalar_body|::same_type(scalar_type, |scalar_body|::unit_result_type())
+    scalar_type.tag == TAG_UNIT_RESULT && scalar_type.width == 0u16 && !scalar_type.signed && !scalar_type.is_address && scalar_type.contract_id == 0u64
+        && scalar_type.qualifications == 0u64
 }
 
 machine is_ieee_float_scalar(
     scalar_type: |scalar_body|::ScalarType
 ) -> bool8 {
-    scalar_type.tag == 3u8 && (scalar_type.width == 32u16 || scalar_type.width == 64u16)
+    scalar_type.tag == TAG_SCALAR_IEEE_FLOAT && (scalar_type.width == 32u16 || scalar_type.width == 64u16)
 }
 
 machine is_local_integer(
     scalar_type: |scalar_body|::ScalarType
 ) -> bool8 {
-    is_fixed_integer_scalar(scalar_type) || (scalar_type.tag == |scalar_body|::unsigned_type(128u16).tag && scalar_type.width == 128u16)
+    scalar_type.tag == TAG_SCALAR_INTEGER && ((scalar_type.width > 0u16 && scalar_type.width <= 64u16) || scalar_type.width == 128u16)
+}
+
+public machine is_fixed_int_code(
+    code: u16
+) -> bool8 {
+    (code >= 101u16 && code <= 164u16) || (code >= 201u16 && code <= 264u16) || code == 6u16 || code == 7u16
+}
+
+public machine is_single_word_value_scalar_code(
+    code: u16
+) -> bool8 {
+    (code >= 2u16 && code <= 5u16) || (code >= 101u16 && code <= 164u16) || (code >= 201u16 && code <= 264u16) || (code >= 1001u16 && code <= 5096u16)
+}
+
+public machine pack_builtin_type_id(
+    type_id: u32
+) -> u16 {
+    match type_id {
+        |typed_table|::TYPE_U64 -> 164u16,
+        |typed_table|::TYPE_BOOL -> 2u16,
+        |typed_table|::TYPE_U32 -> 132u16,
+        |typed_table|::TYPE_U8 -> 108u16,
+        |typed_table|::TYPE_U16 -> 116u16,
+        |typed_table|::TYPE_I64 -> 264u16,
+        |typed_table|::TYPE_I32 -> 232u16,
+        |typed_table|::TYPE_I16 -> 216u16,
+        |typed_table|::TYPE_I8 -> 208u16,
+        |typed_table|::TYPE_UNIT -> 1u16,
+        |typed_table|::TYPE_NEVER -> 1u16,
+        |typed_table|::TYPE_NONE -> 1u16,
+        |typed_table|::TYPE_ADDRESS -> 3u16,
+        |typed_table|::TYPE_F32 -> 4u16,
+        |typed_table|::TYPE_F64 -> 5u16,
+        |typed_table|::TYPE_UNTYPED_INT -> 164u16,
+        _ -> 0u16
+    }
+}
+
+public machine pack_scalar_type(
+    scalar_type: |scalar_body|::ScalarType
+) -> u16 {
+    match {
+        scalar_type.tag == 0u8 || scalar_type.contract_id != 0u64 || scalar_type.qualifications != 0u64 -> 0u16,
+        scalar_type.tag == TAG_SCALAR_INTEGER ->
+            match {
+                !scalar_type.is_address && !scalar_type.signed && scalar_type.width > 0u16 && scalar_type.width <= 64u16 -> 100u16 + scalar_type.width,
+                !scalar_type.is_address && scalar_type.signed && scalar_type.width > 0u16 && scalar_type.width <= 64u16 -> 200u16 + scalar_type.width,
+                scalar_type.is_address && scalar_type.width == 64u16 && !scalar_type.signed -> 3u16,
+                !scalar_type.is_address && scalar_type.width == 128u16 && !scalar_type.signed -> 6u16,
+                !scalar_type.is_address && scalar_type.width == 128u16 && scalar_type.signed -> 7u16,
+                _ -> 0u16
+            },
+        scalar_type.tag == TAG_SCALAR_BOOLEAN -> 2u16,
+        scalar_type.tag == TAG_UNIT_RESULT -> 1u16,
+        scalar_type.tag == TAG_SCALAR_IEEE_FLOAT && scalar_type.width == 32u16 -> 4u16,
+        scalar_type.tag == TAG_SCALAR_IEEE_FLOAT && scalar_type.width == 64u16 -> 5u16,
+        scalar_type.tag == TAG_SCALAR_BOOLEAN_BITS && scalar_type.width > 0u16 && scalar_type.width <= 4096u16 -> 1000u16 + scalar_type.width,
+        _ -> 0u16
+    }
+}
+
+public machine unpack_scalar_type(
+    code: u16
+) -> |scalar_body|::ScalarType {
+    match {
+        code >= 101u16 && code <= 164u16 -> |scalar_body|::ScalarType { tag: TAG_SCALAR_INTEGER, width: code - 100u16, .. },
+        code == 2u16 -> |scalar_body|::ScalarType { tag: TAG_SCALAR_BOOLEAN, .. },
+        code >= 201u16 && code <= 264u16 -> |scalar_body|::ScalarType {
+                tag: TAG_SCALAR_INTEGER,
+                width: code - 200u16,
+                signed: true,
+                ..
+            },
+        code == 0u16 -> |scalar_body|::ScalarType { .. },
+        code == 1u16 -> |scalar_body|::ScalarType { tag: TAG_UNIT_RESULT, .. },
+        code == 3u16 -> |scalar_body|::ScalarType { tag: TAG_SCALAR_INTEGER, width: 64u16, is_address: true, .. },
+        code == 4u16 -> |scalar_body|::ScalarType { tag: TAG_SCALAR_IEEE_FLOAT, width: 32u16, .. },
+        code == 5u16 -> |scalar_body|::ScalarType { tag: TAG_SCALAR_IEEE_FLOAT, width: 64u16, .. },
+        code == 6u16 -> |scalar_body|::ScalarType { tag: TAG_SCALAR_INTEGER, width: 128u16, .. },
+        code == 7u16 -> |scalar_body|::ScalarType { tag: TAG_SCALAR_INTEGER, width: 128u16, signed: true, .. },
+        code >= 1001u16 && code <= 5096u16 -> |scalar_body|::ScalarType { tag: TAG_SCALAR_BOOLEAN_BITS, width: code - 1000u16, .. },
+        _ -> |scalar_body|::ScalarType { .. }
+    }
+}
+
+machine lookup_remapped_code(
+    value_types: @[u16],
+    value_id: u32
+) -> u16 {
+    transition value_id == |lowered_ir|::VALUE_NONE {
+        true -> 0u16,
+        false -> {
+            let slot: u64 = (value_id - 1u32) as u64;
+            transition slot < value_types.length {
+                true -> value_types[slot],
+                false -> 0u16
+            }
+        }
+    }
 }
 
 machine reset_bindings(
     places: @mutable [|projection|::Place],
     remap: @mutable [u64],
-    value_types: @mutable [|scalar_body|::ScalarType],
+    value_types: @mutable [u16],
     index: u64
 )
     requires places.length == remap.length && places.length == value_types.length && index <= places.length
@@ -40,7 +146,7 @@ machine reset_bindings(
             let empty: |projection|::Place = |projection|::Place { .. };
             places[index] = empty;
             remap[index] = 0u64;
-            value_types[index] = |scalar_body|::unknown_type();
+            value_types[index] = 0u16;
             reset_bindings(places, remap, value_types, index + 1u64)
         },
         false -> {}
@@ -64,7 +170,7 @@ machine lookup_remapped_value(
 }
 
 machine lookup_remapped_type(
-    value_types: @[|scalar_body|::ScalarType],
+    value_types: @[u16],
     value_id: u32
 ) -> |scalar_body|::ScalarType {
     transition value_id == |lowered_ir|::VALUE_NONE {
@@ -72,7 +178,7 @@ machine lookup_remapped_type(
         false -> {
             let slot: u64 = (value_id - 1u32) as u64;
             transition slot < value_types.length {
-                true -> value_types[slot],
+                true -> unpack_scalar_type(value_types[slot]),
                 false -> |scalar_body|::unknown_type()
             }
         }

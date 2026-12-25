@@ -32,8 +32,11 @@ public machine plan(
     count: u64,
     layout: @mutable Layout
 ) -> u64 {
+    let blocks: @[|ir|::LoweredBlock] = |ir|::blocks_slice(program);
+    let insts: @[|ir|::LoweredInst] = |ir|::insts_slice(program);
+    let total_insts: u64 = program.inst_count as u64;
     transition {
-        count > layout.order.length || count > layout.starts.length || first > program.blocks.length || count > program.blocks.length - first -> 0,
+        count > layout.order.length || count > layout.starts.length || first > blocks.length || count > blocks.length - first -> 0,
         _ -> {
             // `layout.starts[0..count]` is written only by `plan_blocks` below;
             // reuse it as the incoming-edge counter so planning allocates zero
@@ -42,13 +45,13 @@ public machine plan(
             // Short-circuit lowering can allocate continuations before
             // their predecessors. Emit acyclic bodies in stable dependency
             // order so all incoming ownership facts precede their uses.
-            let forward: bool8 = dependencies(program, first, count, count, @mutable layout.starts[..], @mutable layout.order[..], true);
-            match !forward && !schedule(program, first, count, 0, @mutable layout.starts[..], @mutable layout.order[..]) {
+            let forward: bool8 = dependencies(@blocks[first..first + count], first, count, count, @mutable layout.starts[..], @mutable layout.order[..], true);
+            match !forward && !schedule(blocks, first, count, 0, @mutable layout.starts[..], @mutable layout.order[..]) {
                 // Cycles use the original order and checked backedges.
                 true -> original(@mutable layout.order[..], count),
                 false -> {}
             };
-            plan_blocks(program, first, count, 0, 0, layout)
+            plan_blocks(blocks, insts, total_insts, first, count, 0, 0, layout)
         }
     }
 
@@ -84,7 +87,7 @@ public machine plan(
     }
 
     machine dependencies(
-        program: @|ir|::LoweredProgram,
+        machine_blocks: @[|ir|::LoweredBlock],
         first: u64,
         count: u64,
         left: u64,
@@ -92,24 +95,23 @@ public machine plan(
         order: @mutable [u64],
         forward: bool8
     ) -> bool8
-        requires left <= order.length, first <= program.
-        blocks.length, left <= program.
-        blocks.length - first
+        requires left <= order.length, left <= machine_blocks.length
         terminates by left {
         transition left == 0 {
             true -> forward,
             false -> {
-                let source: u64 = first + left - 1;
-                order[left - 1] = left - 1;
-                let block: |ir|::LoweredBlock = |ir|::blocks_at(program, source);
+                let offset: u64 = left - 1u64;
+                let source: u64 = first +| offset;
+                order[offset] = offset;
+                let block: |ir|::LoweredBlock = machine_blocks[offset];
                 let ordered: bool8 = successors(block, first, count, source, incoming, true);
-                dependencies(program, first, count, left - 1, incoming, order, forward && ordered)
+                dependencies(machine_blocks, first, count, offset, incoming, order, forward && ordered)
             }
         }
     }
 
     machine schedule(
-        program: @|ir|::LoweredProgram,
+        blocks: @[|ir|::LoweredBlock],
         first: u64,
         count: u64,
         offset: u64,
@@ -124,13 +126,13 @@ public machine plan(
             _ -> {
                 let next: u64 = ready(@incoming[..], count, 0);
                 transition {
-                    next >= count || next >= incoming.length || first >= program.blocks.length || next >= program.blocks.length - first -> false,
+                    next >= count || next >= incoming.length || first >= blocks.length || next >= blocks.length - first -> false,
                     _ -> {
                         order[offset] = next;
                         incoming[next] = |scalar|::MAX_BLOCKS + 1;
-                        let block: |ir|::LoweredBlock = |ir|::blocks_at(program, first + next);
+                        let block: |ir|::LoweredBlock = blocks[first + next];
                         let _ordered: bool8 = successors(block, first, count, first + next, incoming, false);
-                        schedule(program, first, count, offset + 1, incoming, order)
+                        schedule(blocks, first, count, offset + 1, incoming, order)
                     }
                 }
             }
@@ -187,7 +189,9 @@ public machine plan(
     }
 
     machine plan_blocks(
-        program: @|ir|::LoweredProgram,
+        blocks: @[|ir|::LoweredBlock],
+        insts: @[|ir|::LoweredInst],
+        total_insts: u64,
         first: u64,
         count: u64,
         offset: u64,
@@ -203,17 +207,17 @@ public machine plan(
         let slot: u64 = first +| source;
         transition {
             offset == count -> emitted,
-            slot >= program.blocks.length || source >= layout.starts.length || emitted >= |scalar|::MAX_BLOCKS -> 0,
+            slot >= blocks.length || source >= layout.starts.length || emitted >= |scalar|::MAX_BLOCKS -> 0,
             _ -> {
-                let block: |ir|::LoweredBlock = |ir|::blocks_at(program, slot);
+                let block: |ir|::LoweredBlock = blocks[slot];
                 let start: u64 = block.inst_start as u64;
                 let end: u64 = start + block.inst_count as u64;
-                transition end > program.insts.length || end > program.inst_count as u64 {
+                transition end > insts.length || end > total_insts {
                     true -> 0,
                     false -> {
                         layout.starts[source] = emitted + 1;
-                        let extra: u64 = continuations(program, start, end, 0);
-                        plan_blocks(program, first, count, offset + 1, emitted +| 1 +| extra, layout)
+                        let extra: u64 = continuations(insts, start, end, 0);
+                        plan_blocks(blocks, insts, total_insts, first, count, offset + 1, emitted +| 1 +| extra, layout)
                     }
                 }
             }
@@ -221,17 +225,17 @@ public machine plan(
     }
 
     machine continuations(
-        program: @|ir|::LoweredProgram,
+        insts: @[|ir|::LoweredInst],
         start: u64,
         end: u64,
         count: u64
     ) -> u64
-        requires end <= program.insts.length
+        requires end <= insts.length
         terminates by end {
         transition {
             end <= start -> count,
-            logical(|ir|::insts_at(program, end - 1).op) -> continuations(program, start, end - 1, count +| 1),
-            _ -> continuations(program, start, end - 1, count)
+            logical(insts[end - 1].op) -> continuations(insts, start, end - 1, count +| 1),
+            _ -> continuations(insts, start, end - 1, count)
         }
     }
 }

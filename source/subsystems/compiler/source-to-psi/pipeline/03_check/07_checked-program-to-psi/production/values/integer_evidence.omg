@@ -114,12 +114,51 @@ public machine fact(
         value: u64,
         end: u64
     ) -> |scalar|::ScalarOperation
-        requires end <= operations.length
-        terminates by end {
+        requires end <= operations.length {
         transition {
-            end == 0 -> |scalar|::ScalarOperation { .. },
-            operations[end - 1].result.id == value -> operations[end - 1],
-            _ -> producer(operations, value, end - 1)
+            end == 0u64 -> |scalar|::ScalarOperation { .. },
+            operations[end - 1u64].result.id == value -> operations[end - 1u64],
+            operations[0u64].result.id > value -> |scalar|::ScalarOperation { .. },
+            operations[end - 1u64].result.id != 0u64 && value > operations[end - 1u64].result.id -> |scalar|::ScalarOperation { .. },
+            _ -> search(operations, value, 0u64, end)
+        }
+
+        machine find_nonzero(
+            operations: @[|scalar|::ScalarOperation],
+            cursor: u64,
+            high: u64
+        ) -> u64
+            requires cursor <= high && high <= operations.length
+            ensures result >= cursor && result <= high
+            terminates by high - cursor {
+            transition {
+                cursor == high -> high,
+                operations[cursor].result.id != 0u64 -> cursor,
+                _ -> find_nonzero(operations, cursor + 1u64, high)
+            }
+        }
+
+        machine search(
+            operations: @[|scalar|::ScalarOperation],
+            value: u64,
+            low: u64,
+            high: u64
+        ) -> |scalar|::ScalarOperation
+            requires low <= high && high <= operations.length
+            terminates by high - low {
+            transition low >= high {
+                true -> |scalar|::ScalarOperation { .. },
+                false -> {
+                    let mid: u64 = low + ((high - low) / 2u64);
+                    let probe: u64 = find_nonzero(operations, mid, high);
+                    transition {
+                        probe == high -> search(operations, value, low, mid),
+                        operations[probe].result.id == value -> operations[probe],
+                        operations[probe].result.id < value -> search(operations, value, probe + 1u64, high),
+                        _ -> search(operations, value, low, mid)
+                    }
+                }
+            }
         }
     }
 

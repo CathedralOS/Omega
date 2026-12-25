@@ -164,36 +164,37 @@ public data Bindings {
 
 // A selection can be lowered more than once. Link the commit to the
 // exact preparation instruction that supplied its activation.
+public data PendingEntry [copy] {
+    slot: u32;
+    binding_index: u32;
+}
+
 public data Pending {
-    by_instruction: [u64; |ir|::MAX_LOWERED_INSTS];
+    entries: [PendingEntry; |codec|::CANONICAL_MAX_STRUCT_OPS];
+    used: u64;
     count: u64;
-    dirty_limit: u64;
 }
 
 public machine reset(
     pending: @mutable Pending
 ) {
-    let limit: u64 = match pending.dirty_limit <= pending.by_instruction.length {
-        true -> pending.dirty_limit,
-        false -> pending.by_instruction.length
-    };
-    clear(@mutable pending.by_instruction[..limit], 0);
-    pending.count = 0;
-    pending.dirty_limit = 0;
+    pending.used = 0u64;
+    pending.count = 0u64;
+}
 
-    machine clear(
-        slots: @mutable [u64],
-        index: u64
-    )
-        requires index <= slots.length
-        terminates by slots.length - index {
-        transition index < slots.length {
-            true -> {
-                slots[index] = 0;
-                clear(slots, index + 1)
-            },
-            false -> {}
-        }
+machine find_pending_entry(
+    entries: @[PendingEntry],
+    used: u64,
+    slot: u32,
+    cursor: u64
+) -> u64
+    requires cursor <= used && used <= entries.length
+    ensures result <= used
+    terminates by used - cursor {
+    transition {
+        cursor == used -> used,
+        entries[cursor].slot == slot && entries[cursor].binding_index != 0u32 -> cursor,
+        _ -> find_pending_entry(entries, used, slot, cursor + 1u64)
     }
 }
 
@@ -228,7 +229,7 @@ public machine retain(
 ) -> bool8 {
     transition {
         site.machine_id == 0 || site.operation_id == 0 || site.boundary_id == 0 -> false,
-        slot >= program.insts.length || slot >= (program.inst_count as u64) || slot >= pending.by_instruction.length -> false,
+        slot >= program.insts.length || slot >= (program.inst_count as u64) || slot >= |ir|::MAX_LOWERED_INSTS -> false,
         _ -> {
             let inst: |ir|::LoweredInst = |ir|::insts_at(program, slot);
             let id: u64 = inst.selection as u64;
@@ -285,25 +286,21 @@ machine prepare(
 }
 
 // Root and provider selections use the same activation discipline.
-// Each kind has its own Pending, indexed by the prepare instruction.
+// Each kind has its own Pending, keyed by the prepare instruction slot.
 public machine remember(
     slot: u64,
     at: u64,
     pending: @mutable Pending
 ) -> bool8 {
     let count: u64 = pending.count;
+    let used: u64 = pending.used;
     transition {
-        count > at || at >= pending.by_instruction.length || slot >= pending.by_instruction.length -> false,
-        pending.by_instruction[slot] != 0 -> false,
+        count > at || at >= pending.entries.length || slot >= |ir|::MAX_LOWERED_INSTS || slot > 4294967295u64 || used >= pending.entries.length -> false,
+        find_pending_entry(@pending.entries[..], used, slot as u32, 0u64) < used -> false,
         _ -> {
-            pending.by_instruction[slot] = at + 1;
-            pending.count = count + 1;
-            match slot + 1 > pending.dirty_limit {
-                true -> {
-                    pending.dirty_limit = slot + 1;
-                },
-                false -> {}
-            };
+            pending.entries[used] = PendingEntry { slot: slot as u32, binding_index: (at + 1u64) as u32 };
+            pending.used = used + 1u64;
+            pending.count = count + 1u64;
             true
         }
     }
@@ -317,12 +314,20 @@ public machine lookup(
     pending: @Pending
 ) -> u64 {
     transition {
-        value == 0 || value > program.insts.length || value >(program.inst_count as u64) || value > pending.by_instruction.length || pending.count == 0 -> 0,
+        value == 0 || value > program.insts.length || value >(program.inst_count as u64) || value > |ir|::MAX_LOWERED_INSTS || pending.count == 0 || pending.used > pending.entries.length ->
+            0,
         _ -> {
-            let source: |ir|::LoweredInst = |ir|::insts_at(program, value - 1);
-            match source.op == |ir|::OP_BOUNDARY_CALL && source.selection == selection && source.arg_a == application {
-                true -> pending.by_instruction[value - 1],
-                false -> 0
+            let slot: u64 = value - 1u64;
+            let source: |ir|::LoweredInst = |ir|::insts_at(program, slot);
+            transition source.op == |ir|::OP_BOUNDARY_CALL && source.selection == selection && source.arg_a == application && slot <= 4294967295u64 {
+                false -> 0,
+                true -> {
+                    let found: u64 = find_pending_entry(@pending.entries[..], pending.used, slot as u32, 0u64);
+                    match found < pending.used {
+                        true -> pending.entries[found].binding_index as u64,
+                        false -> 0
+                    }
+                }
             }
         }
     }
@@ -333,15 +338,16 @@ public machine consume(
     pending: @mutable Pending
 ) -> bool8 {
     let count: u64 = pending.count;
-    transition count > 0 && value > 0 && value <= pending.by_instruction.length {
+    let used: u64 = pending.used;
+    transition count > 0 && value > 0 && value <= |ir|::MAX_LOWERED_INSTS && used <= pending.entries.length && (value - 1u64) <= 4294967295u64 {
         false -> false,
         true -> {
-            let at: u64 = value - 1;
-            transition pending.by_instruction[at] != 0 {
+            let found: u64 = find_pending_entry(@pending.entries[..], used, (value - 1u64) as u32, 0u64);
+            transition found < used {
                 false -> false,
                 true -> {
-                    pending.by_instruction[at] = 0;
-                    pending.count = count - 1;
+                    pending.entries[found].binding_index = 0u32;
+                    pending.count = count - 1u64;
                     true
                 }
             }
