@@ -1,0 +1,262 @@
+use loop_scalar_promotion.omg as lsp;
+
+public trait LoopScalarPromotionTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_lsp_encodings_overlap_and_copy_kinds()
+    satisfies LoopScalarPromotionTests::run
+    crashes? Trap {
+    require_true(|lsp|::lsp_offset_fits_scalar_encoding(|lsp|::LSP_ARCH_AARCH64, 16u32, 8u8));
+    require_true(!|lsp|::lsp_offset_fits_scalar_encoding(|lsp|::LSP_ARCH_AARCH64, 10u32, 8u8));
+    require_true(|lsp|::lsp_offset_fits_scalar_encoding(|lsp|::LSP_ARCH_X86_64, 4096u32, 4u8));
+    require_true(!|lsp|::lsp_offset_fits_scalar_encoding(|lsp|::LSP_ARCH_RISCV64, 2048u32, 4u8));
+    require_true(!|lsp|::lsp_offset_fits_scalar_encoding(|lsp|::LSP_ARCH_ALPHA, 0u32, 8u8));
+    require_true(!|lsp|::lsp_offset_fits_scalar_encoding(|lsp|::LSP_ARCH_WASM64, 0u32, 8u8));
+    require_true(!|lsp|::lsp_offset_fits_scalar_encoding(99u8, 0u32, 8u8));
+
+    require_true(|lsp|::lsp_ranges_overlap(0u32, 8u8, 4u32, 4u8));
+    require_true(!|lsp|::lsp_ranges_overlap(0u32, 4u8, 4u32, 4u8));
+
+    require_true(|lsp|::lsp_replacement_copy_kind(1u8, true) == |lsp|::LSP_REPLACE_ZEXT_U8);
+    require_true(|lsp|::lsp_replacement_copy_kind(2u8, true) == |lsp|::LSP_REPLACE_ZEXT_U16);
+    require_true(|lsp|::lsp_replacement_copy_kind(4u8, true) == |lsp|::LSP_REPLACE_ZEXT_U32);
+    require_true(|lsp|::lsp_replacement_copy_kind(8u8, true) == |lsp|::LSP_REPLACE_COPY_I64);
+    require_true(|lsp|::lsp_replacement_copy_kind(1u8, false) == |lsp|::LSP_REPLACE_COPY_I64);
+    require_true(|lsp|::lsp_replacement_copy_kind(3u8, true) == |lsp|::LSP_REPLACE_NONE);
+}
+
+public machine test_lsp_preheader_calls_and_exit_classification()
+    satisfies LoopScalarPromotionTests::run
+    crashes? Trap {
+    let good_ph: |lsp|::LspPreheaderMeta = |lsp|::LspPreheaderMeta {
+        outside_pred_count: 1u64,
+        dominates_header: true,
+        is_unconditional_jump_to_header: true,
+        has_structural_case: false,
+        has_settlement: false,
+        copy_row_ok: true,
+        jump_row_ok: true,
+        allocatable_gprs: 14u64,
+        gpr_reserve: 6u64
+    };
+    require_true(|lsp|::lsp_preheader_is_admissible(good_ph));
+    mutable settled_ph: |lsp|::LspPreheaderMeta = good_ph;
+    settled_ph.has_settlement = true;
+    require_true(!|lsp|::lsp_preheader_is_admissible(settled_ph));
+    mutable tight_ph: |lsp|::LspPreheaderMeta = good_ph;
+    tight_ph.allocatable_gprs = 6u64;
+    require_true(!|lsp|::lsp_preheader_is_admissible(tight_ph));
+
+    mutable blocks: [|lsp|::LspLoopBlockMeta; 1];
+    blocks[0u64] = |lsp|::LspLoopBlockMeta {
+        block_index: 1u64,
+        has_settlement: false,
+        is_source_origin: true,
+        terminator_kind: |lsp|::LSP_TERM_COND_BRANCH,
+        inst_start: 0u64,
+        inst_count: 3u64
+    };
+    mutable insts: [|lsp|::LspLoopInstMeta; 3];
+    insts[0u64] = |lsp|::LspLoopInstMeta { kind: |lsp|::LSP_INST_DIRECT_INTERNAL_CALL, .. };
+    insts[1u64] = |lsp|::LspLoopInstMeta { kind: |lsp|::LSP_INST_DIRECT_INTERNAL_CALL, .. };
+    insts[2u64] = |lsp|::LspLoopInstMeta { kind: |lsp|::LSP_INST_OTHER, .. };
+    let two_calls: |lsp|::LspCallBudgetResult = |lsp|::lsp_check_loop_call_budget(@blocks[..], @insts[..]);
+    require_true(two_calls.admitted && two_calls.direct_call_count == 2u64);
+
+    insts[2u64] = |lsp|::LspLoopInstMeta { kind: |lsp|::LSP_INST_DIRECT_INTERNAL_CALL, .. };
+    require_true(!|lsp|::lsp_check_loop_call_budget(@blocks[..], @insts[..]).admitted);
+    insts[2u64] = |lsp|::LspLoopInstMeta { kind: |lsp|::LSP_INST_FOREIGN_OR_BARRIER_CALL, .. };
+    require_true(!|lsp|::lsp_check_loop_call_budget(@blocks[..], @insts[..]).admitted);
+
+    let jump_exit: |lsp|::LspExitEdgeMeta = |lsp|::LspExitEdgeMeta {
+        source_is_jump: true,
+        target_in_loop: false,
+        target_pred_count: 2u64,
+        target_is_entry: false,
+        target_settled: false,
+        target_is_source_origin: true,
+        has_structural_case: false,
+        has_structural_binding: false,
+        role_is_semantic: true,
+        has_psi_edge: true
+    };
+    require_true(|lsp|::lsp_classify_exit_edge(jump_exit) == |lsp|::LSP_EXIT_INLINE_BEFORE_TERM);
+    mutable prepend_exit: |lsp|::LspExitEdgeMeta = jump_exit;
+    prepend_exit.source_is_jump = false;
+    prepend_exit.target_pred_count = 1u64;
+    require_true(|lsp|::lsp_classify_exit_edge(prepend_exit) == |lsp|::LSP_EXIT_PREPEND_TARGET);
+    mutable split_exit: |lsp|::LspExitEdgeMeta = jump_exit;
+    split_exit.source_is_jump = false;
+    split_exit.target_pred_count = 2u64;
+    require_true(|lsp|::lsp_classify_exit_edge(split_exit) == |lsp|::LSP_EXIT_SPLIT_EDGE);
+    mutable refused_exit: |lsp|::LspExitEdgeMeta = jump_exit;
+    refused_exit.source_is_jump = false;
+    refused_exit.has_psi_edge = false;
+    require_true(|lsp|::lsp_classify_exit_edge(refused_exit) == |lsp|::LSP_EXIT_REFUSED);
+}
+
+public machine test_lsp_candidate_selection_and_ptr_propagation()
+    satisfies LoopScalarPromotionTests::run
+    crashes? Trap {
+    // Pointer propagation: v0 -> v1 (copy) -> v2 (+8 offset).
+    mutable origins: [|lsp|::LspPtrOrigin; 3];
+    origins[0u64] = |lsp|::LspPtrOrigin {
+        valid: true,
+        root_kind: |lsp|::LSP_ROOT_LOCAL,
+        root_id: 7u64,
+        structural_access: 0u8,
+        base_offset: 0u32,
+        escaped: false,
+        is_view_place: false
+    };
+    mutable edges: [|lsp|::LspPtrEdge; 2];
+    edges[0u64] = |lsp|::LspPtrEdge {
+        source_vreg: 0u32,
+        dest_vreg: 1u32,
+        has_offset: false,
+        byte_offset: 0u32
+    };
+    edges[1u64] = |lsp|::LspPtrEdge {
+        source_vreg: 1u32,
+        dest_vreg: 2u32,
+        has_offset: true,
+        byte_offset: 8u32
+    };
+    let propagated: u64 = |lsp|::lsp_propagate_ptr_origins(@edges[..], @mutable origins[..], 4u64);
+    require_true(propagated == 2u64 && origins[2u64].valid && origins[2u64].base_offset == 8u32);
+
+    // Candidates: 0 and 1 overlap (both dropped), 2 is hot (6 accesses), 3 is warm (2 accesses), 4 is read-only/escaped (dropped).
+    mutable cands: [|lsp|::LspCandidate; 5];
+    cands[0u64] = |lsp|::LspCandidate {
+        key: |lsp|::LspFieldKey {
+            root_kind: |lsp|::LSP_ROOT_LOCAL,
+            root_id: 1u64,
+            structural_access: 0u8,
+            total_offset: 0u32,
+            width: 8u8
+        },
+        effective_base_ptr: 0u32,
+        load_count: 2u64,
+        store_count: 1u64,
+        root_slot_size: 32u64,
+        root_escaped: false,
+        root_is_view_place: false,
+        disqualified: false,
+        load_row_ok: true,
+        store_row_ok: true
+    };
+    cands[1u64] = |lsp|::LspCandidate {
+        key: |lsp|::LspFieldKey {
+            root_kind: |lsp|::LSP_ROOT_LOCAL,
+            root_id: 1u64,
+            structural_access: 0u8,
+            total_offset: 4u32,
+            width: 4u8
+        },
+        effective_base_ptr: 0u32,
+        load_count: 2u64,
+        store_count: 1u64,
+        root_slot_size: 32u64,
+        root_escaped: false,
+        root_is_view_place: false,
+        disqualified: false,
+        load_row_ok: true,
+        store_row_ok: true
+    };
+    cands[2u64] = |lsp|::LspCandidate {
+        key: |lsp|::LspFieldKey {
+            root_kind: |lsp|::LSP_ROOT_STRUCTURAL_PARAM,
+            root_id: 2u64,
+            structural_access: |lsp|::LSP_ACCESS_MUTABLE_BORROW,
+            total_offset: 16u32,
+            width: 8u8
+        },
+        effective_base_ptr: 1u32,
+        load_count: 4u64,
+        store_count: 2u64,
+        root_slot_size: 0u64,
+        root_escaped: false,
+        root_is_view_place: false,
+        disqualified: false,
+        load_row_ok: true,
+        store_row_ok: true
+    };
+    cands[3u64] = |lsp|::LspCandidate {
+        key: |lsp|::LspFieldKey {
+            root_kind: |lsp|::LSP_ROOT_STRUCTURAL_PARAM,
+            root_id: 3u64,
+            structural_access: |lsp|::LSP_ACCESS_OWNED,
+            total_offset: 8u32,
+            width: 8u8
+        },
+        effective_base_ptr: 2u32,
+        load_count: 1u64,
+        store_count: 1u64,
+        root_slot_size: 0u64,
+        root_escaped: false,
+        root_is_view_place: false,
+        disqualified: false,
+        load_row_ok: true,
+        store_row_ok: true
+    };
+    cands[4u64] = |lsp|::LspCandidate {
+        key: |lsp|::LspFieldKey {
+            root_kind: |lsp|::LSP_ROOT_STRUCTURAL_PARAM,
+            root_id: 4u64,
+            structural_access: |lsp|::LSP_ACCESS_SHARED,
+            total_offset: 0u32,
+            width: 8u8
+        },
+        effective_base_ptr: 3u32,
+        load_count: 5u64,
+        store_count: 5u64,
+        root_slot_size: 0u64,
+        root_escaped: false,
+        root_is_view_place: false,
+        disqualified: false,
+        load_row_ok: true,
+        store_row_ok: true
+    };
+    mutable overlapping: [bool8; 5];
+    mutable selected: [u64; 5];
+    let summary: |lsp|::LspPromoteSummary = |lsp|::lsp_select_viable_candidates(
+        @cands[..],
+        5u64,
+        |lsp|::LSP_ARCH_AARCH64,
+        0u64,
+        14u64,
+        4u64,
+        6u64,
+        @mutable overlapping[..],
+        @mutable selected[..]
+    );
+    require_true(summary.admitted && summary.selected_count == 2u64 && selected[0u64] == 2u64 && selected[1u64] == 3u64);
+
+    // With 1 direct call, profitability requires load + store >= 4, so candidate 3 drops out.
+    let with_call: |lsp|::LspPromoteSummary = |lsp|::lsp_select_viable_candidates(
+        @cands[..],
+        5u64,
+        |lsp|::LSP_ARCH_AARCH64,
+        1u64,
+        14u64,
+        4u64,
+        6u64,
+        @mutable overlapping[..],
+        @mutable selected[..]
+    );
+    require_true(with_call.admitted && with_call.selected_count == 1u64 && selected[0u64] == 2u64);
+}

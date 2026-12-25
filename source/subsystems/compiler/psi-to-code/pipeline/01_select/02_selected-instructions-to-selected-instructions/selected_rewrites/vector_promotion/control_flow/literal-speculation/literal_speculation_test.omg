@@ -1,0 +1,280 @@
+use literal_speculation.omg as ls;
+
+public trait LiteralSpeculationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_effective_interval_bounds_and_overflow()
+    satisfies LiteralSpeculationTests::run
+    crashes? Trap {
+    let byte_shape: |ls|::LsLoadShape = |ls|::LsLoadShape {
+        valid: true,
+        base_vreg: 0u32,
+        has_index: true,
+        index_vreg: 1u32,
+        displacement: 0i128,
+        scale: 1i128,
+        width: 1i128
+    };
+    require_true(|ls|::ls_effective_interval(0i128, byte_shape, 0i128, 255i128, 256i128).valid);
+    require_true(!|ls|::ls_effective_interval(0i128, byte_shape, 0i128, 256i128, 256i128).valid);
+    require_true(!|ls|::ls_effective_interval(-1i128, byte_shape, 0i128, 10i128, 256i128).valid);
+    require_true(!|ls|::ls_effective_interval(0i128, byte_shape, -1i128, 10i128, 256i128).valid);
+    let max_i128: i128 = 170141183460469231731687303715884105727i128;
+    let huge_scale: |ls|::LsLoadShape = |ls|::LsLoadShape {
+        valid: true,
+        base_vreg: 0u32,
+        has_index: true,
+        index_vreg: 1u32,
+        displacement: 0i128,
+        scale: max_i128,
+        width: 1i128
+    };
+    require_true(!|ls|::ls_effective_interval(0i128, huge_scale, 0i128, 2i128, max_i128).valid);
+}
+
+public machine test_literal_speculation_admit_and_reject_matrix()
+    satisfies LiteralSpeculationTests::run
+    crashes? Trap {
+    // Block 0 (header): inst 0 = ImageAddress -> v4, inst 1 = BitwiseAndI64Imm(v0, 255) -> v5.
+    // Block 1 (then arm): inst 2 = Load8Indexed(v4, v5) -> v2.
+    mutable blocks: [|ls|::LsBlock; 2];
+    blocks[0u64] = |ls|::LsBlock {
+        inst_start: 0u64,
+        inst_count: 2u64,
+        term_op_start: 0u64,
+        term_op_count: 0u64,
+        succ_start: 0u64,
+        succ_count: 1u64
+    };
+    blocks[1u64] = |ls|::LsBlock {
+        inst_start: 2u64,
+        inst_count: 1u64,
+        term_op_start: 0u64,
+        term_op_count: 0u64,
+        succ_start: 1u64,
+        succ_count: 0u64
+    };
+    mutable succs: [u64; 1];
+    succs[0u64] = 1u64;
+    mutable ops: [|ls|::LsOperand; 6];
+    ops[0u64] = |ls|::LsOperand { vreg_id: 4u32, access: |ls|::LS_OPERAND_DEF };
+    ops[1u64] = |ls|::LsOperand { vreg_id: 0u32, access: |ls|::LS_OPERAND_USE };
+    ops[2u64] = |ls|::LsOperand { vreg_id: 5u32, access: |ls|::LS_OPERAND_DEF };
+    ops[3u64] = |ls|::LsOperand { vreg_id: 4u32, access: |ls|::LS_OPERAND_USE };
+    ops[4u64] = |ls|::LsOperand { vreg_id: 5u32, access: |ls|::LS_OPERAND_USE };
+    ops[5u64] = |ls|::LsOperand { vreg_id: 2u32, access: |ls|::LS_OPERAND_DEF };
+    mutable term_ops: [|ls|::LsOperand; 1];
+    mutable insts: [|ls|::LsInstruction; 3];
+    insts[0u64] = |ls|::LsInstruction {
+        inst_id: 1u32,
+        kind: |ls|::LS_KIND_IMAGE_ADDRESS,
+        op_start: 0u64,
+        op_count: 1u64,
+        image_ref_index: 0u64,
+        ..
+    };
+    insts[1u64] = |ls|::LsInstruction {
+        inst_id: 2u32,
+        kind: |ls|::LS_KIND_BITWISE_AND_I64_IMM,
+        op_start: 1u64,
+        op_count: 2u64,
+        imm_u64: 255u64,
+        ..
+    };
+    insts[2u64] = |ls|::LsInstruction {
+        inst_id: 10u32,
+        kind: |ls|::LS_KIND_LOAD_8_INDEXED,
+        op_start: 3u64,
+        op_count: 3u64,
+        ..
+    };
+    mutable vregs: [|ls|::LsVreg; 4];
+    vregs[0u64] = |ls|::LsVreg {
+        vreg_id: 0u32,
+        origin_kind: |ls|::LS_ORIGIN_ENTRY_PARAM,
+        origin_block_index: 0u64
+    };
+    vregs[1u64] = |ls|::LsVreg {
+        vreg_id: 2u32,
+        origin_kind: |ls|::LS_ORIGIN_INST_SCRATCH,
+        origin_block_index: 1u64
+    };
+    vregs[2u64] = |ls|::LsVreg {
+        vreg_id: 4u32,
+        origin_kind: |ls|::LS_ORIGIN_INST_SCRATCH,
+        origin_block_index: 0u64
+    };
+    vregs[3u64] = |ls|::LsVreg {
+        vreg_id: 5u32,
+        origin_kind: |ls|::LS_ORIGIN_INST_SCRATCH,
+        origin_block_index: 0u64
+    };
+    mutable image_refs: [|ls|::LsLiteralRef; 1];
+    image_refs[0u64] = |ls|::LsLiteralRef {
+        kind: |ls|::LS_IMAGE_BYTE_LITERAL,
+        owner_machine: 1u64,
+        operation_id: 1u64,
+        place_id: 1u64
+    };
+    mutable literals: [|ls|::LsPublishedLiteral; 2];
+    literals[0u64] = |ls|::LsPublishedLiteral {
+        owner_machine: 1u64,
+        operation_id: 1u64,
+        place_id: 1u64,
+        length_bytes: 256u64,
+        alignment: 8u8
+    };
+    literals[1u64] = |ls|::LsPublishedLiteral {
+        owner_machine: 2u64,
+        operation_id: 1u64,
+        place_id: 1u64,
+        length_bytes: 64u64,
+        alignment: 8u8
+    };
+    mutable accesses: [|ls|::LsMemAccess; 1];
+    accesses[0u64] = |ls|::LsMemAccess { inst_id: 10u32, role: |ls|::LS_MEM_ROLE_READ_PLACE };
+    mutable ranges: [|ls|::LsHeaderRange; 1];
+    mutable visited: [bool8; 2];
+    mutable pending: [u64; 2];
+
+    let ok: |ls|::LsAdmitResult = |ls|::ls_admits_literal_speculation(
+        insts[2u64],
+        0u8,
+        @blocks[..],
+        @insts[..],
+        @ops[..],
+        @term_ops[..],
+        @succs[..],
+        @vregs[..],
+        @accesses[..],
+        @image_refs[..],
+        @literals[..],
+        @ranges[..],
+        1u64,
+        0u64,
+        0u64,
+        2u64,
+        @mutable visited[..],
+        @mutable pending[..]
+    );
+    require_true(ok.admitted && ok.next_speculated == 1u8);
+
+    // Budget cap: second load in same diamond refuses.
+    let capped: |ls|::LsAdmitResult = |ls|::ls_admits_literal_speculation(
+        insts[2u64],
+        1u8,
+        @blocks[..],
+        @insts[..],
+        @ops[..],
+        @term_ops[..],
+        @succs[..],
+        @vregs[..],
+        @accesses[..],
+        @image_refs[..],
+        @literals[..],
+        @ranges[..],
+        1u64,
+        0u64,
+        0u64,
+        2u64,
+        @mutable visited[..],
+        @mutable pending[..]
+    );
+    require_true(!capped.admitted && capped.next_speculated == 1u8);
+
+    // Inlined literal uses callee owner (length 64 < 256): refuses!
+    image_refs[0u64] = |ls|::LsLiteralRef {
+        kind: |ls|::LS_IMAGE_INLINED_BYTE_LITERAL,
+        owner_machine: 2u64,
+        operation_id: 1u64,
+        place_id: 1u64
+    };
+    let wrong_len: |ls|::LsAdmitResult = |ls|::ls_admits_literal_speculation(
+        insts[2u64],
+        0u8,
+        @blocks[..],
+        @insts[..],
+        @ops[..],
+        @term_ops[..],
+        @succs[..],
+        @vregs[..],
+        @accesses[..],
+        @image_refs[..],
+        @literals[..],
+        @ranges[..],
+        1u64,
+        0u64,
+        0u64,
+        2u64,
+        @mutable visited[..],
+        @mutable pending[..]
+    );
+    require_true(!wrong_len.admitted);
+
+    // Restore direct literal, reject obligation-bearing load and non-ReadPlace role.
+    image_refs[0u64] = |ls|::LsLiteralRef {
+        kind: |ls|::LS_IMAGE_BYTE_LITERAL,
+        owner_machine: 1u64,
+        operation_id: 1u64,
+        place_id: 1u64
+    };
+    mutable mut_ob: |ls|::LsInstruction = insts[2u64];
+    mut_ob.has_obligations = true;
+    let ob_res: |ls|::LsAdmitResult = |ls|::ls_admits_literal_speculation(
+        mut_ob,
+        0u8,
+        @blocks[..],
+        @insts[..],
+        @ops[..],
+        @term_ops[..],
+        @succs[..],
+        @vregs[..],
+        @accesses[..],
+        @image_refs[..],
+        @literals[..],
+        @ranges[..],
+        1u64,
+        0u64,
+        0u64,
+        2u64,
+        @mutable visited[..],
+        @mutable pending[..]
+    );
+    require_true(!ob_res.admitted);
+    accesses[0u64] = |ls|::LsMemAccess { inst_id: 10u32, role: |ls|::LS_MEM_ROLE_OTHER };
+    let bad_role: |ls|::LsAdmitResult = |ls|::ls_admits_literal_speculation(
+        insts[2u64],
+        0u8,
+        @blocks[..],
+        @insts[..],
+        @ops[..],
+        @term_ops[..],
+        @succs[..],
+        @vregs[..],
+        @accesses[..],
+        @image_refs[..],
+        @literals[..],
+        @ranges[..],
+        1u64,
+        0u64,
+        0u64,
+        2u64,
+        @mutable visited[..],
+        @mutable pending[..]
+    );
+    require_true(!bad_role.admitted);
+}

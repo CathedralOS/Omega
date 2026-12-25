@@ -99,7 +99,8 @@ machine make_cmp_imm(
         simple: true,
         other_origin_dep: false,
         has_work_prov: false,
-        has_edge_prov: false
+        has_edge_prov: false,
+        protected_foreign: false
     }
 }
 
@@ -126,7 +127,8 @@ machine make_cmp_pair(
         simple: true,
         other_origin_dep: false,
         has_work_prov: false,
-        has_edge_prov: false
+        has_edge_prov: false,
+        protected_foreign: false
     }
 }
 
@@ -153,7 +155,8 @@ machine make_mat_bool(
         simple: true,
         other_origin_dep: false,
         has_work_prov: false,
-        has_edge_prov: false
+        has_edge_prov: false,
+        protected_foreign: false
     }
 }
 
@@ -180,7 +183,8 @@ machine make_mat_i64(
         simple: true,
         other_origin_dep: false,
         has_work_prov: false,
-        has_edge_prov: false
+        has_edge_prov: false,
+        protected_foreign: false
     }
 }
 
@@ -209,7 +213,8 @@ machine make_select(
         simple: true,
         other_origin_dep: false,
         has_work_prov: false,
-        has_edge_prov: false
+        has_edge_prov: false,
+        protected_foreign: false
     }
 }
 
@@ -399,7 +404,8 @@ public machine test_ccmp_fail_closed_guards(
         simple: true,
         other_origin_dep: false,
         has_work_prov: false,
-        has_edge_prov: false
+        has_edge_prov: false,
+        protected_foreign: false
     };
     require_true(|cm|::ccmp_form_for(bad_cmp, |conditions|::EQ, true).form_kind == |cm|::FORM_NONE);
     require_true(|cm|::ccmp_form_for(make_cmp_imm(41u64, 0u64, 3u64), |conditions|::NONE, true).form_kind == |cm|::FORM_NONE);
@@ -824,4 +830,81 @@ public machine test_ccmp_condition_inverse_and_empty_block(
         @mutable bufs.delete_flags[..]
     );
     require_true(!outcome.changed && outcome.kept_len == 0u64);
+}
+
+public machine test_ccmp_protects_foreign_transport_hosts(
+    bufs: @mutable TestBufs
+)
+    satisfies CcmpTests::run
+    crashes? Trap {
+    _ = reset_bufs(bufs);
+    // Foldable 2-step chain (indices 0..5) so finish_block_fold runs cleanup_dead_mat_loop.
+    bufs.insts[0u64] = make_cmp_imm(10u64, 0u64, 0u64);
+    bufs.insts[1u64] = make_mat_bool(11u64, 3u64, |conditions|::EQ);
+    bufs.insts[2u64] = make_mat_i64(12u64, 4u64, 1u64);
+    bufs.insts[3u64] = make_cmp_imm(13u64, 1u64, 5u64);
+    bufs.insts[4u64] = make_select(14u64, 4u64, 3u64, 5u64, |conditions|::ULT);
+    bufs.use_counts[3u64] = 1u64;
+    bufs.use_counts[4u64] = 1u64;
+    bufs.use_counts[5u64] = 1u64;
+    // Dead MaterializeI64 with work provenance followed only by a protected foreign transport instruction.
+    bufs.insts[5u64] = make_mat_i64(100u64, 8u64, 7u64);
+    bufs.insts[5u64].has_work_prov = true;
+    bufs.insts[6u64] = make_mat_i64(101u64, 9u64, 9u64);
+    bufs.insts[6u64].protected_foreign = true;
+
+    let blocked: |cf|::BlockFoldResult = |cf|::fold_block_ccmp_chains(
+        @mutable bufs.insts[..],
+        7u64,
+        |cm|::BlockContext {
+            term_reads_nzcv: false,
+            term_writes_nzcv: false,
+            succ_reads_nzcv: false,
+            can_transfer_work: false,
+            has_settlement: false
+        },
+        @bufs.is_multi_def[..],
+        @mutable bufs.use_counts[..],
+        @mutable bufs.const_01[..],
+        @mutable bufs.bool_chains[..],
+        @mutable bufs.metas[..],
+        @mutable bufs.delete_flags[..]
+    );
+    // The 2-step chain folds (deleting dead v4 mov, keeping id 100 and protected id 101).
+    require_true(blocked.changed && blocked.kept_len == 5u64 && bufs.insts[3u64].id == 100u64 && bufs.insts[4u64].id == 101u64);
+
+    // Same dead MaterializeI64 followed by an ordinary unprotected host deletes cleanly while keeping protected id 103.
+    _ = reset_bufs(bufs);
+    bufs.insts[0u64] = make_cmp_imm(10u64, 0u64, 0u64);
+    bufs.insts[1u64] = make_mat_bool(11u64, 3u64, |conditions|::EQ);
+    bufs.insts[2u64] = make_mat_i64(12u64, 4u64, 1u64);
+    bufs.insts[3u64] = make_cmp_imm(13u64, 1u64, 5u64);
+    bufs.insts[4u64] = make_select(14u64, 4u64, 3u64, 5u64, |conditions|::ULT);
+    bufs.use_counts[3u64] = 1u64;
+    bufs.use_counts[4u64] = 1u64;
+    bufs.use_counts[5u64] = 1u64;
+    bufs.insts[5u64] = make_mat_i64(102u64, 8u64, 7u64);
+    bufs.insts[5u64].has_work_prov = true;
+    bufs.insts[6u64] = make_mat_i64(103u64, 9u64, 9u64);
+    bufs.insts[6u64].protected_foreign = true;
+    bufs.insts[7u64] = make_mat_i64(104u64, 10u64, 11u64);
+    bufs.use_counts[10u64] = 1u64;
+    let allowed: |cf|::BlockFoldResult = |cf|::fold_block_ccmp_chains(
+        @mutable bufs.insts[..],
+        8u64,
+        |cm|::BlockContext {
+            term_reads_nzcv: false,
+            term_writes_nzcv: false,
+            succ_reads_nzcv: false,
+            can_transfer_work: false,
+            has_settlement: false
+        },
+        @bufs.is_multi_def[..],
+        @mutable bufs.use_counts[..],
+        @mutable bufs.const_01[..],
+        @mutable bufs.bool_chains[..],
+        @mutable bufs.metas[..],
+        @mutable bufs.delete_flags[..]
+    );
+    require_true(allowed.changed && allowed.kept_len == 5u64 && bufs.insts[3u64].id == 103u64 && bufs.insts[4u64].id == 104u64);
 }

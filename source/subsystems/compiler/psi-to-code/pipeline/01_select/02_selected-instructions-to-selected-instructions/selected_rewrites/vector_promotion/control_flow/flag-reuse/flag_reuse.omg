@@ -280,7 +280,8 @@ machine rewrite_select_cond_if(
                 has_mem_access: old.has_mem_access,
                 other_origin_dep: old.other_origin_dep,
                 has_work_prov: old.has_work_prov,
-                has_edge_prov: old.has_edge_prov
+                has_edge_prov: old.has_edge_prov,
+                protected_foreign: old.protected_foreign
             };
             1u64
         },
@@ -624,19 +625,20 @@ machine sole_def_vreg(
     }
 }
 
-machine has_later_kept(
+machine has_later_kept_host(
+    insts: @[|fs|::InstRec],
     delete_flags: @[bool8],
     flag_index: u64,
     limit: u64
 ) -> bool8
     requires flag_index <= delete_flags.length
     terminates by delete_flags.length - flag_index {
-    transition flag_index >= limit || flag_index >= delete_flags.length {
+    transition flag_index >= limit || flag_index >= delete_flags.length || flag_index >= insts.length {
         true -> false,
         false -> {
-            transition !delete_flags[flag_index] {
+            transition !delete_flags[flag_index] && !insts[flag_index].protected_foreign {
                 true -> true,
-                false -> has_later_kept(delete_flags, flag_index + 1u64, limit)
+                false -> has_later_kept_host(insts, delete_flags, flag_index + 1u64, limit)
             }
         }
     }
@@ -681,9 +683,12 @@ machine backward_dce_loop(
                 false -> {
                     let ins: |fs|::InstRec = insts[inst_index];
                     let def_v: u64 = sole_def_vreg(ins);
-                    let basic_ok: bool8 = is_dce_eligible_kind(ins.kind) && !ins.has_mem_access && !ins.writes_nzcv && ins.unprotected && !ins.other_origin_dep
-                        && def_v != |fs|::EMPTY_IDX && !is_multi_def_at(is_multi_def, def_v) && use_count_at(use_counts, def_v) == 0u64;
-                    let host_ok: bool8 = has_later_kept(delete_flags, inst_index + 1u64, inst_count) || (!ins.has_edge_prov && (term.can_transfer_work
+                    let basic_ok: bool8 = is_dce_eligible_kind(ins.kind) && !ins.has_mem_access && !ins.protected_foreign && !ins.writes_nzcv
+                        && ins.unprotected && !ins.other_origin_dep && def_v != |fs|::EMPTY_IDX && !is_multi_def_at(is_multi_def, def_v) && use_count_at(
+                        use_counts,
+                        def_v
+                    ) == 0u64;
+                    let host_ok: bool8 = has_later_kept_host(insts, delete_flags, inst_index + 1u64, inst_count) || (!ins.has_edge_prov && (term.can_transfer_work
                         || !ins.has_work_prov));
                     _ = delete_dead_if(basic_ok && host_ok, inst_index, ins, use_counts, delete_flags);
                     backward_dce_loop(inst_index, inst_count, insts, term, is_multi_def, use_counts, delete_flags)
@@ -769,9 +774,10 @@ machine backward_dead_compare_loop(
                 false -> {
                     let ins: |fs|::InstRec = insts[inst_index];
                     let lc: |fs|::LiveCompare = |fs|::extract_live_compare(ins, inst_index);
-                    let host_ok: bool8 = has_later_kept(delete_flags, inst_index + 1u64, inst_count) || (!ins.has_edge_prov && (term.can_transfer_work
+                    let host_ok: bool8 = has_later_kept_host(insts, delete_flags, inst_index + 1u64, inst_count) || (!ins.has_edge_prov && (term.can_transfer_work
                         || !ins.has_work_prov));
-                    let can_delete: bool8 = lc.kind != |fs|::LCMP_NONE && !flags_live && !ins.has_mem_access && !ins.other_origin_dep && host_ok;
+                    let can_delete: bool8 = lc.kind != |fs|::LCMP_NONE && !flags_live && !ins.has_mem_access && !ins.protected_foreign && !ins.other_origin_dep
+                        && host_ok;
                     transition can_delete {
                         true -> {
                             _ = dec_use_if_read(use_counts, ins.op0, ins.op0_access);

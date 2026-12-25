@@ -1,0 +1,170 @@
+use loop_unroll.omg as lu;
+use {selected_loop_optimization}/scalar_loop.omg;
+use {selected_loop_optimization}/widening.omg;
+
+public trait LoopUnrollTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_header_match_trip_count_and_step()
+    satisfies LoopUnrollTests::run
+    crashes? Trap {
+    mutable ops: [|lu|::LuOperand; 3];
+    ops[0u64] = |lu|::LuOperand { vreg_id: 5u32, access: |lu|::LU_ACCESS_DEF, is_plain: true };
+    ops[1u64] = |lu|::LuOperand { vreg_id: 0u32, access: |lu|::LU_ACCESS_USE, is_plain: true };
+    ops[2u64] = |lu|::LuOperand { vreg_id: 5u32, access: |lu|::LU_ACCESS_USE, is_plain: true };
+    mutable header_insts: [|lu|::LuInstruction; 2];
+    header_insts[0u64] = |lu|::LuInstruction {
+        kind: |lu|::LU_INST_MATERIALIZE_I64,
+        op_start: 0u64,
+        op_count: 1u64,
+        imm_value: |lu|::lu_int_unsigned(4u64),
+        ..
+    };
+    header_insts[1u64] = |lu|::LuInstruction {
+        kind: |lu|::LU_INST_COMPARE_I64,
+        op_start: 1u64,
+        op_count: 2u64,
+        ..
+    };
+    mutable const_defs: [|lu|::LuConstDef; 1];
+
+    let matched: |lu|::LuHeaderBranchMatch = |lu|::lu_match_constant_header_branch(
+        @header_insts[..],
+        @ops[..],
+        @const_defs[..],
+        |lu|::LU_TERM_U64_LT,
+        1u64,
+        2u64
+    );
+    require_true(matched.matched && matched.induction_vreg == 0u32 && matched.has_header_mat_bound && matched.header_mat_bound_vreg == 5u32);
+    require_true(matched.limit_value.unsigned_val == 4u64 && matched.body_is_first_successor);
+
+    let trips: |lu|::LuTripResult = |lu|::lu_compute_exact_trip_count(matched.comparison, |lu|::lu_int_unsigned(0u64), matched.limit_value, 1u64);
+    require_true(trips.valid && trips.trip_count == 4u64 && trips.final_value.unsigned_val == 4u64);
+    let iter2: |lu|::LuTripResult = |lu|::lu_iteration_induction_value(matched.comparison, |lu|::lu_int_unsigned(0u64), 1u64, 2u64);
+    require_true(iter2.valid && iter2.final_value.unsigned_val == 2u64);
+
+    // Reject trip counts below 2 or above 8.
+    require_true(!|lu|::lu_compute_exact_trip_count(|lu|::LU_CMP_UNSIGNED_LT, |lu|::lu_int_unsigned(0u64), |lu|::lu_int_unsigned(1u64), 1u64).valid);
+    require_true(!|lu|::lu_compute_exact_trip_count(|lu|::LU_CMP_UNSIGNED_LT, |lu|::lu_int_unsigned(0u64), |lu|::lu_int_unsigned(9u64), 1u64).valid);
+
+    // Step increment from WrappingAddI64Immediate.
+    mutable step_ops: [|lu|::LuOperand; 2];
+    step_ops[0u64] = |lu|::LuOperand { vreg_id: 0u32, access: |lu|::LU_ACCESS_USE, is_plain: true };
+    step_ops[1u64] = |lu|::LuOperand { vreg_id: 6u32, access: |lu|::LU_ACCESS_DEF, is_plain: true };
+    mutable step_insts: [|lu|::LuInstruction; 1];
+    step_insts[0u64] = |lu|::LuInstruction {
+        kind: |lu|::LU_INST_WRAPPING_ADD_I64_IMM,
+        op_start: 0u64,
+        op_count: 2u64,
+        imm_value: |lu|::lu_int_unsigned(2u64),
+        ..
+    };
+    require_true(|lu|::lu_find_step_increment(@step_insts[..], @step_ops[..], @const_defs[..], 0u32, 6u32) == 2u64);
+}
+
+public machine test_body_chain_edge_remap_and_deferral()
+    satisfies LoopUnrollTests::run
+    crashes? Trap {
+    // 0: header, 1 -> 2 -> 0 (valid 2-block chain), exit = 3.
+    mutable blocks: [|lu|::LuBodyChainBlock; 4];
+    blocks[1u64] = |lu|::LuBodyChainBlock {
+        pred_count: 1u64,
+        single_pred: 0u64,
+        has_settlement: false,
+        terminator_kind: |lu|::LU_TERM_JUMP,
+        jump_has_work_or_obligations: false,
+        jump_edge_plain: true,
+        jump_has_value_bindings: false,
+        jump_target: 2u64
+    };
+    blocks[2u64] = |lu|::LuBodyChainBlock {
+        pred_count: 1u64,
+        single_pred: 1u64,
+        has_settlement: false,
+        terminator_kind: |lu|::LU_TERM_JUMP,
+        jump_has_work_or_obligations: false,
+        jump_edge_plain: true,
+        jump_has_value_bindings: true,
+        jump_target: 0u64
+    };
+    mutable body_out: [u64; 4];
+    let chain: |lu|::LuBodyChainResult = |lu|::lu_discover_linear_body_chain(@blocks[..], 0u64, 1u64, 3u64, @mutable body_out[..]);
+    require_true(chain.valid && chain.body_len == 2u64 && chain.latch_block == 2u64);
+
+    // Internal body jump binding blocks flattening.
+    blocks[1u64].jump_has_value_bindings = true;
+    require_true(!|lu|::lu_discover_linear_body_chain(@blocks[..], 0u64, 1u64, 3u64, @mutable body_out[..]).valid);
+
+    // Fresh InstructionScratch upgrades to InstructionResult on valid edge remap.
+    mutable vregs: [|lu|::LuEdgeVregMeta; 1];
+    vregs[0u64] = |lu|::LuEdgeVregMeta {
+        vreg_id: 10u32,
+        is_fresh: true,
+        origin_kind: |lu|::LU_ORIGIN_INST_SCRATCH,
+        source_value: 0u64,
+        scalar_type_id: 1u32,
+        reg_class_id: 2u32
+    };
+    mutable bindings: [|lu|::LuEdgeBinding; 1];
+    bindings[0u64] = |lu|::LuEdgeBinding {
+        arg_vreg: 10u32,
+        param_vreg: 3u32,
+        expected_source_value: 42u64,
+        expected_scalar_type_id: 1u32,
+        dest_class_id: 2u32
+    };
+    require_true(|lu|::lu_validate_and_upgrade_edge_remap(@bindings[..], @mutable vregs[..]));
+    require_true(vregs[0u64].origin_kind == |lu|::LU_ORIGIN_INST_RESULT && vregs[0u64].source_value == 42u64);
+
+    // Scalar-type mismatch refuses edge remap.
+    bindings[0u64].expected_scalar_type_id = 99u32;
+    require_true(!|lu|::lu_validate_and_upgrade_edge_remap(@bindings[..], @mutable vregs[..]));
+
+    // Coordinate with SelectedLoopOptimization: plain scalar loop unrolls cleanly.
+    mutable empty_widen_insts: [|widening|::WidenBodyInstRow; 1];
+    let wkeys: |widening|::WideningKeyAvail = |widening|::WideningKeyAvail { .. };
+    let gate: |lu|::LuUnrollGateInput = |lu|::LuUnrollGateInput {
+        body_block_count: 1u64,
+        body_instruction_count: 4u64,
+        trip_count: 4u64,
+        architecture: |scalar_loop|::SCALAR_ARCH_X86_64,
+        has_step_instruction: false,
+        step_instruction_index: 0u64,
+        header_has_settlement: false,
+        header_has_mem_access: false,
+        header_term_work_or_ob: false,
+        header_edges_plain: true,
+        body_edge_has_bindings: false,
+        entry_edge_plain: true,
+        flags_live_on_body_or_exit: false,
+        bound_used_outside_compare: false,
+        body_vreg_escapes: false,
+        origin_anchor_blocks_unroll: false,
+        merged_work_only_claimed: true,
+        has_structural_or_case_remap: false
+    };
+    let ok_plan: |lu|::LuUnrollPlan = |lu|::lu_evaluate_unroll_plan(gate, @empty_widen_insts[..], 0u64, @wkeys);
+    require_true(ok_plan.admitted && !ok_plan.deferred_to_loop_opt && ok_plan.expanded_instruction_count == 16u64);
+
+    // Oversized expanded instruction budget refuses.
+    mutable too_big_gate: |lu|::LuUnrollGateInput = gate;
+    too_big_gate.body_instruction_count = 20u64;
+    too_big_gate.trip_count = 5u64;
+    let too_big: |lu|::LuUnrollPlan = |lu|::lu_evaluate_unroll_plan(too_big_gate, @empty_widen_insts[..], 0u64, @wkeys);
+    require_true(!too_big.admitted);
+}

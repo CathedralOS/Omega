@@ -2209,3 +2209,147 @@ public machine dag_apply_window_permutation(
         }
     }
 }
+
+public const DAG_EDGE_ROLE_ARGUMENT: u8 = 1u8;
+public const DAG_EDGE_ROLE_PARAMETER: u8 = 2u8;
+public const DAG_EDGE_ROLE_STRUCTURAL: u8 = 3u8;
+public const DAG_EDGE_ROLE_CASE: u8 = 4u8;
+public const DAG_EDGE_ROLE_CASE_PARAMETER: u8 = 5u8;
+
+public machine dag_is_known_edge_role(
+    role: u8
+) -> bool8 {
+    role == DAG_EDGE_ROLE_ARGUMENT || role == DAG_EDGE_ROLE_PARAMETER || role == DAG_EDGE_ROLE_STRUCTURAL || role == DAG_EDGE_ROLE_CASE || role == DAG_EDGE_ROLE_CASE_PARAMETER
+}
+
+// Mirrors `dag.rs::schedule` (`7b9c552a`, `#28548`): collects every
+// `EdgeRegister::Argument | EdgeRegister::Case` register across successor edges
+// into `edge_transfer_args_out`. Returns `false` if slices are undersized, an
+// edge span is out of bounds, a register ID exceeds `word_count * 64`, or an
+// unknown edge role tag is encountered (fail closed).
+public machine dag_collect_edge_transfer_args(
+    edges: @[DagBlockEdge],
+    edge_regs: @[u32],
+    edge_roles: @[u8],
+    word_count: u64,
+    edge_transfer_args_out: @mutable [u64]
+) -> bool8 {
+    transition word_count > edge_transfer_args_out.length || edge_regs.length != edge_roles.length {
+        true -> false,
+        false -> {
+            clear_u64_slice(edge_transfer_args_out, word_count, 0u64);
+            scan_edges(edges, edge_regs, edge_roles, word_count, edge_transfer_args_out, 0u64)
+        }
+    }
+
+    machine scan_span(
+        edge_regs: @[u32],
+        edge_roles: @[u8],
+        start: u64,
+        count: u64,
+        offset: u64,
+        word_count: u64,
+        out_bits: @mutable [u64]
+    ) -> bool8
+        requires edge_regs.length == edge_roles.length
+            && start <= edge_regs.length
+            && count <= edge_regs.length - start
+            && offset <= count
+            && word_count <= out_bits.length
+        terminates by count - offset {
+        transition offset < count {
+            false -> true,
+            true -> {
+                let role: u8 = edge_roles[start + offset];
+                transition dag_is_known_edge_role(role) {
+                    false -> false,
+                    true ->
+                        match role == DAG_EDGE_ROLE_ARGUMENT || role == DAG_EDGE_ROLE_CASE {
+                            false -> scan_span(edge_regs, edge_roles, start, count, offset + 1u64, word_count, out_bits),
+                            true -> {
+                                let reg_id: u64 = edge_regs[start + offset] as u64;
+                                let word_index: u64 = reg_id / 64u64;
+                                transition word_index < word_count && word_index < out_bits.length {
+                                    false -> false,
+                                    true -> {
+                                        bitset_insert(out_bits, reg_id);
+                                        scan_span(edge_regs, edge_roles, start, count, offset + 1u64, word_count, out_bits)
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+
+    machine scan_edges(
+        edges: @[DagBlockEdge],
+        edge_regs: @[u32],
+        edge_roles: @[u8],
+        word_count: u64,
+        out_bits: @mutable [u64],
+        edge_index: u64
+    ) -> bool8
+        requires edge_regs.length == edge_roles.length && word_count <= out_bits.length && edge_index <= edges.length
+        terminates by edges.length - edge_index {
+        transition edge_index < edges.length {
+            false -> true,
+            true -> {
+                let edge: DagBlockEdge = edges[edge_index];
+                transition edge.arg_start <= edge_regs.length && edge.arg_count <= edge_regs.length - edge.arg_start {
+                    false -> false,
+                    true ->
+                        match scan_span(edge_regs, edge_roles, edge.arg_start, edge.arg_count, 0u64, word_count, out_bits) {
+                            false -> false,
+                            true -> scan_edges(edges, edge_regs, edge_roles, word_count, out_bits, edge_index + 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
+
+public machine dag_instruction_defines_edge_transfer_arg(
+    row: DagInstruction,
+    edge_transfer_args: @[u64]
+) -> bool8 {
+    row.output_is_def && row.output_reg != DAG_NO_REGISTER && bitset_contains(edge_transfer_args, row.output_reg as u64)
+}
+
+// Mirrors the window-start walk in `dag.rs::schedule` (`7b9c552a`, `#28548`):
+// walks backward from `end_index` up to `width` movable instructions, stopping
+// at any instruction that defines an edge-transfer argument register so
+// scheduling preserves `SameHomeComponent` non-interference.
+public machine dag_find_movable_window_start(
+    rows: @[DagInstruction],
+    end_index: u64,
+    width: u64,
+    edge_transfer_args: @[u64]
+) -> u64
+    requires end_index <= rows.length
+    ensures result <= end_index {
+    walk_back(rows, end_index, end_index, width, edge_transfer_args)
+
+    machine walk_back(
+        rows: @[DagInstruction],
+        cursor: u64,
+        end_index: u64,
+        width: u64,
+        edge_transfer_args: @[u64]
+    ) -> u64
+        requires end_index <= rows.length && cursor <= end_index
+        ensures result <= end_index
+        terminates by cursor {
+        transition cursor == 0u64 || end_index - cursor >= width {
+            true -> cursor,
+            false -> {
+                let prev: DagInstruction = rows[cursor - 1u64];
+                match is_dag_movable_instruction(prev) && !dag_instruction_defines_edge_transfer_arg(prev, edge_transfer_args) {
+                    false -> cursor,
+                    true -> walk_back(rows, cursor - 1u64, end_index, width, edge_transfer_args)
+                }
+            }
+        }
+    }
+}
