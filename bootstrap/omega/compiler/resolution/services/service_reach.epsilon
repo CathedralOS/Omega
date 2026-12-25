@@ -1,5 +1,5 @@
-// Stage-0 check-light: static service-reach ceiling propagation and clause
-// checking are omitted; Stage 1 (omega0) enforces full service-reach ceilings.
+// Static service-reach ceiling propagation and clause checking are omitted in
+// Omega-in-Epsilon; Omega-in-Omega enforces full service-reach ceilings.
 machine OmegaScalarCompiler::check_reach_clause(
     @mutable self, source: @[u8], state_index: i32, exposed: i32, clause_index: i32
 ) -> i32 {

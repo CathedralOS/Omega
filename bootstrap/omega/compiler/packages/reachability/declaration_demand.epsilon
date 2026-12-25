@@ -1159,7 +1159,7 @@ machine OmegaScalarCompiler::discover_declaration_demand(@mutable self, source: 
         }
     }
     machine mathematical(row: OmegaConstSyntax) {
-        // Stage-0 check-light: accept mathematical definitions without proving them.
+        // Omega-in-Epsilon accepts mathematical definitions without proving them.
         transition true { true -> pop() }
     }
     machine executable_const(row: OmegaConstSyntax) {

@@ -1,6 +1,6 @@
-// Stage-0 check-light record domain registration.
-// Static extent/invariant formulas are accepted without re-proving; Stage 1
-// (omega0) enforces full domain and mathematical proof checking.
+// Check-light record domain registration for Omega-in-Epsilon.
+// Static extent/invariant formulas are accepted without re-proving;
+// Omega-in-Omega enforces full domain and mathematical proof checking.
 data OmegaExtentDomain {
     case Absent;
     case Range(owner: i32, base: i32, length: i32);

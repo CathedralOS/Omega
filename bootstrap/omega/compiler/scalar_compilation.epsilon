@@ -309,8 +309,8 @@ data OmegaScalarCompiler {
     field_types: [i32; 131072];
     field_offsets: [i32; 131072];
     field_extents: [i32; 131072];
-    // Stage-0 check-light: record/sum invariant upper bounds and extent peers are
-    // omitted; Stage 1 (omega0) enforces all data requires invariants.
+    // Record/sum invariant upper bounds and extent peers are omitted in
+    // Omega-in-Epsilon; Omega-in-Omega enforces all data requires invariants.
     extent_domains: [OmegaExtentDomain; 16384];
     layout_depth: i32;
     // Storage keeps scalar cells and compound values in one bounded arena.
@@ -428,7 +428,7 @@ data OmegaScalarCompiler {
     value_transition_type: i32;
     value_transition_done: i32;
     // Per-match move rewind marks for top-level MatchTest/MatchOtherwise/MatchEnd.
-    // Stage-0 check-light: match move-tracking stacks omitted.
+    // Match move-tracking stacks are omitted in Omega-in-Epsilon.
 }
 
 machine OmegaScalarCompiler::span_equals(
@@ -5883,7 +5883,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine block_ceiling(index: i32, cursor: i32, end: i32, bound: i32) {
-        // Stage-0 check-light: blocking ceilings are enforced by Stage 1.
+        // Blocking ceilings are enforced by Omega-in-Omega.
         transition true { true -> machine_clauses(index, cursor + 1, end) }
     }
 
@@ -6668,8 +6668,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
 
     machine call_graph() {
-        // Stage-0 check-light: skip static interprocedural effect, crash,
-        // blocking, and service-reach ceiling propagation; Stage 1 enforces them.
+        // Skip static interprocedural effect, crash, blocking, and
+        // service-reach ceiling propagation; Omega-in-Omega enforces them.
         transition true { true -> authorized_graph() }
     }
     machine authorized_graph() {
@@ -8168,8 +8168,8 @@ machine OmegaScalarCompiler::record_has_qualified_linear_field(
     }
 }
 
-// Stage-0 check-light: static data requires invariants are accepted without
-// re-proving in Stage 0; Stage 1 (omega0) enforces full invariant checking.
+// Static data requires invariants are accepted without re-proving in
+// Omega-in-Epsilon; Omega-in-Omega enforces full invariant checking.
 machine OmegaScalarCompiler::qualified_linear_field_extent(
     @mutable self, source: @[u8], owner: i32, slot: i32
 ) -> i32 {
@@ -9706,7 +9706,7 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
         }
     }
     machine requirements(offset: i32, size: i32) {
-        // Stage-0 check-light: skip static data requires invariants; Stage 1 proves them.
+        // Skip static data requires invariants; Omega-in-Omega proves them.
         transition true { true -> finish(size) }
     }
     machine finish(size: i32) {
@@ -10199,8 +10199,8 @@ machine OmegaScalarCompiler::backing_available(@mutable self, root_slot: i32, of
     return self.check_backing(root_slot, offset, extent, access, 0);
 }
 
-// Stage-0 check-light: skip static borrow-overlap and retired-range rejections.
-// Stage 1 (omega0) enforces full borrow, loan, and move safety.
+// Skip static borrow-overlap and retired-range rejections in Omega-in-Epsilon.
+// Omega-in-Omega enforces full borrow, loan, and move safety.
 machine OmegaScalarCompiler::check_backing(
     @mutable self, root_slot: i32, offset: i32, extent: i32, access: i32, tag_read: i32
 ) -> i32 {
@@ -10564,7 +10564,7 @@ machine OmegaScalarCompiler::check_borrow(
     machine unsupported() { self.record_incomplete(4, coordinate); return 0; }
 }
 
-// Stage-0 check-light: record-field invariant constraints are checked by Stage 1.
+// Record-field invariant constraints are checked by Omega-in-Omega.
 machine OmegaScalarCompiler::record_path_unconstrained(
     @mutable self, source: @[u8], expression: i32, owner_type: i32, payload_owner: i32
 ) -> i32 {

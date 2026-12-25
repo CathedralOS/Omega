@@ -79,9 +79,9 @@ machine OmegaScalarCompiler::check_case_fields(
             _ -> unsupported(item.start)
         }
     }
-    // Under Stage-0 check-light, arm bindings may capture copy or owned
+    // In Omega-in-Epsilon, arm bindings may capture copy or owned
     // affine/linear payload fields directly from the matched subject cell;
-    // Stage 1 enforces single-consumption and borrow proofs.
+    // Omega-in-Omega enforces single-consumption and borrow proofs.
     machine capture(offset: i32, item: OmegaTransitionPatternFieldSyntax, slot: i32) {
         transition (self.type_copy(source, self.field_types[slot]) == 1) ||
             (self.affine_value(self.field_types[slot]) == 1) {

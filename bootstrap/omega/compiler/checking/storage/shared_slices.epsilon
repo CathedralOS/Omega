@@ -1,7 +1,7 @@
 // Range values carry a backing address and a live element count. The element
-// identity and lending mode come from the checked slice type. Stage 0 validates
-// types, access modes, and descriptor layout without duplicating static bounds
-// or disjointness proofs (enforced by Stage 1 omega0).
+// identity and lending mode come from the checked slice type. Omega-in-Epsilon
+// validates types, access modes, and descriptor layout without duplicating
+// static bounds or disjointness proofs (enforced by Omega-in-Omega).
 data OmegaSliceRange {
     collection: i32;
     constant_image: i32;
@@ -342,7 +342,7 @@ machine OmegaScalarCompiler::check_slice_range(
 }
 
 // Hold the selected access through evaluation of the remaining arguments.
-// Dynamic subranges skip static disjointness proofs in check-light Stage 0.
+// Dynamic subranges skip static disjointness proofs in Omega-in-Epsilon.
 machine OmegaScalarCompiler::retain_array_slice_loan(
     @mutable self, source: @[u8], state_index: i32, before: i32, subrange_expr: i32, collection: i32, access: i32
 ) -> i32 {

@@ -1,6 +1,6 @@
-// Stage-0 check-light control-flow checking helpers.
-// Only the active case-membership value_guard is retained in Stage 0;
-// Stage 1 (omega0) enforces full branch-sensitive contracts, bounds, and arithmetic safety.
+// Check-light control-flow helpers for Omega-in-Epsilon.
+// Only the active case-membership value_guard is retained here;
+// Omega-in-Omega enforces full branch-sensitive contracts, bounds, and arithmetic safety.
 data OmegaBranchFact {
     condition: i32;
     truth: i32;

@@ -637,7 +637,7 @@ public machine check_source_text(
                 };
                 let item_start: bool8 = is_statement_or_item_start(prev_tok, token_index);
                 // An application can instantiate a bundled generic without
-                // declaring one. These uses also block the Stage 0 reader.
+                // declaring one. These uses also block the Omega-in-Epsilon reader.
                 let storage: bool8 = |byte_helpers|::slice_equal(tok, "PageBuffer") || |byte_helpers|::slice_equal(tok, "DynamicBuffer");
                 let instantiation: bool8 = has_next1 && |byte_helpers|::slice_equal(next1, "<") && (storage || |byte_helpers|::slice_equal(tok, "::"));
                 let checked: |dyn|::StringList = match |byte_helpers|::starts_with(rel_path, "source/application/") && instantiation {

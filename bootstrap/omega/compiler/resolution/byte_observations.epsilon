@@ -162,9 +162,9 @@ machine OmegaScalarCompiler::byte_observation(@mutable self, source: @[u8], item
 }
 
 // Check only that the declaration is a plain non-generic [u8] slice domain
-// with a distinct name in its declaring unit. Under Stage-0 check-light,
+// with a distinct name in its declaring unit. In Omega-in-Epsilon,
 // static byte-domain predicates (such as no_nul(@self[..])) are enforced by
-// Stage 1 (omega0), while executable runtime byte-observation calls remain live.
+// Omega-in-Omega, while executable runtime byte-observation calls remain live.
 machine OmegaScalarCompiler::shared_byte_domain(@mutable self, source: @[u8], index: i32) -> i32 {
     let row: OmegaDomainSyntax = self.parser.domains[index];
     transition (row.application < 0) && (row.access_policy < 0) && (row.static_parameter_count == 0) &&

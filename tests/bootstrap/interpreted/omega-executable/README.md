@@ -315,18 +315,18 @@ OMEGA_EXECUTABLE_BUILD_DIR="$PWD/build/omega-self-build" \
 ```
 
 The gate checks the Alpha invocation and subject commitment, then passes
-the same request bytes to D, the resulting `omega0`, and its successor
-`omega`. Each successor runs on the audited host seed. Both must exit zero
-with empty stderr and a nonempty tape. Only when `omega` reproduces its own
+the same request bytes to Omega-in-Epsilon, the resulting Alpha-hosted
+Omega-in-Omega compiler, and its self-compiled successor. Each successor runs on the audited host seed. Both must exit zero
+with empty stderr and a nonempty tape. Only when Omega-in-Omega reproduces its own
 bytes does the gate publish `fixed-point/` with `compiler.ocreq`,
 `omega0_compiler_bytecode.tape`, `omega_compiler_bytecode.tape`, and
 `manifest.json`. A previous bundle prevents a rerun in that directory.
 
 By default, the Epsilon evaluator receives a four-byte
-length, the D compiler source with its entry, the entire OCREQ request and
+length, the Omega-in-Epsilon source with its entry, the entire OCREQ request and
 a copy of the installed core image. The gate captures the core sources in
 `source/library/core` independently and pins the image in the entry
-with its little-endian u32 length and 32-byte BLAKE3 digest. D checks
+with its little-endian u32 length and 32-byte BLAKE3 digest. Omega-in-Epsilon checks
 the complete suffix before using any of its revision or source bytes.
 The generated Gamma program therefore needs only the 36-byte record. It checks every owner’s core revision and each
 applicable default revision before running any Build. Only this private
