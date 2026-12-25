@@ -1175,11 +1175,23 @@ public machine expand_instruction_service_reach(
     match pending_scratch.length <= 512u64 && out_reach.length <= 256u64 && direct_services.length <= pending_scratch.length {
         false -> ServiceReachOutcome { status: DC_ERR_CAPACITY, reach_count: 0u64 },
         true -> {
+            // Stage into a local buffer so errors never leave caller's out_reach partially mutated.
+            mutable staged: [u32; 256];
             copy_u32_slice(direct_services, 0u64, pending_scratch, 0u64, direct_services.length, 0u64);
-            let outcome: ServiceReachOutcome = expand_service_reach_dfs(services, parent_pool, pending_scratch, direct_services.length, out_reach, 0u64);
+            let outcome: ServiceReachOutcome = expand_service_reach_dfs(
+                services,
+                parent_pool,
+                pending_scratch,
+                direct_services.length,
+                @mutable staged[0u64..out_reach.length],
+                0u64
+            );
             match outcome.status == DC_OK && outcome.reach_count <= out_reach.length {
                 false -> ServiceReachOutcome { status: outcome.status, reach_count: 0u64 },
-                true -> outcome
+                true -> {
+                    copy_u32_slice(@staged[0u64..out_reach.length], 0u64, out_reach, 0u64, outcome.reach_count, 0u64);
+                    outcome
+                }
             }
         }
     }
