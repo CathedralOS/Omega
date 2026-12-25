@@ -13,7 +13,10 @@
 // `share_proof_evidence_in_place` provides the same bottom-up DAG deduplication
 // for single-item verification when the caller's arena is not already interned.
 
-use super::{MathematicalProofEvidence, verify_proof_evidence_judgment_with_scratch};
+use super::{
+    MathematicalProofEvidence, ProofEvidenceJudgment, ProofEvidenceScratch,
+    verify_proof_evidence_judgment,
+};
 use crate::signature::{DeclarationKind, check_signature_extension_with_scratch};
 use crate::term::MAX_SUBTERMS;
 use crate::typing::VerifyScratch;
@@ -307,16 +310,14 @@ pub fn verify_mathematical_proof_evidence_batch(
                 );
                 checked_sig
             };
-            verify_proof_evidence_judgment_with_scratch(
+            verify_proof_evidence_judgment(
                 imported.arena,
-                &signature,
-                scratch,
-                proof_evidence.level_arity,
-                &proof_evidence.context,
-                proof_evidence.term,
-                proof_evidence.expected,
+                signature,
+                ProofEvidenceScratch::Pooled(scratch),
+                ProofEvidenceJudgment::from_evidence(&proof_evidence),
                 budget,
             )
+            .map(|_| ())
         })();
         result.map_err(|error| MathematicalProofEvidenceBatchError { ordinal, error })?;
     }

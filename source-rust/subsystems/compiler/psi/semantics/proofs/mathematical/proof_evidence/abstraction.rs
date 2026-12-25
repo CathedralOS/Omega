@@ -5,8 +5,8 @@
 //! binders, retaining every independent assumption and checking both judgments.
 
 use crate::proof_evidence::{
-    verify_mathematical_proof_evidence_returning_signature,
-    verify_proof_evidence_judgment_with_signature,
+    ProofEvidenceJudgment, ProofEvidenceScratch,
+    verify_mathematical_proof_evidence_returning_signature, verify_proof_evidence_judgment,
 };
 use crate::typing::InferredTypes;
 use crate::{
@@ -527,14 +527,11 @@ fn abstract_proof_evidence_assumptions_returning_signature(
     if let Some((signature, mut inferred)) = checked
         && arena.is_all_valid_and_interned()
     {
-        verify_proof_evidence_judgment_with_signature(
+        verify_proof_evidence_judgment(
             arena,
-            &signature,
-            &mut inferred,
-            proof_evidence.level_arity,
-            &proof_evidence.context,
-            proof_evidence.term,
-            proof_evidence.expected,
+            signature,
+            ProofEvidenceScratch::Inferred(&mut inferred),
+            ProofEvidenceJudgment::from_evidence(proof_evidence),
             budget,
         )?;
     } else {

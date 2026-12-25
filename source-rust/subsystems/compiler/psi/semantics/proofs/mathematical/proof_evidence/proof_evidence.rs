@@ -61,105 +61,57 @@ impl MathematicalProofEvidence {
     }
 }
 
-pub(crate) fn verify_proof_evidence_judgment_with_signature(
-    arena: &mut TermArena,
-    signature: &Signature,
-    inferred: &mut InferredTypes,
-    level_arity: u32,
-    context_bindings: &[TermHandle],
-    term: TermHandle,
-    expected: TermHandle,
-    budget: &mut Budget,
-) -> Result<(), CoreError> {
-    let mut stack = JudgmentStack::new();
-    verify_proof_evidence_judgment_with_stack(
-        arena,
-        signature.clone(),
-        &mut stack,
-        inferred,
-        level_arity,
-        context_bindings,
-        term,
-        expected,
-        budget,
-    )
-    .map(|_| ())
+pub(crate) struct ProofEvidenceJudgment<'a> {
+    pub level_arity: u32,
+    pub context_bindings: &'a [TermHandle],
+    pub term: TermHandle,
+    pub expected: TermHandle,
 }
 
-pub(crate) fn verify_proof_evidence_judgment_with_scratch(
-    arena: &mut TermArena,
-    signature: &Signature,
-    scratch: &mut VerifyScratch,
-    level_arity: u32,
-    context_bindings: &[TermHandle],
-    term: TermHandle,
-    expected: TermHandle,
-    budget: &mut Budget,
-) -> Result<(), CoreError> {
-    verify_proof_evidence_judgment_with_stack(
-        arena,
-        signature.clone(),
-        &mut scratch.stack,
-        &mut scratch.inferred,
-        level_arity,
-        context_bindings,
-        term,
-        expected,
-        budget,
-    )
-    .map(|_| ())
+impl<'a> ProofEvidenceJudgment<'a> {
+    pub(crate) fn from_evidence(evidence: &'a MathematicalProofEvidence) -> Self {
+        Self {
+            level_arity: evidence.level_arity,
+            context_bindings: &evidence.context,
+            term: evidence.term,
+            expected: evidence.expected,
+        }
+    }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn verify_proof_evidence_judgment_with_scratch_owned(
+pub(crate) enum ProofEvidenceScratch<'a> {
+    Inferred(&'a mut InferredTypes),
+    Pooled(&'a mut VerifyScratch),
+}
+
+pub(crate) fn verify_proof_evidence_judgment(
     arena: &mut TermArena,
     signature: Signature,
-    scratch: &mut VerifyScratch,
-    level_arity: u32,
-    context_bindings: &[TermHandle],
-    term: TermHandle,
-    expected: TermHandle,
+    scratch: ProofEvidenceScratch<'_>,
+    judgment: ProofEvidenceJudgment<'_>,
     budget: &mut Budget,
 ) -> Result<Signature, CoreError> {
-    verify_proof_evidence_judgment_with_stack(
-        arena,
-        signature,
-        &mut scratch.stack,
-        &mut scratch.inferred,
-        level_arity,
-        context_bindings,
-        term,
-        expected,
-        budget,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn verify_proof_evidence_judgment_with_stack(
-    arena: &mut TermArena,
-    signature: Signature,
-    stack: &mut JudgmentStack,
-    inferred: &mut InferredTypes,
-    level_arity: u32,
-    context_bindings: &[TermHandle],
-    term: TermHandle,
-    expected: TermHandle,
-    budget: &mut Budget,
-) -> Result<Signature, CoreError> {
-    for &binding in context_bindings {
+    for &binding in judgment.context_bindings {
         arena.try_node(binding).ok_or(CoreError::DummyTerm)?;
     }
-    arena.try_node(term).ok_or(CoreError::DummyTerm)?;
-    arena.try_node(expected).ok_or(CoreError::DummyTerm)?;
-    let mut context = Context::with_level_arity(level_arity).with_signature(signature);
-    if level_arity == 0 {
+    arena.try_node(judgment.term).ok_or(CoreError::DummyTerm)?;
+    arena
+        .try_node(judgment.expected)
+        .ok_or(CoreError::DummyTerm)?;
+    let mut context = Context::with_level_arity(judgment.level_arity).with_signature(signature);
+    if judgment.level_arity == 0 {
+        let mut local_stack = JudgmentStack::new();
+        let (stack, inferred) = match scratch {
+            ProofEvidenceScratch::Inferred(inferred) => (&mut local_stack, inferred),
+            ProofEvidenceScratch::Pooled(scratch) => (&mut scratch.stack, &mut scratch.inferred),
+        };
         inferred.clear_scoped();
         crate::typing::check_proof_evidence_context_with_stack(
             arena,
             &mut context,
-            context_bindings,
-            term,
-            expected,
+            judgment.context_bindings,
+            judgment.term,
+            judgment.expected,
             budget,
             stack,
             inferred,
@@ -169,9 +121,9 @@ fn verify_proof_evidence_judgment_with_stack(
         let result = crate::typing::check_proof_evidence_context(
             arena,
             context,
-            context_bindings,
-            term,
-            expected,
+            judgment.context_bindings,
+            judgment.term,
+            judgment.expected,
             budget,
         );
         result.map(|()| Signature::new())
@@ -191,14 +143,11 @@ fn verify_shared_proof_evidence_returning_signature(
         &mut inferred,
     )
     .map_err(|failure| failure.error)?;
-    verify_proof_evidence_judgment_with_signature(
+    verify_proof_evidence_judgment(
         arena,
-        &signature,
-        &mut inferred,
-        proof_evidence.level_arity,
-        &proof_evidence.context,
-        proof_evidence.term,
-        proof_evidence.expected,
+        signature.clone(),
+        ProofEvidenceScratch::Inferred(&mut inferred),
+        ProofEvidenceJudgment::from_evidence(proof_evidence),
         budget,
     )?;
     Ok((signature, inferred))
