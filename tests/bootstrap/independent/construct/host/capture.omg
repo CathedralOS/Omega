@@ -1717,7 +1717,13 @@ machine capture_packet_core(
             true -> {
                 let pkg_name: @[u8] = @name_storage[0..name_len];
                 let pkg_root: @[u8] = @root_storage[0..root_len];
-                transition |wire_v2|::encoder_add_package(move encoder, pkg_name, pkg_role) {
+                // V1 Product-only packets carry no Build replay and use role 0
+                // directly for ordinary bundled dependencies such as `hardware`.
+                let wire_role: u32 = match !include_build_sources && pkg_role == |wire_v2|::ROLE_PRODUCT {
+                    true -> |wire_v2|::ROLE_APPLICATION,
+                    false -> pkg_role
+                };
+                transition |wire_v2|::encoder_add_package(move encoder, pkg_name, wire_role) {
                     |wire_v2|::EncoderStepResult::Failed { encoder as bad_enc } -> CaptureUnitsStep::Failed { fail_reason: 3u32, encoder: move bad_enc },
                     |wire_v2|::EncoderStepResult::Ok { encoder as with_pkg } ->
                         match blocks? |package_inventory|::collect_package_sources_cached(
