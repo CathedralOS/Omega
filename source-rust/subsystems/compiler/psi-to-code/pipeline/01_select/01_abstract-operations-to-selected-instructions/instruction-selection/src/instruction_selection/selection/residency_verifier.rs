@@ -237,7 +237,7 @@ mod tests {
         let operation = OperationId::new(1).unwrap();
         let slot = SelectedLocalStorageSlot {
             id: LocalStorageSlotId::Structural {
-                operation: operation,
+                operation,
                 place,
             },
             byte_size: 8,

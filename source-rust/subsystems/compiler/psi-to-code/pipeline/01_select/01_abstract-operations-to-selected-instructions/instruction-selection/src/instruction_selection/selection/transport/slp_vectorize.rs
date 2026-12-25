@@ -1368,7 +1368,7 @@ mod tests {
                     instruction: id,
                     origin: SelectedMemoryAccessOrigin::Block(block),
                     place,
-                    byte_offset: byte_offset,
+                    byte_offset,
                     byte_count: byte_size as u32,
                     role: if write {
                         SelectedMemoryAccessRole::WritePlace
@@ -1966,7 +1966,7 @@ mod tests {
         for (lane, inst_idx) in [12usize, 13, 14, 15].into_iter().enumerate() {
             let byte_offset = base_off + (lane as u32) * 4;
             func.blocks[0].instructions[inst_idx].kind = Kind::Store {
-                byte_offset: byte_offset,
+                byte_offset,
                 byte_size: 4,
             };
             let inst_id = func.blocks[0].instructions[inst_idx].id;

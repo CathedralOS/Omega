@@ -266,46 +266,14 @@ machine interval_less(
     left: FixedPrecoloredInterval,
     right: FixedPrecoloredInterval
 ) -> bool8 {
-    transition (left.virtual_register != right.virtual_register) {
-        true -> {
-            left.virtual_register < right.virtual_register
-        },
-        false -> {
-            transition (left.site_tag != right.site_tag) {
-                true -> {
-                    left.site_tag < right.site_tag
-                },
-                false -> {
-                    transition (left.site_tag == SITE_ENTRY) {
-                        true -> false,
-                        false -> {
-                            transition (left.start != right.start) {
-                                true -> {
-                                    left.start < right.start
-                                },
-                                false -> {
-                                    transition (left.instruction != right.instruction) {
-                                        true -> {
-                                            left.instruction < right.instruction
-                                        },
-                                        false -> {
-                                            transition (left.operand != right.operand) {
-                                                true -> {
-                                                    left.operand < right.operand
-                                                },
-                                                false -> {
-                                                    left.access < right.access
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    transition {
+        left.virtual_register != right.virtual_register -> left.virtual_register < right.virtual_register,
+        left.site_tag != right.site_tag -> left.site_tag < right.site_tag,
+        left.site_tag == SITE_ENTRY -> false,
+        left.start != right.start -> left.start < right.start,
+        left.instruction != right.instruction -> left.instruction < right.instruction,
+        left.operand != right.operand -> left.operand < right.operand,
+        _ -> left.access < right.access
     }
 }
 
@@ -467,8 +435,12 @@ machine derive_intervals_loop(
                     },
                 false -> {
                     let pt: ResolvedPoint = resolve_point(third, frags, frag_len);
-                    transition (pt.status != INTERVAL_OK) {
-                        true ->
+                    let v_status: u8 = match pt.status == INTERVAL_OK {
+                        true -> require_view(spans, span_len, cand_pool, third.virtual_register, pt.block, pt.point, third.view),
+                        false -> INTERVAL_OK
+                    };
+                    transition {
+                        pt.status != INTERVAL_OK ->
                             DeriveIntervalsResult {
                                 status: pt.status,
                                 count: out_len,
@@ -476,71 +448,58 @@ machine derive_intervals_loop(
                                 error_point: pt.point,
                                 error_view: third.view
                             },
-                        false -> {
-                            let v_status: u8 = require_view(spans, span_len, cand_pool, third.virtual_register, pt.block, pt.point, third.view);
-                            transition (v_status != INTERVAL_OK) {
-                                true ->
-                                    DeriveIntervalsResult {
-                                        status: v_status,
-                                        count: out_len,
-                                        error_register: third.virtual_register,
-                                        error_point: pt.point,
-                                        error_view: third.view
-                                    },
-                                false -> {
-                                    transition (pt.point == 4294967295u32) {
-                                        true ->
-                                            DeriveIntervalsResult {
-                                                status: INTERVAL_ERR_INTERVAL_OVERFLOW,
-                                                count: out_len,
-                                                error_register: third.virtual_register,
-                                                error_point: pt.point,
-                                                error_view: third.view
-                                            },
-                                        false -> {
-                                            transition (out_len >= out.length) {
-                                                true ->
-                                                    DeriveIntervalsResult {
-                                                        status: INTERVAL_ERR_CAPACITY,
-                                                        count: out_len,
-                                                        error_register: third.virtual_register,
-                                                        error_point: pt.point,
-                                                        error_view: third.view
-                                                    },
-                                                false -> {
-                                                    out[out_len] = FixedPrecoloredInterval {
-                                                        virtual_register: third.virtual_register,
-                                                        class_id: third.class_id,
-                                                        site_tag: third.site_tag,
-                                                        position: third.position,
-                                                        instruction: third.instruction,
-                                                        operand: third.operand,
-                                                        access: third.access,
-                                                        block: pt.block,
-                                                        start: pt.point,
-                                                        end: pt.point + 1u32,
-                                                        view: third.view
-                                                    };
-                                                    derive_intervals_loop(
-                                                        constraints,
-                                                        c_len,
-                                                        index + 1u64,
-                                                        frags,
-                                                        frag_len,
-                                                        spans,
-                                                        span_len,
-                                                        cand_pool,
-                                                        early,
-                                                        early_len,
-                                                        out,
-                                                        out_len + 1u64
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                        v_status != INTERVAL_OK ->
+                            DeriveIntervalsResult {
+                                status: v_status,
+                                count: out_len,
+                                error_register: third.virtual_register,
+                                error_point: pt.point,
+                                error_view: third.view
+                            },
+                        pt.point == 4294967295u32 ->
+                            DeriveIntervalsResult {
+                                status: INTERVAL_ERR_INTERVAL_OVERFLOW,
+                                count: out_len,
+                                error_register: third.virtual_register,
+                                error_point: pt.point,
+                                error_view: third.view
+                            },
+                        out_len >= out.length ->
+                            DeriveIntervalsResult {
+                                status: INTERVAL_ERR_CAPACITY,
+                                count: out_len,
+                                error_register: third.virtual_register,
+                                error_point: pt.point,
+                                error_view: third.view
+                            },
+                        _ -> {
+                            out[out_len] = FixedPrecoloredInterval {
+                                virtual_register: third.virtual_register,
+                                class_id: third.class_id,
+                                site_tag: third.site_tag,
+                                position: third.position,
+                                instruction: third.instruction,
+                                operand: third.operand,
+                                access: third.access,
+                                block: pt.block,
+                                start: pt.point,
+                                end: pt.point + 1u32,
+                                view: third.view
+                            };
+                            derive_intervals_loop(
+                                constraints,
+                                c_len,
+                                index + 1u64,
+                                frags,
+                                frag_len,
+                                spans,
+                                span_len,
+                                cand_pool,
+                                early,
+                                early_len,
+                                out,
+                                out_len + 1u64
+                            )
                         }
                     }
                 }

@@ -394,63 +394,45 @@ public machine contracts_seal_csr(
     out_header: @mutable SealedProgramContractsHeader,
     out_function_abis: @mutable [FunctionAbiContractRowCsr]
 ) -> u8 {
-    match check_strictly_ordered_abis_csr(function_abis, 0u64) {
-        false -> CONTRACT_ERR_UNORDERED_OR_REPEATED_ABI,
-        true ->
-            match publication_machines.length != function_abis.length {
-                true -> CONTRACT_ERR_PUBLICATION_ROSTER_MISMATCH,
-                false ->
-                    match check_publication_roster_csr(function_abis, publication_machines, 0u64) {
-                        false -> CONTRACT_ERR_PUBLICATION_ROSTER_MISMATCH,
-                        true -> {
-                            let d0: u64 = mix_u64(0x73656C6563746564u64, 0x6D65746164617461u64);
-                            let d1: u64 = match header.has_profile {
-                                true -> mix_u64(mix_u64(d0, 1u64), header.profile_id),
-                                false -> mix_u64(d0, 0u64)
-                            };
-                            let d2: u64 = mix_u64(d1, function_abis.length);
-                            let row_res: AbiValidationResult = validate_abi_rows_and_hash_csr(function_abis, params, 0u64, d2);
-                            match row_res.status != CONTRACT_OK {
-                                true -> row_res.status,
-                                false -> {
-                                    let is_empty: bool8 = function_abis.length == 0u64;
-                                    match is_empty != !header.has_execution {
-                                        true -> CONTRACT_ERR_EXECUTION_ROSTER_MISMATCH,
-                                        false -> {
-                                            let entry_ok: bool8 = match header.has_execution {
-                                                true ->
-                                                    bsearch_abi_csr_range(function_abis, 0u64, function_abis.length, header.execution_entry) < function_abis.length,
-                                                false -> true
-                                            };
-                                            match entry_ok {
-                                                false -> CONTRACT_ERR_EXECUTION_ENTRY_MISSING,
-                                                true ->
-                                                    match function_abis.length > out_function_abis.length {
-                                                        true -> CONTRACT_ERR_CAPACITY,
-                                                        false -> {
-                                                            out_header.borrowed_storage_layouts_digest = header.borrowed_storage_layouts_digest;
-                                                            out_header.has_profile = header.has_profile;
-                                                            out_header.profile_id = header.profile_id;
-                                                            out_header.function_count = function_abis.length;
-                                                            copy_abi_rows_csr(function_abis, out_function_abis, 0u64, function_abis.length);
-                                                            out_header.publication_digest = header.publication_digest;
-                                                            out_header.has_execution = header.has_execution;
-                                                            out_header.execution_entry = header.execution_entry;
-                                                            out_header.execution_digest = header.execution_digest;
-                                                            out_header.allow_opportunistic_vector_registers = true;
-                                                            out_header.inlined_callee_count = 0u64;
-                                                            out_header.metadata_digest = row_res.digest;
-                                                            CONTRACT_OK
-                                                        }
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+    transition {
+        !check_strictly_ordered_abis_csr(function_abis, 0u64) -> CONTRACT_ERR_UNORDERED_OR_REPEATED_ABI,
+        publication_machines.length != function_abis.length -> CONTRACT_ERR_PUBLICATION_ROSTER_MISMATCH,
+        !check_publication_roster_csr(function_abis, publication_machines, 0u64) -> CONTRACT_ERR_PUBLICATION_ROSTER_MISMATCH,
+        _ -> {
+            let d0: u64 = mix_u64(0x73656C6563746564u64, 0x6D65746164617461u64);
+            let d1: u64 = match header.has_profile {
+                true -> mix_u64(mix_u64(d0, 1u64), header.profile_id),
+                false -> mix_u64(d0, 0u64)
+            };
+            let d2: u64 = mix_u64(d1, function_abis.length);
+            let row_res: AbiValidationResult = validate_abi_rows_and_hash_csr(function_abis, params, 0u64, d2);
+            let is_empty: bool8 = function_abis.length == 0u64;
+            let entry_ok: bool8 = match header.has_execution {
+                true -> bsearch_abi_csr_range(function_abis, 0u64, function_abis.length, header.execution_entry) < function_abis.length,
+                false -> true
+            };
+            transition {
+                row_res.status != CONTRACT_OK -> row_res.status,
+                is_empty != !header.has_execution -> CONTRACT_ERR_EXECUTION_ROSTER_MISMATCH,
+                !entry_ok -> CONTRACT_ERR_EXECUTION_ENTRY_MISSING,
+                function_abis.length > out_function_abis.length -> CONTRACT_ERR_CAPACITY,
+                _ -> {
+                    out_header.borrowed_storage_layouts_digest = header.borrowed_storage_layouts_digest;
+                    out_header.has_profile = header.has_profile;
+                    out_header.profile_id = header.profile_id;
+                    out_header.function_count = function_abis.length;
+                    copy_abi_rows_csr(function_abis, out_function_abis, 0u64, function_abis.length);
+                    out_header.publication_digest = header.publication_digest;
+                    out_header.has_execution = header.has_execution;
+                    out_header.execution_entry = header.execution_entry;
+                    out_header.execution_digest = header.execution_digest;
+                    out_header.allow_opportunistic_vector_registers = true;
+                    out_header.inlined_callee_count = 0u64;
+                    out_header.metadata_digest = row_res.digest;
+                    CONTRACT_OK
+                }
             }
+        }
     }
 }
 

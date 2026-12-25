@@ -633,93 +633,85 @@ public machine compute_scalar_ranges(
     ) -> BlockInstState
         requires i_cur <= i_end && i_end <= all_insts.length
         terminates by i_end - i_cur {
-        transition i_cur < i_end {
-            false -> st,
-            true -> {
-                transition st.end_point > 4294967293u32 {
+        transition {
+            i_cur >= i_end -> st,
+            st.end_point > 4294967293u32 ->
+                BlockInstState {
+                    status: SCALAR_ERR_POINT_OVERFLOW,
+                    end_point: st.end_point,
+                    call_count: st.call_count,
+                    def_count: st.def_count,
+                    read_count: st.read_count
+                },
+            _ -> {
+                let next_end: u32 = st.end_point + 2u32;
+                let pt: u32 = next_end - 1u32;
+                let inst: ScalarInstSpan = all_insts[i_cur];
+                let call_ok: bool8 = !inst.is_call || st.call_count < c_points.length;
+                let next_calls: u64 = match inst.is_call && st.call_count < c_points.length {
+                    true -> {
+                        c_points[st.call_count] = pt;
+                        st.call_count + 1u64
+                    },
+                    false -> st.call_count
+                };
+                let r_start: u64 = inst.read_start as u64;
+                let r_len: u64 = inst.read_len as u64;
+                let reads_span_ok: bool8 = r_start <= all_reads.length && r_len <= all_reads.length - r_start;
+                transition !call_ok || !reads_span_ok {
                     true ->
                         BlockInstState {
-                            status: SCALAR_ERR_POINT_OVERFLOW,
-                            end_point: st.end_point,
-                            call_count: st.call_count,
+                            status: SCALAR_ERR_CAPACITY,
+                            end_point: next_end,
+                            call_count: next_calls,
                             def_count: st.def_count,
                             read_count: st.read_count
                         },
                     false -> {
-                        let next_end: u32 = st.end_point + 2u32;
-                        let pt: u32 = next_end - 1u32;
-                        let inst: ScalarInstSpan = all_insts[i_cur];
-                        let call_ok: bool8 = !inst.is_call || st.call_count < c_points.length;
-                        let next_calls: u64 = match inst.is_call && st.call_count < c_points.length {
-                            true -> {
-                                c_points[st.call_count] = pt;
-                                st.call_count + 1u64
-                            },
-                            false -> st.call_count
-                        };
-                        let r_start: u64 = inst.read_start as u64;
-                        let r_len: u64 = inst.read_len as u64;
-                        let reads_span_ok: bool8 = r_start <= all_reads.length && r_len <= all_reads.length - r_start;
-                        transition !call_ok || !reads_span_ok {
-                            true ->
+                        let rd_res: BuildPassState = add_inst_reads_loop(all_reads, block_idx, pt, r_start, r_start + r_len, out_r, st.read_count);
+                        let write_ok: bool8 = !inst.has_write || st.def_count < defs.length;
+                        transition {
+                            rd_res.status != SCALAR_OK ->
+                                BlockInstState {
+                                    status: rd_res.status,
+                                    end_point: next_end,
+                                    call_count: next_calls,
+                                    def_count: st.def_count,
+                                    read_count: rd_res.read_count
+                                },
+                            !write_ok ->
                                 BlockInstState {
                                     status: SCALAR_ERR_CAPACITY,
                                     end_point: next_end,
                                     call_count: next_calls,
                                     def_count: st.def_count,
-                                    read_count: st.read_count
+                                    read_count: rd_res.read_count
                                 },
-                            false -> {
-                                let rd_res: BuildPassState = add_inst_reads_loop(all_reads, block_idx, pt, r_start, r_start + r_len, out_r, st.read_count);
-                                transition rd_res.status != SCALAR_OK {
-                                    true ->
-                                        BlockInstState {
-                                            status: rd_res.status,
-                                            end_point: next_end,
-                                            call_count: next_calls,
-                                            def_count: st.def_count,
-                                            read_count: rd_res.read_count
-                                        },
-                                    false -> {
-                                        let write_ok: bool8 = !inst.has_write || st.def_count < defs.length;
-                                        transition !write_ok {
-                                            true ->
-                                                BlockInstState {
-                                                    status: SCALAR_ERR_CAPACITY,
-                                                    end_point: next_end,
-                                                    call_count: next_calls,
-                                                    def_count: st.def_count,
-                                                    read_count: rd_res.read_count
-                                                },
-                                            false -> {
-                                                let next_defs: u64 = match inst.has_write && st.def_count < defs.length {
-                                                    true -> {
-                                                        defs[st.def_count] = ScalarEvent { value: inst.write_value, block: block_idx, point: pt };
-                                                        st.def_count + 1u64
-                                                    },
-                                                    false -> st.def_count
-                                                };
-                                                add_insts_loop(
-                                                    all_insts,
-                                                    all_reads,
-                                                    block_idx,
-                                                    i_cur + 1u64,
-                                                    i_end,
-                                                    c_points,
-                                                    defs,
-                                                    out_r,
-                                                    BlockInstState {
-                                                        status: SCALAR_OK,
-                                                        end_point: next_end,
-                                                        call_count: next_calls,
-                                                        def_count: next_defs,
-                                                        read_count: rd_res.read_count
-                                                    }
-                                                )
-                                            }
-                                        }
+                            _ -> {
+                                let next_defs: u64 = match inst.has_write && st.def_count < defs.length {
+                                    true -> {
+                                        defs[st.def_count] = ScalarEvent { value: inst.write_value, block: block_idx, point: pt };
+                                        st.def_count + 1u64
+                                    },
+                                    false -> st.def_count
+                                };
+                                add_insts_loop(
+                                    all_insts,
+                                    all_reads,
+                                    block_idx,
+                                    i_cur + 1u64,
+                                    i_end,
+                                    c_points,
+                                    defs,
+                                    out_r,
+                                    BlockInstState {
+                                        status: SCALAR_OK,
+                                        end_point: next_end,
+                                        call_count: next_calls,
+                                        def_count: next_defs,
+                                        read_count: rd_res.read_count
                                     }
-                                }
+                                )
                             }
                         }
                     }
@@ -792,10 +784,9 @@ public machine compute_scalar_ranges(
                             true -> succ_res,
                             false -> {
                                 let param_res: BuildPassState = add_params_loop(all_params, b_idx as u32, p_start, p_start + p_len, defs, st.def_count);
-                                transition param_res.status != SCALAR_OK {
-                                    true -> param_res,
-                                    false -> {
-                                        let inst_res: BlockInstState = add_insts_loop(
+                                let inst_res: BlockInstState = match param_res.status == SCALAR_OK {
+                                    true ->
+                                        add_insts_loop(
                                             all_insts,
                                             all_reads,
                                             b_idx as u32,
@@ -811,54 +802,62 @@ public machine compute_scalar_ranges(
                                                 def_count: param_res.def_count,
                                                 read_count: st.read_count
                                             }
-                                        );
-                                        transition inst_res.status != SCALAR_OK || inst_res.call_count >= 4294967295u64 {
-                                            true ->
-                                                BuildPassState {
-                                                    status: match inst_res.status != SCALAR_OK {
-                                                        true -> inst_res.status,
-                                                        false -> SCALAR_ERR_CAPACITY
-                                                    },
-                                                    pred_count: succ_res.pred_count,
-                                                    call_count: inst_res.call_count,
-                                                    def_count: inst_res.def_count,
-                                                    read_count: inst_res.read_count,
-                                                    error_value: 0u64
-                                                },
-                                            false -> {
-                                                c_offsets[b_idx + 1u64] = inst_res.call_count as u32;
-                                                domains[b_idx] = |fr|::BlockPointDomain {
-                                                    status: |fr|::LR_OK,
-                                                    block: b_idx as u32,
-                                                    start: 0u32,
-                                                    end: inst_res.end_point
-                                                };
-                                                build_blocks_loop(
-                                                    all_blocks,
-                                                    b_count,
-                                                    all_params,
-                                                    all_insts,
-                                                    all_reads,
-                                                    all_succs,
-                                                    p_head,
-                                                    p_nodes,
-                                                    c_offsets,
-                                                    c_points,
-                                                    defs,
-                                                    out_r,
-                                                    domains,
-                                                    b_idx + 1u64,
-                                                    BuildPassState {
-                                                        status: SCALAR_OK,
-                                                        pred_count: succ_res.pred_count,
-                                                        call_count: inst_res.call_count,
-                                                        def_count: inst_res.def_count,
-                                                        read_count: inst_res.read_count,
-                                                        error_value: 0u64
-                                                    }
-                                                )
-                                            }
+                                        ),
+                                    false ->
+                                        BlockInstState {
+                                            status: SCALAR_OK,
+                                            end_point: 1u32,
+                                            call_count: st.call_count,
+                                            def_count: param_res.def_count,
+                                            read_count: st.read_count
                                         }
+                                };
+                                transition {
+                                    param_res.status != SCALAR_OK -> param_res,
+                                    inst_res.status != SCALAR_OK || inst_res.call_count >= 4294967295u64 ->
+                                        BuildPassState {
+                                            status: match inst_res.status != SCALAR_OK {
+                                                true -> inst_res.status,
+                                                false -> SCALAR_ERR_CAPACITY
+                                            },
+                                            pred_count: succ_res.pred_count,
+                                            call_count: inst_res.call_count,
+                                            def_count: inst_res.def_count,
+                                            read_count: inst_res.read_count,
+                                            error_value: 0u64
+                                        },
+                                    _ -> {
+                                        c_offsets[b_idx + 1u64] = inst_res.call_count as u32;
+                                        domains[b_idx] = |fr|::BlockPointDomain {
+                                            status: |fr|::LR_OK,
+                                            block: b_idx as u32,
+                                            start: 0u32,
+                                            end: inst_res.end_point
+                                        };
+                                        build_blocks_loop(
+                                            all_blocks,
+                                            b_count,
+                                            all_params,
+                                            all_insts,
+                                            all_reads,
+                                            all_succs,
+                                            p_head,
+                                            p_nodes,
+                                            c_offsets,
+                                            c_points,
+                                            defs,
+                                            out_r,
+                                            domains,
+                                            b_idx + 1u64,
+                                            BuildPassState {
+                                                status: SCALAR_OK,
+                                                pred_count: succ_res.pred_count,
+                                                call_count: inst_res.call_count,
+                                                def_count: inst_res.def_count,
+                                                read_count: inst_res.read_count,
+                                                error_value: 0u64
+                                            }
+                                        )
                                     }
                                 }
                             }
@@ -1111,8 +1110,10 @@ public machine compute_scalar_ranges(
             true -> {
                 let def_ev: ScalarEvent = defs[d_cur];
                 let is_dup: bool8 = d_cur > 0u64 && defs[d_cur - 1u64].value == def_ev.value;
-                transition is_dup {
-                    true ->
+                let has_undef_before: bool8 = r_cur < r_count && sorted_reads[r_cur].value < def_ev.value;
+                let def_blk: u64 = def_ev.block as u64;
+                transition {
+                    is_dup ->
                         ScalarRangesOutcome {
                             status: SCALAR_ERR_DUPLICATE_DEF,
                             block_count: b_count,
@@ -1120,101 +1121,81 @@ public machine compute_scalar_ranges(
                             frag_count: frag_cursor,
                             error_value: def_ev.value
                         },
-                    false -> {
-                        let has_undef_before: bool8 = r_cur < r_count && sorted_reads[r_cur].value < def_ev.value;
-                        transition has_undef_before {
+                    has_undef_before ->
+                        ScalarRangesOutcome {
+                            status: SCALAR_ERR_UNDEFINED_READ,
+                            block_count: b_count,
+                            vreg_count: d_cur,
+                            frag_count: frag_cursor,
+                            error_value: sorted_reads[r_cur].value
+                        },
+                    def_blk >= b_count || def_ev.point == 4294967295u32 ->
+                        ScalarRangesOutcome {
+                            status: SCALAR_ERR_POINT_OVERFLOW,
+                            block_count: b_count,
+                            vreg_count: d_cur,
+                            frag_count: frag_cursor,
+                            error_value: def_ev.value
+                        },
+                    _ -> {
+                        b_ends[def_blk] = def_ev.point + 1u32;
+                        b_touched[0u64] = def_ev.block;
+                        mutable t_count: u64 = 1u64;
+                        let next_r_cur: u64 = consume_reads_loop(sorted_reads, r_count, r_cur, def_ev.value, b_count, b_ends, b_touched, @mutable t_count);
+                        propagate_back_loop(p_head, p_nodes, p_count, domains, b_count, b_ends, b_touched, @mutable t_count, 1u64);
+                        transition t_count > b_touched.length || t_count > frags_out.length - frag_cursor || frag_cursor >= 4294967295u64 || t_count >= 4294967295u64 {
                             true ->
                                 ScalarRangesOutcome {
-                                    status: SCALAR_ERR_UNDEFINED_READ,
+                                    status: SCALAR_ERR_CAPACITY,
                                     block_count: b_count,
                                     vreg_count: d_cur,
                                     frag_count: frag_cursor,
-                                    error_value: sorted_reads[r_cur].value
+                                    error_value: def_ev.value
                                 },
                             false -> {
-                                let def_blk: u64 = def_ev.block as u64;
-                                transition def_blk >= b_count || def_ev.point == 4294967295u32 {
-                                    true ->
-                                        ScalarRangesOutcome {
-                                            status: SCALAR_ERR_POINT_OVERFLOW,
-                                            block_count: b_count,
-                                            vreg_count: d_cur,
-                                            frag_count: frag_cursor,
-                                            error_value: def_ev.value
-                                        },
-                                    false -> {
-                                        b_ends[def_blk] = def_ev.point + 1u32;
-                                        b_touched[0u64] = def_ev.block;
-                                        mutable t_count: u64 = 1u64;
-                                        let next_r_cur: u64 = consume_reads_loop(
-                                            sorted_reads,
-                                            r_count,
-                                            r_cur,
-                                            def_ev.value,
-                                            b_count,
-                                            b_ends,
-                                            b_touched,
-                                            @mutable t_count
-                                        );
-                                        propagate_back_loop(p_head, p_nodes, p_count, domains, b_count, b_ends, b_touched, @mutable t_count, 1u64);
-                                        transition t_count > b_touched.length || t_count > frags_out.length - frag_cursor || frag_cursor >= 4294967295u64
-                                                || t_count >= 4294967295u64 {
-                                            true ->
-                                                ScalarRangesOutcome {
-                                                    status: SCALAR_ERR_CAPACITY,
-                                                    block_count: b_count,
-                                                    vreg_count: d_cur,
-                                                    frag_count: frag_cursor,
-                                                    error_value: def_ev.value
-                                                },
-                                            false -> {
-                                                sort_u32_slice(b_touched, t_count);
-                                                let crosses: bool8 = emit_frags_loop(
-                                                    b_count,
-                                                    c_count,
-                                                    c_offsets,
-                                                    c_points,
-                                                    def_ev.block,
-                                                    def_ev.point,
-                                                    @b_touched[..],
-                                                    t_count,
-                                                    0u64,
-                                                    b_ends,
-                                                    frags_out,
-                                                    frag_cursor,
-                                                    false
-                                                );
-                                                vregs_out[d_cur] = ScalarVregSummary {
-                                                    value: def_ev.value,
-                                                    frag_start: frag_cursor as u32,
-                                                    frag_len: t_count as u32,
-                                                    crosses_call: crosses
-                                                };
-                                                solve_defs_loop(
-                                                    b_count,
-                                                    d_count,
-                                                    r_count,
-                                                    p_count,
-                                                    c_count,
-                                                    defs,
-                                                    sorted_reads,
-                                                    p_head,
-                                                    p_nodes,
-                                                    c_offsets,
-                                                    c_points,
-                                                    domains,
-                                                    b_ends,
-                                                    b_touched,
-                                                    vregs_out,
-                                                    frags_out,
-                                                    d_cur + 1u64,
-                                                    next_r_cur,
-                                                    frag_cursor + t_count
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
+                                sort_u32_slice(b_touched, t_count);
+                                let crosses: bool8 = emit_frags_loop(
+                                    b_count,
+                                    c_count,
+                                    c_offsets,
+                                    c_points,
+                                    def_ev.block,
+                                    def_ev.point,
+                                    @b_touched[..],
+                                    t_count,
+                                    0u64,
+                                    b_ends,
+                                    frags_out,
+                                    frag_cursor,
+                                    false
+                                );
+                                vregs_out[d_cur] = ScalarVregSummary {
+                                    value: def_ev.value,
+                                    frag_start: frag_cursor as u32,
+                                    frag_len: t_count as u32,
+                                    crosses_call: crosses
+                                };
+                                solve_defs_loop(
+                                    b_count,
+                                    d_count,
+                                    r_count,
+                                    p_count,
+                                    c_count,
+                                    defs,
+                                    sorted_reads,
+                                    p_head,
+                                    p_nodes,
+                                    c_offsets,
+                                    c_points,
+                                    domains,
+                                    b_ends,
+                                    b_touched,
+                                    vregs_out,
+                                    frags_out,
+                                    d_cur + 1u64,
+                                    next_r_cur,
+                                    frag_cursor + t_count
+                                )
                             }
                         }
                     }

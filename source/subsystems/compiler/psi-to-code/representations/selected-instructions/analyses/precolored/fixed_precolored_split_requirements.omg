@@ -534,80 +534,65 @@ machine partition_spans_loop(
                         },
                         false -> {
                             let cut: CutBoundaryResult = check_cut_boundary(fixed, fixed_len, pt, cand_pool);
-                            transition (cut.status != SPLIT_OK) {
-                                true -> PartitionResult {
+                            transition {
+                                cut.status != SPLIT_OK ->
+                                    PartitionResult {
                                         status: cut.status,
                                         segment_count: seg_count,
                                         pool_len: pool_len,
                                         error_point: pt.start
                                     },
-                                false -> {
-                                    transition (seg_start >= pt.start || shared_len == 0u64) {
-                                        true ->
-                                            PartitionResult {
-                                                status: SPLIT_ERR_NON_CANONICAL_DOMAIN,
-                                                segment_count: seg_count,
-                                                pool_len: pool_len,
-                                                error_point: seg_start
-                                            },
-                                        false -> {
-                                            transition (seg_count >= out_segments.length || pool_len > out_pool.length || shared_len > out_pool.length - pool_len
-                                                    || pt.cands_len > shared_scratch.length || next_id == 4294967295u32) {
-                                                true ->
-                                                    PartitionResult {
-                                                        status: SPLIT_ERR_CAPACITY,
-                                                        segment_count: seg_count,
-                                                        pool_len: pool_len,
-                                                        error_point: seg_start
-                                                    },
-                                                false -> {
-                                                    let copied: u64 = copy_u16_slice_loop(shared_scratch, 0u64, shared_len, 0u64, out_pool, pool_len);
-                                                    let next_pool_len: u64 = bounded_add_u64(pool_len, copied, out_pool.length);
-                                                    out_segments[seg_count] = SourceSegment {
-                                                        id: next_id,
-                                                        block: block,
-                                                        start: seg_start,
-                                                        end: pt.start,
-                                                        opening: opening,
-                                                        dest_view: dest_view,
-                                                        cands_start: pool_len,
-                                                        cands_len: copied
-                                                    };
-                                                    let reset_shared: u64 = copy_u16_slice_loop(
-                                                        cand_pool,
-                                                        pt.cands_start,
-                                                        pt.cands_len,
-                                                        0u64,
-                                                        shared_scratch,
-                                                        0u64
-                                                    );
-                                                    partition_spans_loop(
-                                                        block,
-                                                        source_start,
-                                                        source_end,
-                                                        spans,
-                                                        span_start,
-                                                        span_len,
-                                                        offset + 1u64,
-                                                        pt.end,
-                                                        cand_pool,
-                                                        fixed,
-                                                        fixed_len,
-                                                        shared_scratch,
-                                                        reset_shared,
-                                                        pt.start,
-                                                        OPEN_INCOMPATIBLE_FIXED_USE_BOUNDARY_V1,
-                                                        cut.dest_view,
-                                                        next_id + 1u32,
-                                                        out_segments,
-                                                        seg_count + 1u64,
-                                                        out_pool,
-                                                        next_pool_len
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
+                                seg_start >= pt.start || shared_len == 0u64 ->
+                                    PartitionResult {
+                                        status: SPLIT_ERR_NON_CANONICAL_DOMAIN,
+                                        segment_count: seg_count,
+                                        pool_len: pool_len,
+                                        error_point: seg_start
+                                    },
+                                seg_count >= out_segments.length || pool_len > out_pool.length || shared_len > out_pool.length - pool_len || pt.cands_len > shared_scratch.length || next_id == 4294967295u32 ->
+                                    PartitionResult {
+                                        status: SPLIT_ERR_CAPACITY,
+                                        segment_count: seg_count,
+                                        pool_len: pool_len,
+                                        error_point: seg_start
+                                    },
+                                _ -> {
+                                    let copied: u64 = copy_u16_slice_loop(shared_scratch, 0u64, shared_len, 0u64, out_pool, pool_len);
+                                    let next_pool_len: u64 = bounded_add_u64(pool_len, copied, out_pool.length);
+                                    out_segments[seg_count] = SourceSegment {
+                                        id: next_id,
+                                        block: block,
+                                        start: seg_start,
+                                        end: pt.start,
+                                        opening: opening,
+                                        dest_view: dest_view,
+                                        cands_start: pool_len,
+                                        cands_len: copied
+                                    };
+                                    let reset_shared: u64 = copy_u16_slice_loop(cand_pool, pt.cands_start, pt.cands_len, 0u64, shared_scratch, 0u64);
+                                    partition_spans_loop(
+                                        block,
+                                        source_start,
+                                        source_end,
+                                        spans,
+                                        span_start,
+                                        span_len,
+                                        offset + 1u64,
+                                        pt.end,
+                                        cand_pool,
+                                        fixed,
+                                        fixed_len,
+                                        shared_scratch,
+                                        reset_shared,
+                                        pt.start,
+                                        OPEN_INCOMPATIBLE_FIXED_USE_BOUNDARY_V1,
+                                        cut.dest_view,
+                                        next_id + 1u32,
+                                        out_segments,
+                                        seg_count + 1u64,
+                                        out_pool,
+                                        next_pool_len
+                                    )
                                 }
                             }
                         }
