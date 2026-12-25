@@ -17,6 +17,8 @@ use {psi_declaration_encoding}/terms/proposition_reader.omg as prop_reader;
 use {psi_declaration_encoding}/terms/proposition_table.omg as prop_table;
 use {psi_declaration_encoding}/wire.omg;
 
+// Host boundary kind tags (`240u8..=255u8` are reserved in `memory/storage.omg`
+// for internal `HOST_ADAPTER_KIND_*` slots such as numeric and C-numeric).
 public const HOST_BOUNDARY_NONE: u8 = 0u8;
 public const HOST_BOUNDARY_STDOUT_WRITE: u8 = 1u8;
 public const HOST_BOUNDARY_STDOUT_WRITE_LINE: u8 = 2u8;
