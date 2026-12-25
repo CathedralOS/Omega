@@ -1,3 +1,4 @@
+use multi_file_test.omg as multi_file_tests;
 use product_source_test.omg as products;
 use {omega}/build/dependency.omg;
 
@@ -16,4 +17,5 @@ machine build(
         |dependency|::from_source(Source::Path { location: "../../../../subsystems/compiler/source-to-psi/representations/source-files/custody" })
     );
     _ = builder.tests.group::<|products|::ProductSourceTests::run>();
+    _ = builder.tests.group::<|multi_file_tests|::MultiFileRewriteTests::run>();
 }

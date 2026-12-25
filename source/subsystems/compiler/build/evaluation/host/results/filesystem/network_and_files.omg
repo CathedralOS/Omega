@@ -261,3 +261,587 @@ public machine classify_program_input_chunk(
             }
     }
 }
+
+public const MAX_DATAGRAM_BYTES: u16 = 65507u16;
+public const STACK_DATAGRAM_LIMIT: u64 = 1500u64;
+
+public const PEER_OK: u8 = 0u8;
+public const PEER_ERR_NOT_ADMITTED: u8 = 1u8;
+public const PEER_ERR_INVALID_UTF8: u8 = 2u8;
+public const PEER_ERR_INVALID_ADDRESS: u8 = 3u8;
+public const PEER_ERR_UNSPECIFIED_OR_ZERO_PORT: u8 = 4u8;
+public const PEER_ERR_IPV6_FLOWINFO: u8 = 5u8;
+public const PEER_ERR_PAYLOAD_TOO_LARGE: u8 = 6u8;
+
+public const SHAPE_INSTALL_OK: u8 = 0u8;
+public const SHAPE_INSTALL_CONFLICT: u8 = 1u8;
+
+public data PeerAddressOutcome [copy] {
+    status: u8;
+    is_ipv6: bool8;
+    port: u16;
+}
+
+public data DatagramShapeInstallResult [copy] {
+    status: u8;
+    has_shape: bool8;
+    shape: DatagramReplyShape;
+}
+
+data Ipv4ParseOutcome [copy] {
+    ok: bool8;
+    all_zero: bool8;
+    octets: [u8; 4];
+}
+
+data PortParseOutcome [copy] {
+    status: u8;
+    port: u16;
+}
+
+data Ipv6ParseOutcome [copy] {
+    status: u8;
+    is_unspecified: bool8;
+}
+
+machine peer_fail(
+    status: u8
+) -> PeerAddressOutcome {
+    PeerAddressOutcome { status: status, is_ipv6: false, port: 0u16 }
+}
+
+machine is_ascii_digit(
+    byte_value: u8
+) -> bool8
+    ensures result == (byte_value >= 48u8 && byte_value <= 57u8) {
+    byte_value >= 48u8 && byte_value <= 57u8
+}
+
+machine is_valid_utf8_loop(
+    bytes: @[u8],
+    index: u64
+) -> bool8
+    requires index <= bytes.length
+    terminates by bytes.length - index {
+    match index >= bytes.length {
+        true -> true,
+        false -> {
+            let lead: u8 = bytes[index];
+            match lead < 128u8 {
+                true -> is_valid_utf8_loop(bytes, index + 1u64),
+                false ->
+                    match lead >= 194u8 && lead <= 223u8 {
+                        true ->
+                            match bytes.length >= 2u64 && index <= bytes.length - 2u64 {
+                                false -> false,
+                                true ->
+                                    match (bytes[index + 1u64] & 192u8) == 128u8 {
+                                        true -> is_valid_utf8_loop(bytes, index + 2u64),
+                                        false -> false
+                                    }
+                            },
+                        false ->
+                            match lead >= 224u8 && lead <= 239u8 {
+                                true ->
+                                    match bytes.length >= 3u64 && index <= bytes.length - 3u64 {
+                                        false -> false,
+                                        true -> {
+                                            let b1: u8 = bytes[index + 1u64];
+                                            let b2: u8 = bytes[index + 2u64];
+                                            let ok_cont: bool8 = (b1 & 192u8) == 128u8 && (b2 & 192u8) == 128u8;
+                                            let ok_range: bool8 = (lead != 224u8 || b1 >= 160u8) && (lead != 237u8 || b1 <= 159u8);
+                                            match ok_cont && ok_range {
+                                                true -> is_valid_utf8_loop(bytes, index + 3u64),
+                                                false -> false
+                                            }
+                                        }
+                                    },
+                                false ->
+                                    match lead >= 240u8 && lead <= 244u8 && bytes.length >= 4u64 && index <= bytes.length - 4u64 {
+                                        false -> false,
+                                        true -> {
+                                            let b1: u8 = bytes[index + 1u64];
+                                            let b2: u8 = bytes[index + 2u64];
+                                            let b3: u8 = bytes[index + 3u64];
+                                            let ok_cont: bool8 = (b1 & 192u8) == 128u8 && (b2 & 192u8) == 128u8 && (b3 & 192u8) == 128u8;
+                                            let ok_range: bool8 = (lead != 240u8 || b1 >= 144u8) && (lead != 244u8 || b1 <= 143u8);
+                                            match ok_cont && ok_range {
+                                                true -> is_valid_utf8_loop(bytes, index + 4u64),
+                                                false -> false
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine parse_port_slice(
+    bytes: @[u8],
+    index: u64,
+    end: u64,
+    value: u64
+) -> PortParseOutcome
+    requires index <= end && end <= bytes.length
+    requires value <= 65535u64
+    terminates by end - index {
+    match index == end {
+        true ->
+            match value == 0u64 {
+                true -> PortParseOutcome { status: PEER_ERR_UNSPECIFIED_OR_ZERO_PORT, port: 0u16 },
+                false -> PortParseOutcome { status: PEER_OK, port: value as u16 }
+            },
+        false -> {
+            let current: u8 = bytes[index];
+            match is_ascii_digit(current) {
+                false -> PortParseOutcome { status: PEER_ERR_INVALID_ADDRESS, port: 0u16 },
+                true -> {
+                    let digit: u64 = (current - 48u8) as u64;
+                    match value > 6553u64 || (value == 6553u64 && digit > 5u64) {
+                        true -> PortParseOutcome { status: PEER_ERR_INVALID_ADDRESS, port: 0u16 },
+                        false -> parse_port_slice(bytes, index + 1u64, end, (value * 10u64) + digit)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine parse_port_range(
+    bytes: @[u8],
+    start: u64,
+    end: u64
+) -> PortParseOutcome
+    requires start <= end && end <= bytes.length {
+    match start == end {
+        true -> PortParseOutcome { status: PEER_ERR_INVALID_ADDRESS, port: 0u16 },
+        false -> parse_port_slice(bytes, start, end, 0u64)
+    }
+}
+
+machine parse_ipv4_range(
+    bytes: @[u8],
+    start: u64,
+    end: u64
+) -> Ipv4ParseOutcome
+    requires start <= end && end <= bytes.length {
+    mutable out_octets: [u8; 4];
+    let ok: bool8 = scan_ipv4(bytes, start, end, 0u64, 0u64, 0u64, @mutable out_octets);
+    let all_zero: bool8 = out_octets[0u64] == 0u8 && out_octets[1u64] == 0u8 && out_octets[2u64] == 0u8 && out_octets[3u64] == 0u8;
+    Ipv4ParseOutcome { ok: ok, all_zero: all_zero, octets: out_octets }
+
+    machine scan_ipv4(
+        text: @[u8],
+        index: u64,
+        limit: u64,
+        octet_index: u64,
+        digits: u64,
+        current_value: u64,
+        out_octets: @mutable [u8; 4]
+    ) -> bool8
+        requires index <= limit && limit <= text.length
+        requires octet_index <= 3u64
+        requires current_value <= 255u64
+        terminates by limit - index {
+        match index == limit {
+            true ->
+                match octet_index == 3u64 && digits > 0u64 && current_value <= 255u64 {
+                    false -> false,
+                    true -> {
+                        out_octets[3u64] = current_value as u8;
+                        true
+                    }
+                },
+            false -> {
+                let ch: u8 = text[index];
+                match {
+                    ch == 46u8 ->
+                        match digits > 0u64 && octet_index < 3u64 && current_value <= 255u64 {
+                            false -> false,
+                            true -> {
+                                out_octets[octet_index] = current_value as u8;
+                                scan_ipv4(text, index + 1u64, limit, octet_index + 1u64, 0u64, 0u64, out_octets)
+                            }
+                        },
+                    !is_ascii_digit(ch) || digits >= 3u64 || (digits == 1u64 && current_value == 0u64) -> false,
+                    _ -> {
+                        let next_value: u64 = (current_value * 10u64) + ((ch - 48u8) as u64);
+                        match next_value <= 255u64 {
+                            false -> false,
+                            true -> scan_ipv4(text, index + 1u64, limit, octet_index, digits + 1u64, next_value, out_octets)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine hex_nibble(
+    byte_value: u8
+) -> u16 {
+    match {
+        byte_value >= 48u8 && byte_value <= 57u8 -> (byte_value - 48u8) as u16,
+        byte_value >= 65u8 && byte_value <= 70u8 -> ((byte_value - 65u8) + 10u8) as u16,
+        byte_value >= 97u8 && byte_value <= 102u8 -> ((byte_value - 97u8) + 10u8) as u16,
+        _ -> 65535u16
+    }
+}
+
+machine find_byte(
+    bytes: @[u8],
+    start: u64,
+    end: u64,
+    target: u8
+) -> u64
+    requires start <= end && end <= bytes.length
+    ensures result >= start && result <= end
+    terminates by end - start {
+    match start == end {
+        true -> end,
+        false ->
+            match bytes[start] == target {
+                true -> start,
+                false -> find_byte(bytes, start + 1u64, end, target)
+            }
+    }
+}
+
+machine find_last_byte(
+    bytes: @[u8],
+    index: u64,
+    end: u64,
+    target: u8,
+    best: u64
+) -> u64
+    requires index <= end && end <= bytes.length
+    requires best <= end
+    ensures result <= end
+    terminates by end - index {
+    match index == end {
+        true -> best,
+        false -> {
+            let next_best: u64 = match bytes[index] == target {
+                true -> index,
+                false -> best
+            };
+            find_last_byte(bytes, index + 1u64, end, target, next_best)
+        }
+    }
+}
+
+machine parse_ipv6_hextet(
+    bytes: @[u8],
+    index: u64,
+    end: u64,
+    value: u16
+) -> u32
+    requires index <= end && end <= bytes.length
+    terminates by end - index {
+    match index == end {
+        true -> value as u32,
+        false -> {
+            let nibble: u16 = hex_nibble(bytes[index]);
+            match nibble > 15u16 || value > 4095u16 {
+                true -> 4294967295u32,
+                false -> parse_ipv6_hextet(bytes, index + 1u64, end, (value * 16u16) + nibble)
+            }
+        }
+    }
+}
+
+machine parse_ipv6_side(
+    bytes: @[u8],
+    start: u64,
+    end: u64,
+    allow_ipv4_tail: bool8,
+    out_words: @mutable [u16; 8],
+    out_offset: u64,
+    max_words: u64
+) -> u64
+    requires start <= end && end <= bytes.length
+    requires out_offset <= 8u64 && max_words <= 8u64 - out_offset {
+    match start == end {
+        true -> 0u64,
+        false -> scan_side(bytes, start, end, allow_ipv4_tail, out_words, out_offset, max_words, 0u64)
+    }
+
+    machine scan_side(
+        text: @[u8],
+        pos: u64,
+        limit: u64,
+        ipv4_tail_ok: bool8,
+        words: @mutable [u16; 8],
+        base: u64,
+        room: u64,
+        count: u64
+    ) -> u64
+        requires pos <= limit && limit <= text.length
+        requires base <= 8u64 && room <= 8u64 - base && count <= room
+        terminates by limit - pos {
+        let colon_pos: u64 = find_byte(text, pos, limit, 58u8);
+        let seg_len: u64 = colon_pos - pos;
+        let has_dot: bool8 = find_byte(text, pos, colon_pos, 46u8) < colon_pos;
+        match {
+            seg_len == 0u64 -> 99u64,
+            has_dot ->
+                match ipv4_tail_ok && colon_pos == limit && room - count >= 2u64 && base + count <= 6u64 {
+                    false -> 99u64,
+                    true -> {
+                        let parsed_v4: Ipv4ParseOutcome = parse_ipv4_range(text, pos, colon_pos);
+                        match parsed_v4.ok {
+                            false -> 99u64,
+                            true -> {
+                                let w0: u16 = ((parsed_v4.octets[0u64] as u16) << 8u16) | (parsed_v4.octets[1u64] as u16);
+                                let w1: u16 = ((parsed_v4.octets[2u64] as u16) << 8u16) | (parsed_v4.octets[3u64] as u16);
+                                let slot: u64 = base + count;
+                                words[slot] = w0;
+                                words[slot + 1u64] = w1;
+                                count + 2u64
+                            }
+                        }
+                    }
+                },
+            seg_len > 4u64 || count >= room -> 99u64,
+            _ -> {
+                let raw_word: u32 = parse_ipv6_hextet(text, pos, colon_pos, 0u16);
+                match raw_word > 65535u32 {
+                    true -> 99u64,
+                    false -> {
+                        words[base + count] = raw_word as u16;
+                        match colon_pos == limit {
+                            true -> count + 1u64,
+                            false ->
+                                match colon_pos + 1u64 == limit {
+                                    true -> 99u64,
+                                    false -> scan_side(text, colon_pos + 1u64, limit, ipv4_tail_ok, words, base, room, count + 1u64)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_double_colon(
+    bytes: @[u8],
+    index: u64,
+    end: u64
+) -> u64
+    requires index <= end && end <= bytes.length
+    ensures result >= index && result <= end
+    terminates by end - index {
+    match end < 2u64 || index >= end - 1u64 {
+        true -> end,
+        false ->
+            match bytes[index] == 58u8 && bytes[index + 1u64] == 58u8 {
+                true -> index,
+                false -> find_double_colon(bytes, index + 1u64, end)
+            }
+    }
+}
+
+machine ipv6_is_canonical_unspecified(
+    words: @[u16; 8]
+) -> bool8 {
+    let prefix_zero: bool8 = words[0u64] == 0u16 && words[1u64] == 0u16 && words[2u64] == 0u16 && words[3u64] == 0u16 && words[4u64] == 0u16;
+    let tail_zero: bool8 = words[6u64] == 0u16 && words[7u64] == 0u16;
+    prefix_zero && tail_zero && (words[5u64] == 0u16 || words[5u64] == 65535u16)
+}
+
+machine parse_ipv6_range(
+    bytes: @[u8],
+    start: u64,
+    end: u64
+) -> Ipv6ParseOutcome
+    requires start <= end && end <= bytes.length {
+    match {
+        start == end -> Ipv6ParseOutcome { status: PEER_ERR_INVALID_ADDRESS, is_unspecified: false },
+        find_byte(bytes, start, end, 37u8) < end -> Ipv6ParseOutcome { status: PEER_ERR_IPV6_FLOWINFO, is_unspecified: false },
+        _ -> {
+            let dc: u64 = find_double_colon(bytes, start, end);
+            mutable head: [u16; 8];
+            mutable tail: [u16; 8];
+            mutable full: [u16; 8];
+            match dc == end {
+                true -> {
+                    let count: u64 = parse_ipv6_side(bytes, start, end, true, @mutable full, 0u64, 8u64);
+                    match count == 8u64 {
+                        false -> Ipv6ParseOutcome { status: PEER_ERR_INVALID_ADDRESS, is_unspecified: false },
+                        true -> Ipv6ParseOutcome {
+                                status: PEER_OK,
+                                is_unspecified: ipv6_is_canonical_unspecified(@full)
+                            }
+                    }
+                },
+                false -> {
+                    match end >= 2u64 && dc <= end - 2u64 && find_double_colon(bytes, dc + 2u64, end) == end {
+                        false -> Ipv6ParseOutcome { status: PEER_ERR_INVALID_ADDRESS, is_unspecified: false },
+                        true -> {
+                            let right_start: u64 = dc + 2u64;
+                            let head_count: u64 = parse_ipv6_side(bytes, start, dc, false, @mutable head, 0u64, 8u64);
+                            let tail_count: u64 = parse_ipv6_side(bytes, right_start, end, true, @mutable tail, 0u64, 8u64);
+                            match head_count <= 8u64 && tail_count <= 8u64 && head_count + tail_count < 8u64 {
+                                false -> Ipv6ParseOutcome { status: PEER_ERR_INVALID_ADDRESS, is_unspecified: false },
+                                true -> {
+                                    copy_words(@head, 0u64, head_count, @mutable full, 0u64);
+                                    copy_words(@tail, 0u64, tail_count, @mutable full, 8u64 - tail_count);
+                                    Ipv6ParseOutcome {
+                                        status: PEER_OK,
+                                        is_unspecified: ipv6_is_canonical_unspecified(@full)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_words(
+        source: @[u16; 8],
+        src_index: u64,
+        count: u64,
+        destination: @mutable [u16; 8],
+        dst_start: u64
+    )
+        requires src_index <= count && count <= 8u64
+        requires dst_start <= 8u64 && count <= 8u64 - dst_start
+        terminates by count - src_index {
+        match src_index == count {
+            true -> {},
+            false -> {
+                destination[dst_start + src_index] = source[src_index];
+                copy_words(source, src_index + 1u64, count, destination, dst_start)
+            }
+        }
+    }
+}
+
+// Mirrors `evaluation/host/network.rs::parse_peer_address`:
+// requires valid UTF-8 numeric IPv4 or bracketed IPv6 socket address with nonzero port
+// and non-unspecified canonical IP address (rejects `0.0.0.0`, `::`, `::ffff:0.0.0.0`, and `%` scope).
+public machine parse_peer_address(
+    peer_bytes: @[u8]
+) -> PeerAddressOutcome {
+    match {
+        !is_valid_utf8_loop(peer_bytes, 0u64) -> peer_fail(PEER_ERR_INVALID_UTF8),
+        peer_bytes.length == 0u64 -> peer_fail(PEER_ERR_INVALID_ADDRESS),
+        peer_bytes[0u64] == 91u8 -> parse_bracketed_ipv6_peer(peer_bytes),
+        _ -> parse_ipv4_peer(peer_bytes)
+    }
+
+    machine parse_bracketed_ipv6_peer(
+        bytes: @[u8]
+    ) -> PeerAddressOutcome
+        requires bytes.length > 0u64 {
+        let close_pos: u64 = find_byte(bytes, 1u64, bytes.length, 93u8);
+        match close_pos < bytes.length && close_pos + 1u64 < bytes.length && bytes[close_pos + 1u64] == 58u8 {
+            false -> peer_fail(PEER_ERR_INVALID_ADDRESS),
+            true -> {
+                let ip_res: Ipv6ParseOutcome = parse_ipv6_range(bytes, 1u64, close_pos);
+                match ip_res.status != PEER_OK {
+                    true -> peer_fail(ip_res.status),
+                    false -> {
+                        let port_res: PortParseOutcome = parse_port_range(bytes, close_pos + 2u64, bytes.length);
+                        match {
+                            port_res.status != PEER_OK -> peer_fail(port_res.status),
+                            ip_res.is_unspecified -> peer_fail(PEER_ERR_UNSPECIFIED_OR_ZERO_PORT),
+                            _ -> PeerAddressOutcome { status: PEER_OK, is_ipv6: true, port: port_res.port }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine parse_ipv4_peer(
+        bytes: @[u8]
+    ) -> PeerAddressOutcome {
+        let colon_pos: u64 = find_last_byte(bytes, 0u64, bytes.length, 58u8, bytes.length);
+        match colon_pos == 0u64 || colon_pos >= bytes.length {
+            true -> peer_fail(PEER_ERR_INVALID_ADDRESS),
+            false -> {
+                let ip_res: Ipv4ParseOutcome = parse_ipv4_range(bytes, 0u64, colon_pos);
+                match ip_res.ok {
+                    false -> peer_fail(PEER_ERR_INVALID_ADDRESS),
+                    true -> {
+                        let port_res: PortParseOutcome = parse_port_range(bytes, colon_pos + 1u64, bytes.length);
+                        match {
+                            port_res.status != PEER_OK -> peer_fail(port_res.status),
+                            ip_res.all_zero -> peer_fail(PEER_ERR_UNSPECIFIED_OR_ZERO_PORT),
+                            _ -> PeerAddressOutcome { status: PEER_OK, is_ipv6: false, port: port_res.port }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine datagram_reply_shapes_equal(
+    left: DatagramReplyShape,
+    right: DatagramReplyShape
+) -> bool8 {
+    left.status == right.status && left.received_case == right.received_case && left.count_field == right.count_field && left.unavailable_case == right.unavailable_case
+        && left.too_large_case == right.too_large_case
+}
+
+// Mirrors `network.rs::Datagrams::install` conflict check across multiple `ReceiveReply` declarations.
+public machine datagram_install_reply_shape(
+    has_existing: bool8,
+    existing: DatagramReplyShape,
+    candidate: DatagramReplyShape
+) -> DatagramShapeInstallResult {
+    match has_existing && !datagram_reply_shapes_equal(existing, candidate) {
+        true -> DatagramShapeInstallResult {
+                status: SHAPE_INSTALL_CONFLICT,
+                has_shape: true,
+                shape: existing
+            },
+        false -> DatagramShapeInstallResult { status: SHAPE_INSTALL_OK, has_shape: true, shape: candidate }
+    }
+}
+
+// Mirrors `network.rs::Datagrams::send` admission checks (admitted, valid peer, payload <= limit).
+public machine validate_datagram_send_peer(
+    send_admitted: bool8,
+    peer_bytes: @[u8],
+    payload_bytes: u64,
+    max_datagram_bytes: u16
+) -> PeerAddressOutcome {
+    match !send_admitted {
+        true -> peer_fail(PEER_ERR_NOT_ADMITTED),
+        false -> {
+            let peer: PeerAddressOutcome = parse_peer_address(peer_bytes);
+            match {
+                peer.status != PEER_OK -> peer,
+                payload_bytes >(max_datagram_bytes as u64) -> peer_fail(PEER_ERR_PAYLOAD_TOO_LARGE),
+                _ -> peer
+            }
+        }
+    }
+}
+
+// Mirrors `network.rs::receive_reply`, including OS truncation (`WSAEMSGSIZE` on Windows).
+public machine classify_datagram_receive_bounded(
+    socket_opened: bool8,
+    receive_succeeded: bool8,
+    os_truncated: bool8,
+    received_bytes: u64,
+    destination_bytes: u64,
+    max_datagram_bytes: u16
+) -> u8 {
+    match !socket_opened {
+        true -> DATAGRAM_REPLY_UNAVAILABLE,
+        false ->
+            match os_truncated {
+                true -> DATAGRAM_REPLY_TOO_LARGE,
+                false -> classify_datagram_receive(socket_opened, receive_succeeded, received_bytes, destination_bytes, max_datagram_bytes)
+            }
+    }
+}

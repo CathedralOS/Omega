@@ -592,3 +592,57 @@ public machine test_empty_activation_and_host_result_classification()
     };
     require_true(|program_result|::select_run_status_case(shape, 0u8) == 10u64);
 }
+
+public machine test_datagram_peer_validation_and_channel_checks()
+    satisfies BuildEvaluationHostResultsTests::run
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    // Valid IPv4 and IPv6 peers.
+    let v4_ok: |network_and_files|::PeerAddressOutcome = |network_and_files|::parse_peer_address("127.0.0.1:8080");
+    require_true(v4_ok.status == |network_and_files|::PEER_OK && !v4_ok.is_ipv6 && v4_ok.port == 8080u16);
+    let v6_ok: |network_and_files|::PeerAddressOutcome = |network_and_files|::parse_peer_address("[::1]:9000");
+    require_true(v6_ok.status == |network_and_files|::PEER_OK && v6_ok.is_ipv6 && v6_ok.port == 9000u16);
+    let v6_mapped_ok: |network_and_files|::PeerAddressOutcome = |network_and_files|::parse_peer_address("[::ffff:127.0.0.1]:443");
+    require_true(v6_mapped_ok.status == |network_and_files|::PEER_OK && v6_mapped_ok.is_ipv6 && v6_mapped_ok.port == 443u16);
+
+    // Refused peers matching network.rs tests (port 0, unspecified, DNS name, leading zero, zone id, invalid UTF-8).
+    require_true(|network_and_files|::parse_peer_address("127.0.0.1:0").status == |network_and_files|::PEER_ERR_UNSPECIFIED_OR_ZERO_PORT);
+    require_true(|network_and_files|::parse_peer_address("0.0.0.0:8080").status == |network_and_files|::PEER_ERR_UNSPECIFIED_OR_ZERO_PORT);
+    require_true(|network_and_files|::parse_peer_address("[::]:8080").status == |network_and_files|::PEER_ERR_UNSPECIFIED_OR_ZERO_PORT);
+    require_true(|network_and_files|::parse_peer_address("[::ffff:0.0.0.0]:8080").status == |network_and_files|::PEER_ERR_UNSPECIFIED_OR_ZERO_PORT);
+    require_true(|network_and_files|::parse_peer_address("example.org:8080").status == |network_and_files|::PEER_ERR_INVALID_ADDRESS);
+    require_true(|network_and_files|::parse_peer_address("127.0.0.01:8080").status == |network_and_files|::PEER_ERR_INVALID_ADDRESS);
+    require_true(|network_and_files|::parse_peer_address("127.0.0.1:65536").status == |network_and_files|::PEER_ERR_INVALID_ADDRESS);
+    require_true(|network_and_files|::parse_peer_address("[fe80::1%eth0]:8080").status == |network_and_files|::PEER_ERR_IPV6_FLOWINFO);
+    let bad_utf8: [u8; 2] = [255u8, 58u8];
+    require_true(|network_and_files|::parse_peer_address(@bad_utf8[..]).status == |network_and_files|::PEER_ERR_INVALID_UTF8);
+
+    // Send admission checks permission -> peer -> payload limit (65507 bytes).
+    require_true(|network_and_files|::validate_datagram_send_peer(false, "127.0.0.1:8080", 0u64, |network_and_files|::MAX_DATAGRAM_BYTES).status == |network_and_files|::PEER_ERR_NOT_ADMITTED);
+    require_true(|network_and_files|::validate_datagram_send_peer(true, "127.0.0.1:8080", 65507u64, |network_and_files|::MAX_DATAGRAM_BYTES).status == |network_and_files|::PEER_OK);
+    require_true(|network_and_files|::validate_datagram_send_peer(true, "127.0.0.1:8080", 65508u64, |network_and_files|::MAX_DATAGRAM_BYTES).status == |network_and_files|::PEER_ERR_PAYLOAD_TOO_LARGE);
+
+    // Reply shape install conflict check and OS truncation (WSAEMSGSIZE) classification.
+    let shape_a: |network_and_files|::DatagramReplyShape = |network_and_files|::DatagramReplyShape {
+        status: |network_and_files|::DATAGRAM_SHAPE_OK,
+        received_case: 1u64,
+        count_field: 2u64,
+        unavailable_case: 3u64,
+        too_large_case: 4u64
+    };
+    let shape_b: |network_and_files|::DatagramReplyShape = |network_and_files|::DatagramReplyShape {
+        status: |network_and_files|::DATAGRAM_SHAPE_OK,
+        received_case: 9u64,
+        count_field: 2u64,
+        unavailable_case: 3u64,
+        too_large_case: 4u64
+    };
+    let first_install: |network_and_files|::DatagramShapeInstallResult = |network_and_files|::datagram_install_reply_shape(false, shape_a, shape_a);
+    require_true(first_install.status == |network_and_files|::SHAPE_INSTALL_OK && first_install.has_shape);
+    require_true(|network_and_files|::datagram_install_reply_shape(true, shape_a, shape_a).status == |network_and_files|::SHAPE_INSTALL_OK);
+    require_true(|network_and_files|::datagram_install_reply_shape(true, shape_a, shape_b).status == |network_and_files|::SHAPE_INSTALL_CONFLICT);
+
+    require_true(|network_and_files|::classify_datagram_receive_bounded(true, false, true, 0u64, 2u64, 8u16) == |network_and_files|::DATAGRAM_REPLY_TOO_LARGE);
+    require_true(|network_and_files|::classify_datagram_receive_bounded(false, false, true, 0u64, 2u64, 8u16) == |network_and_files|::DATAGRAM_REPLY_UNAVAILABLE);
+    require_true(|network_and_files|::classify_datagram_receive_bounded(true, true, false, 2u64, 2u64, 8u16) == |network_and_files|::DATAGRAM_REPLY_RECEIVED);
+}
