@@ -242,6 +242,51 @@ machine scan_class_choices_reach_u32(
     }
 }
 
+machine expand_reached_class_u32(
+    class_index: u64,
+    class_count: u64,
+    classes: @[OracleClassSpan],
+    choices: @[OracleChoice],
+    child_edges: @[u32],
+    minimum: @mutable [u32],
+    reached: @mutable [bool8],
+    incoming: @mutable [u32],
+    pending: @mutable [u32],
+    pending_len: @mutable u64,
+    remaining_classes: @mutable u64,
+    remaining_items: @mutable u64
+) -> u8
+    requires class_index < class_count
+    requires class_count <= classes.length && class_count <= minimum.length && class_count <= reached.length
+    requires class_count <= incoming.length {
+    reached[class_index] = true;
+    $remaining_classes = sat_add_u64($remaining_classes, 1u64);
+    let span: OracleClassSpan = classes[class_index];
+    let choice_len: u64 = span.choices_len as u64;
+    match {
+        choice_len == 0u64 -> ORACLE_ERR_INVALID_GRAPH,
+        choice_len > $remaining_items -> ORACLE_ERR_GRAPH_LIMIT,
+        _ -> {
+            $remaining_items = $remaining_items - choice_len;
+            minimum[class_index] = ORACLE_MAX_U32;
+            scan_class_choices_reach_u32(
+                class_index,
+                class_count,
+                span.choices_start as u64,
+                choice_len,
+                choices,
+                child_edges,
+                minimum,
+                incoming,
+                pending,
+                pending_len,
+                remaining_items,
+                0u64
+            )
+        }
+    }
+}
+
 machine reach_dfs_u32_loop(
     class_count: u64,
     classes: @[OracleClassSpan],
@@ -266,14 +311,33 @@ machine reach_dfs_u32_loop(
                 false -> ORACLE_OK
             },
         true -> {
-            let pop_idx: u64 = $pending_len - 1u64;
-            $pending_len = pop_idx;
-            let class_index: u64 = pending[pop_idx] as u64;
+            let pop_index: u64 = $pending_len - 1u64;
+            $pending_len = pop_index;
+            let class_index: u64 = pending[pop_index] as u64;
             match class_index >= class_count {
                 true -> ORACLE_ERR_INVALID_GRAPH,
-                false ->
-                    match reached[class_index] {
-                        true ->
+                false -> {
+                    let expand_status: u8 = match reached[class_index] {
+                        true -> ORACLE_OK,
+                        false ->
+                            expand_reached_class_u32(
+                                class_index,
+                                class_count,
+                                classes,
+                                choices,
+                                child_edges,
+                                minimum,
+                                reached,
+                                incoming,
+                                pending,
+                                pending_len,
+                                remaining_classes,
+                                remaining_items
+                            )
+                    };
+                    match expand_status != ORACLE_OK {
+                        true -> expand_status,
+                        false ->
                             reach_dfs_u32_loop(
                                 class_count,
                                 classes,
@@ -287,57 +351,9 @@ machine reach_dfs_u32_loop(
                                 remaining_classes,
                                 remaining_items,
                                 steps_left - 1u64
-                            ),
-                        false -> {
-                            reached[class_index] = true;
-                            $remaining_classes = sat_add_u64($remaining_classes, 1u64);
-                            let span: OracleClassSpan = classes[class_index];
-                            let clen: u64 = span.choices_len as u64;
-                            match clen == 0u64 {
-                                true -> ORACLE_ERR_INVALID_GRAPH,
-                                false ->
-                                    match clen > $remaining_items {
-                                        true -> ORACLE_ERR_GRAPH_LIMIT,
-                                        false -> {
-                                            $remaining_items = $remaining_items - clen;
-                                            minimum[class_index] = ORACLE_MAX_U32;
-                                            let scan_status: u8 = scan_class_choices_reach_u32(
-                                                class_index,
-                                                class_count,
-                                                span.choices_start as u64,
-                                                clen,
-                                                choices,
-                                                child_edges,
-                                                minimum,
-                                                incoming,
-                                                pending,
-                                                pending_len,
-                                                remaining_items,
-                                                0u64
-                                            );
-                                            match scan_status != ORACLE_OK {
-                                                true -> scan_status,
-                                                false ->
-                                                    reach_dfs_u32_loop(
-                                                        class_count,
-                                                        classes,
-                                                        choices,
-                                                        child_edges,
-                                                        minimum,
-                                                        reached,
-                                                        incoming,
-                                                        pending,
-                                                        pending_len,
-                                                        remaining_classes,
-                                                        remaining_items,
-                                                        steps_left - 1u64
-                                                    )
-                                            }
-                                        }
-                                    }
-                            }
-                        }
+                            )
                     }
+                }
             }
         }
     }
@@ -775,6 +791,180 @@ machine copy_plan_to_best_u32_loop(
     }
 }
 
+const ORACLE_STEP_CONTINUE: u8 = 255u8;
+
+machine apply_branch_choice_u32(
+    class_count: u64,
+    class_index: u64,
+    choice_u32: u32,
+    choice_record: OracleChoice,
+    frame_lower_bound: u64,
+    child_edges: @[u32],
+    minimum: @[u32],
+    initial_bound: u64,
+    demanded: @mutable [bool8],
+    order: @mutable [u32],
+    plan_choice: @mutable [u32],
+    best_choice: @mutable [u32],
+    frames: @mutable [OracleSearchFrameU32],
+    stack_len: @mutable u64,
+    order_len: @mutable u64,
+    remaining_budget: @mutable u64,
+    ceiling: @mutable u64,
+    has_best: @mutable bool8
+) -> u8
+    requires class_count <= ORACLE_MAX_UNBOUNDED_CLASSES
+    requires class_index < class_count
+    requires class_count <= minimum.length
+    requires class_count <= demanded.length && class_count <= order.length
+    requires class_count <= plan_choice.length && class_count <= best_choice.length
+    requires class_count <= frames.length {
+    let child_len: u64 = choice_record.children_len as u64;
+    let step_cost: u64 = 1u64 + child_len / 4u64;
+    match step_cost > $remaining_budget {
+        true -> ORACLE_ERR_BUDGET,
+        false -> {
+            $remaining_budget = $remaining_budget - step_cost;
+            let choice_bytes: u32 = choice_record.bytes;
+            let min_bytes: u32 = minimum[class_index];
+            match choice_record.has_bytes && choice_bytes >= min_bytes {
+                false -> ORACLE_ERR_UNKNOWN_BYTES,
+                true -> {
+                    let extra: u64 = (choice_bytes - min_bytes) as u64;
+                    mutable next_bound: u64 = sat_add_u64(frame_lower_bound, extra);
+                    demand_choice_children_u32_loop(
+                        child_edges,
+                        choice_record.children_start as u64,
+                        child_len,
+                        class_count,
+                        minimum,
+                        demanded,
+                        order,
+                        order_len,
+                        @mutable next_bound,
+                        0u64
+                    );
+                    match next_bound >= $ceiling {
+                        true -> ORACLE_STEP_CONTINUE,
+                        false -> {
+                            plan_choice[class_index] = choice_u32;
+                            match $order_len == $stack_len {
+                                true -> {
+                                    let copy_cost: u64 = class_count / 64u64;
+                                    match copy_cost > $remaining_budget {
+                                        true -> ORACLE_ERR_BUDGET,
+                                        false -> {
+                                            $remaining_budget = $remaining_budget - copy_cost;
+                                            $ceiling = next_bound;
+                                            $has_best = true;
+                                            copy_plan_to_best_u32_loop(class_count, @plan_choice[..], best_choice, 0u64);
+                                            match $ceiling == initial_bound {
+                                                true -> ORACLE_OK,
+                                                false -> ORACLE_STEP_CONTINUE
+                                            }
+                                        }
+                                    }
+                                },
+                                false ->
+                                    match $stack_len >= frames.length || $order_len > 4294967295u64 {
+                                        true -> ORACLE_ERR_GRAPH_LIMIT,
+                                        false -> {
+                                            frames[$stack_len] = OracleSearchFrameU32 {
+                                                next_choice: 0u32,
+                                                checkpoint: $order_len as u32,
+                                                lower_bound: next_bound
+                                            };
+                                            $stack_len = $stack_len + 1u64;
+                                            ORACLE_STEP_CONTINUE
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine step_branch_and_bound_u32(
+    class_count: u64,
+    classes: @[OracleClassSpan],
+    choices: @[OracleChoice],
+    child_edges: @[u32],
+    minimum: @[u32],
+    initial_bound: u64,
+    demanded: @mutable [bool8],
+    order: @mutable [u32],
+    plan_choice: @mutable [u32],
+    best_choice: @mutable [u32],
+    frames: @mutable [OracleSearchFrameU32],
+    stack_len: @mutable u64,
+    order_len: @mutable u64,
+    remaining_budget: @mutable u64,
+    ceiling: @mutable u64,
+    has_best: @mutable bool8
+) -> u8
+    requires class_count <= ORACLE_MAX_UNBOUNDED_CLASSES
+    requires class_count <= classes.length && class_count <= minimum.length
+    requires class_count <= demanded.length && class_count <= order.length
+    requires class_count <= plan_choice.length && class_count <= best_choice.length
+    requires class_count <= frames.length
+    requires $stack_len > 0u64 && $stack_len <= frames.length {
+    let depth: u64 = $stack_len - 1u64;
+    let frame: OracleSearchFrameU32 = frames[depth];
+    let unwind_steps: u64 = $order_len;
+    unwind_order_suffix_u32_loop(class_count, demanded, @order[..], frame.checkpoint as u64, order_len, unwind_steps);
+    match depth >= order.length {
+        true -> ORACLE_ERR_GRAPH_LIMIT,
+        false -> {
+            let class_index: u64 = order[depth] as u64;
+            match class_index >= class_count {
+                true -> ORACLE_ERR_INVALID_GRAPH,
+                false -> {
+                    plan_choice[class_index] = ORACLE_NO_CHOICE;
+                    let span: OracleClassSpan = classes[class_index];
+                    let choice_u32: u32 = frame.next_choice;
+                    match choice_u32 >= span.choices_len || choice_u32 == ORACLE_NO_CHOICE {
+                        true -> {
+                            $stack_len = depth;
+                            ORACLE_STEP_CONTINUE
+                        },
+                        false -> {
+                            frames[depth].next_choice = choice_u32 + 1u32;
+                            let choice_pos: u64 = (span.choices_start as u64) + (choice_u32 as u64);
+                            match choice_pos >= choices.length {
+                                true -> ORACLE_ERR_INVALID_GRAPH,
+                                false ->
+                                    apply_branch_choice_u32(
+                                        class_count,
+                                        class_index,
+                                        choice_u32,
+                                        choices[choice_pos],
+                                        frame.lower_bound,
+                                        child_edges,
+                                        minimum,
+                                        initial_bound,
+                                        demanded,
+                                        order,
+                                        plan_choice,
+                                        best_choice,
+                                        frames,
+                                        stack_len,
+                                        order_len,
+                                        remaining_budget,
+                                        ceiling,
+                                        has_best
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine branch_and_bound_u32_loop(
     class_count: u64,
     classes: @[OracleClassSpan],
@@ -807,181 +997,46 @@ machine branch_and_bound_u32_loop(
                 false -> ORACLE_OK
             },
         true -> {
-            let depth: u64 = $stack_len - 1u64;
-            let frame: OracleSearchFrameU32 = frames[depth];
-            let unwind_steps: u64 = $order_len;
-            unwind_order_suffix_u32_loop(class_count, demanded, @order[..], frame.checkpoint as u64, order_len, unwind_steps);
-            match depth >= order.length {
-                true -> ORACLE_ERR_GRAPH_LIMIT,
-                false -> {
-                    let class_index: u64 = order[depth] as u64;
-                    match class_index >= class_count {
-                        true -> ORACLE_ERR_INVALID_GRAPH,
-                        false -> {
-                            plan_choice[class_index] = ORACLE_NO_CHOICE;
-                            let span: OracleClassSpan = classes[class_index];
-                            let choice_u32: u32 = frame.next_choice;
-                            match choice_u32 >= span.choices_len || choice_u32 == ORACLE_NO_CHOICE {
-                                true -> {
-                                    $stack_len = depth;
-                                    branch_and_bound_u32_loop(
-                                        class_count,
-                                        classes,
-                                        choices,
-                                        child_edges,
-                                        minimum,
-                                        initial_bound,
-                                        demanded,
-                                        order,
-                                        plan_choice,
-                                        best_choice,
-                                        frames,
-                                        stack_len,
-                                        order_len,
-                                        remaining_budget,
-                                        ceiling,
-                                        has_best,
-                                        steps_left - 1u64
-                                    )
-                                },
-                                false -> {
-                                    frames[depth].next_choice = choice_u32 + 1u32;
-                                    let choice_idx: u64 = choice_u32 as u64;
-                                    let cstart: u64 = span.choices_start as u64;
-                                    let choice_pos: u64 = cstart + choice_idx;
-                                    match choice_pos >= choices.length {
-                                        true -> ORACLE_ERR_INVALID_GRAPH,
-                                        false -> {
-                                            let ch: OracleChoice = choices[choice_pos];
-                                            let clen: u64 = ch.children_len as u64;
-                                            let step_cost: u64 = 1u64 + clen / 4u64;
-                                            match step_cost > $remaining_budget {
-                                                true -> ORACLE_ERR_BUDGET,
-                                                false -> {
-                                                    $remaining_budget = $remaining_budget - step_cost;
-                                                    let ch_bytes: u32 = ch.bytes;
-                                                    let min_bytes: u32 = minimum[class_index];
-                                                    match ch.has_bytes && ch_bytes >= min_bytes {
-                                                        false -> ORACLE_ERR_UNKNOWN_BYTES,
-                                                        true -> {
-                                                            let extra: u64 = (ch_bytes - min_bytes) as u64;
-                                                            mutable next_bound: u64 = sat_add_u64(frame.lower_bound, extra);
-                                                            demand_choice_children_u32_loop(
-                                                                child_edges,
-                                                                ch.children_start as u64,
-                                                                clen,
-                                                                class_count,
-                                                                minimum,
-                                                                demanded,
-                                                                order,
-                                                                order_len,
-                                                                @mutable next_bound,
-                                                                0u64
-                                                            );
-                                                            match next_bound >= $ceiling {
-                                                                true ->
-                                                                    branch_and_bound_u32_loop(
-                                                                        class_count,
-                                                                        classes,
-                                                                        choices,
-                                                                        child_edges,
-                                                                        minimum,
-                                                                        initial_bound,
-                                                                        demanded,
-                                                                        order,
-                                                                        plan_choice,
-                                                                        best_choice,
-                                                                        frames,
-                                                                        stack_len,
-                                                                        order_len,
-                                                                        remaining_budget,
-                                                                        ceiling,
-                                                                        has_best,
-                                                                        steps_left - 1u64
-                                                                    ),
-                                                                false -> {
-                                                                    plan_choice[class_index] = choice_u32;
-                                                                    match $order_len == $stack_len {
-                                                                        true -> {
-                                                                            let copy_cost: u64 = class_count / 64u64;
-                                                                            match copy_cost > $remaining_budget {
-                                                                                true -> ORACLE_ERR_BUDGET,
-                                                                                false -> {
-                                                                                    $remaining_budget = $remaining_budget - copy_cost;
-                                                                                    $ceiling = next_bound;
-                                                                                    $has_best = true;
-                                                                                    copy_plan_to_best_u32_loop(class_count, @plan_choice[..], best_choice, 0u64);
-                                                                                    match $ceiling == initial_bound {
-                                                                                        true -> ORACLE_OK,
-                                                                                        false ->
-                                                                                            branch_and_bound_u32_loop(
-                                                                                                class_count,
-                                                                                                classes,
-                                                                                                choices,
-                                                                                                child_edges,
-                                                                                                minimum,
-                                                                                                initial_bound,
-                                                                                                demanded,
-                                                                                                order,
-                                                                                                plan_choice,
-                                                                                                best_choice,
-                                                                                                frames,
-                                                                                                stack_len,
-                                                                                                order_len,
-                                                                                                remaining_budget,
-                                                                                                ceiling,
-                                                                                                has_best,
-                                                                                                steps_left - 1u64
-                                                                                            )
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        },
-                                                                        false ->
-                                                                            match $stack_len >= frames.length || $order_len > 4294967295u64 {
-                                                                                true -> ORACLE_ERR_GRAPH_LIMIT,
-                                                                                false -> {
-                                                                                    frames[$stack_len] = OracleSearchFrameU32 {
-                                                                                        next_choice: 0u32,
-                                                                                        checkpoint: $order_len as u32,
-                                                                                        lower_bound: next_bound
-                                                                                    };
-                                                                                    $stack_len = $stack_len + 1u64;
-                                                                                    branch_and_bound_u32_loop(
-                                                                                        class_count,
-                                                                                        classes,
-                                                                                        choices,
-                                                                                        child_edges,
-                                                                                        minimum,
-                                                                                        initial_bound,
-                                                                                        demanded,
-                                                                                        order,
-                                                                                        plan_choice,
-                                                                                        best_choice,
-                                                                                        frames,
-                                                                                        stack_len,
-                                                                                        order_len,
-                                                                                        remaining_budget,
-                                                                                        ceiling,
-                                                                                        has_best,
-                                                                                        steps_left - 1u64
-                                                                                    )
-                                                                                }
-                                                                            }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            let step_status: u8 = step_branch_and_bound_u32(
+                class_count,
+                classes,
+                choices,
+                child_edges,
+                minimum,
+                initial_bound,
+                demanded,
+                order,
+                plan_choice,
+                best_choice,
+                frames,
+                stack_len,
+                order_len,
+                remaining_budget,
+                ceiling,
+                has_best
+            );
+            match step_status != ORACLE_STEP_CONTINUE {
+                true -> step_status,
+                false ->
+                    branch_and_bound_u32_loop(
+                        class_count,
+                        classes,
+                        choices,
+                        child_edges,
+                        minimum,
+                        initial_bound,
+                        demanded,
+                        order,
+                        plan_choice,
+                        best_choice,
+                        frames,
+                        stack_len,
+                        order_len,
+                        remaining_budget,
+                        ceiling,
+                        has_best,
+                        steps_left - 1u64
+                    )
             }
         }
     }
@@ -1135,6 +1190,62 @@ machine push_verify_children_u32_loop(
     }
 }
 
+machine expand_verify_class_u32(
+    class_u32: u32,
+    class_index: u64,
+    class_count: u64,
+    classes: @[OracleClassSpan],
+    choices: @[OracleChoice],
+    child_edges: @[u32],
+    plan_choice: @[u32],
+    active: @mutable [bool8],
+    verify_stack: @mutable [OracleVerifyFrameU32],
+    stack_len: @mutable u64,
+    remaining_items: @mutable u64,
+    total_bytes: @mutable u64
+) -> u8
+    requires class_index < class_count
+    requires class_count <= classes.length && class_count <= plan_choice.length
+    requires class_count <= active.length
+    requires $stack_len < verify_stack.length {
+    active[class_index] = true;
+    let chosen: u32 = plan_choice[class_index];
+    match chosen == ORACLE_NO_CHOICE {
+        true -> ORACLE_ERR_INVALID_PLAN,
+        false -> {
+            let span: OracleClassSpan = classes[class_index];
+            let chosen_u64: u64 = chosen as u64;
+            let choice_pos: u64 = (span.choices_start as u64) + chosen_u64;
+            match chosen_u64 < (span.choices_len as u64) && choice_pos < choices.length {
+                false -> ORACLE_ERR_INVALID_PLAN,
+                true -> {
+                    let choice_record: OracleChoice = choices[choice_pos];
+                    let child_len: u64 = choice_record.children_len as u64;
+                    match {
+                        child_len > $remaining_items -> ORACLE_ERR_GRAPH_LIMIT,
+                        !choice_record.has_bytes -> ORACLE_ERR_UNKNOWN_BYTES,
+                        _ -> {
+                            $remaining_items = $remaining_items - child_len;
+                            $total_bytes = sat_add_u64($total_bytes, choice_record.bytes as u64);
+                            verify_stack[$stack_len] = OracleVerifyFrameU32 { class_index: class_u32, leaving: true };
+                            $stack_len = $stack_len + 1u64;
+                            push_verify_children_u32_loop(
+                                child_edges,
+                                choice_record.children_start as u64,
+                                child_len,
+                                class_count,
+                                verify_stack,
+                                stack_len,
+                                0u64
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine verify_dfs_u32_loop(
     class_count: u64,
     classes: @[OracleClassSpan],
@@ -1166,11 +1277,34 @@ machine verify_dfs_u32_loop(
             let class_index: u64 = class_u32 as u64;
             match class_index >= class_count {
                 true -> ORACLE_ERR_INVALID_GRAPH,
-                false ->
-                    match frame.leaving {
-                        true -> {
+                false -> {
+                    let step_status: u8 = match {
+                        frame.leaving -> {
                             complete[class_index] = true;
                             active[class_index] = false;
+                            ORACLE_OK
+                        },
+                        complete[class_index] -> ORACLE_OK,
+                        active[class_index] -> ORACLE_ERR_CYCLE,
+                        _ ->
+                            expand_verify_class_u32(
+                                class_u32,
+                                class_index,
+                                class_count,
+                                classes,
+                                choices,
+                                child_edges,
+                                plan_choice,
+                                active,
+                                verify_stack,
+                                stack_len,
+                                remaining_items,
+                                total_bytes
+                            )
+                    };
+                    match step_status != ORACLE_OK {
+                        true -> step_status,
+                        false ->
                             verify_dfs_u32_loop(
                                 class_count,
                                 classes,
@@ -1185,100 +1319,8 @@ machine verify_dfs_u32_loop(
                                 total_bytes,
                                 steps_left - 1u64
                             )
-                        },
-                        false ->
-                            match complete[class_index] {
-                                true ->
-                                    verify_dfs_u32_loop(
-                                        class_count,
-                                        classes,
-                                        choices,
-                                        child_edges,
-                                        plan_choice,
-                                        active,
-                                        complete,
-                                        verify_stack,
-                                        stack_len,
-                                        remaining_items,
-                                        total_bytes,
-                                        steps_left - 1u64
-                                    ),
-                                false ->
-                                    match active[class_index] {
-                                        true -> ORACLE_ERR_CYCLE,
-                                        false -> {
-                                            active[class_index] = true;
-                                            let chosen: u32 = plan_choice[class_index];
-                                            match chosen == ORACLE_NO_CHOICE {
-                                                true -> ORACLE_ERR_INVALID_PLAN,
-                                                false -> {
-                                                    let span: OracleClassSpan = classes[class_index];
-                                                    let chosen_u64: u64 = chosen as u64;
-                                                    let cstart: u64 = span.choices_start as u64;
-                                                    let clen: u64 = span.choices_len as u64;
-                                                    match chosen_u64 >= clen {
-                                                        true -> ORACLE_ERR_INVALID_PLAN,
-                                                        false -> {
-                                                            let choice_pos: u64 = cstart + chosen_u64;
-                                                            match choice_pos >= choices.length {
-                                                                true -> ORACLE_ERR_INVALID_PLAN,
-                                                                false -> {
-                                                                    let ch: OracleChoice = choices[choice_pos];
-                                                                    let child_len: u64 = ch.children_len as u64;
-                                                                    match child_len > $remaining_items {
-                                                                        true -> ORACLE_ERR_GRAPH_LIMIT,
-                                                                        false -> {
-                                                                            $remaining_items = $remaining_items - child_len;
-                                                                            match !ch.has_bytes {
-                                                                                true -> ORACLE_ERR_UNKNOWN_BYTES,
-                                                                                false -> {
-                                                                                    $total_bytes = sat_add_u64($total_bytes, ch.bytes as u64);
-                                                                                    verify_stack[$stack_len] = OracleVerifyFrameU32 {
-                                                                                        class_index: class_u32,
-                                                                                        leaving: true
-                                                                                    };
-                                                                                    $stack_len = $stack_len + 1u64;
-                                                                                    let push_status: u8 = push_verify_children_u32_loop(
-                                                                                        child_edges,
-                                                                                        ch.children_start as u64,
-                                                                                        child_len,
-                                                                                        class_count,
-                                                                                        verify_stack,
-                                                                                        stack_len,
-                                                                                        0u64
-                                                                                    );
-                                                                                    match push_status != ORACLE_OK {
-                                                                                        true -> push_status,
-                                                                                        false ->
-                                                                                            verify_dfs_u32_loop(
-                                                                                                class_count,
-                                                                                                classes,
-                                                                                                choices,
-                                                                                                child_edges,
-                                                                                                plan_choice,
-                                                                                                active,
-                                                                                                complete,
-                                                                                                verify_stack,
-                                                                                                stack_len,
-                                                                                                remaining_items,
-                                                                                                total_bytes,
-                                                                                                steps_left - 1u64
-                                                                                            )
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                            }
                     }
+                }
             }
         }
     }

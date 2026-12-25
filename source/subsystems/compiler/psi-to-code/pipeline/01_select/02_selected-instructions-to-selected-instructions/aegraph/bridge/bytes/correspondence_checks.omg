@@ -397,6 +397,74 @@ machine check_root_binary_choices_loop(
     }
 }
 
+machine check_binary_region_root_action(
+    row: BinaryRow,
+    literals: @[BinaryLiteralEntry],
+    price: u32,
+    classes: @[BinaryGraphClass],
+    actions: @[BinaryGraphAction],
+    root: u32,
+    leaf_regs: @[u32]
+) -> u8 {
+    mutable leaf_cursor: u64 = 0u64;
+    mutable left_class: u32 = CORR_NONE_U32;
+    mutable right_class: u32 = CORR_NONE_U32;
+    let scan_status: u8 = scan_all_classes_inputs_loop(
+        classes,
+        actions,
+        0u64,
+        row.read0,
+        row.read1,
+        leaf_regs,
+        @mutable leaf_cursor,
+        @mutable left_class,
+        @mutable right_class
+    );
+    match scan_status != CORR_STATUS_OK {
+        true -> scan_status,
+        false -> {
+            let left_literal: u64 = find_literal_entry_loop(literals, row.read0, 0u64);
+            let right_literal: u64 = find_literal_entry_loop(literals, row.read1, 0u64);
+            let same_literal: bool8 = left_literal < literals.length && right_literal < literals.length && literals[left_literal].bits == literals[right_literal].bits
+                && literals[left_literal].producer_id == literals[right_literal].producer_id;
+            match {
+                row.read0 != row.read1 && same_literal && (left_class != right_class || left_class == root) -> CORR_STATUS_UNSUPPORTED,
+                left_class == root || right_class == root -> CORR_STATUS_OK,
+                left_class == CORR_NONE_U32 || right_class == CORR_NONE_U32 -> CORR_STATUS_MISSING_BINARY_OPERAND,
+                _ -> {
+                    let root_index: u64 = root as u64;
+                    match root_index < classes.length {
+                        false -> CORR_STATUS_MISSING_BINARY_CLASS,
+                        true -> {
+                            let root_class: BinaryGraphClass = classes[root_index];
+                            let actions_start: u64 = root_class.actions_start as u64;
+                            let actions_len: u64 = root_class.actions_len as u64;
+                            match actions_start <= actions.length && actions_len <= actions.length - actions_start {
+                                false -> CORR_STATUS_MISSING_BINARY_CLASS,
+                                true -> {
+                                    mutable found_flag: bool8 = false;
+                                    check_root_binary_choices_loop(
+                                        actions,
+                                        actions_start,
+                                        actions_len,
+                                        0u64,
+                                        row.op_kind,
+                                        left_class,
+                                        right_class,
+                                        binary_weight(row.op_kind),
+                                        price,
+                                        @mutable found_flag
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine check_binary_region_choice(
     original: @[BinaryRow],
     literals: @[BinaryLiteralEntry],
@@ -411,91 +479,19 @@ public machine check_binary_region_choice(
         false -> {
             let row: BinaryRow = original[0u64];
             let x86_price: u32 = binary_x86_price(row.op_kind);
-            match row.read_count != 2u8 || row.uses == 0u32 || x86_price == 0u32 {
+            match row.read_count != 2u8 || row.uses == 0u32 || x86_price == 0u32 || (flag_unit != 96u32 && flag_unit != 97u32) {
                 true -> CORR_STATUS_OK,
-                false ->
-                    match flag_unit != 96u32 && flag_unit != 97u32 {
-                        true -> CORR_STATUS_OK,
-                        false -> {
-                            let price: u32 = match flag_unit == 96u32 {
-                                true -> x86_price,
-                                false -> 4u32
-                            };
-                            match !row.has_bytes || row.encoded_bytes != price {
-                                true -> CORR_STATUS_WRONG_BINARY_PRICE,
-                                false ->
-                                    match roots.length != 1u64 {
-                                        true -> CORR_STATUS_MISSING_BINARY_ROOT,
-                                        false -> {
-                                            let root: u32 = roots[0u64];
-                                            mutable leaf_cursor: u64 = 0u64;
-                                            mutable op0_cls: u32 = CORR_NONE_U32;
-                                            mutable op1_cls: u32 = CORR_NONE_U32;
-                                            let scan_s: u8 = scan_all_classes_inputs_loop(
-                                                classes,
-                                                actions,
-                                                0u64,
-                                                row.read0,
-                                                row.read1,
-                                                leaf_regs,
-                                                @mutable leaf_cursor,
-                                                @mutable op0_cls,
-                                                @mutable op1_cls
-                                            );
-                                            match scan_s != CORR_STATUS_OK {
-                                                true -> scan_s,
-                                                false -> {
-                                                    let lit0: u64 = find_literal_entry_loop(literals, row.read0, 0u64);
-                                                    let lit1: u64 = find_literal_entry_loop(literals, row.read1, 0u64);
-                                                    let same_lit: bool8 = lit0 < literals.length && lit1 < literals.length && literals[lit0].bits == literals[lit1].bits
-                                                        && literals[lit0].producer_id == literals[lit1].producer_id;
-                                                    match row.read0 != row.read1 && same_lit && (op0_cls != op1_cls || op0_cls == root) {
-                                                        true -> CORR_STATUS_UNSUPPORTED,
-                                                        false ->
-                                                            match op0_cls == root || op1_cls == root {
-                                                                true -> CORR_STATUS_OK,
-                                                                false ->
-                                                                    match op0_cls == CORR_NONE_U32 || op1_cls == CORR_NONE_U32 {
-                                                                        true -> CORR_STATUS_MISSING_BINARY_OPERAND,
-                                                                        false -> {
-                                                                            let root_idx: u64 = root as u64;
-                                                                            match root_idx >= classes.length {
-                                                                                true -> CORR_STATUS_MISSING_BINARY_CLASS,
-                                                                                false -> {
-                                                                                    let cls: BinaryGraphClass = classes[root_idx];
-                                                                                    let start: u64 = cls.actions_start as u64;
-                                                                                    let byte_length: u64 = cls.actions_len as u64;
-                                                                                    match start > actions.length || byte_length > actions.length - start {
-                                                                                        true -> CORR_STATUS_MISSING_BINARY_CLASS,
-                                                                                        false -> {
-                                                                                            mutable found_flag: bool8 = false;
-                                                                                            check_root_binary_choices_loop(
-                                                                                                actions,
-                                                                                                start,
-                                                                                                byte_length,
-                                                                                                0u64,
-                                                                                                row.op_kind,
-                                                                                                op0_cls,
-                                                                                                op1_cls,
-                                                                                                binary_weight(row.op_kind),
-                                                                                                price,
-                                                                                                @mutable found_flag
-                                                                                            )
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                            }
-                        }
+                false -> {
+                    let price: u32 = match flag_unit == 96u32 {
+                        true -> x86_price,
+                        false -> 4u32
+                    };
+                    match {
+                        !row.has_bytes || row.encoded_bytes != price -> CORR_STATUS_WRONG_BINARY_PRICE,
+                        roots.length != 1u64 -> CORR_STATUS_MISSING_BINARY_ROOT,
+                        _ -> check_binary_region_root_action(row, literals, price, classes, actions, roots[0u64], leaf_regs)
                     }
+                }
             }
         }
     }
@@ -932,162 +928,46 @@ public data SinglePackedSpec [copy] {
     max_child: u64;
 }
 
+machine make_single_packed_spec(
+    supported: bool8,
+    expected_op: u8,
+    expected_latency: u32,
+    child_count: u8,
+    child0: u32,
+    child1: u32,
+    max_child: u64
+) -> SinglePackedSpec
+    requires max_child <= 2u64
+    ensures result.max_child <= 2u64 {
+    SinglePackedSpec {
+        supported: supported,
+        expected_op: expected_op,
+        expected_latency: expected_latency,
+        child_count: child_count,
+        child0: child0,
+        child1: child1,
+        max_child: max_child
+    }
+}
+
 machine single_packed_spec(
     row: SinglePackedRow
 ) -> SinglePackedSpec
     ensures result.max_child <= 2u64 {
     let same_reads: bool8 = row.read_count == 2u8 && row.read0 == row.read1;
-    match row.op_kind == SPACK_VEC_ZERO && row.read_count == 0u8 {
-        true ->
-            SinglePackedSpec {
-                supported: true,
-                expected_op: SPACK_VEC_ZERO,
-                expected_latency: 1u32,
-                child_count: 0u8,
-                child0: 0u32,
-                child1: 0u32,
-                max_child: 0u64
-            },
-        false ->
-            match row.op_kind == SPACK_COPY_128 && row.read_count == 1u8 {
-                true ->
-                    SinglePackedSpec {
-                        supported: true,
-                        expected_op: SPACK_VECTOR,
-                        expected_latency: 0u32,
-                        child_count: 0u8,
-                        child0: 0u32,
-                        child1: 0u32,
-                        max_child: 0u64
-                    },
-                false ->
-                    match row.op_kind == SPACK_AND_U32X4 && row.read_count == 2u8 && !same_reads {
-                        true ->
-                            SinglePackedSpec {
-                                supported: true,
-                                expected_op: SPACK_AND_U32X4,
-                                expected_latency: 2u32,
-                                child_count: 2u8,
-                                child0: 1u32,
-                                child1: 2u32,
-                                max_child: 2u64
-                            },
-                        false ->
-                            match row.op_kind == SPACK_OR_U32X4 && row.read_count == 2u8 {
-                                true ->
-                                    match same_reads {
-                                        true ->
-                                            SinglePackedSpec {
-                                                supported: true,
-                                                expected_op: SPACK_VECTOR,
-                                                expected_latency: 0u32,
-                                                child_count: 0u8,
-                                                child0: 0u32,
-                                                child1: 0u32,
-                                                max_child: 0u64
-                                            },
-                                        false ->
-                                            SinglePackedSpec {
-                                                supported: true,
-                                                expected_op: SPACK_OR_U32X4,
-                                                expected_latency: 2u32,
-                                                child_count: 2u8,
-                                                child0: 1u32,
-                                                child1: 2u32,
-                                                max_child: 2u64
-                                            }
-                                    },
-                                false ->
-                                    match row.op_kind == SPACK_ADD_U32X4 && row.read_count == 2u8 {
-                                        true ->
-                                            match same_reads {
-                                                true ->
-                                                    SinglePackedSpec {
-                                                        supported: true,
-                                                        expected_op: SPACK_ADD_U32X4,
-                                                        expected_latency: 2u32,
-                                                        child_count: 2u8,
-                                                        child0: 1u32,
-                                                        child1: 1u32,
-                                                        max_child: 1u64
-                                                    },
-                                                false ->
-                                                    SinglePackedSpec {
-                                                        supported: true,
-                                                        expected_op: SPACK_ADD_U32X4,
-                                                        expected_latency: 2u32,
-                                                        child_count: 2u8,
-                                                        child0: 1u32,
-                                                        child1: 2u32,
-                                                        max_child: 2u64
-                                                    }
-                                            },
-                                        false ->
-                                            match row.op_kind == SPACK_XOR_U64X2 && row.read_count == 2u8 && !same_reads {
-                                                true ->
-                                                    SinglePackedSpec {
-                                                        supported: true,
-                                                        expected_op: SPACK_XOR_U64X2,
-                                                        expected_latency: 2u32,
-                                                        child_count: 2u8,
-                                                        child0: 1u32,
-                                                        child1: 2u32,
-                                                        max_child: 2u64
-                                                    },
-                                                false ->
-                                                    match row.op_kind == SPACK_XOR_U32X4 && row.read_count == 2u8 && !same_reads {
-                                                        true ->
-                                                            SinglePackedSpec {
-                                                                supported: true,
-                                                                expected_op: SPACK_XOR_U32X4,
-                                                                expected_latency: 2u32,
-                                                                child_count: 2u8,
-                                                                child0: 1u32,
-                                                                child1: 2u32,
-                                                                max_child: 2u64
-                                                            },
-                                                        false ->
-                                                            match row.op_kind == SPACK_ADD_I16X8 && row.read_count == 2u8 {
-                                                                true ->
-                                                                    match same_reads {
-                                                                        true ->
-                                                                            SinglePackedSpec {
-                                                                                supported: true,
-                                                                                expected_op: SPACK_ADD_I16X8,
-                                                                                expected_latency: 2u32,
-                                                                                child_count: 2u8,
-                                                                                child0: 1u32,
-                                                                                child1: 1u32,
-                                                                                max_child: 1u64
-                                                                            },
-                                                                        false ->
-                                                                            SinglePackedSpec {
-                                                                                supported: true,
-                                                                                expected_op: SPACK_ADD_I16X8,
-                                                                                expected_latency: 2u32,
-                                                                                child_count: 2u8,
-                                                                                child0: 1u32,
-                                                                                child1: 2u32,
-                                                                                max_child: 2u64
-                                                                            }
-                                                                    },
-                                                                false ->
-                                                                    SinglePackedSpec {
-                                                                        supported: false,
-                                                                        expected_op: SPACK_OTHER,
-                                                                        expected_latency: 0u32,
-                                                                        child_count: 0u8,
-                                                                        child0: 0u32,
-                                                                        child1: 0u32,
-                                                                        max_child: 0u64
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    match {
+        row.op_kind == SPACK_VEC_ZERO && row.read_count == 0u8 -> make_single_packed_spec(true, SPACK_VEC_ZERO, 1u32, 0u8, 0u32, 0u32, 0u64),
+        row.op_kind == SPACK_COPY_128 && row.read_count == 1u8 -> make_single_packed_spec(true, SPACK_VECTOR, 0u32, 0u8, 0u32, 0u32, 0u64),
+        row.op_kind == SPACK_AND_U32X4 && row.read_count == 2u8 && !same_reads -> make_single_packed_spec(true, SPACK_AND_U32X4, 2u32, 2u8, 1u32, 2u32, 2u64),
+        row.op_kind == SPACK_OR_U32X4 && row.read_count == 2u8 && same_reads -> make_single_packed_spec(true, SPACK_VECTOR, 0u32, 0u8, 0u32, 0u32, 0u64),
+        row.op_kind == SPACK_OR_U32X4 && row.read_count == 2u8 -> make_single_packed_spec(true, SPACK_OR_U32X4, 2u32, 2u8, 1u32, 2u32, 2u64),
+        row.op_kind == SPACK_ADD_U32X4 && row.read_count == 2u8 && same_reads -> make_single_packed_spec(true, SPACK_ADD_U32X4, 2u32, 2u8, 1u32, 1u32, 1u64),
+        row.op_kind == SPACK_ADD_U32X4 && row.read_count == 2u8 -> make_single_packed_spec(true, SPACK_ADD_U32X4, 2u32, 2u8, 1u32, 2u32, 2u64),
+        row.op_kind == SPACK_XOR_U64X2 && row.read_count == 2u8 && !same_reads -> make_single_packed_spec(true, SPACK_XOR_U64X2, 2u32, 2u8, 1u32, 2u32, 2u64),
+        row.op_kind == SPACK_XOR_U32X4 && row.read_count == 2u8 && !same_reads -> make_single_packed_spec(true, SPACK_XOR_U32X4, 2u32, 2u8, 1u32, 2u32, 2u64),
+        row.op_kind == SPACK_ADD_I16X8 && row.read_count == 2u8 && same_reads -> make_single_packed_spec(true, SPACK_ADD_I16X8, 2u32, 2u8, 1u32, 1u32, 1u64),
+        row.op_kind == SPACK_ADD_I16X8 && row.read_count == 2u8 -> make_single_packed_spec(true, SPACK_ADD_I16X8, 2u32, 2u8, 1u32, 2u32, 2u64),
+        _ -> make_single_packed_spec(false, SPACK_OTHER, 0u32, 0u8, 0u32, 0u32, 0u64)
     }
 }
 
@@ -1161,6 +1041,51 @@ machine verify_single_packed_forms_loop(
     }
 }
 
+machine single_packed_retained_matches(
+    is_rewrite: bool8,
+    has_retained: bool8,
+    row: SinglePackedRow,
+    retained: SinglePackedRow,
+    spec: SinglePackedSpec,
+    distinct_count: u64
+) -> bool8 {
+    match {
+        !is_rewrite -> !has_retained,
+        !has_retained -> false,
+        _ -> {
+            let same_op: bool8 = retained.op_kind == row.op_kind && retained.read_count == row.read_count && (row.read_count < 1u8 || retained.read0 == row.read0)
+                && (row.read_count < 2u8 || retained.read1 == row.read1);
+            let copy_collapse: bool8 = spec.expected_op == SPACK_VECTOR && retained.op_kind == SPACK_COPY_128 && (retained.read_count as u64) == distinct_count
+                && (distinct_count < 1u64 || retained.read0 == row.read0);
+            (same_op || copy_collapse) && retained.uses == 0u32 && retained.instruction_id == row.instruction_id && retained.destination == row.destination
+                && retained.has_bytes && retained.encoded_bytes == row.encoded_bytes
+        }
+    }
+}
+
+machine verify_single_packed_graph(
+    spec: SinglePackedSpec,
+    external_leaves: @[u32],
+    cutoffs: @[u64],
+    picks: @[u32],
+    roots: @[u32],
+    forms: @[SinglePackedForm]
+) -> u8
+    requires spec.max_child <= 2u64 {
+    match cutoffs.length != external_leaves.length || !all_zero_u64_loop(cutoffs, 0u64) {
+        true -> CORR_STATUS_PACKED_INPUT_CUTOFF,
+        false -> {
+            let expected_classes: u64 = 1u64 + spec.max_child;
+            let shape_ok: bool8 = forms.length == expected_classes && picks.length == expected_classes && all_zero_u32_loop(picks, 0u64) && roots.length == 1u64
+                && roots[0u64] == 0u32;
+            match !shape_ok {
+                true -> CORR_STATUS_PACKED_GRAPH_SHAPE,
+                false -> verify_single_packed_forms_loop(forms, spec, 0u64)
+            }
+        }
+    }
+}
+
 public machine verify_single_packed_instruction(
     scalar_bank: u16,
     is_rewrite: bool8,
@@ -1175,73 +1100,30 @@ public machine verify_single_packed_instruction(
     roots: @[u32],
     forms: @[SinglePackedForm]
 ) -> u8 {
-    match scalar_bank != 0u16 {
-        true -> CORR_STATUS_INVALID_SCALAR_BANK,
-        false ->
-            match row.has_effects || (has_retained && retained.has_effects) {
-                true -> CORR_STATUS_UNEXPECTED_PACKED_EFFECTS,
+    let reads_dest: bool8 = (row.read_count >= 1u8 && row.read0 == row.destination) || (row.read_count >= 2u8 && row.read1 == row.destination);
+    match {
+        scalar_bank != 0u16 -> CORR_STATUS_INVALID_SCALAR_BANK,
+        row.has_effects || (has_retained && retained.has_effects) -> CORR_STATUS_UNEXPECTED_PACKED_EFFECTS,
+        reads_dest || row.uses == 0u32 -> CORR_STATUS_UNSUPPORTED,
+        _ -> {
+            let spec: SinglePackedSpec = single_packed_spec(row);
+            match !spec.supported {
+                true -> CORR_STATUS_UNSUPPORTED,
                 false -> {
-                    let reads_dest: bool8 = (row.read_count >= 1u8 && row.read0 == row.destination) || (row.read_count >= 2u8 && row.read1 == row.destination);
-                    match reads_dest || row.uses == 0u32 {
-                        true -> CORR_STATUS_UNSUPPORTED,
-                        false -> {
-                            let spec: SinglePackedSpec = single_packed_spec(row);
-                            match !spec.supported {
-                                true -> CORR_STATUS_UNSUPPORTED,
-                                false -> {
-                                    let distinct_count: u64 = match row.read_count == 2u8 && row.read0 == row.read1 {
-                                        true -> 1u64,
-                                        false -> row.read_count as u64
-                                    };
-                                    let leaves_ok: bool8 = external_leaves.length == distinct_count && (distinct_count < 1u64 || external_leaves[0u64] == row.read0)
-                                        && (distinct_count < 2u64 || external_leaves[1u64] == row.read1);
-                                    match !leaves_ok {
-                                        true -> CORR_STATUS_PACKED_INPUT_ORDER,
-                                        false ->
-                                            match !row.has_bytes || row.encoded_bytes != 4u32 || before_bytes != 4u32 || after_bytes != 4u32 {
-                                                true -> CORR_STATUS_PACKED_BYTE_TOTAL,
-                                                false -> {
-                                                    let decision_ok: bool8 = match !is_rewrite {
-                                                        true -> !has_retained,
-                                                        false ->
-                                                            match !has_retained {
-                                                                true -> false,
-                                                                false -> {
-                                                                    let same_op: bool8 = retained.op_kind == row.op_kind && retained.read_count == row.read_count
-                                                                        && (row.read_count < 1u8 || retained.read0 == row.read0) && (row.read_count < 2u8
-                                                                        || retained.read1 == row.read1);
-                                                                    let copy_collapse: bool8 = spec.expected_op == SPACK_VECTOR && retained.op_kind == SPACK_COPY_128
-                                                                        && (retained.read_count as u64) == distinct_count && (distinct_count < 1u64
-                                                                        || retained.read0 == row.read0);
-                                                                    (same_op || copy_collapse) && retained.uses == 0u32 && retained.instruction_id == row.instruction_id
-                                                                        && retained.destination == row.destination && retained.has_bytes && retained.encoded_bytes == row.encoded_bytes
-                                                                }
-                                                            }
-                                                    };
-                                                    match !decision_ok {
-                                                        true -> CORR_STATUS_PACKED_RESULT_DIFFERS,
-                                                        false ->
-                                                            match cutoffs.length != external_leaves.length || !all_zero_u64_loop(cutoffs, 0u64) {
-                                                                true -> CORR_STATUS_PACKED_INPUT_CUTOFF,
-                                                                false -> {
-                                                                    let expect_classes: u64 = 1u64 + spec.max_child;
-                                                                    let shape_ok: bool8 = forms.length == expect_classes && picks.length == expect_classes
-                                                                        && all_zero_u32_loop(picks, 0u64) && roots.length == 1u64 && roots[0u64] == 0u32;
-                                                                    match !shape_ok {
-                                                                        true -> CORR_STATUS_PACKED_GRAPH_SHAPE,
-                                                                        false -> verify_single_packed_forms_loop(forms, spec, 0u64)
-                                                                    }
-                                                                }
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                    }
-                                }
-                            }
-                        }
+                    let distinct_count: u64 = match row.read_count == 2u8 && row.read0 == row.read1 {
+                        true -> 1u64,
+                        false -> row.read_count as u64
+                    };
+                    let leaves_ok: bool8 = external_leaves.length == distinct_count && (distinct_count < 1u64 || external_leaves[0u64] == row.read0)
+                        && (distinct_count < 2u64 || external_leaves[1u64] == row.read1);
+                    match {
+                        !leaves_ok -> CORR_STATUS_PACKED_INPUT_ORDER,
+                        !row.has_bytes || row.encoded_bytes != 4u32 || before_bytes != 4u32 || after_bytes != 4u32 -> CORR_STATUS_PACKED_BYTE_TOTAL,
+                        !single_packed_retained_matches(is_rewrite, has_retained, row, retained, spec, distinct_count) -> CORR_STATUS_PACKED_RESULT_DIFFERS,
+                        _ -> verify_single_packed_graph(spec, external_leaves, cutoffs, picks, roots, forms)
                     }
                 }
             }
+        }
     }
 }

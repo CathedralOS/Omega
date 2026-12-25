@@ -510,6 +510,120 @@ machine validate_calling_apps(
     }
 }
 
+machine validate_method_claim_and_membership_subtables(
+    mask: MethodSchema,
+    entry_claims: @[EntryClaim],
+    entry_claim_total: u64,
+    result_claims: @[ResultClaim],
+    result_claim_total: u64,
+    memberships: @[DomainMembership],
+    membership_total: u64
+) -> u64
+    requires entry_claim_total <= entry_claims.length && result_claim_total <= result_claims.length && membership_total <= memberships.length {
+    match mask.claim_start <= entry_claim_total && mask.claim_count <= entry_claim_total - mask.claim_start {
+        false -> ERR_ENTRY_CLAIM_ORDER,
+        true -> {
+            let entry_status: u64 = validate_entry_claims(
+                entry_claims,
+                entry_claim_total,
+                mask.claim_start,
+                mask.claim_start + mask.claim_count,
+                mask.claim_start
+            );
+            match entry_status != STATUS_OK {
+                true -> entry_status,
+                false ->
+                    match mask.result_claim_start <= result_claim_total && mask.result_claim_count <= result_claim_total - mask.result_claim_start {
+                        false -> ERR_RESULT_CLAIM_ORDER,
+                        true -> {
+                            let result_status: u64 = validate_result_claims(
+                                result_claims,
+                                result_claim_total,
+                                mask.result_claim_start,
+                                mask.result_claim_start + mask.result_claim_count,
+                                mask.result_claim_start
+                            );
+                            match result_status != STATUS_OK {
+                                true -> result_status,
+                                false ->
+                                    match mask.membership_start <= membership_total && mask.membership_count <= membership_total - mask.membership_start {
+                                        false -> ERR_MEMBERSHIP_ORDER,
+                                        true ->
+                                            validate_memberships(
+                                                memberships,
+                                                membership_total,
+                                                mask.membership_start,
+                                                mask.membership_start + mask.membership_count,
+                                                mask.parameter_count,
+                                                mask.has_result,
+                                                mask.membership_start
+                                            )
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine validate_method_invocation_and_tail_subtables(
+    mask: MethodSchema,
+    invocations: @[SyncInvocation],
+    invocation_total: u64,
+    premises: @[ProgressPremise],
+    premise_total: u64,
+    calling_apps: @[CallingApplication],
+    calling_app_total: u64
+) -> u64
+    requires invocation_total <= invocations.length && premise_total <= premises.length && calling_app_total <= calling_apps.length {
+    match mask.invocation_start <= invocation_total && mask.invocation_count <= invocation_total - mask.invocation_start {
+        false -> ERR_INVOCATION_INVALID,
+        true -> {
+            let invocation_status: u64 = validate_invocations(
+                invocations,
+                invocation_total,
+                mask.invocation_start,
+                mask.invocation_start + mask.invocation_count,
+                mask.parameter_count,
+                mask.invocation_start
+            );
+            match invocation_status != STATUS_OK {
+                true -> invocation_status,
+                false ->
+                    match mask.premise_start <= premise_total && mask.premise_count <= premise_total - mask.premise_start {
+                        false -> ERR_PROGRESS_PREMISE_ORDER,
+                        true -> {
+                            let premise_status: u64 = validate_premises(
+                                premises,
+                                premise_total,
+                                mask.premise_start,
+                                mask.premise_start + mask.premise_count,
+                                mask.premise_start
+                            );
+                            match premise_status != STATUS_OK {
+                                true -> premise_status,
+                                false ->
+                                    match mask.calling_app_start <= calling_app_total && mask.calling_app_count <= calling_app_total - mask.calling_app_start {
+                                        false -> ERR_CALLING_APP_INVALID,
+                                        true ->
+                                            validate_calling_apps(
+                                                calling_apps,
+                                                calling_app_total,
+                                                mask.calling_app_start,
+                                                mask.calling_app_start + mask.calling_app_count,
+                                                mask.requirement_id,
+                                                mask.calling_app_start
+                                            )
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
 machine validate_single_method_subtables(
     mask: MethodSchema,
     entry_claims: @[EntryClaim],
@@ -531,94 +645,18 @@ machine validate_single_method_subtables(
         && invocation_total <= invocations.length
         && premise_total <= premises.length
         && calling_app_total <= calling_apps.length {
-    match mask.claim_start <= entry_claim_total && mask.claim_count <= entry_claim_total - mask.claim_start {
-        true -> {
-            let c_rc: u64 = validate_entry_claims(entry_claims, entry_claim_total, mask.claim_start, mask.claim_start + mask.claim_count, mask.claim_start);
-            match c_rc != STATUS_OK {
-                true -> c_rc,
-                false ->
-                    match mask.result_claim_start <= result_claim_total && mask.result_claim_count <= result_claim_total - mask.result_claim_start {
-                        true -> {
-                            let r_rc: u64 = validate_result_claims(
-                                result_claims,
-                                result_claim_total,
-                                mask.result_claim_start,
-                                mask.result_claim_start + mask.result_claim_count,
-                                mask.result_claim_start
-                            );
-                            match r_rc != STATUS_OK {
-                                true -> r_rc,
-                                false ->
-                                    match mask.membership_start <= membership_total && mask.membership_count <= membership_total - mask.membership_start {
-                                        true -> {
-                                            let m_rc: u64 = validate_memberships(
-                                                memberships,
-                                                membership_total,
-                                                mask.membership_start,
-                                                mask.membership_start + mask.membership_count,
-                                                mask.parameter_count,
-                                                mask.has_result,
-                                                mask.membership_start
-                                            );
-                                            match m_rc != STATUS_OK {
-                                                true -> m_rc,
-                                                false ->
-                                                    match mask.invocation_start <= invocation_total && mask.invocation_count <= invocation_total - mask.invocation_start {
-                                                        true -> {
-                                                            let i_rc: u64 = validate_invocations(
-                                                                invocations,
-                                                                invocation_total,
-                                                                mask.invocation_start,
-                                                                mask.invocation_start + mask.invocation_count,
-                                                                mask.parameter_count,
-                                                                mask.invocation_start
-                                                            );
-                                                            match i_rc != STATUS_OK {
-                                                                true -> i_rc,
-                                                                false ->
-                                                                    match mask.premise_start <= premise_total && mask.premise_count <= premise_total - mask.premise_start {
-                                                                        true -> {
-                                                                            let p_rc: u64 = validate_premises(
-                                                                                premises,
-                                                                                premise_total,
-                                                                                mask.premise_start,
-                                                                                mask.premise_start + mask.premise_count,
-                                                                                mask.premise_start
-                                                                            );
-                                                                            match p_rc != STATUS_OK {
-                                                                                true -> p_rc,
-                                                                                false ->
-                                                                                    match mask.calling_app_start <= calling_app_total && mask.calling_app_count <= calling_app_total - mask.calling_app_start {
-                                                                                        true ->
-                                                                                            validate_calling_apps(
-                                                                                                calling_apps,
-                                                                                                calling_app_total,
-                                                                                                mask.calling_app_start,
-                                                                                                mask.calling_app_start + mask.calling_app_count,
-                                                                                                mask.requirement_id,
-                                                                                                mask.calling_app_start
-                                                                                            ),
-                                                                                        false -> ERR_CALLING_APP_INVALID
-                                                                                    }
-                                                                            }
-                                                                        },
-                                                                        false -> ERR_PROGRESS_PREMISE_ORDER
-                                                                    }
-                                                            }
-                                                        },
-                                                        false -> ERR_INVOCATION_INVALID
-                                                    }
-                                            }
-                                        },
-                                        false -> ERR_MEMBERSHIP_ORDER
-                                    }
-                            }
-                        },
-                        false -> ERR_RESULT_CLAIM_ORDER
-                    }
-            }
-        },
-        false -> ERR_ENTRY_CLAIM_ORDER
+    let prefix_status: u64 = validate_method_claim_and_membership_subtables(
+        mask,
+        entry_claims,
+        entry_claim_total,
+        result_claims,
+        result_claim_total,
+        memberships,
+        membership_total
+    );
+    match prefix_status != STATUS_OK {
+        true -> prefix_status,
+        false -> validate_method_invocation_and_tail_subtables(mask, invocations, invocation_total, premises, premise_total, calling_apps, calling_app_total)
     }
 }
 
@@ -898,6 +936,104 @@ machine rp_validate_methods_unbounded(
     }
 }
 
+data RowMethodLookup [copy] {
+    status: u64;
+    method_index: u64;
+}
+
+machine build_retained_plan_row(
+    row: RawProviderRow
+) -> RetainedPlanRow {
+    let is_adapter: u64 = match row.binding_tag == BINDING_CHECKED_ADAPTER {
+        true -> 1,
+        false -> 0
+    };
+    RetainedPlanRow {
+        requirement_id: row.requirement_id,
+        declared_requirement_id: row.declared_requirement_id,
+        has_calling_signature: row.has_calling_signature,
+        calling_signature: match row.has_calling_signature == 1 {
+            true -> row.calling_signature,
+            false -> 0
+        },
+        has_checked_adapter: is_adapter,
+        adapter_machine_id: match is_adapter == 1 {
+            true -> row.adapter_machine_id,
+            false -> 0
+        },
+        has_adapter_package: match is_adapter == 1 {
+            true -> row.has_adapter_package,
+            false -> 0
+        },
+        adapter_package_id: match is_adapter == 1 && row.has_adapter_package == 1 {
+            true -> row.adapter_package_id,
+            false -> 0
+        }
+    }
+}
+
+machine rp_lookup_validated_row_method(
+    methods: @[MethodSchema],
+    method_count: u64,
+    raw_rows: @[RawProviderRow],
+    row_count: u64,
+    use_req_table: bool8,
+    req_slots: @mutable [u64],
+    req_cap: u64,
+    out_rows: @[RetainedPlanRow],
+    row_index: u64
+) -> RowMethodLookup
+    requires method_count <= methods.length
+        && row_count <= raw_rows.length
+        && row_count <= out_rows.length
+        && (!use_req_table || (req_cap > 0 && req_cap < 9223372036854775807 && req_cap <= req_slots.length))
+        && row_index < row_count
+    ensures result.status != STATUS_OK || result.method_index < method_count {
+    let row: RawProviderRow = raw_rows[row_index];
+    match {
+        row.name_id == 0 || row.requirement_id == 0 || row.declared_requirement_id == 0 -> RowMethodLookup { status: ERR_ROW_ORDER_OR_SCHEMA, method_index: 0 },
+        row.has_calling_signature > 1 || (row.has_calling_signature == 1 && row.calling_signature == 0) ->
+            RowMethodLookup { status: ERR_CALLING_SIGNATURE_INVALID, method_index: 0 },
+        _ -> {
+            let order_ok: bool8 = match row_index > 0 {
+                true ->
+                    tuple3_lt(
+                        raw_rows[row_index - 1].name_id,
+                        raw_rows[row_index - 1].requirement_id,
+                        raw_rows[row_index - 1].partition_hash,
+                        row.name_id,
+                        row.requirement_id,
+                        row.partition_hash
+                    ),
+                false -> true
+            };
+            let unique_req: bool8 = match use_req_table {
+                true -> rp_req_table_insert(req_slots, req_cap, row.requirement_id),
+                false -> !has_row_requirement_prefix(out_rows, row_index, row.requirement_id, 0)
+            };
+            match !order_ok || !unique_req {
+                true -> RowMethodLookup { status: ERR_ROW_ORDER_OR_SCHEMA, method_index: 0 },
+                false -> {
+                    let method_index: u64 = binary_search_method_unbounded(methods, method_count, row.name_id, row.declared_requirement_id);
+                    match method_index < method_count {
+                        false -> RowMethodLookup { status: ERR_ROW_ORDER_OR_SCHEMA, method_index: 0 },
+                        true -> {
+                            let binding_status: u64 = validate_binding(row);
+                            let closed_mismatch: bool8 = row.requirement_id != row.declared_requirement_id && (row.has_calling_signature == 0
+                                || (row.binding_tag != BINDING_EVALUATED && row.binding_tag != BINDING_SCALAR));
+                            match {
+                                binding_status != STATUS_OK -> RowMethodLookup { status: binding_status, method_index: 0 },
+                                closed_mismatch -> RowMethodLookup { status: ERR_CLOSED_ROW_CALLING_APP, method_index: 0 },
+                                _ -> RowMethodLookup { status: STATUS_OK, method_index: method_index }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine rp_validate_rows_unbounded(
     methods: @[MethodSchema],
     method_count: u64,
@@ -920,109 +1056,164 @@ machine rp_validate_rows_unbounded(
         && covered_count <= index
     terminates by row_count - index {
     transition index < row_count {
-        true -> {
-            let row: RawProviderRow = raw_rows[index];
-            match row.name_id == 0 || row.requirement_id == 0 || row.declared_requirement_id == 0 {
-                true -> ERR_ROW_ORDER_OR_SCHEMA,
-                false ->
-                    match row.has_calling_signature > 1 || (row.has_calling_signature == 1 && row.calling_signature == 0) {
-                        true -> ERR_CALLING_SIGNATURE_INVALID,
-                        false -> {
-                            let order_ok: bool8 = match index > 0 {
-                                true ->
-                                    tuple3_lt(
-                                        raw_rows[index - 1].name_id,
-                                        raw_rows[index - 1].requirement_id,
-                                        raw_rows[index - 1].partition_hash,
-                                        row.name_id,
-                                        row.requirement_id,
-                                        row.partition_hash
-                                    ),
-                                false -> true
-                            };
-                            let unique_req: bool8 = match use_req_table {
-                                true -> rp_req_table_insert(req_slots, req_cap, row.requirement_id),
-                                false -> !has_row_requirement_prefix(@out_rows[..], index, row.requirement_id, 0)
-                            };
-                            match !order_ok || !unique_req {
-                                true -> ERR_ROW_ORDER_OR_SCHEMA,
-                                false -> {
-                                    let method_idx: u64 = binary_search_method_unbounded(methods, method_count, row.name_id, row.declared_requirement_id);
-                                    match method_idx < method_count && method_idx < covered.length {
-                                        true -> {
-                                            let brc: u64 = validate_binding(row);
-                                            match brc != STATUS_OK {
-                                                true -> brc,
-                                                false -> {
-                                                    let closed_mismatch: bool8 = row.requirement_id != row.declared_requirement_id && (row.has_calling_signature == 0
-                                                        || (row.binding_tag != BINDING_EVALUATED && row.binding_tag != BINDING_SCALAR));
-                                                    match closed_mismatch {
-                                                        true -> ERR_CLOSED_ROW_CALLING_APP,
-                                                        false -> {
-                                                            let is_adapter: u64 = match row.binding_tag == BINDING_CHECKED_ADAPTER {
-                                                                true -> 1,
-                                                                false -> 0
-                                                            };
-                                                            out_rows[index] = RetainedPlanRow {
-                                                                requirement_id: row.requirement_id,
-                                                                declared_requirement_id: row.declared_requirement_id,
-                                                                has_calling_signature: row.has_calling_signature,
-                                                                calling_signature: match row.has_calling_signature == 1 {
-                                                                    true -> row.calling_signature,
-                                                                    false -> 0
-                                                                },
-                                                                has_checked_adapter: is_adapter,
-                                                                adapter_machine_id: match is_adapter == 1 {
-                                                                    true -> row.adapter_machine_id,
-                                                                    false -> 0
-                                                                },
-                                                                has_adapter_package: match is_adapter == 1 {
-                                                                    true -> row.has_adapter_package,
-                                                                    false -> 0
-                                                                },
-                                                                adapter_package_id: match is_adapter == 1 && row.has_adapter_package == 1 {
-                                                                    true -> row.adapter_package_id,
-                                                                    false -> 0
-                                                                }
-                                                            };
-                                                            let next_covered: u64 = match covered[method_idx] == 0u8 {
-                                                                true -> {
-                                                                    covered[method_idx] = 1u8;
-                                                                    covered_count + 1
-                                                                },
-                                                                false -> covered_count
-                                                            };
-                                                            rp_validate_rows_unbounded(
-                                                                methods,
-                                                                method_count,
-                                                                raw_rows,
-                                                                row_count,
-                                                                use_req_table,
-                                                                req_slots,
-                                                                req_cap,
-                                                                out_rows,
-                                                                covered,
-                                                                next_covered,
-                                                                index + 1
-                                                            )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        false -> ERR_ROW_ORDER_OR_SCHEMA
-                                    }
-                                }
-                            }
-                        }
-                    }
-            }
-        },
         false ->
             match covered_count != method_count {
                 true -> ERR_INCOMPLETE_SCHEMA_COVERAGE,
                 false -> STATUS_OK
+            },
+        true -> {
+            let lookup: RowMethodLookup = rp_lookup_validated_row_method(
+                methods,
+                method_count,
+                raw_rows,
+                row_count,
+                use_req_table,
+                req_slots,
+                req_cap,
+                @out_rows[..],
+                index
+            );
+            match lookup.status != STATUS_OK {
+                true -> lookup.status,
+                false -> {
+                    out_rows[index] = build_retained_plan_row(raw_rows[index]);
+                    let next_covered: u64 = match covered[lookup.method_index] == 0u8 {
+                        true -> {
+                            covered[lookup.method_index] = 1u8;
+                            covered_count + 1
+                        },
+                        false -> covered_count
+                    };
+                    rp_validate_rows_unbounded(
+                        methods,
+                        method_count,
+                        raw_rows,
+                        row_count,
+                        use_req_table,
+                        req_slots,
+                        req_cap,
+                        out_rows,
+                        covered,
+                        next_covered,
+                        index + 1
+                    )
+                }
             }
+        }
+    }
+}
+
+machine build_ok_provider_plan_summary(
+    header: ProviderPlanHeader,
+    row_count: u64
+) -> ProviderPlanSummary {
+    ProviderPlanSummary {
+        status: STATUS_OK,
+        provider_id: header.provider_id,
+        target_id: header.target_id,
+        has_provider_package: header.has_provider_package,
+        provider_package_id: match header.has_provider_package == 1 {
+            true -> header.provider_package_id,
+            false -> 0
+        },
+        has_origin_package: header.has_origin_package,
+        origin_package_id: match header.has_origin_package == 1 {
+            true -> header.origin_package_id,
+            false -> 0
+        },
+        row_count: row_count
+    }
+}
+
+machine rp_validate_plan_tables(
+    header: ProviderPlanHeader,
+    methods: @[MethodSchema],
+    method_count: u64,
+    use_method_table: bool8,
+    method_table_cap: u64,
+    entry_claims: @[EntryClaim],
+    entry_claim_total: u64,
+    result_claims: @[ResultClaim],
+    result_claim_total: u64,
+    memberships: @[DomainMembership],
+    membership_total: u64,
+    invocations: @[SyncInvocation],
+    invocation_total: u64,
+    premises: @[ProgressPremise],
+    premise_total: u64,
+    calling_apps: @[CallingApplication],
+    calling_app_total: u64,
+    raw_rows: @[RawProviderRow],
+    row_count: u64,
+    use_row_table: bool8,
+    row_table_cap: u64,
+    out_rows: @mutable [RetainedPlanRow],
+    covered_scratch: @mutable [u8],
+    req_slots_scratch: @mutable [u64]
+) -> u64
+    requires method_count <= methods.length
+        && method_count <= covered_scratch.length
+        && entry_claim_total <= entry_claims.length
+        && result_claim_total <= result_claims.length
+        && membership_total <= memberships.length
+        && invocation_total <= invocations.length
+        && premise_total <= premises.length
+        && calling_app_total <= calling_apps.length
+        && row_count <= raw_rows.length
+        && row_count <= out_rows.length
+        && (!use_method_table || (method_table_cap > 0 && method_table_cap < 9223372036854775807 && method_table_cap <= req_slots_scratch.length))
+        && (!use_row_table || (row_table_cap > 0 && row_table_cap < 9223372036854775807 && row_table_cap <= req_slots_scratch.length)) {
+    match use_method_table {
+        true -> rp_zero_u64(req_slots_scratch, method_table_cap, 0),
+        false -> {}
+    };
+    let method_status: u64 = rp_validate_methods_unbounded(
+        methods,
+        method_count,
+        use_method_table,
+        req_slots_scratch,
+        method_table_cap,
+        entry_claims,
+        entry_claim_total,
+        result_claims,
+        result_claim_total,
+        memberships,
+        membership_total,
+        invocations,
+        invocation_total,
+        premises,
+        premise_total,
+        calling_apps,
+        calling_app_total,
+        0
+    );
+    match method_status != STATUS_OK {
+        true -> method_status,
+        false -> {
+            rp_zero_u8(covered_scratch, method_count, 0);
+            match use_row_table {
+                true -> rp_zero_u64(req_slots_scratch, row_table_cap, 0),
+                false -> {}
+            };
+            let row_status: u64 = rp_validate_rows_unbounded(
+                methods,
+                method_count,
+                raw_rows,
+                row_count,
+                use_row_table,
+                req_slots_scratch,
+                row_table_cap,
+                out_rows,
+                covered_scratch,
+                0,
+                0
+            );
+            match {
+                row_status != STATUS_OK -> row_status,
+                header.cursor_end != header.bytes_len -> ERR_TRAILING_BYTES,
+                _ -> STATUS_OK
+            }
+        }
     }
 }
 
@@ -1056,103 +1247,58 @@ public machine read_provider_plan_input_unbounded(
         && premise_total <= premises.length
         && calling_app_total <= calling_apps.length
         && row_count <= raw_rows.length {
-    match header.bytes_len > MAX_BYTES || header.actual_commitment != header.expected_commitment {
-        true -> fail_plan_summary(ERR_COMMITMENT_OR_BOUNDS),
-        false ->
-            match header.domain_tag != PROVIDER_PLAN_DOMAIN_TAG || header.has_provider_package > 1 || header.has_origin_package > 1 {
-                true -> fail_plan_summary(ERR_UNKNOWN_SCHEMA),
-                false ->
-                    match row_count > out_rows.length || method_count > covered_scratch.length || method_count >= 4611686018427387903 || row_count >= 4611686018427387903 {
-                        true -> fail_plan_summary(ERR_CAPACITY),
-                        false -> {
-                            let use_m_table: bool8 = method_count > UNBOUNDED_LINEAR_REQ_LIMIT;
-                            let m_cap: u64 = match use_m_table {
-                                true -> method_count * 2 + 1,
-                                false -> 0
-                            };
-                            let use_r_table: bool8 = row_count > UNBOUNDED_LINEAR_REQ_LIMIT;
-                            let r_cap: u64 = match use_r_table {
-                                true -> row_count * 2 + 1,
-                                false -> 0
-                            };
-                            match (use_m_table && m_cap > req_slots_scratch.length) || (use_r_table && r_cap > req_slots_scratch.length) {
-                                true -> fail_plan_summary(ERR_CAPACITY),
-                                false -> {
-                                    match use_m_table {
-                                        true -> rp_zero_u64(req_slots_scratch, m_cap, 0),
-                                        false -> {}
-                                    };
-                                    let mrc: u64 = rp_validate_methods_unbounded(
-                                        methods,
-                                        method_count,
-                                        use_m_table,
-                                        req_slots_scratch,
-                                        m_cap,
-                                        entry_claims,
-                                        entry_claim_total,
-                                        result_claims,
-                                        result_claim_total,
-                                        memberships,
-                                        membership_total,
-                                        invocations,
-                                        invocation_total,
-                                        premises,
-                                        premise_total,
-                                        calling_apps,
-                                        calling_app_total,
-                                        0
-                                    );
-                                    match mrc != STATUS_OK {
-                                        true -> fail_plan_summary(mrc),
-                                        false -> {
-                                            rp_zero_u8(covered_scratch, method_count, 0);
-                                            match use_r_table {
-                                                true -> rp_zero_u64(req_slots_scratch, r_cap, 0),
-                                                false -> {}
-                                            };
-                                            let rrc: u64 = rp_validate_rows_unbounded(
-                                                methods,
-                                                method_count,
-                                                raw_rows,
-                                                row_count,
-                                                use_r_table,
-                                                req_slots_scratch,
-                                                r_cap,
-                                                out_rows,
-                                                covered_scratch,
-                                                0,
-                                                0
-                                            );
-                                            match rrc != STATUS_OK {
-                                                true -> fail_plan_summary(rrc),
-                                                false ->
-                                                    match header.cursor_end != header.bytes_len {
-                                                        true -> fail_plan_summary(ERR_TRAILING_BYTES),
-                                                        false ->
-                                                            ProviderPlanSummary {
-                                                                status: STATUS_OK,
-                                                                provider_id: header.provider_id,
-                                                                target_id: header.target_id,
-                                                                has_provider_package: header.has_provider_package,
-                                                                provider_package_id: match header.has_provider_package == 1 {
-                                                                    true -> header.provider_package_id,
-                                                                    false -> 0
-                                                                },
-                                                                has_origin_package: header.has_origin_package,
-                                                                origin_package_id: match header.has_origin_package == 1 {
-                                                                    true -> header.origin_package_id,
-                                                                    false -> 0
-                                                                },
-                                                                row_count: row_count
-                                                            }
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+    match {
+        header.bytes_len > MAX_BYTES || header.actual_commitment != header.expected_commitment -> fail_plan_summary(ERR_COMMITMENT_OR_BOUNDS),
+        header.domain_tag != PROVIDER_PLAN_DOMAIN_TAG || header.has_provider_package > 1 || header.has_origin_package > 1 ->
+            fail_plan_summary(ERR_UNKNOWN_SCHEMA),
+        row_count > out_rows.length || method_count > covered_scratch.length || method_count >= 4611686018427387903 || row_count >= 4611686018427387903 ->
+            fail_plan_summary(ERR_CAPACITY),
+        _ -> {
+            let use_method_table: bool8 = method_count > UNBOUNDED_LINEAR_REQ_LIMIT;
+            let method_table_cap: u64 = match use_method_table {
+                true -> method_count * 2 + 1,
+                false -> 0
+            };
+            let use_row_table: bool8 = row_count > UNBOUNDED_LINEAR_REQ_LIMIT;
+            let row_table_cap: u64 = match use_row_table {
+                true -> row_count * 2 + 1,
+                false -> 0
+            };
+            match (use_method_table && method_table_cap > req_slots_scratch.length) || (use_row_table && row_table_cap > req_slots_scratch.length) {
+                true -> fail_plan_summary(ERR_CAPACITY),
+                false -> {
+                    let plan_status: u64 = rp_validate_plan_tables(
+                        header,
+                        methods,
+                        method_count,
+                        use_method_table,
+                        method_table_cap,
+                        entry_claims,
+                        entry_claim_total,
+                        result_claims,
+                        result_claim_total,
+                        memberships,
+                        membership_total,
+                        invocations,
+                        invocation_total,
+                        premises,
+                        premise_total,
+                        calling_apps,
+                        calling_app_total,
+                        raw_rows,
+                        row_count,
+                        use_row_table,
+                        row_table_cap,
+                        out_rows,
+                        covered_scratch,
+                        req_slots_scratch
+                    );
+                    match plan_status != STATUS_OK {
+                        true -> fail_plan_summary(plan_status),
+                        false -> build_ok_provider_plan_summary(header, row_count)
                     }
+                }
             }
+        }
     }
 }
