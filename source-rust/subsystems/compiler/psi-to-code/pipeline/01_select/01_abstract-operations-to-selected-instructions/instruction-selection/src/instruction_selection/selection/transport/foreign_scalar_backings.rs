@@ -12,7 +12,9 @@ use terminal_psi::{StructuralArgument, StructuralTypeShape};
 
 pub(crate) struct ForeignScalarBackingsIndex<'program> {
     program: &'program LegalizedOperationPlan,
-    incoming: Vec<(MachineId, usize, &'program LegalizedScalarCall)>, // Sorted by callee `MachineId` for binary search.
+    incoming: Vec<(MachineId, usize, &'program LegalizedScalarCall)>, // Sorted by callee `MachineId` for binary search; only callers reachable from `external_entries`.
+    external_entries: Vec<MachineId>, // Sorted machines callable from outside the closed direct-call graph.
+    reachable: Vec<bool>, // Indexed by `program.scalar_functions` position; true when reachable from `external_entries`.
     unresolved_callable_ingress: bool, // True if any reachable indirect call has unresolved targets (forces fail-closed).
     callable_invocations:
         &'program terminal_semantics::callable_values::ReachableCallableInvocations,
@@ -39,41 +41,117 @@ impl<'program> ForeignScalarBackingsIndex<'program> {
     pub(crate) fn new(
         program: &'program LegalizedOperationPlan,
         callable_invocations: &'program terminal_semantics::callable_values::ReachableCallableInvocations,
+        external_entries: &[MachineId],
     ) -> Result<std::sync::Arc<Self>, SelectedInstructionError> {
-        let context = {
-            let mut context = Self {
-                program,
-                incoming: Vec::new(),
-                unresolved_callable_ingress: false,
-                callable_invocations,
-            };
-            for (position, function) in program.scalar_functions.iter().enumerate() {
-                for instruction in function.instructions() {
-                    if let I::Call(call) = &instruction.kind {
+        let mut roots = Vec::with_capacity(external_entries.len() + 1);
+        roots.push(program.entry);
+        roots.extend_from_slice(external_entries);
+        roots.extend(callable_invocations.roots.iter().copied());
+        if let Some(execution) = program.execution.as_ref() {
+            roots.push(execution.roots().entry);
+            roots.extend(execution.callable_invocations().roots.iter().copied());
+            for (entry, summary) in execution.entry_callable_invocations() {
+                roots.push(*entry);
+                roots.extend(summary.roots.iter().copied());
+            }
+        }
+        roots.sort_unstable();
+        roots.dedup();
+
+        let mut machine_positions: Vec<(MachineId, usize)> = program
+            .scalar_functions
+            .iter()
+            .enumerate()
+            .map(|(position, function)| (function.machine, position))
+            .collect();
+        machine_positions.sort_unstable_by_key(|&(machine, _)| machine);
+
+        let mut context = Self {
+            program,
+            incoming: Vec::new(),
+            external_entries: roots,
+            reachable: vec![false; program.scalar_functions.len()],
+            unresolved_callable_ingress: false,
+            callable_invocations,
+        };
+        let mut worklist = Vec::new();
+        for &root in &context.external_entries {
+            if let Ok(slot) = machine_positions.binary_search_by_key(&root, |&(machine, _)| machine)
+            {
+                let position = machine_positions[slot].1;
+                if !context.reachable[position] {
+                    context.reachable[position] = true;
+                    worklist.push(position);
+                }
+            }
+        }
+        while let Some(position) = worklist.pop() {
+            let function = &program.scalar_functions[position];
+            for instruction in function.instructions() {
+                if let I::Call(call) = &instruction.kind {
+                    context.retain_call(
+                        position,
+                        target_vocabulary::CallSiteOwner::Operation(instruction.operation),
+                        call,
+                        &machine_positions,
+                        &mut worklist,
+                    )?;
+                } else if let I::InstallStaticInterrupt { calls, .. } = &instruction.kind {
+                    for call in calls {
                         context.retain_call(
                             position,
                             target_vocabulary::CallSiteOwner::Operation(instruction.operation),
                             call,
+                            &machine_positions,
+                            &mut worklist,
                         )?;
-                    }
-                }
-                for block in &function.blocks {
-                    if let T::InvokeNoNormal { psi_edge, call, .. } = &block.terminator {
-                        context.retain_call(
-                            position,
-                            target_vocabulary::CallSiteOwner::InvokeNoNormal(*psi_edge),
-                            call,
-                        )?;
-                    }
-                    for (owner, call) in block.terminator.cleanup_calls() {
-                        context.retain_call(position, *owner, call)?;
                     }
                 }
             }
-            context.incoming.sort_by_key(|(callee, _, _)| *callee);
-            context
-        };
+            for block in &function.blocks {
+                if let T::InvokeNoNormal { psi_edge, call, .. } = &block.terminator {
+                    context.retain_call(
+                        position,
+                        target_vocabulary::CallSiteOwner::InvokeNoNormal(*psi_edge),
+                        call,
+                        &machine_positions,
+                        &mut worklist,
+                    )?;
+                } else if let T::ExternalCompletion {
+                    binding: target_vocabulary::ExternalCompletionBinding::Checked { callee, .. },
+                    ..
+                } = &block.terminator
+                {
+                    context.mark_reachable(*callee, &machine_positions, &mut worklist);
+                }
+                for (owner, call) in block.terminator.cleanup_calls() {
+                    context.retain_call(
+                        position,
+                        *owner,
+                        call,
+                        &machine_positions,
+                        &mut worklist,
+                    )?;
+                }
+            }
+        }
+        context.incoming.sort_by_key(|(callee, _, _)| *callee);
         Ok(std::sync::Arc::new(context))
+    }
+
+    fn mark_reachable(
+        &mut self,
+        machine: MachineId,
+        machine_positions: &[(MachineId, usize)],
+        worklist: &mut Vec<usize>,
+    ) {
+        if let Ok(slot) = machine_positions.binary_search_by_key(&machine, |&(id, _)| id) {
+            let position = machine_positions[slot].1;
+            if !self.reachable[position] {
+                self.reachable[position] = true;
+                worklist.push(position);
+            }
+        }
     }
 
     fn retain_call(
@@ -81,10 +159,13 @@ impl<'program> ForeignScalarBackingsIndex<'program> {
         caller: usize,
         owner: target_vocabulary::CallSiteOwner,
         call: &'program LegalizedScalarCall,
+        machine_positions: &[(MachineId, usize)],
+        worklist: &mut Vec<usize>,
     ) -> Result<(), SelectedInstructionError> {
         match call.target {
             target_vocabulary::NativeCallTarget::Machine(callee) => {
                 self.incoming.push((callee, caller, call));
+                self.mark_reachable(callee, machine_positions, worklist);
             }
             target_vocabulary::NativeCallTarget::Callable { callee, contract } => {
                 use terminal_semantics::callable_values::{
@@ -144,6 +225,7 @@ impl<'program> ForeignScalarBackingsIndex<'program> {
                 }
                 for machine in &invocation.selected_machines {
                     self.incoming.push((*machine, caller, call));
+                    self.mark_reachable(*machine, machine_positions, worklist);
                 }
             }
         }
@@ -160,7 +242,7 @@ impl<'program> ForeignScalarBackings<'program> {
         >,
         callable_invocations: &'program terminal_semantics::callable_values::ReachableCallableInvocations,
     ) -> Result<Self, SelectedInstructionError> {
-        let index = ForeignScalarBackingsIndex::new(program, callable_invocations)?;
+        let index = ForeignScalarBackingsIndex::new(program, callable_invocations, &[])?;
         Ok(Self { index, geometries })
     }
 
@@ -189,6 +271,12 @@ impl<'program> ForeignScalarBackings<'program> {
                     "foreign backing query lost its exact closed function",
                 )
             })?;
+        // An unreachable machine (e.g. a wrapper whose sole caller was inlined
+        // away before selection) cannot execute at runtime unless an unresolved
+        // indirect call could still enter it.
+        if !self.reachable[function] {
+            return Ok(!self.unresolved_callable_ingress);
+        }
         let mut coordinates = vec![Coordinate {
             function,
             source: source.clone(),
@@ -253,7 +341,12 @@ impl<'program> ForeignScalarBackings<'program> {
                     }
                 }
                 if let StructuralPlaceKind::Parameter { position } = declaration.kind {
-                    if self.unresolved_callable_ingress || function.machine == self.program.entry {
+                    if self.unresolved_callable_ingress
+                        || self
+                            .external_entries
+                            .binary_search(&function.machine)
+                            .is_ok()
+                    {
                         return Ok(false);
                     }
                     let start = self
@@ -614,5 +707,406 @@ mod coordinate_bucket_tests {
         assert!(index.has_strict_prefix(&coordinates, 0, &arg(1, &[0, 2])));
         assert!(!index.has_strict_prefix(&coordinates, 0, &arg(1, &[0])));
         assert!(!index.has_strict_prefix(&coordinates, 1, &arg(1, &[0, 2])));
+    }
+
+    fn u64_and_u32_declarations() -> Vec<terminal_psi::StructuralTypeDeclaration> {
+        use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType, StructuralTypeId};
+        use terminal_psi::{
+            StructuralMultiplicity, StructuralTypeDeclaration, StructuralTypeShape,
+            TerminalIdentityIndex,
+        };
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let u32_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+        [
+            StructuralTypeShape::PrimitiveScalar(u64_ty),
+            StructuralTypeShape::PrimitiveScalar(u32_ty),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(index, shape)| StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            id: StructuralTypeId::new(index as u64 + 1).unwrap(),
+            identity: TerminalIdentityIndex(index as u32 + 1),
+            shape,
+            requires: Vec::new(),
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            no_code_affine_cleanup: true,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            descriptor_cleanup: false,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            scalar_restriction: None,
+        })
+        .collect()
+    }
+
+    fn call_helper_instruction(
+        callee: semantic_vocabulary::MachineId,
+        arg_place: semantic_vocabulary::PlaceId,
+        arg_type: semantic_vocabulary::StructuralTypeId,
+        arg_byte_size: u32,
+    ) -> legalized_operations::LegalizedScalarInstruction {
+        use calling_conventions::{CallSignature, CallingPolicy, ValueShape};
+        use legalized_operations::{
+            LegalizedScalarArgument, LegalizedScalarCall, LegalizedScalarInstruction,
+            LegalizedScalarInstructionKind,
+        };
+        use semantic_vocabulary::OperationId;
+        use target_vocabulary::{
+            NativeCallTarget, TargetStructuralArgument, TargetStructuralArgumentSource,
+        };
+        use terminal_psi::{StructuralAccess, StructuralArgument};
+        let call_plan = calling_conventions::evaluate_call_plan(
+            CallingPolicy::SystemVAMD64,
+            &CallSignature {
+                parameters: vec![ValueShape::integer(8, 8)],
+                result: None,
+            },
+        )
+        .unwrap();
+        let destination = call_plan.parameters[0].clone();
+        LegalizedScalarInstruction {
+            operation: OperationId::new(1).unwrap(),
+            kind: LegalizedScalarInstructionKind::Call(LegalizedScalarCall {
+                suspension_crossing: None,
+                descriptor_origins: Vec::new(),
+                access_bindings: Vec::new(),
+                source: target_vocabulary::NativeCallOrigin::Authored,
+                target: NativeCallTarget::Machine(callee),
+                call_plan,
+                arguments: vec![LegalizedScalarArgument::Structural {
+                    semantic: StructuralArgument::whole(arg_place, StructuralAccess::SharedBorrow),
+                    target: TargetStructuralArgument {
+                        opened_referent: None,
+                        place: arg_place,
+                        access: StructuralAccess::SharedBorrow,
+                        path: Vec::new(),
+                        root_structural_type: arg_type,
+                        structural_type: arg_type,
+                        shape: ValueShape::borrowed_reference(arg_byte_size, arg_byte_size as u16),
+                        source_byte_offset: 0,
+                        fixed_array_length: None,
+                        element_stride: None,
+                        indices: Vec::new(),
+                        source: TargetStructuralArgumentSource::StructuralHome {
+                            psi_operation: OperationId::new(2).unwrap(),
+                        },
+                        destination,
+                    },
+                    indices: Vec::new(),
+                }],
+                result_placement: None,
+                structural_result: None,
+                claim_transfers: Vec::new(),
+                requirement_obligations: Vec::new(),
+                crash_continuations: Vec::new(),
+            }),
+            result: None,
+            work: Vec::new(),
+            effect: operation_evidence::provenance::EffectLink {
+                input: 1,
+                output: 2,
+            },
+            ownership: Vec::new(),
+        }
+    }
+
+    fn simple_function(
+        machine: semantic_vocabulary::MachineId,
+        declarations: &[terminal_psi::StructuralTypeDeclaration],
+        param_type: Option<semantic_vocabulary::StructuralTypeId>,
+        local_type: Option<semantic_vocabulary::StructuralTypeId>,
+        instructions: Vec<legalized_operations::LegalizedScalarInstruction>,
+    ) -> legalized_operations::LegalizedScalarFunction {
+        use calling_conventions::{CallSignature, CallingPolicy, ValueShape};
+        use legalized_operations::{
+            LegalizedScalarBlock, LegalizedScalarFunction, LegalizedScalarReturn,
+            LegalizedScalarReturnValue, LegalizedScalarTerminator, LegalizedStructuralContract,
+        };
+        use semantic_vocabulary::{BlockId, EdgeId, OperationId, PlaceId, StructuralPlaceKind};
+        use target_vocabulary::{LegalizedCallUnitParameter, TargetStructuralParameter};
+        use terminal_psi::{
+            StructuralAccess, StructuralMultiplicity, StructuralParameterDeclaration,
+            StructuralPlaceDeclaration,
+        };
+        let call_plan = calling_conventions::evaluate_call_plan(
+            CallingPolicy::SystemVAMD64,
+            &CallSignature {
+                parameters: if param_type.is_some() {
+                    vec![ValueShape::integer(8, 8)]
+                } else {
+                    Vec::new()
+                },
+                result: None,
+            },
+        )
+        .unwrap();
+        let mut parameters = Vec::new();
+        let mut structural_places = Vec::new();
+        if let Some(ty) = param_type {
+            let place = PlaceId::new(1).unwrap();
+            parameters.push(LegalizedCallUnitParameter {
+                semantic: StructuralParameterDeclaration {
+                    position: 0,
+                    place,
+                    structural_type: ty,
+                    access: StructuralAccess::SharedBorrow,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    qualifications: Vec::new(),
+                    projected_qualifications: Vec::new(),
+                    additional_input_qualifications: Vec::new(),
+                },
+                target: TargetStructuralParameter {
+                    place,
+                    structural_type: ty,
+                    access: StructuralAccess::SharedBorrow,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    projected_qualifications: Vec::new(),
+                    shape: ValueShape::borrowed_reference(8, 8),
+                    placement: call_plan.parameters[0].clone(),
+                },
+            });
+            structural_places.push(StructuralPlaceDeclaration {
+                id: place,
+                kind: StructuralPlaceKind::Parameter { position: 0 },
+            });
+        }
+        if let Some(ty) = local_type {
+            let place = PlaceId::new(2).unwrap();
+            structural_places.push(StructuralPlaceDeclaration {
+                id: place,
+                kind: StructuralPlaceKind::OperationResult {
+                    producer: OperationId::new(2).unwrap(),
+                    structural_type: ty,
+                },
+            });
+        }
+        let mut block_instructions = Vec::new();
+        if let Some(ty) = local_type {
+            block_instructions.push(legalized_operations::LegalizedScalarInstruction {
+                operation: OperationId::new(2).unwrap(),
+                kind: legalized_operations::LegalizedScalarInstructionKind::EstablishZeroedStructural {
+                    result: terminal_psi::StructuralOperationResult {
+                        place: PlaceId::new(2).unwrap(),
+                        structural_type: ty,
+                        multiplicity: StructuralMultiplicity::Unrestricted,
+                        qualifications: Vec::new(),
+                        projected_qualifications: Vec::new(),
+                        additional_input_qualifications: Vec::new(),
+                        qualification_establishments: Vec::new(),
+                        claims: Vec::new(),
+                    },
+                    shape: ValueShape::integer(8, 8),
+                },
+                result: None,
+                work: Vec::new(),
+                effect: operation_evidence::provenance::EffectLink {
+                    input: 0,
+                    output: 1,
+                },
+                ownership: Vec::new(),
+            });
+        }
+        block_instructions.extend(instructions);
+        LegalizedScalarFunction {
+            machine,
+            attachment: None,
+            provenance: Default::default(),
+            call_plan,
+            parameters: Vec::new(),
+            structural: Some(LegalizedStructuralContract {
+                result: None,
+                structural_types: declarations.to_vec().into(),
+                parameters,
+                structural_places,
+                entry_claims: Vec::new(),
+                block_entry_claims: Vec::new(),
+                published_service_ceiling: Vec::new(),
+            }),
+            entry_block: BlockId::new(1).unwrap(),
+            blocks: vec![LegalizedScalarBlock {
+                id: BlockId::new(1).unwrap(),
+                parameters: Vec::new(),
+                structural_parameters: std::sync::Arc::from([]),
+                instructions: block_instructions,
+                terminator: LegalizedScalarTerminator::Return(LegalizedScalarReturn {
+                    edge: EdgeId::new(1).unwrap(),
+                    value: LegalizedScalarReturnValue::Unit,
+                    work: Vec::new(),
+                    effect: operation_evidence::provenance::EffectLink {
+                        input: 2,
+                        output: 3,
+                    },
+                    ownership: Vec::new(),
+                }),
+            }],
+        }
+    }
+
+    #[test]
+    fn unreachable_dead_caller_after_inlining_does_not_poison_backing_width() {
+        use super::{ForeignScalarBackings, ForeignScalarBackingsIndex};
+        use legalized_operations::LegalizedOperationPlan;
+        use optimization_core::OptimizationUnitIdentity;
+        use semantic_vocabulary::{MachineId, PlaceId, StructuralTypeId, WorkScheduleIdentity};
+        use terminal_psi::{
+            SemanticFingerprint, StructuralAccess, StructuralArgument, TerminalPsiIdentity,
+            VocabularyMarker,
+        };
+
+        let target = target::TargetProfile::LinuxX64.native_target();
+        let declarations = u64_and_u32_declarations();
+        let u64_id = StructuralTypeId::new(1).unwrap();
+        let u32_id = StructuralTypeId::new(2).unwrap();
+        let entry_id = MachineId::new(1).unwrap();
+        let dead_wrapper_id = MachineId::new(2).unwrap();
+        let helper_id = MachineId::new(3).unwrap();
+        let callback_id = MachineId::new(4).unwrap();
+
+        let make_plan = |entry_arg_type: StructuralTypeId, entry_arg_size: u32| {
+            LegalizedOperationPlan {
+                execution: None,
+                publication: Default::default(),
+                borrowed_storage_layouts: Default::default(),
+                proved_value_ranges: Default::default(),
+                psi: TerminalPsiIdentity {
+                    vocabulary_marker: VocabularyMarker::CURRENT,
+                    program_fingerprint: SemanticFingerprint::from_bytes([0; 32]),
+                },
+                optimization_unit: OptimizationUnitIdentity::from_canonical_bytes(
+                    b"foreign-scalar-backings reachability test",
+                ),
+                work_schedule: WorkScheduleIdentity::new(1).unwrap(),
+                target,
+                profile: None,
+                entry: entry_id,
+                scalar_functions: vec![
+                    simple_function(
+                        entry_id,
+                        &declarations,
+                        None,
+                        Some(entry_arg_type),
+                        vec![call_helper_instruction(
+                            helper_id,
+                            PlaceId::new(2).unwrap(),
+                            entry_arg_type,
+                            entry_arg_size,
+                        )],
+                    ),
+                    // Dead post-inlining wrapper with no callers, forwarding its own parameter.
+                    simple_function(
+                        dead_wrapper_id,
+                        &declarations,
+                        Some(u64_id),
+                        None,
+                        vec![call_helper_instruction(
+                            helper_id,
+                            PlaceId::new(1).unwrap(),
+                            u64_id,
+                            8,
+                        )],
+                    ),
+                    // Reachable helper receiving `@u64` from `entry` (and dead `dead_wrapper`).
+                    simple_function(helper_id, &declarations, Some(u64_id), None, Vec::new()),
+                    // External callback entry taking its own `@u64` parameter directly.
+                    simple_function(callback_id, &declarations, Some(u64_id), None, Vec::new()),
+                ],
+                invariant_scalar_parameters: Default::default(),
+                installation_operations: Vec::new(),
+                function_abis: std::sync::Arc::from([]),
+                place_facts: Vec::new(),
+                inlined_origins: Vec::new(),
+            }
+        };
+
+        let callable_invocations =
+            terminal_semantics::callable_values::ReachableCallableInvocations {
+                roots: Vec::new(),
+                reached_machines: Vec::new(),
+                invocations: Vec::new(),
+                inputs: Vec::new(),
+            };
+        let param_arg =
+            StructuralArgument::whole(PlaceId::new(1).unwrap(), StructuralAccess::SharedBorrow);
+
+        // 1. Entry passes `u64` (8 bytes); dead wrapper is ignored so helper matches 8 bytes,
+        //    while external callback entry fails closed.
+        let plan_ok = make_plan(u64_id, 8);
+        let geometries_ok = crate::instruction_selection::native_geometry::NativeGeometries::new(
+            plan_ok
+                .scalar_functions
+                .iter()
+                .map(|f| f.native_layout_inputs()),
+            target,
+        )
+        .unwrap();
+        let index_ok = ForeignScalarBackingsIndex::new(
+            &plan_ok,
+            &callable_invocations,
+            &[entry_id, callback_id],
+        )
+        .unwrap();
+        let backings_ok = ForeignScalarBackings::with_index(index_ok, &geometries_ok);
+        let helper_fn_ok = &plan_ok.scalar_functions[2];
+        let helper_geo_ok = geometries_ok
+            .get(
+                helper_fn_ok.native_layout_inputs().0,
+                helper_fn_ok.native_layout_inputs().1,
+            )
+            .unwrap();
+        let helper_input_ok = crate::instruction_selection::native_geometry::NativeInput::new(
+            helper_fn_ok,
+            helper_geo_ok,
+        );
+        assert!(
+            backings_ok
+                .matches(&helper_input_ok, &param_arg, 8)
+                .unwrap()
+        );
+        let cb_fn_ok = &plan_ok.scalar_functions[3];
+        let cb_geo_ok = geometries_ok
+            .get(
+                cb_fn_ok.native_layout_inputs().0,
+                cb_fn_ok.native_layout_inputs().1,
+            )
+            .unwrap();
+        let cb_input_ok =
+            crate::instruction_selection::native_geometry::NativeInput::new(cb_fn_ok, cb_geo_ok);
+        assert!(!backings_ok.matches(&cb_input_ok, &param_arg, 8).unwrap());
+
+        // 2. Entry passes `u32` (4 bytes) to helper expecting 8 bytes -> must still fail closed.
+        let plan_bad = make_plan(u32_id, 4);
+        let geometries_bad = crate::instruction_selection::native_geometry::NativeGeometries::new(
+            plan_bad
+                .scalar_functions
+                .iter()
+                .map(|f| f.native_layout_inputs()),
+            target,
+        )
+        .unwrap();
+        let index_bad = ForeignScalarBackingsIndex::new(
+            &plan_bad,
+            &callable_invocations,
+            &[entry_id, callback_id],
+        )
+        .unwrap();
+        let backings_bad = ForeignScalarBackings::with_index(index_bad, &geometries_bad);
+        let helper_fn_bad = &plan_bad.scalar_functions[2];
+        let helper_geo_bad = geometries_bad
+            .get(
+                helper_fn_bad.native_layout_inputs().0,
+                helper_fn_bad.native_layout_inputs().1,
+            )
+            .unwrap();
+        let helper_input_bad = crate::instruction_selection::native_geometry::NativeInput::new(
+            helper_fn_bad,
+            helper_geo_bad,
+        );
+        assert!(
+            !backings_bad
+                .matches(&helper_input_bad, &param_arg, 8)
+                .unwrap()
+        );
     }
 }
