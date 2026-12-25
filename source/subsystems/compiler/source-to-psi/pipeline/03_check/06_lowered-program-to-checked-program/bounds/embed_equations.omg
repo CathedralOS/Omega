@@ -2167,7 +2167,11 @@ machine proves_poly_le(
                                     value_to_poly(program, facts, verdict, machine_idx, cur_r, 5u64),
                                     -1i128
                                 );
-                                proves_poly_zero(val_poly_combine(diff, edge_diff, -1i128), active)
+                                let residual: ValPoly = val_poly_combine(diff, edge_diff, -1i128);
+                                let strict_edge: bool8 = (is_positive && cur_op == |ir|::OP_LT) || (!is_positive && cur_op == |ir|::OP_GE);
+                                proves_poly_zero(residual, active) || (residual.valid && residual.term_count == 1u8 && residual.terms[0].first.kind == |flow|::VAL_ATOM_NONE
+                                    && residual.terms[0].second.kind == |flow|::VAL_ATOM_NONE && ((strict_edge && residual.terms[0].coeff <= 1i128)
+                                    || (!strict_edge && residual.terms[0].coeff <= 0i128)))
                             },
                             (is_positive && (cur_op == |ir|::OP_GE || cur_op == |ir|::OP_GT)) || (!is_positive && (cur_op == |ir|::OP_LT || cur_op == |ir|::OP_LE)) -> {
                                 let edge_diff: ValPoly = val_poly_combine(
@@ -2175,7 +2179,11 @@ machine proves_poly_le(
                                     value_to_poly(program, facts, verdict, machine_idx, cur_l, 5u64),
                                     -1i128
                                 );
-                                proves_poly_zero(val_poly_combine(diff, edge_diff, -1i128), active)
+                                let residual: ValPoly = val_poly_combine(diff, edge_diff, -1i128);
+                                let strict_edge: bool8 = (is_positive && cur_op == |ir|::OP_GT) || (!is_positive && cur_op == |ir|::OP_LE);
+                                proves_poly_zero(residual, active) || (residual.valid && residual.term_count == 1u8 && residual.terms[0].first.kind == |flow|::VAL_ATOM_NONE
+                                    && residual.terms[0].second.kind == |flow|::VAL_ATOM_NONE && ((strict_edge && residual.terms[0].coeff <= 1i128)
+                                    || (!strict_edge && residual.terms[0].coeff <= 0i128)))
                             },
                             _ -> false
                         };

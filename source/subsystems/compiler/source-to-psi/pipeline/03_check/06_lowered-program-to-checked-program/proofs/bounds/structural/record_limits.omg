@@ -12,7 +12,11 @@ public machine stable_record(
 ) -> u32 {
     let local: u32 = |bounds|::stable_local(program, value);
     let id: u64 = local as u64;
-    match id > 0 && id <= (program.local_count as u64) && id <= program.locals.length && |types|::type_kind(@facts.pool, program.locals[id - 1].type_id as u32) == |types|::TY_KIND_DATA {
+    let kind: u8 = match id > 0 && id <= (program.local_count as u64) && id <= program.locals.length {
+        true -> |types|::type_kind(@facts.pool, program.locals[id - 1].type_id as u32),
+        false -> 0u8
+    };
+    match kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE {
         true -> local,
         false -> 0
     }
@@ -123,7 +127,8 @@ machine record_member_type(
     ty: u32,
     field: u32
 ) -> u32 {
-    transition field == 0 || |types|::type_kind(@facts.pool, ty) != |types|::TY_KIND_DATA {
+    let kind: u8 = |types|::type_kind(@facts.pool, ty);
+    transition field == 0 || (kind != |types|::TY_KIND_DATA && kind != |types|::TY_KIND_GENERIC_INSTANCE) {
         true -> 0,
         false ->
             match |ir|::record_for(program, |types|::type_data_a(@facts.pool, ty)) {
