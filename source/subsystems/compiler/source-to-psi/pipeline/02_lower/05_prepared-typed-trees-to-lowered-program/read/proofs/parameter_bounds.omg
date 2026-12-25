@@ -1757,7 +1757,7 @@ public machine crash_condition(
             true ->
                 match tables.expressions.nodes[slot] {
                     |exprs|::ExpressionNode::Name { members, extra } ->
-                        match members.count == 1 && extra == 0u32 {
+                        match members.count == 1 && |pb_bool|::plain_name_extra(@tables.expressions, extra) {
                             true -> |pb_flt|::param_index_of(resolved, owner, parameters, resolved.expr_syms[slot]),
                             false -> count
                         },

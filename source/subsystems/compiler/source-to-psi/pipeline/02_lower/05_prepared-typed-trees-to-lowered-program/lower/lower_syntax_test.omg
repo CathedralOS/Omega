@@ -4116,7 +4116,7 @@ public machine test_const_generic_param_value_lowering_twins()
     set_sym_type(@mutable typed, cap_fn_sym, fn_ty);
     set_sym_type(@mutable typed, cap_param_sym, |tside|::TYPE_U64);
 
-    match cap_fn_sym > 0u32 && (cap_fn_sym as u64) <= |rside|::MAX_SYMBOLS {
+    match cap_fn_sym > 0u32 && (cap_fn_sym as u64) <= |rside|::MAX_SYMBOLS && cap_param_sym > 0u32 && (cap_param_sym as u64) <= prepared.runtime_value_binder.length {
         false -> require_ok(false),
         true -> {
             let slot: u64 = (cap_fn_sym - 1u32) as u64;
@@ -4273,6 +4273,8 @@ public machine test_const_generic_param_value_lowering_twins()
             |pside|::init_prepared_side_table(@mutable prepared);
             require_ok(|pside|::register_monomorphic_spec(@mutable prepared, cap_fn_sym, 0, false) != 0);
             prepared.runtime_formals[slot] = 1;
+            prepared.runtime_value_binder[(cap_param_sym - 1u32) as u64] = 1u8;
+            prepared.sym_dirty = prepared.sym_dirty | |pside|::SYM_DIRTY_RUNTIME_FORMALS | |pside|::SYM_DIRTY_RUNTIME_VALUE_BINDER;
             tables.generics.types[0] = |declarations|::TypeParameter {
                 kind: |declarations|::TypeParameterKind::Value { type_reference: make_handle(0) },
                 ..
@@ -7770,13 +7772,15 @@ public machine test_generic_slice_length_param_comparison_twins()
 
     let fn_name: u32 = |rside|::intern_name(@mutable resolved.names, "copy_elements");
     let binder_name: u32 = |rside|::intern_name(@mutable resolved.names, "Item");
+    let src_name: u32 = |rside|::intern_name(@mutable resolved.names, "src");
+    let dst_name: u32 = |rside|::intern_name(@mutable resolved.names, "dst");
+    let idx_name: u32 = |rside|::intern_name(@mutable resolved.names, "idx");
     let fn_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, |rside|::ROOT_SYMBOL, fn_name, true, 0u32, 0u64, 4u64);
     let binder_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_GENERIC_PARAM, fn_sym, binder_name, false, 0u32, 5u64, 10u64);
-    let src_sym: u32 = 3u32;
-    let dst_sym: u32 = 4u32;
-    let idx_sym: u32 = 5u32;
-    require_ok(fn_sym > 0u32 && (fn_sym as u64) <= |rside|::MAX_SYMBOLS && binder_sym > 0u32);
-    resolved.symbol_count = 5u32;
+    let src_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, fn_sym, src_name, false, 0u32, 11u64, 14u64);
+    let dst_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, fn_sym, dst_name, false, 1u32, 15u64, 18u64);
+    let idx_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_PARAMETER, fn_sym, idx_name, false, 2u32, 19u64, 22u64);
+    require_ok(fn_sym > 0u32 && (fn_sym as u64) <= |rside|::MAX_SYMBOLS && binder_sym > 0u32 && src_sym > 0u32 && dst_sym > 0u32 && idx_sym > 0u32);
     resolved.type_parameters[(fn_sym - 1u32) as u64] = make_span(0, 1);
 
     let item_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_PARAM, binder_sym, 0u32, 0u32);

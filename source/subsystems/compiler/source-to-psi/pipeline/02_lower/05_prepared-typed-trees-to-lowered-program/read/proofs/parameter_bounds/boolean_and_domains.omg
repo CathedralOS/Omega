@@ -106,7 +106,7 @@ public machine embedded_name(
                                 true ->
                                     match tables.expressions.nodes[index - 1] {
                                         |exprs|::ExpressionNode::Name { members, extra } ->
-                                            match members.count == 1 && extra == 0u32 {
+                                            match members.count == 1 && plain_name_extra(@tables.expressions, extra) {
                                                 true -> index,
                                                 false -> 0
                                             },
@@ -118,6 +118,21 @@ public machine embedded_name(
                 },
                 _ -> 0
             }
+    }
+}
+
+// An out-of-line `Name` extra is still a plain name when it carries neither a
+// static application nor a projected member. Keep the `extra == 0` fast path.
+public machine plain_name_extra(
+    expressions: @|exprs|::ExpressionTable,
+    extra: u32
+) -> bool8 {
+    match extra == 0u32 {
+        true -> true,
+        false -> {
+            let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(expressions, extra);
+            !|exprs|::has_application(application) && application.member.arena_index == 0u32
+        }
     }
 }
 
@@ -385,7 +400,7 @@ public machine length_receiver(
                                                 false -> 0
                                             },
                                         |exprs|::ExpressionNode::Name { members, extra } ->
-                                            match members.count == 1 && extra == 0u32 {
+                                            match members.count == 1 && plain_name_extra(@tables.expressions, extra) {
                                                 true -> id,
                                                 false -> 0
                                             },
