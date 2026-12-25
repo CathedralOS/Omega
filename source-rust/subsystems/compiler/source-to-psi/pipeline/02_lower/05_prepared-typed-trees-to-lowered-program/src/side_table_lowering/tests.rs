@@ -9323,12 +9323,12 @@ fn target_layout_application_sorts_and_deduplicates_realizations_by_target() {
     let input_targets: Vec<&str> = application
         .target_inputs
         .iter()
-        .map(|input| input.target.as_str())
+        .map(|input| input.target.as_ref())
         .collect();
     let realization_targets: Vec<&str> = application
         .realizations
         .iter()
-        .map(|realization| realization.target.as_str())
+        .map(|realization| realization.target.as_ref())
         .collect();
     assert_eq!(
         input_targets,
@@ -9344,7 +9344,7 @@ fn target_layout_application_sorts_and_deduplicates_realizations_by_target() {
         assert!(
             application
                 .realizations
-                .binary_search_by(|row| row.target.as_str().cmp(expected))
+                .binary_search_by(|row| row.target.as_ref().cmp(expected))
                 .is_ok(),
             "binary search must find sorted target {expected}"
         );
@@ -9352,7 +9352,7 @@ fn target_layout_application_sorts_and_deduplicates_realizations_by_target() {
     assert!(
         application
             .realizations
-            .binary_search_by(|row| row.target.as_str().cmp("linux_arm64"))
+            .binary_search_by(|row| row.target.as_ref().cmp("linux_arm64"))
             .is_err(),
         "unsettled target profile must remain absent"
     );
