@@ -19,8 +19,8 @@ use {syntax_trees_text}/storage/relocation.omg as rel;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {psi_tokens}/keywords.omg;
 
-// The largest hosted physical entry is argc, argv, envp and apple.
-public const MAX_ENTRY_PARAMETERS: u64 = 4;
+// Fixed 4-slot physical entry ABI arity (argc, argv, envp, apple).
+public const HOSTED_ENTRY_ABI_ARITY: u64 = 4;
 
 public data Method {
     closed: bool8;
@@ -30,8 +30,8 @@ public data Method {
     name: |text|::Text;
     requirement: |text|::Text;
     parameter_count: u64;
-    parameter_ids: [u64; MAX_ENTRY_PARAMETERS];
-    parameters: [|text|::Text; MAX_ENTRY_PARAMETERS];
+    parameter_ids: [u64; HOSTED_ENTRY_ABI_ARITY];
+    parameters: [|text|::Text; HOSTED_ENTRY_ABI_ARITY];
     result: |text|::Text;
     declared_type_signature: [u8; 32];
 }
@@ -105,7 +105,8 @@ machine project(
     let index: u64 = row.signature_index;
     transition {
         symbol == 0 || symbol > table.symbol_count as u64 || symbol > table.symbol_decl_index.length || symbol > table.symbol_kind.length -> false,
-        |symbols|::symbol_kind_get(table, symbol - 1) != |symbols|::KIND_TRAIT || index >= roots.signatures.used as u64 || index >= roots.signatures.items.length -> false,
+        |symbols|::symbol_kind_get(table, symbol - 1) != |symbols|::KIND_TRAIT || index >= roots.signatures.used as u64 || index >= roots.signatures.items.length ->
+            false,
         _ -> {
             let owner: u64 = |symbols|::symbol_decl_index_get(table, symbol - 1) as u64;
             let signature: |machines|::Machine = |machines|::mach_items_get(@roots.signatures, index);
@@ -159,13 +160,13 @@ machine encode(
     method.closed = closed_entry(signature, generation, @roots.clauses);
     mutable declared: |text|::Text;
     mutable params: |text|::Text;
-    mutable spans: [|commitment|::TextSpan; MAX_ENTRY_PARAMETERS];
+    mutable spans: [|commitment|::TextSpan; HOSTED_ENTRY_ABI_ARITY];
     |text|::start(@mutable declared, "");
     |text|::start(@mutable params, "");
     |text|::start(@mutable method.result, "");
     transition {
         |typed|::type_kind(pool, machine_type) != |typed|::TY_KIND_MACHINE || count != |typed|::type_data_b(pool, machine_type) as u64 -> false,
-        count > MAX_ENTRY_PARAMETERS || (count > 0 && (start == 0 || signature.parameters.start.generation != generation)) -> false,
+        count > HOSTED_ENTRY_ABI_ARITY || (count > 0 && (start == 0 || signature.parameters.start.generation != generation)) -> false,
         from_storage && (count != 0 || signature.return_type.arena_index != 0) -> false,
         signature.return_type.arena_index != 0 && result != |typed|::TYPE_I32 && result != |typed|::TYPE_U32 -> false,
         count > 0 && !parameters(from_storage, source, generation, roots, pool, start - 1, argument, method, @mutable params, @mutable declared, @mutable spans[..], 0, count) ->
@@ -224,12 +225,12 @@ machine retain_formals(
     method: @mutable Method,
     ordinal: u64
 ) -> bool8
-    requires ordinal <= MAX_ENTRY_PARAMETERS
-    terminates by MAX_ENTRY_PARAMETERS - ordinal {
+    requires ordinal <= HOSTED_ENTRY_ABI_ARITY
+    terminates by HOSTED_ENTRY_ABI_ARITY - ordinal {
     let start: u64 = signature.parameters.start.arena_index as u64;
     transition {
         ordinal == method.parameter_count -> true,
-        ordinal >= MAX_ENTRY_PARAMETERS || start == 0 -> false,
+        ordinal >= HOSTED_ENTRY_ABI_ARITY || start == 0 -> false,
         _ -> {
             let position: u64 = start - 1 + ordinal;
             transition position < roots.parameters.used as u64 && position < roots.parameters.items.length {
@@ -266,7 +267,7 @@ machine parameters(
     index: u64,
     count: u64
 ) -> bool8
-    requires index <= count && count <= MAX_ENTRY_PARAMETERS && count <= spans.length
+    requires index <= count && count <= HOSTED_ENTRY_ABI_ARITY && count <= spans.length
     terminates by count - index {
     let position: u64 = start +| index;
     let argument_index: u64 = argument +| index;

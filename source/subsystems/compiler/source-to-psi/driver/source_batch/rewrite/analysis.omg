@@ -15,20 +15,142 @@ use {source_rewrite}/plan.omg as rw_plan;
 use {source_rewrite}/rules.omg as rw_rules;
 use {source_rewrite}/tokens.omg as rw_tokens;
 use {symbol_table}/resolved_syntax_side_table.omg as resolved_table;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 
 public const MAX_REWRITE_CANDIDATES: u64 = 64u64;
 
 public data Workspace {
     tokens: [|rw_tokens|::CodeToken; 256];
     line_starts: [u64; 256];
-    effect_nodes: [|rw_analysis|::MachineEffectNode; |lowered_ir|::MAX_LOWERED_MACHINES];
     call_edges: [|rw_analysis|::CallEdge; 2048];
-    rev_offsets: [u64; |lowered_ir|::MAX_LOWERED_MACHINES + 1u64];
     rev_callers: [u64; 2048];
-    worklist: [u64; |lowered_ir|::MAX_LOWERED_MACHINES];
-    in_queue: [bool8; |lowered_ir|::MAX_LOWERED_MACHINES];
     // One extra candidate distinguishes exact capacity from a truncated plan.
     candidates: [|rw_plan|::RewriteCandidateRow; MAX_REWRITE_CANDIDATES + 1u64];
+}
+
+data EffectBuffers [linear] {
+    effect_nodes: |dyn|::DynamicBuffer<|rw_analysis|::MachineEffectNode>;
+    rev_offsets: |dyn|::DynamicBuffer<u64>;
+    worklist: |dyn|::DynamicBuffer<u64>;
+    in_queue: |dyn|::DynamicBuffer<bool8>;
+}
+
+data EffectBuffersOutcome {
+    case Ok(buffers: EffectBuffers);
+    case Failed;
+}
+
+machine release_effect_buffers(
+    buffers: EffectBuffers
+)
+    reaches |vm|::OsPageMemory {
+    let { effect_nodes, rev_offsets, worklist, in_queue } = move buffers;
+    |dyn|::release::<bool8>(move in_queue);
+    |dyn|::release::<u64>(move worklist);
+    |dyn|::release::<u64>(move rev_offsets);
+    |dyn|::release::<|rw_analysis|::MachineEffectNode>(move effect_nodes);
+}
+
+machine allocate_in_queue_for(
+    machine_count: u64,
+    effect_nodes: |dyn|::DynamicBuffer<|rw_analysis|::MachineEffectNode>,
+    rev_offsets: |dyn|::DynamicBuffer<u64>,
+    worklist: |dyn|::DynamicBuffer<u64>
+) -> EffectBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<bool8>(machine_count) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u64>(move worklist);
+            |dyn|::release::<u64>(move rev_offsets);
+            |dyn|::release::<|rw_analysis|::MachineEffectNode>(move effect_nodes);
+            EffectBuffersOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as raw_in_queue } ->
+            match |dyn|::resize_zeroed::<bool8>(move raw_in_queue, machine_count) {
+                |dyn|::GrowOutcome::Failed { buffer as failed } -> {
+                    |dyn|::release::<bool8>(move failed);
+                    |dyn|::release::<u64>(move worklist);
+                    |dyn|::release::<u64>(move rev_offsets);
+                    |dyn|::release::<|rw_analysis|::MachineEffectNode>(move effect_nodes);
+                    EffectBuffersOutcome::Failed
+                },
+                |dyn|::GrowOutcome::Ok { buffer as in_queue } ->
+                    EffectBuffersOutcome::Ok {
+                        buffers: EffectBuffers {
+                            effect_nodes: move effect_nodes,
+                            rev_offsets: move rev_offsets,
+                            worklist: move worklist,
+                            in_queue: move in_queue
+                        }
+                    }
+            }
+    }
+}
+
+machine allocate_worklist_for(
+    machine_count: u64,
+    effect_nodes: |dyn|::DynamicBuffer<|rw_analysis|::MachineEffectNode>,
+    rev_offsets: |dyn|::DynamicBuffer<u64>
+) -> EffectBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<u64>(machine_count) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u64>(move rev_offsets);
+            |dyn|::release::<|rw_analysis|::MachineEffectNode>(move effect_nodes);
+            EffectBuffersOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as raw_worklist } ->
+            match |dyn|::resize_zeroed::<u64>(move raw_worklist, machine_count) {
+                |dyn|::GrowOutcome::Failed { buffer as failed } -> {
+                    |dyn|::release::<u64>(move failed);
+                    |dyn|::release::<u64>(move rev_offsets);
+                    |dyn|::release::<|rw_analysis|::MachineEffectNode>(move effect_nodes);
+                    EffectBuffersOutcome::Failed
+                },
+                |dyn|::GrowOutcome::Ok { buffer as worklist } -> allocate_in_queue_for(machine_count, move effect_nodes, move rev_offsets, move worklist)
+            }
+    }
+}
+
+machine allocate_rev_offsets_for(
+    machine_count: u64,
+    effect_nodes: |dyn|::DynamicBuffer<|rw_analysis|::MachineEffectNode>
+) -> EffectBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    let offset_count: u64 = machine_count +| 1u64;
+    transition |dyn|::allocate::<u64>(offset_count) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<|rw_analysis|::MachineEffectNode>(move effect_nodes);
+            EffectBuffersOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as raw_offsets } ->
+            match |dyn|::resize_zeroed::<u64>(move raw_offsets, offset_count) {
+                |dyn|::GrowOutcome::Failed { buffer as failed } -> {
+                    |dyn|::release::<u64>(move failed);
+                    |dyn|::release::<|rw_analysis|::MachineEffectNode>(move effect_nodes);
+                    EffectBuffersOutcome::Failed
+                },
+                |dyn|::GrowOutcome::Ok { buffer as rev_offsets } -> allocate_worklist_for(machine_count, move effect_nodes, move rev_offsets)
+            }
+    }
+}
+
+machine allocate_effect_buffers(
+    machine_count: u64
+) -> EffectBuffersOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<|rw_analysis|::MachineEffectNode>(machine_count) {
+        |dyn|::CreateOutcome::Failed -> EffectBuffersOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as raw_nodes } ->
+            match |dyn|::resize_zeroed::<|rw_analysis|::MachineEffectNode>(move raw_nodes, machine_count) {
+                |dyn|::GrowOutcome::Failed { buffer as failed } -> {
+                    |dyn|::release::<|rw_analysis|::MachineEffectNode>(move failed);
+                    EffectBuffersOutcome::Failed
+                },
+                |dyn|::GrowOutcome::Ok { buffer as effect_nodes } -> allocate_rev_offsets_for(machine_count, move effect_nodes)
+            }
+    }
 }
 
 public data Outcome [copy] {
@@ -55,10 +177,11 @@ public machine plan(
     workspace: @mutable Workspace,
     edits: @mutable [|rw_plan|::PlannedEditRow],
     replacement: @mutable [u8]
-) -> Outcome {
+) -> Outcome
+    reaches |vm|::OsPageMemory {
     let machine_count: u64 = program.machine_count as u64;
     transition {
-        machine_count > program.machines.length || machine_count > workspace.effect_nodes.length -> Outcome::Refused { reason: Refusal::MachineCapacity },
+        machine_count > program.machines.length -> Outcome::Refused { reason: Refusal::MachineCapacity },
         _ ->
             match |src|::validate_source_encoding(source) {
                 |src|::SourceEncoding::Invalid { diagnostic as _ } -> Outcome::Refused { reason: Refusal::Encoding },
@@ -67,58 +190,89 @@ public machine plan(
                     let token_count: u64 = scanned.token_count;
                     transition scanned.overflowed || token_count > workspace.tokens.length {
                         true -> Outcome::Refused { reason: Refusal::TokenCapacity },
-                        false -> {
-                            let edge_count: u64 = build_effect_nodes(
-                                program,
-                                0,
-                                machine_count,
-                                @mutable workspace.effect_nodes[..],
-                                @mutable workspace.call_edges[..],
-                                0
-                            );
-                            let tokens: @[|rw_tokens|::CodeToken] = @workspace.tokens[..token_count];
-                            mutable table: |headers|::Table;
-                            |headers|::index(
-                                source,
-                                roots,
-                                resolved,
-                                program,
-                                tokens,
-                                (rule_mask & |src|::REWRITE_MASK_EFFECT_CLAUSES) != 0,
-                                @mutable workspace.effect_nodes[..machine_count],
-                                @mutable table
-                            );
-                            let fixpoint: |rw_analysis|::EffectFixpointWorklistResult = |rw_analysis|::run_effect_fixpoint_worklist(
-                                @mutable workspace.effect_nodes[..machine_count],
-                                @workspace.call_edges[..edge_count],
-                                @mutable workspace.rev_offsets[..],
-                                @mutable workspace.rev_callers[..],
-                                @mutable workspace.worklist[..],
-                                @mutable workspace.in_queue[..]
-                            );
-                            transition fixpoint.ok && fixpoint.converged {
-                                false -> Outcome::Refused { reason: Refusal::Planning },
-                                true -> {
-                                    let nodes: @[|rw_analysis|::MachineEffectNode] = @workspace.effect_nodes[..machine_count];
-                                    let clause_count: u64 = collect_headers(roots, @table, nodes, 0, rule_mask, @mutable workspace.candidates[..], 0);
-                                    let candidate_count: u64 = match (rule_mask & |src|::REWRITE_MASK_CALL_MARKERS) != 0 {
-                                        true -> |call_markers|::collect(roots, resolved, @table, nodes, @mutable workspace.candidates[..], clause_count),
-                                        false -> clause_count
-                                    };
-                                    plan_candidates(
+                        false ->
+                            match allocate_effect_buffers(machine_count) {
+                                EffectBuffersOutcome::Failed -> Outcome::Refused { reason: Refusal::MachineCapacity },
+                                EffectBuffersOutcome::Ok { buffers as owned_buffers } -> {
+                                    mutable effect_bufs: EffectBuffers = move owned_buffers;
+                                    let outcome: Outcome = plan_with_effect_buffers(
                                         source,
-                                        tokens,
-                                        @workspace.candidates[..candidate_count],
-                                        @mutable workspace.line_starts[..],
+                                        rule_mask,
+                                        roots,
+                                        resolved,
+                                        program,
+                                        machine_count,
+                                        token_count,
+                                        workspace,
+                                        @mutable effect_bufs,
                                         edits,
                                         replacement
-                                    )
+                                    );
+                                    release_effect_buffers(move effect_bufs);
+                                    outcome
                                 }
                             }
-                        }
                     }
                 }
             }
+    }
+}
+
+machine plan_with_effect_buffers(
+    source: @[u8],
+    rule_mask: u8,
+    roots: @|parser|::ParsedRootItems,
+    resolved: @|resolved_table|::ResolvedSyntaxSideTable,
+    program: @|lowered_ir|::LoweredProgram,
+    machine_count: u64,
+    token_count: u64,
+    workspace: @mutable Workspace,
+    effect_bufs: @mutable EffectBuffers,
+    edits: @mutable [|rw_plan|::PlannedEditRow],
+    replacement: @mutable [u8]
+) -> Outcome
+    requires machine_count <= program.machines.length && token_count <= workspace.tokens.length {
+    let nodes_mut: @mutable [|rw_analysis|::MachineEffectNode] = |dyn|::as_mut_slice::<|rw_analysis|::MachineEffectNode>(@mutable effect_bufs.effect_nodes);
+    let rev_offsets_mut: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable effect_bufs.rev_offsets);
+    let worklist_mut: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable effect_bufs.worklist);
+    let in_queue_mut: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable effect_bufs.in_queue);
+    transition machine_count > nodes_mut.length {
+        true -> Outcome::Refused { reason: Refusal::MachineCapacity },
+        false -> {
+            let edge_count: u64 = build_effect_nodes(program, 0, machine_count, nodes_mut, @mutable workspace.call_edges[..], 0);
+            let tokens: @[|rw_tokens|::CodeToken] = @workspace.tokens[..token_count];
+            mutable table: |headers|::Table;
+            |headers|::index(
+                source,
+                roots,
+                resolved,
+                program,
+                tokens,
+                (rule_mask & |src|::REWRITE_MASK_EFFECT_CLAUSES) != 0,
+                @mutable nodes_mut[..machine_count],
+                @mutable table
+            );
+            let fixpoint: |rw_analysis|::EffectFixpointWorklistResult = |rw_analysis|::run_effect_fixpoint_worklist(
+                @mutable nodes_mut[..machine_count],
+                @workspace.call_edges[..edge_count],
+                rev_offsets_mut,
+                @mutable workspace.rev_callers[..],
+                worklist_mut,
+                in_queue_mut
+            );
+            transition fixpoint.ok && fixpoint.converged {
+                false -> Outcome::Refused { reason: Refusal::Planning },
+                true -> {
+                    let nodes: @[|rw_analysis|::MachineEffectNode] = @nodes_mut[..machine_count];
+                    let clause_count: u64 = collect_headers(roots, @table, nodes, 0, rule_mask, @mutable workspace.candidates[..], 0);
+                    let candidate_count: u64 = match (rule_mask & |src|::REWRITE_MASK_CALL_MARKERS) != 0 {
+                        true -> |call_markers|::collect(roots, resolved, @table, nodes, @mutable workspace.candidates[..], clause_count),
+                        false -> clause_count
+                    };
+                    plan_candidates(source, tokens, @workspace.candidates[..candidate_count], @mutable workspace.line_starts[..], edits, replacement)
+                }
+            }
+        }
     }
 }
 
@@ -479,7 +633,16 @@ machine collect_headers(
             let next: u64 = match {
                 header.symbol == 0 || header.slot >= nodes.length -> candidate_count,
                 first == 0 || start >= end || end > roots.clauses.used as u64 || end > roots.clauses.items.length -> candidate_count,
-                _ -> collect_clauses(@|machines|::clause_items_slice(@roots.clauses)[start..end], header, 0, nodes[header.slot], rule_mask, candidates, candidate_count)
+                _ ->
+                    collect_clauses(
+                        @|machines|::clause_items_slice(@roots.clauses)[start..end],
+                        header,
+                        0,
+                        nodes[header.slot],
+                        rule_mask,
+                        candidates,
+                        candidate_count
+                    )
             };
             collect_headers(roots, table, nodes, root + 1, rule_mask, candidates, next)
         }
@@ -496,7 +659,8 @@ public machine plan_checked(
     workspace: @mutable Workspace,
     edits: @mutable [|rw_plan|::PlannedEditRow],
     replacement: @mutable [u8]
-) -> Outcome {
+) -> Outcome
+    reaches |vm|::OsPageMemory {
     transition |frontend|::admitted(checked) {
         false -> Outcome::Refused { reason: Refusal::Planning },
         true -> plan(source, rule_mask, @checked.parsed.roots, @checked.resolved, @checked.lowered, workspace, edits, replacement)

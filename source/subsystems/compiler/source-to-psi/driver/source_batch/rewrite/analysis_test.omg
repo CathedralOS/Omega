@@ -12,6 +12,7 @@ use {lowered_program_names}/lowered_program_ir.omg as lowered;
 use {omega_source}/source.omg;
 use {source_rewrite}/plan.omg as edits;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data TestWorkspace [linear] {
     parsed: |syntax|::ParsedText;
@@ -26,15 +27,19 @@ public trait AnalysisTests {
     machine run(
         workspace: @mutable TestWorkspace
     )
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
-public data AnalysisTest = machine(workspace: @mutable TestWorkspace) crashes? Trap;
+public data AnalysisTest = machine(workspace: @mutable TestWorkspace) reaches |vm|::OsPageMemory crashes? Trap;
 
 public machine with_workspace<const Test: AnalysisTest>()
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed } -> {
             match |symbols|::resolved_syntax_side_table_create() {
                 |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
@@ -73,11 +78,15 @@ machine set_helper_declaration(
     helper.span.span.end = 32; // End of the declaration in plan_helper.
     helper.clauses = |spans|::page_handle_span(0, 1, 1);
     workspace.parsed.roots.clauses.used = 1;
-    |machines|::clause_items_set(@mutable workspace.parsed.roots.clauses, 0, |machines|::OperationalClause {
-        kind: |machines|::ClauseKind::TerminatesQuestion,
-        keyword: |spans|::SyntaxSourceSpan { span: |spans|::SyntaxSpan { start: 17, end: 27 }, .. },
-        ..
-    });
+    |machines|::clause_items_set(
+        @mutable workspace.parsed.roots.clauses,
+        0,
+        |machines|::OperationalClause {
+            kind: |machines|::ClauseKind::TerminatesQuestion,
+            keyword: |spans|::SyntaxSourceSpan { span: |spans|::SyntaxSpan { start: 17, end: 27 }, .. },
+            ..
+        }
+    );
     workspace.parsed.roots.items[0] = |parser|::Root::Machine { declaration: helper };
 }
 
@@ -105,7 +114,8 @@ machine prepare_helper(
 
 machine plan_helper(
     workspace: @mutable TestWorkspace
-) -> |analysis|::Outcome {
+) -> |analysis|::Outcome
+    reaches |vm|::OsPageMemory {
     |analysis|::plan(
         "machine helper() terminates? { }",
         |source|::REWRITE_MASK_TERMINATES,
@@ -122,6 +132,7 @@ public machine test_checked_body(
     workspace: @mutable TestWorkspace
 )
     satisfies AnalysisTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     prepare_helper(workspace);
     transition plan_helper(workspace) {
@@ -144,6 +155,7 @@ public machine test_protected_declarations(
     workspace: @mutable TestWorkspace
 )
     satisfies AnalysisTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     prepare_helper(workspace);
     let first: |spans|::PageHandle = |spans|::PageHandle { arena_index: 1, generation: 1 };
@@ -172,6 +184,7 @@ public machine test_name_must_belong_to_the_writable_declaration(
     workspace: @mutable TestWorkspace
 )
     satisfies AnalysisTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     prepare_helper(workspace);
     mutable mns0: |rel|::SyntaxSourceSpan = |symbols|::machine_name_spans_get(@workspace.resolved, 0);
@@ -199,6 +212,7 @@ public machine test_same_spelling_on_an_imported_page(
     workspace: @mutable TestWorkspace
 )
     satisfies AnalysisTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     prepare_helper(workspace);
     workspace.resolved.symbol_count = 2;
@@ -232,6 +246,7 @@ public machine test_ambiguous_declaration_across_machine_pages(
     workspace: @mutable TestWorkspace
 )
     satisfies AnalysisTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     prepare_helper(workspace);
     // A duplicate beyond the former 512-machine cutoff makes this declaration ambiguous.
@@ -262,6 +277,7 @@ public machine test_direct_calls_use_specialization_identity(
     workspace: @mutable TestWorkspace
 )
     satisfies AnalysisTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     prepare_call(workspace);
     // Specialization 1 belongs to the second machine. A slot lookup would
@@ -282,6 +298,7 @@ public machine test_incomplete_calls_preserve_termination_opt_out(
     workspace: @mutable TestWorkspace
 )
     satisfies AnalysisTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     prepare_call(workspace);
     workspace.program.machines[1].block_count = 0;
@@ -301,6 +318,7 @@ public machine test_incomplete_calls_preserve_termination_opt_out(
 machine plan_crash_clauses(
     workspace: @mutable TestWorkspace
 ) -> |analysis|::Outcome
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     plan_header(workspace, "machine helper() crashes? Trap crashes? Abort { }", |source|::REWRITE_MASK_EFFECT_CLAUSES)
 }
@@ -310,6 +328,7 @@ machine plan_header(
     header: @[u8],
     rule_mask: u8
 ) -> |analysis|::Outcome
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     require_true(|syntax|::parse_text(header, @mutable workspace.parsed) in |syntax|::ParseResult::Complete);
     |analysis|::plan(
@@ -332,6 +351,7 @@ machine plan_marker(
     rule_mask: u8,
     callee: u32
 ) -> |analysis|::Outcome
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     require_true(|syntax|::parse_text(program_text, @mutable workspace.parsed) in |syntax|::ParseResult::Complete);
     let count: u64 = workspace.parsed.roots.tables.expressions.count;
@@ -384,6 +404,7 @@ public machine test_free_call_uses_resolved_callee(
     workspace: @mutable TestWorkspace
 )
     satisfies AnalysisTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let source: @[u8] = "machine helper() {}\nmachine main() blocks? { blocks? helper(); }\n";
     require_true(|syntax|::parse_text(source, @mutable workspace.parsed) in |syntax|::ParseResult::Complete);
@@ -414,6 +435,7 @@ public machine test_call_markers_follow_the_remaining_contract(
     workspace: @mutable TestWorkspace
 )
     satisfies AnalysisTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     prepare_helper(workspace);
     let markers: u8 = |source|::REWRITE_MASK_CALL_MARKERS;
@@ -454,6 +476,7 @@ public machine test_call_markers_require_a_resolved_ordinary_call(
     workspace: @mutable TestWorkspace
 )
     satisfies AnalysisTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     prepare_helper(workspace);
     let markers: u8 = |source|::REWRITE_MASK_CALL_MARKERS;
@@ -471,6 +494,7 @@ public machine test_invokes_uses_callee_entries_and_callback_bindings(
     workspace: @mutable TestWorkspace
 )
     satisfies AnalysisTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     prepare_call(workspace);
     let header: @[u8] = "machine helper() invokes Notice { }";
@@ -531,6 +555,7 @@ public machine test_only_unreachable_crash_causes_are_removed(
     workspace: @mutable TestWorkspace
 )
     satisfies AnalysisTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     prepare_call(workspace);
     workspace.program.blocks[1].terminator_kind = |lowered|::TERM_CRASH;
@@ -549,6 +574,7 @@ public machine test_guarantees_survive_redundant_effects(
     workspace: @mutable TestWorkspace
 )
     satisfies AnalysisTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     prepare_helper(workspace);
     let header: @[u8] = "machine helper() blocks suspends? crashes Trap crashes? Abort { }";
@@ -572,6 +598,7 @@ public machine test_trapping_arithmetic_keeps_trap_only(
     workspace: @mutable TestWorkspace
 )
     satisfies AnalysisTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     prepare_helper(workspace);
     workspace.program.inst_count = 1;
@@ -592,6 +619,7 @@ public machine test_refuse_incomplete_analysis(
     workspace: @mutable TestWorkspace
 )
     satisfies AnalysisTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     prepare_helper(workspace);
     workspace.program.machines[0].block_count = 0;
@@ -611,6 +639,7 @@ public machine test_excess_candidates_do_not_publish_a_prefix(
     workspace: @mutable TestWorkspace
 )
     satisfies AnalysisTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     prepare_helper(workspace);
     mutable header: [u8; 640];
@@ -656,14 +685,18 @@ public machine test_excess_candidates_do_not_publish_a_prefix(
             true -> offset,
             false -> {
                 let next: u64 = |text|::append_bytes(header, offset, "blocks? ");
-                |machines|::clause_items_set(page, page.used as u64, |machines|::OperationalClause {
-                    kind: |machines|::ClauseKind::Blocks,
-                    keyword: |spans|::SyntaxSourceSpan {
-                        span: |spans|::SyntaxSpan { start: offset as u32, end: (offset +| 6) as u32 },
+                |machines|::clause_items_set(
+                    page,
+                    page.used as u64,
+                    |machines|::OperationalClause {
+                        kind: |machines|::ClauseKind::Blocks,
+                        keyword: |spans|::SyntaxSourceSpan {
+                            span: |spans|::SyntaxSpan { start: offset as u32, end: (offset +| 6) as u32 },
+                            ..
+                        },
                         ..
-                    },
-                    ..
-                });
+                    }
+                );
                 page.used = page.used +| 1;
                 repeat_clause(header, page, next, remaining - 1)
             }
@@ -675,6 +708,7 @@ public machine test_direct_call_does_not_hide_later_effects(
     workspace: @mutable TestWorkspace
 )
     satisfies AnalysisTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     prepare_call(workspace);
     workspace.program.inst_count = 2;
@@ -690,6 +724,7 @@ public machine test_marker_scan_continues_after_unmarked_calls(
     workspace: @mutable TestWorkspace
 )
     satisfies AnalysisTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     prepare_helper(workspace);
     let program_text: @[u8] = "machine helper() { }\nmachine caller() blocks? { helper(); blocks? helper(); }";
