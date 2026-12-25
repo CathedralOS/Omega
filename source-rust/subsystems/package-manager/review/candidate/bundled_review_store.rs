@@ -7,7 +7,6 @@ use build_consent::source_acquisition::bundled_store::DomainSha256;
 use build_consent::source_acquisition::{ImmutableSourceResolution, SourceLineage};
 use build_providers::acceptance::AcceptedSemanticBinding;
 use package_compilation::build_execution::{BuildObservationSummary, BuildSnapshotRequest};
-use package_compilation::bundled_record::write_compilation_inputs;
 use package_compilation::{
     PackageBuildHandoff, PackageCompilationInputs, PackageSourceConsumptionCommitment,
 };
@@ -24,7 +23,6 @@ use std::sync::{Arc, Mutex, OnceLock};
 use target::TargetProfile;
 
 const KEY_DOMAIN: &[u8] = b"omega-bundled-package-review-store-v1";
-const INPUTS_DOMAIN: &[u8] = b"omega-bundled-review-compilation-inputs-v1";
 const EVALUATED_DOMAIN: &[u8] = b"omega-bundled-review-evaluated-build-v1";
 const MAXIMUM_DIGEST_BYTES: usize = 64 * 1024 * 1024;
 
@@ -188,13 +186,7 @@ pub(crate) fn compute_review_store_key(
 }
 
 fn compilation_inputs_digest(inputs: &PackageCompilationInputs) -> Result<[u8; 32], String> {
-    let mut writer = RecordWriter::new(review_record_limits());
-    write_compilation_inputs(inputs, &mut writer)
-        .map_err(|error| format!("cannot digest review compilation inputs: {error}"))?;
-    let bytes = writer.finish();
-    let mut hasher = DomainSha256::new(INPUTS_DOMAIN);
-    hasher.update_bytes(&bytes);
-    Ok(hasher.finish())
+    Ok(inputs.structural_content_digest())
 }
 
 fn zero_source_id(span: source_text::SourceSpan) -> source_text::SourceSpan {

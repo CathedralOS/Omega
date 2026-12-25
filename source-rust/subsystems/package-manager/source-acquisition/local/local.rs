@@ -28,10 +28,10 @@
 
 pub mod operations {
     pub use super::{
-        capture_local_source_input, capture_selected_local_source_input,
-        capture_verified_package_source_snapshot, recover_cached_local_source_in_lane,
-        resolve_local_source, resolve_local_source_snapshot_in_lane,
-        verify_package_source_snapshot,
+        capture_bundled_library_for_member, capture_local_source_input,
+        capture_selected_local_source_input, capture_verified_package_source_snapshot,
+        recover_cached_local_source_in_lane, resolve_local_source,
+        resolve_local_source_snapshot_in_lane, verify_package_source_snapshot,
     };
 }
 
@@ -141,18 +141,34 @@ pub fn capture_selected_local_source_input(
         };
         observed_entries.push((entry.relative_path, node, text_view, shared_digest));
     }
-    let tree = crate::source_acquisition::capture::CapturedSourceTree::from_observed_entries(
-        observed_entries,
-    )
-    .map_err(|error| {
-        crate::source_acquisition::tree::filesystem::io_error(&requested_root, error)
-    })?;
+    let tree =
+        crate::source_acquisition::capture::CapturedSourceTree::from_observed_entries_with_digest(
+            observed_entries,
+            Some(captured.tree_digest),
+        )
+        .map_err(|error| {
+            crate::source_acquisition::tree::filesystem::io_error(&requested_root, error)
+        })?;
     Ok(CapturedLocalSource {
         requested_root,
         normalized: captured.normalized,
         tree: Arc::new(tree),
         selection_identity: selection_identity(&captured.selected),
     })
+}
+
+pub fn capture_bundled_library_for_member(
+    library_root: &Path,
+    initial_package_name: Option<&str>,
+    limits: LocalSourceLimits,
+    already_verified_identity: Option<&str>,
+) -> Result<resolution_observations::BundledLibrarySnapshot, String> {
+    crate::source_acquisition::tree::capture::workspace_arena::capture_bundled_library_for_member(
+        library_root,
+        initial_package_name,
+        limits.compiler_bounded(),
+        already_verified_identity,
+    )
 }
 
 pub(crate) fn entire_tree_selection_identity() -> [u8; 32] {

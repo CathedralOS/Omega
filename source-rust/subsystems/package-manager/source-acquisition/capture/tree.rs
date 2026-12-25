@@ -38,6 +38,7 @@ pub struct CapturedSourceTree {
     // shared across overlapping local captures via `SourceReads`.
     content_digests: Box<[OnceLock<DigestSlot>]>,
     has_symlinks: bool, // Without links, a canonical spelling absent from `entries` names nothing.
+    tree_digest: OnceLock<[u8; 32]>, // Canonical `omega-source-tree-v4` digest of `entries`.
 }
 
 impl std::fmt::Debug for CapturedSourceTree {
@@ -112,7 +113,54 @@ impl CapturedSourceTree {
             utf8_views,
             content_digests,
             has_symlinks,
+            tree_digest: OnceLock::new(),
         }
+    }
+
+    pub fn has_symlinks(&self) -> bool {
+        self.has_symlinks
+    }
+
+    pub fn tree_digest(&self) -> [u8; 32] {
+        *self.tree_digest.get_or_init(|| {
+            let mut rows: Vec<(Vec<u8>, usize)> = self
+                .entries
+                .iter()
+                .enumerate()
+                .map(|(index, (path, _))| {
+                    (
+                        crate::source_acquisition::tree::capture::canonical_relative_path_bytes(
+                            path,
+                        ),
+                        index,
+                    )
+                })
+                .collect();
+            if !rows.is_sorted_by(|left, right| left.0 <= right.0) {
+                rows.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+            }
+            let mut hasher =
+                crate::source_acquisition::tree::identity::SourceIdentityHasher::new(rows.len());
+            for (relative_bytes, index) in &rows {
+                match &self.entries[*index].1 {
+                    CapturedSourceNode::Directory => {
+                        hasher.add_directory(
+                            relative_bytes,
+                            crate::source_acquisition::limits::CANONICAL_DIRECTORY_MODE,
+                        );
+                    }
+                    CapturedSourceNode::File { bytes, executable } => {
+                        hasher
+                            .add_file(relative_bytes, *executable, bytes.as_ref())
+                            .expect("captured source tree fits u64 byte limit");
+                    }
+                    CapturedSourceNode::Symlink { target } => {
+                        hasher.add_symlink(relative_bytes, target.as_os_str().as_encoded_bytes());
+                    }
+                }
+            }
+            hasher.finish_with_digest().1
+        })
     }
 
     pub fn entries_slice(&self) -> &[(PathBuf, CapturedSourceNode)] {
@@ -212,13 +260,14 @@ impl CapturedSourceTree {
             .map(|index| &self.entries[index].1)
     }
 
-    pub(crate) fn from_observed_entries(
+    pub(crate) fn from_observed_entries_with_digest(
         mut observed: Vec<(
             PathBuf,
             CapturedSourceNode,
             Option<Arc<str>>,
             Option<Arc<OnceLock<[u8; 32]>>>,
         )>,
+        precomputed_digest: Option<[u8; 32]>,
     ) -> io::Result<Self> {
         let mut sorted = true;
         for index in 0..observed.len() {
@@ -271,12 +320,79 @@ impl CapturedSourceTree {
                 "captured parent is not an explicit directory",
             ));
         }
+        let tree_digest = OnceLock::new();
+        if let Some(digest) = precomputed_digest {
+            let _ = tree_digest.set(digest);
+        }
         Ok(Self {
             entries,
             utf8_views: utf8_views.into_boxed_slice(),
             content_digests: content_digests.into_boxed_slice(),
             has_symlinks,
+            tree_digest,
         })
+    }
+
+    pub(crate) fn observed_entries_under(
+        &self,
+        prefix: &Path,
+        include: impl Fn(&Path) -> bool,
+    ) -> Vec<(
+        PathBuf,
+        CapturedSourceNode,
+        Option<Arc<str>>,
+        Option<Arc<OnceLock<[u8; 32]>>>,
+    )> {
+        let start = self.prefix_start(prefix);
+        let mut observed = Vec::new();
+        for index in start..self.entries.len() {
+            let (path, node) = &self.entries[index];
+            if !prefix.as_os_str().is_empty() && !path.starts_with(prefix) {
+                break;
+            }
+            let Ok(relative) = path.strip_prefix(prefix) else {
+                continue;
+            };
+            if relative.as_os_str().is_empty() || !include(relative) {
+                continue;
+            }
+            let text_view = self.utf8_views[index]
+                .get()
+                .and_then(|value| value.as_ref().map(Arc::clone));
+            let shared_digest = match self.content_digests[index].get() {
+                Some(DigestSlot::Shared(cell)) => Some(Arc::clone(cell)),
+                Some(DigestSlot::Computed(digest)) => {
+                    let cell = Arc::new(OnceLock::new());
+                    let _ = cell.set(*digest);
+                    Some(cell)
+                }
+                None => None,
+            };
+            observed.push((relative.to_owned(), node.clone(), text_view, shared_digest));
+        }
+        observed
+    }
+
+    fn prefix_start(&self, prefix: &Path) -> usize {
+        if prefix.as_os_str().is_empty() {
+            0
+        } else if let Some((first, _)) = self.entries.first() {
+            if first.as_path() >= prefix {
+                0
+            } else {
+                let last_index = self.entries.len() - 1;
+                if self.entries[last_index].0.as_path() < prefix {
+                    self.entries.len()
+                } else if last_index <= 1 {
+                    1
+                } else {
+                    1 + self.entries[1..last_index]
+                        .partition_point(|(path, _)| path.as_path() < prefix)
+                }
+            }
+        } else {
+            0
+        }
     }
 
     pub fn new(
@@ -329,25 +445,7 @@ impl CapturedSourceTree {
         &'a self,
         prefix: &'a Path,
     ) -> impl Iterator<Item = (&'a Path, &'a CapturedSourceNode)> {
-        let start = if prefix.as_os_str().is_empty() {
-            0
-        } else if let Some((first, _)) = self.entries.first() {
-            if first.as_path() >= prefix {
-                0
-            } else {
-                let last_index = self.entries.len() - 1;
-                if self.entries[last_index].0.as_path() < prefix {
-                    self.entries.len()
-                } else if last_index <= 1 {
-                    1
-                } else {
-                    1 + self.entries[1..last_index]
-                        .partition_point(|(path, _)| path.as_path() < prefix)
-                }
-            }
-        } else {
-            0
-        };
+        let start = self.prefix_start(prefix);
         self.entries[start..]
             .iter()
             .take_while(move |(path, _)| prefix.as_os_str().is_empty() || path.starts_with(prefix))
@@ -1053,5 +1151,55 @@ mod tests {
             assert!(!tree.is_file(Path::new(bad)));
             assert!(!tree.exists(Path::new(bad)));
         }
+    }
+
+    #[test]
+    fn tree_digest_uses_canonical_relative_path_byte_order() {
+        use super::{CapturedSourceNode, CapturedSourceTree};
+        use std::path::PathBuf;
+        use std::sync::Arc;
+
+        let tree = CapturedSourceTree::new([
+            (PathBuf::from("foo"), CapturedSourceNode::Directory),
+            (
+                PathBuf::from("foo/a.omg"),
+                CapturedSourceNode::File {
+                    bytes: Arc::from(b"inside".as_slice()),
+                    executable: false,
+                },
+            ),
+            (
+                PathBuf::from("foo.omg"),
+                CapturedSourceNode::File {
+                    bytes: Arc::from(b"dot".as_slice()),
+                    executable: false,
+                },
+            ),
+            (
+                PathBuf::from("foo-bar.omg"),
+                CapturedSourceNode::File {
+                    bytes: Arc::from(b"dash".as_slice()),
+                    executable: true,
+                },
+            ),
+        ])
+        .unwrap();
+
+        let mut expected = crate::source_acquisition::tree::identity::SourceIdentityHasher::new(4);
+        expected.add_directory(
+            b"foo",
+            crate::source_acquisition::limits::CANONICAL_DIRECTORY_MODE,
+        );
+        expected.add_file(b"foo-bar.omg", true, b"dash").unwrap();
+        expected.add_file(b"foo.omg", false, b"dot").unwrap();
+        expected.add_file(b"foo/a.omg", false, b"inside").unwrap();
+        let expected_digest = expected.finish_with_digest().1;
+
+        assert_eq!(tree.tree_digest(), expected_digest);
+
+        let encoded = record_storage::encode(&tree, Default::default()).unwrap();
+        let decoded: CapturedSourceTree =
+            record_storage::decode(&encoded, Default::default()).unwrap();
+        assert_eq!(decoded.tree_digest(), expected_digest);
     }
 }

@@ -144,7 +144,9 @@ pub(crate) const FILE_READ_BUFFER_BYTES: usize = 64 * 1024;
 /// How many directory handles one capture structure keeps open for reuse. Several
 /// structures are live at once, and macOS allows a process only 256 descriptors
 /// by default. Windows has no comparable limit and pays more to reopen a directory.
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+pub(crate) const RETAINED_DIRECTORY_HANDLES: usize = 512;
+#[cfg(all(not(windows), not(target_os = "linux")))]
 pub(crate) const RETAINED_DIRECTORY_HANDLES: usize = 48;
 #[cfg(windows)]
 pub(crate) const RETAINED_DIRECTORY_HANDLES: usize = 4096;
@@ -284,6 +286,7 @@ pub(crate) fn read_capability_file_observed(
             chunk,
             reads.is_some(),
             is_omega_source,
+            true,
         )?
     };
     // When called from `capture_members`, `verify_captured_tree` immediately
@@ -328,6 +331,7 @@ fn read_opened_file_bounded(
         chunk,
         false,
         false,
+        true,
     )?;
     Ok(bytes.to_vec())
 }
@@ -342,6 +346,7 @@ pub(crate) fn read_opened_file_bytes(
     chunk: &mut [u8],
     share_payload: bool,
     is_omega_source: bool,
+    verify_after_read: bool,
 ) -> Result<super::capture::FileBytes, SourceResolveError> {
     use super::capture::FileBytes;
     if !metadata.is_file() {
@@ -371,8 +376,10 @@ pub(crate) fn read_opened_file_bytes(
             return Err(local_source_changed(display_path));
         }
         if first_count == initial_capacity {
-            let completed = file.metadata().at(display_path)?;
-            require_unchanged_source_file(metadata, &completed, display_path)?;
+            if verify_after_read {
+                let completed = file.metadata().at(display_path)?;
+                require_unchanged_source_file(metadata, &completed, display_path)?;
+            }
             let slice = &chunk[..first_count];
             record_source_file_read("tree_capture", display_path, first_count as u64);
             return Ok(if share_payload {

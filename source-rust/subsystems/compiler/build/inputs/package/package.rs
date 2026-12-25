@@ -343,6 +343,7 @@ pub struct PackageCompilationSourceInputs {
     // Reachability is fixed before any target, grant, or handoff is selected.
     // Like the root index, it is derived again after decoding.
     dependency_instances: std::sync::OnceLock<Vec<(PackageKeyIdentity, DependencyPurpose)>>,
+    retained_source_digest: std::sync::OnceLock<[u8; 32]>,
     dependency_acquisitions: Vec<PackageDependencyAcquisition>, // Direct root acquisitions in purpose-local request order.
 }
 
@@ -388,6 +389,7 @@ impl PackageCompilationSourceInputs {
             has_uncaptured_packages,
             sorted_acquired_roots,
             dependency_instances: Default::default(),
+            retained_source_digest: Default::default(),
             dependency_acquisitions,
         }
     }
@@ -764,7 +766,9 @@ impl PackageCompilationInputs {
                 "acquisitions do not cover the exact direct source graph",
             ));
         }
-        Arc::make_mut(&mut self.source).dependency_acquisitions = acquisitions;
+        let source = Arc::make_mut(&mut self.source);
+        source.dependency_acquisitions = acquisitions;
+        source.retained_source_digest = Default::default();
         Ok(self)
     }
 
@@ -1355,6 +1359,7 @@ mod acquisition_tests {
             source.packages[0].1.source_root = prefix.into();
             source.packages[1].1.source_root = Path::new(prefix).join("sub");
             source.source_root_index = SourceRootIndex::build(&source.packages);
+            source.retained_source_digest = Default::default();
             assert!(source.source_root_index.all_clean);
             for suffix in [
                 "",

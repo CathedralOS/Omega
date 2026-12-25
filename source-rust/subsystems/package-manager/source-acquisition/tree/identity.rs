@@ -34,15 +34,30 @@ impl SourceIdentityHasher {
         executable: bool,
         bytes: &[u8],
     ) -> Result<(), SourceResolveError> {
+        self.begin_file(relative_bytes, executable, bytes.len() as u64)?;
+        self.feed_file_chunk(bytes);
+        Ok(())
+    }
+
+    pub(crate) fn begin_file(
+        &mut self,
+        relative_bytes: &[u8],
+        executable: bool,
+        byte_len: u64,
+    ) -> Result<(), SourceResolveError> {
         self.add_path(relative_bytes);
         self.hasher.raw(b"file");
         self.hasher.byte(u8::from(executable));
-        self.hasher.bytes(bytes);
+        self.hasher.u64(byte_len);
         self.byte_count = self
             .byte_count
-            .checked_add(bytes.len() as u64)
+            .checked_add(byte_len)
             .ok_or(SourceResolveError::TooManyBytes { limit: u64::MAX })?;
         Ok(())
+    }
+
+    pub(crate) fn feed_file_chunk(&mut self, chunk: &[u8]) {
+        self.hasher.raw(chunk);
     }
 
     pub(crate) fn add_symlink(&mut self, relative_bytes: &[u8], target_bytes: &[u8]) {
@@ -57,6 +72,12 @@ impl SourceIdentityHasher {
     }
 
     pub(crate) fn finish(self) -> (u64, String) {
-        (self.byte_count, format_sha256(&self.hasher.finish()))
+        let (byte_count, _, content_identity) = self.finish_with_digest();
+        (byte_count, content_identity)
+    }
+
+    pub(crate) fn finish_with_digest(self) -> (u64, [u8; 32], String) {
+        let digest = self.hasher.finish();
+        (self.byte_count, digest, format_sha256(&digest))
     }
 }

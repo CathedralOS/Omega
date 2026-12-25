@@ -147,6 +147,16 @@ impl CapturedLocalSource {
     pub fn tree(&self) -> &Arc<crate::source_acquisition::capture::CapturedSourceTree> {
         &self.tree
     }
+    pub fn is_entire_tree_selection(&self) -> bool {
+        self.selection_identity == super::entire_tree_selection_identity()
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct BundledLibrarySnapshot {
+    pub normalized: ResolvedSourceTree,
+    pub catalog_text: Arc<str>,
+    pub initial_member: Option<(String, CapturedLocalSource)>,
 }
 
 pub use crate::source_acquisition::tree::{

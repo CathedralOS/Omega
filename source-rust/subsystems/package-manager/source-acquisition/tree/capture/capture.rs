@@ -183,7 +183,7 @@ fn capture_selected_source_from_open_root_with_metadata(
             }
         }
     }
-    let (byte_count, content_identity) = identity.finish();
+    let (byte_count, tree_digest, content_identity) = identity.finish_with_digest();
     Ok(CapturedLocalTree {
         selected: selected.clone(),
         normalized: ResolvedLocalSource {
@@ -193,6 +193,7 @@ fn capture_selected_source_from_open_root_with_metadata(
             content_identity,
         },
         entries,
+        tree_digest,
     })
 }
 

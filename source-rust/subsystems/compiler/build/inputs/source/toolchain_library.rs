@@ -139,6 +139,48 @@ pub fn snapshot() -> Result<CapturedLocalSource, String> {
     capture(&root()?, option_env!("OMEGA_RELEASE_LIBRARY_SHA256"))
 }
 
+pub fn open_catalog(
+    initial_package_name: Option<&str>,
+) -> Result<
+    build_consent::source_acquisition::local::resolution_observations::BundledLibrarySnapshot,
+    String,
+> {
+    let library_root = root()?;
+    build_consent::source_acquisition::local::operations::capture_bundled_library_for_member(
+        &library_root,
+        initial_package_name,
+        LocalSourceLimits::default(),
+        option_env!("OMEGA_RELEASE_LIBRARY_SHA256"),
+    )
+}
+
+pub fn capture_member(
+    library_root: &Path,
+    directory: &str,
+    limits: LocalSourceLimits,
+) -> Result<CapturedLocalSource, String> {
+    let member_root = library_root.join(directory);
+    let capture = build_consent::source_acquisition::local::operations::capture_local_source_input(
+        &member_root,
+        limits,
+    )
+    .map_err(|error| error.to_string())?;
+    if capture.tree().has_symlinks()
+        && let Some((path, _)) = capture.tree().entries().find(|(_, node)| {
+            matches!(
+                node,
+                build_consent::source_acquisition::capture::CapturedSourceNode::Symlink { .. }
+            )
+        })
+    {
+        return Err(format!(
+            "toolchain library contains a symbolic link: {}",
+            path.display()
+        ));
+    }
+    Ok(capture)
+}
+
 fn capture(root: &Path, expected: Option<&str>) -> Result<CapturedLocalSource, String> {
     let capture = build_consent::source_acquisition::local::operations::capture_local_source_input(
         root,

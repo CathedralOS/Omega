@@ -405,6 +405,17 @@ impl SourceFileSystem {
         canonical_root.is_absolute() && self.deepest_capture_for(canonical_root).is_some()
     }
 
+    pub fn hash_structural(
+        &self,
+        encoder: &mut crate::source_acquisition::digest_encoder::DomainDigestEncoder,
+    ) {
+        encoder.u64(self.inner.captures.len() as u64);
+        for (root, tree) in &self.inner.captures {
+            encoder.bytes(root.as_os_str().as_encoded_bytes());
+            encoder.raw(&tree.tree_digest());
+        }
+    }
+
     /// Mount an authenticated whole directory. A previously acquired instance of
     /// this directory must agree, including helpers, with no nested replacements.
     pub fn mount_exact_capture(

@@ -233,12 +233,7 @@ impl PlannedProduct {
     ) -> Result<ProductStage<'_>, Vec<Diagnostic>> {
         let packages = self.package_inputs();
         let (defaults, native) = match packages {
-            Some(inputs) => (
-                inputs.admitted_package_provider_selections(
-                    package_compilation::build_declarations::DependencyPurpose::Product,
-                )?,
-                inputs.product_native_bindings()?,
-            ),
+            Some(inputs) => inputs.admitted_product_providers_and_native_bindings()?,
             None => (Vec::new(), Vec::new()),
         };
         let profile = self.build_profile().target_name();
