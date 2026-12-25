@@ -737,13 +737,13 @@ public machine retain_result_upper_param(
             },
         strict && resolved_target.offset != 0u64 -> false,
         resolved_target.field_offset != 0u32 ->
-            !strict && !is_eq && resolved_target.offset == 0u64 && !resolved_target.is_length && |ir|::append_result_upper_bound_field(
+            !strict && resolved_target.offset == 0u64 && !resolved_target.is_length && |ir|::append_result_upper_bound_field(
                 program,
                 owner,
                 resolved_target.param_local,
                 resolved_target.field_offset,
                 false,
-                false
+                is_eq
             ),
         _ ->
             |ir|::append_result_upper_bound_exact(program, owner, resolved_target.param_local, resolved_target.is_length, resolved_target.offset, strict, is_eq)

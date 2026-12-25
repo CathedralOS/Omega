@@ -270,7 +270,7 @@ machine transfer_value(
             transition {
                 root == 0 || resident >= |lpir|::MAX_LOWERED_LOCALS || |cverdict|::moved_into_argument_at(verdict, slot) != 0u32 || |cverdict|::moved_into_local_at(verdict, slot) != 0u32 ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, root),
-                position == 0 && !local_store(program, slot, inst_id, source.type_id as u32, resident, block_idx) ->
+                position == 0 && !local_store(program, facts, slot, inst_id, source.type_id as u32, resident, block_idx, states) ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_INVALID_SSA_USE, machine_idx, block_idx, inst_id, root),
                 !|check_workspace|::state_init_at(states, resident) ->
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNINITIALIZED_LOCAL, machine_idx, block_idx, inst_id, root),
@@ -325,11 +325,13 @@ machine transfer_value(
 
     machine local_store(
         program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
         source: u64,
         inst_id: u32,
         ty: u32,
         resident: u64,
-        block_id: u32
+        block_id: u32,
+        states: @|check_workspace|::LocalStateTable
     ) -> bool8 {
         let at: u64 = (inst_id as u64) -| 1;
         let block: u64 = block_id as u64;
@@ -339,8 +341,15 @@ machine transfer_value(
             true -> {
                 let store: |lpir|::LoweredInst = program.insts[at];
                 let target: u64 = store.arg_a as u64;
-                store.op == |lpir|::OP_STORE_LOCAL && target > 0 && target <= program.locals.length && program.locals[target -1].type_id == ty
-                    && store.type_id == ty && program.locals[resident].type_id == ty
+                transition store.op == |lpir|::OP_STORE_LOCAL && target > 0 && target <= program.locals.length && store.type_id == ty && program.locals[resident].type_id == ty {
+                    false -> false,
+                    true -> {
+                        let local_ty: u32 = program.locals[target -1].type_id as u32;
+                        let is_deref_ref_write: bool8 = |check_workspace|::state_init_at(states, target -1) && |lowered_types|::type_kind(@facts.pool, local_ty) == |lowered_types|::TY_KIND_REFERENCE
+                            && |instruction_shapes|::reference_allows_write(facts, local_ty) && ty == |lowered_types|::type_data_a(@facts.pool, local_ty);
+                        local_ty == ty || is_deref_ref_write
+                    }
+                }
             }
         }
     }

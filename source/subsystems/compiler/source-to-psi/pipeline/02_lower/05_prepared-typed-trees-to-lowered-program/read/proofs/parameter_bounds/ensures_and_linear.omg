@@ -520,7 +520,10 @@ machine record_parameter(
         id == 0 || id >(program.local_count as u64) || id > program.locals.length || value.field == 0 || value.is_length -> false,
         _ -> {
             let row: |ir|::LoweredLocal = program.locals[id - 1];
-            row.is_param && !row.is_mutable && |tside|::type_kind(@typed.pool, row.type_id as u32) == |tside|::TY_KIND_DATA
+            row.is_param && !row.is_mutable && (|tside|::type_kind(@typed.pool, row.type_id as u32) == |tside|::TY_KIND_DATA || |tside|::type_kind(
+                @typed.pool,
+                row.type_id as u32
+            ) == |tside|::TY_KIND_GENERIC_INSTANCE)
         }
     }
 }
@@ -537,7 +540,7 @@ machine record_parameter_or_ref(
             let row: |ir|::LoweredLocal = program.locals[id - 1];
             let kind: u8 = |tside|::type_kind(@typed.pool, row.type_id as u32);
             let inner: u8 = |tside|::type_kind(@typed.pool, |tside|::reference_carrier(@typed.pool, row.type_id as u32));
-            row.is_param && (kind == |tside|::TY_KIND_REFERENCE || !row.is_mutable) && inner == |tside|::TY_KIND_DATA
+            row.is_param && (kind == |tside|::TY_KIND_REFERENCE || !row.is_mutable) && (inner == |tside|::TY_KIND_DATA || inner == |tside|::TY_KIND_GENERIC_INSTANCE)
         }
     }
 }

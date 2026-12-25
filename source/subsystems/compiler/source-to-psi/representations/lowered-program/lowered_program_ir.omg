@@ -1891,9 +1891,9 @@ public machine append_result_upper_bound_field(
     strict: bool8,
     equal: bool8
 ) -> bool8 {
-    transition field_offset == 0u32 || strict || equal {
+    transition field_offset == 0u32 || strict {
         true -> false,
-        false -> append_result_upper_bound_full(program, owner, param_local, false, 0u64, false, false, field_offset, false, 0u64, 0u32)
+        false -> append_result_upper_bound_full(program, owner, param_local, false, 0u64, false, equal, field_offset, false, 0u64, 0u32)
     }
 }
 

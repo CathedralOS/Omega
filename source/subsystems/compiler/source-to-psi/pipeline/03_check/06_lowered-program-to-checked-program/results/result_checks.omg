@@ -2000,7 +2000,7 @@ machine proves_all_result_upper_bounds(
                                     verdict
                                 ),
                             row.field_offset != 0u32 ->
-                                !row.equal && !row.strict && row.offset == 0u64 && !row.is_length && proves_upper_param_field_bound(
+                                !row.strict && row.offset == 0u64 && !row.is_length && proves_upper_param_field_bound(
                                     program,
                                     facts,
                                     workspace,
@@ -2009,6 +2009,7 @@ machine proves_all_result_upper_bounds(
                                     value_id,
                                     row.param_local,
                                     row.field_offset,
+                                    row.equal,
                                     verdict
                                 ),
                             row.equal && row.strict -> false,
@@ -3031,6 +3032,7 @@ machine proves_upper_param_field_bound(
     value_id: u32,
     param_local: u32,
     field_offset: u32,
+    equal: bool8,
     verdict: @|cverdict|::CheckedProgramVerdict
 ) -> bool8 {
     let owner_idx: u64 = (machine_id as u64) -| 1u64;
@@ -3057,6 +3059,7 @@ machine proves_upper_param_field_bound(
                 ret_ty,
                 param_local,
                 field_offset - 1u32,
+                equal,
                 verdict,
                 @mutable stack,
                 1u64,
@@ -3176,7 +3179,8 @@ machine proves_upper_param_field_bound(
         program: @|lpir|::LoweredProgram,
         call_inst: |lpir|::LoweredInst,
         param_local: u32,
-        field_one: u32
+        field_one: u32,
+        equal: bool8
     ) -> bool8 {
         let resolved: u32 = |lpir|::find_machine_by_spec(program, call_inst.arg_a);
         let lim: u64 = match program.result_upper_bound_count <= program.result_upper_bounds.length {
@@ -3185,7 +3189,8 @@ machine proves_upper_param_field_bound(
         };
         transition resolved == |lpir|::MACHINE_NONE || (resolved as u64) > program.machines.length || lim == 0u64 {
             true -> false,
-            false -> scan_rub(program, (resolved as u64) - 1u64, program.machines[(resolved as u64) - 1u64], call_inst, param_local, field_one, 0u64, lim)
+            false ->
+                scan_rub(program, (resolved as u64) - 1u64, program.machines[(resolved as u64) - 1u64], call_inst, param_local, field_one, equal, 0u64, lim)
         }
 
         machine scan_rub(
@@ -3195,6 +3200,7 @@ machine proves_upper_param_field_bound(
             call_inst: |lpir|::LoweredInst,
             param_local: u32,
             field_one: u32,
+            equal: bool8,
             index: u64,
             limit: u64
         ) -> bool8
@@ -3215,11 +3221,11 @@ machine proves_upper_param_field_bound(
                             ) == param_local
                         }
                     };
-                    let ok: bool8 = row.owner == callee_slot && !row.has_sentinel && row.field_offset == field_one && !row.equal && !row.strict
+                    let ok: bool8 = row.owner == callee_slot && !row.has_sentinel && row.field_offset == field_one && (!equal || row.equal) && !row.strict
                         && row.offset == 0u64 && !row.is_length && arg_ok;
                     transition ok {
                         true -> true,
-                        false -> scan_rub(program, callee_slot, callee, call_inst, param_local, field_one, index + 1u64, limit)
+                        false -> scan_rub(program, callee_slot, callee, call_inst, param_local, field_one, equal, index + 1u64, limit)
                     }
                 }
             }
@@ -3352,6 +3358,7 @@ machine proves_upper_param_field_bound(
         ret_ty: u32,
         param_local: u32,
         field_zero: u32,
+        equal: bool8,
         verdict: @|cverdict|::CheckedProgramVerdict,
         stack: @mutable [u32; 16],
         count: u64,
@@ -3385,11 +3392,21 @@ machine proves_upper_param_field_bound(
                         ) == param_local;
                         let is_exact_sub: bool8 = inst.op == |lpir|::OP_SUB && inst.imm_u64 == 0u64 && inst.type_id == ret_ty && inst.arg_a != 0u32
                             && (uid - 1u64) < verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[uid - 1u64];
-                        let by_call: bool8 = inst.op == |lpir|::OP_CALL && call_proves_field_upper(program, inst, param_local, field_zero + 1u32);
-                        let by_guard: bool8 = guard_proves_field_upper(program, machine_id, stable_or_param_local(program, eff), param_local, field_zero + 1u32);
-                        let by_branch: bool8 = branch_proves_field_upper(program, workspace, block_local_slot, eff, param_local, field_zero);
+                        let by_call: bool8 = inst.op == |lpir|::OP_CALL && call_proves_field_upper(program, inst, param_local, field_zero + 1u32, equal);
+                        let by_guard: bool8 = !equal && guard_proves_field_upper(
+                            program,
+                            machine_id,
+                            stable_or_param_local(program, eff),
+                            param_local,
+                            field_zero + 1u32
+                        );
+                        let by_branch: bool8 = !equal && branch_proves_field_upper(program, workspace, block_local_slot, eff, param_local, field_zero);
+                        let ok_leaf: bool8 = match equal {
+                            true -> is_field || by_call,
+                            false -> is_zero || is_field || by_call || by_guard || by_branch
+                        };
                         transition {
-                            is_zero || is_field || by_call || by_guard || by_branch ->
+                            ok_leaf ->
                                 drain(
                                     program,
                                     workspace,
@@ -3399,12 +3416,13 @@ machine proves_upper_param_field_bound(
                                     ret_ty,
                                     param_local,
                                     field_zero,
+                                    equal,
                                     verdict,
                                     stack,
                                     top,
                                     fuel - 1u64
                                 ),
-                            is_exact_sub -> {
+                            !equal && is_exact_sub -> {
                                 stack[top] = inst.arg_a;
                                 drain(
                                     program,
@@ -3415,6 +3433,7 @@ machine proves_upper_param_field_bound(
                                     ret_ty,
                                     param_local,
                                     field_zero,
+                                    equal,
                                     verdict,
                                     stack,
                                     count,
@@ -3443,6 +3462,7 @@ machine proves_upper_param_field_bound(
                                                             ret_ty,
                                                             param_local,
                                                             field_zero,
+                                                            equal,
                                                             verdict,
                                                             stack,
                                                             next_cnt,

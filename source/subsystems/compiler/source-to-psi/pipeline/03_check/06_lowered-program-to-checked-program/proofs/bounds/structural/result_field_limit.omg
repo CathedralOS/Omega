@@ -112,7 +112,8 @@ machine argument_bound(
             true,
         |records|::proves(program, facts, verdict, match length && limit > 0u32 { true -> |flow|::collection_length_at(workspace, (limit as u64) - 1u64), false -> |checks|::Interval { .. } }, caller, value, field, 0, limit, length, @workspace.branches[..], @workspace.dominators[block_local].positive, @workspace.dominators[block_local].negative) ->
             true,
-        |types|::type_kind(@facts.pool, load.type_id as u32) != |types|::TY_KIND_DATA -> false,
+        |types|::type_kind(@facts.pool, load.type_id as u32) != |types|::TY_KIND_DATA && |types|::type_kind(@facts.pool, load.type_id as u32) != |types|::TY_KIND_GENERIC_INSTANCE ->
+            false,
         _ -> {
             let param: u32 = match length {
                 true -> |bounds|::stable_collection_local(program, facts, limit),
@@ -149,7 +150,8 @@ machine argument_peer_bound(
     transition {
         caller == 0 || caller > program.machine_count || caller > program.machines.length || lower_field == 0 || upper_field == 0 || block_local >= workspace.dominators.length ->
             false,
-        |types|::type_kind(@facts.pool, load.type_id as u32) != |types|::TY_KIND_DATA -> false,
+        |types|::type_kind(@facts.pool, load.type_id as u32) != |types|::TY_KIND_DATA && |types|::type_kind(@facts.pool, load.type_id as u32) != |types|::TY_KIND_GENERIC_INSTANCE ->
+            false,
         _ -> {
             mutable goal: |ir|::EnsuresFieldBound = |ir|::EnsuresFieldBound {
                 owner: (caller as u64) - 1,
@@ -184,10 +186,10 @@ machine projected_record_value(
     inst: |ir|::LoweredInst
 ) -> Value {
     let base_ty: u32 = |records|::instruction(program, inst.arg_a).type_id as u32;
-    match goal.result_peer == 0u32 && inst.op == |ir|::OP_FIELD_READ && inst.imm_u64 == 0u64 && inst.arg_b != 4294967295u32 && |types|::type_kind(
+    match goal.result_peer == 0u32 && inst.op == |ir|::OP_FIELD_READ && inst.imm_u64 == 0u64 && inst.arg_b != 4294967295u32 && (|types|::type_kind(
             @facts.pool,
             base_ty
-        ) == |types|::TY_KIND_DATA {
+        ) == |types|::TY_KIND_DATA || |types|::type_kind(@facts.pool, base_ty) == |types|::TY_KIND_GENERIC_INSTANCE) {
         false -> Value { .. },
         true -> Value {
                 effect: 0,
@@ -386,7 +388,8 @@ machine owned_record(
         false -> false,
         true -> {
             let local: |ir|::LoweredLocal = program.locals[id - 1];
-            local.is_mutable && !local.is_param && local.type_id == load.type_id && |types|::type_kind(@facts.pool, local.type_id as u32) == |types|::TY_KIND_DATA
+            local.is_mutable && !local.is_param && local.type_id == load.type_id && (|types|::type_kind(@facts.pool, local.type_id as u32) == |types|::TY_KIND_DATA
+                || |types|::type_kind(@facts.pool, local.type_id as u32) == |types|::TY_KIND_GENERIC_INSTANCE)
         }
     }
 }
@@ -1247,7 +1250,7 @@ machine identity_source_value(
                             },
                         true -> {
                             let arg_ty: u32 = |records|::instruction(program, arg).type_id as u32;
-                            match |types|::type_kind(@facts.pool, arg_ty) == |types|::TY_KIND_DATA {
+                            match |types|::type_kind(@facts.pool, arg_ty) == |types|::TY_KIND_DATA || |types|::type_kind(@facts.pool, arg_ty) == |types|::TY_KIND_GENERIC_INSTANCE {
                                 true ->
                                     Value {
                                         effect: 0,
@@ -1297,7 +1300,7 @@ machine peer_identity_source_value(
                 false -> Value { .. },
                 true -> {
                     let arg_ty: u32 = |records|::instruction(program, arg).type_id as u32;
-                    match |types|::type_kind(@facts.pool, arg_ty) == |types|::TY_KIND_DATA {
+                    match |types|::type_kind(@facts.pool, arg_ty) == |types|::TY_KIND_DATA || |types|::type_kind(@facts.pool, arg_ty) == |types|::TY_KIND_GENERIC_INSTANCE {
                         true ->
                             Value {
                                 effect: 0,
