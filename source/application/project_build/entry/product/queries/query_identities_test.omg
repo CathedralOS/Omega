@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
 use {lowered_program_names}/publication_facts.omg as published;
 use product/queries/query_identities.omg as identities;
@@ -23,7 +24,32 @@ public trait QueryIdentityTests {
     machine run(
         product: @mutable |symbols|::ResolvedSyntaxSideTable
     )
+        reaches |os_vm|::OsPageMemory
         crashes? Trap;
+}
+
+machine create_tables(
+) -> |trees|::SyntaxTreeTables
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables } -> move tables,
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+machine create_typed(
+) -> |typing|::TypedSyntaxSideTable
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    match |typing|::typed_syntax_side_table_create() {
+        |typing|::TypedSyntaxSideTableCreateOutcome::Ok { typed } -> move typed,
+        |typing|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    }
 }
 
 machine check(
@@ -73,6 +99,7 @@ public machine test_typed_data_answers_use_the_declaring_package_and_file(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies QueryIdentityTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     let pool: @[u8] = "/p/tables.omgmachine build(b: @mutable BuildPlan) { _ = |reflect|::field(|t|::Services::allocate_pages); }public data Result { case Ok; } public data Services { allocate_pages: address; }";
     mutable file: |custody|::SourceFile;
@@ -85,7 +112,7 @@ public machine test_typed_data_answers_use_the_declaring_package_and_file(
     file.path = |custody|::TextSpan { start: 0, len: 13 };
     file.package_root = |custody|::TextSpan { start: 0, len: 2 };
 
-    mutable tables: |trees|::SyntaxTreeTables;
+    mutable tables: |trees|::SyntaxTreeTables = create_tables();
     |trees|::clear(@mutable tables);
     _ = |retained|::owner_retain(@mutable tables.text, 7, 0, 81);
     let first: |syntax|::PageHandleSpan = |syntax|::PageHandleSpan {
@@ -95,22 +122,30 @@ public machine test_typed_data_answers_use_the_declaring_package_and_file(
     mutable definition: |decl|::DataDefinition = |decl|::DataDefinition { is_public: true, name: name(44, 52), members: first, .. };
     definition.members.start.arena_index = 2;
     tables.data_member_count = 2;
-    tables.data_members[0] = |decl|::DataMember::Variant {
-        name: name(26, 28),
-        identity: |numbers|::OptU64 { .. },
-        payload: |syntax|::PageHandleSpan { .. },
-        retired: |syntax|::PageHandleSpan { .. }
-    };
-    tables.type_references.names[0] = name(71, 78);
+    |trees|::tables_data_members_set(
+        @mutable tables,
+        0,
+        |decl|::DataMember::Variant {
+            name: name(26, 28),
+            identity: |numbers|::OptU64 { .. },
+            payload: |syntax|::PageHandleSpan { .. },
+            retired: |syntax|::PageHandleSpan { .. }
+        }
+    );
+    |types|::tref_names_set(@mutable tables.type_references, 0, name(71, 78));
     tables.type_references.used = 1;
     let reference: |syntax|::PageHandle = |types|::insert(
         @mutable tables.type_references,
         7,
         |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: first,.. } }
     );
-    tables.data_members[1] = |decl|::DataMember::Field {
-        value: |decl|::DataField { name: name(55, 69), type_reference: reference, .. }
-    };
+    |trees|::tables_data_members_set(
+        @mutable tables,
+        1,
+        |decl|::DataMember::Field {
+            value: |decl|::DataField { name: name(55, 69), type_reference: reference, .. }
+        }
+    );
 
     let sum: u32 = insert(product, "Result", |symbols|::ROOT_SYMBOL, |symbols|::KIND_DATA, 0, 12);
     let variant: u32 = insert(product, "Ok", sum, |symbols|::KIND_VARIANT, 0, 26);
@@ -122,15 +157,15 @@ public machine test_typed_data_answers_use_the_declaring_package_and_file(
         |symbols|::lookup_name_id(@product.names, "address"),
         |symbols|::KIND_BUILTIN_TYPE
     );
-    mutable typed: |typing|::TypedSyntaxSideTable;
+    mutable typed: |typing|::TypedSyntaxSideTable = create_typed();
     |typing|::init_typed_side_table(@mutable typed);
     check(builtin > 0 && (builtin as u64) <= typed.sym_types.length && reference.arena_index == 1);
     check(owner > 0 && (owner as u64) <= typed.sym_types.length && field > 0 && (field as u64) <= typed.sym_types.length);
-    product.type_syms[0] = builtin;
-    typed.sym_types[(builtin - 1) as u64] = |typing|::TYPE_ADDRESS;
-    typed.sym_types[(owner - 1) as u64] = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_DATA, owner, 0, 0);
-    typed.sym_types[(field - 1) as u64] = |typing|::TYPE_ADDRESS;
-    typed.type_ref_types[0] = |typing|::TYPE_ADDRESS;
+    |symbols|::type_syms_set(product, 0, builtin);
+    |typing|::sym_types_set(@mutable typed, (builtin - 1) as u64, |typing|::TYPE_ADDRESS);
+    |typing|::sym_types_set(@mutable typed, (owner - 1) as u64, |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_DATA, owner, 0, 0));
+    |typing|::sym_types_set(@mutable typed, (field - 1) as u64, |typing|::TYPE_ADDRESS);
+    |typing|::type_ref_types_set(@mutable typed, 0, |typing|::TYPE_ADDRESS);
 
     mutable build: |custody|::SourceFile = file;
     build.source_id.index = 3;
@@ -186,9 +221,9 @@ public machine test_typed_data_answers_use_the_declaring_package_and_file(
     };
     check(!|identities|::prepare(@file, pool, product, @typed, @tables, definition, field, @mutable rows[..], @mutable arena[..20]));
     check(rows[0].symbol == 0 && rows[1].symbol == 0);
-    typed.type_ref_types[0] = |typing|::TYPE_U64;
+    |typing|::type_ref_types_set(@mutable typed, 0, |typing|::TYPE_U64);
     check(!|identities|::prepare(@file, pool, product, @typed, @tables, definition, field, @mutable rows[..], @mutable arena[..]));
-    typed.type_ref_types[0] = |typing|::TYPE_ADDRESS;
+    |typing|::type_ref_types_set(@mutable typed, 0, |typing|::TYPE_ADDRESS);
     definition.members.start.generation = 8;
     check(!|identities|::prepare(@file, pool, product, @typed, @tables, definition, field, @mutable rows[..], @mutable arena[..]));
 
@@ -196,13 +231,15 @@ public machine test_typed_data_answers_use_the_declaring_package_and_file(
     definition.name = name(12, 18);
     check(sum > 0 && (sum as u64) <= typed.sym_types.length && variant > 0 && (variant as u64) <= typed.sym_types.length && (variant as u64) <= typed.variant_owner.length);
     let sum_type: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_DATA, sum, 0, 0);
-    typed.sym_types[(sum - 1) as u64] = sum_type;
-    typed.sym_types[(variant - 1) as u64] = sum_type;
-    typed.variant_owner[(variant - 1) as u64] = sum;
+    |typing|::sym_types_set(@mutable typed, (sum - 1) as u64, sum_type);
+    |typing|::sym_types_set(@mutable typed, (variant - 1) as u64, sum_type);
+    |typing|::variant_owner_set(@mutable typed, (variant - 1) as u64, sum);
     check(|identities|::prepare(@file, pool, product, @typed, @tables, definition, variant, @mutable rows[..], @mutable arena[..]));
     check(equal(@arena[..], rows[1].identity, "package:0100000000000000000000000000000000000000000000000000000000000000::tables.omg::Result::Ok"));
-    typed.variant_owner[(variant - 1) as u64] = owner;
+    |typing|::variant_owner_set(@mutable typed, (variant - 1) as u64, owner);
     check(!|identities|::prepare(@file, pool, product, @typed, @tables, definition, variant, @mutable rows[..], @mutable arena[..]));
+    |typing|::typed_syntax_side_table_release(move typed);
+    |trees|::syntax_tree_tables_release(move tables);
 }
 
 // The field belongs to the entry page, but its type belongs to the page
@@ -211,6 +248,7 @@ public machine test_field_type_uses_the_imported_record_declaration(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies QueryIdentityTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     let pool: @[u8] = "/p/packet.omguse types/header.omg as doc; public data Packet { header: |doc|::Header; }";
     mutable file: |custody|::SourceFile;
@@ -223,7 +261,7 @@ public machine test_field_type_uses_the_imported_record_declaration(
     file.path = |custody|::TextSpan { start: 0, len: 13 };
     file.package_root = |custody|::TextSpan { start: 0, len: 2 };
 
-    mutable tables: |trees|::SyntaxTreeTables;
+    mutable tables: |trees|::SyntaxTreeTables = create_tables();
     |trees|::clear(@mutable tables);
     _ = |retained|::owner_retain(@mutable tables.text, 7, 0, 74);
     let first: |syntax|::PageHandleSpan = |syntax|::PageHandleSpan {
@@ -231,7 +269,7 @@ public machine test_field_type_uses_the_imported_record_declaration(
         count: 1
     };
     let definition: |decl|::DataDefinition = |decl|::DataDefinition { is_public: true, name: name(41, 47), members: first, .. };
-    tables.type_references.names[0] = name(65, 71);
+    |types|::tref_names_set(@mutable tables.type_references, 0, name(65, 71));
     tables.type_references.used = 1;
     let reference: |syntax|::PageHandle = |types|::insert(
         @mutable tables.type_references,
@@ -241,15 +279,19 @@ public machine test_field_type_uses_the_imported_record_declaration(
         }
     );
     tables.data_member_count = 1;
-    tables.data_members[0] = |decl|::DataMember::Field {
-        value: |decl|::DataField { name: name(50, 56), type_reference: reference, .. }
-    };
+    |trees|::tables_data_members_set(
+        @mutable tables,
+        0,
+        |decl|::DataMember::Field {
+            value: |decl|::DataField { name: name(50, 56), type_reference: reference, .. }
+        }
+    );
 
     let owner: u32 = insert(product, "Packet", |symbols|::ROOT_SYMBOL, |symbols|::KIND_DATA, 1, 41);
     let field: u32 = insert(product, "header", owner, |symbols|::KIND_FIELD, 0, 50);
     let scope: u32 = |symbols|::insert_symbol_raw(product, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
     let record: u32 = insert(product, "Header", scope, |symbols|::KIND_DATA, 0, 12);
-    mutable typed: |typing|::TypedSyntaxSideTable;
+    mutable typed: |typing|::TypedSyntaxSideTable = create_typed();
     |typing|::init_typed_side_table(@mutable typed);
     check(scope > |symbols|::ROOT_SYMBOL && (scope as u64) <= product.module_filename.length && reference.arena_index == 1);
     check(owner > 0 && (owner as u64) <= typed.sym_types.length && field > 0 && (field as u64) <= typed.sym_types.length);
@@ -259,7 +301,7 @@ public machine test_field_type_uses_the_imported_record_declaration(
     product.active_module = |symbols|::ROOT_SYMBOL;
     product.has_file_selection = true;
     product.file_alias_count = 1;
-    product.file_aliases[0] = |symbols|::FileAlias {
+    mutable file_alias: |symbols|::FileAlias = |symbols|::FileAlias {
         importer: 4,
         name: alias,
         scope: scope,
@@ -267,13 +309,14 @@ public machine test_field_type_uses_the_imported_record_declaration(
         generation: 7,
         ..
     };
-    product.module_filename[(scope - 1) as u64] = filename;
-    product.type_syms[0] = record;
+    |symbols|::file_aliases_set(product, 0, file_alias);
+    |symbols|::module_filename_set(product, (scope - 1) as u64, filename);
+    |symbols|::type_syms_set(product, 0, record);
     let value: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_DATA, record, 0, 0);
-    typed.type_ref_types[0] = value;
-    typed.sym_types[(record - 1) as u64] = value;
-    typed.sym_types[(field - 1) as u64] = value;
-    typed.sym_types[(owner - 1) as u64] = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_DATA, owner, 0, 0);
+    |typing|::type_ref_types_set(@mutable typed, 0, value);
+    |typing|::sym_types_set(@mutable typed, (record - 1) as u64, value);
+    |typing|::sym_types_set(@mutable typed, (field - 1) as u64, value);
+    |typing|::sym_types_set(@mutable typed, (owner - 1) as u64, |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_DATA, owner, 0, 0));
 
     mutable rows: [|answers|::Declaration; 3];
     mutable arena: [u8; 1024];
@@ -286,15 +329,23 @@ public machine test_field_type_uses_the_imported_record_declaration(
         "named(name(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(types/header.omg::Header\\)\\)))"
     ));
 
-    product.file_aliases[0].same_instance = false;
+    file_alias = |symbols|::file_aliases_get(product, 0);
+    file_alias.same_instance = false;
+    |symbols|::file_aliases_set(product, 0, file_alias);
     check(|identities|::prepare_member(@file, pool, product, @typed, @tables, definition, field, @mutable rows[..], @mutable arena[..]) == 0);
     check(rows[0].symbol == 0 && rows[1].symbol == 0);
-    product.file_aliases[0].same_instance = true;
-    product.file_aliases[0].importer = 3;
+    file_alias = |symbols|::file_aliases_get(product, 0);
+    file_alias.same_instance = true;
+    file_alias.importer = 3;
+    |symbols|::file_aliases_set(product, 0, file_alias);
     check(|identities|::prepare_member(@file, pool, product, @typed, @tables, definition, field, @mutable rows[..], @mutable arena[..]) == 0);
-    product.file_aliases[0].importer = 4;
-    product.type_syms[0] = owner;
+    file_alias = |symbols|::file_aliases_get(product, 0);
+    file_alias.importer = 4;
+    |symbols|::file_aliases_set(product, 0, file_alias);
+    |symbols|::type_syms_set(product, 0, owner);
     check(|identities|::prepare_member(@file, pool, product, @typed, @tables, definition, field, @mutable rows[..], @mutable arena[..]) == 0);
+    |typing|::typed_syntax_side_table_release(move typed);
+    |trees|::syntax_tree_tables_release(move tables);
 }
 
 // Payload slot zero belongs to another declaration. The queried field
@@ -303,6 +354,7 @@ public machine test_case_field_uses_its_own_payload_and_typed_identity(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies QueryIdentityTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     let pool: @[u8] = "/p/tables.omgpublic data Result { case Empty; case Ok(seed: address, value: address); }";
     mutable file: |custody|::SourceFile;
@@ -315,7 +367,7 @@ public machine test_case_field_uses_its_own_payload_and_typed_identity(
     file.path = |custody|::TextSpan { start: 0, len: 13 };
     file.package_root = |custody|::TextSpan { start: 0, len: 2 };
 
-    mutable tables: |trees|::SyntaxTreeTables;
+    mutable tables: |trees|::SyntaxTreeTables = create_tables();
     |trees|::clear(@mutable tables);
     _ = |retained|::owner_retain(@mutable tables.text, 7, 0, 74);
     let first: |syntax|::PageHandleSpan = |syntax|::PageHandleSpan {
@@ -327,19 +379,27 @@ public machine test_case_field_uses_its_own_payload_and_typed_identity(
     mutable payload: |syntax|::PageHandleSpan = definition.members;
     payload.start.arena_index = 2;
     tables.data_member_count = 2;
-    tables.data_members[0] = |decl|::DataMember::Variant {
-        name: name(26, 31),
-        identity: |numbers|::OptU64 { .. },
-        payload: |syntax|::PageHandleSpan { .. },
-        retired: |syntax|::PageHandleSpan { .. }
-    };
-    tables.data_members[1] = |decl|::DataMember::Variant {
-        name: name(38, 40),
-        identity: |numbers|::OptU64 { .. },
-        payload: payload,
-        retired: |syntax|::PageHandleSpan { .. }
-    };
-    tables.type_references.names[0] = name(63, 70);
+    |trees|::tables_data_members_set(
+        @mutable tables,
+        0,
+        |decl|::DataMember::Variant {
+            name: name(26, 31),
+            identity: |numbers|::OptU64 { .. },
+            payload: |syntax|::PageHandleSpan { .. },
+            retired: |syntax|::PageHandleSpan { .. }
+        }
+    );
+    |trees|::tables_data_members_set(
+        @mutable tables,
+        1,
+        |decl|::DataMember::Variant {
+            name: name(38, 40),
+            identity: |numbers|::OptU64 { .. },
+            payload: payload,
+            retired: |syntax|::PageHandleSpan { .. }
+        }
+    );
+    |types|::tref_names_set(@mutable tables.type_references, 0, name(63, 70));
     tables.type_references.used = 1;
     let reference: |syntax|::PageHandle = |types|::insert(
         @mutable tables.type_references,
@@ -347,8 +407,8 @@ public machine test_case_field_uses_its_own_payload_and_typed_identity(
         |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: first,.. } }
     );
     tables.payload_field_count = 3;
-    tables.payload_fields[1] = |decl|::DataField { name: name(41, 45), type_reference: reference, .. };
-    tables.payload_fields[2] = |decl|::DataField { name: name(56, 61), type_reference: reference, .. };
+    |trees|::tables_payload_fields_set(@mutable tables, 1, |decl|::DataField { name: name(41, 45), type_reference: reference,.. });
+    |trees|::tables_payload_fields_set(@mutable tables, 2, |decl|::DataField { name: name(56, 61), type_reference: reference,.. });
     let owner: u32 = insert(product, "Result", |symbols|::ROOT_SYMBOL, |symbols|::KIND_DATA, 0, 12);
     let variant: u32 = insert(product, "Ok", owner, |symbols|::KIND_VARIANT, 1, 38);
     let field: u32 = insert(product, "value", variant, |symbols|::KIND_FIELD, 2, 56);
@@ -358,20 +418,20 @@ public machine test_case_field_uses_its_own_payload_and_typed_identity(
         |symbols|::lookup_name_id(@product.names, "address"),
         |symbols|::KIND_BUILTIN_TYPE
     );
-    mutable typed: |typing|::TypedSyntaxSideTable;
+    mutable typed: |typing|::TypedSyntaxSideTable = create_typed();
     |typing|::init_typed_side_table(@mutable typed);
     check(builtin > 0 && (builtin as u64) <= typed.sym_types.length && reference.arena_index == 1);
     check(owner > 0 && (owner as u64) <= typed.sym_types.length && field > 0 && (field as u64) <= typed.sym_types.length);
     check(variant > 0 && (variant as u64) <= typed.sym_types.length && (variant as u64) <= typed.variant_owner.length && (variant as u64) <= typed.variant_arity.length);
-    product.type_syms[0] = builtin;
+    |symbols|::type_syms_set(product, 0, builtin);
     let data_type: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_DATA, owner, 0, 0);
-    typed.sym_types[(builtin - 1) as u64] = |typing|::TYPE_ADDRESS;
-    typed.sym_types[(owner - 1) as u64] = data_type;
-    typed.sym_types[(variant - 1) as u64] = data_type;
-    typed.variant_owner[(variant - 1) as u64] = owner;
-    typed.variant_arity[(variant - 1) as u64] = 2;
-    typed.sym_types[(field - 1) as u64] = |typing|::TYPE_ADDRESS;
-    typed.type_ref_types[0] = |typing|::TYPE_ADDRESS;
+    |typing|::sym_types_set(@mutable typed, (builtin - 1) as u64, |typing|::TYPE_ADDRESS);
+    |typing|::sym_types_set(@mutable typed, (owner - 1) as u64, data_type);
+    |typing|::sym_types_set(@mutable typed, (variant - 1) as u64, data_type);
+    |typing|::variant_owner_set(@mutable typed, (variant - 1) as u64, owner);
+    |typing|::variant_arity_set(@mutable typed, (variant - 1) as u64, 2);
+    |typing|::sym_types_set(@mutable typed, (field - 1) as u64, |typing|::TYPE_ADDRESS);
+    |typing|::type_ref_types_set(@mutable typed, 0, |typing|::TYPE_ADDRESS);
 
     mutable rows: [|answers|::Declaration; 3];
     mutable arena: [u8; 512];
@@ -383,21 +443,27 @@ public machine test_case_field_uses_its_own_payload_and_typed_identity(
     check(equal(@arena[..], rows[2].qualified_type, "named(name(compiler-type\\(atom\\(address\\)\\)))"));
     check(|identities|::prepare_member(@file, pool, product, @typed, @tables, definition, field, @mutable rows[..], @mutable arena[..20]) == 0);
     check(rows[0].symbol == 0 && rows[1].symbol == 0 && rows[2].symbol == 0);
-    typed.variant_owner[(variant - 1) as u64] = 0;
+    |typing|::variant_owner_set(@mutable typed, (variant - 1) as u64, 0);
     check(|identities|::prepare_member(@file, pool, product, @typed, @tables, definition, field, @mutable rows[..], @mutable arena[..]) == 0);
-    typed.variant_owner[(variant - 1) as u64] = owner;
-    typed.sym_types[(field - 1) as u64] = |typing|::TYPE_U64;
+    |typing|::variant_owner_set(@mutable typed, (variant - 1) as u64, owner);
+    |typing|::sym_types_set(@mutable typed, (field - 1) as u64, |typing|::TYPE_U64);
     check(|identities|::prepare_member(@file, pool, product, @typed, @tables, definition, field, @mutable rows[..], @mutable arena[..]) == 0);
-    typed.sym_types[(field - 1) as u64] = |typing|::TYPE_ADDRESS;
+    |typing|::sym_types_set(@mutable typed, (field - 1) as u64, |typing|::TYPE_ADDRESS);
     tables.payload_field_count = 2;
     check(|identities|::prepare_member(@file, pool, product, @typed, @tables, definition, field, @mutable rows[..], @mutable arena[..]) == 0);
     tables.payload_field_count = 3;
     payload.start.generation = 8;
-    tables.data_members[1] = |decl|::DataMember::Variant {
-        name: name(38, 40),
-        identity: |numbers|::OptU64 { .. },
-        payload: payload,
-        retired: |syntax|::PageHandleSpan { .. }
-    };
+    |trees|::tables_data_members_set(
+        @mutable tables,
+        1,
+        |decl|::DataMember::Variant {
+            name: name(38, 40),
+            identity: |numbers|::OptU64 { .. },
+            payload: payload,
+            retired: |syntax|::PageHandleSpan { .. }
+        }
+    );
     check(|identities|::prepare_member(@file, pool, product, @typed, @tables, definition, field, @mutable rows[..], @mutable arena[..]) == 0);
+    |typing|::typed_syntax_side_table_release(move typed);
+    |trees|::syntax_tree_tables_release(move tables);
 }

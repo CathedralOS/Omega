@@ -1,5 +1,7 @@
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
 use {lowered_program_names}/publication_facts.omg as published;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use product/queries/query_applications.omg as applications;
 use product/queries/query_nominal.omg as nominal_type;
 use {psi_application_identity}/encoding.omg;
@@ -25,7 +27,56 @@ public trait QuerySignatureTests {
     machine run(
         product: @mutable |symbols|::ResolvedSyntaxSideTable
     )
+        reaches |os_vm|::OsPageMemory
         crashes? Trap;
+}
+
+machine create_tables(
+) -> |trees|::SyntaxTreeTables
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables } -> move tables,
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+machine create_typed(
+) -> |typing|::TypedSyntaxSideTable
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    match |typing|::typed_syntax_side_table_create() {
+        |typing|::TypedSyntaxSideTableCreateOutcome::Ok { typed } -> move typed,
+        |typing|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+machine create_machine_page(
+) -> |machines|::MachinePage
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    match |machines|::machine_page_create() {
+        |machines|::MachinePageCreateOutcome::Ok { value } -> move value,
+        |machines|::MachinePageCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    }
+}
+
+machine create_parameter_page(
+) -> |machines|::ParameterPage
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    match |machines|::parameter_page_create() {
+        |machines|::ParameterPageCreateOutcome::Ok { value } -> move value,
+        |machines|::ParameterPageCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    }
 }
 
 machine check(
@@ -75,6 +126,7 @@ public machine test_declared_boundary_signature_and_formal(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies QuerySignatureTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     check_formal(product, false, false);
 }
@@ -83,6 +135,7 @@ public machine test_declared_builtin_references(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies QuerySignatureTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     check_formal(product, true, false);
 }
@@ -91,6 +144,7 @@ public machine test_formal_description_does_not_require_call_admission(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies QuerySignatureTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     check_formal(product, true, true);
 }
@@ -100,6 +154,7 @@ machine check_formal(
     borrowed: bool8,
     stack_clause: bool8
 )
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     let pool: @[u8] = match {
         stack_clause ->
@@ -125,7 +180,7 @@ machine check_formal(
     file.path = |custody|::TextSpan { start: 0, len: 11 };
     file.package_root = |custody|::TextSpan { start: 0, len: 2 };
 
-    mutable tables: |trees|::SyntaxTreeTables;
+    mutable tables: |trees|::SyntaxTreeTables = create_tables();
     |trees|::clear(@mutable tables);
     _ = |retained|::owner_retain(@mutable tables.text, 7, 0, length);
     let first: |syntax|::PageHandleSpan = |syntax|::PageHandleSpan {
@@ -144,19 +199,28 @@ machine check_formal(
     definition.machines.count = 2;
     mutable members: [|ids|::Identifier; 2];
     members[1] = name(70, 73);
-    mutable page: |machines|::MachinePage;
+    mutable page: |machines|::MachinePage = create_machine_page();
     page.used = 2;
-    page.items[1] = |machines|::Machine { bodyless: true, path: second, parameters: second, .. };
-    page.items[1].parameters.count = 2;
+    mutable entry_machine: |machines|::Machine = |machines|::Machine { bodyless: true, path: second, parameters: second, .. };
+    entry_machine.parameters.count = 2;
+    |machines|::mach_items_set(@mutable page, 1, entry_machine);
     tables.type_references.used = 2;
-    tables.type_references.names[0] = match borrowed {
-        true -> name(81, 88),
-        false -> name(80, 87)
-    };
-    tables.type_references.names[1] = match borrowed {
-        true -> name(105, 108),
-        false -> name(95, 98)
-    };
+    |types|::tref_names_set(
+        @mutable tables.type_references,
+        0,
+        match borrowed {
+            true -> name(81, 88),
+            false -> name(80, 87)
+        }
+    );
+    |types|::tref_names_set(
+        @mutable tables.type_references,
+        1,
+        match borrowed {
+            true -> name(105, 108),
+            false -> name(95, 98)
+        }
+    );
     let left: |syntax|::PageHandle = |types|::insert(
         @mutable tables.type_references,
         7,
@@ -167,14 +231,10 @@ machine check_formal(
         7,
         |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: second,.. } }
     );
-    mutable parameters: |machines|::ParameterPage;
+    mutable parameters: |machines|::ParameterPage = create_parameter_page();
     parameters.used = 3;
-    parameters.items[1] = |machines|::StateParameterNode { name: name(74, 78), type_reference: left, .. };
-    parameters.items[2] = |machines|::StateParameterNode {
-        name: name(position, position +| 4),
-        type_reference: right,
-        ..
-    };
+    |machines|::param_items_set(@mutable parameters, 1, |machines|::StateParameterNode { name: name(74, 78), type_reference: left,.. });
+    |machines|::param_items_set(@mutable parameters, 2, |machines|::StateParameterNode { name: name(position, position +| 4), type_reference: right,.. });
 
     let owner: u32 = insert(product, "Ops", |symbols|::ROOT_SYMBOL, |symbols|::KIND_TRAIT, 0, 22);
     let requirement: u32 = insert(product, "run", owner, |symbols|::KIND_STATE, 1, 70);
@@ -192,7 +252,7 @@ machine check_formal(
         |symbols|::lookup_name_id(@product.names, "u64"),
         |symbols|::KIND_BUILTIN_TYPE
     );
-    mutable typed: |typing|::TypedSyntaxSideTable;
+    mutable typed: |typing|::TypedSyntaxSideTable = create_typed();
     |typing|::init_typed_side_table(@mutable typed);
     check(left.arena_index == 1 && right.arena_index == 2);
     check(owner > 0 && (owner as u64) <= |symbols|::MAX_SYMBOLS && requirement > 0 && (requirement as u64) <= |symbols|::MAX_SYMBOLS);
@@ -200,18 +260,20 @@ machine check_formal(
     check(seed > 0 && (seed as u64) <= typed.sym_types.length && formal > 0 && (formal as u64) <= typed.sym_types.length);
     check(number > 0 && (number as u64) <= typed.sym_types.length && address_id > 0 && (address_id as u64) <= typed.sym_types.length);
     let index: u64 = (requirement - 1) as u64;
-    product.symbol_is_boundary_trait[(owner - 1) as u64] = true;
-    product.machine_name_spans[index] = members[1].source_span;
-    product.machine_overloads[index].parameters = 2;
-    product.machine_overloads[index].parameter_count = 2;
-    product.type_syms[0] = address_id;
-    product.type_syms[1] = number;
-    typed.sym_types[(address_id - 1) as u64] = |typing|::TYPE_ADDRESS;
-    typed.sym_types[(number - 1) as u64] = |typing|::TYPE_U64;
-    typed.sym_types[(seed - 1) as u64] = |typing|::TYPE_ADDRESS;
-    typed.sym_types[(formal - 1) as u64] = |typing|::TYPE_U64;
-    typed.type_ref_types[0] = |typing|::TYPE_ADDRESS;
-    typed.type_ref_types[1] = |typing|::TYPE_U64;
+    |symbols|::symbol_is_boundary_trait_set(product, (owner - 1) as u64, true);
+    |symbols|::machine_name_spans_set(product, index, members[1].source_span);
+    mutable req_overload: |symbols|::MachineOverload = |symbols|::machine_overloads_get(product, index);
+    req_overload.parameters = 2;
+    req_overload.parameter_count = 2;
+    |symbols|::machine_overloads_set(product, index, req_overload);
+    |symbols|::type_syms_set(product, 0, address_id);
+    |symbols|::type_syms_set(product, 1, number);
+    |typing|::sym_types_set(@mutable typed, (address_id - 1) as u64, |typing|::TYPE_ADDRESS);
+    |typing|::sym_types_set(@mutable typed, (number - 1) as u64, |typing|::TYPE_U64);
+    |typing|::sym_types_set(@mutable typed, (seed - 1) as u64, |typing|::TYPE_ADDRESS);
+    |typing|::sym_types_set(@mutable typed, (formal - 1) as u64, |typing|::TYPE_U64);
+    |typing|::type_ref_types_set(@mutable typed, 0, |typing|::TYPE_ADDRESS);
+    |typing|::type_ref_types_set(@mutable typed, 1, |typing|::TYPE_U64);
     match borrowed {
         true -> {
             let shared: |syntax|::PageHandle = |types|::insert(
@@ -233,31 +295,161 @@ machine check_formal(
                 }
             );
             check(shared.arena_index == 3 && exclusive.arena_index == 4);
-            parameters.items[1].type_reference = shared;
-            parameters.items[2].type_reference = exclusive;
-            parameters.items[2].is_mutable = true;
+            mutable seed_param: |machines|::StateParameterNode = |machines|::param_items_get(@parameters, 1);
+            seed_param.type_reference = shared;
+            |machines|::param_items_set(@mutable parameters, 1, seed_param);
+            mutable formal_param: |machines|::StateParameterNode = |machines|::param_items_get(@parameters, 2);
+            formal_param.type_reference = exclusive;
+            formal_param.is_mutable = true;
+            |machines|::param_items_set(@mutable parameters, 2, formal_param);
             let input: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_REFERENCE, |typing|::TYPE_ADDRESS, |typing|::REF_ACCESS_SHARED, 0);
             let destination: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_REFERENCE, |typing|::TYPE_U64, |typing|::REF_ACCESS_MUTABLE, 0);
-            typed.type_ref_types[2] = input;
-            typed.type_ref_types[3] = destination;
-            typed.sym_types[(seed - 1) as u64] = input;
-            typed.sym_types[(formal - 1) as u64] = destination;
+            |typing|::type_ref_types_set(@mutable typed, 2, input);
+            |typing|::type_ref_types_set(@mutable typed, 3, destination);
+            |typing|::sym_types_set(@mutable typed, (seed - 1) as u64, input);
+            |typing|::sym_types_set(@mutable typed, (formal - 1) as u64, destination);
+            check_formal_stack(
+                product,
+                borrowed,
+                stack_clause,
+                pool,
+                file,
+                definition,
+                @members[..],
+                owner,
+                index,
+                seed,
+                formal,
+                right,
+                move tables,
+                move page,
+                move parameters,
+                move typed
+            );
         },
-        false -> {}
+        false ->
+            check_formal_stack(
+                product,
+                borrowed,
+                stack_clause,
+                pool,
+                file,
+                definition,
+                @members[..],
+                owner,
+                index,
+                seed,
+                formal,
+                right,
+                move tables,
+                move page,
+                move parameters,
+                move typed
+            )
     };
+}
+
+machine check_formal_stack(
+    product: @mutable |symbols|::ResolvedSyntaxSideTable,
+    borrowed: bool8,
+    stack_clause: bool8,
+    pool: @[u8],
+    file: |custody|::SourceFile,
+    definition: |machines|::TraitDefinition,
+    members: @[|ids|::Identifier],
+    owner: u32,
+    index: u64,
+    seed: u32,
+    formal: u32,
+    right: |syntax|::PageHandle,
+    tables: |trees|::SyntaxTreeTables,
+    page: |machines|::MachinePage,
+    parameters: |machines|::ParameterPage,
+    typed: |typing|::TypedSyntaxSideTable
+)
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    mutable tables_mut: |trees|::SyntaxTreeTables = move tables;
+    mutable page_mut: |machines|::MachinePage = move page;
+    mutable parameters_mut: |machines|::ParameterPage = move parameters;
+    mutable typed_mut: |typing|::TypedSyntaxSideTable = move typed;
     match stack_clause {
         true -> {
-            page.items[1].admitted_same_stack_bytes = 32;
-            check(typed.boundary_owner[index] == 0);
+            mutable stacked_machine: |machines|::Machine = |machines|::mach_items_get(@page_mut, 1);
+            stacked_machine.admitted_same_stack_bytes = 32;
+            |machines|::mach_items_set(@mutable page_mut, 1, stacked_machine);
+            check(|typing|::boundary_owner_get(@typed_mut, index) == 0);
+            check_formal_verify(
+                product,
+                borrowed,
+                stack_clause,
+                pool,
+                file,
+                definition,
+                members,
+                owner,
+                index,
+                seed,
+                formal,
+                right,
+                move tables_mut,
+                move page_mut,
+                move parameters_mut,
+                move typed_mut
+            );
         },
         false -> {
-            typed.boundary_owner[index] = owner;
+            |typing|::boundary_owner_set(@mutable typed_mut, index, owner);
+            check_formal_verify(
+                product,
+                borrowed,
+                stack_clause,
+                pool,
+                file,
+                definition,
+                members,
+                owner,
+                index,
+                seed,
+                formal,
+                right,
+                move tables_mut,
+                move page_mut,
+                move parameters_mut,
+                move typed_mut
+            );
         }
     };
+}
+
+machine check_formal_verify(
+    product: @mutable |symbols|::ResolvedSyntaxSideTable,
+    borrowed: bool8,
+    stack_clause: bool8,
+    pool: @[u8],
+    file: |custody|::SourceFile,
+    definition: |machines|::TraitDefinition,
+    members: @[|ids|::Identifier],
+    owner: u32,
+    index: u64,
+    seed: u32,
+    formal: u32,
+    right: |syntax|::PageHandle,
+    tables_in: |trees|::SyntaxTreeTables,
+    page_in: |machines|::MachinePage,
+    parameters_in: |machines|::ParameterPage,
+    typed_in: |typing|::TypedSyntaxSideTable
+)
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    mutable tables: |trees|::SyntaxTreeTables = move tables_in;
+    mutable page: |machines|::MachinePage = move page_in;
+    mutable parameters: |machines|::ParameterPage = move parameters_in;
+    mutable typed: |typing|::TypedSyntaxSideTable = move typed_in;
     typed.pool.args_count = 3;
-    typed.pool.args[1] = typed.sym_types[(seed - 1) as u64];
-    typed.pool.args[2] = typed.sym_types[(formal - 1) as u64];
-    typed.sym_types[index] = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_MACHINE, 1, 2, |typing|::TYPE_UNIT);
+    |typing|::pool_args_set(@mutable typed.pool, 1, |typing|::sym_types_get(@typed, (seed - 1) as u64));
+    |typing|::pool_args_set(@mutable typed.pool, 2, |typing|::sym_types_get(@typed, (formal - 1) as u64));
+    |typing|::sym_types_set(@mutable typed, index, |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_MACHINE, 1, 2, |typing|::TYPE_UNIT));
 
     mutable build: |custody|::SourceFile = file;
     build.source_id.index = 3;
@@ -362,7 +554,7 @@ machine check_formal(
         @mutable arena[..48]
     ));
     check(rows[0].symbol == 0 && rows[1].symbol == 0 && rows[2].symbol == 0);
-    typed.pool.args[1] = |typing|::TYPE_U64;
+    |typing|::pool_args_set(@mutable typed.pool, 1, |typing|::TYPE_U64);
     check(!|signatures|::prepare(
         @file,
         pool,
@@ -377,8 +569,10 @@ machine check_formal(
         @mutable rows[..],
         @mutable arena[..]
     ));
-    typed.pool.args[1] = typed.sym_types[(seed - 1) as u64];
-    page.items[1].parameters.start.generation = 8;
+    |typing|::pool_args_set(@mutable typed.pool, 1, |typing|::sym_types_get(@typed, (seed - 1) as u64));
+    mutable mutated_machine: |machines|::Machine = |machines|::mach_items_get(@page, 1);
+    mutated_machine.parameters.start.generation = 8;
+    |machines|::mach_items_set(@mutable page, 1, mutated_machine);
     check(!|signatures|::prepare(
         @file,
         pool,
@@ -393,8 +587,12 @@ machine check_formal(
         @mutable rows[..],
         @mutable arena[..]
     ));
-    page.items[1].parameters.start.generation = 7;
-    parameters.items[2].is_erased = true;
+    mutated_machine = |machines|::mach_items_get(@page, 1);
+    mutated_machine.parameters.start.generation = 7;
+    |machines|::mach_items_set(@mutable page, 1, mutated_machine);
+    mutable mutated_param: |machines|::StateParameterNode = |machines|::param_items_get(@parameters, 2);
+    mutated_param.is_erased = true;
+    |machines|::param_items_set(@mutable parameters, 2, mutated_param);
     check(!|signatures|::prepare(
         @file,
         pool,
@@ -409,7 +607,9 @@ machine check_formal(
         @mutable rows[..],
         @mutable arena[..]
     ));
-    parameters.items[2].is_erased = false;
+    mutated_param = |machines|::param_items_get(@parameters, 2);
+    mutated_param.is_erased = false;
+    |machines|::param_items_set(@mutable parameters, 2, mutated_param);
     match borrowed {
         true -> {
             check(|signatures|::prepare(
@@ -427,12 +627,16 @@ machine check_formal(
                 @mutable arena[..]
             ));
             check(equal(@arena[..], rows[2].qualified_type, "ref(named(name(compiler-type\\(atom\\(address\\)\\))),elided-region)"));
-            let saved: |types|::TypeReferenceNode = tables.type_references.nodes[3];
-            tables.type_references.nodes[3] = |types|::TypeReferenceNode::Reference {
-                referee: right,
-                access: |typing|::REF_ACCESS_SHARED as u8,
-                lifetime: |ids|::ident_missing()
-            };
+            let saved: |types|::TypeReferenceNode = |types|::tref_nodes_get(@tables.type_references, 3);
+            |types|::tref_nodes_set(
+                @mutable tables.type_references,
+                3,
+                |types|::TypeReferenceNode::Reference {
+                    referee: right,
+                    access: |typing|::REF_ACCESS_SHARED as u8,
+                    lifetime: |ids|::ident_missing()
+                }
+            );
             check(!|signatures|::prepare(
                 @file,
                 pool,
@@ -447,11 +651,15 @@ machine check_formal(
                 @mutable rows[..],
                 @mutable arena[..]
             ));
-            tables.type_references.nodes[3] = |types|::TypeReferenceNode::Reference {
-                referee: right,
-                access: |typing|::REF_ACCESS_MUTABLE as u8,
-                lifetime: name(70, 73)
-            };
+            |types|::tref_nodes_set(
+                @mutable tables.type_references,
+                3,
+                |types|::TypeReferenceNode::Reference {
+                    referee: right,
+                    access: |typing|::REF_ACCESS_MUTABLE as u8,
+                    lifetime: name(70, 73)
+                }
+            );
             check(!|signatures|::prepare(
                 @file,
                 pool,
@@ -466,31 +674,75 @@ machine check_formal(
                 @mutable rows[..],
                 @mutable arena[..]
             ));
-            tables.type_references.nodes[3] = saved;
+            |types|::tref_nodes_set(@mutable tables.type_references, 3, saved);
+            check_formal_mismatch(
+                @file,
+                pool,
+                product,
+                index,
+                definition,
+                members,
+                selected,
+                @mutable rows[..],
+                @mutable arena[..],
+                move tables,
+                move page,
+                move parameters,
+                move typed
+            );
         },
-        false -> {}
+        false ->
+            check_formal_mismatch(
+                @file,
+                pool,
+                product,
+                index,
+                definition,
+                members,
+                selected,
+                @mutable rows[..],
+                @mutable arena[..],
+                move tables,
+                move page,
+                move parameters,
+                move typed
+            )
     };
-    product.machine_name_spans[index].source_id = 3;
-    check(!|signatures|::prepare(
-        @file,
-        pool,
-        product,
-        @typed,
-        @tables,
-        definition,
-        @page,
-        @parameters,
-        @members[..],
-        selected,
-        @mutable rows[..],
-        @mutable arena[..]
-    ));
+}
+
+machine check_formal_mismatch(
+    file: @|custody|::SourceFile,
+    pool: @[u8],
+    product: @mutable |symbols|::ResolvedSyntaxSideTable,
+    index: u64,
+    definition: |machines|::TraitDefinition,
+    members: @[|ids|::Identifier],
+    selected: u32,
+    rows: @mutable [|answers|::Declaration],
+    arena: @mutable [u8],
+    tables: |trees|::SyntaxTreeTables,
+    page: |machines|::MachinePage,
+    parameters: |machines|::ParameterPage,
+    typed: |typing|::TypedSyntaxSideTable
+)
+    requires rows.length >= 3
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    mutable machine_span: |syntax|::SyntaxSourceSpan = |symbols|::machine_name_spans_get(product, index);
+    machine_span.source_id = 3;
+    |symbols|::machine_name_spans_set(product, index, machine_span);
+    check(!|signatures|::prepare(file, pool, product, @typed, @tables, definition, @page, @parameters, members, selected, rows, arena));
+    |typing|::typed_syntax_side_table_release(move typed);
+    |machines|::parameter_page_release(move parameters);
+    |machines|::machine_page_release(move page);
+    |trees|::syntax_tree_tables_release(move tables);
 }
 
 public machine test_parameter_uses_the_declaring_file_across_aliases(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies QuerySignatureTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     mutable file: |custody|::SourceFile;
     file.origin = |custody|::SOURCE_ORIGIN_USER;
@@ -498,14 +750,14 @@ public machine test_parameter_uses_the_declaring_file_across_aliases(
     file.source_id.index = 4;
     file.has_package_identity = true;
     file.package_identity.digest[0] = 1;
-    mutable tables: |trees|::SyntaxTreeTables;
+    mutable tables: |trees|::SyntaxTreeTables = create_tables();
     |trees|::clear(@mutable tables);
     let path: |syntax|::PageHandleSpan = |syntax|::PageHandleSpan {
         start: |syntax|::PageHandle { arena_index: 1, generation: 7 },
         count: 1
     };
     tables.type_references.used = 1;
-    tables.type_references.names[0] = name(15, 21);
+    |types|::tref_names_set(@mutable tables.type_references, 0, name(15, 21));
     let ref_id: |syntax|::PageHandle = |types|::insert(
         @mutable tables.type_references,
         7,
@@ -513,7 +765,7 @@ public machine test_parameter_uses_the_declaring_file_across_aliases(
     );
     let scope: u32 = |symbols|::insert_symbol_raw(product, |symbols|::KIND_MODULE, |symbols|::SYMBOL_NONE, 0, false, 0, 0, 0);
     let record: u32 = insert(product, "Header", scope, |symbols|::KIND_DATA, 0, 12);
-    mutable typed: |typing|::TypedSyntaxSideTable;
+    mutable typed: |typing|::TypedSyntaxSideTable = create_typed();
     |typing|::init_typed_side_table(@mutable typed);
     check(scope > |symbols|::ROOT_SYMBOL && (scope as u64) <= product.module_filename.length);
     check(record > scope && (record as u64) <= typed.sym_types.length);
@@ -523,24 +775,27 @@ public machine test_parameter_uses_the_declaring_file_across_aliases(
     product.active_module = |symbols|::ROOT_SYMBOL;
     product.has_file_selection = true;
     product.file_alias_count = 1;
-    product.file_aliases[0] = |symbols|::FileAlias {
+    mutable file_alias: |symbols|::FileAlias = |symbols|::FileAlias {
         importer: 4,
         name: alias,
         scope: scope,
         same_instance: true,
         ..
     };
-    product.module_filename[slot] = imported;
-    product.type_syms[0] = record;
+    |symbols|::file_aliases_set(product, 0, file_alias);
+    |symbols|::module_filename_set(product, slot, imported);
+    |symbols|::type_syms_set(product, 0, record);
     let value: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_DATA, record, 0, 0);
-    typed.type_ref_types[0] = value;
-    typed.sym_types[(record - 1) as u64] = value;
+    |typing|::type_ref_types_set(@mutable typed, 0, value);
+    |typing|::sym_types_set(@mutable typed, (record - 1) as u64, value);
     mutable buffer: [u8; 512];
     mutable writer: |encoding|::Writer = |encoding|::start();
     let expected: @[u8] = "named(name(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(types/header.omg::Header\\)\\)))";
     let result: |records|::ByteSpan = |nominal_type|::parameter(@file, ref_id, 7, true, @tables, product, @typed, value, @mutable buffer[..], @mutable writer);
     check(equal(@buffer[..], result, expected));
-    product.file_aliases[0].name = |symbols|::intern_name(@mutable product.names, "other");
+    file_alias = |symbols|::file_aliases_get(product, 0);
+    file_alias.name = |symbols|::intern_name(@mutable product.names, "other");
+    |symbols|::file_aliases_set(product, 0, file_alias);
     writer = |encoding|::start();
     let ordinary: |records|::ByteSpan = |nominal_type|::parameter(
         @file,
@@ -556,17 +811,23 @@ public machine test_parameter_uses_the_declaring_file_across_aliases(
     );
     check(equal(@buffer[..], ordinary, expected));
 
-    product.file_aliases[0].same_instance = false;
+    file_alias = |symbols|::file_aliases_get(product, 0);
+    file_alias.same_instance = false;
+    |symbols|::file_aliases_set(product, 0, file_alias);
     check(|nominal_type|::parameter(@file, ref_id, 7, true, @tables, product, @typed, value, @mutable buffer[..], @mutable writer).len == 0);
-    product.file_aliases[0].same_instance = true;
-    product.module_filename[slot] = 0;
+    file_alias = |symbols|::file_aliases_get(product, 0);
+    file_alias.same_instance = true;
+    |symbols|::file_aliases_set(product, 0, file_alias);
+    |symbols|::module_filename_set(product, slot, 0);
     check(|nominal_type|::parameter(@file, ref_id, 7, true, @tables, product, @typed, value, @mutable buffer[..], @mutable writer).len == 0);
-    product.module_filename[slot] = imported;
-    product.type_syms[0] = scope;
+    |symbols|::module_filename_set(product, slot, imported);
+    |symbols|::type_syms_set(product, 0, scope);
     check(|nominal_type|::parameter(@file, ref_id, 7, true, @tables, product, @typed, value, @mutable buffer[..], @mutable writer).len == 0);
-    product.type_syms[0] = record;
+    |symbols|::type_syms_set(product, 0, record);
     file.has_package_identity = false;
     check(|nominal_type|::parameter(@file, ref_id, 7, true, @tables, product, @typed, value, @mutable buffer[..], @mutable writer).len == 0);
+    |typing|::typed_syntax_side_table_release(move typed);
+    |trees|::syntax_tree_tables_release(move tables);
 }
 
 // Product declarations may live in different files from their attachments.
@@ -575,6 +836,7 @@ public machine test_checked_parameter_domains_use_the_attachment_file(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies QuerySignatureTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     check_domains(product, false);
 }
@@ -583,6 +845,7 @@ public machine test_closed_alias_parameter_retains_its_installed_provider(
     product: @mutable |symbols|::ResolvedSyntaxSideTable
 )
     satisfies QuerySignatureTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     check_domains(product, true);
 }
@@ -591,6 +854,7 @@ machine check_domains(
     product: @mutable |symbols|::ResolvedSyntaxSideTable,
     wrapped: bool8
 )
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     let source: @[u8] = match wrapped {
         true -> "|doc|::Stored in |view|::Valid & |view|::Small",
@@ -603,16 +867,16 @@ machine check_domains(
     file.has_package_identity = true;
     file.package_identity.digest[0] = 1;
     file.source.len = source.length;
-    mutable tables: |trees|::SyntaxTreeTables;
+    mutable tables: |trees|::SyntaxTreeTables = create_tables();
     |trees|::clear(@mutable tables);
     let first: |syntax|::PageHandleSpan = |syntax|::PageHandleSpan {
         start: |syntax|::PageHandle { arena_index: 1, generation: 7 },
         count: 1
     };
     tables.type_references.used = 3;
-    tables.type_references.names[0] = name(7, 13);
-    tables.type_references.names[1] = name(25, 30);
-    tables.type_references.names[2] = name(41, 46);
+    |types|::tref_names_set(@mutable tables.type_references, 0, name(7, 13));
+    |types|::tref_names_set(@mutable tables.type_references, 1, name(25, 30));
+    |types|::tref_names_set(@mutable tables.type_references, 2, name(41, 46));
     let basic: |syntax|::PageHandle = |types|::insert(
         @mutable tables.type_references,
         7,
@@ -625,15 +889,20 @@ machine check_domains(
     mutable third: |syntax|::PageHandleSpan = first;
     third.start.arena_index = 3;
     tables.type_references.constraint_count = 3;
-    tables.type_references.constraints[0] = |types|::DomainConstraint {
+    let first_constraint: |types|::DomainConstraint = |types|::DomainConstraint {
         name: |types|::StaticName { qualifier: name(18, 22), path: second, .. },
         ..
     };
-    tables.type_references.constraints[1] = |types|::DomainConstraint {
-        name: |types|::StaticName { qualifier: name(34, 38), path: third, .. },
-        ..
-    };
-    tables.type_references.constraints[2] = tables.type_references.constraints[0];
+    |types|::tref_constraints_set(@mutable tables.type_references, 0, first_constraint);
+    |types|::tref_constraints_set(
+        @mutable tables.type_references,
+        1,
+        |types|::DomainConstraint {
+            name: |types|::StaticName { qualifier: name(34, 38), path: third, .. },
+            ..
+        }
+    );
+    |types|::tref_constraints_set(@mutable tables.type_references, 2, first_constraint);
     mutable span: |syntax|::PageHandleSpan = first;
     span.count = 3;
     let reference: |syntax|::PageHandle = |types|::insert(
@@ -652,50 +921,50 @@ machine check_domains(
     product.active_module = |symbols|::ROOT_SYMBOL;
     product.has_file_selection = true;
     product.file_alias_count = 2;
-    product.file_aliases[0] = |symbols|::FileAlias {
-        importer: 4,
-        name: doc,
-        scope: data_scope,
-        same_instance: true,
-        ..
-    };
-    product.file_aliases[1] = |symbols|::FileAlias {
+    |symbols|::file_aliases_set(product, 0, |symbols|::FileAlias { importer: 4, name: doc, scope: data_scope, same_instance: true,.. });
+    mutable view_alias: |symbols|::FileAlias = |symbols|::FileAlias {
         importer: 4,
         name: view,
         scope: view_scope,
         same_instance: true,
         ..
     };
+    |symbols|::file_aliases_set(product, 1, view_alias);
     check(data_scope > |symbols|::ROOT_SYMBOL && (data_scope as u64) <= product.module_filename.length);
     check(view_scope > data_scope && (view_scope as u64) <= product.module_filename.length);
-    product.module_filename[(data_scope - 1) as u64] = |symbols|::intern_name(@mutable product.names, "types/header.omg");
-    product.module_filename[(view_scope - 1) as u64] = |symbols|::intern_name(@mutable product.names, "checks/views.omg");
-    product.domain_count = 2;
-    product.domains[0] = |symbols|::MembershipDomain {
+    |symbols|::module_filename_set(product, (data_scope - 1) as u64, |symbols|::intern_name(@mutable product.names, "types/header.omg"));
+    |symbols|::module_filename_set(product, (view_scope - 1) as u64, |symbols|::intern_name(@mutable product.names, "checks/views.omg"));
+    let valid_domain: |symbols|::MembershipDomain = |symbols|::MembershipDomain {
         symbol: valid,
         owner_name: owner,
         owner_scope: data_scope,
         leaf_name: |symbols|::intern_name(@mutable product.names, "Valid"),
         ..
     };
-    product.domains[1] = |symbols|::MembershipDomain {
+    mutable small_domain: |symbols|::MembershipDomain = |symbols|::MembershipDomain {
         symbol: small,
         owner_name: owner,
         owner_scope: data_scope,
         leaf_name: |symbols|::intern_name(@mutable product.names, "Small"),
         ..
     };
-    mutable typed: |typing|::TypedSyntaxSideTable;
+    check(|symbols|::domain_push(product, valid_domain));
+    check(|symbols|::domain_push(product, small_domain));
+    mutable typed: |typing|::TypedSyntaxSideTable = create_typed();
     |typing|::init_typed_side_table(@mutable typed);
     check(record > 0 && (record as u64) <= typed.sym_types.length && basic.arena_index == 1 && reference.arena_index == 2);
     let value: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_DATA, record, 0, 0);
-    product.type_syms[0] = record;
-    typed.type_ref_types[0] = value;
-    typed.type_ref_types[1] = value;
-    typed.sym_types[(record - 1) as u64] = value;
+    |symbols|::type_syms_set(product, 0, record);
+    |typing|::type_ref_types_set(@mutable typed, 0, value);
+    |typing|::type_ref_types_set(@mutable typed, 1, value);
+    |typing|::sym_types_set(@mutable typed, (record - 1) as u64, value);
 
-    transition wrapped {
-        true -> check_provider(@file, source, basic, reference, @tables, product, @mutable typed, data_scope, value),
+    match wrapped {
+        true -> {
+            check_provider(@file, source, basic, reference, @tables, product, @mutable typed, data_scope, value);
+            |typing|::typed_syntax_side_table_release(move typed);
+            |trees|::syntax_tree_tables_release(move tables);
+        },
         false -> {
             mutable output: [u8; 2048];
             mutable writer: |encoding|::Writer = |encoding|::start();
@@ -737,27 +1006,39 @@ machine check_domains(
                 "constrained(named(name(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(types/header.omg::Header\\)\\))),declared-domain(name(package:0100000000000000000000000000000000000000000000000000000000000000:product::checks::Header::Small)),declared-domain(name(package:0100000000000000000000000000000000000000000000000000000000000000:product::checks::Header::Valid)))"
             ));
             writer = |encoding|::start();
-            product.domains[1].owner_scope = view_scope;
+            small_domain.owner_scope = view_scope;
+            let domain_rows: @mutable [|symbols|::MembershipDomain] = |dyn|::as_mut_slice::<|symbols|::MembershipDomain>(@mutable product.domains);
+            check(1u64 < domain_rows.length);
+            domain_rows[1] = small_domain;
             check(|applications|::parameter(@file, source, reference, 7, true, @tables, product, @typed, value, @mutable output[..], @mutable writer).len == 0);
             writer = |encoding|::start();
-            product.domains[1].owner_scope = data_scope;
-            product.file_aliases[1].same_instance = false;
+            small_domain.owner_scope = data_scope;
+            let restored_rows: @mutable [|symbols|::MembershipDomain] = |dyn|::as_mut_slice::<|symbols|::MembershipDomain>(@mutable product.domains);
+            check(1u64 < restored_rows.length);
+            restored_rows[1] = small_domain;
+            view_alias.same_instance = false;
+            |symbols|::file_aliases_set(product, 1, view_alias);
             check(|applications|::parameter(@file, source, reference, 7, true, @tables, product, @typed, value, @mutable output[..], @mutable writer).len == 0);
             writer = |encoding|::start();
-            product.file_aliases[1].same_instance = true;
-            tables.type_references.constraints[1].name.qualifier.source_gen = 6;
+            view_alias.same_instance = true;
+            |symbols|::file_aliases_set(product, 1, view_alias);
+            mutable mutated_constraint: |types|::DomainConstraint = |types|::tref_constraints_get(@tables.type_references, 1);
+            mutated_constraint.name.qualifier.source_gen = 6;
+            |types|::tref_constraints_set(@mutable tables.type_references, 1, mutated_constraint);
             check(|applications|::parameter(@file, source, reference, 7, true, @tables, product, @typed, value, @mutable output[..], @mutable writer).len == 0);
             // The parameter and Small live on the entry page. Both
             // attachments still belong to the imported Header.
             let local: @[u8] = "|doc|::Header in |view|::Valid & Small";
             file.source.len = local.length;
-            product.module_filename[0] = |symbols|::intern_name(@mutable product.names, "app/entry.omg");
-            tables.type_references.names[2] = name(33, 38);
-            tables.type_references.constraints[1].name = |types|::StaticName { path: third, .. };
+            |symbols|::module_filename_set(product, 0, |symbols|::intern_name(@mutable product.names, "app/entry.omg"));
+            |types|::tref_names_set(@mutable tables.type_references, 2, name(33, 38));
+            mutated_constraint = |types|::tref_constraints_get(@tables.type_references, 1);
+            mutated_constraint.name = |types|::StaticName { path: third, .. };
+            |types|::tref_constraints_set(@mutable tables.type_references, 1, mutated_constraint);
             writer = |encoding|::start();
             check(|applications|::parameter(@file, local, reference, 7, true, @tables, product, @typed, value, @mutable output[..], @mutable writer).len == 0);
             check(small > 0 && (small as u64) <= product.symbol_parent.length);
-            product.symbol_parent[(small - 1) as u64] = |symbols|::ROOT_SYMBOL;
+            |symbols|::symbol_parent_set(product, (small - 1) as u64, |symbols|::ROOT_SYMBOL);
             writer = |encoding|::start();
             let description: |records|::ByteSpan = |applications|::parameter(
                 @file,
@@ -796,8 +1077,10 @@ machine check_domains(
                 key,
                 "constrained(named(name(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(types/header.omg::Header\\)\\))),declared-domain(name(package:0100000000000000000000000000000000000000000000000000000000000000:product::app::Header::Small)),declared-domain(name(package:0100000000000000000000000000000000000000000000000000000000000000:product::checks::Header::Valid)))"
             ));
+            |typing|::typed_syntax_side_table_release(move typed);
+            |trees|::syntax_tree_tables_release(move tables);
         }
-    }
+    };
 }
 
 // Model the installed template CLayout<T> = LayoutStorage<T, CAbiPolicy<T>>.
@@ -823,28 +1106,37 @@ machine check_provider(
     let alias: u32 = insert(product, "Stored", data_scope, |symbols|::KIND_TYPE_ALIAS, 1, 62);
     check(library > |symbols|::ROOT_SYMBOL && (library as u64) <= product.module_is_toolchain.length);
     check(policy > |symbols|::ROOT_SYMBOL && (policy as u64) <= product.module_is_toolchain.length);
-    product.module_is_toolchain[(library -1) as u64] = true;
-    product.module_is_toolchain[(policy - 1) as u64] = true;
+    |symbols|::module_is_toolchain_set(product, (library -1) as u64, true);
+    |symbols|::module_is_toolchain_set(product, (policy - 1) as u64, true);
     check(owner > 0 && (owner as u64) <= product.type_parameters.length);
     check(required > 0 && (required as u64) <= product.type_parameters.length);
     check(template > 0 && (template as u64) <= product.type_parameters.length && (template as u64) <= product.provider_aliases.length);
     check(provider > 0 && (provider as u64) <= product.type_parameters.length);
     check(alias > 0 && (alias as u64) <= typed.sym_types.length && (alias as u64) <= typed.provider_alias_targets.length && (alias as u64) <= typed.direct_provider_targets.length);
-    product.type_parameters[(owner - 1) as u64].count = 2;
-    product.type_parameters[(required - 1) as u64].count = 1;
-    product.type_parameters[(template - 1) as u64].count = 1;
-    product.type_parameters[(provider - 1) as u64].count = 1;
-    product.provider_aliases[(template - 1) as u64] = |symbols|::ProviderAlias { owner: owner, provider: provider, requirement: required };
+    mutable owner_params: |syntax|::PageHandleSpan = |symbols|::type_parameters_get(product, (owner - 1) as u64);
+    owner_params.count = 2;
+    |symbols|::type_parameters_set(product, (owner - 1) as u64, owner_params);
+    mutable required_params: |syntax|::PageHandleSpan = |symbols|::type_parameters_get(product, (required - 1) as u64);
+    required_params.count = 1;
+    |symbols|::type_parameters_set(product, (required - 1) as u64, required_params);
+    mutable template_params: |syntax|::PageHandleSpan = |symbols|::type_parameters_get(product, (template - 1) as u64);
+    template_params.count = 1;
+    |symbols|::type_parameters_set(product, (template - 1) as u64, template_params);
+    mutable provider_params: |syntax|::PageHandleSpan = |symbols|::type_parameters_get(product, (provider - 1) as u64);
+    provider_params.count = 1;
+    |symbols|::type_parameters_set(product, (provider - 1) as u64, provider_params);
+    mutable template_alias: |symbols|::ProviderAlias = |symbols|::ProviderAlias { owner: owner, provider: provider, requirement: required };
+    |symbols|::provider_aliases_set(product, (template - 1) as u64, template_alias);
     let implementation: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_CONST_IMPLEMENTATION, provider, required, value);
     let start: u32 = typed.pool.args_count;
     check(|typing|::append_type_arg(@mutable typed.pool, value) == true);
     check(|typing|::append_type_arg(@mutable typed.pool, implementation) == true);
     let instance: u32 = |typing|::intern_type(@mutable typed.pool, |typing|::TY_KIND_GENERIC_INSTANCE, owner, start, 2);
-    product.type_syms[0] = alias;
-    typed.type_ref_types[0] = instance;
-    typed.type_ref_types[1] = instance;
-    typed.sym_types[(alias - 1) as u64] = instance;
-    typed.provider_alias_targets[(alias - 1) as u64] = template;
+    |symbols|::type_syms_set(product, 0, alias);
+    |typing|::type_ref_types_set(typed, 0, instance);
+    |typing|::type_ref_types_set(typed, 1, instance);
+    |typing|::sym_types_set(typed, (alias - 1) as u64, instance);
+    |typing|::provider_alias_targets_set(typed, (alias - 1) as u64, template);
 
     mutable output: [u8; 2048];
     mutable writer: |encoding|::Writer = |encoding|::start();
@@ -924,19 +1216,20 @@ machine check_provider(
         "constrained(generic(name(nominal\\(toolchain-owner\\,path\\(LayoutStorage\\)\\)),named(name(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(types/header.omg::Header\\)\\))),generic(name(nominal\\(toolchain-owner\\,path\\(CAbiPolicy\\)\\)),named(name(nominal\\(package-owner\\(32:0100000000000000000000000000000000000000000000000000000000000000\\)\\,path\\(types/header.omg::Header\\)\\))))),declared-domain(name(package:0100000000000000000000000000000000000000000000000000000000000000:product::checks::Header::Small)),declared-domain(name(package:0100000000000000000000000000000000000000000000000000000000000000:product::checks::Header::Valid)))"
     ));
 
-    typed.direct_provider_targets[(alias - 1) as u64] = owner;
+    |typing|::direct_provider_targets_set(typed, (alias - 1) as u64, owner);
     writer = |encoding|::start();
     check(|applications|::parameter(file, source, basic, 7, true, tables, product, typed, instance, @mutable output[..], @mutable writer).len == 0);
-    typed.direct_provider_targets[(alias - 1) as u64] = 0;
-    typed.provider_alias_targets[(alias - 1) as u64] = 0;
+    |typing|::direct_provider_targets_set(typed, (alias - 1) as u64, 0);
+    |typing|::provider_alias_targets_set(typed, (alias - 1) as u64, 0);
     writer = |encoding|::start();
     check(|applications|::parameter(file, source, basic, 7, true, tables, product, typed, instance, @mutable output[..], @mutable writer).len == 0);
-    typed.provider_alias_targets[(alias - 1) as u64] = template;
-    product.module_is_toolchain[(policy - 1) as u64] = false;
+    |typing|::provider_alias_targets_set(typed, (alias - 1) as u64, template);
+    |symbols|::module_is_toolchain_set(product, (policy - 1) as u64, false);
     writer = |encoding|::start();
     check(|applications|::parameter(file, source, basic, 7, true, tables, product, typed, instance, @mutable output[..], @mutable writer).len == 0);
-    product.module_is_toolchain[(policy - 1) as u64] = true;
-    product.provider_aliases[(template - 1) as u64].provider = owner;
+    |symbols|::module_is_toolchain_set(product, (policy - 1) as u64, true);
+    template_alias.provider = owner;
+    |symbols|::provider_aliases_set(product, (template - 1) as u64, template_alias);
     writer = |encoding|::start();
     check(|applications|::parameter(file, source, basic, 7, true, tables, product, typed, instance, @mutable output[..], @mutable writer).len == 0);
 }

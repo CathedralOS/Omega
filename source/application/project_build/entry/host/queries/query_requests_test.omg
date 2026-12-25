@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {lowered_program_names}/publication_facts.omg as published;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {compiler_facade}/source/source_imports.omg as imports;
@@ -19,6 +20,7 @@ public trait QueryRequestTests {
     machine run(
         product: @mutable |symbols|::ResolvedSyntaxSideTable
     )
+        reaches |os_vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -113,7 +115,7 @@ public machine test_only_the_suspended_query_receives_the_live_formal(
     publication.entry_id = 3;
     publication.count = 2;
     publication.fingerprint[1] = 6;
-    check(query.operand.subject.name == |published|::intern_name(@mutable publication.service_names, "|h|::Ops::run::this"));
+    check(query.operand.subject.name == |roots|::intern_name(@mutable publication.service_names, "|h|::Ops::run::this"));
     publication.calls[0] = |source|::Call {
         machine_id: 3,
         operation_id: 1,

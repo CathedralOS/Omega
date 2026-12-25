@@ -1,6 +1,6 @@
 use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {lowered_program_names}/lowered_types.omg as published_types;
-use {lowered_program_names}/publication_facts.omg as published;
+use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {build_host_requests}/dependency_options.omg as options;
 use {omega_interpreter}/memory/storage.omg;
@@ -193,7 +193,7 @@ public machine test_product_service_pair_preserves_the_unresolved_path(
     reference.source_span.source_id = 7;
     reference.source_span.span.start = 1;
     reference.source_span.span.end = 15;
-    reference.subject.name = |published|::intern_name(@mutable publication.service_names, "|io|::Read");
+    reference.subject.name = |companion_names|::intern_name(@mutable publication.service_names, "|io|::Read");
     reference.subject.written.start = 18;
     reference.subject.written.end = 28;
     publication.count = 2;

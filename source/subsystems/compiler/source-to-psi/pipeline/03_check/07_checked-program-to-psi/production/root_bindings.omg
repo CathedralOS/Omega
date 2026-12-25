@@ -79,12 +79,20 @@ public machine matches_text(
     }
 }
 
+public machine lookup_name_id(
+    pool: @CompanionNames,
+    spelling: @[u8]
+) -> u32
+    reaches none {
+    lookup_entry(pool, spelling, 0, pool.count as u64)
+}
+
 public machine intern_name(
     pool: @mutable CompanionNames,
     spelling: @[u8]
 ) -> u32
     reaches none {
-    let existing: u32 = lookup(pool, spelling, 0, pool.count as u64);
+    let existing: u32 = lookup_entry(@($pool), spelling, 0, pool.count as u64);
     transition {
         existing != 0 -> existing,
         spelling.length == 0 || spelling.length > 65535 -> 0,
@@ -102,24 +110,41 @@ public machine intern_name(
         }
     }
 
-    machine lookup(
-        pool: @CompanionNames,
-        spelling: @[u8],
-        index: u64,
-        limit: u64
-    ) -> u32
-        requires index <= limit
-        terminates by limit - index {
-        transition {
-            index == limit || index >= pool.starts.length || index >= pool.lengths.length -> 0,
-            _ -> {
-                let start: u64 = pool.starts[index] as u64;
-                let len: u64 = pool.lengths[index] as u64;
-                let end: u64 = start + len;
-                transition len == spelling.length && end <= pool.bytes.length && bytes_eq(@pool.bytes[start..end], spelling, 0) {
-                    true -> (index + 1) as u32,
-                    false -> lookup(pool, spelling, index + 1, limit)
-                }
+    machine copy_bytes(
+        destination: @mutable [u8],
+        offset: u64,
+        source: @[u8],
+        index: u64
+    )
+        requires index <= source.length && offset <= destination.length && source.length <= destination.length - offset
+        terminates by source.length - index {
+        transition index < source.length {
+            false -> {},
+            true -> {
+                destination[offset + index] = source[index];
+                copy_bytes(destination, offset, source, index + 1)
+            }
+        }
+    }
+}
+
+machine lookup_entry(
+    pool: @CompanionNames,
+    spelling: @[u8],
+    index: u64,
+    limit: u64
+) -> u32
+    requires index <= limit
+    terminates by limit - index {
+    transition {
+        index == limit || index >= pool.starts.length || index >= pool.lengths.length -> 0,
+        _ -> {
+            let start: u64 = pool.starts[index] as u64;
+            let len: u64 = pool.lengths[index] as u64;
+            let end: u64 = start + len;
+            transition len == spelling.length && end <= pool.bytes.length && bytes_eq(@pool.bytes[start..end], spelling, 0) {
+                true -> (index + 1) as u32,
+                false -> lookup_entry(pool, spelling, index + 1, limit)
             }
         }
     }
@@ -135,23 +160,6 @@ public machine intern_name(
             index == left.length -> true,
             left[index] != right[index] -> false,
             _ -> bytes_eq(left, right, index + 1)
-        }
-    }
-
-    machine copy_bytes(
-        destination: @mutable [u8],
-        offset: u64,
-        source: @[u8],
-        index: u64
-    )
-        requires index <= source.length && offset <= destination.length && source.length <= destination.length - offset
-        terminates by source.length - index {
-        transition index < source.length {
-            false -> {},
-            true -> {
-                destination[offset + index] = source[index];
-                copy_bytes(destination, offset, source, index + 1)
-            }
         }
     }
 }

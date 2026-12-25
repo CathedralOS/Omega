@@ -1,5 +1,6 @@
 // Continue the executed poll request through its selected Product file.
 // The Product text comes from system/time/platforms/linux/x86_64/clock_native.omg.
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use host/bindings/installed_requests.omg as installed;
 use product/native/native_declarations.omg as declarations;
@@ -12,6 +13,7 @@ use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as typing;
 
 machine clock_build(
 ) -> @[u8]
@@ -63,13 +65,14 @@ machine verify(
     items: @[|imports|::Row],
     members: @[|ids|::Identifier]
 )
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     mutable build: |custody|::SourceFile = $original;
     build.source.start = 2;
     build.package_root = |custody|::TextSpan { start: 0, len: 2 };
     build.has_package_identity = true;
     build.package_identity.digest[0] = 1;
-    mutable page: |fixtures|::Page;
+    mutable page: |fixtures|::Page = |fixtures|::page_create();
     page.file = build;
     |fixtures|::setup(@mutable page, 7, 666, "time/platforms/linux/x86_64/clock_native.omg");
     |fixtures|::check(|provenance|::package_key_eq(page.product.product_package, build.package_identity));
@@ -86,7 +89,7 @@ machine verify(
         ..
     };
     page.signatures.used = 1;
-    page.signatures.items[0] = |machines|::Machine { path: first, bodyless: true, boundary: true, .. };
+    |machines|::mach_items_set(@mutable page.signatures, 0, |machines|::Machine { path: first, bodyless: true, boundary: true,.. });
     let owner: u32 = |fixtures|::insert(@mutable page, "LinuxClockWait", |symbols|::KIND_TRAIT, |symbols|::ROOT_SYMBOL, 0, 458);
     page.roots[0] = owner;
     let symbol: u32 = |fixtures|::insert(@mutable page, "poll", |symbols|::KIND_STATE, owner, 0, 542);
@@ -94,9 +97,9 @@ machine verify(
     |fixtures|::check(symbol > 0 && (symbol as u64) <= page.typed.boundary_owner.length);
     let outer: u64 = (owner - 1) as u64;
     let slot: u64 = (symbol - 1) as u64;
-    page.product.symbol_is_public[outer] = false;
-    page.product.symbol_is_boundary_trait[outer] = true;
-    page.typed.boundary_owner[slot] = owner;
+    |symbols|::symbol_is_public_set(@mutable page.product, outer, false);
+    |symbols|::symbol_is_boundary_trait_set(@mutable page.product, outer, true);
+    |typing|::boundary_owner_set(@mutable page.typed, slot, owner);
     |fixtures|::check(
         match select(session, act_bufs, @build, resolved, items, members, @page, definition) {
             |declarations|::Selection::Requirement { owner as found, symbol as method } -> found == owner && method == symbol,
@@ -108,36 +111,42 @@ machine verify(
     page.roots[0] = owner;
     // A declaration without executable call admission must still match
     // the checked trait and signature at the selected position.
-    page.typed.boundary_owner[slot] = 0;
+    |typing|::boundary_owner_set(@mutable page.typed, slot, 0);
     |fixtures|::check(select(session, act_bufs, @build, resolved, items, members, @page, definition) in |declarations|::Selection::Requirement);
     // A const or type parameter belongs to this exact signature page.
     // Its declaration survives, but direct selection still needs a closed method.
-    page.signatures.items[0].generics.type_parameters = first;
-    page.product.type_parameters[slot] = first;
-    |fixtures|::check(|requirements|::binders(page.signatures.items[0], first, 0, 7) in |requirements|::Requirement::Generic);
+    mutable sig_item: |machines|::Machine = |machines|::mach_items_get(@page.signatures, 0);
+    sig_item.generics.type_parameters = first;
+    |machines|::mach_items_set(@mutable page.signatures, 0, sig_item);
+    |symbols|::type_parameters_set(@mutable page.product, slot, first);
+    |fixtures|::check(|requirements|::binders(|machines|::mach_items_get(@page.signatures, 0), first, 0, 7) in |requirements|::Requirement::Generic);
     |fixtures|::check(select(session, act_bufs, @build, resolved, items, members, @page, definition) in |declarations|::Selection::Refused);
-    |fixtures|::check(|requirements|::binders(page.signatures.items[0], |syntax|::page_handle_span(1, 2, 7), 0, 7) in |requirements|::Requirement::Invalid);
-    |fixtures|::check(|requirements|::binders(page.signatures.items[0], first, 0, 8) in |requirements|::Requirement::Invalid);
-    page.signatures.items[0].generics.type_parameters = |syntax|::PageHandleSpan { .. };
-    page.product.type_parameters[slot] = |syntax|::PageHandleSpan { .. };
-    page.product.symbol_decl_index[slot] = 1;
+    |fixtures|::check(|requirements|::binders(|machines|::mach_items_get(@page.signatures, 0), |syntax|::page_handle_span(1, 2, 7), 0, 7) in |requirements|::Requirement::Invalid);
+    |fixtures|::check(|requirements|::binders(|machines|::mach_items_get(@page.signatures, 0), first, 0, 8) in |requirements|::Requirement::Invalid);
+    sig_item.generics.type_parameters = |syntax|::PageHandleSpan { .. };
+    |machines|::mach_items_set(@mutable page.signatures, 0, sig_item);
+    |symbols|::type_parameters_set(@mutable page.product, slot, |syntax|::PageHandleSpan { .. });
+    |symbols|::symbol_decl_index_set(@mutable page.product, slot, 1);
     |fixtures|::check(select(session, act_bufs, @build, resolved, items, members, @page, definition) in |declarations|::Selection::Refused);
-    page.product.symbol_decl_index[slot] = 0;
-    page.typed.boundary_owner[slot] = |symbols|::ROOT_SYMBOL;
+    |symbols|::symbol_decl_index_set(@mutable page.product, slot, 0);
+    |typing|::boundary_owner_set(@mutable page.typed, slot, |symbols|::ROOT_SYMBOL);
     |fixtures|::check(select(session, act_bufs, @build, resolved, items, members, @page, definition) in |declarations|::Selection::Refused);
-    page.typed.boundary_owner[slot] = owner;
-    page.product.symbol_is_boundary_trait[outer] = false;
+    |typing|::boundary_owner_set(@mutable page.typed, slot, owner);
+    |symbols|::symbol_is_boundary_trait_set(@mutable page.product, outer, false);
     |fixtures|::check(select(session, act_bufs, @build, resolved, items, members, @page, definition) in |declarations|::Selection::Refused);
-    page.product.symbol_is_boundary_trait[outer] = true;
+    |symbols|::symbol_is_boundary_trait_set(@mutable page.product, outer, true);
     definition.is_boundary = false;
     |fixtures|::check(select(session, act_bufs, @build, resolved, items, members, @page, definition) in |declarations|::Selection::Refused);
     definition.is_boundary = true;
-    page.signatures.items[0].boundary = false;
+    sig_item.boundary = false;
+    |machines|::mach_items_set(@mutable page.signatures, 0, sig_item);
     |fixtures|::check(select(session, act_bufs, @build, resolved, items, members, @page, definition) in |declarations|::Selection::Refused);
-    page.signatures.items[0].boundary = true;
-    page.signatures.items[0].bodyless = false;
+    sig_item.boundary = true;
+    sig_item.bodyless = false;
+    |machines|::mach_items_set(@mutable page.signatures, 0, sig_item);
     |fixtures|::check(select(session, act_bufs, @build, resolved, items, members, @page, definition) in |declarations|::Selection::Refused);
-    page.signatures.items[0].bodyless = true;
+    sig_item.bodyless = true;
+    |machines|::mach_items_set(@mutable page.signatures, 0, sig_item);
     page.signatures.used = 0;
     |fixtures|::check(select(session, act_bufs, @build, resolved, items, members, @page, definition) in |declarations|::Selection::Refused);
     page.signatures.used = 1;
@@ -162,6 +171,7 @@ machine verify(
     let duplicate: u32 = |fixtures|::insert(@mutable page, "poll", |symbols|::KIND_STATE, owner, 0, 542);
     |fixtures|::check(duplicate != symbol && |symbols|::is_ok(@page.product));
     |fixtures|::check(duplicate > 0 && (duplicate as u64) <= page.typed.boundary_owner.length);
-    page.typed.boundary_owner[(duplicate - 1) as u64] = owner;
+    |typing|::boundary_owner_set(@mutable page.typed, (duplicate - 1) as u64, owner);
     |fixtures|::check(select(session, act_bufs, @build, resolved, items, members, @page, definition) in |declarations|::Selection::Refused);
+    |fixtures|::page_release(move page);
 }

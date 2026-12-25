@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use product/declarations/imported_member.omg as imported;
 use {compiler_driver_root_bindings_and_authored_defaults}/root_bindings.omg as bindings;
@@ -7,21 +8,30 @@ use {backend_target}/target_profile.omg as targets;
 use {source_admission}/custody.omg;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {omega_source_text}/source_text.omg;
+use {syntax_trees_text}/storage/relocation.omg as syntax;
 
 public trait ImportedMemberTests {
     machine run(
         product: @mutable |symbols|::ResolvedSyntaxSideTable
     )
+        reaches |os_vm|::OsPageMemory
         crashes? Trap;
 }
 
-public data MemberTest = machine(product: @mutable |symbols|::ResolvedSyntaxSideTable) crashes? Trap;
+public data MemberTest = machine(product: @mutable |symbols|::ResolvedSyntaxSideTable) reaches |os_vm|::OsPageMemory crashes? Trap;
 
 public machine with_product<const Test: MemberTest>()
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    mutable product: |symbols|::ResolvedSyntaxSideTable;
+    mutable product: |symbols|::ResolvedSyntaxSideTable = match |symbols|::resolved_syntax_side_table_create() {
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved } -> move resolved,
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    };
     |symbols|::init_side_table(@mutable product);
     Test(@mutable product);
+    |symbols|::resolved_syntax_side_table_release(move product);
 }
 
 machine check(
@@ -48,11 +58,22 @@ machine declare(
     let symbol: u32 = |symbols|::insert_symbol_raw(product, |symbols|::KIND_MACHINE, parent, id, false, 0, 8, 8 +| name.length);
     check(symbol > 0 && (symbol as u64) <= |symbols|::MAX_SYMBOLS && source <= 4294967295u64 && (8 +| name.length) <= 4294967295u64);
     let index: u64 = (symbol - 1) as u64;
-    product.machine_name_spans[index].source_id = source as u32;
-    product.machine_name_spans[index].span.start = 8;
-    product.machine_name_spans[index].span.end = (8 +| name.length) as u32;
-    product.machine_overloads[index].free = true;
+    mutable name_span: |syntax|::SyntaxSourceSpan = |symbols|::machine_name_spans_get(product, index);
+    name_span.source_id = source as u32;
+    name_span.span.start = 8;
+    name_span.span.end = (8 +| name.length) as u32;
+    |symbols|::machine_name_spans_set(product, index, name_span);
+    mutable overload: |symbols|::MachineOverload = |symbols|::machine_overloads_get(product, index);
+    overload.free = true;
+    |symbols|::machine_overloads_set(product, index, overload);
     symbol
+}
+
+public machine intern_executed_name(
+    roots: @mutable |executed|::Executed,
+    text: @[u8]
+) -> u32 {
+    |executed|::intern_name(roots, text)
 }
 
 machine file(
@@ -70,8 +91,8 @@ machine plan(
     roots: @mutable |executed|::Executed,
     member: @[u8]
 ) {
-    let slot: u32 = |symbols|::intern_name(@mutable roots.names, "linux_x86_64::ProgramEntry");
-    let implementation: u32 = |symbols|::intern_name(@mutable roots.names, member);
+    let slot: u32 = intern_executed_name(roots, "linux_x86_64::ProgramEntry");
+    let implementation: u32 = intern_executed_name(roots, member);
     roots.rows[0] = |tickets|::Request {
         source_id: 0,
         start: 8,
@@ -123,8 +144,8 @@ public machine test_only_the_selected_local_product_supplies_the_executed_roots(
     mutable missing: |imported|::MissingMember;
     mutable result: |bindings|::AdmittedRootBindingTable;
     roots.rows[1] = roots.rows[0];
-    roots.rows[1].slot = |symbols|::intern_name(@mutable roots.names, "macos_arm64::ProgramEntry");
-    roots.rows[1].implementation = |symbols|::intern_name(@mutable roots.names, "|app|::main");
+    roots.rows[1].slot = intern_executed_name(@mutable roots, "macos_arm64::ProgramEntry");
+    roots.rows[1].implementation = intern_executed_name(@mutable roots, "|app|::main");
     roots.count = 2;
     check(collect(@roots, @build_file, @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_OK);
     check(result.count == 2 && result.rows[0].implementation_symbol_id == (wanted as u64) && result.rows[1].implementation_symbol_id == (main as u64));
@@ -152,8 +173,8 @@ public machine test_equal_names_bind_to_their_own_entry_modules(
     mutable roots: |executed|::Executed;
     plan(@mutable roots, "|app|::start");
     roots.rows[1] = roots.rows[0];
-    roots.rows[1].slot = |symbols|::intern_name(@mutable roots.names, "macos_arm64::ProgramEntry");
-    roots.rows[1].implementation = |symbols|::intern_name(@mutable roots.names, "|alt|::start");
+    roots.rows[1].slot = intern_executed_name(@mutable roots, "macos_arm64::ProgramEntry");
+    roots.rows[1].implementation = intern_executed_name(@mutable roots, "|alt|::start");
     roots.count = 2;
     let author: |custody|::SourceFile = file(|provenance|::DEP_SCOPE_BUILD);
     let member: |custody|::SourceFile = file(|provenance|::DEP_SCOPE_PRODUCT);
@@ -166,10 +187,10 @@ public machine test_equal_names_bind_to_their_own_entry_modules(
     check(|imported|::collect_local(@roots, @author, "app alt", @bound[..2], product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_OK);
     check(result.count == 2 && result.rows[0].implementation_symbol_id == (primary as u64) && result.rows[1].implementation_symbol_id == (secondary as u64));
     _ = declare(product, "other", 0, |symbols|::ROOT_SYMBOL);
-    roots.rows[1].implementation = |symbols|::intern_name(@mutable roots.names, "|alt|::other");
+    roots.rows[1].implementation = intern_executed_name(@mutable roots, "|alt|::other");
     check(|imported|::collect_local(@roots, @author, "app alt", @bound[..2], product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_TARGET_NOT_FOUND);
     check(missing.index == 1 && result.count == 0);
-    roots.rows[1].implementation = |symbols|::intern_name(@mutable roots.names, "|alt|::start");
+    roots.rows[1].implementation = intern_executed_name(@mutable roots, "|alt|::start");
     bound[1].scope = |symbols|::ROOT_SYMBOL;
     check(|imported|::collect_local(@roots, @author, "app alt", @bound[..2], product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_TARGET_NOT_VISIBLE_IN_PACKAGE);
     check(result.count == 0);
@@ -195,12 +216,12 @@ public machine test_foreign_or_missing_paths_never_fall_back_to_main(
     // The first spelling is interned for a non-machine. A second,
     // unknown spelling cannot replace its occurrence in the diagnostic.
     roots.rows[1] = roots.rows[0];
-    roots.rows[1].implementation = |symbols|::intern_name(@mutable roots.names, "|app|::unknown");
+    roots.rows[1].implementation = intern_executed_name(@mutable roots, "|app|::unknown");
     roots.count = 2;
     check(collect(@roots, @build_file, @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_TARGET_NOT_FOUND);
     check(missing.index == 0 && result.count == 0);
     roots.rows[2] = roots.rows[1];
-    roots.rows[0].implementation = |symbols|::intern_name(@mutable roots.names, "|app|::main");
+    roots.rows[0].implementation = intern_executed_name(@mutable roots, "|app|::main");
     roots.rows[1] = roots.rows[0];
     roots.count = 3;
     check(collect(@roots, @build_file, @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_DUPLICATE_SLOT);
@@ -211,7 +232,7 @@ public machine test_foreign_or_missing_paths_never_fall_back_to_main(
     plan(@mutable roots, "main");
     check(collect(@roots, @build_file, @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_TARGET_NOT_FOUND);
     plan(@mutable roots, "|app|::main");
-    roots.rows[0].slot = |symbols|::intern_name(@mutable roots.names, "linux_x86_64::Other");
+    roots.rows[0].slot = intern_executed_name(@mutable roots, "linux_x86_64::Other");
     check(collect(@roots, @build_file, @member, product, @mutable missing, @mutable result) == |bindings|::ROOT_BIND_SLOT_MISMATCH);
     plan(@mutable roots, "|app|::main");
     build_file.source_id.index = 2;

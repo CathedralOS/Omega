@@ -92,10 +92,8 @@ machine run_reach_test_body(
     expect(|bytes|::patch_bytes(@mutable graph.aliases[..], 0, "leafalso"));
     let scope: u32 = frozen_declaration(@mutable program.types.publication, 0, |symbols|::KIND_MODULE, "leaf");
     let filename: u32 = |facts|::intern_name(@mutable program.types.publication.names, "leaf.omg");
-    program.types.publication.imported_file_count = 1;
-    expect(|facts|::set_imported_file(
+    expect(|facts|::push_imported_file(
         @mutable program.types.publication,
-        0,
         |facts|::ModuleFile {
             scope: scope,
             filename: filename,
@@ -184,7 +182,7 @@ machine run_reach_test_body(
     expect(|reach|::check(graph, hosted, program, verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
     program.boundary_provider_selection_count = 0;
     program.native_binding_count = 1;
-    mutable nb_init: |ir|::LoweredNativeBinding = |ir|::native_bindings_at(program, 0);
+    mutable nb_init: |ir|::NativeBinding = |ir|::native_bindings_at(program, 0);
     nb_init.requirement_member = member;
     expect(|ir|::set_native_bindings_at(program, 0, nb_init));
     expect(|reach|::check(graph, |reach|::Selection { registered: false, target: hosted.target }, program, verdict, 1, @mutable scratch) in |reach|::Result::Admitted);
@@ -201,7 +199,7 @@ machine run_reach_test_body(
     mutable ba0: |types|::BoundaryApplication = |types|::boundary_application_at(@program.types, 0);
     ba0.symbol = imported;
     expect(|types|::set_boundary_application_at(@mutable program.types, 0, ba0));
-    mutable nb0: |ir|::LoweredNativeBinding = |ir|::native_bindings_at(program, 0);
+    mutable nb0: |ir|::NativeBinding = |ir|::native_bindings_at(program, 0);
     nb0.requirement_member = imported;
     expect(|ir|::set_native_bindings_at(program, 0, nb0));
     expect(|ir|::set_service_row_count(@mutable program.reach, 1, 0));
@@ -249,7 +247,7 @@ machine run_reach_test_body(
     expect(|reach|::check(graph, alpha, program, verdict, 1, @mutable scratch) in |reach|::Result::Unresolved);
     program.types.publication.primitives.write_byte.service = service;
     program.native_binding_count = 1;
-    mutable nb0b: |ir|::LoweredNativeBinding = |ir|::native_bindings_at(program, 0);
+    mutable nb0b: |ir|::NativeBinding = |ir|::native_bindings_at(program, 0);
     nb0b.requirement_member = write;
     expect(|ir|::set_native_bindings_at(program, 0, nb0b));
     expect(|reach|::check(graph, alpha, program, verdict, 1, @mutable scratch) in |reach|::Result::Unbacked);
@@ -292,17 +290,24 @@ public machine test_deferred_service_uses_the_issuing_import_and_dependency_owne
     match graph.ceilings.services[0].identity {
         |ceilings|::Identity::Selected { page, member } -> {
             expect(page == 1);
-            mutable resolved: |symbols|::ResolvedSyntaxSideTable;
+            mutable resolved: |symbols|::ResolvedSyntaxSideTable = match |symbols|::resolved_syntax_side_table_create() {
+                |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as created } -> move created,
+                |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                    crash Trap;
+                }
+            };
             let scope: u32 = declare(@mutable resolved, 0, |symbols|::KIND_MODULE, "clock");
             let service: u32 = declare(@mutable resolved, scope, |symbols|::KIND_TRAIT, "Time");
             expect(|services|::resolve(@resolved, scope, @graph.ceilings.names[..], member) == 0);
             match service > 0 && (service as u64) <= resolved.symbol_is_boundary_trait.length {
                 false -> {
+                    |symbols|::resolved_syntax_side_table_release(move resolved);
                     crash Trap;
                 },
                 true -> {
-                    resolved.symbol_is_boundary_trait[(service as u64) - 1] = true;
+                    |symbols|::symbol_is_boundary_trait_set(@mutable resolved, (service as u64) - 1, true);
                     expect(|services|::resolve(@resolved, scope, @graph.ceilings.names[..], member) == service);
+                    |symbols|::resolved_syntax_side_table_release(move resolved);
                 }
             }
         },
@@ -346,14 +351,32 @@ machine frozen_declaration(
     transition {
         name == 0 || slot >= 4294967294u64 -> 0,
         _ -> {
-            let ok0: bool8 = |facts|::set_symbol_name(facts_table, slot, name);
-            let ok1: bool8 = |facts|::set_symbol_kind(facts_table, slot, kind);
-            let ok2: bool8 = |facts|::set_symbol_parent(facts_table, slot, parent);
-            transition ok0 && ok1 && ok2 {
+            transition |facts|::ensure_publication_symbol_capacity(facts_table, slot + 1u64) {
                 false -> 0,
                 true -> {
-                    facts_table.symbol_count = facts_table.symbol_count + 1;
-                    facts_table.symbol_count
+                    let names_slice: @mutable [u32] = |facts|::symbol_name_mut_slice(facts_table);
+                    transition slot < names_slice.length {
+                        false -> 0,
+                        true -> {
+                            names_slice[slot] = name;
+                            let kinds_slice: @mutable [u8] = |facts|::symbol_kind_mut_slice(facts_table);
+                            transition slot < kinds_slice.length {
+                                false -> 0,
+                                true -> {
+                                    kinds_slice[slot] = kind;
+                                    let parents_slice: @mutable [u32] = |facts|::symbol_parent_mut_slice(facts_table);
+                                    transition slot < parents_slice.length {
+                                        false -> 0,
+                                        true -> {
+                                            parents_slice[slot] = parent;
+                                            facts_table.symbol_count = facts_table.symbol_count + 1;
+                                            facts_table.symbol_count
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

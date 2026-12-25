@@ -1,5 +1,6 @@
 // Continue the real receiver regression with two checked Product pages.
 // Reuse the symbol and type workspace when moving from trait to fixture.
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use host/bindings/installed_requests.omg as installed;
 use product/declarations/group_declarations.omg as declarations;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
@@ -39,7 +40,7 @@ data Inputs {
     fixture: Import;
 }
 
-data Page {
+data Page [linear] {
     file: |custody|::SourceFile;
     product: |symbols|::ResolvedSyntaxSideTable;
     typed: |typing|::TypedSyntaxSideTable;
@@ -50,6 +51,68 @@ data Page {
     declaration: |declarations|::Root;
     signatures: |machines|::MachinePage;
     names: [|ids|::Identifier; 1];
+}
+
+machine page_create(
+) -> Page
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    mutable product: |symbols|::ResolvedSyntaxSideTable = match |symbols|::resolved_syntax_side_table_create() {
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved } -> move resolved,
+        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    };
+    mutable typed: |typing|::TypedSyntaxSideTable = match |typing|::typed_syntax_side_table_create() {
+        |typing|::TypedSyntaxSideTableCreateOutcome::Ok { typed as created } -> move created,
+        |typing|::TypedSyntaxSideTableCreateOutcome::Failed -> {
+            |symbols|::resolved_syntax_side_table_release(move product);
+            crash Trap;
+        }
+    };
+    mutable signatures: |machines|::MachinePage = match |machines|::machine_page_create() {
+        |machines|::MachinePageCreateOutcome::Ok { value } -> move value,
+        |machines|::MachinePageCreateOutcome::Failed -> {
+            |typing|::typed_syntax_side_table_release(move typed);
+            |symbols|::resolved_syntax_side_table_release(move product);
+            crash Trap;
+        }
+    };
+    mutable empty_roots: [u32; 2];
+    mutable empty_names: [|ids|::Identifier; 1];
+    Page {
+        file: |custody|::SourceFile { .. },
+        product: move product,
+        typed: move typed,
+        text: |retained|::SyntaxTextOwner { .. },
+        roots: empty_roots,
+        root: 0,
+        module_scope: 0,
+        declaration: |declarations|::Root::Trait { definition: |machines|::TraitDefinition { .. } },
+        signatures: move signatures,
+        names: empty_names
+    }
+}
+
+machine page_release(
+    page: Page
+)
+    reaches |os_vm|::OsPageMemory {
+    let {
+        file as _,
+        product,
+        typed,
+        text as _,
+        roots as _,
+        root as _,
+        module_scope as _,
+        declaration as _,
+        signatures,
+        names as _
+    } = move page;
+    |machines|::machine_page_release(move signatures);
+    |typing|::typed_syntax_side_table_release(move typed);
+    |symbols|::resolved_syntax_side_table_release(move product);
 }
 
 machine name(
@@ -101,7 +164,7 @@ machine setup(
     page.product.has_file_selection = true;
     page.module_scope = |symbols|::ROOT_SYMBOL;
     page.product.product_package = page.file.package_identity;
-    page.product.module_filename[0] = |symbols|::intern_name(@mutable page.product.names, path);
+    |symbols|::module_filename_set(@mutable page.product, 0, |symbols|::intern_name(@mutable page.product.names, path));
     |typing|::init_typed_side_table(@mutable page.typed);
     |retained|::owner_init(@mutable page.text);
     _ = |retained|::owner_retain(@mutable page.text, generation, 0, length);
@@ -122,8 +185,9 @@ machine insert(
     match kind == |symbols|::KIND_MACHINE || kind == |symbols|::KIND_STATE {
         true -> {
             let at: u64 = (symbol - 1) as u64;
-            page.product.machine_name_spans[at] = page.names[0].source_span;
-            page.typed.sym_types[at] = |typing|::intern_type(@mutable page.typed.pool, |typing|::TY_KIND_MACHINE, 0, 0, |typing|::TYPE_UNIT);
+            |symbols|::machine_name_spans_set(@mutable page.product, at, page.names[0].source_span);
+            let machine_type: u32 = |typing|::intern_type(@mutable page.typed.pool, |typing|::TY_KIND_MACHINE, 0, 0, |typing|::TYPE_UNIT);
+            |typing|::sym_types_set(@mutable page.typed, at, machine_type);
         },
         false -> {}
     };
@@ -134,6 +198,7 @@ machine verify(
     session: @|installed|::Session,
     inputs: @Inputs
 )
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     check(|declarations|::bare_fixture("setup"));
     check(!|declarations|::bare_fixture(""));
@@ -144,7 +209,7 @@ machine verify(
     build.package_root = |custody|::TextSpan { start: 0, len: 2 };
     build.has_package_identity = true;
     build.package_identity.digest[0] = 1;
-    mutable page: Page;
+    mutable page: Page = page_create();
     page.file = build;
     setup(@mutable page, 7, 37, "suite.omg");
     page.file.dependency_scope = |provenance|::DEP_SCOPE_PRODUCT;
@@ -157,7 +222,7 @@ machine verify(
         definition: |machines|::TraitDefinition { name: name(7, 13, 18), machines: first, is_public: true, .. }
     };
     page.signatures.used = 1;
-    page.signatures.items[0] = |machines|::Machine { path: first, bodyless: true, .. };
+    |machines|::mach_items_set(@mutable page.signatures, 0, |machines|::Machine { path: first, bodyless: true,.. });
     let owner: u32 = insert(@mutable page, "Tests", |symbols|::KIND_TRAIT, |symbols|::ROOT_SYMBOL, 0, 13);
     page.roots[0] = owner;
     let run: u32 = insert(@mutable page, "run", |symbols|::KIND_STATE, owner, 0, 29);
@@ -169,12 +234,15 @@ machine verify(
     );
     check(owner > 0 && (owner as u64) <= |symbols|::MAX_SYMBOLS);
     let outer: u64 = (owner - 1) as u64;
-    page.product.symbol_is_boundary_trait[outer] = true;
+    |symbols|::symbol_is_boundary_trait_set(@mutable page.product, outer, true);
     check(select(session, @build, inputs, @inputs.requirement, @page) in |declarations|::Selection::Refused);
-    page.product.symbol_is_boundary_trait[outer] = false;
-    page.product.type_parameters[outer].count = 1;
+    |symbols|::symbol_is_boundary_trait_set(@mutable page.product, outer, false);
+    mutable param_span: |syntax|::PageHandleSpan = |symbols|::type_parameters_get(@page.product, outer);
+    param_span.count = 1;
+    |symbols|::type_parameters_set(@mutable page.product, outer, param_span);
     check(select(session, @build, inputs, @inputs.requirement, @page) in |declarations|::Selection::Refused);
-    page.product.type_parameters[outer].count = 0;
+    param_span.count = 0;
+    |symbols|::type_parameters_set(@mutable page.product, outer, param_span);
     page.file.package_identity.digest[0] = 2;
     check(select(session, @build, inputs, @inputs.requirement, @page) in |declarations|::Selection::Refused);
     page.file.package_identity.digest[0] = 1;
@@ -214,8 +282,9 @@ machine verify(
     check(select(session, @build, inputs, @inputs.fixture, @page) in |declarations|::Selection::Refused);
     page.names[0].source_gen = 8;
     check(fixture > 0 && (fixture as u64) <= page.typed.sym_types.length);
-    page.typed.sym_types[(fixture - 1) as u64] = |typing|::TYPE_U64;
+    |typing|::sym_types_set(@mutable page.typed, (fixture - 1) as u64, |typing|::TYPE_U64);
     check(select(session, @build, inputs, @inputs.fixture, @page) in |declarations|::Selection::Refused);
+    page_release(move page);
 }
 
 // Both files declare Tests::run. The same spelling on page zero must
@@ -231,8 +300,9 @@ machine check_additional(
     check(scope > |symbols|::ROOT_SYMBOL && (scope as u64) <= page.product.module_filename.length);
     let slot: u64 = (scope - 1) as u64;
     let other: u32 = |symbols|::intern_name(@mutable page.product.names, "other.omg");
-    page.product.module_filename[slot] = page.product.module_filename[0];
-    page.product.module_filename[0] = other;
+    let first_filename: u32 = |symbols|::module_filename_get(@page.product, 0);
+    |symbols|::module_filename_set(@mutable page.product, slot, first_filename);
+    |symbols|::module_filename_set(@mutable page.product, 0, other);
     page.module_scope = scope;
     let owner: u32 = insert(page, "Tests", |symbols|::KIND_TRAIT, scope, 0, 13);
     let run: u32 = insert(page, "run", |symbols|::KIND_STATE, owner, 0, 29);
@@ -244,9 +314,9 @@ machine check_additional(
             _ -> false
         }
     );
-    page.product.module_in_build_scope[slot] = true;
+    |symbols|::module_in_build_scope_set(@mutable page.product, slot, true);
     check(select(session, build, inputs, @inputs.requirement, page) in |declarations|::Selection::Refused);
-    page.product.module_in_build_scope[slot] = false;
-    page.product.module_filename[slot] = other;
+    |symbols|::module_in_build_scope_set(@mutable page.product, slot, false);
+    |symbols|::module_filename_set(@mutable page.product, slot, other);
     check(select(session, build, inputs, @inputs.requirement, page) in |declarations|::Selection::Refused);
 }

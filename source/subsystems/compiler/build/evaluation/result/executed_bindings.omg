@@ -129,6 +129,19 @@ public machine path(
     |symbols|::path(names, id)
 }
 
+public machine intern_name(
+    output: @mutable Executed,
+    text: @[u8]
+) -> u32 {
+    |symbols|::intern_name(@mutable output.names, text)
+}
+
+public machine name_byte_len(
+    output: @Executed
+) -> u32 {
+    output.names.byte_len
+}
+
 machine clear(
     output: @mutable Executed
 ) {

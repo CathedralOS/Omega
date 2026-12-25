@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {syntax_trees_text}/expressions/values.omg;
 use build_entry.omg as entry;
 use profiles.omg;
@@ -9,7 +10,20 @@ use {syntax_trees_text}/syntax_trees.omg as trees;
 
 public trait BuildEntryTests {
     machine run()
+        reaches |os_vm|::OsPageMemory
         crashes? Trap;
+}
+
+machine create_tables(
+) -> |trees|::SyntaxTreeTables
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables } -> move tables,
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    }
 }
 
 machine require_true(
@@ -55,9 +69,10 @@ machine make_handle_span(
 
 public machine test_build_source_is_selected_before_product_configuration()
     satisfies BuildEntryTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     let source: @[u8] = "machine build() {} data BuildPlan {}";
-    mutable tables: |trees|::SyntaxTreeTables;
+    mutable tables: |trees|::SyntaxTreeTables = create_tables();
     |trees|::clear(@mutable tables);
     let members: [|ids|::Identifier; 1] = [make_source_ident(8, 13)];
     let declaration: |machine_decls|::Machine = |machine_decls|::Machine { path: make_handle_span(1u32, 1u32), .. };
@@ -76,13 +91,15 @@ public machine test_build_source_is_selected_before_product_configuration()
     |entry|::record_machine(source, @tables, @members[..], declaration, @mutable roots);
     let duplicate: |planner|::SelectedStage = |planner|::select_stage(roots, "build.omg", "linux_x86_64", request);
     require_true(duplicate.status == |planner|::PLAN_ERR_MULTIPLE_BUILD_MACHINES && !duplicate.build_prelude.inject);
+    |trees|::syntax_tree_tables_release(move tables);
 }
 
 public machine test_default_entry_requires_one_free_main()
     satisfies BuildEntryTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     let source: @[u8] = "machine main() {}";
-    mutable tables: |trees|::SyntaxTreeTables;
+    mutable tables: |trees|::SyntaxTreeTables = create_tables();
     |trees|::clear(@mutable tables);
     let members: [|ids|::Identifier; 1] = [make_source_ident(8, 12)];
     let declaration: |machine_decls|::Machine = |machine_decls|::Machine { path: make_handle_span(1u32, 1u32), .. };
@@ -95,13 +112,15 @@ public machine test_default_entry_requires_one_free_main()
     |entry|::record_machine(source, @tables, @members[..], declaration, @mutable roots);
     let duplicate: |planner|::SelectedStage = |planner|::select_stage(roots, "main.omg", "linux_x86_64", request);
     require_true(duplicate.status == |planner|::PLAN_ERR_MULTIPLE_MAIN && !duplicate.default_main_slot.exists);
+    |trees|::syntax_tree_tables_release(move tables);
 }
 
 public machine test_only_a_free_build_overrides_main()
     satisfies BuildEntryTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     let source: @[u8] = "main build";
-    mutable tables: |trees|::SyntaxTreeTables;
+    mutable tables: |trees|::SyntaxTreeTables = create_tables();
     |trees|::clear(@mutable tables);
     let members: [|ids|::Identifier; 2] = [make_source_ident(0, 4), make_source_ident(5, 10)];
     let main_decl: |machine_decls|::Machine = |machine_decls|::Machine { path: make_handle_span(1u32, 1u32), .. };
@@ -120,29 +139,35 @@ public machine test_only_a_free_build_overrides_main()
     |entry|::record_machine(source, @tables, @members[..], free, @mutable roots);
     let second: |planner|::SelectedStage = |planner|::select_stage(roots, "main.omg", "linux_x86_64", request);
     require_true(second.status == |planner|::PLAN_OK && !second.default_main_slot.exists && second.authored_entry.span_start == 5);
+    |trees|::syntax_tree_tables_release(move tables);
 }
 
 public machine test_successor_capture_uses_the_literal_field_on_its_own_page()
     satisfies BuildEntryTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     let source: @[u8] = "BuildProduct::InterpretedBuild entry other";
     let decoded: @[u8] = "other.omgproduct.omg";
-    mutable tables: |trees|::SyntaxTreeTables;
+    mutable tables: |trees|::SyntaxTreeTables = create_tables();
     |trees|::clear(@mutable tables);
     tables.expressions.count = 2;
     tables.expressions.field_count = 1;
-    tables.expressions.nodes[0] = |values|::ExpressionNode::String { byte_start: 9, byte_end: 20 };
-    tables.expressions.nodes[1] = |values|::ExpressionNode::StructLiteral {
-        slot: |values|::store_struct_literal(
-            @mutable tables.expressions,
-            |values|::TableStructLiteral {
-                constructor_name: make_source_ident(0, 30),
-                fields: make_handle_span(1, 1),
-                ..
-            }
-        )
-    };
-    tables.expressions.fields[0] = |values|::TableStructLiteralField { name: make_source_ident(31, 36), value: make_handle(1), .. };
+    |values|::expr_nodes_set(@mutable tables.expressions, 0, |values|::ExpressionNode::String { byte_start: 9, byte_end: 20 });
+    |values|::expr_nodes_set(
+        @mutable tables.expressions,
+        1,
+        |values|::ExpressionNode::StructLiteral {
+            slot: |values|::store_struct_literal(
+                @mutable tables.expressions,
+                |values|::TableStructLiteral {
+                    constructor_name: make_source_ident(0, 30),
+                    fields: make_handle_span(1, 1),
+                    ..
+                }
+            )
+        }
+    );
+    |values|::expr_fields_set(@mutable tables.expressions, 0, |values|::TableStructLiteralField { name: make_source_ident(31, 36), value: make_handle(1),.. });
     match |entry|::successor_literal(source, decoded, @tables.expressions, 1, 1) {
         |entry|::SuccessorLiteral::Present { start, end } -> require_true(start == 9 && end == 20),
         _ -> require_true(false)
@@ -151,19 +176,27 @@ public machine test_successor_capture_uses_the_literal_field_on_its_own_page()
     require_true(|entry|::successor_literal(source, decoded, @tables.expressions, 2, 1) in |entry|::SuccessorLiteral::Absent);
     require_true(|entry|::successor_literal(source, "other.omg../file.omg", @tables.expressions, 1, 1) in |entry|::SuccessorLiteral::Absent);
     require_true(|entry|::successor_literal(source, "other.omg", @tables.expressions, 1, 1) in |entry|::SuccessorLiteral::Absent);
-    tables.expressions.fields[0].name = make_source_ident(37, 42);
+    mutable patched_field: |values|::TableStructLiteralField = |values|::expr_fields_get(@tables.expressions, 0);
+    patched_field.name = make_source_ident(37, 42);
+    |values|::expr_fields_set(@mutable tables.expressions, 0, patched_field);
     require_true(|entry|::successor_literal(source, decoded, @tables.expressions, 1, 1) in |entry|::SuccessorLiteral::Absent);
-    tables.expressions.fields[0].name = make_source_ident(31, 36);
-    tables.expressions.nodes[0] = |values|::ExpressionNode::Name {
-        members: make_handle_span(0, 0),
-        extra: |values|::store_name_extra(
-            @mutable tables.expressions,
-            make_source_ident(37, 42),
-            make_handle_span(0, 0),
-            |values|::StaticSymbolApplication { .. }
-        )
-    };
+    patched_field.name = make_source_ident(31, 36);
+    |values|::expr_fields_set(@mutable tables.expressions, 0, patched_field);
+    |values|::expr_nodes_set(
+        @mutable tables.expressions,
+        0,
+        |values|::ExpressionNode::Name {
+            members: make_handle_span(0, 0),
+            extra: |values|::store_name_extra(
+                @mutable tables.expressions,
+                make_source_ident(37, 42),
+                make_handle_span(0, 0),
+                |values|::StaticSymbolApplication { .. }
+            )
+        }
+    );
     require_true(|entry|::successor_literal(source, decoded, @tables.expressions, 1, 1) in |entry|::SuccessorLiteral::Absent);
+    |trees|::syntax_tree_tables_release(move tables);
 }
 
 public machine test_profiles_follow_free_declarations_in_source_order()
@@ -236,6 +269,7 @@ machine listed(
 
 public machine test_named_profile_selects_the_full_declaration_before_planning()
     satisfies BuildEntryTests::run
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     let source: @[u8] = "build_profile_Zed build build_profile_ci";
     let members: [|ids|::Identifier; 3] = [
@@ -245,7 +279,7 @@ public machine test_named_profile_selects_the_full_declaration_before_planning()
     ];
     mutable names: [|profiles|::Name; 3];
     mutable catalog: |profiles|::Catalog;
-    mutable tables: |trees|::SyntaxTreeTables;
+    mutable tables: |trees|::SyntaxTreeTables = create_tables();
     mutable roots: |planner|::EntryDeclarations;
     require_true(record_profile(source, @members[..], free_machine(1), @mutable names[..], @mutable catalog));
     require_true(listed(@catalog, 0));
@@ -269,6 +303,7 @@ public machine test_named_profile_selects_the_full_declaration_before_planning()
     require_true(|profiles|::matches_entry("build", "") && |profiles|::matches_entry("build", "default"));
     require_true(!|profiles|::matches_entry("build_profile_default", "default"));
     require_true(!|profiles|::matches_entry("build_profile_ci", "") && !|profiles|::matches_entry("build", "ci"));
+    |trees|::syntax_tree_tables_release(move tables);
 }
 
 machine record_profile(
