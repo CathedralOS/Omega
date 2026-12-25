@@ -176,7 +176,6 @@
 56 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/passes/block_order_and_shared_params.omg
 60 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scalar_graph/arithmetic_policies_and_shifts/conversion_alias_plan.omg
 88 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scalar_graph/arithmetic_policies_and_shifts/integer_arithmetic_lowering.omg
-96 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scalar_graph/call_marshaling_and_dispatch/lowering/aggregate_abi_lowering.omg
 76 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scalar_graph/control_flow_and_terminators/control_flow_lowering.omg
 80 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scalar_graph/packed_simd_and_crypto_lowering/packed_integer_and_float.omg
 60 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scalar_graph/scoped_ranges/fact_transport.omg
@@ -518,7 +517,6 @@
 84 source/subsystems/compiler/psi-to-code/verification/behavior-exclusions/closure.omg
 52 source/subsystems/compiler/psi-to-code/verification/behavior-exclusions/exclusions.omg
 84 source/subsystems/compiler/psi-to-code/verification/behavior-exclusions/receipt.omg
-96 source/subsystems/compiler/psi-to-code/verification/checks/published_object_and_isa_verifier.omg
 64 source/subsystems/compiler/psi-to-code/verification/checks/stage_and_policy_verifier.omg
 52 source/subsystems/compiler/psi-to-code/verification/component-description/verification.omg
 88 source/subsystems/compiler/psi-to-code/verification/component-description/wire_format.omg
@@ -561,7 +559,6 @@
 56 source/subsystems/compiler/psi-to-code/verification/stage-validators/stage_validators.omg
 88 source/subsystems/compiler/psi-to-code/verification/target-providers/providers/composition.omg
 88 source/subsystems/compiler/psi-to-code/verification/target-providers/providers/selections.omg
-96 source/subsystems/compiler/psi-to-code/verification/target-providers/providers/synchronous_invocations.omg
 56 source/subsystems/compiler/psi-to-code/verification/target-providers/target_providers.omg
 64 source/subsystems/compiler/psi/access/validated-placements/access/access_fields.omg
 68 source/subsystems/compiler/psi/access/validated-placements/access/resources.omg
