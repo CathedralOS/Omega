@@ -15,6 +15,7 @@ fn integer_lane(lane_bytes: u8) -> Result<crate::x86_64_encoding::packed_integer
         1 => Ok(ZmmLane::Byte),
         2 => Ok(ZmmLane::Word),
         4 => Ok(ZmmLane::Dword),
+        8 => Ok(ZmmLane::Qword),
         _ => Err(Error::EncodedFormMismatch),
     }
 }

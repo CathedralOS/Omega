@@ -14,11 +14,13 @@
 use crate::instruction_selection::SelectedInstructionError;
 use crate::instruction_selection::selection::structural::vector_ssa::VectorSsaPlan;
 use operation_operands::place_facts::PlaceFact;
-use register_model::PreparedRegisterConstraintCatalog;
+use register_environment::ValidatedTargetRegisterEnvironment;
+use register_model::RegisterInstructionConstraint;
 use selected_instructions::{
-    LocalStorageSlotId, SelectedFunction, SelectedLocalStorageSlot, StackSlotReason,
-    terminator_instruction,
+    LocalStorageSlotId, SelectedFunction, SelectedInstruction, SelectedInstructionKind,
+    SelectedLocalStorageSlot, StackSlotReason, terminator_instruction,
 };
+use std::borrow::Cow;
 
 fn slot_reason_matches_id(slot: &SelectedLocalStorageSlot) -> bool {
     match (slot.id, slot.reason) {
@@ -95,11 +97,72 @@ fn slot_reason_matches_id(slot: &SelectedLocalStorageSlot) -> bool {
     }
 }
 
+fn resolve_instruction_constraint<'env>(
+    function: &SelectedFunction,
+    instruction: &SelectedInstruction,
+    environment: &'env ValidatedTargetRegisterEnvironment,
+) -> Result<Cow<'env, RegisterInstructionConstraint>, SelectedInstructionError> {
+    if let SelectedInstructionKind::NormalizedForeignCall { boundary, ordinal } = instruction.kind {
+        let record = function
+            .normalized_foreign_calls
+            .get(ordinal as usize)
+            .filter(|record| {
+                record.instruction == instruction.id && record.call.boundary == boundary
+            })
+            .ok_or_else(SelectedInstructionError::custody)?;
+        let constraint =
+            crate::instruction_selection::selection::scalar_call_abi::normalized_foreign::call_constraint(
+                &record.call,
+                environment,
+            )
+            .ok_or_else(SelectedInstructionError::custody)?;
+        return Ok(Cow::Owned(constraint));
+    }
+    let Some(base) = environment.constraint(instruction.constraint) else {
+        return Err(SelectedInstructionError::MissingConstraint(
+            instruction.constraint,
+        ));
+    };
+    let physical = environment.physical();
+    let constraint = if matches!(instruction.kind, SelectedInstructionKind::TailCall { .. }) {
+        Cow::Owned(
+            selected_instructions::calls::tail_call::instantiate_constraint(base, physical)
+                .ok_or_else(SelectedInstructionError::custody)?,
+        )
+    } else if instruction
+        .kind
+        .call_target()
+        .is_some_and(|target| target.indirect_code_offset().is_some())
+    {
+        Cow::Owned(
+            selected_instructions::calls::dynamic::instantiate_constraint(base, physical)
+                .ok_or_else(SelectedInstructionError::custody)?,
+        )
+    } else {
+        Cow::Borrowed(base)
+    };
+    if instruction.kind.call_target().is_some()
+        && function
+            .calls
+            .iter()
+            .find(|record| record.instruction == instruction.id)
+            .is_some_and(|record| record.call.suspension_crossing.is_some())
+    {
+        let owner = selected_instructions::calls::private_inputs::execution_owner(physical)
+            .ok_or_else(SelectedInstructionError::custody)?;
+        return Ok(Cow::Owned(
+            selected_instructions::calls::private_inputs::add(&constraint, owner, physical)
+                .ok_or_else(SelectedInstructionError::custody)?,
+        ));
+    }
+    Ok(constraint)
+}
+
 pub(crate) fn verify_stage01_register_residency(
     function: &SelectedFunction,
     place_facts: &[PlaceFact],
     vector_ssa: &VectorSsaPlan,
-    catalog: &PreparedRegisterConstraintCatalog,
+    environment: &ValidatedTargetRegisterEnvironment,
 ) -> Result<(), SelectedInstructionError> {
     for slot in &function.local_storage_slots {
         if !slot_reason_matches_id(slot) {
@@ -130,11 +193,7 @@ pub(crate) fn verify_stage01_register_residency(
             .iter()
             .chain(std::iter::once(terminator_instruction(&block.terminator)))
         {
-            let Some(constraint) = catalog.constraint(instruction.constraint) else {
-                return Err(SelectedInstructionError::MissingConstraint(
-                    instruction.constraint,
-                ));
-            };
+            let constraint = resolve_instruction_constraint(function, instruction, environment)?;
             for operand in &instruction.operands {
                 let Some(vreg) = function
                     .virtual_registers
@@ -236,10 +295,7 @@ mod tests {
         let place = PlaceId::new(7).unwrap();
         let operation = OperationId::new(1).unwrap();
         let slot = SelectedLocalStorageSlot {
-            id: LocalStorageSlotId::Structural {
-                operation,
-                place,
-            },
+            id: LocalStorageSlotId::Structural { operation, place },
             byte_size: 8,
             alignment: 8,
             reason: StackSlotReason::NonRegisterAggregate(place),
@@ -259,7 +315,7 @@ mod tests {
             &function,
             &facts,
             &VectorSsaPlan::default(),
-            environment.constraints(),
+            &environment,
         );
         assert!(
             error.is_err(),
@@ -284,7 +340,7 @@ mod tests {
                 &escaped_fn,
                 &escaped_facts,
                 &VectorSsaPlan::default(),
-                environment.constraints(),
+                &environment,
             )
             .is_ok()
         );
@@ -364,11 +420,100 @@ mod tests {
             &function,
             &[],
             &VectorSsaPlan::default(),
-            environment.constraints(),
+            &environment,
         );
         assert!(
             error.is_err(),
             "float/vector virtual register entering GPR operand must be rejected"
+        );
+    }
+
+    #[test]
+    fn accepts_indirect_call_returning_vector128_after_dynamic_constraint_instantiation() {
+        let environment =
+            baseline_target_register_environment(NativeTarget::macos_arm64()).unwrap();
+        let keys = environment.selected_keys();
+        let copy_i64 = environment.constraint(keys.copy_i64).unwrap();
+        let gpr_class = copy_i64.operands[0].class;
+        let vec_class = environment
+            .constraint(keys.packed_copy_128_reg.unwrap())
+            .unwrap()
+            .operands[0]
+            .class;
+        let call_key = keys
+            .call_aggregate
+            .iter()
+            .copied()
+            .find(|&key| {
+                environment.constraint(key).is_some_and(|row| {
+                    row.operands.len() == 2
+                        && row.operands[0].access == RegisterOperandAccess::Use
+                        && row.operands[0].class == gpr_class
+                        && row.operands[1].access == RegisterOperandAccess::Def
+                        && row.operands[1].class == vec_class
+                })
+            })
+            .expect("call_aggregate key with 1 GPR arg and 1 Vector128 result");
+        let instantiated = selected_instructions::calls::dynamic::instantiate_constraint(
+            environment.constraint(call_key).unwrap(),
+            environment.physical(),
+        )
+        .expect("dynamic call constraint");
+        assert_eq!(instantiated.operands.len(), 3);
+        let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+        let vregs: Vec<VirtualRegister> = instantiated
+            .operands
+            .iter()
+            .enumerate()
+            .map(|(index, op)| VirtualRegister {
+                id: VirtualRegisterId(index as u32),
+                scalar_type: u64_ty,
+                class: op.class,
+                origin: VirtualRegisterOrigin::InstructionScratch {
+                    instruction: SelectedInstructionId(0),
+                    operand: index as u16,
+                },
+                definition_site: None,
+                entry_fixed_view: None,
+            })
+            .collect();
+        let operands: Vec<SelectedOperand> = instantiated
+            .operands
+            .iter()
+            .enumerate()
+            .map(|(index, op)| SelectedOperand {
+                operand: op.operand,
+                virtual_register: VirtualRegisterId(index as u32),
+                access: op.access,
+                class: op.class,
+                fixed_view: op.fixed_view,
+                tied_to: op.tied_to,
+                early_clobber: op.early_clobber,
+            })
+            .collect();
+        let indirect_call = SelectedInstruction {
+            id: SelectedInstructionId(0),
+            kind: SelectedInstructionKind::CallAggregate {
+                target: selected_instructions::SelectedCallTarget::Callable {
+                    contract: semantic_vocabulary::CallableContractId::new(1).unwrap(),
+                },
+            },
+            constraint: call_key,
+            operands: operands.into(),
+            implicit_uses: Default::default(),
+            implicit_defs: Default::default(),
+            clobbers: Default::default(),
+            provenance: SelectedInstructionProvenance::default(),
+        };
+        let function = minimal_function(&environment, Vec::new(), vregs, vec![indirect_call]);
+        assert!(
+            verify_stage01_register_residency(
+                &function,
+                &[],
+                &VectorSsaPlan::default(),
+                &environment,
+            )
+            .is_ok()
         );
     }
 }

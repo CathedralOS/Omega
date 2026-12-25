@@ -1549,7 +1549,7 @@ pub(crate) fn select_function(
         &selected,
         place_facts,
         &builder.transport.vector_ssa,
-        catalog,
+        environment,
     )?;
     let transport = fact_transport::project_function_selection_transport(
         &selected,
