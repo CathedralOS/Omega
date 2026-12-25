@@ -54,6 +54,62 @@ machine append<'a>(
     }
 }
 
+const DISCOVER_ENTRIES_SMALL: u64 = 32u64;
+const DISCOVER_ENTRIES_MEDIUM: u64 = 128u64;
+
+machine discover_page_in(
+    source: @[u8],
+    parsed_scratch: @|syntax|::ParsedText,
+    binding: @|resolution|::ResolvedPage,
+    types: @|typing|::TypedPage,
+    facts: @|prep|::PreparedPage,
+    product: @|frontend|::Stage06Workspace,
+    entries: @mutable [|driver|::Entry],
+    output: @mutable [|tests|::Entry]
+) -> |tests|::Discovery {
+    let result: |driver|::Discovery = |driver|::discover_imported(source, @parsed_scratch.roots, binding, types, facts, product, entries);
+    |tests|::project_page(result, @entries[..], output)
+}
+
+machine discover_page_small(
+    source: @[u8],
+    parsed_scratch: @|syntax|::ParsedText,
+    binding: @|resolution|::ResolvedPage,
+    types: @|typing|::TypedPage,
+    facts: @|prep|::PreparedPage,
+    product: @|frontend|::Stage06Workspace,
+    output: @mutable [|tests|::Entry]
+) -> |tests|::Discovery {
+    mutable entries: [|driver|::Entry; DISCOVER_ENTRIES_SMALL];
+    discover_page_in(source, parsed_scratch, binding, types, facts, product, @mutable entries[..], output)
+}
+
+machine discover_page_medium(
+    source: @[u8],
+    parsed_scratch: @|syntax|::ParsedText,
+    binding: @|resolution|::ResolvedPage,
+    types: @|typing|::TypedPage,
+    facts: @|prep|::PreparedPage,
+    product: @|frontend|::Stage06Workspace,
+    output: @mutable [|tests|::Entry]
+) -> |tests|::Discovery {
+    mutable entries: [|driver|::Entry; DISCOVER_ENTRIES_MEDIUM];
+    discover_page_in(source, parsed_scratch, binding, types, facts, product, @mutable entries[..], output)
+}
+
+machine discover_page_large(
+    source: @[u8],
+    parsed_scratch: @|syntax|::ParsedText,
+    binding: @|resolution|::ResolvedPage,
+    types: @|typing|::TypedPage,
+    facts: @|prep|::PreparedPage,
+    product: @|frontend|::Stage06Workspace,
+    output: @mutable [|tests|::Entry]
+) -> |tests|::Discovery {
+    mutable entries: [|driver|::Entry; |driver|::ENTRY_CAPACITY];
+    discover_page_in(source, parsed_scratch, binding, types, facts, product, @mutable entries[..], output)
+}
+
 machine discover_page<'a>(
     pages: |product_pages|::Pages<'a>,
     page: u64,
@@ -63,7 +119,6 @@ machine discover_page<'a>(
 ) -> |tests|::Discovery {
     mutable types: |typing|::TypedPage;
     mutable facts: |prep|::PreparedPage;
-    mutable entries: [|driver|::Entry; |driver|::ENTRY_CAPACITY];
     transition {
         page == 0 || page >= pages.files.length || page > pages.bindings.length -> |tests|::Discovery::Refused,
         !|product_pages|::read(pages, page, parsed_scratch, @mutable types, @mutable facts) -> |tests|::Discovery::Refused,
@@ -72,16 +127,15 @@ machine discover_page<'a>(
             transition {
                 body.start > pages.pool.length || body.len > pages.pool.length - body.start -> |tests|::Discovery::Refused,
                 _ -> {
-                    let result: |driver|::Discovery = |driver|::discover_imported(
-                        @pages.pool[body.start..body.start + body.len],
-                        @parsed_scratch.roots,
-                        @pages.bindings[page - 1],
-                        @types,
-                        @facts,
-                        product,
-                        @mutable entries[..]
-                    );
-                    |tests|::project_page(result, @entries[..], output)
+                    let source: @[u8] = @pages.pool[body.start..body.start + body.len];
+                    let root_count: u64 = parsed_scratch.roots.count;
+                    transition {
+                        root_count <= DISCOVER_ENTRIES_SMALL ->
+                            discover_page_small(source, @$parsed_scratch, @pages.bindings[page - 1], @types, @facts, product, output),
+                        root_count <= DISCOVER_ENTRIES_MEDIUM ->
+                            discover_page_medium(source, @$parsed_scratch, @pages.bindings[page - 1], @types, @facts, product, output),
+                        _ -> discover_page_large(source, @$parsed_scratch, @pages.bindings[page - 1], @types, @facts, product, output)
+                    }
                 }
             }
         }

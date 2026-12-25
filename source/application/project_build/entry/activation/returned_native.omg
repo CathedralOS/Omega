@@ -350,6 +350,75 @@ machine collect_target_exports(
     }
 }
 
+const EXPORTS_CHECK_SMALL: u64 = 8u64;
+const EXPORTS_CHECK_MEDIUM: u64 = 32u64;
+
+machine validate_exports_in(
+    native: @Executed,
+    count: u64,
+    used: u64,
+    target: u8,
+    is_shared_library: bool8,
+    exports: @mutable [|decoder|::DecodedExportLocator]
+) -> u8
+    requires count <= native.rows.length && used <= native.pool.bytes.length {
+    mutable export_count: u64 = 0u64;
+    transition !collect_target_exports(@native.rows[..count], target, exports, 0u64, @mutable export_count) {
+        true -> |decoder|::EXPORT_TABLE_ERR_INVALID_LOCATOR,
+        false ->
+            match export_count == 0u64 {
+                true -> |decoder|::EXPORT_TABLE_OK,
+                false ->
+                    match export_count <= exports.length {
+                        false -> |decoder|::EXPORT_TABLE_ERR_INVALID_LOCATOR,
+                        true ->
+                            |decoder|::validate_foreign_export_table(
+                                @native.pool.bytes[..used],
+                                target_family(target),
+                                is_shared_library,
+                                @exports[..export_count]
+                            ).status
+                    }
+            }
+    }
+}
+
+machine validate_exports_small(
+    native: @Executed,
+    count: u64,
+    used: u64,
+    target: u8,
+    is_shared_library: bool8
+) -> u8
+    requires count <= native.rows.length && used <= native.pool.bytes.length {
+    mutable exports: [|decoder|::DecodedExportLocator; EXPORTS_CHECK_SMALL];
+    validate_exports_in(native, count, used, target, is_shared_library, @mutable exports[..])
+}
+
+machine validate_exports_medium(
+    native: @Executed,
+    count: u64,
+    used: u64,
+    target: u8,
+    is_shared_library: bool8
+) -> u8
+    requires count <= native.rows.length && used <= native.pool.bytes.length {
+    mutable exports: [|decoder|::DecodedExportLocator; EXPORTS_CHECK_MEDIUM];
+    validate_exports_in(native, count, used, target, is_shared_library, @mutable exports[..])
+}
+
+machine validate_exports_large(
+    native: @Executed,
+    count: u64,
+    used: u64,
+    target: u8,
+    is_shared_library: bool8
+) -> u8
+    requires count <= native.rows.length && used <= native.pool.bytes.length {
+    mutable exports: [|decoder|::DecodedExportLocator; MAX_EXPORTS_CHECK];
+    validate_exports_in(native, count, used, target, is_shared_library, @mutable exports[..])
+}
+
 // Validate every foreign export binding selected for `target` against the
 // product kind, target family, UTF-8 (for Wasm), and uniqueness rules.
 public machine validate_exports(
@@ -362,27 +431,8 @@ public machine validate_exports(
     transition {
         count == 0u64 -> |decoder|::EXPORT_TABLE_OK,
         count > native.rows.length || used > native.pool.bytes.length -> |decoder|::EXPORT_TABLE_ERR_INVALID_LOCATOR,
-        _ -> {
-            mutable exports: [|decoder|::DecodedExportLocator; MAX_EXPORTS_CHECK];
-            mutable export_count: u64 = 0u64;
-            transition !collect_target_exports(@native.rows[..count], target, @mutable exports[..], 0u64, @mutable export_count) {
-                true -> |decoder|::EXPORT_TABLE_ERR_INVALID_LOCATOR,
-                false ->
-                    match export_count == 0u64 {
-                        true -> |decoder|::EXPORT_TABLE_OK,
-                        false ->
-                            match export_count <= exports.length {
-                                false -> |decoder|::EXPORT_TABLE_ERR_INVALID_LOCATOR,
-                                true ->
-                                    |decoder|::validate_foreign_export_table(
-                                        @native.pool.bytes[..used],
-                                        target_family(target),
-                                        is_shared_library,
-                                        @exports[..export_count]
-                                    ).status
-                            }
-                    }
-            }
-        }
+        count <= EXPORTS_CHECK_SMALL -> validate_exports_small(native, count, used, target, is_shared_library),
+        count <= EXPORTS_CHECK_MEDIUM -> validate_exports_medium(native, count, used, target, is_shared_library),
+        _ -> validate_exports_large(native, count, used, target, is_shared_library)
     }
 }

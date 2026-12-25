@@ -295,7 +295,76 @@ machine write_psi(
     }
 }
 
-machine write_native(
+const REPORT_PATH_SMALL: u64 = 512u64;
+const REPORT_PATH_MEDIUM: u64 = 4096u64;
+
+machine write_native_in(
+    file: |fs|::File,
+    directory: @[u8],
+    target: u8,
+    windows: bool8,
+    executable: @mutable [u8],
+    text: @mutable [u8]
+) -> bool8
+    reaches |auth|::FilesystemContentWrite
+    blocks?
+    terminates? {
+    let name: |names|::WriteNameResult = |output|::native_path(directory, target, windows, executable);
+    let target_name: @[u8] = |profile|::profile_target_name(target);
+    transition name.ok && name.len > 0 && name.len <= executable.length && target_name.length <= 128 {
+        false -> false,
+        true -> {
+            let start: u64 = |src|::append_bytes(text, 0, "product: native artifact\ntarget: ");
+            let label: u64 = |src|::append_bytes(text, start, target_name);
+            let prefix: @[u8] = match target == |profile|::PROFILE_ALPHA_BOOTSTRAP {
+                true -> "\npublished Alpha tape to ",
+                false -> "\npublished native output to "
+            };
+            let path: u64 = |src|::append_bytes(text, label, prefix);
+            let end: u64 = |src|::append_bytes(text, path, @executable[..name.len]);
+            // Native admission closes direct calls and requires zero service
+            // reach and invocations in each machine envelope. A ProcessExit
+            // boundary cannot occur in this admitted program.
+            let evidence: u64 = |src|::append_bytes(text, end, "\nprocess-exit-excluded\ntrap-presentation: ");
+            let trap: u64 = describe_trap(text, evidence, target);
+            let length: u64 = |src|::append_bytes(text, trap, "\n");
+            transition length < text.length {
+                true -> blocks? |files|::write_all(file, @text[..length], 0),
+                false -> false
+            }
+        }
+    }
+}
+
+machine write_native_small(
+    file: |fs|::File,
+    directory: @[u8],
+    target: u8,
+    windows: bool8
+) -> bool8
+    reaches |auth|::FilesystemContentWrite
+    blocks?
+    terminates? {
+    mutable executable: [u8; REPORT_PATH_SMALL];
+    mutable text: [u8; REPORT_PATH_SMALL + 512u64];
+    blocks? write_native_in(file, directory, target, windows, @mutable executable[..], @mutable text[..])
+}
+
+machine write_native_medium(
+    file: |fs|::File,
+    directory: @[u8],
+    target: u8,
+    windows: bool8
+) -> bool8
+    reaches |auth|::FilesystemContentWrite
+    blocks?
+    terminates? {
+    mutable executable: [u8; REPORT_PATH_MEDIUM];
+    mutable text: [u8; REPORT_PATH_MEDIUM + 512u64];
+    blocks? write_native_in(file, directory, target, windows, @mutable executable[..], @mutable text[..])
+}
+
+machine write_native_large(
     file: |fs|::File,
     directory: @[u8],
     target: u8,
@@ -305,31 +374,24 @@ machine write_native(
     blocks?
     terminates? {
     mutable executable: [u8; 16896];
-    let name: |names|::WriteNameResult = |output|::native_path(directory, target, windows, @mutable executable[..]);
-    let target_name: @[u8] = |profile|::profile_target_name(target);
-    transition name.ok && name.len > 0 && name.len <= executable.length && target_name.length <= 128 {
-        false -> false,
-        true -> {
-            mutable text: [u8; 17408];
-            let start: u64 = |src|::append_bytes(@mutable text[..], 0, "product: native artifact\ntarget: ");
-            let label: u64 = |src|::append_bytes(@mutable text[..], start, target_name);
-            let prefix: @[u8] = match target == |profile|::PROFILE_ALPHA_BOOTSTRAP {
-                true -> "\npublished Alpha tape to ",
-                false -> "\npublished native output to "
-            };
-            let path: u64 = |src|::append_bytes(@mutable text[..], label, prefix);
-            let end: u64 = |src|::append_bytes(@mutable text[..], path, @executable[..name.len]);
-            // Native admission closes direct calls and requires zero service
-            // reach and invocations in each machine envelope. A ProcessExit
-            // boundary cannot occur in this admitted program.
-            let evidence: u64 = |src|::append_bytes(@mutable text[..], end, "\nprocess-exit-excluded\ntrap-presentation: ");
-            let trap: u64 = describe_trap(@mutable text[..], evidence, target);
-            let length: u64 = |src|::append_bytes(@mutable text[..], trap, "\n");
-            transition length < text.length {
-                true -> blocks? |files|::write_all(file, @text[..length], 0),
-                false -> false
-            }
-        }
+    mutable text: [u8; 17408];
+    blocks? write_native_in(file, directory, target, windows, @mutable executable[..], @mutable text[..])
+}
+
+machine write_native(
+    file: |fs|::File,
+    directory: @[u8],
+    target: u8,
+    windows: bool8
+) -> bool8
+    reaches |auth|::FilesystemContentWrite
+    blocks?
+    terminates? {
+    let bound: u64 = directory.length +| 64u64;
+    transition {
+        bound <= REPORT_PATH_SMALL -> blocks? write_native_small(file, directory, target, windows),
+        bound <= REPORT_PATH_MEDIUM -> blocks? write_native_medium(file, directory, target, windows),
+        _ -> blocks? write_native_large(file, directory, target, windows)
     }
 }
 

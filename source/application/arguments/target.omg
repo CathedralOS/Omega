@@ -9,6 +9,67 @@ use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/arguments/arguments.omg as argv;
 use {system}/console/stderr.omg as err;
 
+const TARGET_MSG_SMALL: u64 = 1536u64;
+const TARGET_MSG_MEDIUM: u64 = 5120u64;
+
+machine try_write_target_refusal_in(
+    name: @[u8],
+    verbose: bool8,
+    message: @mutable [u8]
+) -> bool8
+    reaches |process|::StandardError {
+    let written: u64 = |compile|::render_target_refusal(name, false, verbose, message);
+    transition written > 0 && written <= message.length {
+        true -> {
+            |err|::ErrorConsole::write_line(@message[..written]);
+            true
+        },
+        false -> false
+    }
+}
+
+machine try_write_target_refusal_small(
+    name: @[u8],
+    verbose: bool8
+) -> bool8
+    reaches |process|::StandardError {
+    mutable message: [u8; TARGET_MSG_SMALL];
+    try_write_target_refusal_in(name, verbose, @mutable message[..])
+}
+
+machine try_write_target_refusal_medium(
+    name: @[u8],
+    verbose: bool8
+) -> bool8
+    reaches |process|::StandardError {
+    mutable message: [u8; TARGET_MSG_MEDIUM];
+    try_write_target_refusal_in(name, verbose, @mutable message[..])
+}
+
+machine write_target_refusal_large(
+    name: @[u8],
+    verbose: bool8
+)
+    reaches |process|::StandardError {
+    mutable message: [u8; 18432];
+    transition try_write_target_refusal_in(name, verbose, @mutable message[..]) {
+        true -> {},
+        false -> |diagnostics|::report_error("invalid target profile", verbose)
+    }
+}
+
+machine write_target_refusal(
+    name: @[u8],
+    verbose: bool8
+)
+    reaches |process|::StandardError {
+    transition {
+        name.length <= 128u64 && try_write_target_refusal_small(name, verbose) -> {},
+        name.length <= 1024u64 && try_write_target_refusal_medium(name, verbose) -> {},
+        _ -> write_target_refusal_large(name, verbose)
+    }
+}
+
 machine explicit_profile(
     name: @[u8],
     verbose: bool8
@@ -16,14 +77,7 @@ machine explicit_profile(
     reaches |process|::StandardError {
     let profile: u8 = |targets|::profile_from_target_name(name);
     match profile == |targets|::PROFILE_NONE {
-        true -> {
-            mutable message: [u8; 18432];
-            let written: u64 = |compile|::render_target_refusal(name, false, verbose, @mutable message[..]);
-            match written > 0 && written <= message.length {
-                true -> |err|::ErrorConsole::write_line(@message[..written]),
-                false -> |diagnostics|::report_error("invalid target profile", verbose)
-            };
-        },
+        true -> write_target_refusal(name, verbose),
         false -> {}
     };
     profile

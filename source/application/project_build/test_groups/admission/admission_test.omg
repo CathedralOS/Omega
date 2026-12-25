@@ -24,7 +24,7 @@ use {compiler_driver_product_declarations}/product_declarations.omg as policy;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {compiler_source_to_psi}/driver/source_batch/stages/lower_source_batch.omg as lowering;
 use {compiler_source_to_psi}/driver/source_batch/stages/prepare_source_batch.omg as preparation;
-use {compiler_source_to_psi}/driver/source_batch/stages/parse_source_batch.omg as batch;
+use {compiler_source_to_psi}/driver/source_batch/support/packed_syntax.omg as packed;
 use {compiler_source_to_psi}/driver/source_batch/stages/resolve_source_batch.omg as resolution;
 use {compiler_source_to_psi}/driver/source_batch/stages/type_source_batch.omg as typing;
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
@@ -35,6 +35,7 @@ use {symbol_table}/source_selection.omg as scopes;
 
 public trait RegistrationTests {
     machine run()
+        reaches |os_vm|::OsPageMemory
         terminates?
         crashes? Trap;
 }
@@ -56,16 +57,19 @@ data Entry {
     file: |custody|::SourceFile;
     binding: |resolution|::ResolvedPage;
     page: [|typing|::TypedPage; 3];
-    workspace: |frontend|::Stage06Workspace;
 }
 
-machine prepare(
+machine prepare_in_block(
     pool: @[u8],
     build: bool8,
     product_start: u64,
-    output: @mutable Entry
+    output: @mutable Entry,
+    workspace: @mutable |frontend|::Stage06Workspace,
+    additional: @mutable |packed|::Block,
+    scratch: @mutable |syntax|::ParsedText
 )
     requires 24 <= product_start && product_start <= pool.length
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     // The Build has two additional toolchain pages. The Product entry
     // resolves its logical filename in the package's own storage.
@@ -74,7 +78,6 @@ machine prepare(
             "<build-prelude>/Build/mod.omgpublic data Marker {}public data BuildPlan { tests: BuildTests; } public data BuildTests { disabled: bool8; } public data TestInvocationInputs { private_filesystem: bool8; } public data TestGroupSettings { disabled: bool8; inputs: TestInvocationInputs; } public boundary trait BuildBindingOperations { machine prepare_tests(tests: @BuildTests) -> u64 reaches none; machine register_test_group(activation: u64) -> @mutable TestGroupSettings reaches none; } public machine build_selection_receiver(b: @mutable BuildPlan) -> @mutable BuildPlan { b }",
         false -> pool
     };
-    mutable additional: [|batch|::ParsedSource; 2];
     mutable bindings: [|resolution|::ResolvedPage; 2];
     mutable selection: |scopes|::SourceRoots;
     match build {
@@ -83,18 +86,21 @@ machine prepare(
             output.file.source = |custody|::TextSpan { start: 24, len: product_start - 24 };
             output.file.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
             check(bytes.length > 50);
-            additional[0].file.source_id.index = 1;
-            additional[0].file.source = |custody|::TextSpan { start: 50, len: bytes.length - 50 };
-            additional[0].file.path = |custody|::TextSpan { start: 0, len: 15 };
-            additional[0].file.origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
-            additional[0].file.resolution_stratum = |custody|::STRATUM_BASE;
-            additional[0].file.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
-            additional[1].file = additional[0].file;
-            additional[1].file.source_id.index = 2;
-            additional[1].file.path.len = 29;
-            additional[1].file.source = |custody|::TextSpan { start: 29, len: 21 };
-            check(|syntax|::parse_page(@bytes[50..], 1, 2, @mutable additional[0].parsed) in |syntax|::ParseResult::Complete);
-            check(|syntax|::parse_page(@bytes[29..50], 2, 3, @mutable additional[1].parsed) in |syntax|::ParseResult::Complete);
+            mutable file0: |custody|::SourceFile;
+            file0.source_id.index = 1;
+            file0.source = |custody|::TextSpan { start: 50, len: bytes.length - 50 };
+            file0.path = |custody|::TextSpan { start: 0, len: 15 };
+            file0.origin = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
+            file0.resolution_stratum = |custody|::STRATUM_BASE;
+            file0.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
+            mutable file1: |custody|::SourceFile = file0;
+            file1.source_id.index = 2;
+            file1.path.len = 29;
+            file1.source = |custody|::TextSpan { start: 29, len: 21 };
+            check(|syntax|::parse_page(@bytes[50..], 1, 2, scratch) in |syntax|::ParseResult::Complete);
+            check(|packed|::append(additional, 0, file0, @$scratch));
+            check(|syntax|::parse_page(@bytes[29..50], 2, 3, scratch) in |syntax|::ParseResult::Complete);
+            check(|packed|::append(additional, 1, file1, @$scratch));
             selection.shared_count = 1;
             selection.deferred_bodies = |scopes|::DeferredBodies::Imported;
             selection.namespace_count = 1;
@@ -115,72 +121,107 @@ machine prepare(
     let byte_length: u64 = output.file.source.len;
     check(start <= pool.length && byte_length <= pool.length - start);
     let entry: @[u8] = @pool[start..start + byte_length];
-    check(|syntax|::parse_text(entry, @mutable output.workspace.parsed) in |syntax|::ParseResult::Complete);
+    check(|syntax|::parse_text(entry, @mutable workspace.parsed) in |syntax|::ParseResult::Complete);
+    let packed_view: |packed|::View = |packed|::view(@$additional);
     match build {
         true -> {
-            resolve_and_type(entry, bytes, selection, @additional[..], @mutable bindings[..], output);
+            resolve_and_type(entry, bytes, selection, packed_view, @mutable bindings[..], output, workspace);
             mutable facts: [|preparation|::PreparedPage; 3];
             check(|preparation|::prepare_with_entry(
-                @output.workspace.parsed.roots,
+                @workspace.parsed.roots,
                 @output.binding,
-                @additional[..],
+                packed_view,
                 @bindings[..],
                 @output.page[..],
-                @mutable output.workspace.resolved,
-                @mutable output.workspace.typed,
-                @mutable output.workspace.prepared,
+                @mutable workspace.resolved,
+                @mutable workspace.typed,
+                @mutable workspace.prepared,
                 @mutable facts[..]
             ) in |preparation|::ModuleResult::Complete);
             check(|lowering|::lower_with_entry(
                 entry,
-                @output.workspace.parsed,
+                @workspace.parsed,
                 @output.binding,
                 bytes,
-                @additional[..],
+                packed_view,
                 @bindings[..],
                 @output.page[..],
                 @facts[..],
-                @mutable output.workspace.resolved,
-                @mutable output.workspace.typed,
-                @mutable output.workspace.prepared,
-                @mutable output.workspace.lowered
+                @mutable workspace.resolved,
+                @mutable workspace.typed,
+                @mutable workspace.prepared,
+                @mutable workspace.lowered
             ) in |lowering|::ModuleResult::Complete);
         },
-        false -> resolve_and_type(entry, bytes, selection, @additional[..0], @mutable bindings[..0], output)
+        false -> resolve_and_type(entry, bytes, selection, packed_view, @mutable bindings[..0], output, workspace)
     }
 }
 
-machine resolve_and_type(
+machine prepare(
+    pool: @[u8],
+    build: bool8,
+    product_start: u64,
+    output: @mutable Entry,
+    workspace: @mutable |frontend|::Stage06Workspace
+)
+    requires 24 <= product_start && product_start <= pool.length
+    reaches |os_vm|::OsPageMemory
+    crashes? Trap {
+    transition |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |packed|::BlockCreateOutcome::Ok { block as owned_block } -> {
+            mutable additional: |packed|::Block = move owned_block;
+            match |syntax|::parsed_text_create() {
+                |syntax|::ParsedTextCreateOutcome::Failed -> {
+                    |packed|::block_release(move additional);
+                    crash Trap;
+                },
+                |syntax|::ParsedTextCreateOutcome::Ok { parsed as owned_parsed } -> {
+                    mutable scratch: |syntax|::ParsedText = move owned_parsed;
+                    prepare_in_block(pool, build, product_start, output, workspace, @mutable additional, @mutable scratch);
+                    |syntax|::parsed_text_release(move scratch);
+                    |packed|::block_release(move additional);
+                }
+            }
+        }
+    }
+}
+
+machine resolve_and_type<'a>(
     entry: @[u8],
     bytes: @[u8],
     selection: |scopes|::SourceRoots,
-    additional: @[|batch|::ParsedSource],
+    additional: |packed|::View<'a>,
     bindings: @mutable [|resolution|::ResolvedPage],
-    output: @mutable Entry
+    output: @mutable Entry,
+    workspace: @mutable |frontend|::Stage06Workspace
 )
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     let imports: [|scopes|::SourceImportBinding; 0] = [];
     check(|resolution|::resolve_imported_with_entry(
         entry,
         output.file,
-        @output.workspace.parsed.roots,
+        @workspace.parsed.roots,
         bytes,
         additional,
         selection,
         @imports[..],
         @mutable output.binding,
         bindings,
-        @mutable output.workspace.resolved
+        @mutable workspace.resolved
     ) in |resolution|::ModuleResult::Complete);
     check(|typing|::type_with_entry(
         entry,
-        @output.workspace.parsed.roots,
+        @workspace.parsed.roots,
         @output.binding,
         bytes,
         additional,
         @bindings[..],
-        @mutable output.workspace.resolved,
-        @mutable output.workspace.typed,
+        @mutable workspace.resolved,
+        @mutable workspace.typed,
         @mutable output.page[..]
     ) in |typing|::ModuleResult::Complete);
 }
@@ -255,18 +296,20 @@ machine run(
     session: @|installed|::Session,
     pool: @[u8],
     build: @Entry,
+    build_ws: @|frontend|::Stage06Workspace,
     product: @Entry,
+    product_ws: @|frontend|::Stage06Workspace,
     rows: @mutable [|policy|::AdmittedTestGroupRow]
 ) -> |policy|::DeclarationAdmission {
     |admission|::admit(
         session,
         pool,
         @build.file,
-        @build.workspace.parsed.roots,
-        @build.workspace.resolved,
-        @build.workspace.typed,
+        @build_ws.parsed.roots,
+        @build_ws.resolved,
+        @build_ws.typed,
         @product.file,
-        @product.workspace,
+        product_ws,
         @product.binding,
         @product.page[0],
         rows
@@ -281,9 +324,49 @@ machine prepare_test_product(
     workspace: @mutable |frontend|::Stage06Workspace,
     binding: @|resolution|::ResolvedPage,
     pages: @[|typing|::TypedPage]
-) -> bool8 {
+) -> bool8
+    reaches |os_vm|::OsPageMemory {
     let none: [|adapter_requests|::Request; 0] = [];
     prepare_selected(pool, file, workspace, binding, pages, @none[..])
+}
+
+machine prepare_selected_in_block(
+    pool: @[u8],
+    file: @|custody|::SourceFile,
+    workspace: @mutable |frontend|::Stage06Workspace,
+    binding: @|resolution|::ResolvedPage,
+    pages: @[|typing|::TypedPage],
+    requests: @[|adapter_requests|::Request],
+    empty_block: @|packed|::Block
+) -> bool8
+    reaches |os_vm|::OsPageMemory {
+    |fixture|::revoke(workspace);
+    let additional: |packed|::View = |packed|::view(empty_block);
+    let bindings: [|resolution|::ResolvedPage; 0] = [];
+    mutable facts: [|preparation|::PreparedPage; 1];
+    let start: u64 = file.source.start;
+    let byte_length: u64 = file.source.len;
+    let end: u64 = start +| byte_length;
+    transition {
+        start > pool.length -> false,
+        byte_length > pool.length - start -> false,
+        end < start -> false,
+        end > pool.length -> false,
+        pages.length != 1 -> false,
+        binding.source_id != file.source_id.index -> false,
+        _ -> {
+            let source_slice: @[u8] = @pool[start..end];
+            let first_page: @|typing|::TypedPage = @pages[0];
+            transition {
+                !(|preparation|::prepare_with_adapters(@workspace.parsed.roots, binding, additional, @bindings[..], pages, @mutable workspace.resolved, @mutable workspace.typed, @mutable workspace.prepared, @mutable facts[..], requests) in |preparation|::ModuleResult::Complete) ->
+                    false,
+                !(|lowering|::lower_with_entry(source_slice, @workspace.parsed, binding, pool, additional, @bindings[..], pages, @facts[..], @mutable workspace.resolved, @mutable workspace.typed, @mutable workspace.prepared, @mutable workspace.lowered) in |lowering|::ModuleResult::Complete) ->
+                    false,
+                !|frontend|::load_application_entry(binding, first_page, @facts[0], workspace) -> false,
+                _ -> |frontend|::check_workspace_lowered(workspace) == true
+            }
+        }
+    }
 }
 
 machine prepare_selected(
@@ -293,37 +376,34 @@ machine prepare_selected(
     binding: @|resolution|::ResolvedPage,
     pages: @[|typing|::TypedPage],
     requests: @[|adapter_requests|::Request]
-) -> bool8 {
-    |fixture|::revoke(workspace);
-    let additional: [|batch|::ParsedSource; 0] = [];
-    let bindings: [|resolution|::ResolvedPage; 0] = [];
-    mutable facts: [|preparation|::PreparedPage; 1];
-    let start: u64 = file.source.start;
-    let byte_length: u64 = file.source.len;
-    transition {
-        start > pool.length || byte_length > pool.length - start || pages.length != 1 || binding.source_id != file.source_id.index -> false,
-        !(|preparation|::prepare_with_adapters(@workspace.parsed.roots, binding, @additional[..], @bindings[..], pages, @mutable workspace.resolved, @mutable workspace.typed, @mutable workspace.prepared, @mutable facts[..], requests) in |preparation|::ModuleResult::Complete) ->
-            false,
-        !(|lowering|::lower_with_entry(@pool[start..start + byte_length], @workspace.parsed, binding, pool, @additional[..], @bindings[..], pages, @facts[..], @mutable workspace.resolved, @mutable workspace.typed, @mutable workspace.prepared, @mutable workspace.lowered) in |lowering|::ModuleResult::Complete) ->
-            false,
-        !|frontend|::load_application_entry(binding, @pages[0], @facts[0], workspace) -> false,
-        _ -> |frontend|::check_workspace_lowered(workspace) == true
+) -> bool8
+    reaches |os_vm|::OsPageMemory {
+    transition |packed|::block_create() {
+        |packed|::BlockCreateOutcome::Failed -> false,
+        |packed|::BlockCreateOutcome::Ok { block as owned_block } -> {
+            mutable empty_block: |packed|::Block = move owned_block;
+            let ok: bool8 = prepare_selected_in_block(pool, file, workspace, binding, pages, requests, @empty_block);
+            |packed|::block_release(move empty_block);
+            ok
+        }
     }
 }
 
 machine machine_symbol(
-    product: @Entry,
+    product_ws: @|frontend|::Stage06Workspace,
     name: @[u8]
 ) -> u32 {
-    let key: u32 = |symbols|::lookup_name_id(@product.workspace.resolved.names, name);
-    |symbols|::find_child_by_name_and_kind(@product.workspace.resolved, |symbols|::ROOT_SYMBOL, key, |symbols|::KIND_MACHINE)
+    let key: u32 = |symbols|::lookup_name_id(@product_ws.resolved.names, name);
+    |symbols|::find_child_by_name_and_kind(@product_ws.resolved, |symbols|::ROOT_SYMBOL, key, |symbols|::KIND_MACHINE)
 }
 
 machine publish(
     session: @|installed|::Session,
     pool: @[u8],
     build: @Entry,
+    build_ws: @|frontend|::Stage06Workspace,
     product: @Entry,
+    product_ws: @|frontend|::Stage06Workspace,
     group: u64,
     symbol: u32,
     workspace: @mutable |frontend|::ApplicationPublicationWorkspace,
@@ -333,7 +413,7 @@ machine publish(
     // Probe the same checked publisher as the runner with mismatched
     // symbols as well as the real ones. The roster never emits bad pairs.
     mutable rows: [|policy|::AdmittedTestGroupRow; 2];
-    let admitted: |policy|::DeclarationAdmission = run(session, pool, build, product, @mutable rows[..]);
+    let admitted: |policy|::DeclarationAdmission = run(session, pool, build, build_ws, product, product_ws, @mutable rows[..]);
     let start: u64 = product.file.source.start;
     let byte_length: u64 = product.file.source.len;
     transition {
@@ -346,25 +426,29 @@ machine publish(
                 rows[group].requirement_symbol_id as u32,
                 symbol,
                 2,
-                @product.workspace,
+                product_ws,
                 workspace,
                 bytes
             )
     }
 }
 
-machine check_selection(
+machine check_selection_with_scratch(
     session: @|installed|::Session,
     groups_streams: @|streams|::Expectations,
     pool: @[u8],
     build: @Entry,
+    build_ws: @|frontend|::Stage06Workspace,
     product: @Entry,
+    product_ws: @|frontend|::Stage06Workspace,
     selected: @[bool8],
     expected: u64,
     failures: u64,
     workspace: @mutable |frontend|::ApplicationPublicationWorkspace,
-    vm: @mutable |storage|::InterpreterState
+    vm: @mutable |storage|::InterpreterState,
+    parsed_scratch: @mutable |syntax|::ParsedText
 )
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     mutable bytes: [u8; 32768];
@@ -378,7 +462,6 @@ machine check_selection(
     report.count = 1;
     mutable plan: |roster|::Plan;
     let indices: [u64; 0] = [];
-    mutable empty_parsed: [|syntax|::ParsedText; 0] = [];
     let discovery: |entries|::DiscoveryOutcome = |entries|::collect_candidates(
         selected,
         2,
@@ -386,17 +469,17 @@ machine check_selection(
         session,
         pool,
         @build.file,
-        @build.workspace.parsed.roots,
-        @build.workspace.resolved,
-        @build.workspace.typed,
+        @build_ws.parsed.roots,
+        @build_ws.resolved,
+        @build_ws.typed,
         pool,
         @product.file,
-        @product.workspace,
+        product_ws,
         @product.binding,
         @product.page[0],
         |product_pages|::Input::Single,
         @indices[..],
-        @mutable empty_parsed[..],
+        parsed_scratch,
         @mutable plan
     );
     check(discovery in |entries|::DiscoveryOutcome::Ready);
@@ -416,8 +499,8 @@ machine check_selection(
                 @plan,
                 |product_pages|::Input::Single,
                 @pool[start..start + length],
-                @product.workspace,
-                @mutable empty_parsed[..],
+                product_ws,
+                parsed_scratch,
                 @product.binding,
                 2,
                 workspace,
@@ -443,10 +526,10 @@ machine check_selection(
             check(report.count == expected);
             match failures == 0 {
                 true ->
-                    check(report.rows[0].registration == 1 && report.rows[0].symbol == machine_symbol(product, "left") && report.rows[0].verdict in |outcomes|::Verdict::Passed),
+                    check(report.rows[0].registration == 1 && report.rows[0].symbol == machine_symbol(product_ws, "left") && report.rows[0].verdict in |outcomes|::Verdict::Passed),
                 false -> {
-                    check(report.rows[0].registration == 0 && report.rows[0].symbol == machine_symbol(product, "right") && report.rows[0].verdict in |outcomes|::Verdict::Failed);
-                    check(report.rows[1].registration == 1 && report.rows[1].symbol == machine_symbol(product, "left") && report.rows[1].verdict in |outcomes|::Verdict::Passed)
+                    check(report.rows[0].registration == 0 && report.rows[0].symbol == machine_symbol(product_ws, "right") && report.rows[0].verdict in |outcomes|::Verdict::Failed);
+                    check(report.rows[1].registration == 1 && report.rows[1].symbol == machine_symbol(product_ws, "left") && report.rows[1].verdict in |outcomes|::Verdict::Passed)
                 }
             };
             match failures == 0 {
@@ -465,37 +548,105 @@ machine check_selection(
     };
 }
 
+machine check_selection(
+    session: @|installed|::Session,
+    groups_streams: @|streams|::Expectations,
+    pool: @[u8],
+    build: @Entry,
+    build_ws: @|frontend|::Stage06Workspace,
+    product: @Entry,
+    product_ws: @|frontend|::Stage06Workspace,
+    selected: @[bool8],
+    expected: u64,
+    failures: u64,
+    workspace: @mutable |frontend|::ApplicationPublicationWorkspace,
+    vm: @mutable |storage|::InterpreterState
+)
+    reaches |os_vm|::OsPageMemory
+    terminates?
+    crashes? Trap {
+    transition |syntax|::parsed_text_create() {
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |syntax|::ParsedTextCreateOutcome::Ok { parsed as owned_parsed } -> {
+            mutable parsed_scratch: |syntax|::ParsedText = move owned_parsed;
+            check_selection_with_scratch(
+                session,
+                groups_streams,
+                pool,
+                build,
+                build_ws,
+                product,
+                product_ws,
+                selected,
+                expected,
+                failures,
+                workspace,
+                vm,
+                @mutable parsed_scratch
+            );
+            |syntax|::parsed_text_release(move parsed_scratch);
+        }
+    }
+}
+
 machine check_entries(
     session: @|installed|::Session,
     groups_streams: @|streams|::Expectations,
     pool: @[u8],
     build: @Entry,
-    product: @mutable Entry
+    build_ws: @|frontend|::Stage06Workspace,
+    product: @mutable Entry,
+    product_ws: @mutable |frontend|::Stage06Workspace
 )
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
-    check(prepare_test_product(pool, @product.file, @mutable product.workspace, @product.binding, @product.page[..1]));
-    let left: u32 = machine_symbol(product, "left");
-    let right: u32 = machine_symbol(product, "right");
+    check(prepare_test_product(pool, @product.file, product_ws, @product.binding, @product.page[..1]));
+    let left: u32 = machine_symbol(@$product_ws, "left");
+    let right: u32 = machine_symbol(@$product_ws, "right");
     // A parameterized implementation of Other::alpha is an ordinary
     // checked machine. Only Tests::alpha is registered for this run.
-    let unrelated: u32 = machine_symbol(product, "unrelated");
+    let unrelated: u32 = machine_symbol(@$product_ws, "unrelated");
     check(unrelated != 0);
-    let helper: u32 = machine_symbol(product, "test_helper");
+    let helper: u32 = machine_symbol(@$product_ws, "test_helper");
     check(left != 0 && right != 0 && helper != 0 && left != right);
     mutable workspace: |frontend|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 32768];
-    check(|frontend|::publish_checked_application("test_helper", 2, @product.workspace, @mutable workspace, @mutable bytes[..]).ok);
-    check(!|frontend|::publish_checked_application("left", 2, @product.workspace, @mutable workspace, @mutable bytes[..]).ok);
-    check(!publish(session, pool, build, product, 0, left, @mutable workspace, @mutable bytes[..]).ok);
-    check(!publish(session, pool, build, product, 1, unrelated, @mutable workspace, @mutable bytes[..]).ok);
-    check(!publish(session, pool, build, product, 1, helper, @mutable workspace, @mutable bytes[..]).ok);
-    let beta: |frontend|::ApplicationPublication = publish(session, pool, build, product, 0, right, @mutable workspace, @mutable bytes[..]);
+    check(|frontend|::publish_checked_application("test_helper", 2, @$product_ws, @mutable workspace, @mutable bytes[..]).ok);
+    check(!|frontend|::publish_checked_application("left", 2, @$product_ws, @mutable workspace, @mutable bytes[..]).ok);
+    check(!publish(session, pool, build, build_ws, @$product, @$product_ws, 0, left, @mutable workspace, @mutable bytes[..]).ok);
+    check(!publish(session, pool, build, build_ws, @$product, @$product_ws, 1, unrelated, @mutable workspace, @mutable bytes[..]).ok);
+    check(!publish(session, pool, build, build_ws, @$product, @$product_ws, 1, helper, @mutable workspace, @mutable bytes[..]).ok);
+    let beta: |frontend|::ApplicationPublication = publish(
+        session,
+        pool,
+        build,
+        build_ws,
+        @$product,
+        @$product_ws,
+        0,
+        right,
+        @mutable workspace,
+        @mutable bytes[..]
+    );
     let second: u64 = beta.entry_machine_id;
-    check(beta.ok && beta.written > 0 && |fixture|::published_symbol(@product.workspace, second) == right);
-    let alpha: |frontend|::ApplicationPublication = publish(session, pool, build, product, 1, left, @mutable workspace, @mutable bytes[..]);
+    check(beta.ok && beta.written > 0 && |fixture|::published_symbol(@$product_ws, second) == right);
+    let alpha: |frontend|::ApplicationPublication = publish(
+        session,
+        pool,
+        build,
+        build_ws,
+        @$product,
+        @$product_ws,
+        1,
+        left,
+        @mutable workspace,
+        @mutable bytes[..]
+    );
     let first: u64 = alpha.entry_machine_id;
-    check(alpha.ok && alpha.written > 0 && first != second && |fixture|::published_symbol(@product.workspace, first) == left);
+    check(alpha.ok && alpha.written > 0 && first != second && |fixture|::published_symbol(@$product_ws, first) == left);
     mutable identities: [|prefix|::IdentitySlot; 128];
     mutable declarations: [u8; 65536];
     mutable metadata: |inspection|::EntryMetadataBuffer;
@@ -546,58 +697,85 @@ machine check_entries(
             // a test_ prefix, and the unregistered test_helper must never run.
             let both: [bool8; 2] = [true, true];
             let alpha_only: [bool8; 2] = [false, true];
-            check_selection(session, groups_streams, pool, build, product, @both[..], 2, 1, @mutable workspace, @mutable live_vm);
-            check_selection(session, groups_streams, pool, build, product, @alpha_only[..], 1, 0, @mutable workspace, @mutable live_vm);
+            check_selection(session, groups_streams, pool, build, build_ws, @$product, @$product_ws, @both[..], 2, 1, @mutable workspace, @mutable live_vm);
+            check_selection(
+                session,
+                groups_streams,
+                pool,
+                build,
+                build_ws,
+                @$product,
+                @$product_ws,
+                @alpha_only[..],
+                1,
+                0,
+                @mutable workspace,
+                @mutable live_vm
+            );
             |storage|::release_interpreter_state(move live_vm);
         }
     };
     let owner: u32 = product.binding.type_syms[0];
     check(owner != 0);
     product.binding.type_syms[0] = 0;
-    check(!publish(session, pool, build, product, 1, left, @mutable workspace, @mutable bytes[..]).ok);
+    check(!publish(session, pool, build, build_ws, @$product, @$product_ws, 1, left, @mutable workspace, @mutable bytes[..]).ok);
     product.binding.type_syms[0] = owner;
 
     // Proven clauses never authorize a leftover proof obligation.
-    check(|fixture|::leave_obligation(@mutable product.workspace, first, |fixture|::Clause::Precondition));
-    check(!publish(session, pool, build, product, 1, left, @mutable workspace, @mutable bytes[..]).ok);
-    check(prepare_test_product(pool, @product.file, @mutable product.workspace, @product.binding, @product.page[..1]));
-    check(|fixture|::leave_obligation(@mutable product.workspace, first, |fixture|::Clause::Postcondition));
-    check(!publish(session, pool, build, product, 1, left, @mutable workspace, @mutable bytes[..]).ok);
-    check(prepare_test_product(pool, @product.file, @mutable product.workspace, @product.binding, @product.page[..1]));
+    check(|fixture|::leave_obligation(product_ws, first, |fixture|::Clause::Precondition));
+    check(!publish(session, pool, build, build_ws, @$product, @$product_ws, 1, left, @mutable workspace, @mutable bytes[..]).ok);
+    check(prepare_test_product(pool, @product.file, product_ws, @product.binding, @product.page[..1]));
+    check(|fixture|::leave_obligation(product_ws, first, |fixture|::Clause::Postcondition));
+    check(!publish(session, pool, build, build_ws, @$product, @$product_ws, 1, left, @mutable workspace, @mutable bytes[..]).ok);
+    check(prepare_test_product(pool, @product.file, product_ws, @product.binding, @product.page[..1]));
 
     // A matching name cannot replace the checked satisfaction edge.
-    check(|fixture|::remove_requirement(@mutable product.workspace, second));
-    check(!|frontend|::publish_checked_application("test_helper", 2, @product.workspace, @mutable workspace, @mutable bytes[..]).ok);
-    check(!publish(session, pool, build, product, 0, right, @mutable workspace, @mutable bytes[..]).ok);
-    check(prepare_test_product(pool, @product.file, @mutable product.workspace, @product.binding, @product.page[..1]));
+    check(|fixture|::remove_requirement(product_ws, second));
+    check(!|frontend|::publish_checked_application("test_helper", 2, @$product_ws, @mutable workspace, @mutable bytes[..]).ok);
+    check(!publish(session, pool, build, build_ws, @$product, @$product_ws, 0, right, @mutable workspace, @mutable bytes[..]).ok);
+    check(prepare_test_product(pool, @product.file, product_ws, @product.binding, @product.page[..1]));
 
     // A missing input page rejects preparation before lowering. The old
     // test must no longer publish, even with its original binding.
-    check(|fixture|::admitted(@product.workspace) == true);
-    check(!prepare_test_product(pool, @product.file, @mutable product.workspace, @product.binding, @product.page[..0]));
-    check(!|fixture|::admitted(@product.workspace));
-    let stale: |frontend|::ApplicationPublication = publish(session, pool, build, product, 1, left, @mutable workspace, @mutable bytes[..]);
+    check(|fixture|::admitted(@$product_ws) == true);
+    check(!prepare_test_product(pool, @product.file, product_ws, @product.binding, @product.page[..0]));
+    check(!|fixture|::admitted(@$product_ws));
+    let stale: |frontend|::ApplicationPublication = publish(
+        session,
+        pool,
+        build,
+        build_ws,
+        @$product,
+        @$product_ws,
+        1,
+        left,
+        @mutable workspace,
+        @mutable bytes[..]
+    );
     check(!stale.ok && stale.written == 0);
 }
 
-public machine test_registrations_use_checked_product_requirements_in_execution_order()
-    satisfies RegistrationTests::run
+machine run_registrations_in_workspace(
+    pool: @[u8],
+    build_ws: @mutable |frontend|::Stage06Workspace
+)
+    requires pool.length > 170
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
-    let pool: @[u8] = "/p/build.omg/p/suite.omguse suite.omg; machine build(b: @mutable BuildPlan) { _ = b.tests.group::<|suite|::Tests::alpha>(); _ = b.tests.group::<|suite|::Tests::beta>(); }public trait Tests { machine alpha() requires 1u32 == 1u32 ensures !false reaches none terminates? blocks? suspends?; machine beta() terminates? crashes? Trap; } machine left() satisfies Tests::alpha requires true ensures true reaches none blocks? suspends? {} machine right() satisfies Tests::beta terminates? crashes? Trap { crash Trap; } machine test_helper() {} public trait Other { machine alpha(value: u32); } machine unrelated(value: u32) satisfies Other::alpha {}";
     mutable build: Entry;
-    prepare(pool, true, 170, @mutable build);
-    let name: u32 = |symbols|::lookup_name_id(@build.workspace.resolved.names, "build");
-    let issuer: u32 = |symbols|::find_child_by_name_and_kind(@build.workspace.resolved, |symbols|::ROOT_SYMBOL, name, |symbols|::KIND_MACHINE);
+    prepare(pool, true, 170, @mutable build, build_ws);
+    let name: u32 = |symbols|::lookup_name_id(@build_ws.resolved.names, "build");
+    let issuer: u32 = |symbols|::find_child_by_name_and_kind(@build_ws.resolved, |symbols|::ROOT_SYMBOL, name, |symbols|::KIND_MACHINE);
     check(issuer > 0 && (issuer as u64) <= |symbols|::MAX_SYMBOLS);
-    check(build.workspace.typed.selection_count == 2 && build.workspace.resolved.build_plan != 0);
+    check(build_ws.typed.selection_count == 2 && build_ws.resolved.build_plan != 0);
     mutable workspace: |frontend|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 32768];
     let result: |frontend|::BuildPublication = |frontend|::publish_selected_build(
         issuer as u64,
         @build.binding,
         1,
-        @mutable build.workspace,
+        build_ws,
         @mutable workspace,
         @mutable bytes[..]
     );
@@ -610,7 +788,7 @@ public machine test_registrations_use_checked_product_requirements_in_execution_
                 },
                 |installed|::SessionBuffersOutcome::Ok { buffers as owned_sb } -> {
                     mutable session_buffers: |installed|::SessionBuffers = move owned_sb;
-                    exercise_product(pool, @build, issuer, fingerprint, |publication|::sites(@workspace), @mutable session_buffers);
+                    exercise_product(pool, @build, @$build_ws, issuer, fingerprint, |publication|::sites(@workspace), @mutable session_buffers);
                     |installed|::release_session_buffers(move session_buffers);
                 }
             }
@@ -621,11 +799,29 @@ public machine test_registrations_use_checked_product_requirements_in_execution_
     }
 }
 
-// Keep the two compiler workspaces in separate frames. The combined
-// frame exceeds the addressable range of the native test runner.
-machine exercise_product(
+public machine test_registrations_use_checked_product_requirements_in_execution_order()
+    satisfies RegistrationTests::run
+    reaches |os_vm|::OsPageMemory
+    terminates?
+    crashes? Trap {
+    let pool: @[u8] = "/p/build.omg/p/suite.omguse suite.omg; machine build(b: @mutable BuildPlan) { _ = b.tests.group::<|suite|::Tests::alpha>(); _ = b.tests.group::<|suite|::Tests::beta>(); }public trait Tests { machine alpha() requires 1u32 == 1u32 ensures !false reaches none terminates? blocks? suspends?; machine beta() terminates? crashes? Trap; } machine left() satisfies Tests::alpha requires true ensures true reaches none blocks? suspends? {} machine right() satisfies Tests::beta terminates? crashes? Trap { crash Trap; } machine test_helper() {} public trait Other { machine alpha(value: u32); } machine unrelated(value: u32) satisfies Other::alpha {}";
+    transition |frontend|::stage06_workspace_create() {
+        |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned_build_ws } -> {
+            mutable build_ws: |frontend|::Stage06Workspace = move owned_build_ws;
+            run_registrations_in_workspace(pool, @mutable build_ws);
+            |frontend|::stage06_workspace_release(move build_ws);
+        }
+    }
+}
+
+machine exercise_product_in_workspace(
     pool: @[u8],
     build: @Entry,
+    build_ws: @|frontend|::Stage06Workspace,
+    product_ws: @mutable |frontend|::Stage06Workspace,
     issuer: u32,
     fingerprint: [u8; 32],
     companion: @|publication|::Sites,
@@ -636,7 +832,7 @@ machine exercise_product(
     terminates?
     crashes? Trap {
     mutable product: Entry;
-    prepare(pool, false, 170, @mutable product);
+    prepare(pool, false, 170, @mutable product, product_ws);
     mutable session: |installed|::Session;
     session.last_activation = 1;
     session.host.registrations.owner.activation_id = 1;
@@ -659,37 +855,37 @@ machine exercise_product(
         @mutable session.groups,
         @mutable session_buffers.groups_streams
     ));
-    let trait_name: u32 = |symbols|::lookup_name_id(@product.workspace.resolved.names, "Tests");
-    let parent: u32 = |symbols|::find_child_by_name_and_kind(@product.workspace.resolved, |symbols|::ROOT_SYMBOL, trait_name, |symbols|::KIND_TRAIT);
+    let trait_name: u32 = |symbols|::lookup_name_id(@product_ws.resolved.names, "Tests");
+    let parent: u32 = |symbols|::find_child_by_name_and_kind(@product_ws.resolved, |symbols|::ROOT_SYMBOL, trait_name, |symbols|::KIND_TRAIT);
     let first: u32 = |symbols|::find_child_by_name_and_kind(
-        @product.workspace.resolved,
+        @product_ws.resolved,
         parent,
-        |symbols|::lookup_name_id(@product.workspace.resolved.names, "alpha"),
+        |symbols|::lookup_name_id(@product_ws.resolved.names, "alpha"),
         |symbols|::KIND_STATE
     );
     let second: u32 = |symbols|::find_child_by_name_and_kind(
-        @product.workspace.resolved,
+        @product_ws.resolved,
         parent,
-        |symbols|::lookup_name_id(@product.workspace.resolved.names, "beta"),
+        |symbols|::lookup_name_id(@product_ws.resolved.names, "beta"),
         |symbols|::KIND_STATE
     );
     check(first != 0 && second != 0 && first != second);
     mutable rows: [|policy|::AdmittedTestGroupRow; 2];
-    let accepted: |policy|::DeclarationAdmission = run(@session, pool, build, @product, @mutable rows[..]);
+    let accepted: |policy|::DeclarationAdmission = run(@session, pool, build, build_ws, @product, @$product_ws, @mutable rows[..]);
     check(accepted.status == |policy|::DECL_OK && accepted.count == 2);
     check(rows[0].event_ordinal == 0 && rows[0].requirement_symbol_id == (second as u64));
     check(rows[1].event_ordinal == 1 && rows[1].requirement_symbol_id == (first as u64));
     check(rows[0].selecting_machine_id == (issuer as u64) && rows[1].selecting_machine_id == (issuer as u64));
-    check_entries(@session, @session_buffers.groups_streams, pool, build, @mutable product);
-    let filename: u32 = product.workspace.resolved.module_filename[0];
-    product.workspace.resolved.module_filename[0] = 0;
-    check(run(@session, pool, build, @product, @mutable rows[..]).status == |policy|::DECL_OPERAND_INVALID);
-    product.workspace.resolved.module_filename[0] = filename;
+    check_entries(@session, @session_buffers.groups_streams, pool, build, build_ws, @mutable product, product_ws);
+    let filename: u32 = |symbols|::module_filename_get(@product_ws.resolved, 0);
+    |symbols|::module_filename_set(@mutable product_ws.resolved, 0, 0);
+    check(run(@session, pool, build, build_ws, @product, @$product_ws, @mutable rows[..]).status == |policy|::DECL_OPERAND_INVALID);
+    |symbols|::module_filename_set(@mutable product_ws.resolved, 0, filename);
     product.page[0].generation = 0;
-    check(run(@session, pool, build, @product, @mutable rows[..]).status == |policy|::DECL_OPERAND_INVALID);
+    check(run(@session, pool, build, build_ws, @product, @$product_ws, @mutable rows[..]).status == |policy|::DECL_OPERAND_INVALID);
     product.page[0].generation = product.binding.generation;
     session.groups.rows[1].request.subject.name = session.groups.rows[0].request.subject.name;
-    check(run(@session, pool, build, @product, @mutable rows[..]).status == |policy|::DECL_OCCURRENCE_MISSING);
+    check(run(@session, pool, build, build_ws, @product, @$product_ws, @mutable rows[..]).status == |policy|::DECL_OCCURRENCE_MISSING);
     owner.invocation = 2;
     session.last_activation = 2;
     session.host.registrations.owner.activation_id = 2;
@@ -707,7 +903,7 @@ machine exercise_product(
         @mutable session.groups,
         @mutable session_buffers.groups_streams
     ));
-    let duplicate: |policy|::DeclarationAdmission = run(@session, pool, build, @product, @mutable rows[..]);
+    let duplicate: |policy|::DeclarationAdmission = run(@session, pool, build, build_ws, @product, @$product_ws, @mutable rows[..]);
     check(duplicate.status == |policy|::DECL_DUPLICATE_TEST_GROUP && duplicate.count == 0);
     owner.invocation = 3;
     session.last_activation = 3;
@@ -726,37 +922,65 @@ machine exercise_product(
         @mutable session.groups,
         @mutable session_buffers.groups_streams
     ));
-    let single: |policy|::DeclarationAdmission = run(@session, pool, build, @product, @mutable rows[..1]);
+    let single: |policy|::DeclarationAdmission = run(@session, pool, build, build_ws, @product, @$product_ws, @mutable rows[..1]);
     check(single.status == |policy|::DECL_OK && single.count == 1);
     check(rows[0].event_ordinal == 0 && rows[0].requirement_symbol_id == (second as u64));
     // An extra retained row cannot stand in for a real execution.
     session.groups.count = 2;
-    check(run(@session, pool, build, @product, @mutable rows[..]).status == |policy|::DECL_ACTIVATION_MISSING);
+    check(run(@session, pool, build, build_ws, @product, @$product_ws, @mutable rows[..]).status == |policy|::DECL_ACTIVATION_MISSING);
 }
 
-// A single template produces two different checked entries. The first
-// lowering discovers the satisfiers before any fixture is selected.
-public machine test_selected_adapter_pairs_survive_repreparation()
-    satisfies RegistrationTests::run
+// Keep the two compiler workspaces in separate frames. The combined
+// frame exceeds the addressable range of the native test runner.
+machine exercise_product(
+    pool: @[u8],
+    build: @Entry,
+    build_ws: @|frontend|::Stage06Workspace,
+    issuer: u32,
+    fingerprint: [u8; 32],
+    companion: @|publication|::Sites,
+    session_buffers: @mutable |installed|::SessionBuffers
+)
+    requires pool.length > 170
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
-    let pool: @[u8] = "/p/build.omg/p/suite.omgpublic data Buf { word: u64; } public trait Checks { machine live(x: @mutable Buf) crashes? Trap; } public data Fn = machine(x: @mutable Buf) crashes? Trap; public machine with_buf<const Test: Fn>() crashes? Trap { mutable x: Buf; x.word = 17; Test(@mutable x); } public machine first(x: @mutable Buf) satisfies Checks::live crashes? Trap { x.word = 42; } public machine second(x: @mutable Buf) satisfies Checks::live crashes? Trap { x.word = 73; } public trait Direct { machine check(); } public machine direct() satisfies Direct::check {} public machine main() {}";
+    transition |frontend|::stage06_workspace_create() {
+        |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned_product_ws } -> {
+            mutable product_ws: |frontend|::Stage06Workspace = move owned_product_ws;
+            exercise_product_in_workspace(pool, build, build_ws, @mutable product_ws, issuer, fingerprint, companion, session_buffers);
+            |frontend|::stage06_workspace_release(move product_ws);
+        }
+    }
+}
+
+machine run_adapter_pairs_in_workspace(
+    pool: @[u8],
+    product_ws: @mutable |frontend|::Stage06Workspace
+)
+    requires pool.length > 24
+    reaches |os_vm|::OsPageMemory
+    terminates?
+    crashes? Trap {
     mutable product: Entry;
-    prepare(pool, false, 24, @mutable product);
-    check(prepare_test_product(pool, @product.file, @mutable product.workspace, @product.binding, @product.page[..1]));
-    let first: u32 = machine_symbol(@product, "first");
-    let second: u32 = machine_symbol(@product, "second");
-    let adapter: u32 = machine_symbol(@product, "with_buf");
+    prepare(pool, false, 24, @mutable product, product_ws);
+    check(prepare_test_product(pool, @product.file, product_ws, @product.binding, @product.page[..1]));
+    let first: u32 = machine_symbol(@$product_ws, "first");
+    let second: u32 = machine_symbol(@$product_ws, "second");
+    let adapter: u32 = machine_symbol(@$product_ws, "with_buf");
     let parent: u32 = |symbols|::find_child_by_name_and_kind(
-        @product.workspace.resolved,
+        @product_ws.resolved,
         |symbols|::ROOT_SYMBOL,
-        |symbols|::lookup_name_id(@product.workspace.resolved.names, "Checks"),
+        |symbols|::lookup_name_id(@product_ws.resolved.names, "Checks"),
         |symbols|::KIND_TRAIT
     );
     let requirement: u32 = |symbols|::find_child_by_name_and_kind(
-        @product.workspace.resolved,
+        @product_ws.resolved,
         parent,
-        |symbols|::lookup_name_id(@product.workspace.resolved.names, "live"),
+        |symbols|::lookup_name_id(@product_ws.resolved.names, "live"),
         |symbols|::KIND_STATE
     );
     let selected: [|adapter_requests|::Request; 2] = [
@@ -764,22 +988,43 @@ public machine test_selected_adapter_pairs_survive_repreparation()
         |adapter_requests|::Request { adapter: adapter, test: second }
     ];
     let source: @[u8] = @pool[24..];
-    check_direct_selection(source, @product);
-    check(!|frontend|::valid_test_adapter(source, @product.binding, requirement, first, adapter, @product.workspace));
-    check(prepare_selected(pool, @product.file, @mutable product.workspace, @product.binding, @product.page[..1], @selected[..]));
-    check(|frontend|::valid_test_adapter(source, @product.binding, requirement, first, adapter, @product.workspace));
-    check(|frontend|::valid_test_adapter(source, @product.binding, requirement, second, adapter, @product.workspace));
-    check(!|frontend|::valid_test_adapter(source, @product.binding, requirement, second, first, @product.workspace));
+    check_direct_selection(source, @product, @$product_ws);
+    check(!|frontend|::valid_test_adapter(source, @product.binding, requirement, first, adapter, @$product_ws));
+    check(prepare_selected(pool, @product.file, product_ws, @product.binding, @product.page[..1], @selected[..]));
+    check(|frontend|::valid_test_adapter(source, @product.binding, requirement, first, adapter, @$product_ws));
+    check(|frontend|::valid_test_adapter(source, @product.binding, requirement, second, adapter, @$product_ws));
+    check(!|frontend|::valid_test_adapter(source, @product.binding, requirement, second, first, @$product_ws));
+}
+
+// A single template produces two different checked entries. The first
+// lowering discovers the satisfiers before any fixture is selected.
+public machine test_selected_adapter_pairs_survive_repreparation()
+    satisfies RegistrationTests::run
+    reaches |os_vm|::OsPageMemory
+    terminates?
+    crashes? Trap {
+    let pool: @[u8] = "/p/build.omg/p/suite.omgpublic data Buf { word: u64; } public trait Checks { machine live(x: @mutable Buf) crashes? Trap; } public data Fn = machine(x: @mutable Buf) crashes? Trap; public machine with_buf<const Test: Fn>() crashes? Trap { mutable x: Buf; x.word = 17; Test(@mutable x); } public machine first(x: @mutable Buf) satisfies Checks::live crashes? Trap { x.word = 42; } public machine second(x: @mutable Buf) satisfies Checks::live crashes? Trap { x.word = 73; } public trait Direct { machine check(); } public machine direct() satisfies Direct::check {} public machine main() {}";
+    transition |frontend|::stage06_workspace_create() {
+        |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned_product_ws } -> {
+            mutable product_ws: |frontend|::Stage06Workspace = move owned_product_ws;
+            run_adapter_pairs_in_workspace(pool, @mutable product_ws);
+            |frontend|::stage06_workspace_release(move product_ws);
+        }
+    }
 }
 
 // Selecting only Direct::check must not demand a specialization for
 // the unselected Checks::live adapter.
 machine check_direct_selection(
     source: @[u8],
-    product: @Entry
+    product: @Entry,
+    product_ws: @|frontend|::Stage06Workspace
 )
     crashes? Trap {
-    let table: @|symbols|::ResolvedSyntaxSideTable = @product.workspace.resolved;
+    let table: @|symbols|::ResolvedSyntaxSideTable = @product_ws.resolved;
     let owner: u32 = |symbols|::find_child_by_name_and_kind(
         table,
         |symbols|::ROOT_SYMBOL,
@@ -787,7 +1032,7 @@ machine check_direct_selection(
         |symbols|::KIND_TRAIT
     );
     let member: u32 = |symbols|::find_child_by_name_and_kind(table, owner, |symbols|::lookup_name_id(@table.names, "check"), |symbols|::KIND_STATE);
-    let symbol: u32 = machine_symbol(product, "direct");
+    let symbol: u32 = machine_symbol(product_ws, "direct");
     mutable publication: |frontend|::ApplicationPublicationWorkspace;
     mutable bytes: [u8; 32768];
     let result: |frontend|::ApplicationPublication = |frontend|::publish_checked_test(
@@ -796,17 +1041,11 @@ machine check_direct_selection(
         member,
         symbol,
         2,
-        @product.workspace,
+        product_ws,
         @mutable publication,
         @mutable bytes[..]
     );
-    check(result.ok && result.written > 0 && |fixture|::published_symbol(@product.workspace, result.entry_machine_id) == symbol);
-    let app: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(
-        "main",
-        2,
-        @product.workspace,
-        @mutable publication,
-        @mutable bytes[..]
-    );
-    check(app.ok && app.written > 0 && |fixture|::published_symbol(@product.workspace, app.entry_machine_id) == machine_symbol(product, "main"));
+    check(result.ok && result.written > 0 && |fixture|::published_symbol(product_ws, result.entry_machine_id) == symbol);
+    let app: |frontend|::ApplicationPublication = |frontend|::publish_checked_application("main", 2, product_ws, @mutable publication, @mutable bytes[..]);
+    check(app.ok && app.written > 0 && |fixture|::published_symbol(product_ws, app.entry_machine_id) == machine_symbol(product_ws, "main"));
 }
