@@ -1,7 +1,7 @@
 // Stage 06 (`06_lowered-program-to-checked-program`) crash route coverage and
 // undeclared route narrowing, mirroring Rust `src/effects/crashes.rs`.
 
-use ceilings_and_crashes.omg as cc;
+use ceilings.omg as cc;
 
 // ============================================================================
 // Section 4: Crash coverage obligations & undeclared route elimination (`crashes.rs`)
