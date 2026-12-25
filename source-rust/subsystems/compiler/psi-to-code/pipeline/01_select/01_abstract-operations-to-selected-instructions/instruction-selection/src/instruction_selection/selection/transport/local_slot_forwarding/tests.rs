@@ -1193,7 +1193,7 @@ fn make_foreign_call_record(
                     stack: target_vocabulary::NativeBindingStack::Hosted,
                     locator,
                     receipt: [1; 32],
-                    requirement_identity: "DarwinCopy::transfer".to_owned(),
+                    requirement_identity: "DarwinCopy::transfer".into(),
                 },
             },
             scalar_arguments: Vec::new(),
