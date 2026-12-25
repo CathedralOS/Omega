@@ -999,6 +999,112 @@ public machine emit_ieee_float_from_integer(
 // in `arg_reg` toward zero into any 8/16/32/64-bit signed or unsigned integer
 // carrier under `Exact`, `Saturating`, or `Trapping` domain semantics.
 // Aliasing-safe across registers `< 32`. Clobbers `R3..R5` and `R8..R13`.
+// Scales `value_reg` by `2^count_reg` (`0 <= count_reg < 64`) in O(log n)
+// binary exponentiation steps, consuming `count_reg` and clobbering `tmp_reg`.
+machine emit_pow2_scale_step(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    value_reg: u8,
+    count_reg: u8,
+    tmp_reg: u8,
+    shift: u64,
+    max_shift: u64
+)
+    requires shift >= 1u64 && shift <= 32u64 {
+    match shift <= max_shift {
+        true -> {
+            |tape|::immediate(t, out, tmp_reg, shift);
+            |tape|::pair(t, out, |tape|::JLT, count_reg, tmp_reg);
+            let skip: u64 = |tape|::forward(t, out);
+            |tape|::pair(t, out, |tape|::SUB, count_reg, tmp_reg);
+            |tape|::immediate(t, out, tmp_reg, 1u64 <<% shift);
+            |tape|::pair(t, out, |tape|::MUL, value_reg, tmp_reg);
+            |tape|::resolve(t, out, skip);
+        },
+        false -> {}
+    };
+}
+
+machine emit_pow2_scale(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    value_reg: u8,
+    count_reg: u8,
+    tmp_reg: u8,
+    max_shift: u64
+) {
+    emit_pow2_scale_step(t, out, value_reg, count_reg, tmp_reg, 32u64, max_shift);
+    emit_pow2_scale_step(t, out, value_reg, count_reg, tmp_reg, 16u64, max_shift);
+    emit_pow2_scale_step(t, out, value_reg, count_reg, tmp_reg, 8u64, max_shift);
+    emit_pow2_scale_step(t, out, value_reg, count_reg, tmp_reg, 4u64, max_shift);
+    emit_pow2_scale_step(t, out, value_reg, count_reg, tmp_reg, 2u64, max_shift);
+    emit_pow2_scale_step(t, out, value_reg, count_reg, tmp_reg, 1u64, max_shift);
+}
+
+// Normalizes non-zero `sig_reg < target` (`target = 2^target_bits`) upward by
+// O(log n) binary search so `sig_reg` reaches `[target, 2 * target)`,
+// decrementing `exp_reg` by the exact shift count (stopping at `floor` when
+// `has_floor` is true). Clobbers `tmp_reg`.
+machine emit_normalize_up_step(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    sig_reg: u8,
+    exp_reg: u8,
+    target: u64,
+    has_floor: bool8,
+    floor: u64,
+    tmp_reg: u8,
+    shift: u64,
+    target_bits: u64
+)
+    requires shift >= 1u64 && shift <= 32u64 {
+    match shift <= target_bits {
+        true -> {
+            let threshold: u64 = (target >>% (shift - 1u64)) -% 1u64;
+            |tape|::immediate(t, out, tmp_reg, threshold);
+            |tape|::pair(t, out, |tape|::JLT, tmp_reg, sig_reg);
+            let skip_sig: u64 = |tape|::forward(t, out);
+            let skip_exp: u64 = match has_floor {
+                true -> {
+                    |tape|::immediate(t, out, tmp_reg, floor +% shift);
+                    |tape|::pair(t, out, |tape|::JLT, exp_reg, tmp_reg);
+                    |tape|::forward(t, out)
+                },
+                false -> 0u64
+            };
+            |tape|::immediate(t, out, tmp_reg, 1u64 <<% shift);
+            |tape|::pair(t, out, |tape|::MUL, sig_reg, tmp_reg);
+            |tape|::immediate(t, out, tmp_reg, shift);
+            |tape|::pair(t, out, |tape|::SUB, exp_reg, tmp_reg);
+            |tape|::resolve(t, out, skip_sig);
+            match has_floor {
+                true -> |tape|::resolve(t, out, skip_exp),
+                false -> {}
+            };
+        },
+        false -> {}
+    };
+}
+
+machine emit_normalize_up(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    sig_reg: u8,
+    exp_reg: u8,
+    target: u64,
+    has_floor: bool8,
+    floor: u64,
+    tmp_reg: u8,
+    target_bits: u64
+) {
+    emit_normalize_up_step(t, out, sig_reg, exp_reg, target, has_floor, floor, tmp_reg, 32u64, target_bits);
+    emit_normalize_up_step(t, out, sig_reg, exp_reg, target, has_floor, floor, tmp_reg, 16u64, target_bits);
+    emit_normalize_up_step(t, out, sig_reg, exp_reg, target, has_floor, floor, tmp_reg, 8u64, target_bits);
+    emit_normalize_up_step(t, out, sig_reg, exp_reg, target, has_floor, floor, tmp_reg, 4u64, target_bits);
+    emit_normalize_up_step(t, out, sig_reg, exp_reg, target, has_floor, floor, tmp_reg, 2u64, target_bits);
+    emit_normalize_up_step(t, out, sig_reg, exp_reg, target, has_floor, floor, tmp_reg, 1u64, target_bits);
+}
+
 public machine emit_ieee_float_truncate_to_integer(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
@@ -1194,37 +1300,19 @@ public machine emit_ieee_float_truncate_to_integer(
             |tape|::immediate(t, out, 3u8, prec);
             |tape|::pair(t, out, |tape|::JLT, 3u8, 10u8);
             let shift_left: u64 = |tape|::forward(t, out);
-            // `e <= prec`: divide `sig` (`R11`) by `2^(prec - e)`.
+            // `e <= prec`: divide `sig` (`R11`) by `2^(prec - e)` via O(log n) binary scaling.
             |tape|::pair(t, out, |tape|::MOV, 12u8, 3u8);
             |tape|::pair(t, out, |tape|::SUB, 12u8, 10u8);
             |tape|::immediate(t, out, 13u8, 1u64);
-            |tape|::immediate(t, out, 4u8, 1u64);
-            let shr_loop: u64 = t.length;
-            |tape|::byte(t, out, |tape|::JZ);
-            |tape|::byte(t, out, 12u8);
-            let shr_done: u64 = |tape|::forward(t, out);
-            |tape|::pair(t, out, |tape|::ADD, 13u8, 13u8);
-            |tape|::pair(t, out, |tape|::SUB, 12u8, 4u8);
-            |tape|::byte(t, out, |tape|::JMP);
-            |tape|::word(t, out, shr_loop);
-            |tape|::resolve(t, out, shr_done);
+            emit_pow2_scale(t, out, 13u8, 12u8, 4u8, prec);
             |tape|::pair(t, out, |tape|::DIV, 11u8, 13u8);
             |tape|::byte(t, out, |tape|::JMP);
             let have_shr: u64 = |tape|::forward(t, out);
-            // `e > prec`: double `sig` `(e - prec)` times.
+            // `e > prec`: scale `sig` by `2^(e - prec)` via O(log n) binary scaling.
             |tape|::resolve(t, out, shift_left);
             |tape|::pair(t, out, |tape|::MOV, 12u8, 10u8);
             |tape|::pair(t, out, |tape|::SUB, 12u8, 3u8);
-            |tape|::immediate(t, out, 4u8, 1u64);
-            let shl_loop: u64 = t.length;
-            |tape|::byte(t, out, |tape|::JZ);
-            |tape|::byte(t, out, 12u8);
-            let shl_done: u64 = |tape|::forward(t, out);
-            |tape|::pair(t, out, |tape|::ADD, 11u8, 11u8);
-            |tape|::pair(t, out, |tape|::SUB, 12u8, 4u8);
-            |tape|::byte(t, out, |tape|::JMP);
-            |tape|::word(t, out, shl_loop);
-            |tape|::resolve(t, out, shl_done);
+            emit_pow2_scale(t, out, 11u8, 12u8, 4u8, (int_bits as u64) -% prec);
             |tape|::resolve(t, out, have_shr);
 
             let done_in: u64 = match is_signed {
@@ -1521,16 +1609,7 @@ machine emit_ieee_float_add_sub_unchecked(
     |tape|::pair(t, out, |tape|::JLT, 3u8, 13u8);
     let sticky_only: u64 = |tape|::forward(t, out);
     |tape|::immediate(t, out, 14u8, 1u64);
-    |tape|::immediate(t, out, 4u8, 1u64);
-    let align_loop: u64 = t.length;
-    |tape|::byte(t, out, |tape|::JZ);
-    |tape|::byte(t, out, 13u8);
-    let align_div: u64 = |tape|::forward(t, out);
-    |tape|::pair(t, out, |tape|::ADD, 14u8, 14u8);
-    |tape|::pair(t, out, |tape|::SUB, 13u8, 4u8);
-    |tape|::byte(t, out, |tape|::JMP);
-    |tape|::word(t, out, align_loop);
-    |tape|::resolve(t, out, align_div);
+    emit_pow2_scale(t, out, 14u8, 13u8, 4u8, prec_plus_2);
     |tape|::pair(t, out, |tape|::MOV, 3u8, 11u8);
     |tape|::pair(t, out, |tape|::MOD, 3u8, 14u8);
     |tape|::pair(t, out, |tape|::DIV, 11u8, 14u8);
@@ -1593,28 +1672,17 @@ machine emit_ieee_float_add_sub_unchecked(
     |tape|::byte(t, out, |tape|::JZ);
     |tape|::byte(t, out, 9u8);
     let return_pos_zero: u64 = |tape|::forward(t, out);
-    |tape|::immediate(t, out, 5u8, eight_implicit);
-    |tape|::immediate(t, out, 4u8, 1u64);
-    let norm_loop: u64 = t.length;
-    |tape|::pair(t, out, |tape|::JLT, 9u8, 5u8);
-    let check_exp: u64 = |tape|::forward(t, out);
-    |tape|::byte(t, out, |tape|::JMP);
-    let norm_done_ge: u64 = |tape|::forward(t, out);
-    |tape|::resolve(t, out, check_exp);
-    |tape|::pair(t, out, |tape|::JEQ, 12u8, 4u8);
-    let norm_done_e1: u64 = |tape|::forward(t, out);
-    |tape|::pair(t, out, |tape|::ADD, 9u8, 9u8);
-    |tape|::pair(t, out, |tape|::SUB, 12u8, 4u8);
-    |tape|::byte(t, out, |tape|::JMP);
-    |tape|::word(t, out, norm_loop);
+    let norm_bits: u64 = match format == ALPHA_FLOAT_F32 {
+        true -> 26u64,
+        false -> 55u64
+    };
+    emit_normalize_up(t, out, 9u8, 12u8, eight_implicit, true, 1u64, 4u8, norm_bits);
 
     // Pack and round-to-nearest-even (`mant = sig / 8`, `grs = sig % 8`, `half = 4`).
     |tape|::resolve(t, out, add_no_carry);
     |tape|::resolve(t, out, add_carry_no_st);
     |tape|::resolve(t, out, add_carry_odd);
     |tape|::resolve(t, out, add_carry_st);
-    |tape|::resolve(t, out, norm_done_ge);
-    |tape|::resolve(t, out, norm_done_e1);
     |tape|::immediate(t, out, 3u8, 8u64);
     |tape|::pair(t, out, |tape|::MOV, 11u8, 9u8);
     |tape|::pair(t, out, |tape|::DIV, 11u8, 3u8);
@@ -1779,19 +1847,12 @@ machine emit_unpack_normalized(
     let done_norm: u64 = |tape|::forward(t, out);
     |tape|::resolve(t, out, is_sub);
     |tape|::immediate(t, out, exp_dst, 1u64);
-    |tape|::immediate(t, out, 4u8, 1u64);
-    let sub_loop: u64 = t.length;
-    |tape|::pair(t, out, |tape|::JLT, sig_dst, 3u8);
-    let sub_step: u64 = |tape|::forward(t, out);
-    |tape|::byte(t, out, |tape|::JMP);
-    let done_sub: u64 = |tape|::forward(t, out);
-    |tape|::resolve(t, out, sub_step);
-    |tape|::pair(t, out, |tape|::ADD, sig_dst, sig_dst);
-    |tape|::pair(t, out, |tape|::SUB, exp_dst, 4u8);
-    |tape|::byte(t, out, |tape|::JMP);
-    |tape|::word(t, out, sub_loop);
+    let sub_bits: u64 = match format == ALPHA_FLOAT_F32 {
+        true -> 23u64,
+        false -> 52u64
+    };
+    emit_normalize_up(t, out, sig_dst, exp_dst, implicit, false, 0u64, 4u8, sub_bits);
     |tape|::resolve(t, out, done_norm);
-    |tape|::resolve(t, out, done_sub);
 }
 
 // Rounds and packs `(sign = R8, exp = R12, sig = R9)` with `sig` in
@@ -1844,16 +1905,7 @@ machine emit_pack_rounded_float(
     |tape|::pair(t, out, |tape|::JLT, 3u8, 13u8);
     let sub_underflow: u64 = |tape|::forward(t, out);
     |tape|::immediate(t, out, 14u8, 1u64);
-    |tape|::immediate(t, out, 4u8, 1u64);
-    let sub_sh_loop: u64 = t.length;
-    |tape|::byte(t, out, |tape|::JZ);
-    |tape|::byte(t, out, 13u8);
-    let sub_sh_div: u64 = |tape|::forward(t, out);
-    |tape|::pair(t, out, |tape|::ADD, 14u8, 14u8);
-    |tape|::pair(t, out, |tape|::SUB, 13u8, 4u8);
-    |tape|::byte(t, out, |tape|::JMP);
-    |tape|::word(t, out, sub_sh_loop);
-    |tape|::resolve(t, out, sub_sh_div);
+    emit_pow2_scale(t, out, 14u8, 13u8, 4u8, prec_plus_3);
     |tape|::pair(t, out, |tape|::MOV, 3u8, 9u8);
     |tape|::pair(t, out, |tape|::MOD, 3u8, 14u8);
     |tape|::pair(t, out, |tape|::DIV, 9u8, 14u8);
