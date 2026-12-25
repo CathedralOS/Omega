@@ -619,6 +619,38 @@ public machine emit_wide_shift(
                     },
                 false -> {}
             };
+            // O(1) word-swap fast path when shift count >= 64: shifts by 64 bits
+            // in one step, cutting max loop iterations from 127 to 63 and making
+            // `<< 64` / `>> 64` execute with zero loop iterations.
+            |tape|::immediate(t, out, 3u8, 64u64);
+            |tape|::pair(t, out, |tape|::JLT, 12u8, 3u8);
+            let less_than_64: u64 = |tape|::forward(t, out);
+            |tape|::pair(t, out, |tape|::SUB, 12u8, 3u8);
+            match right {
+                false -> {
+                    |tape|::pair(t, out, |tape|::MOV, 11u8, 10u8);
+                    |tape|::immediate(t, out, 10u8, 0u64);
+                },
+                true -> {
+                    |tape|::pair(t, out, |tape|::MOV, 10u8, 11u8);
+                    match signed {
+                        false -> |tape|::immediate(t, out, 11u8, 0u64),
+                        true -> {
+                            |tape|::immediate(t, out, 3u8, 0u64);
+                            |tape|::pair(t, out, |tape|::JLT, 10u8, 3u8);
+                            let sign_neg_64: u64 = |tape|::forward(t, out);
+                            |tape|::immediate(t, out, 11u8, 0u64);
+                            |tape|::byte(t, out, |tape|::JMP);
+                            let sign_done_64: u64 = |tape|::forward(t, out);
+                            |tape|::resolve(t, out, sign_neg_64);
+                            |tape|::immediate(t, out, 11u8, ALPHA_ALL_ONES);
+                            |tape|::resolve(t, out, sign_done_64);
+                        }
+                    };
+                }
+            };
+            |tape|::resolve(t, out, less_than_64);
+
             let loop_head: u64 = t.length;
             |tape|::byte(t, out, |tape|::JZ);
             |tape|::byte(t, out, 12u8);
