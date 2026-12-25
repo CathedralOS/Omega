@@ -736,7 +736,45 @@ impl TerminalExecution<'_> {
         match &view.backing {
             ElementViewBacking::SharedAggregate(_) => {}
             ElementViewBacking::Representation(representation)
-                if is_single_unsigned_byte_layout(&representation.layout) => {}
+                if is_single_unsigned_byte_layout(&representation.layout) =>
+            {
+                if !crate::storage::reference::access_covers(
+                    view.access(),
+                    StructuralAccess::SharedBorrow,
+                ) {
+                    return Err(malformed());
+                }
+                let position = representation.view_element_offset(view, index, 1)?;
+                return match &representation.storage {
+                    ByteStorage::Provider {
+                        allocation,
+                        offset,
+                        length,
+                    } => {
+                        let slice_bounds =
+                            provider_byte_slice_bounds(*offset, *length, position, 1)?;
+                        let provider_bytes = self
+                            .provider_storage
+                            .allocations
+                            .get(*allocation)
+                            .bytes()
+                            .ok_or(malformed())?;
+                        let guard = provider_bytes
+                            .read()
+                            .map_err(TerminalInterpretError::ResidentStorage)?;
+                        guard
+                            .get(slice_bounds)
+                            .and_then(|slice| slice.first().copied())
+                            .ok_or(malformed())
+                    }
+                    ByteStorage::Immutable(bytes) => {
+                        bytes.get(position).copied().ok_or(malformed())
+                    }
+                    ByteStorage::Empty | ByteStorage::Array { .. } | ByteStorage::Typed { .. } => {
+                        self.representation_storage_byte(&representation.storage, position)
+                    }
+                };
+            }
             ElementViewBacking::Structural { .. }
             | ElementViewBacking::ImmutableSequence(_)
             | ElementViewBacking::ProviderElements(_)
