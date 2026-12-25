@@ -1100,6 +1100,141 @@ impl Selector<'_> {
         Ok(())
     }
 
+    fn emit_packed_rounding_shift_right_narrow(
+        &mut self,
+        result_place: PlaceId,
+        source: &StructuralArgument,
+        count: u8,
+        signed: bool,
+    ) -> Result<(), String> {
+        if count > 8 {
+            return Err(format!(
+                "unsupported Alpha rounding-shift-narrow count {count}"
+            ));
+        }
+        self.resolve_packed_argument(source)?;
+        self.code.push(Instruction::Mov(P1, SCRATCH));
+        self.local_address(result_place)?;
+        self.code.push(Instruction::Mov(P2, SCRATCH));
+        let loop_head = self.label();
+        let done = self.label();
+        self.code.extend([
+            Instruction::Imm(P0, 8),
+            Instruction::Label(loop_head),
+            Instruction::JumpZero(P0, done),
+            Instruction::Mov(SCRATCH, P1),
+        ]);
+        self.load_le_bytes_to(P4, 2, signed)?;
+        if count > 0 {
+            let round = 1u64 << (count - 1);
+            let divisor = 1u64 << count;
+            self.code.extend([
+                Instruction::Imm(SCRATCH, round),
+                Instruction::Add(P4, SCRATCH),
+            ]);
+            if signed {
+                let is_neg = self.label();
+                let do_div = self.label();
+                self.code.extend([
+                    Instruction::Imm(SCRATCH, 0),
+                    Instruction::JumpLess(P4, SCRATCH, is_neg),
+                    Instruction::Jump(do_div),
+                    Instruction::Label(is_neg),
+                    Instruction::Imm(SCRATCH, divisor - 1),
+                    Instruction::Sub(P4, SCRATCH),
+                    Instruction::Label(do_div),
+                ]);
+            }
+            self.code.extend([
+                Instruction::Imm(SCRATCH, divisor),
+                Instruction::Div(P4, SCRATCH),
+            ]);
+        }
+        let clamp_to_scratch = self.label();
+        let clamped = self.label();
+        self.code.extend([
+            Instruction::Imm(SCRATCH, 0),
+            Instruction::JumpLess(P4, SCRATCH, clamp_to_scratch),
+            Instruction::Imm(SCRATCH, 255),
+            Instruction::JumpLess(SCRATCH, P4, clamp_to_scratch),
+            Instruction::Jump(clamped),
+            Instruction::Label(clamp_to_scratch),
+            Instruction::Mov(P4, SCRATCH),
+            Instruction::Label(clamped),
+            Instruction::StoreByte(P2, P4),
+            Instruction::Imm(SCRATCH, 2),
+            Instruction::Add(P1, SCRATCH),
+            Instruction::Imm(SCRATCH, 1),
+            Instruction::Add(P2, SCRATCH),
+            Instruction::Sub(P0, SCRATCH),
+            Instruction::Jump(loop_head),
+            Instruction::Label(done),
+        ]);
+        Ok(())
+    }
+
+    fn emit_packed_mul_add_bytes_sat(
+        &mut self,
+        result_place: PlaceId,
+        left: &StructuralArgument,
+        right: &StructuralArgument,
+        out_lanes: usize,
+    ) -> Result<(), String> {
+        self.resolve_packed_argument(left)?;
+        self.code.push(Instruction::Mov(P1, SCRATCH));
+        self.resolve_packed_argument(right)?;
+        self.code.push(Instruction::Mov(P2, SCRATCH));
+        self.local_address(result_place)?;
+        self.code.push(Instruction::Mov(P3, SCRATCH));
+        let loop_head = self.label();
+        let done = self.label();
+        self.code.extend([
+            Instruction::Imm(P0, out_lanes as u64),
+            Instruction::Label(loop_head),
+            Instruction::JumpZero(P0, done),
+            Instruction::LoadByte(P4, P1),
+            Instruction::Mov(SCRATCH, P2),
+        ]);
+        self.load_le_bytes_to(P5, 1, true)?;
+        self.code.extend([
+            Instruction::Mul(P4, P5),
+            Instruction::Mov(TEMP6, P4),
+            Instruction::Imm(SCRATCH, 1),
+            Instruction::Add(P1, SCRATCH),
+            Instruction::Add(P2, SCRATCH),
+            Instruction::LoadByte(P4, P1),
+            Instruction::Mov(SCRATCH, P2),
+        ]);
+        self.load_le_bytes_to(P5, 1, true)?;
+        let clamp_to_scratch = self.label();
+        let clamped = self.label();
+        self.code.extend([
+            Instruction::Mul(P4, P5),
+            Instruction::Add(P4, TEMP6),
+            Instruction::Imm(SCRATCH, i64::from(i16::MIN) as u64),
+            Instruction::JumpLess(P4, SCRATCH, clamp_to_scratch),
+            Instruction::Imm(SCRATCH, i16::MAX as u64),
+            Instruction::JumpLess(SCRATCH, P4, clamp_to_scratch),
+            Instruction::Jump(clamped),
+            Instruction::Label(clamp_to_scratch),
+            Instruction::Mov(P4, SCRATCH),
+            Instruction::Label(clamped),
+            Instruction::Mov(SCRATCH, P3),
+        ]);
+        self.store_le_bytes(P4, 2)?;
+        self.code.extend([
+            Instruction::Imm(SCRATCH, 1),
+            Instruction::Add(P1, SCRATCH),
+            Instruction::Add(P2, SCRATCH),
+            Instruction::Sub(P0, SCRATCH),
+            Instruction::Imm(SCRATCH, 2),
+            Instruction::Add(P3, SCRATCH),
+            Instruction::Jump(loop_head),
+            Instruction::Label(done),
+        ]);
+        Ok(())
+    }
+
     pub(super) fn packed_integer_unary(
         &mut self,
         result_place: PlaceId,
@@ -1396,18 +1531,168 @@ impl Selector<'_> {
             UnaryOp::ShiftRightBytesU8x16 { count } => {
                 self.emit_packed_shift_bytes_u8x16(result_place, source, count, true)
             }
+            UnaryOp::WidenDupU8x4ToI16x8 => {
+                self.resolve_packed_argument(source)?;
+                self.code.push(Instruction::Mov(P1, SCRATCH));
+                self.local_address(result_place)?;
+                self.code.push(Instruction::Mov(P2, SCRATCH));
+                let loop_head = self.label();
+                let done = self.label();
+                self.code.extend([
+                    Instruction::Imm(P0, 4),
+                    Instruction::Label(loop_head),
+                    Instruction::JumpZero(P0, done),
+                    Instruction::LoadByte(P4, P1),
+                    Instruction::Mov(SCRATCH, P2),
+                ]);
+                self.store_le_bytes(P4, 2)?;
+                self.code.extend([
+                    Instruction::Imm(SCRATCH, 2),
+                    Instruction::Add(P2, SCRATCH),
+                    Instruction::Mov(SCRATCH, P2),
+                ]);
+                self.store_le_bytes(P4, 2)?;
+                self.code.extend([
+                    Instruction::Imm(SCRATCH, 2),
+                    Instruction::Add(P2, SCRATCH),
+                    Instruction::Imm(SCRATCH, 1),
+                    Instruction::Add(P1, SCRATCH),
+                    Instruction::Sub(P0, SCRATCH),
+                    Instruction::Jump(loop_head),
+                    Instruction::Label(done),
+                ]);
+                Ok(())
+            }
+            UnaryOp::WidenLowInLanesU8x32ToI16x16 | UnaryOp::WidenHighInLanesU8x32ToI16x16 => {
+                let half_off = if matches!(operation, UnaryOp::WidenHighInLanesU8x32ToI16x16) {
+                    8u64
+                } else {
+                    0u64
+                };
+                self.resolve_packed_argument(source)?;
+                self.code.push(Instruction::Mov(P1, SCRATCH));
+                self.local_address(result_place)?;
+                self.code.push(Instruction::Mov(P2, SCRATCH));
+                for lane in 0..2u64 {
+                    let loop_head = self.label();
+                    let done = self.label();
+                    self.code.extend([
+                        Instruction::Imm(P0, 8),
+                        Instruction::Mov(TEMP6, P1),
+                        Instruction::Imm(SCRATCH, lane * 16 + half_off),
+                        Instruction::Add(TEMP6, SCRATCH),
+                        Instruction::Mov(TEMP7, P2),
+                        Instruction::Imm(SCRATCH, lane * 16),
+                        Instruction::Add(TEMP7, SCRATCH),
+                        Instruction::Label(loop_head),
+                        Instruction::JumpZero(P0, done),
+                        Instruction::LoadByte(P4, TEMP6),
+                        Instruction::Mov(SCRATCH, TEMP7),
+                    ]);
+                    self.store_le_bytes(P4, 2)?;
+                    self.code.extend([
+                        Instruction::Imm(SCRATCH, 1),
+                        Instruction::Add(TEMP6, SCRATCH),
+                        Instruction::Sub(P0, SCRATCH),
+                        Instruction::Imm(SCRATCH, 2),
+                        Instruction::Add(TEMP7, SCRATCH),
+                        Instruction::Jump(loop_head),
+                        Instruction::Label(done),
+                    ]);
+                }
+                Ok(())
+            }
+            UnaryOp::RoundingShiftRightArithmeticI32x4 { count } => {
+                if count > 31 {
+                    return Err(format!(
+                        "unsupported Alpha RoundingShiftRightArithmeticI32x4 count {count}"
+                    ));
+                }
+                self.resolve_packed_argument(source)?;
+                self.code.push(Instruction::Mov(P1, SCRATCH));
+                self.local_address(result_place)?;
+                self.code.push(Instruction::Mov(P2, SCRATCH));
+                let loop_head = self.label();
+                let done = self.label();
+                self.code.extend([
+                    Instruction::Imm(P0, 4),
+                    Instruction::Label(loop_head),
+                    Instruction::JumpZero(P0, done),
+                    Instruction::Mov(SCRATCH, P1),
+                ]);
+                self.load_le_bytes_to(P4, 4, true)?;
+                if count > 0 {
+                    let round = 1u64 << (count - 1);
+                    let divisor = 1u64 << count;
+                    let is_neg = self.label();
+                    let do_div = self.label();
+                    self.code.extend([
+                        Instruction::Imm(SCRATCH, round),
+                        Instruction::Add(P4, SCRATCH),
+                        Instruction::Imm(SCRATCH, 0),
+                        Instruction::JumpLess(P4, SCRATCH, is_neg),
+                        Instruction::Jump(do_div),
+                        Instruction::Label(is_neg),
+                        Instruction::Imm(SCRATCH, divisor - 1),
+                        Instruction::Sub(P4, SCRATCH),
+                        Instruction::Label(do_div),
+                        Instruction::Imm(SCRATCH, divisor),
+                        Instruction::Div(P4, SCRATCH),
+                    ]);
+                }
+                self.code.push(Instruction::Mov(SCRATCH, P2));
+                self.store_le_bytes(P4, 4)?;
+                self.code.extend([
+                    Instruction::Imm(SCRATCH, 4),
+                    Instruction::Add(P1, SCRATCH),
+                    Instruction::Add(P2, SCRATCH),
+                    Instruction::Imm(RIGHT_SCRATCH, 1),
+                    Instruction::Sub(P0, RIGHT_SCRATCH),
+                    Instruction::Jump(loop_head),
+                    Instruction::Label(done),
+                ]);
+                Ok(())
+            }
+            UnaryOp::RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating { count } => {
+                self.emit_packed_rounding_shift_right_narrow(result_place, source, count, false)
+            }
+            UnaryOp::RoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturating { count } => {
+                self.emit_packed_rounding_shift_right_narrow(result_place, source, count, true)
+            }
+            UnaryOp::ShuffleU32x4 { control } => {
+                self.resolve_packed_argument(source)?;
+                self.code.push(Instruction::Mov(P0, SCRATCH));
+                let lane_regs = [P1, P2, P3, P4];
+                for (lane, &reg) in lane_regs.iter().enumerate() {
+                    let src_idx = usize::from((control >> (lane * 2)) & 3);
+                    self.code.push(Instruction::Mov(SCRATCH, P0));
+                    if src_idx > 0 {
+                        self.code.extend([
+                            Instruction::Imm(RIGHT_SCRATCH, (src_idx * 4) as u64),
+                            Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+                        ]);
+                    }
+                    self.load_le_bytes_to(reg, 4, false)?;
+                }
+                self.local_address(result_place)?;
+                self.code.push(Instruction::Mov(P0, SCRATCH));
+                for (lane, &reg) in lane_regs.iter().enumerate() {
+                    self.code.push(Instruction::Mov(SCRATCH, P0));
+                    if lane > 0 {
+                        self.code.extend([
+                            Instruction::Imm(RIGHT_SCRATCH, (lane * 4) as u64),
+                            Instruction::Add(SCRATCH, RIGHT_SCRATCH),
+                        ]);
+                    }
+                    self.store_le_bytes(reg, 4)?;
+                }
+                Ok(())
+            }
             UnaryOp::Deinterleave3U8x16
             | UnaryOp::Interleave3U8x16
             | UnaryOp::Deinterleave4U8x16
             | UnaryOp::Interleave4U8x16
-            | UnaryOp::Interleave4U8x8
-            | UnaryOp::WidenDupU8x4ToI16x8
-            | UnaryOp::RoundingShiftRightArithmeticI32x4 { .. }
-            | UnaryOp::ShuffleU32x4 { .. }
-            | UnaryOp::RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating { .. }
-            | UnaryOp::RoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturating { .. }
-            | UnaryOp::WidenLowInLanesU8x32ToI16x16
-            | UnaryOp::WidenHighInLanesU8x32ToI16x16 => Err(format!(
+            | UnaryOp::Interleave4U8x8 => Err(format!(
                 "unsupported Alpha PackedIntegerUnary operation {operation:?}"
             )),
         }
@@ -2698,16 +2983,92 @@ impl Selector<'_> {
                 }
                 Ok(())
             }
+            BinaryOp::UdotU8x16ToU32x4 => {
+                self.resolve_packed_argument(left)?;
+                self.code.push(Instruction::Mov(P1, SCRATCH));
+                self.resolve_packed_argument(right)?;
+                self.code.push(Instruction::Mov(P2, SCRATCH));
+                self.local_address(result_place)?;
+                self.code.push(Instruction::Mov(P3, SCRATCH));
+                let loop_head = self.label();
+                let done = self.label();
+                self.code.extend([
+                    Instruction::Imm(P0, 4),
+                    Instruction::Label(loop_head),
+                    Instruction::JumpZero(P0, done),
+                    Instruction::Imm(P4, 0),
+                ]);
+                for _ in 0..4 {
+                    self.code.extend([
+                        Instruction::LoadByte(SCRATCH, P1),
+                        Instruction::LoadByte(RIGHT_SCRATCH, P2),
+                        Instruction::Mul(SCRATCH, RIGHT_SCRATCH),
+                        Instruction::Add(P4, SCRATCH),
+                        Instruction::Imm(SCRATCH, 1),
+                        Instruction::Add(P1, SCRATCH),
+                        Instruction::Add(P2, SCRATCH),
+                    ]);
+                }
+                self.code.push(Instruction::Mov(SCRATCH, P3));
+                self.store_le_bytes(P4, 4)?;
+                self.code.extend([
+                    Instruction::Imm(SCRATCH, 4),
+                    Instruction::Add(P3, SCRATCH),
+                    Instruction::Imm(RIGHT_SCRATCH, 1),
+                    Instruction::Sub(P0, RIGHT_SCRATCH),
+                    Instruction::Jump(loop_head),
+                    Instruction::Label(done),
+                ]);
+                Ok(())
+            }
+            BinaryOp::MulAddBytesU8x16I8x16SaturatingToI16x8 => {
+                self.emit_packed_mul_add_bytes_sat(result_place, left, right, 8)
+            }
+            BinaryOp::MulAddBytesU8x32I8x32SaturatingToI16x16 => {
+                self.emit_packed_mul_add_bytes_sat(result_place, left, right, 16)
+            }
+            BinaryOp::PermuteVarI32x8 => {
+                self.resolve_packed_argument(left)?;
+                self.code.push(Instruction::Mov(P1, SCRATCH));
+                self.resolve_packed_argument(right)?;
+                self.code.push(Instruction::Mov(P2, SCRATCH));
+                self.local_address(result_place)?;
+                self.code.push(Instruction::Mov(P3, SCRATCH));
+                let loop_head = self.label();
+                let done = self.label();
+                self.code.extend([
+                    Instruction::Imm(P0, 8),
+                    Instruction::Label(loop_head),
+                    Instruction::JumpZero(P0, done),
+                    // Low byte of right[i] mod 8 gives (right[i] as u32) & 7 directly!
+                    Instruction::LoadByte(P4, P2),
+                    Instruction::Imm(SCRATCH, 8),
+                    Instruction::Mod(P4, SCRATCH),
+                    Instruction::Imm(SCRATCH, 4),
+                    Instruction::Mul(P4, SCRATCH),
+                    Instruction::Mov(SCRATCH, P1),
+                    Instruction::Add(SCRATCH, P4),
+                ]);
+                self.load_le_bytes_to(P5, 4, false)?;
+                self.code.push(Instruction::Mov(SCRATCH, P3));
+                self.store_le_bytes(P5, 4)?;
+                self.code.extend([
+                    Instruction::Imm(SCRATCH, 4),
+                    Instruction::Add(P2, SCRATCH),
+                    Instruction::Add(P3, SCRATCH),
+                    Instruction::Imm(RIGHT_SCRATCH, 1),
+                    Instruction::Sub(P0, RIGHT_SCRATCH),
+                    Instruction::Jump(loop_head),
+                    Instruction::Label(done),
+                ]);
+                Ok(())
+            }
             BinaryOp::ShuffleI16x8 { .. }
-            | BinaryOp::UdotU8x16ToU32x4
             | BinaryOp::ClmulStepU64x2
             | BinaryOp::AlignRightBytesU8x16 { .. }
             | BinaryOp::BroadcastPairI16x4ToI16x16
             | BinaryOp::ShiftLanesI16x8
             | BinaryOp::ShiftLanesU16x8
-            | BinaryOp::PermuteVarI32x8
-            | BinaryOp::MulAddBytesU8x16I8x16SaturatingToI16x8
-            | BinaryOp::MulAddBytesU8x32I8x32SaturatingToI16x16
             | BinaryOp::AlignRightBytesU8x32 { .. }
             | BinaryOp::Permute2x128I16x16 { .. } => Err(format!(
                 "unsupported Alpha PackedIntegerBinary operation {operation:?}"

@@ -10757,3 +10757,161 @@ fn packed_integer_mul_high_pack_narrow_and_widen_arith_execute_on_alpha_vm() {
         );
     }
 }
+
+#[test]
+fn packed_integer_rounding_shift_shuffle_dot_and_mul_add_bytes_execute_on_alpha_vm() {
+    use semantic_vocabulary::{
+        PackedIntegerBinaryOperation as BinOp, PackedIntegerUnaryOperation as UnOp,
+    };
+    use terminal_psi::{StructuralAccess, StructuralArgument};
+
+    let p = |n: u64| PlaceId::new(n).unwrap();
+    let v = |n: u64| ValueId::new(n).unwrap();
+    let arg = |place: PlaceId| StructuralArgument {
+        place,
+        access: StructuralAccess::SharedBorrow,
+        path: vec![],
+    };
+    let run_unary_16 = |op: UnOp, input: [u8; 16]| -> [u8; 16] {
+        let mut sel = selector();
+        sel.locals = vec![(p(1), 0), (p(2), 2)];
+        let lo = u64::from_le_bytes(input[0..8].try_into().unwrap());
+        let hi = u64::from_le_bytes(input[8..16].try_into().unwrap());
+        sel.local_address(p(1)).unwrap();
+        sel.code.extend([
+            Instruction::Imm(TEMP1, lo),
+            Instruction::Imm(TEMP2, hi),
+            Instruction::Store(SCRATCH, TEMP1),
+            Instruction::Add(SCRATCH, STRIDE),
+            Instruction::Store(SCRATCH, TEMP2),
+        ]);
+        sel.packed_integer_unary(p(2), op, &arg(p(1))).unwrap();
+        let mut lo_code = sel.code.clone();
+        lo_code.extend([
+            Instruction::LocalAddress(2),
+            Instruction::Load(Value(v(90)), SCRATCH),
+        ]);
+        let mut hi_code = sel.code;
+        hi_code.extend([
+            Instruction::LocalAddress(2),
+            Instruction::Add(SCRATCH, STRIDE),
+            Instruction::Load(Value(v(90)), SCRATCH),
+        ]);
+        let rlo = eval_selected_with_locals(&lo_code, &[], v(90), 4).unwrap();
+        let rhi = eval_selected_with_locals(&hi_code, &[], v(90), 4).unwrap();
+        let mut out = [0u8; 16];
+        out[0..8].copy_from_slice(&rlo.to_le_bytes());
+        out[8..16].copy_from_slice(&rhi.to_le_bytes());
+        out
+    };
+    let run_bin_16 = |op: BinOp, a: [u8; 16], b: [u8; 16]| -> [u8; 16] {
+        let mut sel = selector();
+        sel.locals = vec![(p(1), 0), (p(2), 2), (p(3), 4)];
+        for (place, bytes) in [(p(1), a), (p(2), b)] {
+            let lo = u64::from_le_bytes(bytes[0..8].try_into().unwrap());
+            let hi = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
+            sel.local_address(place).unwrap();
+            sel.code.extend([
+                Instruction::Imm(TEMP1, lo),
+                Instruction::Imm(TEMP2, hi),
+                Instruction::Store(SCRATCH, TEMP1),
+                Instruction::Add(SCRATCH, STRIDE),
+                Instruction::Store(SCRATCH, TEMP2),
+            ]);
+        }
+        sel.packed_integer_binary(p(3), op, &arg(p(1)), &arg(p(2)))
+            .unwrap();
+        let mut lo_code = sel.code.clone();
+        lo_code.extend([
+            Instruction::LocalAddress(4),
+            Instruction::Load(Value(v(90)), SCRATCH),
+        ]);
+        let mut hi_code = sel.code;
+        hi_code.extend([
+            Instruction::LocalAddress(4),
+            Instruction::Add(SCRATCH, STRIDE),
+            Instruction::Load(Value(v(90)), SCRATCH),
+        ]);
+        let rlo = eval_selected_with_locals(&lo_code, &[], v(90), 6).unwrap();
+        let rhi = eval_selected_with_locals(&hi_code, &[], v(90), 6).unwrap();
+        let mut out = [0u8; 16];
+        out[0..8].copy_from_slice(&rlo.to_le_bytes());
+        out[8..16].copy_from_slice(&rhi.to_le_bytes());
+        out
+    };
+
+    // 1. ShuffleU32x4 and RoundingShiftRightArithmeticI32x4.
+    let lanes32: [i32; 4] = [10, -7, 100, -100];
+    let mut b32 = [0u8; 16];
+    for i in 0..4 {
+        b32[4 * i..4 * i + 4].copy_from_slice(&lanes32[i].to_le_bytes());
+    }
+    // control = 0b00_01_10_11 -> [3, 2, 1, 0] (reverse lanes).
+    let shuf = run_unary_16(
+        UnOp::ShuffleU32x4 {
+            control: 0b00_01_10_11,
+        },
+        b32,
+    );
+    for i in 0..4 {
+        assert_eq!(
+            i32::from_le_bytes(shuf[4 * i..4 * i + 4].try_into().unwrap()),
+            lanes32[3 - i]
+        );
+    }
+    let rsra = run_unary_16(UnOp::RoundingShiftRightArithmeticI32x4 { count: 2 }, b32);
+    for i in 0..4 {
+        assert_eq!(
+            i32::from_le_bytes(rsra[4 * i..4 * i + 4].try_into().unwrap()),
+            ((i64::from(lanes32[i]) + 2) >> 2) as i32
+        );
+    }
+
+    // 2. WidenDupU8x4ToI16x8 and RoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturating.
+    let src_u8: [u8; 16] = [11, 22, 33, 44, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let dup = run_unary_16(UnOp::WidenDupU8x4ToI16x8, src_u8);
+    let expected_dup: [i16; 8] = [11, 11, 22, 22, 33, 33, 44, 44];
+    for i in 0..8 {
+        assert_eq!(
+            i16::from_le_bytes([dup[2 * i], dup[2 * i + 1]]),
+            expected_dup[i]
+        );
+    }
+    let lanes16: [i16; 8] = [-10, 0, 3, 5, 1020, 2000, -1, 512];
+    let mut b16 = [0u8; 16];
+    for i in 0..8 {
+        b16[2 * i..2 * i + 2].copy_from_slice(&lanes16[i].to_le_bytes());
+    }
+    let rsrn = run_unary_16(
+        UnOp::RoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturating { count: 2 },
+        b16,
+    );
+    for i in 0..8 {
+        let expected = ((i32::from(lanes16[i]) + 2) >> 2).clamp(0, 255) as u8;
+        assert_eq!(rsrn[i], expected);
+    }
+
+    // 3. UdotU8x16ToU32x4 and MulAddBytesU8x16I8x16SaturatingToI16x8.
+    let u_a: [u8; 16] = [255, 255, 1, 2, 3, 4, 5, 6, 10, 20, 30, 40, 255, 255, 0, 1];
+    let i_b: [u8; 16] = [127, 127, 255, 2, 1, 1, 1, 1, 2, 3, 4, 5, 128, 128, 10, 20];
+    let udot = run_bin_16(BinOp::UdotU8x16ToU32x4, u_a, i_b);
+    for g in 0..4 {
+        let expected: u32 = (0..4)
+            .map(|k| u32::from(u_a[4 * g + k]) * u32::from(i_b[4 * g + k]))
+            .sum();
+        assert_eq!(
+            u32::from_le_bytes(udot[4 * g..4 * g + 4].try_into().unwrap()),
+            expected
+        );
+    }
+    let pmadd = run_bin_16(BinOp::MulAddBytesU8x16I8x16SaturatingToI16x8, u_a, i_b);
+    for i in 0..8 {
+        let s = i32::from(u_a[2 * i]) * i32::from(i_b[2 * i] as i8)
+            + i32::from(u_a[2 * i + 1]) * i32::from(i_b[2 * i + 1] as i8);
+        let expected = s.clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+        assert_eq!(
+            i16::from_le_bytes([pmadd[2 * i], pmadd[2 * i + 1]]),
+            expected
+        );
+    }
+}
