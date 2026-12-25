@@ -956,16 +956,16 @@ machine compile_and_inspect_source(
                                 @mutable slabs,
                                 frontend_workspace
                             );
-                            |page_slabs|::release(move owned_pages);
-                            transition |project|::accepted(check) {
+                            let ok: bool8 = match |project|::accepted(check) {
                                 false -> {
                                     |project|::report_check_refusal(check, display_path, frontend_workspace, request.verbose);
                                     false
                                 },
                                 true -> {
-                                    transition blocks? |source_owner|::direct(
+                                    match blocks? |source_owner|::direct(
                                             executable,
                                             @scratch.build_inputs,
+                                            @slabs.product_pool[..],
                                             @mutable scratch.children,
                                             @mutable scratch.owner,
                                             request.verbose
@@ -985,7 +985,9 @@ machine compile_and_inspect_source(
                                             )
                                     }
                                 }
-                            }
+                            };
+                            |page_slabs|::release(move owned_pages);
+                            ok
                         }
                     }
                 }

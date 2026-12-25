@@ -770,14 +770,20 @@ machine check_product_and_analyze_with_slabs(
                 @mutable slabs,
                 frontend_workspace
             );
-            |page_slabs|::release(move owned_pages);
-            transition |project|::accepted(check) {
+            let outcome: SingleAnalysisOutcome = match |project|::accepted(check) {
                 false -> {
                     |project|::report_check_refusal(check, display_path, frontend_workspace, request.verbose);
                     fail_analysis()
                 },
                 true -> {
-                    transition blocks? |source_owner|::direct(executable, @ws.build_inputs, @mutable ws.children, @mutable ws.owner, request.verbose) {
+                    match blocks? |source_owner|::direct(
+                            executable,
+                            @ws.build_inputs,
+                            @slabs.product_pool[..],
+                            @mutable ws.children,
+                            @mutable ws.owner,
+                            request.verbose
+                        ) {
                         |source_owner|::Capture::Refused -> fail_analysis(),
                         |source_owner|::Capture::Captured { key } ->
                             analyze_checked_workspace(
@@ -793,7 +799,9 @@ machine check_product_and_analyze_with_slabs(
                             )
                     }
                 }
-            }
+            };
+            |page_slabs|::release(move owned_pages);
+            outcome
         }
     }
 }

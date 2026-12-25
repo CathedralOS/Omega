@@ -255,6 +255,7 @@ machine seal(
 public machine direct(
     executable: bool8,
     inputs: @|sources|::Workspace,
+    inputs_pool: @[u8],
     library: @mutable |bundled|::Workspace,
     workspace: @mutable Workspace,
     verbose: bool8
@@ -263,9 +264,9 @@ public machine direct(
     blocks?
     terminates? {
     let used: u64 = inputs.prepared.byte_count;
-    let captured: Capture = match used > inputs.pool.length || inputs.retained == 0 || inputs.retained > inputs.prepared.file_count {
+    let captured: Capture = match used > inputs_pool.length || inputs.retained == 0 || inputs.retained > inputs.prepared.file_count {
         true -> Capture::Refused,
-        false -> blocks? direct_with_library_bytes(executable, inputs, library, workspace, used)
+        false -> blocks? direct_with_library_bytes(executable, inputs, inputs_pool, library, workspace, used)
     };
     match captured {
         Capture::Refused -> |diagnostics|::report_error("cannot derive the anonymous source owner from the selected files and core library", verbose),
@@ -277,6 +278,7 @@ public machine direct(
 machine direct_with_library_bytes(
     executable: bool8,
     inputs: @|sources|::Workspace,
+    inputs_pool: @[u8],
     library: @mutable |bundled|::Workspace,
     workspace: @mutable Workspace,
     used: u64
@@ -297,6 +299,7 @@ machine direct_with_library_bytes(
                     let captured: Capture = blocks? direct_with_slice(
                         executable,
                         inputs,
+                        inputs_pool,
                         library,
                         |db|::as_mut_slice::<u8>(@mutable library_bytes),
                         workspace,
@@ -312,6 +315,7 @@ machine direct_with_library_bytes(
 machine direct_with_slice(
     executable: bool8,
     inputs: @|sources|::Workspace,
+    inputs_pool: @[u8],
     library: @mutable |bundled|::Workspace,
     library_bytes: @mutable [u8],
     workspace: @mutable Workspace,
@@ -321,9 +325,9 @@ machine direct_with_slice(
     blocks?
     terminates? {
     match {
-        used > inputs.pool.length -> Capture::Refused,
+        used > inputs_pool.length -> Capture::Refused,
         !blocks? begin(library, library_bytes, workspace) -> Capture::Refused,
-        !add_members(inputs, @mutable workspace.snapshot, @inputs.pool[..used], 0, executable) -> Capture::Refused,
-        _ -> seal(@inputs.pool[..used], workspace)
+        !add_members(inputs, @mutable workspace.snapshot, @inputs_pool[..used], 0, executable) -> Capture::Refused,
+        _ -> seal(@inputs_pool[..used], workspace)
     }
 }

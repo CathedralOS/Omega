@@ -38,6 +38,7 @@ public machine execute<'a>(
     roster: @|roster|::Plan,
     input: |product_pages|::Input<'a>,
     pages: @|build_sources|::Workspace,
+    pages_pool: @[u8],
     product: @|bound|::Workspace,
     parsed_scratch: @mutable [|syntax|::ParsedText],
     directory: @|output|::Directory,
@@ -54,7 +55,7 @@ public machine execute<'a>(
     report.count = 0;
     let start: u64 = pages.files[0].source.start;
     let len: u64 = pages.files[0].source.len;
-    transition start > pages.pool.length || len > pages.pool.length - start {
+    transition start > pages_pool.length || len > pages_pool.length - start {
         true -> |test_entries|::GroupRunResult::DiscoveryFailed,
         false ->
             blocks? allocate_and_run(
@@ -62,7 +63,7 @@ public machine execute<'a>(
                 compare,
                 roster,
                 input,
-                @pages.pool[start..start + len],
+                @pages_pool[start..start + len],
                 @product.checked,
                 parsed_scratch,
                 @pages.entry_binding,
