@@ -91,6 +91,17 @@ public machine evaluate_guarded_chain(
     |d|::evaluate_guarded_chain(arms, arm_count, closed_only)
 }
 
+public machine evaluate_sum_structural_dispatch_with_scratch(
+    arms: @[|d|::SumArmInput],
+    arm_count: u64,
+    case_count: u64,
+    closed_only: bool8,
+    covered: @mutable [bool8],
+    case_failures: @mutable [u64]
+) -> |d|::SumDispatchResult {
+    |d|::evaluate_sum_structural_dispatch_with_scratch(arms, arm_count, case_count, closed_only, covered, case_failures)
+}
+
 public machine evaluate_sum_structural_dispatch(
     arms: @[|d|::SumArmInput],
     arm_count: u64,

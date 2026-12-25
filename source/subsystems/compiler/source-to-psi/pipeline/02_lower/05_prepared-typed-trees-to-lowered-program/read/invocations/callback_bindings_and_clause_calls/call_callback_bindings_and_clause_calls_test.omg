@@ -78,7 +78,24 @@ public machine test_static_selections_and_forwarded_binders()
     mutable kinds: [u64; 8];
     mutable out: [|cb|::ForwardedPair; 8];
     let fwd: |cb|::ForwardedResult = |cb|::collect_forwarded_machine_binders(true, @entries[..], 4u64, false, @kinds[..], 0u64, @mutable out[..]);
-    match (fwd.count == 2u64) && (out[0u64].callee_pos == 1u64) && (out[0u64].caller_pos == 4u64) && (out[1u64].callee_pos == 3u64) && (out[1u64].caller_pos == 9u64) {
+    match !fwd.overflow && (fwd.count == 2u64) && (out[0u64].callee_pos == 1u64) && (out[0u64].caller_pos == 4u64) && (out[1u64].callee_pos == 3u64)
+            && (out[1u64].caller_pos == 9u64) {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+    let fwd_short: |cb|::ForwardedResult = |cb|::collect_forwarded_machine_binders(true, @entries[..], 4u64, false, @kinds[..], 0u64, @mutable out[0u64..1u64]);
+    match fwd_short.overflow && (fwd_short.count == 1u64) {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+    kinds[0u64] = |cb|::static_val_machine();
+    kinds[1u64] = |cb|::static_val_machine();
+    let same_short: |cb|::ForwardedResult = |cb|::collect_forwarded_machine_binders(false, @entries[..], 0u64, true, @kinds[..], 2u64, @mutable out[0u64..1u64]);
+    match same_short.overflow && (same_short.count == 1u64) {
         true -> {},
         false -> {
             crash Trap;
@@ -261,6 +278,45 @@ public machine test_sum_and_record_structural_dispatch()
     };
     let s_res: |d|::SumDispatchResult = |d|::evaluate_sum_structural_dispatch(@sum_arms[..], 3u64, 3u64, false);
     match (s_res.status == |d|::disp_ok()) && (s_res.emitted_arms == 4u64) && (s_res.covered_cases == 3u64) && (s_res.enclosing_pushes == 1u64) {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+
+    // >8 cases fails closed on the 8-slot convenience wrapper, and succeeds with caller scratch.
+    let s_over8: |d|::SumDispatchResult = |d|::evaluate_sum_structural_dispatch(@sum_arms[..], 3u64, 10u64, false);
+    match s_over8.status == |d|::disp_unsupported() {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+    mutable covered10: [bool8; 10];
+    mutable failures10: [u64; 10];
+    let s_scratch_ok: |d|::SumDispatchResult = |ep|::evaluate_sum_structural_dispatch_with_scratch(
+        @sum_arms[..],
+        3u64,
+        10u64,
+        false,
+        @mutable covered10[..],
+        @mutable failures10[..]
+    );
+    match (s_scratch_ok.status == |d|::disp_ok()) && (s_scratch_ok.covered_cases == 10u64) && (s_scratch_ok.emitted_arms == 11u64) {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+    let s_scratch_short: |d|::SumDispatchResult = |ep|::evaluate_sum_structural_dispatch_with_scratch(
+        @sum_arms[..],
+        3u64,
+        10u64,
+        false,
+        @mutable covered10[0u64..9u64],
+        @mutable failures10[0u64..9u64]
+    );
+    match s_scratch_short.status == |d|::disp_unsupported() {
         true -> {},
         false -> {
             crash Trap;

@@ -163,6 +163,7 @@ public data ForwardedInput [copy] {
 
 public data ForwardedResult [copy] {
     count: u64;
+    overflow: bool8;
 }
 
 public data CallbackArgEntry [copy] {
@@ -191,97 +192,106 @@ public data ApplicationBindResult [copy] {
     scope_clones: u64;
 }
 
+machine selection_error(
+    status: u64,
+    error_code: u64
+) -> SelectionResult {
+    SelectionResult { status: status, error_code: error_code, occurrence_id: 0u64 }
+}
+
+machine verify_selection_span_and_visibility(
+    has_source_file: bool8,
+    span_start: u64,
+    span_end: u64,
+    file_len: u64,
+    is_public: bool8,
+    is_public_interface_exposure: bool8,
+    same_package: bool8,
+    occurrence_id: u64,
+    span_error_code: u64,
+    public_exposure_error_code: u64,
+    cross_package_error_code: u64
+) -> SelectionResult {
+    let span_ok: bool8 = has_source_file && (span_start < span_end) && (span_end <= file_len);
+    match !span_ok {
+        true -> selection_error(cb_foreign_identity(), span_error_code),
+        false ->
+            match is_public {
+                true -> SelectionResult {
+                        status: cb_ok(),
+                        error_code: 0u64,
+                        occurrence_id: occurrence_id
+                    },
+                false ->
+                    match is_public_interface_exposure {
+                        true -> selection_error(cb_violation(), public_exposure_error_code),
+                        false ->
+                            match same_package {
+                                true -> SelectionResult {
+                                        status: cb_ok(),
+                                        error_code: 0u64,
+                                        occurrence_id: occurrence_id
+                                    },
+                                false -> selection_error(cb_violation(), cross_package_error_code)
+                            }
+                    }
+            }
+    }
+}
+
 public machine verify_static_conformance_selection(
     input: ConformanceSelectionInput
 ) -> SelectionResult {
     match !input.has_conformance_decl {
-        true -> SelectionResult {
-                status: cb_foreign_identity(),
-                error_code: 1u64,
-                occurrence_id: 0u64
-            },
+        true -> selection_error(cb_foreign_identity(), 1u64),
         false ->
             match !input.has_selection {
-                true -> SelectionResult {
-                        status: cb_foreign_identity(),
-                        error_code: 2u64,
-                        occurrence_id: 0u64
-                    },
-                false -> {
-                    let kind_ok: bool8 = (input.selection_kind == sel_kind_conformance()) || (input.selection_kind == sel_kind_static_argument())
-                        || (input.selection_kind == sel_kind_installed_static_argument());
-                    match !input.selected_valid || !kind_ok {
-                        true -> SelectionResult {
-                                status: cb_foreign_identity(),
-                                error_code: 3u64,
-                                occurrence_id: 0u64
-                            },
-                        false -> {
-                            // Resolve visibility according to exact, generated_from, or const alias.
-                            let exact_match: bool8 = input.selected_symbol == input.expected_symbol;
-                            let gen_match: bool8 = !exact_match && (input.argument_symbol == input.expected_symbol) && (input.expected_generated_from == input.selected_symbol)
-                                && input.selected_conformance_exists;
-                            let const_match: bool8 = !exact_match && !gen_match && (input.selected_symbol == input.argument_symbol) && (input.selected_symbol_kind == sym_kind_const())
-                                && input.selected_const_exists;
-                            match !exact_match && !gen_match && !const_match {
-                                true -> SelectionResult {
-                                        status: cb_foreign_identity(),
-                                        error_code: 4u64,
-                                        occurrence_id: 0u64
-                                    },
-                                false -> {
-                                    let is_public: bool8 = match exact_match {
-                                        true -> input.conformance_is_public,
-                                        false ->
-                                            match gen_match {
-                                                true -> input.selected_conformance_is_public,
-                                                false -> input.selected_const_is_public
-                                            }
-                                    };
-                                    let span_ok: bool8 = input.has_source_file && (input.span_start < input.span_end) && (input.span_end <= input.file_len);
-                                    match !span_ok {
-                                        true -> SelectionResult {
-                                                status: cb_foreign_identity(),
-                                                error_code: 5u64,
-                                                occurrence_id: 0u64
-                                            },
-                                        false ->
-                                            match is_public {
-                                                true -> SelectionResult {
-                                                        status: cb_ok(),
-                                                        error_code: 0u64,
-                                                        occurrence_id: input.occurrence_id
-                                                    },
-                                                false ->
-                                                    match input.is_public_interface_exposure {
-                                                        true -> SelectionResult {
-                                                                status: cb_violation(),
-                                                                error_code: 6u64,
-                                                                occurrence_id: 0u64
-                                                            },
-                                                        false ->
-                                                            match input.same_package {
-                                                                true ->
-                                                                    SelectionResult {
-                                                                        status: cb_ok(),
-                                                                        error_code: 0u64,
-                                                                        occurrence_id: input.occurrence_id
-                                                                    },
-                                                                false -> SelectionResult {
-                                                                        status: cb_violation(),
-                                                                        error_code: 7u64,
-                                                                        occurrence_id: 0u64
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
+                true -> selection_error(cb_foreign_identity(), 2u64),
+                false -> verify_conformance_selection_body(input)
+            }
+    }
+
+    machine verify_conformance_selection_body(
+        input: ConformanceSelectionInput
+    ) -> SelectionResult {
+        let kind_ok: bool8 = (input.selection_kind == sel_kind_conformance()) || (input.selection_kind == sel_kind_static_argument()) || (input.selection_kind == sel_kind_installed_static_argument());
+        match !input.selected_valid || !kind_ok {
+            true -> selection_error(cb_foreign_identity(), 3u64),
+            false -> {
+                // Resolve visibility according to exact, generated_from, or const alias.
+                let exact_match: bool8 = input.selected_symbol == input.expected_symbol;
+                let gen_match: bool8 = !exact_match && (input.argument_symbol == input.expected_symbol) && (input.expected_generated_from == input.selected_symbol)
+                    && input.selected_conformance_exists;
+                let const_match: bool8 = !exact_match && !gen_match && (input.selected_symbol == input.argument_symbol) && (input.selected_symbol_kind == sym_kind_const())
+                    && input.selected_const_exists;
+                match !exact_match && !gen_match && !const_match {
+                    true -> selection_error(cb_foreign_identity(), 4u64),
+                    false -> {
+                        let is_public: bool8 = match exact_match {
+                            true -> input.conformance_is_public,
+                            false ->
+                                match gen_match {
+                                    true -> input.selected_conformance_is_public,
+                                    false -> input.selected_const_is_public
                                 }
-                            }
-                        }
+                        };
+                        verify_selection_span_and_visibility(
+                            input.has_source_file,
+                            input.span_start,
+                            input.span_end,
+                            input.file_len,
+                            is_public,
+                            input.is_public_interface_exposure,
+                            input.same_package,
+                            input.occurrence_id,
+                            5u64,
+                            6u64,
+                            7u64
+                        )
                     }
                 }
             }
+        }
     }
 }
 
@@ -289,11 +299,7 @@ public machine verify_static_argument_selection(
     input: ArgumentSelectionInput
 ) -> SelectionResult {
     match !input.has_selection {
-        true -> SelectionResult {
-                status: cb_foreign_identity(),
-                error_code: 10u64,
-                occurrence_id: 0u64
-            },
+        true -> selection_error(cb_foreign_identity(), 10u64),
         false -> {
             let kind_ok: bool8 = (input.selection_kind == sel_kind_static_argument()) || (input.selection_kind == sel_kind_installed_static_argument());
             // Compute argument_entered_machine once and reuse across direct & named-bound checks.
@@ -303,50 +309,21 @@ public machine verify_static_argument_selection(
             let named_bound_ok: bool8 = input.has_named_bound_callable && ((input.named_bound_symbol == input.argument_symbol) || ((input.named_bound_entered_machine != invalid_handle())
                 && (input.named_bound_entered_machine == arg_entered)));
             match !kind_ok || !input.selected_valid || (!direct_ok && !named_bound_ok) {
-                true -> SelectionResult {
-                        status: cb_foreign_identity(),
-                        error_code: 11u64,
-                        occurrence_id: 0u64
-                    },
-                false -> {
-                    let span_ok: bool8 = input.has_source_file && (input.span_start < input.span_end) && (input.span_end <= input.file_len);
-                    match !span_ok {
-                        true -> SelectionResult {
-                                status: cb_foreign_identity(),
-                                error_code: 12u64,
-                                occurrence_id: 0u64
-                            },
-                        false ->
-                            match input.target_is_public {
-                                true -> SelectionResult {
-                                        status: cb_ok(),
-                                        error_code: 0u64,
-                                        occurrence_id: input.occurrence_id
-                                    },
-                                false ->
-                                    match input.is_public_interface_exposure {
-                                        true -> SelectionResult {
-                                                status: cb_violation(),
-                                                error_code: 13u64,
-                                                occurrence_id: 0u64
-                                            },
-                                        false ->
-                                            match input.same_package {
-                                                true -> SelectionResult {
-                                                        status: cb_ok(),
-                                                        error_code: 0u64,
-                                                        occurrence_id: input.occurrence_id
-                                                    },
-                                                false -> SelectionResult {
-                                                        status: cb_violation(),
-                                                        error_code: 14u64,
-                                                        occurrence_id: 0u64
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-                }
+                true -> selection_error(cb_foreign_identity(), 11u64),
+                false ->
+                    verify_selection_span_and_visibility(
+                        input.has_source_file,
+                        input.span_start,
+                        input.span_end,
+                        input.file_len,
+                        input.target_is_public,
+                        input.is_public_interface_exposure,
+                        input.same_package,
+                        input.occurrence_id,
+                        12u64,
+                        13u64,
+                        14u64
+                    )
             }
         }
     }
@@ -464,11 +441,14 @@ public machine collect_explicit_forwarded_loop(
         true -> true,
         false -> {
             let item: ForwardedInput = entries[index];
-            let _ins: bool8 = match item.has_caller_pos {
+            let inserted: bool8 = match item.has_caller_pos {
                 true -> insert_sorted_unique_pair_loop(out, out_count, ForwardedPair { callee_pos: item.callee_pos, caller_pos: item.caller_pos }, 0u64),
                 false -> true
             };
-            collect_explicit_forwarded_loop(entries, entry_count, index + 1u64, out, out_count)
+            match inserted {
+                true -> collect_explicit_forwarded_loop(entries, entry_count, index + 1u64, out, out_count),
+                false -> false
+            }
         }
     }
 }
@@ -484,18 +464,21 @@ public machine collect_same_inst_forwarded_loop(
     terminates by binding_kinds.length - index {
     match index >= binding_count || index >= binding_kinds.length {
         true -> true,
-        false -> {
-            let current: u64 = $out_count;
-            let _add: bool8 = match (binding_kinds[index] == static_val_machine()) && (current < out.length) {
+        false ->
+            match binding_kinds[index] == static_val_machine() {
+                false -> collect_same_inst_forwarded_loop(binding_kinds, binding_count, index + 1u64, out, out_count),
                 true -> {
-                    out[current] = ForwardedPair { callee_pos: index, caller_pos: index };
-                    $out_count = current + 1u64;
-                    true
-                },
-                false -> true
-            };
-            collect_same_inst_forwarded_loop(binding_kinds, binding_count, index + 1u64, out, out_count)
-        }
+                    let current: u64 = $out_count;
+                    match current < out.length {
+                        true -> {
+                            out[current] = ForwardedPair { callee_pos: index, caller_pos: index };
+                            $out_count = current + 1u64;
+                            collect_same_inst_forwarded_loop(binding_kinds, binding_count, index + 1u64, out, out_count)
+                        },
+                        false -> false
+                    }
+                }
+            }
     }
 }
 
@@ -511,16 +494,16 @@ public machine collect_forwarded_machine_binders(
     mutable out_count: u64 = 0u64;
     match has_application && (explicit_count > 0u64) {
         true -> {
-            let _ok: bool8 = collect_explicit_forwarded_loop(explicit_entries, explicit_count, 0u64, out, @mutable out_count);
-            ForwardedResult { count: out_count }
+            let ok: bool8 = collect_explicit_forwarded_loop(explicit_entries, explicit_count, 0u64, out, @mutable out_count);
+            ForwardedResult { count: out_count, overflow: !ok }
         },
         false ->
             match same_instantiation {
                 true -> {
-                    let _ok: bool8 = collect_same_inst_forwarded_loop(binding_kinds, binding_count, 0u64, out, @mutable out_count);
-                    ForwardedResult { count: out_count }
+                    let ok: bool8 = collect_same_inst_forwarded_loop(binding_kinds, binding_count, 0u64, out, @mutable out_count);
+                    ForwardedResult { count: out_count, overflow: !ok }
                 },
-                false -> ForwardedResult { count: 0u64 }
+                false -> ForwardedResult { count: 0u64, overflow: false }
             }
     }
 }
@@ -863,26 +846,14 @@ public machine step_callable_application_arg(
         false ->
             match entry.has_own_static_params {
                 true -> {
-                    let cur_w: u64 = $witness_count;
-                    match cur_w < 1000000u64 {
-                        true -> {
-                            $witness_count = cur_w + 1u64;
-                        },
-                        false -> {}
-                    };
+                    $witness_count = $witness_count +| 1u64;
                     cb_ok()
                 },
                 false ->
                     match entry.selected_machine == invalid_handle() {
                         true -> cb_foreign_identity(),
                         false -> {
-                            let cur_b: u64 = $binding_count;
-                            match cur_b < 1000000u64 {
-                                true -> {
-                                    $binding_count = cur_b + 1u64;
-                                },
-                                false -> {}
-                            };
+                            $binding_count = $binding_count +| 1u64;
                             cb_ok()
                         }
                     }
@@ -968,13 +939,7 @@ public machine step_record_member(
     };
     match ok {
         true -> {
-            let current: u64 = $binding_count;
-            match current < 1000000u64 {
-                true -> {
-                    $binding_count = current + 1u64;
-                },
-                false -> {}
-            };
+            $binding_count = $binding_count +| 1u64;
             cb_ok()
         },
         false -> cb_foreign_identity()
