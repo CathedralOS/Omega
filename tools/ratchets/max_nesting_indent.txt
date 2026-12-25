@@ -738,7 +738,6 @@
 56 source/subsystems/compiler/psi/semantics/descriptors/dataflow/case-flow/copies_and_result.omg
 56 source/subsystems/compiler/psi/semantics/descriptors/dataflow/case-flow/flat_result_cases_and_equivalents.omg
 72 source/subsystems/compiler/psi/semantics/descriptors/dataflow/case-flow/zeroed_subtree.omg
-100 source/subsystems/compiler/psi/semantics/descriptors/dataflow/location-map/sorted_merge_and_retain.omg
 64 source/subsystems/compiler/psi/semantics/descriptors/dataflow/states-summaries/pending_ranks_and_edges.omg
 52 source/subsystems/compiler/psi/semantics/descriptors/dataflow/summaries/module_summaries.omg
 56 source/subsystems/compiler/psi/semantics/descriptors/invocations/descriptor_invocations.omg
@@ -798,7 +797,6 @@
 76 source/subsystems/compiler/psi/semantics/proofs/bounded/proof/value_equalities/value_equalities.omg
 64 source/subsystems/compiler/psi/semantics/proofs/claims/complete-claims/complete_claims.omg
 64 source/subsystems/compiler/psi/semantics/proofs/claims/theorems/theorems.omg
-100 source/subsystems/compiler/psi/semantics/proofs/mathematical/proof_evidence/signature_and_proof_evidence.omg
 76 source/subsystems/compiler/psi/semantics/proofs/mathematical/term/arena/reduction/terms_and_whnf.omg
 64 source/subsystems/compiler/psi/semantics/proofs/mathematical/typing/inductive.omg
 64 source/subsystems/compiler/psi/semantics/proofs/mathematical/typing/inductive_blocks.omg
@@ -1023,7 +1021,6 @@
 72 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/lower/machine_order_and_ranking/ranking.omg
 64 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/access_views/access_views.omg
 72 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/access_views/projections_and_identity/identity.omg
-100 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/access_views/result_lifetimes_and_views/result_lifetimes.omg
 56 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/access_views/result_lifetimes_and_views/source_views.omg
 64 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/bodies/assembly_and_rejections/assembly.omg
 80 source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/read/bodies/assembly_and_rejections/rejections.omg
@@ -1183,7 +1180,6 @@
 72 source/subsystems/interpreter/host/descriptor_grants/descriptor_mode_and_grants.omg
 64 source/subsystems/interpreter/host/filesystem/model.omg
 72 source/subsystems/interpreter/host/filesystem/posix/linux.omg
-100 source/subsystems/interpreter/host/filesystem/windows/windows_contracts.omg
 64 source/subsystems/interpreter/host/guest_descriptors/guest_descriptor_table.omg
 72 source/subsystems/interpreter/host/host-imports/host_imports_dispatch.omg
 88 source/subsystems/interpreter/host/host-imports/io/descriptor_io_and_process.omg

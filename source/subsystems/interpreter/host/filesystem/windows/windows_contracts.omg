@@ -225,6 +225,220 @@ machine make_windows_contract(
 // `SetFileInformationByHandle`: 40/8/1, `NtQueryDirectoryFile`: 8208/8256)
 // and computes `Effect::FinalPath { units: output_byte_size / 2 }` for
 // `GetFinalPathNameByHandleW`.
+machine select_ntdll_contract(
+    symbol: @[u8],
+    payload_bytes: u32,
+    include_confined: bool8
+) -> WindowsContractMatch {
+    let sym_query_obj: [u8; 13] = "NtQueryObject";
+    let sym_query_info: [u8; 22] = "NtQueryInformationFile";
+    let sym_query_dir: [u8; 20] = "NtQueryDirectoryFile";
+    let sym_open_file: [u8; 10] = "NtOpenFile";
+    let sym_rtl_dos: [u8; 21] = "RtlNtStatusToDosError";
+    match {
+        bytes_equal(symbol, @sym_query_obj[..]) ->
+            make_windows_contract(WIN_SYM_NT_QUERY_OBJECT, WIN_EFFECT_USE, 0u32, 56u32, 0u64, 3u64, 2u64, WIN_RESULT_SIGNED_32, false, false),
+        bytes_equal(symbol, @sym_query_info[..]) ->
+            make_windows_contract(WIN_SYM_NT_QUERY_INFORMATION_FILE, WIN_EFFECT_USE, 16u32, 4u32, 0u64, 3u64, 2u64, WIN_RESULT_SIGNED_32, false, false),
+        bytes_equal(symbol, @sym_query_dir[..]) && payload_bytes == 8208u32 ->
+            make_windows_contract(WIN_SYM_NT_QUERY_DIRECTORY_FILE, WIN_EFFECT_DIRECTORY, 12u32, 8208u32, 0u64, 9u64, 2u64, WIN_RESULT_SIGNED_32, false, false),
+        bytes_equal(symbol, @sym_query_dir[..]) && payload_bytes == 8256u32 ->
+            make_windows_contract(WIN_SYM_NT_QUERY_DIRECTORY_FILE, WIN_EFFECT_DIRECTORY, 1u32, 8256u32, 0u64, 9u64, 2u64, WIN_RESULT_SIGNED_32, false, false),
+        bytes_equal(symbol, @sym_query_dir[..]) -> overload_mismatch_contract(WIN_SYM_NT_QUERY_DIRECTORY_FILE),
+        bytes_equal(symbol, @sym_open_file[..]) ->
+            make_windows_contract(WIN_SYM_NT_OPEN_FILE, WIN_EFFECT_OPEN_RELATIVE, 0u32, 48u32, 0u64, 3u64, 3u64, WIN_RESULT_SIGNED_32, false, false),
+        include_confined && bytes_equal(symbol, @sym_rtl_dos[..]) ->
+            make_windows_contract(
+                WIN_SYM_RTL_NT_STATUS_TO_DOS_ERROR,
+                WIN_EFFECT_NT_STATUS_TO_DOS_ERROR,
+                0u32,
+                0u32,
+                0u64,
+                1u64,
+                0u64,
+                WIN_RESULT_UNSIGNED_32,
+                true,
+                false
+            ),
+        _ -> no_windows_contract()
+    }
+}
+
+machine select_kernel32_confined_helpers(
+    symbol: @[u8],
+    include_confined: bool8
+) -> WindowsContractMatch {
+    let sym_get_err: [u8; 12] = "GetLastError";
+    let sym_set_err: [u8; 12] = "SetLastError";
+    let sym_curr_proc: [u8; 17] = "GetCurrentProcess";
+    let sym_hard_link: [u8; 15] = "CreateHardLinkW";
+    let sym_wide_utf8: [u8; 19] = "WideCharToMultiByte";
+    let sym_lock: [u8; 10] = "LockFileEx";
+    let sym_unlock: [u8; 10] = "UnlockFile";
+    match {
+        !include_confined -> no_windows_contract(),
+        bytes_equal(symbol, @sym_get_err[..]) ->
+            make_windows_contract(WIN_SYM_GET_LAST_ERROR, WIN_EFFECT_LAST_ERROR, 0u32, 0u32, 0u64, 0u64, 0u64, WIN_RESULT_UNSIGNED_32, true, false),
+        bytes_equal(symbol, @sym_set_err[..]) ->
+            make_windows_contract(WIN_SYM_SET_LAST_ERROR, WIN_EFFECT_SET_LAST_ERROR, 0u32, 0u32, 0u64, 1u64, 0u64, WIN_RESULT_UNIT, true, false),
+        bytes_equal(symbol, @sym_curr_proc[..]) ->
+            make_windows_contract(WIN_SYM_GET_CURRENT_PROCESS, WIN_EFFECT_CURRENT_PROCESS, 0u32, 0u32, 0u64, 0u64, 0u64, WIN_RESULT_SIGNED_64, true, false),
+        bytes_equal(symbol, @sym_hard_link[..]) ->
+            make_windows_contract(WIN_SYM_CREATE_HARD_LINK_W, WIN_EFFECT_HARD_LINK, 0u32, 0u32, 2u64, 1u64, 2u64, WIN_RESULT_SIGNED_32, true, false),
+        bytes_equal(symbol, @sym_wide_utf8[..]) ->
+            make_windows_contract(WIN_SYM_WIDE_CHAR_TO_MULTI_BYTE, WIN_EFFECT_UTF8_CONVERT, 0u32, 0u32, 0u64, 6u64, 2u64, WIN_RESULT_SIGNED_32, true, false),
+        bytes_equal(symbol, @sym_lock[..]) ->
+            make_windows_contract(WIN_SYM_LOCK_FILE_EX, WIN_EFFECT_LOCK, 0u32, 0u32, 0u64, 5u64, 1u64, WIN_RESULT_SIGNED_32, true, false),
+        bytes_equal(symbol, @sym_unlock[..]) ->
+            make_windows_contract(WIN_SYM_UNLOCK_FILE, WIN_EFFECT_UNLOCK, 0u32, 0u32, 0u64, 5u64, 0u64, WIN_RESULT_SIGNED_32, true, false),
+        _ -> no_windows_contract()
+    }
+}
+
+machine select_kernel32_get_file_info_contract(
+    payload_bytes: u32
+) -> WindowsContractMatch {
+    match {
+        payload_bytes == 1024u32 ->
+            make_windows_contract(WIN_SYM_GET_FILE_INFO_BY_HANDLE_EX, WIN_EFFECT_QUERY, 14u32, 1024u32, 0u64, 3u64, 1u64, WIN_RESULT_SIGNED_32, false, false),
+        payload_bytes == 40u32 ->
+            make_windows_contract(WIN_SYM_GET_FILE_INFO_BY_HANDLE_EX, WIN_EFFECT_QUERY, 0u32, 40u32, 0u64, 3u64, 1u64, WIN_RESULT_SIGNED_32, false, false),
+        payload_bytes == 24u32 ->
+            make_windows_contract(WIN_SYM_GET_FILE_INFO_BY_HANDLE_EX, WIN_EFFECT_QUERY, 1u32, 24u32, 0u64, 3u64, 1u64, WIN_RESULT_SIGNED_32, false, false),
+        payload_bytes == 8u32 ->
+            make_windows_contract(WIN_SYM_GET_FILE_INFO_BY_HANDLE_EX, WIN_EFFECT_QUERY, 9u32, 8u32, 0u64, 3u64, 1u64, WIN_RESULT_SIGNED_32, false, false),
+        _ -> overload_mismatch_contract(WIN_SYM_GET_FILE_INFO_BY_HANDLE_EX)
+    }
+}
+
+machine select_kernel32_set_file_info_contract(
+    payload_bytes: u32
+) -> WindowsContractMatch {
+    match {
+        payload_bytes == 40u32 ->
+            make_windows_contract(
+                WIN_SYM_SET_FILE_INFO_BY_HANDLE,
+                WIN_EFFECT_SET_INFORMATION,
+                0u32,
+                40u32,
+                0u64,
+                3u64,
+                1u64,
+                WIN_RESULT_SIGNED_32,
+                false,
+                false
+            ),
+        payload_bytes == 8u32 ->
+            make_windows_contract(WIN_SYM_SET_FILE_INFO_BY_HANDLE, WIN_EFFECT_SET_INFORMATION, 6u32, 8u32, 0u64, 3u64, 1u64, WIN_RESULT_SIGNED_32, false, false),
+        payload_bytes == 1u32 ->
+            make_windows_contract(WIN_SYM_SET_FILE_INFO_BY_HANDLE, WIN_EFFECT_DISPOSITION, 4u32, 1u32, 0u64, 3u64, 1u64, WIN_RESULT_SIGNED_32, false, false),
+        _ -> overload_mismatch_contract(WIN_SYM_SET_FILE_INFO_BY_HANDLE)
+    }
+}
+
+machine select_kernel32_batch_two(
+    symbol: @[u8],
+    payload_bytes: u32,
+    include_confined: bool8
+) -> WindowsContractMatch {
+    let sym_get_info: [u8; 28] = "GetFileInformationByHandleEx";
+    let sym_set_info: [u8; 26] = "SetFileInformationByHandle";
+    let sym_seek: [u8; 16] = "SetFilePointerEx";
+    let sym_mkdir: [u8; 16] = "CreateDirectoryW";
+    let sym_rmdir: [u8; 16] = "RemoveDirectoryW";
+    let sym_flush: [u8; 16] = "FlushFileBuffers";
+    let sym_final_path: [u8; 25] = "GetFinalPathNameByHandleW";
+    let sym_set_attrs: [u8; 18] = "SetFileAttributesW";
+    let sym_move: [u8; 11] = "MoveFileExW";
+    match {
+        bytes_equal(symbol, @sym_get_info[..]) -> select_kernel32_get_file_info_contract(payload_bytes),
+        bytes_equal(symbol, @sym_set_info[..]) -> select_kernel32_set_file_info_contract(payload_bytes),
+        bytes_equal(symbol, @sym_seek[..]) ->
+            make_windows_contract(WIN_SYM_SET_FILE_POINTER_EX, WIN_EFFECT_USE, 0u32, 0u32, 0u64, 3u64, 1u64, WIN_RESULT_SIGNED_32, false, false),
+        bytes_equal(symbol, @sym_mkdir[..]) ->
+            make_windows_contract(WIN_SYM_CREATE_DIRECTORY_W, WIN_EFFECT_PATH, 0u32, 0u32, 1u64, 1u64, 1u64, WIN_RESULT_SIGNED_32, false, false),
+        bytes_equal(symbol, @sym_rmdir[..]) ->
+            make_windows_contract(WIN_SYM_REMOVE_DIRECTORY_W, WIN_EFFECT_PATH, 0u32, 0u32, 1u64, 0u64, 1u64, WIN_RESULT_SIGNED_32, false, false),
+        bytes_equal(symbol, @sym_flush[..]) ->
+            make_windows_contract(WIN_SYM_FLUSH_FILE_BUFFERS, WIN_EFFECT_USE, 0u32, 0u32, 0u64, 1u64, 0u64, WIN_RESULT_SIGNED_32, false, false),
+        bytes_equal(symbol, @sym_final_path[..]) && payload_bytes >= 2u32 && (payload_bytes & 1u32) == 0u32 ->
+            make_windows_contract(
+                WIN_SYM_GET_FINAL_PATH_NAME_BY_HANDLE_W,
+                WIN_EFFECT_FINAL_PATH,
+                0u32,
+                payload_bytes / 2u32,
+                0u64,
+                3u64,
+                1u64,
+                WIN_RESULT_UNSIGNED_32,
+                false,
+                false
+            ),
+        bytes_equal(symbol, @sym_final_path[..]) ->
+            WindowsContractMatch {
+                status: WIN_CONTRACT_ERR_MISSING_LAYOUT,
+                symbol_id: WIN_SYM_GET_FINAL_PATH_NAME_BY_HANDLE_W,
+                effect: WIN_EFFECT_FINAL_PATH,
+                info_class: 0u32,
+                info_bytes_or_units: 0u32,
+                path_count: 0u64,
+                expected_scalar_count: 3u64,
+                expected_structural_count: 1u64,
+                result_kind: WIN_RESULT_UNSIGNED_32,
+                confined_only: false,
+                uses_five_word_byte_view_plan: false
+            },
+        bytes_equal(symbol, @sym_set_attrs[..]) ->
+            make_windows_contract(WIN_SYM_SET_FILE_ATTRIBUTES_W, WIN_EFFECT_PATH, 0u32, 0u32, 1u64, 1u64, 1u64, WIN_RESULT_SIGNED_32, false, false),
+        bytes_equal(symbol, @sym_move[..]) ->
+            make_windows_contract(WIN_SYM_MOVE_FILE_EX_W, WIN_EFFECT_PATH, 0u32, 0u32, 2u64, 1u64, 2u64, WIN_RESULT_SIGNED_32, false, false),
+        _ -> select_kernel32_confined_helpers(symbol, include_confined)
+    }
+}
+
+machine select_kernel32_batch_one(
+    symbol: @[u8],
+    payload_bytes: u32,
+    include_confined: bool8
+) -> WindowsContractMatch {
+    let sym_create_file: [u8; 11] = "CreateFileW";
+    let sym_reopen: [u8; 10] = "ReOpenFile";
+    let sym_close: [u8; 11] = "CloseHandle";
+    let sym_dup: [u8; 15] = "DuplicateHandle";
+    let sym_write: [u8; 9] = "WriteFile";
+    let sym_read: [u8; 8] = "ReadFile";
+    let sym_set_time: [u8; 11] = "SetFileTime";
+    let sym_get_time: [u8; 11] = "GetFileTime";
+    let sym_delete: [u8; 11] = "DeleteFileW";
+    let sym_pipe: [u8; 10] = "CreatePipe";
+    let sym_file_type: [u8; 11] = "GetFileType";
+    match {
+        bytes_equal(symbol, @sym_create_file[..]) ->
+            make_windows_contract(WIN_SYM_CREATE_FILE_W, WIN_EFFECT_ACQUIRE, 0u32, 0u32, 1u64, 6u64, 1u64, WIN_RESULT_SIGNED_64, false, false),
+        bytes_equal(symbol, @sym_reopen[..]) ->
+            make_windows_contract(WIN_SYM_REOPEN_FILE, WIN_EFFECT_REOPEN, 0u32, 0u32, 0u64, 4u64, 0u64, WIN_RESULT_SIGNED_64, false, false),
+        bytes_equal(symbol, @sym_close[..]) ->
+            make_windows_contract(WIN_SYM_CLOSE_HANDLE, WIN_EFFECT_CLOSE, 0u32, 0u32, 0u64, 1u64, 0u64, WIN_RESULT_SIGNED_32, false, false),
+        bytes_equal(symbol, @sym_dup[..]) ->
+            make_windows_contract(WIN_SYM_DUPLICATE_HANDLE, WIN_EFFECT_DUPLICATE, 0u32, 0u32, 0u64, 6u64, 1u64, WIN_RESULT_SIGNED_32, false, false),
+        bytes_equal(symbol, @sym_write[..]) ->
+            make_windows_contract(WIN_SYM_WRITE_FILE, WIN_EFFECT_USE, 0u32, 0u32, 0u64, 2u64, 2u64, WIN_RESULT_SIGNED_32, false, true),
+        bytes_equal(symbol, @sym_read[..]) ->
+            make_windows_contract(WIN_SYM_READ_FILE, WIN_EFFECT_USE, 0u32, 0u32, 0u64, 2u64, 2u64, WIN_RESULT_SIGNED_32, false, true),
+        bytes_equal(symbol, @sym_set_time[..]) ->
+            make_windows_contract(WIN_SYM_SET_FILE_TIME, WIN_EFFECT_USE, 0u32, 0u32, 0u64, 2u64, 2u64, WIN_RESULT_SIGNED_32, false, false),
+        bytes_equal(symbol, @sym_get_time[..]) ->
+            make_windows_contract(WIN_SYM_GET_FILE_TIME, WIN_EFFECT_USE, 0u32, 0u32, 0u64, 2u64, 2u64, WIN_RESULT_SIGNED_32, false, false),
+        bytes_equal(symbol, @sym_delete[..]) ->
+            make_windows_contract(WIN_SYM_DELETE_FILE_W, WIN_EFFECT_PATH, 0u32, 0u32, 1u64, 0u64, 1u64, WIN_RESULT_SIGNED_32, false, false),
+        bytes_equal(symbol, @sym_pipe[..]) ->
+            make_windows_contract(WIN_SYM_CREATE_PIPE, WIN_EFFECT_PIPE, 0u32, 0u32, 0u64, 2u64, 2u64, WIN_RESULT_SIGNED_32, false, false),
+        bytes_equal(symbol, @sym_file_type[..]) ->
+            make_windows_contract(WIN_SYM_GET_FILE_TYPE, WIN_EFFECT_USE, 0u32, 0u32, 0u64, 1u64, 0u64, WIN_RESULT_UNSIGNED_32, false, false),
+        _ -> select_kernel32_batch_two(symbol, payload_bytes, include_confined)
+    }
+}
+
 public machine select_windows_filesystem_contract(
     library_name: @[u8],
     symbol_name: @[u8],
@@ -233,661 +447,10 @@ public machine select_windows_filesystem_contract(
 ) -> WindowsContractMatch {
     let kernel32: [u8; 12] = "kernel32.dll";
     let ntdll: [u8; 9] = "ntdll.dll";
-    match bytes_equal(library_name, @kernel32[..]) {
-        true -> select_kernel32_batch_one(symbol_name, record_byte_size, include_confined_helpers),
-        false ->
-            match bytes_equal(library_name, @ntdll[..]) {
-                true -> select_ntdll_contract(symbol_name, record_byte_size, include_confined_helpers),
-                false -> no_windows_contract()
-            }
-    }
-
-    machine select_ntdll_contract(
-        symbol: @[u8],
-        payload_bytes: u32,
-        include_confined: bool8
-    ) -> WindowsContractMatch {
-        let sym_query_obj: [u8; 13] = "NtQueryObject";
-        let sym_query_info: [u8; 22] = "NtQueryInformationFile";
-        let sym_query_dir: [u8; 20] = "NtQueryDirectoryFile";
-        let sym_open_file: [u8; 10] = "NtOpenFile";
-        let sym_rtl_dos: [u8; 21] = "RtlNtStatusToDosError";
-        match bytes_equal(symbol, @sym_query_obj[..]) {
-            true -> make_windows_contract(WIN_SYM_NT_QUERY_OBJECT, WIN_EFFECT_USE, 0u32, 56u32, 0u64, 3u64, 2u64, WIN_RESULT_SIGNED_32, false, false),
-            false ->
-                match bytes_equal(symbol, @sym_query_info[..]) {
-                    true ->
-                        make_windows_contract(
-                            WIN_SYM_NT_QUERY_INFORMATION_FILE,
-                            WIN_EFFECT_USE,
-                            16u32,
-                            4u32,
-                            0u64,
-                            3u64,
-                            2u64,
-                            WIN_RESULT_SIGNED_32,
-                            false,
-                            false
-                        ),
-                    false ->
-                        match bytes_equal(symbol, @sym_query_dir[..]) {
-                            true ->
-                                match payload_bytes == 8208u32 {
-                                    true ->
-                                        make_windows_contract(
-                                            WIN_SYM_NT_QUERY_DIRECTORY_FILE,
-                                            WIN_EFFECT_DIRECTORY,
-                                            12u32,
-                                            8208u32,
-                                            0u64,
-                                            9u64,
-                                            2u64,
-                                            WIN_RESULT_SIGNED_32,
-                                            false,
-                                            false
-                                        ),
-                                    false ->
-                                        match payload_bytes == 8256u32 {
-                                            true ->
-                                                make_windows_contract(
-                                                    WIN_SYM_NT_QUERY_DIRECTORY_FILE,
-                                                    WIN_EFFECT_DIRECTORY,
-                                                    1u32,
-                                                    8256u32,
-                                                    0u64,
-                                                    9u64,
-                                                    2u64,
-                                                    WIN_RESULT_SIGNED_32,
-                                                    false,
-                                                    false
-                                                ),
-                                            false -> overload_mismatch_contract(WIN_SYM_NT_QUERY_DIRECTORY_FILE)
-                                        }
-                                },
-                            false ->
-                                match bytes_equal(symbol, @sym_open_file[..]) {
-                                    true ->
-                                        make_windows_contract(
-                                            WIN_SYM_NT_OPEN_FILE,
-                                            WIN_EFFECT_OPEN_RELATIVE,
-                                            0u32,
-                                            48u32,
-                                            0u64,
-                                            3u64,
-                                            3u64,
-                                            WIN_RESULT_SIGNED_32,
-                                            false,
-                                            false
-                                        ),
-                                    false ->
-                                        match include_confined && bytes_equal(symbol, @sym_rtl_dos[..]) {
-                                            true ->
-                                                make_windows_contract(
-                                                    WIN_SYM_RTL_NT_STATUS_TO_DOS_ERROR,
-                                                    WIN_EFFECT_NT_STATUS_TO_DOS_ERROR,
-                                                    0u32,
-                                                    0u32,
-                                                    0u64,
-                                                    1u64,
-                                                    0u64,
-                                                    WIN_RESULT_UNSIGNED_32,
-                                                    true,
-                                                    false
-                                                ),
-                                            false -> no_windows_contract()
-                                        }
-                                }
-                        }
-                }
-        }
-    }
-
-    machine select_kernel32_batch_one(
-        symbol: @[u8],
-        payload_bytes: u32,
-        include_confined: bool8
-    ) -> WindowsContractMatch {
-        let sym_create_file: [u8; 11] = "CreateFileW";
-        let sym_reopen: [u8; 10] = "ReOpenFile";
-        let sym_close: [u8; 11] = "CloseHandle";
-        let sym_dup: [u8; 15] = "DuplicateHandle";
-        let sym_write: [u8; 9] = "WriteFile";
-        let sym_read: [u8; 8] = "ReadFile";
-        let sym_set_time: [u8; 11] = "SetFileTime";
-        let sym_get_time: [u8; 11] = "GetFileTime";
-        let sym_delete: [u8; 11] = "DeleteFileW";
-        let sym_pipe: [u8; 10] = "CreatePipe";
-        let sym_file_type: [u8; 11] = "GetFileType";
-        match bytes_equal(symbol, @sym_create_file[..]) {
-            true -> make_windows_contract(WIN_SYM_CREATE_FILE_W, WIN_EFFECT_ACQUIRE, 0u32, 0u32, 1u64, 6u64, 1u64, WIN_RESULT_SIGNED_64, false, false),
-            false ->
-                match bytes_equal(symbol, @sym_reopen[..]) {
-                    true -> make_windows_contract(WIN_SYM_REOPEN_FILE, WIN_EFFECT_REOPEN, 0u32, 0u32, 0u64, 4u64, 0u64, WIN_RESULT_SIGNED_64, false, false),
-                    false ->
-                        match bytes_equal(symbol, @sym_close[..]) {
-                            true ->
-                                make_windows_contract(WIN_SYM_CLOSE_HANDLE, WIN_EFFECT_CLOSE, 0u32, 0u32, 0u64, 1u64, 0u64, WIN_RESULT_SIGNED_32, false, false),
-                            false ->
-                                match bytes_equal(symbol, @sym_dup[..]) {
-                                    true ->
-                                        make_windows_contract(
-                                            WIN_SYM_DUPLICATE_HANDLE,
-                                            WIN_EFFECT_DUPLICATE,
-                                            0u32,
-                                            0u32,
-                                            0u64,
-                                            6u64,
-                                            1u64,
-                                            WIN_RESULT_SIGNED_32,
-                                            false,
-                                            false
-                                        ),
-                                    false ->
-                                        match bytes_equal(symbol, @sym_write[..]) {
-                                            true ->
-                                                make_windows_contract(
-                                                    WIN_SYM_WRITE_FILE,
-                                                    WIN_EFFECT_USE,
-                                                    0u32,
-                                                    0u32,
-                                                    0u64,
-                                                    2u64,
-                                                    2u64,
-                                                    WIN_RESULT_SIGNED_32,
-                                                    false,
-                                                    true
-                                                ),
-                                            false ->
-                                                match bytes_equal(symbol, @sym_read[..]) {
-                                                    true ->
-                                                        make_windows_contract(
-                                                            WIN_SYM_READ_FILE,
-                                                            WIN_EFFECT_USE,
-                                                            0u32,
-                                                            0u32,
-                                                            0u64,
-                                                            2u64,
-                                                            2u64,
-                                                            WIN_RESULT_SIGNED_32,
-                                                            false,
-                                                            true
-                                                        ),
-                                                    false ->
-                                                        match bytes_equal(symbol, @sym_set_time[..]) {
-                                                            true ->
-                                                                make_windows_contract(
-                                                                    WIN_SYM_SET_FILE_TIME,
-                                                                    WIN_EFFECT_USE,
-                                                                    0u32,
-                                                                    0u32,
-                                                                    0u64,
-                                                                    2u64,
-                                                                    2u64,
-                                                                    WIN_RESULT_SIGNED_32,
-                                                                    false,
-                                                                    false
-                                                                ),
-                                                            false ->
-                                                                match bytes_equal(symbol, @sym_get_time[..]) {
-                                                                    true ->
-                                                                        make_windows_contract(
-                                                                            WIN_SYM_GET_FILE_TIME,
-                                                                            WIN_EFFECT_USE,
-                                                                            0u32,
-                                                                            0u32,
-                                                                            0u64,
-                                                                            2u64,
-                                                                            2u64,
-                                                                            WIN_RESULT_SIGNED_32,
-                                                                            false,
-                                                                            false
-                                                                        ),
-                                                                    false ->
-                                                                        match bytes_equal(symbol, @sym_delete[..]) {
-                                                                            true ->
-                                                                                make_windows_contract(
-                                                                                    WIN_SYM_DELETE_FILE_W,
-                                                                                    WIN_EFFECT_PATH,
-                                                                                    0u32,
-                                                                                    0u32,
-                                                                                    1u64,
-                                                                                    0u64,
-                                                                                    1u64,
-                                                                                    WIN_RESULT_SIGNED_32,
-                                                                                    false,
-                                                                                    false
-                                                                                ),
-                                                                            false ->
-                                                                                match bytes_equal(symbol, @sym_pipe[..]) {
-                                                                                    true ->
-                                                                                        make_windows_contract(
-                                                                                            WIN_SYM_CREATE_PIPE,
-                                                                                            WIN_EFFECT_PIPE,
-                                                                                            0u32,
-                                                                                            0u32,
-                                                                                            0u64,
-                                                                                            2u64,
-                                                                                            2u64,
-                                                                                            WIN_RESULT_SIGNED_32,
-                                                                                            false,
-                                                                                            false
-                                                                                        ),
-                                                                                    false ->
-                                                                                        match bytes_equal(symbol, @sym_file_type[..]) {
-                                                                                            true ->
-                                                                                                make_windows_contract(
-                                                                                                    WIN_SYM_GET_FILE_TYPE,
-                                                                                                    WIN_EFFECT_USE,
-                                                                                                    0u32,
-                                                                                                    0u32,
-                                                                                                    0u64,
-                                                                                                    1u64,
-                                                                                                    0u64,
-                                                                                                    WIN_RESULT_UNSIGNED_32,
-                                                                                                    false,
-                                                                                                    false
-                                                                                                ),
-                                                                                            false ->
-                                                                                                select_kernel32_batch_two(
-                                                                                                    symbol,
-                                                                                                    payload_bytes,
-                                                                                                    include_confined
-                                                                                                )
-                                                                                        }
-                                                                                }
-                                                                        }
-                                                                }
-                                                        }
-                                                }
-                                        }
-                                }
-                        }
-                }
-        }
-    }
-
-    machine select_kernel32_batch_two(
-        symbol: @[u8],
-        payload_bytes: u32,
-        include_confined: bool8
-    ) -> WindowsContractMatch {
-        let sym_get_info: [u8; 28] = "GetFileInformationByHandleEx";
-        let sym_set_info: [u8; 26] = "SetFileInformationByHandle";
-        let sym_seek: [u8; 16] = "SetFilePointerEx";
-        let sym_mkdir: [u8; 16] = "CreateDirectoryW";
-        let sym_rmdir: [u8; 16] = "RemoveDirectoryW";
-        let sym_flush: [u8; 16] = "FlushFileBuffers";
-        let sym_final_path: [u8; 25] = "GetFinalPathNameByHandleW";
-        let sym_set_attrs: [u8; 18] = "SetFileAttributesW";
-        let sym_move: [u8; 11] = "MoveFileExW";
-        match bytes_equal(symbol, @sym_get_info[..]) {
-            true ->
-                match payload_bytes == 1024u32 {
-                    true ->
-                        make_windows_contract(
-                            WIN_SYM_GET_FILE_INFO_BY_HANDLE_EX,
-                            WIN_EFFECT_QUERY,
-                            14u32,
-                            1024u32,
-                            0u64,
-                            3u64,
-                            1u64,
-                            WIN_RESULT_SIGNED_32,
-                            false,
-                            false
-                        ),
-                    false ->
-                        match payload_bytes == 40u32 {
-                            true ->
-                                make_windows_contract(
-                                    WIN_SYM_GET_FILE_INFO_BY_HANDLE_EX,
-                                    WIN_EFFECT_QUERY,
-                                    0u32,
-                                    40u32,
-                                    0u64,
-                                    3u64,
-                                    1u64,
-                                    WIN_RESULT_SIGNED_32,
-                                    false,
-                                    false
-                                ),
-                            false ->
-                                match payload_bytes == 24u32 {
-                                    true ->
-                                        make_windows_contract(
-                                            WIN_SYM_GET_FILE_INFO_BY_HANDLE_EX,
-                                            WIN_EFFECT_QUERY,
-                                            1u32,
-                                            24u32,
-                                            0u64,
-                                            3u64,
-                                            1u64,
-                                            WIN_RESULT_SIGNED_32,
-                                            false,
-                                            false
-                                        ),
-                                    false ->
-                                        match payload_bytes == 8u32 {
-                                            true ->
-                                                make_windows_contract(
-                                                    WIN_SYM_GET_FILE_INFO_BY_HANDLE_EX,
-                                                    WIN_EFFECT_QUERY,
-                                                    9u32,
-                                                    8u32,
-                                                    0u64,
-                                                    3u64,
-                                                    1u64,
-                                                    WIN_RESULT_SIGNED_32,
-                                                    false,
-                                                    false
-                                                ),
-                                            false -> overload_mismatch_contract(WIN_SYM_GET_FILE_INFO_BY_HANDLE_EX)
-                                        }
-                                }
-                        }
-                },
-            false ->
-                match bytes_equal(symbol, @sym_set_info[..]) {
-                    true ->
-                        match payload_bytes == 40u32 {
-                            true ->
-                                make_windows_contract(
-                                    WIN_SYM_SET_FILE_INFO_BY_HANDLE,
-                                    WIN_EFFECT_SET_INFORMATION,
-                                    0u32,
-                                    40u32,
-                                    0u64,
-                                    3u64,
-                                    1u64,
-                                    WIN_RESULT_SIGNED_32,
-                                    false,
-                                    false
-                                ),
-                            false ->
-                                match payload_bytes == 8u32 {
-                                    true ->
-                                        make_windows_contract(
-                                            WIN_SYM_SET_FILE_INFO_BY_HANDLE,
-                                            WIN_EFFECT_SET_INFORMATION,
-                                            6u32,
-                                            8u32,
-                                            0u64,
-                                            3u64,
-                                            1u64,
-                                            WIN_RESULT_SIGNED_32,
-                                            false,
-                                            false
-                                        ),
-                                    false ->
-                                        match payload_bytes == 1u32 {
-                                            true ->
-                                                make_windows_contract(
-                                                    WIN_SYM_SET_FILE_INFO_BY_HANDLE,
-                                                    WIN_EFFECT_DISPOSITION,
-                                                    4u32,
-                                                    1u32,
-                                                    0u64,
-                                                    3u64,
-                                                    1u64,
-                                                    WIN_RESULT_SIGNED_32,
-                                                    false,
-                                                    false
-                                                ),
-                                            false -> overload_mismatch_contract(WIN_SYM_SET_FILE_INFO_BY_HANDLE)
-                                        }
-                                }
-                        },
-                    false ->
-                        match bytes_equal(symbol, @sym_seek[..]) {
-                            true ->
-                                make_windows_contract(
-                                    WIN_SYM_SET_FILE_POINTER_EX,
-                                    WIN_EFFECT_USE,
-                                    0u32,
-                                    0u32,
-                                    0u64,
-                                    3u64,
-                                    1u64,
-                                    WIN_RESULT_SIGNED_32,
-                                    false,
-                                    false
-                                ),
-                            false ->
-                                match bytes_equal(symbol, @sym_mkdir[..]) {
-                                    true ->
-                                        make_windows_contract(
-                                            WIN_SYM_CREATE_DIRECTORY_W,
-                                            WIN_EFFECT_PATH,
-                                            0u32,
-                                            0u32,
-                                            1u64,
-                                            1u64,
-                                            1u64,
-                                            WIN_RESULT_SIGNED_32,
-                                            false,
-                                            false
-                                        ),
-                                    false ->
-                                        match bytes_equal(symbol, @sym_rmdir[..]) {
-                                            true ->
-                                                make_windows_contract(
-                                                    WIN_SYM_REMOVE_DIRECTORY_W,
-                                                    WIN_EFFECT_PATH,
-                                                    0u32,
-                                                    0u32,
-                                                    1u64,
-                                                    0u64,
-                                                    1u64,
-                                                    WIN_RESULT_SIGNED_32,
-                                                    false,
-                                                    false
-                                                ),
-                                            false ->
-                                                match bytes_equal(symbol, @sym_flush[..]) {
-                                                    true ->
-                                                        make_windows_contract(
-                                                            WIN_SYM_FLUSH_FILE_BUFFERS,
-                                                            WIN_EFFECT_USE,
-                                                            0u32,
-                                                            0u32,
-                                                            0u64,
-                                                            1u64,
-                                                            0u64,
-                                                            WIN_RESULT_SIGNED_32,
-                                                            false,
-                                                            false
-                                                        ),
-                                                    false ->
-                                                        match bytes_equal(symbol, @sym_final_path[..]) {
-                                                            true ->
-                                                                match payload_bytes >= 2u32 && (payload_bytes & 1u32) == 0u32 {
-                                                                    true ->
-                                                                        make_windows_contract(
-                                                                            WIN_SYM_GET_FINAL_PATH_NAME_BY_HANDLE_W,
-                                                                            WIN_EFFECT_FINAL_PATH,
-                                                                            0u32,
-                                                                            payload_bytes / 2u32,
-                                                                            0u64,
-                                                                            3u64,
-                                                                            1u64,
-                                                                            WIN_RESULT_UNSIGNED_32,
-                                                                            false,
-                                                                            false
-                                                                        ),
-                                                                    false ->
-                                                                        WindowsContractMatch {
-                                                                            status: WIN_CONTRACT_ERR_MISSING_LAYOUT,
-                                                                            symbol_id: WIN_SYM_GET_FINAL_PATH_NAME_BY_HANDLE_W,
-                                                                            effect: WIN_EFFECT_FINAL_PATH,
-                                                                            info_class: 0u32,
-                                                                            info_bytes_or_units: 0u32,
-                                                                            path_count: 0u64,
-                                                                            expected_scalar_count: 3u64,
-                                                                            expected_structural_count: 1u64,
-                                                                            result_kind: WIN_RESULT_UNSIGNED_32,
-                                                                            confined_only: false,
-                                                                            uses_five_word_byte_view_plan: false
-                                                                        }
-                                                                },
-                                                            false ->
-                                                                match bytes_equal(symbol, @sym_set_attrs[..]) {
-                                                                    true ->
-                                                                        make_windows_contract(
-                                                                            WIN_SYM_SET_FILE_ATTRIBUTES_W,
-                                                                            WIN_EFFECT_PATH,
-                                                                            0u32,
-                                                                            0u32,
-                                                                            1u64,
-                                                                            1u64,
-                                                                            1u64,
-                                                                            WIN_RESULT_SIGNED_32,
-                                                                            false,
-                                                                            false
-                                                                        ),
-                                                                    false ->
-                                                                        match bytes_equal(symbol, @sym_move[..]) {
-                                                                            true ->
-                                                                                make_windows_contract(
-                                                                                    WIN_SYM_MOVE_FILE_EX_W,
-                                                                                    WIN_EFFECT_PATH,
-                                                                                    0u32,
-                                                                                    0u32,
-                                                                                    2u64,
-                                                                                    1u64,
-                                                                                    2u64,
-                                                                                    WIN_RESULT_SIGNED_32,
-                                                                                    false,
-                                                                                    false
-                                                                                ),
-                                                                            false -> select_kernel32_confined_helpers(symbol, include_confined)
-                                                                        }
-                                                                }
-                                                        }
-                                                }
-                                        }
-                                }
-                        }
-                }
-        }
-    }
-
-    machine select_kernel32_confined_helpers(
-        symbol: @[u8],
-        include_confined: bool8
-    ) -> WindowsContractMatch {
-        match !include_confined {
-            true -> no_windows_contract(),
-            false -> {
-                let sym_get_err: [u8; 12] = "GetLastError";
-                let sym_set_err: [u8; 12] = "SetLastError";
-                let sym_curr_proc: [u8; 17] = "GetCurrentProcess";
-                let sym_hard_link: [u8; 15] = "CreateHardLinkW";
-                let sym_wide_utf8: [u8; 19] = "WideCharToMultiByte";
-                let sym_lock: [u8; 10] = "LockFileEx";
-                let sym_unlock: [u8; 10] = "UnlockFile";
-                match bytes_equal(symbol, @sym_get_err[..]) {
-                    true ->
-                        make_windows_contract(WIN_SYM_GET_LAST_ERROR, WIN_EFFECT_LAST_ERROR, 0u32, 0u32, 0u64, 0u64, 0u64, WIN_RESULT_UNSIGNED_32, true, false),
-                    false ->
-                        match bytes_equal(symbol, @sym_set_err[..]) {
-                            true ->
-                                make_windows_contract(
-                                    WIN_SYM_SET_LAST_ERROR,
-                                    WIN_EFFECT_SET_LAST_ERROR,
-                                    0u32,
-                                    0u32,
-                                    0u64,
-                                    1u64,
-                                    0u64,
-                                    WIN_RESULT_UNIT,
-                                    true,
-                                    false
-                                ),
-                            false ->
-                                match bytes_equal(symbol, @sym_curr_proc[..]) {
-                                    true ->
-                                        make_windows_contract(
-                                            WIN_SYM_GET_CURRENT_PROCESS,
-                                            WIN_EFFECT_CURRENT_PROCESS,
-                                            0u32,
-                                            0u32,
-                                            0u64,
-                                            0u64,
-                                            0u64,
-                                            WIN_RESULT_SIGNED_64,
-                                            true,
-                                            false
-                                        ),
-                                    false ->
-                                        match bytes_equal(symbol, @sym_hard_link[..]) {
-                                            true ->
-                                                make_windows_contract(
-                                                    WIN_SYM_CREATE_HARD_LINK_W,
-                                                    WIN_EFFECT_HARD_LINK,
-                                                    0u32,
-                                                    0u32,
-                                                    2u64,
-                                                    1u64,
-                                                    2u64,
-                                                    WIN_RESULT_SIGNED_32,
-                                                    true,
-                                                    false
-                                                ),
-                                            false ->
-                                                match bytes_equal(symbol, @sym_wide_utf8[..]) {
-                                                    true ->
-                                                        make_windows_contract(
-                                                            WIN_SYM_WIDE_CHAR_TO_MULTI_BYTE,
-                                                            WIN_EFFECT_UTF8_CONVERT,
-                                                            0u32,
-                                                            0u32,
-                                                            0u64,
-                                                            6u64,
-                                                            2u64,
-                                                            WIN_RESULT_SIGNED_32,
-                                                            true,
-                                                            false
-                                                        ),
-                                                    false ->
-                                                        match bytes_equal(symbol, @sym_lock[..]) {
-                                                            true ->
-                                                                make_windows_contract(
-                                                                    WIN_SYM_LOCK_FILE_EX,
-                                                                    WIN_EFFECT_LOCK,
-                                                                    0u32,
-                                                                    0u32,
-                                                                    0u64,
-                                                                    5u64,
-                                                                    1u64,
-                                                                    WIN_RESULT_SIGNED_32,
-                                                                    true,
-                                                                    false
-                                                                ),
-                                                            false ->
-                                                                match bytes_equal(symbol, @sym_unlock[..]) {
-                                                                    true ->
-                                                                        make_windows_contract(
-                                                                            WIN_SYM_UNLOCK_FILE,
-                                                                            WIN_EFFECT_UNLOCK,
-                                                                            0u32,
-                                                                            0u32,
-                                                                            0u64,
-                                                                            5u64,
-                                                                            0u64,
-                                                                            WIN_RESULT_SIGNED_32,
-                                                                            true,
-                                                                            false
-                                                                        ),
-                                                                    false -> no_windows_contract()
-                                                                }
-                                                        }
-                                                }
-                                        }
-                                }
-                        }
-                }
-            }
-        }
+    match {
+        bytes_equal(library_name, @kernel32[..]) -> select_kernel32_batch_one(symbol_name, record_byte_size, include_confined_helpers),
+        bytes_equal(library_name, @ntdll[..]) -> select_ntdll_contract(symbol_name, record_byte_size, include_confined_helpers),
+        _ -> no_windows_contract()
     }
 }
 

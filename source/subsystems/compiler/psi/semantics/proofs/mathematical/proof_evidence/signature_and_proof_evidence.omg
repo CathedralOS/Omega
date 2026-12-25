@@ -677,6 +677,239 @@ public machine verify_mathematical_proof_evidence(
     }
 }
 
+data PrefixWalkStep [copy] {
+    status: u8;
+    next_top: u64;
+    next_required: u64;
+    next_rem: u64;
+}
+
+machine prefix_zero_u64(
+    buffer: @mutable [u64],
+    count: u64,
+    slot_index: u64
+)
+    requires count <= buffer.length && slot_index <= count
+    terminates by count - slot_index {
+    transition slot_index < count {
+        true -> {
+            buffer[slot_index] = 0u64;
+            prefix_zero_u64(buffer, count, slot_index + 1u64)
+        },
+        false -> {}
+    }
+}
+
+machine prefix_copy_roots(
+    source: @[u32],
+    destination: @mutable [u32],
+    dst_cap: u64,
+    root_index: u64
+) -> u64
+    requires dst_cap == destination.length && source.length < dst_cap && root_index <= source.length
+    ensures result <= source.length
+    terminates by source.length - root_index {
+    transition root_index < source.length {
+        true -> {
+            destination[root_index] = source[root_index];
+            prefix_copy_roots(source, destination, dst_cap, root_index + 1u64)
+        },
+        false -> root_index
+    }
+}
+
+machine prefix_max_u64(
+    left: u64,
+    right: u64
+) -> u64 {
+    match left >= right {
+        true -> left,
+        false -> right
+    }
+}
+
+machine prefix_push_children(
+    node: |tw|::TermNode,
+    child_index: u64,
+    child_count: u64,
+    pending: @mutable [u32],
+    pending_cap: u64,
+    top: u64
+) -> u64
+    requires child_index <= child_count && child_count <= 4u64 && pending_cap == pending.length && top <= pending_cap
+    ensures result <= pending_cap
+    terminates by child_count - child_index {
+    transition child_index < child_count {
+        true ->
+            match top < pending_cap {
+                true -> {
+                    pending[top] = |tw|::term_child_at(node, child_index);
+                    prefix_push_children(node, child_index + 1u64, child_count, pending, pending_cap, top + 1u64)
+                },
+                false -> top
+            },
+        false -> top
+    }
+}
+
+machine step_prefix_walk_constant(
+    decls: @[|tw|::Declaration],
+    decl_index: u64,
+    pending: @mutable [u32],
+    pending_cap: u64,
+    popped_top: u64,
+    required: u64,
+    next_rem: u64
+) -> PrefixWalkStep
+    requires pending_cap == pending.length && pending_cap <= 4294967294u64 && popped_top < pending_cap
+    ensures result.next_top <= pending_cap
+    ensures result.next_rem == next_rem {
+    match decl_index < decls.length {
+        false -> PrefixWalkStep {
+                status: |tc|::TYPE_ERR_UNKNOWN_DECL,
+                next_top: popped_top,
+                next_required: required,
+                next_rem: next_rem
+            },
+        true -> {
+            let row: |tw|::Declaration = decls[decl_index];
+            let group: |groups|::Group = |groups|::containing(decls, decl_index);
+            let next_required: u64 = prefix_max_u64(required, group.end);
+            match {
+                !group.valid -> PrefixWalkStep {
+                        status: PROOF_EVIDENCE_ERR_INVALID_INDUCTIVE,
+                        next_top: popped_top,
+                        next_required: 0u64,
+                        next_rem: next_rem
+                    },
+                row.has_body ->
+                    match popped_top + 2u64 <= pending_cap {
+                        false ->
+                            PrefixWalkStep {
+                                status: |tc|::TYPE_ERR_STACK_OVERFLOW,
+                                next_top: popped_top,
+                                next_required: next_required,
+                                next_rem: next_rem
+                            },
+                        true -> {
+                            pending[popped_top] = row.ty;
+                            pending[popped_top + 1u64] = row.body;
+                            PrefixWalkStep {
+                                status: PROOF_EVIDENCE_OK,
+                                next_top: popped_top + 2u64,
+                                next_required: next_required,
+                                next_rem: next_rem
+                            }
+                        }
+                    },
+                _ -> {
+                    pending[popped_top] = row.ty;
+                    PrefixWalkStep {
+                        status: PROOF_EVIDENCE_OK,
+                        next_top: popped_top + 1u64,
+                        next_required: next_required,
+                        next_rem: next_rem
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine step_prefix_walk_node(
+    node: |tw|::TermNode,
+    decls: @[|tw|::Declaration],
+    pending: @mutable [u32],
+    pending_cap: u64,
+    popped_top: u64,
+    required: u64,
+    next_rem: u64
+) -> PrefixWalkStep
+    requires pending_cap == pending.length && pending_cap <= 4294967294u64 && popped_top < pending_cap
+    ensures result.next_top <= pending_cap
+    ensures result.next_rem == next_rem {
+    match {
+        node.tag == |tw|::TERM_DUMMY -> PrefixWalkStep {
+                status: |tc|::TYPE_ERR_DUMMY,
+                next_top: popped_top,
+                next_required: required,
+                next_rem: next_rem
+            },
+        node.tag == |tw|::TERM_CONSTANT -> step_prefix_walk_constant(decls, node.payload as u64, pending, pending_cap, popped_top, required, next_rem),
+        _ -> {
+            let child_count: u64 = |tw|::term_child_count(node.tag);
+            match child_count > pending_cap - popped_top {
+                true -> PrefixWalkStep {
+                        status: |tc|::TYPE_ERR_STACK_OVERFLOW,
+                        next_top: popped_top,
+                        next_required: required,
+                        next_rem: next_rem
+                    },
+                false -> {
+                    let new_top: u64 = prefix_push_children(node, 0u64, child_count, pending, pending_cap, popped_top);
+                    PrefixWalkStep {
+                        status: PROOF_EVIDENCE_OK,
+                        next_top: new_top,
+                        next_required: required,
+                        next_rem: next_rem
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine walk_proof_evidence_prefix(
+    terms: @[|tw|::TermNode],
+    eff: u64,
+    decls: @[|tw|::Declaration],
+    pending: @mutable [u32],
+    pending_cap: u64,
+    top: u64,
+    visited: @mutable [u64],
+    required: u64,
+    rem_unvisited: u64
+) -> PrefixTrimResult
+    requires eff <= terms.length && pending_cap == pending.length && pending_cap <= 4294967294u64 && top <= pending_cap && rem_unvisited <= 4294967294u64
+    terminates by (((pending_cap + 1u64) * rem_unvisited) + top) {
+    match top == 0u64 {
+        true -> PrefixTrimResult { status: PROOF_EVIDENCE_OK, required_prefix: required },
+        false -> {
+            let popped_top: u64 = top - 1u64;
+            let handle_index: u64 = pending[popped_top] as u64;
+            let word: u64 = handle_index / 64u64;
+            let bit: u64 = 1u64 << (handle_index % 64u64);
+            match {
+                handle_index >= eff -> PrefixTrimResult { status: |tc|::TYPE_ERR_DUMMY, required_prefix: required },
+                word >= visited.length -> PrefixTrimResult {
+                        status: |tc|::TYPE_ERR_STACK_OVERFLOW,
+                        required_prefix: required
+                    },
+                (visited[word] & bit) != 0u64 ->
+                    walk_proof_evidence_prefix(terms, eff, decls, pending, pending_cap, popped_top, visited, required, rem_unvisited),
+                rem_unvisited == 0u64 -> PrefixTrimResult {
+                        status: |tc|::TYPE_ERR_STEP_CEILING,
+                        required_prefix: required
+                    },
+                _ -> {
+                    let next_rem: u64 = rem_unvisited - 1u64;
+                    visited[word] = visited[word] | bit;
+                    let step: PrefixWalkStep = step_prefix_walk_node(terms[handle_index], decls, pending, pending_cap, popped_top, required, next_rem);
+                    match {
+                        step.status != PROOF_EVIDENCE_OK -> PrefixTrimResult { status: step.status, required_prefix: step.next_required },
+                        (pending_cap + 1u64) * step.next_rem + step.next_top < (pending_cap + 1u64) * rem_unvisited + top ->
+                            walk_proof_evidence_prefix(terms, eff, decls, pending, pending_cap, step.next_top, visited, step.next_required, step.next_rem),
+                        _ -> PrefixTrimResult {
+                                status: |tc|::TYPE_ERR_STACK_OVERFLOW,
+                                required_prefix: step.next_required
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Computes the minimal signature prefix length required by a proof term's
 // `ctx` and `expected` type (excluding private declarations only referenced by
 // `term`), expanding mutual inductive blocks intact, over caller-owned
@@ -705,240 +938,10 @@ public machine proof_evidence_type_signature_prefix(
             match words_needed_raw > visited.length {
                 true -> PrefixTrimResult { status: |tc|::TYPE_ERR_STACK_OVERFLOW, required_prefix: 0u64 },
                 false -> {
-                    zero_u64(visited, words_needed_raw, 0u64);
-                    let top0: u64 = copy_roots(context, pending, pending_cap, 0u64);
+                    prefix_zero_u64(visited, words_needed_raw, 0u64);
+                    let top0: u64 = prefix_copy_roots(context, pending, pending_cap, 0u64);
                     pending[top0] = expected;
-                    walk(terms, eff, decls, pending, pending_cap, top0 + 1u64, visited, 0u64, eff)
-                }
-            }
-        }
-    }
-
-    machine zero_u64(
-        buffer: @mutable [u64],
-        count: u64,
-        slot_index: u64
-    )
-        requires count <= buffer.length && slot_index <= count
-        terminates by count - slot_index {
-        transition slot_index < count {
-            true -> {
-                buffer[slot_index] = 0u64;
-                zero_u64(buffer, count, slot_index + 1u64)
-            },
-            false -> {}
-        }
-    }
-
-    machine copy_roots(
-        source: @[u32],
-        destination: @mutable [u32],
-        dst_cap: u64,
-        root_index: u64
-    ) -> u64
-        requires dst_cap == destination.length && source.length < dst_cap && root_index <= source.length
-        ensures result <= source.length
-        terminates by source.length - root_index {
-        transition root_index < source.length {
-            true -> {
-                destination[root_index] = source[root_index];
-                copy_roots(source, destination, dst_cap, root_index + 1u64)
-            },
-            false -> root_index
-        }
-    }
-
-    machine max_u64(
-        left: u64,
-        right: u64
-    ) -> u64 {
-        match left >= right {
-            true -> left,
-            false -> right
-        }
-    }
-
-    machine push_children(
-        count: |tw|::TermNode,
-        child_index: u64,
-        cc: u64,
-        pending: @mutable [u32],
-        pending_cap: u64,
-        top: u64
-    ) -> u64
-        requires child_index <= cc && cc <= 4u64 && pending_cap == pending.length && top <= pending_cap
-        ensures result <= pending_cap
-        terminates by cc - child_index {
-        transition child_index < cc {
-            true ->
-                match top < pending_cap {
-                    true -> {
-                        pending[top] = |tw|::term_child_at(count, child_index);
-                        push_children(count, child_index + 1u64, cc, pending, pending_cap, top + 1u64)
-                    },
-                    false -> top
-                },
-            false -> top
-        }
-    }
-
-    machine walk(
-        terms: @[|tw|::TermNode],
-        eff: u64,
-        decls: @[|tw|::Declaration],
-        pending: @mutable [u32],
-        pending_cap: u64,
-        top: u64,
-        visited: @mutable [u64],
-        required: u64,
-        rem_unvisited: u64
-    ) -> PrefixTrimResult
-        requires eff <= terms.length && pending_cap == pending.length && pending_cap <= 4294967294u64 && top <= pending_cap && rem_unvisited <= 4294967294u64
-        terminates by (((pending_cap + 1u64) * rem_unvisited) + top) {
-        match top == 0u64 {
-            true -> PrefixTrimResult { status: PROOF_EVIDENCE_OK, required_prefix: required },
-            false -> {
-                let nt: u64 = top - 1u64;
-                let handle: u32 = pending[nt];
-                let hi: u64 = handle as u64;
-                match hi >= eff {
-                    true -> PrefixTrimResult { status: |tc|::TYPE_ERR_DUMMY, required_prefix: required },
-                    false -> {
-                        let word: u64 = hi / 64u64;
-                        let bit: u64 = 1u64 << (hi % 64u64);
-                        match word >= visited.length {
-                            true -> PrefixTrimResult {
-                                    status: |tc|::TYPE_ERR_STACK_OVERFLOW,
-                                    required_prefix: required
-                                },
-                            false ->
-                                match (visited[word] & bit) != 0u64 {
-                                    true -> walk(terms, eff, decls, pending, pending_cap, nt, visited, required, rem_unvisited),
-                                    false ->
-                                        match rem_unvisited == 0u64 {
-                                            true -> PrefixTrimResult {
-                                                    status: |tc|::TYPE_ERR_STEP_CEILING,
-                                                    required_prefix: required
-                                                },
-                                            false -> {
-                                                let next_rem: u64 = rem_unvisited - 1u64;
-                                                visited[word] = visited[word] | bit;
-                                                let node: |tw|::TermNode = terms[hi];
-                                                match node.tag == |tw|::TERM_DUMMY {
-                                                    true -> PrefixTrimResult { status: |tc|::TYPE_ERR_DUMMY, required_prefix: required },
-                                                    false ->
-                                                        match node.tag == |tw|::TERM_CONSTANT {
-                                                            true -> {
-                                                                let di: u64 = node.payload as u64;
-                                                                match di >= decls.length {
-                                                                    true -> PrefixTrimResult {
-                                                                            status: |tc|::TYPE_ERR_UNKNOWN_DECL,
-                                                                            required_prefix: required
-                                                                        },
-                                                                    false -> {
-                                                                        let row: |tw|::Declaration = decls[di];
-                                                                        let group: |groups|::Group = |groups|::containing(decls, di);
-                                                                        let req2: u64 = max_u64(required, group.end);
-                                                                        match {
-                                                                            !group.valid -> PrefixTrimResult { status: PROOF_EVIDENCE_ERR_INVALID_INDUCTIVE, .. },
-                                                                            row.has_body ->
-                                                                                match nt + 2u64 > pending_cap {
-                                                                                    true ->
-                                                                                        PrefixTrimResult {
-                                                                                            status: |tc|::TYPE_ERR_STACK_OVERFLOW,
-                                                                                            required_prefix: req2
-                                                                                        },
-                                                                                    false -> {
-                                                                                        pending[nt] = row.ty;
-                                                                                        pending[nt + 1u64] = row.body;
-                                                                                        let new_top: u64 = nt + 2u64;
-                                                                                        match (pending_cap + 1u64) * next_rem + new_top < (pending_cap + 1u64) * rem_unvisited + top {
-                                                                                            false ->
-                                                                                                PrefixTrimResult {
-                                                                                                    status: |tc|::TYPE_ERR_STACK_OVERFLOW,
-                                                                                                    required_prefix: req2
-                                                                                                },
-                                                                                            true ->
-                                                                                                walk(
-                                                                                                    terms,
-                                                                                                    eff,
-                                                                                                    decls,
-                                                                                                    pending,
-                                                                                                    pending_cap,
-                                                                                                    new_top,
-                                                                                                    visited,
-                                                                                                    req2,
-                                                                                                    next_rem
-                                                                                                )
-                                                                                        }
-                                                                                    }
-                                                                                },
-                                                                            _ -> {
-                                                                                pending[nt] = row.ty;
-                                                                                let new_top: u64 = nt + 1u64;
-                                                                                match (pending_cap + 1u64) * next_rem + new_top < (pending_cap + 1u64) * rem_unvisited + top {
-                                                                                    false ->
-                                                                                        PrefixTrimResult {
-                                                                                            status: |tc|::TYPE_ERR_STACK_OVERFLOW,
-                                                                                            required_prefix: req2
-                                                                                        },
-                                                                                    true ->
-                                                                                        walk(
-                                                                                            terms,
-                                                                                            eff,
-                                                                                            decls,
-                                                                                            pending,
-                                                                                            pending_cap,
-                                                                                            new_top,
-                                                                                            visited,
-                                                                                            req2,
-                                                                                            next_rem
-                                                                                        )
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            },
-                                                            false -> {
-                                                                let cc: u64 = |tw|::term_child_count(node.tag);
-                                                                match cc > pending_cap - nt {
-                                                                    true ->
-                                                                        PrefixTrimResult {
-                                                                            status: |tc|::TYPE_ERR_STACK_OVERFLOW,
-                                                                            required_prefix: required
-                                                                        },
-                                                                    false -> {
-                                                                        let new_top: u64 = push_children(node, 0u64, cc, pending, pending_cap, nt);
-                                                                        match (pending_cap + 1u64) * next_rem + new_top < (pending_cap + 1u64) * rem_unvisited + top {
-                                                                            false ->
-                                                                                PrefixTrimResult {
-                                                                                    status: |tc|::TYPE_ERR_STACK_OVERFLOW,
-                                                                                    required_prefix: required
-                                                                                },
-                                                                            true ->
-                                                                                walk(
-                                                                                    terms,
-                                                                                    eff,
-                                                                                    decls,
-                                                                                    pending,
-                                                                                    pending_cap,
-                                                                                    new_top,
-                                                                                    visited,
-                                                                                    required,
-                                                                                    next_rem
-                                                                                )
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                }
-                                            }
-                                        }
-                                }
-                        }
-                    }
+                    walk_proof_evidence_prefix(terms, eff, decls, pending, pending_cap, top0 + 1u64, visited, 0u64, eff)
                 }
             }
         }
