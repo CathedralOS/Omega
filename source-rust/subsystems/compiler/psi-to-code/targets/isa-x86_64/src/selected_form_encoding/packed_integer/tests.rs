@@ -604,6 +604,12 @@ fn packed_forms_match_golden_bytes_and_reject_corruptions() {
             &[0xc4, 0x41, 0xf9, 0x6e, 0xff, 0xc4, 0x42, 0x7d, 0x59, 0xff],
         ),
         (
+            Kind::PackedBroadcastGpr512 { lane_bytes: 8 },
+            Family::PackedBroadcastGpr512,
+            &["rdi", "zmm0"],
+            &[0x62, 0xf2, 0xfd, 0x48, 0x7c, 0xc7],
+        ),
+        (
             Kind::PackedAddI16x16Reg,
             Family::PackedAddI16x16Reg,
             &["ymm25", "ymm31", "ymm24"],
