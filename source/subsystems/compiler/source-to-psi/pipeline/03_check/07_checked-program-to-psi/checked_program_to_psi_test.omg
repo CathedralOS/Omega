@@ -1194,3 +1194,86 @@ public machine test_service_audit_and_exclusion_requests_twins()
     require_ok(|requests|::service_exclusion(@typed, 1u32, false, @mutable names) in |requests|::Request::Unsupported);
     |facts|::lowered_types_release(move typed);
 }
+
+public machine test_pending_compaction_and_companion_name_scale_twins()
+    satisfies CheckedProgramToPsiTests::run
+    crashes? Trap {
+    mutable pending: |roots|::Pending;
+    |roots|::reset(@mutable pending);
+
+    // Positive twin 1: sequential prepare/consume cycles exceeding CANONICAL_MAX_STRUCT_OPS
+    // (1,024) with caller row indices above 1,024 (matching system/build.omg's 1,543+ bind_native
+    // call sites) compact `used` on consume and retain exact out-of-order entries.
+    cycle_pending(@mutable pending, 0u64, 1600u64);
+    require_ok(pending.count == 0u64 && pending.used == 0u64);
+
+    // Positive twin 2: out-of-order swap-remove preserves remaining live entries.
+    require_ok(|roots|::remember(100u64, 2500u64, @mutable pending));
+    require_ok(|roots|::remember(200u64, 2502u64, @mutable pending));
+    require_ok(pending.count == 2u64 && pending.used == 2u64);
+    require_ok(|roots|::consume(101u64, @mutable pending));
+    require_ok(pending.count == 1u64 && pending.used == 1u64);
+    require_ok(!|roots|::consume(101u64, @mutable pending));
+    require_ok(|roots|::consume(201u64, @mutable pending));
+    require_ok(pending.count == 0u64 && pending.used == 0u64);
+
+    // Negative twins: duplicate live slot, count > at, u32 overflow, and unknown consume fail closed.
+    require_ok(|roots|::remember(50u64, 3000u64, @mutable pending));
+    require_ok(!|roots|::remember(50u64, 3001u64, @mutable pending));
+    require_ok(!|roots|::remember(51u64, 0u64, @mutable pending));
+    require_ok(!|roots|::remember(52u64, 4294967295u64, @mutable pending));
+    require_ok(!|roots|::consume(999u64, @mutable pending));
+    require_ok(|roots|::consume(51u64, @mutable pending));
+    require_ok(pending.count == 0u64 && pending.used == 0u64);
+
+    // Positive twin 3: CompanionNames holds > 512 distinct entries and > 64 KiB of bytes.
+    mutable names: |roots|::CompanionNames;
+    seed_prior_names(@mutable names, 0u64, 512u64);
+    names.count = 512u32;
+    names.byte_len = 65536u32;
+    let id513: u32 = |roots|::intern_name(@mutable names, "system_bind_native_513");
+    let id514: u32 = |roots|::intern_name(@mutable names, "system_bind_native_514");
+    require_ok(id513 == 513u32 && id514 == 514u32);
+    require_ok(|roots|::intern_name(@mutable names, "system_bind_native_513") == 513u32);
+    require_ok(|roots|::matches_text(@names, 513u32, "system_bind_native_513"));
+    require_ok(|roots|::matches_text(@names, 514u32, "system_bind_native_514"));
+
+    machine cycle_pending(
+        pending: @mutable |roots|::Pending,
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit
+        terminates by limit - index
+        crashes? Trap {
+        transition index < limit {
+            false -> {},
+            true -> {
+                let slot: u64 = index *| 4u64 +| 10u64;
+                let row_at: u64 = index *| 2u64 +| 1200u64;
+                require_ok(|roots|::remember(slot, row_at, pending));
+                require_ok(pending.count == 1u64 && pending.used == 1u64);
+                require_ok(|roots|::consume(slot +| 1u64, pending));
+                require_ok(pending.count == 0u64 && pending.used == 0u64);
+                cycle_pending(pending, index + 1u64, limit)
+            }
+        }
+    }
+
+    machine seed_prior_names(
+        names: @mutable |roots|::CompanionNames,
+        index: u64,
+        limit: u64
+    )
+        requires index <= limit && limit <= 512u64
+        terminates by limit - index {
+        transition index < limit {
+            false -> {},
+            true -> {
+                names.starts[index] = (index *| 128u64) as u32;
+                names.lengths[index] = 128u16;
+                seed_prior_names(names, index + 1u64, limit)
+            }
+        }
+    }
+}
