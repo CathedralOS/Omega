@@ -29,7 +29,7 @@ fn supply(target: ProductTarget, locator: NativeBindingLocator) -> NativeBinding
     NativeBindingMaterialization {
         requirement_identity: REQUIREMENT.into(),
         service_declaration: [1; 32],
-        target: target.canonical_name().to_owned(),
+        target: Box::from(target.canonical_name()),
         locator,
         producer_identity: "build::bind_clock".into(),
         supplier_package: semantic_vocabulary::PackageKeyIdentity::from_digest([3; 32]).unwrap(),

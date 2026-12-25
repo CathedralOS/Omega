@@ -196,7 +196,7 @@ impl BehaviorExclusions {
         for identity in canonical.service_identities() {
             match service_index.lookup(identity) {
                 ServiceMatch::Unique(_) => projected.push(PublishedBehaviorExclusion {
-                    kind: PublishedBehaviorExclusionKind::Service(identity.as_ref().to_owned()),
+                    kind: PublishedBehaviorExclusionKind::Service(Box::from(identity.as_ref())),
                     source_span: Default::default(),
                 }),
                 ServiceMatch::Ambiguous => {

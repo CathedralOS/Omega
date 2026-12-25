@@ -15,8 +15,8 @@ pub enum AuthoredBehaviorExclusionKind {
         case_symbol: SymbolHandle,
     },
     Service {
-        identity: String,
-        name: String,
+        identity: Box<str>,
+        name: Box<str>,
         service_symbol: SymbolHandle,
     },
 }
@@ -40,7 +40,7 @@ pub struct PublishedBehaviorExclusion {
 pub enum PublishedBehaviorExclusionKind {
     CrashCause(CrashCause),
     PhysicalAuthorityClass(TerminalAuthorityClass),
-    Service(String),
+    Service(Box<str>),
 }
 
 impl From<&AuthoredBehaviorExclusion> for PublishedBehaviorExclusion {

@@ -2,7 +2,7 @@
 
 use crate::compile_time_invocations::BuildTimeValue;
 
-pub(super) type Fields = [(String, BuildTimeValue)];
+pub(super) type Fields = [(Box<str>, BuildTimeValue)];
 
 pub(super) fn extract_fields<'v, const N: usize>(
     fields: &'v Fields,
@@ -20,13 +20,13 @@ pub(super) fn extract_fields<'v, const N: usize>(
     if fields
         .iter()
         .zip(names)
-        .all(|((key, _), name)| key.as_str() == name)
+        .all(|((key, _), name)| key.as_ref() == name)
     {
         return Ok(std::array::from_fn(|index| &fields[index].1));
     }
     let mut ordered: [Option<&'v BuildTimeValue>; N] = [None; N];
     for (key, value) in fields {
-        let Some(slot) = names.iter().position(|name| *name == key.as_str()) else {
+        let Some(slot) = names.iter().position(|name| *name == key.as_ref()) else {
             return Err(
                 "access-plan record differs from its complete declared field roster".into(),
             );

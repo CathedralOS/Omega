@@ -85,7 +85,7 @@ fn write_structural(
             },
         ) => write_fields(program, owner, fields, supplied, path, values),
         (StructuralTypeShape::Sum { cases }, BuildTimeValue::Case { variant, payload }) => {
-            let variant = variant.as_str();
+            let variant = variant.as_ref();
             let mut matching = cases
                 .iter()
                 .filter(|case| program.module().identities.text(case.identity) == Some(variant));
@@ -167,7 +167,7 @@ fn write_structural(
 const SORTED_FIELD_LOOKUP_THRESHOLD: usize = 4;
 
 fn find_unique_supplied_field<'value>(
-    supplied: &'value [(String, BuildTimeValue)],
+    supplied: &'value [(Box<str>, BuildTimeValue)],
     sorted_supplied_by_name: Option<&[(&str, usize)]>,
     field_name: &str,
 ) -> Result<&'value BuildTimeValue, String> {
@@ -191,7 +191,7 @@ fn find_unique_supplied_field<'value>(
     }
     let mut matching = supplied
         .iter()
-        .filter(|(candidate_name, _)| candidate_name == field_name);
+        .filter(|(candidate_name, _)| candidate_name.as_ref() == field_name);
     let (_, value) = matching
         .next()
         .ok_or_else(|| format!("Terminal input is missing `{field_name}`"))?;
@@ -205,7 +205,7 @@ fn write_fields(
     program: &TerminalProgram<'_>,
     owner: &terminal_codec::ClosedTypeCatalog,
     fields: &[StructuralFieldDeclaration],
-    supplied: &[(String, BuildTimeValue)],
+    supplied: &[(Box<str>, BuildTimeValue)],
     path: &mut Vec<Path>,
     values: &mut Vec<TerminalBoundaryStorageValue>,
 ) -> Result<(), String> {
@@ -216,7 +216,7 @@ fn write_fields(
         let mut by_name: Vec<(&str, usize)> = supplied
             .iter()
             .enumerate()
-            .map(|(supplied_index, (candidate_name, _))| (candidate_name.as_str(), supplied_index))
+            .map(|(supplied_index, (candidate_name, _))| (candidate_name.as_ref(), supplied_index))
             .collect();
         by_name.sort_unstable_by(|left, right| left.0.cmp(right.0));
         Some(by_name)
@@ -343,7 +343,7 @@ fn static_callable(
     let requirement = descriptor
         .origin
         .requirement
-        .map(|id| label(program, id).map(str::to_owned))
+        .map(|id| label(program, id).map(Box::from))
         .transpose()?;
     let declaration = module
         .machine(descriptor.machine)
@@ -356,8 +356,8 @@ fn static_callable(
         );
     }
     Ok(BuildTimeValue::StaticCallable {
-        owner: label(program, declaration.machine.identity())?.to_owned(),
-        callable: label(program, declaration.callable)?.to_owned(),
+        owner: Box::from(label(program, declaration.machine.identity())?),
+        callable: Box::from(label(program, declaration.callable)?),
         requirement,
     })
 }
@@ -437,10 +437,10 @@ fn read_finite_family_callable(
         return Err("Terminal finite-family result has no rows".into());
     };
     Ok(BuildTimeValue::StaticCallable {
-        owner: label(program, owner)?.to_owned(),
-        callable: label(program, callable)?.to_owned(),
+        owner: Box::from(label(program, owner)?),
+        callable: Box::from(label(program, callable)?),
         requirement: requirement
-            .map(|id| label(program, id).map(str::to_owned))
+            .map(|id| label(program, id).map(Box::from))
             .transpose()?,
     })
 }
@@ -703,7 +703,7 @@ fn read_structural(
             storage: terminal_psi::StructuralRecordStorage::FiniteFamily,
         } => read_finite_family_callable(program, cursor, fields, path),
         StructuralTypeShape::Record { fields, .. } => Ok(BuildTimeValue::Struct {
-            type_name: label(program, declaration.identity)?.to_owned(),
+            type_name: Box::from(label(program, declaration.identity)?),
             fields: read_fields(
                 program,
                 owner,
@@ -749,7 +749,7 @@ fn read_structural(
             );
             path.pop();
             Ok(BuildTimeValue::Case {
-                variant: label(program, case.identity)?.to_owned(),
+                variant: Box::from(label(program, case.identity)?),
                 payload: payload?,
             })
         }
@@ -859,7 +859,7 @@ fn read_fields(
     path: &mut Vec<Path>,
     opaque_inputs: &OpaqueInputs<'_>,
     payload_case: Option<semantic_vocabulary::StructuralCaseId>,
-) -> Result<Vec<(String, BuildTimeValue)>, String> {
+) -> Result<Vec<(Box<str>, BuildTimeValue)>, String> {
     let mut values = Vec::with_capacity(fields.len());
     for field in fields {
         if field.relevance.is_erased() {
@@ -928,7 +928,7 @@ fn read_fields(
         path.pop();
         let name = label(program, field.identity)?;
         let value = value.map_err(|reason| format!("Terminal result field `{name}`: {reason}"))?;
-        values.push((name.to_owned(), value));
+        values.push((Box::from(name), value));
     }
     Ok(values)
 }
@@ -1241,14 +1241,14 @@ mod tests {
         let (program, id) = record_formal(&names);
 
         let out_of_order = BuildTimeValue::Struct {
-            type_name: "RecordInput".to_owned(),
+            type_name: "RecordInput".into(),
             fields: vec![
-                ("zeta".to_owned(), BuildTimeValue::Int(6)),
-                ("gamma".to_owned(), BuildTimeValue::Int(3)),
-                ("alpha".to_owned(), BuildTimeValue::Int(1)),
-                ("epsilon".to_owned(), BuildTimeValue::Int(5)),
-                ("beta".to_owned(), BuildTimeValue::Int(2)),
-                ("delta".to_owned(), BuildTimeValue::Int(4)),
+                ("zeta".into(), BuildTimeValue::Int(6)),
+                ("gamma".into(), BuildTimeValue::Int(3)),
+                ("alpha".into(), BuildTimeValue::Int(1)),
+                ("epsilon".into(), BuildTimeValue::Int(5)),
+                ("beta".into(), BuildTimeValue::Int(2)),
+                ("delta".into(), BuildTimeValue::Int(4)),
             ],
         };
         let projected = input_contents(&program, 0, id, &out_of_order).unwrap();
@@ -1267,28 +1267,28 @@ mod tests {
         }
 
         let duplicate = BuildTimeValue::Struct {
-            type_name: "RecordInput".to_owned(),
+            type_name: "RecordInput".into(),
             fields: vec![
-                ("alpha".to_owned(), BuildTimeValue::Int(1)),
-                ("alpha".to_owned(), BuildTimeValue::Int(2)),
-                ("gamma".to_owned(), BuildTimeValue::Int(3)),
-                ("delta".to_owned(), BuildTimeValue::Int(4)),
-                ("epsilon".to_owned(), BuildTimeValue::Int(5)),
-                ("zeta".to_owned(), BuildTimeValue::Int(6)),
+                ("alpha".into(), BuildTimeValue::Int(1)),
+                ("alpha".into(), BuildTimeValue::Int(2)),
+                ("gamma".into(), BuildTimeValue::Int(3)),
+                ("delta".into(), BuildTimeValue::Int(4)),
+                ("epsilon".into(), BuildTimeValue::Int(5)),
+                ("zeta".into(), BuildTimeValue::Int(6)),
             ],
         };
         let duplicate_error = input_contents(&program, 0, id, &duplicate).unwrap_err();
         assert!(duplicate_error.contains("repeats `alpha`"));
 
         let missing = BuildTimeValue::Struct {
-            type_name: "RecordInput".to_owned(),
+            type_name: "RecordInput".into(),
             fields: vec![
-                ("alpha".to_owned(), BuildTimeValue::Int(1)),
-                ("other".to_owned(), BuildTimeValue::Int(2)),
-                ("gamma".to_owned(), BuildTimeValue::Int(3)),
-                ("delta".to_owned(), BuildTimeValue::Int(4)),
-                ("epsilon".to_owned(), BuildTimeValue::Int(5)),
-                ("zeta".to_owned(), BuildTimeValue::Int(6)),
+                ("alpha".into(), BuildTimeValue::Int(1)),
+                ("other".into(), BuildTimeValue::Int(2)),
+                ("gamma".into(), BuildTimeValue::Int(3)),
+                ("delta".into(), BuildTimeValue::Int(4)),
+                ("epsilon".into(), BuildTimeValue::Int(5)),
+                ("zeta".into(), BuildTimeValue::Int(6)),
             ],
         };
         let missing_error = input_contents(&program, 0, id, &missing).unwrap_err();

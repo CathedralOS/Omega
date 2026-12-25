@@ -31,23 +31,26 @@ fn optional_facets_preserve_initial_settings() {
 fn returned_case(
     setting: &str,
     variant: &str,
-    payload: Vec<(String, BuildTimeValue)>,
+    payload: Vec<(Box<str>, BuildTimeValue)>,
 ) -> Result<EvaluatedBuildSettings, String> {
     let admission = admission(false);
     let mut returned = admission.initial_value();
     let BuildTimeValue::Struct { fields, .. } = &mut returned else {
         panic!("expected a Build record");
     };
-    let (_, selected) = fields.iter_mut().find(|(name, _)| name == setting).unwrap();
+    let (_, selected) = fields
+        .iter_mut()
+        .find(|(name, _)| name.as_ref() == setting)
+        .unwrap();
     *selected = BuildTimeValue::Case {
-        variant: variant.to_owned(),
+        variant: Box::from(variant),
         payload,
     };
     admission.extract(&returned).map(|(settings, _)| settings)
 }
 
-fn word(value: i64) -> (String, BuildTimeValue) {
-    ("value".to_owned(), BuildTimeValue::Int(value))
+fn word(value: i64) -> (Box<str>, BuildTimeValue) {
+    (Box::from("value"), BuildTimeValue::Int(value))
 }
 
 #[test]
@@ -74,8 +77,8 @@ fn raw_pe_subsystem_never_selects_hosted_intent() {
 fn unspecified_requires_one_named_u16_value() {
     for payload in [
         vec![],
-        vec![("other".to_owned(), BuildTimeValue::Int(2))],
-        vec![("value".to_owned(), BuildTimeValue::Bool(true))],
+        vec![(Box::from("other"), BuildTimeValue::Int(2))],
+        vec![(Box::from("value"), BuildTimeValue::Bool(true))],
         vec![word(2), word(3)],
     ] {
         let error = returned_case("subsystem", "Unspecified", payload).unwrap_err();
@@ -125,9 +128,9 @@ fn invalid_deployment_claim_precedes_invalid_subsystem() {
         panic!("expected a Build record");
     };
     for (name, value) in fields {
-        if matches!(name.as_str(), "subsystem" | "x86_deployment_features") {
+        if matches!(name.as_ref(), "subsystem" | "x86_deployment_features") {
             *value = BuildTimeValue::Case {
-                variant: "unknown".to_owned(),
+                variant: Box::from("unknown"),
                 payload: Vec::new(),
             };
         }
@@ -148,7 +151,11 @@ fn returned_optimizations_preserve_sparse_overrides_and_report() {
         let BuildTimeValue::Struct { fields, .. } = record else {
             panic!("expected a record containing {name}");
         };
-        &mut fields.iter_mut().find(|(key, _)| key == name).unwrap().1
+        &mut fields
+            .iter_mut()
+            .find(|(key, _)| key.as_ref() == name)
+            .unwrap()
+            .1
     }
 
     let admission = admission(true);

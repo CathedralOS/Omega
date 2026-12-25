@@ -22,7 +22,7 @@ pub fn extract_build_settings(
     let field = |name: &str| -> Option<&BuildTimeValue> {
         fields
             .iter()
-            .find(|(field, _)| field == name)
+            .find(|(field, _)| field.as_ref() == name)
             .map(|(_, value)| value)
     };
     let required_field =
@@ -60,7 +60,7 @@ pub fn extract_build_settings(
     let tests_disabled = match field("tests") {
         Some(BuildTimeValue::Struct { fields, .. }) => match fields
             .iter()
-            .find(|(field, _)| field == "disabled")
+            .find(|(field, _)| field.as_ref() == "disabled")
             .map(|(_, value)| value)
         {
             Some(BuildTimeValue::Bool(value)) => *value,
@@ -82,7 +82,7 @@ pub fn extract_build_settings(
     let proof_index_expansion_terms = match field("proof") {
         Some(BuildTimeValue::Struct { fields, .. }) => match fields
             .iter()
-            .find(|(field, _)| field == "index_expansion_terms")
+            .find(|(field, _)| field.as_ref() == "index_expansion_terms")
             .map(|(_, value)| value)
         {
             Some(BuildTimeValue::Int(value)) => {
@@ -142,7 +142,7 @@ fn decode_x86_deployment_claim(value: &BuildTimeValue) -> Result<X86DeploymentCl
             "Build.x86_deployment_features case `{variant}` unexpectedly carries a payload"
         ));
     }
-    Ok(match variant.as_str() {
+    Ok(match variant.as_ref() {
         "Baseline" => X86DeploymentClaim::Baseline,
         "AvxFma3" => X86DeploymentClaim::AvxFma3,
         "Avx512Vnni" => X86DeploymentClaim::Avx512Vnni,
@@ -170,14 +170,14 @@ fn decode_subsystem(
             "Build.subsystem must be a Subsystem variant, got {value:?}"
         ));
     };
-    match (variant.as_str(), payload.as_slice()) {
+    match (variant.as_ref(), payload.as_slice()) {
         ("Console", []) => Ok((Some(HostedApplicationIntent::Console), 3)),
         ("Gui", []) => Ok((Some(HostedApplicationIntent::Gui), 2)),
         ("EfiApplication", []) => Ok((None, 10)),
         ("Console" | "Gui" | "EfiApplication", _) => {
             Err(format!("Subsystem::{variant} does not take a payload"))
         }
-        ("Unspecified", [(name, BuildTimeValue::Int(word))]) if name == "value" => {
+        ("Unspecified", [(name, BuildTimeValue::Int(word))]) if name.as_ref() == "value" => {
             let word = u16::try_from(*word).map_err(|_| {
                 format!("Unspecified subsystem value {word} is outside the u16 range")
             })?;
@@ -191,12 +191,12 @@ fn decode_subsystem(
 }
 
 fn elf_interpreter_selections(
-    rows: &[(String, BuildTimeValue)],
+    rows: &[(Box<str>, BuildTimeValue)],
 ) -> Result<ElfInterpreterSelections, String> {
     let mut selections = ElfInterpreterSelections::default();
     for target in target::ELF_INTERPRETER_TARGET_PROFILES {
         let name = target.target_name();
-        let Some((_, value)) = rows.iter().find(|(row, _)| row == name) else {
+        let Some((_, value)) = rows.iter().find(|(row, _)| row.as_ref() == name) else {
             continue;
         };
         let BuildTimeValue::Text(bytes) = value else {

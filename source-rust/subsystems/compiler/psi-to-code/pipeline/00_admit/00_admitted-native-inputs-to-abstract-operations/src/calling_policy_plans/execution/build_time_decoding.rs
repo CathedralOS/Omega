@@ -152,7 +152,7 @@ fn decode_callback_materialization(
 
 pub(crate) fn decode_native_place(value: &BuildTimeValue) -> Result<NativePlace, String> {
     let (variant, payload) = case_parts(value, "NativePlace")?;
-    let parameter = |payload: &[(String, BuildTimeValue)]| {
+    let parameter = |payload: &[(Box<str>, BuildTimeValue)]| {
         let identity = uint(
             field(payload, "parameter", "NativePlace")?,
             "NativePlace.parameter",
@@ -524,7 +524,7 @@ fn decode_counted_array<T>(
 pub(crate) fn struct_parts<'a>(
     value: &'a BuildTimeValue,
     context: &str,
-) -> Result<&'a [(String, BuildTimeValue)], String> {
+) -> Result<&'a [(Box<str>, BuildTimeValue)], String> {
     match value {
         BuildTimeValue::Struct { fields, .. } => Ok(fields),
         other @ BuildTimeValue::Unit
@@ -545,9 +545,9 @@ pub(crate) fn struct_parts<'a>(
 fn case_parts<'a>(
     value: &'a BuildTimeValue,
     context: &str,
-) -> Result<(&'a str, &'a [(String, BuildTimeValue)]), String> {
+) -> Result<(&'a str, &'a [(Box<str>, BuildTimeValue)]), String> {
     match value {
-        BuildTimeValue::Case { variant, payload } => Ok((variant.as_str(), payload.as_slice())),
+        BuildTimeValue::Case { variant, payload } => Ok((variant.as_ref(), payload.as_slice())),
         other @ BuildTimeValue::Unit
         | other @ BuildTimeValue::LayoutTarget(_)
         | other @ BuildTimeValue::Int(_)
@@ -564,13 +564,13 @@ fn case_parts<'a>(
 }
 
 pub(crate) fn field<'a>(
-    fields: &'a [(String, BuildTimeValue)],
+    fields: &'a [(Box<str>, BuildTimeValue)],
     name: &str,
     context: &str,
 ) -> Result<&'a BuildTimeValue, String> {
     fields
         .iter()
-        .find(|(candidate, _)| candidate == name)
+        .find(|(candidate, _)| candidate.as_ref() == name)
         .map(|(_, value)| value)
         .ok_or_else(|| format!("{context} carries no `{name}` field"))
 }
@@ -645,9 +645,9 @@ fn u32_value(value: &BuildTimeValue, context: &str) -> Result<u32, String> {
     u32::try_from(value).map_err(|_| format!("{context} {value} is outside u32 range"))
 }
 
-pub(crate) fn case(variant: &str, payload: Vec<(String, BuildTimeValue)>) -> BuildTimeValue {
+pub(crate) fn case(variant: &str, payload: Vec<(Box<str>, BuildTimeValue)>) -> BuildTimeValue {
     BuildTimeValue::Case {
-        variant: variant.to_owned(),
+        variant: Box::from(variant),
         payload,
     }
 }
@@ -800,7 +800,7 @@ mod tests {
             variant: variant.into(),
             payload: fields
                 .into_iter()
-                .map(|(field_name, field_value)| (field_name.to_string(), field_value))
+                .map(|(field_name, field_value)| (Box::from(field_name), field_value))
                 .collect(),
         };
         assert_eq!(

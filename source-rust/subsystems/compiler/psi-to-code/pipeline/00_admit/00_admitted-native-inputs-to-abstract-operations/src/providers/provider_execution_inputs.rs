@@ -145,10 +145,10 @@ pub(crate) fn plan_inputs_and_review(
     let mut supplied_boundaries = Vec::new();
     for binding in bindings {
         let materialization = binding.map_err(refuse)?;
-        if materialization.target != profile.target_name() {
+        if materialization.target.as_ref() != profile.target_name() {
             return Err(refuse("Build binding belongs to a different target".into()));
         }
-        let callable = materialization.requirement_identity.as_str();
+        let callable = materialization.requirement_identity.as_ref();
         let first = binding_requirements.partition_point(|(name, _)| *name < callable);
         let Some(&(name, boundary)) = binding_requirements.get(first) else {
             continue;

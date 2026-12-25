@@ -22,82 +22,76 @@ pub(super) fn initial_value(admission: &BuildValueAdmission) -> BuildTimeValue {
     let mut build_fields = Vec::with_capacity(initial_build_field_count(admission));
     build_fields.extend([
         (
-            "product".to_owned(),
+            "product".into(),
             BuildTimeValue::Case {
                 variant: "Unselected".into(),
                 payload: Vec::new(),
             },
         ),
         (
-            "package_root".to_owned(),
+            "package_root".into(),
             BuildTimeValue::Case {
                 variant: "Current".into(),
                 payload: Vec::new(),
             },
         ),
         (
-            "seal".to_owned(),
+            "seal".into(),
             BuildTimeValue::Struct {
-                type_name: "$OmegaBuildSeal".to_owned(),
+                type_name: "$OmegaBuildSeal".into(),
                 fields: Vec::new(),
             },
         ),
         (
-            "x86_deployment_features".to_owned(),
+            "x86_deployment_features".into(),
             BuildTimeValue::Case {
-                variant: "Baseline".to_owned(),
+                variant: "Baseline".into(),
                 payload: Vec::new(),
             },
         ),
         (
-            "subsystem".to_owned(),
+            "subsystem".into(),
             BuildTimeValue::Case {
-                variant: "Console".to_owned(),
+                variant: "Console".into(),
                 payload: Vec::new(),
             },
         ),
     ]);
     if admission.identifier {
-        build_fields.push(("identifier".to_owned(), BuildTimeValue::Text(Vec::new())));
+        build_fields.push(("identifier".into(), BuildTimeValue::Text(Vec::new())));
     }
     if admission.cpu_features {
-        build_fields.push((
-            "cpu_features".to_owned(),
-            super::cpu_features::initial_value(),
-        ));
+        build_fields.push(("cpu_features".into(), super::cpu_features::initial_value()));
     }
-    build_fields.push((
-        "optimizations".to_owned(),
-        super::optimization::initial_value(),
-    ));
+    build_fields.push(("optimizations".into(), super::optimization::initial_value()));
     if admission.log {
         build_fields.push((
-            "log".to_owned(),
+            "log".into(),
             BuildTimeValue::Struct {
-                type_name: "$OmegaBuildLogFacet".to_owned(),
+                type_name: "$OmegaBuildLogFacet".into(),
                 fields: Vec::new(),
             },
         ));
     }
     if admission.declarations {
         build_fields.push((
-            "declarations".to_owned(),
+            "declarations".into(),
             BuildTimeValue::Struct {
-                type_name: "$OmegaBuildDeclarationsFacet".to_owned(),
+                type_name: "$OmegaBuildDeclarationsFacet".into(),
                 fields: Vec::new(),
             },
         ));
     }
     if admission.elf_interpreter {
         build_fields.push((
-            "elf_interpreter".to_owned(),
+            "elf_interpreter".into(),
             BuildTimeValue::Struct {
-                type_name: "ElfInterpreterSelection".to_owned(),
+                type_name: "ElfInterpreterSelection".into(),
                 fields: target::ELF_INTERPRETER_TARGET_PROFILES
                     .iter()
                     .map(|target| {
                         (
-                            target.target_name().to_owned(),
+                            target.target_name().into(),
                             BuildTimeValue::Text(Vec::new()),
                         )
                     })
@@ -109,20 +103,20 @@ pub(super) fn initial_value(admission: &BuildValueAdmission) -> BuildTimeValue {
     // disables registered groups (wiki/spec/build/testing.md).
     if admission.tests {
         build_fields.push((
-            "tests".to_owned(),
+            "tests".into(),
             BuildTimeValue::Struct {
-                type_name: "BuildTests".to_owned(),
-                fields: vec![("disabled".to_owned(), BuildTimeValue::Bool(false))],
+                type_name: "BuildTests".into(),
+                fields: vec![("disabled".into(), BuildTimeValue::Bool(false))],
             },
         ));
     }
     if admission.proof {
         build_fields.push((
-            "proof".to_owned(),
+            "proof".into(),
             BuildTimeValue::Struct {
-                type_name: "ProofWorkPolicy".to_owned(),
+                type_name: "ProofWorkPolicy".into(),
                 fields: vec![(
-                    "index_expansion_terms".to_owned(),
+                    "index_expansion_terms".into(),
                     BuildTimeValue::Int(
                         crate::normalized_build_settings::DEFAULT_PROOF_INDEX_EXPANSION_TERMS
                             as i64,
@@ -132,7 +126,7 @@ pub(super) fn initial_value(admission: &BuildValueAdmission) -> BuildTimeValue {
         ));
     }
     BuildTimeValue::Struct {
-        type_name: crate::build_declarations::BUILD_TYPE_NAME.to_owned(),
+        type_name: crate::build_declarations::BUILD_TYPE_NAME.into(),
         fields: build_fields,
     }
 }

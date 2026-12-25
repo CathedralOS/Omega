@@ -18,17 +18,17 @@ pub(super) fn initial_value() -> BuildTimeValue {
                 TargetBaselineFeatures::Aarch64(_) => Aarch64TargetFeature::ALL.len(),
             };
             let unset = BuildTimeValue::Case {
-                variant: "Unset".to_owned(),
+                variant: Box::from("Unset"),
                 payload: Vec::new(),
             };
             Some((
-                profile.target_name().to_owned(),
+                Box::from(profile.target_name()),
                 BuildTimeValue::Array(vec![unset; feature_count]),
             ))
         })
         .collect();
     BuildTimeValue::Struct {
-        type_name: "CpuFeaturePolicies".to_owned(),
+        type_name: Box::from("CpuFeaturePolicies"),
         fields,
     }
 }
@@ -44,7 +44,7 @@ pub(super) fn extract(
     for (name, value) in fields {
         let profile = TargetProfile::ALL
             .into_iter()
-            .find(|profile| profile.target_name() == name)
+            .find(|profile| profile.target_name() == name.as_ref())
             .ok_or_else(|| format!("unknown CPU feature target row `{name}`"))?;
         let baseline = target_profile_baseline_features(profile)
             .ok_or_else(|| format!("target `{name}` has no CPU feature policy schema"))?;
@@ -97,7 +97,7 @@ fn extract_setting(
     Ok(Some((feature, policy)))
 }
 
-fn case(value: &BuildTimeValue) -> Result<(&str, &[(String, BuildTimeValue)]), String> {
+fn case(value: &BuildTimeValue) -> Result<(&str, &[(Box<str>, BuildTimeValue)]), String> {
     let BuildTimeValue::Case { variant, payload } = value else {
         return Err("CPU feature policy must be a case".to_owned());
     };
@@ -120,7 +120,7 @@ mod tests {
 
     fn unit(variant: &str) -> BuildTimeValue {
         BuildTimeValue::Case {
-            variant: variant.to_owned(),
+            variant: Box::from(variant),
             payload: Vec::new(),
         }
     }
@@ -131,20 +131,20 @@ mod tests {
 
     fn setting_case(tag: &str, feature: &str, policy: BuildTimeValue) -> BuildTimeValue {
         BuildTimeValue::Case {
-            variant: tag.to_owned(),
+            variant: Box::from(tag),
             payload: vec![
-                ("feature".to_owned(), unit(feature)),
-                ("policy".to_owned(), policy),
+                (Box::from("feature"), unit(feature)),
+                (Box::from("policy"), policy),
             ],
         }
     }
 
     fn rows(native_rows: &[(&str, Vec<BuildTimeValue>)]) -> BuildTimeValue {
         BuildTimeValue::Struct {
-            type_name: "CpuFeaturePolicies".to_owned(),
+            type_name: Box::from("CpuFeaturePolicies"),
             fields: native_rows
                 .iter()
-                .map(|(name, policies)| (name.to_string(), BuildTimeValue::Array(policies.clone())))
+                .map(|(name, policies)| (Box::from(*name), BuildTimeValue::Array(policies.clone())))
                 .collect(),
         }
     }

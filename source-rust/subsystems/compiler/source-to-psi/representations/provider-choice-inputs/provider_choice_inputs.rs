@@ -161,14 +161,14 @@ impl NativeBuildSupply {
 impl NativeBuildSupply {
     fn materialization_with_identity(
         &self,
-        requirement_identity: String,
+        requirement_identity: Box<str>,
     ) -> build_model::receipts::NativeBindingMaterialization {
         build_model::receipts::NativeBindingMaterialization {
             requirement_identity,
             service_declaration: self.selection.service_declaration,
-            target: self.selection.target.canonical_name().to_owned(),
+            target: Box::from(self.selection.target.canonical_name()),
             locator: self.selection.locator.clone(),
-            producer_identity: self.selection.producer.callable_identity.to_string(),
+            producer_identity: Box::from(self.selection.producer.callable_identity.as_ref()),
             supplier_package: self.selection.supplier_package,
             source_occurrence_digest: self.selection.source_occurrence_digest,
             evaluation: std::sync::Arc::clone(&self.evaluation),
@@ -176,7 +176,7 @@ impl NativeBuildSupply {
     }
 
     pub fn materialization(&self) -> build_model::receipts::NativeBindingMaterialization {
-        self.materialization_with_identity(self.selection.requirement_identity.to_string())
+        self.materialization_with_identity(Box::from(self.selection.requirement_identity.as_ref()))
     }
 
     /// Source-free materialization lookup backed by [`NativeBindingRequirementLookup`].
@@ -191,7 +191,9 @@ impl NativeBuildSupply {
         else {
             return Ok(None);
         };
-        Ok(Some(self.materialization_with_identity(identity)))
+        Ok(Some(
+            self.materialization_with_identity(identity.into_boxed_str()),
+        ))
     }
 }
 

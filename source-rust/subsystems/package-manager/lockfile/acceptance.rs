@@ -66,7 +66,7 @@ impl PackagePolicyOccurrence {
             let target_name = self.context.target().target_name();
             let package = self.acceptance.package();
             if self.compilation.native_bindings.iter().any(|binding| {
-                binding.target != target_name
+                binding.target.as_ref() != target_name
                     || binding.supplier_package != package
                     || binding.evaluation.validate().is_err()
             }) {

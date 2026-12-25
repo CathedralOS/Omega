@@ -94,10 +94,12 @@ impl PackageBuildHandoff {
                 }
             };
             bindings.push(build_model::receipts::NativeBindingMaterialization {
-                requirement_identity: declaration.requirement_identity.to_string(),
+                requirement_identity: Box::from(declaration.requirement_identity.as_ref()),
                 service_declaration: declaration.service_declaration,
-                target: target_name.to_owned(),
-                producer_identity: declaration.source.producer.callable_identity.to_string(),
+                target: Box::from(target_name),
+                producer_identity: Box::from(
+                    declaration.source.producer.callable_identity.as_ref(),
+                ),
                 supplier_package: self.package(),
                 source_occurrence_digest: declaration.source.source_occurrence_digest,
                 locator: intent.locator.clone(),

@@ -303,7 +303,7 @@ pub(in super::super) fn materialize_target_native_bindings(
                     ]
                 })?;
             let mut binding = row.supply.materialization();
-            binding.requirement_identity = label.to_owned();
+            binding.requirement_identity = Box::from(label);
             if let Some((_, previous)) = emitted_boundaries
                 .iter()
                 .find(|(existing, _)| *existing == boundary)

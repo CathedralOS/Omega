@@ -14,12 +14,12 @@ pub enum BuildTimeValue {
     UndeterminedNaN(IeeeFloatFormat), // Evaluation may transport this meaning, but cannot publish its bits.
     Text(Vec<u8>), // Text/byte content (Omega text is bytes that are only UTF-8 at domain boundaries).
     Struct {
-        type_name: String,
-        fields: Vec<(String, BuildTimeValue)>,
+        type_name: Box<str>,
+        fields: Vec<(Box<str>, BuildTimeValue)>,
     },
     Case {
-        variant: String,
-        payload: Vec<(String, BuildTimeValue)>,
+        variant: Box<str>,
+        payload: Vec<(Box<str>, BuildTimeValue)>,
     },
     Array(Vec<BuildTimeValue>),
     /// An exact static machine selection: the selected declaration's owner,
@@ -27,9 +27,9 @@ pub enum BuildTimeValue {
     /// execution authority; the receiving source owner resolves it to the one
     /// declaration it names.
     StaticCallable {
-        owner: String,
-        callable: String,
-        requirement: Option<String>,
+        owner: Box<str>,
+        callable: Box<str>,
+        requirement: Option<Box<str>>,
     },
 }
 

@@ -532,7 +532,7 @@ impl<'a> BuildStagedOutputEntry<'a> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuildStagedOutputMaterializationError {
-    pub(crate) message: String,
+    pub(crate) message: Box<str>,
 }
 
 impl BuildStagedOutputMaterializationError {
