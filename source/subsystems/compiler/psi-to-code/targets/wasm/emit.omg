@@ -3918,13 +3918,106 @@ machine release_flow_buffers(
     |dyn|::release::<|stackifier|::ScopeSpan>(move bufs.a_forwards);
 }
 
+machine release_core_prefix(
+    func_types: |dyn|::DynamicBuffer<|module_codec|::WasmFuncTypeSpan>,
+    val_type_pool: |dyn|::DynamicBuffer<u8>,
+    functions: |dyn|::DynamicBuffer<|module_codec|::WasmFunctionMeta>,
+    locals_pool: |dyn|::DynamicBuffer<u8>,
+    ops_pool: |dyn|::DynamicBuffer<|atomics|::WasmOp>,
+    name_pool: |dyn|::DynamicBuffer<u8>
+)
+    reaches |vm|::OsPageMemory {
+    |dyn|::release::<|module_codec|::WasmFuncTypeSpan>(move func_types);
+    |dyn|::release::<u8>(move val_type_pool);
+    |dyn|::release::<|module_codec|::WasmFunctionMeta>(move functions);
+    |dyn|::release::<u8>(move locals_pool);
+    |dyn|::release::<|atomics|::WasmOp>(move ops_pool);
+    |dyn|::release::<u8>(move name_pool);
+}
+
+machine alloc_core_buffers_tail(
+    func_types: |dyn|::DynamicBuffer<|module_codec|::WasmFuncTypeSpan>,
+    val_type_pool: |dyn|::DynamicBuffer<u8>,
+    functions: |dyn|::DynamicBuffer<|module_codec|::WasmFunctionMeta>,
+    locals_pool: |dyn|::DynamicBuffer<u8>,
+    ops_pool: |dyn|::DynamicBuffer<|atomics|::WasmOp>,
+    name_pool: |dyn|::DynamicBuffer<u8>
+) -> CoreAllocOutcome
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<|stackifier|::CopyPair>(MAX_ARGUMENTS) {
+        |dyn|::CreateOutcome::Failed -> {
+            release_core_prefix(move func_types, move val_type_pool, move functions, move locals_pool, move ops_pool, move name_pool);
+            CoreAllocOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as edge_copies } ->
+            match |dyn|::allocate_zeroed::<u8>(MAX_ARGUMENTS) {
+                |dyn|::CreateOutcome::Failed -> {
+                    release_core_prefix(move func_types, move val_type_pool, move functions, move locals_pool, move ops_pool, move name_pool);
+                    |dyn|::release::<|stackifier|::CopyPair>(move edge_copies);
+                    CoreAllocOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as stack_vals } ->
+                    match |dyn|::allocate_zeroed::<|validator|::ControlFrame>(MAX_OPS_POOL + 1u64) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            release_core_prefix(move func_types, move val_type_pool, move functions, move locals_pool, move ops_pool, move name_pool);
+                            |dyn|::release::<|stackifier|::CopyPair>(move edge_copies);
+                            |dyn|::release::<u8>(move stack_vals);
+                            CoreAllocOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as ctrl_frames } ->
+                            match |dyn|::allocate_zeroed::<u8>(4096u64) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    release_core_prefix(move func_types, move val_type_pool, move functions, move locals_pool, move ops_pool, move name_pool);
+                                    |dyn|::release::<|stackifier|::CopyPair>(move edge_copies);
+                                    |dyn|::release::<u8>(move stack_vals);
+                                    |dyn|::release::<|validator|::ControlFrame>(move ctrl_frames);
+                                    CoreAllocOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as section_scratch } ->
+                                    match |dyn|::allocate_zeroed::<u8>(4096u64) {
+                                        |dyn|::CreateOutcome::Failed -> {
+                                            release_core_prefix(
+                                                move func_types,
+                                                move val_type_pool,
+                                                move functions,
+                                                move locals_pool,
+                                                move ops_pool,
+                                                move name_pool
+                                            );
+                                            |dyn|::release::<|stackifier|::CopyPair>(move edge_copies);
+                                            |dyn|::release::<u8>(move stack_vals);
+                                            |dyn|::release::<|validator|::ControlFrame>(move ctrl_frames);
+                                            |dyn|::release::<u8>(move section_scratch);
+                                            CoreAllocOutcome::Failed
+                                        },
+                                        |dyn|::CreateOutcome::Ok { buffer as body_scratch } ->
+                                            CoreAllocOutcome::Ok {
+                                                bufs: WasmCoreBuffers {
+                                                    func_types: move func_types,
+                                                    val_type_pool: move val_type_pool,
+                                                    functions: move functions,
+                                                    locals_pool: move locals_pool,
+                                                    ops_pool: move ops_pool,
+                                                    name_pool: move name_pool,
+                                                    edge_copies: move edge_copies,
+                                                    stack_vals: move stack_vals,
+                                                    ctrl_frames: move ctrl_frames,
+                                                    section_scratch: move section_scratch,
+                                                    body_scratch: move body_scratch
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
 machine alloc_core_buffers(
 ) -> CoreAllocOutcome
     reaches |vm|::OsPageMemory {
     match |dyn|::allocate_zeroed::<|module_codec|::WasmFuncTypeSpan>(MAX_FUNCTIONS + 2u64) {
-        |dyn|::CreateOutcome::Failed -> {
-            CoreAllocOutcome::Failed
-        },
+        |dyn|::CreateOutcome::Failed -> CoreAllocOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as func_types } ->
             match |dyn|::allocate_zeroed::<u8>(MAX_VAL_TYPES) {
                 |dyn|::CreateOutcome::Failed -> {
@@ -3966,91 +4059,251 @@ machine alloc_core_buffers(
                                                     CoreAllocOutcome::Failed
                                                 },
                                                 |dyn|::CreateOutcome::Ok { buffer as name_pool } ->
-                                                    match |dyn|::allocate_zeroed::<|stackifier|::CopyPair>(MAX_ARGUMENTS) {
-                                                        |dyn|::CreateOutcome::Failed -> {
-                                                            |dyn|::release::<|module_codec|::WasmFuncTypeSpan>(move func_types);
-                                                            |dyn|::release::<u8>(move val_type_pool);
-                                                            |dyn|::release::<|module_codec|::WasmFunctionMeta>(move functions);
-                                                            |dyn|::release::<u8>(move locals_pool);
-                                                            |dyn|::release::<|atomics|::WasmOp>(move ops_pool);
-                                                            |dyn|::release::<u8>(move name_pool);
-                                                            CoreAllocOutcome::Failed
-                                                        },
-                                                        |dyn|::CreateOutcome::Ok { buffer as edge_copies } ->
-                                                            match |dyn|::allocate_zeroed::<u8>(MAX_ARGUMENTS) {
-                                                                |dyn|::CreateOutcome::Failed -> {
-                                                                    |dyn|::release::<|module_codec|::WasmFuncTypeSpan>(move func_types);
-                                                                    |dyn|::release::<u8>(move val_type_pool);
-                                                                    |dyn|::release::<|module_codec|::WasmFunctionMeta>(move functions);
-                                                                    |dyn|::release::<u8>(move locals_pool);
-                                                                    |dyn|::release::<|atomics|::WasmOp>(move ops_pool);
-                                                                    |dyn|::release::<u8>(move name_pool);
-                                                                    |dyn|::release::<|stackifier|::CopyPair>(move edge_copies);
-                                                                    CoreAllocOutcome::Failed
-                                                                },
-                                                                |dyn|::CreateOutcome::Ok { buffer as stack_vals } ->
-                                                                    match |dyn|::allocate_zeroed::<|validator|::ControlFrame>(MAX_OPS_POOL + 1u64) {
-                                                                        |dyn|::CreateOutcome::Failed -> {
-                                                                            |dyn|::release::<|module_codec|::WasmFuncTypeSpan>(move func_types);
-                                                                            |dyn|::release::<u8>(move val_type_pool);
-                                                                            |dyn|::release::<|module_codec|::WasmFunctionMeta>(move functions);
-                                                                            |dyn|::release::<u8>(move locals_pool);
-                                                                            |dyn|::release::<|atomics|::WasmOp>(move ops_pool);
-                                                                            |dyn|::release::<u8>(move name_pool);
-                                                                            |dyn|::release::<|stackifier|::CopyPair>(move edge_copies);
-                                                                            |dyn|::release::<u8>(move stack_vals);
-                                                                            CoreAllocOutcome::Failed
-                                                                        },
-                                                                        |dyn|::CreateOutcome::Ok { buffer as ctrl_frames } ->
-                                                                            match |dyn|::allocate_zeroed::<u8>(4096u64) {
-                                                                                |dyn|::CreateOutcome::Failed -> {
-                                                                                    |dyn|::release::<|module_codec|::WasmFuncTypeSpan>(move func_types);
-                                                                                    |dyn|::release::<u8>(move val_type_pool);
-                                                                                    |dyn|::release::<|module_codec|::WasmFunctionMeta>(move functions);
-                                                                                    |dyn|::release::<u8>(move locals_pool);
-                                                                                    |dyn|::release::<|atomics|::WasmOp>(move ops_pool);
-                                                                                    |dyn|::release::<u8>(move name_pool);
-                                                                                    |dyn|::release::<|stackifier|::CopyPair>(move edge_copies);
-                                                                                    |dyn|::release::<u8>(move stack_vals);
-                                                                                    |dyn|::release::<|validator|::ControlFrame>(move ctrl_frames);
-                                                                                    CoreAllocOutcome::Failed
-                                                                                },
-                                                                                |dyn|::CreateOutcome::Ok { buffer as section_scratch } ->
-                                                                                    match |dyn|::allocate_zeroed::<u8>(4096u64) {
-                                                                                        |dyn|::CreateOutcome::Failed -> {
-                                                                                            |dyn|::release::<|module_codec|::WasmFuncTypeSpan>(move func_types);
-                                                                                            |dyn|::release::<u8>(move val_type_pool);
-                                                                                            |dyn|::release::<|module_codec|::WasmFunctionMeta>(move functions);
-                                                                                            |dyn|::release::<u8>(move locals_pool);
-                                                                                            |dyn|::release::<|atomics|::WasmOp>(move ops_pool);
-                                                                                            |dyn|::release::<u8>(move name_pool);
-                                                                                            |dyn|::release::<|stackifier|::CopyPair>(move edge_copies);
-                                                                                            |dyn|::release::<u8>(move stack_vals);
-                                                                                            |dyn|::release::<|validator|::ControlFrame>(move ctrl_frames);
-                                                                                            |dyn|::release::<u8>(move section_scratch);
-                                                                                            CoreAllocOutcome::Failed
-                                                                                        },
-                                                                                        |dyn|::CreateOutcome::Ok { buffer as body_scratch } ->
-                                                                                            CoreAllocOutcome::Ok {
-                                                                                                bufs: WasmCoreBuffers {
-                                                                                                    func_types: move func_types,
-                                                                                                    val_type_pool: move val_type_pool,
-                                                                                                    functions: move functions,
-                                                                                                    locals_pool: move locals_pool,
-                                                                                                    ops_pool: move ops_pool,
-                                                                                                    name_pool: move name_pool,
-                                                                                                    edge_copies: move edge_copies,
-                                                                                                    stack_vals: move stack_vals,
-                                                                                                    ctrl_frames: move ctrl_frames,
-                                                                                                    section_scratch: move section_scratch,
-                                                                                                    body_scratch: move body_scratch
-                                                                                                }
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
+                                                    alloc_core_buffers_tail(
+                                                        move func_types,
+                                                        move val_type_pool,
+                                                        move functions,
+                                                        move locals_pool,
+                                                        move ops_pool,
+                                                        move name_pool
+                                                    )
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine release_flow_prefix1(
+    bindings: |dyn|::DynamicBuffer<LocalBinding>,
+    flow_pos: |dyn|::DynamicBuffer<u64>,
+    flow_rows: |dyn|::DynamicBuffer<|structure|::Block>,
+    flow_scopes: |dyn|::DynamicBuffer<|stackifier|::ScopeOpenEntry>,
+    ord_block: |dyn|::DynamicBuffer<u64>,
+    ord_pos: |dyn|::DynamicBuffer<u64>
+)
+    reaches |vm|::OsPageMemory {
+    |dyn|::release::<LocalBinding>(move bindings);
+    |dyn|::release::<u64>(move flow_pos);
+    |dyn|::release::<|structure|::Block>(move flow_rows);
+    |dyn|::release::<|stackifier|::ScopeOpenEntry>(move flow_scopes);
+    |dyn|::release::<u64>(move ord_block);
+    |dyn|::release::<u64>(move ord_pos);
+}
+
+machine release_flow_prefix2(
+    ord_cond: |dyn|::DynamicBuffer<bool8>,
+    ord_edges: |dyn|::DynamicBuffer<|stackifier|::CfgEdgePair>,
+    g_nodes: |dyn|::DynamicBuffer<|graph|::Node>,
+    g_frames: |dyn|::DynamicBuffer<|graph|::Visit>,
+    g_reach: |dyn|::DynamicBuffer<bool8>,
+    g_comp: |dyn|::DynamicBuffer<u64>
+)
+    reaches |vm|::OsPageMemory {
+    |dyn|::release::<bool8>(move ord_cond);
+    |dyn|::release::<|stackifier|::CfgEdgePair>(move ord_edges);
+    |dyn|::release::<|graph|::Node>(move g_nodes);
+    |dyn|::release::<|graph|::Visit>(move g_frames);
+    |dyn|::release::<bool8>(move g_reach);
+    |dyn|::release::<u64>(move g_comp);
+}
+
+machine alloc_flow_buffers_tail(
+    blks: u64,
+    bindings: |dyn|::DynamicBuffer<LocalBinding>,
+    flow_pos: |dyn|::DynamicBuffer<u64>,
+    flow_rows: |dyn|::DynamicBuffer<|structure|::Block>,
+    flow_scopes: |dyn|::DynamicBuffer<|stackifier|::ScopeOpenEntry>,
+    ord_block: |dyn|::DynamicBuffer<u64>,
+    ord_pos: |dyn|::DynamicBuffer<u64>,
+    ord_cond: |dyn|::DynamicBuffer<bool8>,
+    ord_edges: |dyn|::DynamicBuffer<|stackifier|::CfgEdgePair>,
+    g_nodes: |dyn|::DynamicBuffer<|graph|::Node>,
+    g_frames: |dyn|::DynamicBuffer<|graph|::Visit>,
+    g_reach: |dyn|::DynamicBuffer<bool8>,
+    g_comp: |dyn|::DynamicBuffer<u64>
+) -> FlowAllocOutcome
+    requires blks <= |ir|::MAX_ABSTRACT_BLOCKS
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<u64>(blks) {
+        |dyn|::CreateOutcome::Failed -> {
+            release_flow_prefix1(move bindings, move flow_pos, move flow_rows, move flow_scopes, move ord_block, move ord_pos);
+            release_flow_prefix2(move ord_cond, move ord_edges, move g_nodes, move g_frames, move g_reach, move g_comp);
+            FlowAllocOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as g_sizes } ->
+            match |dyn|::allocate_zeroed::<u64>(blks) {
+                |dyn|::CreateOutcome::Failed -> {
+                    release_flow_prefix1(move bindings, move flow_pos, move flow_rows, move flow_scopes, move ord_block, move ord_pos);
+                    release_flow_prefix2(move ord_cond, move ord_edges, move g_nodes, move g_frames, move g_reach, move g_comp);
+                    |dyn|::release::<u64>(move g_sizes);
+                    FlowAllocOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as g_members } ->
+                    match |dyn|::allocate_zeroed::<u64>(blks + 1u64) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            release_flow_prefix1(move bindings, move flow_pos, move flow_rows, move flow_scopes, move ord_block, move ord_pos);
+                            release_flow_prefix2(move ord_cond, move ord_edges, move g_nodes, move g_frames, move g_reach, move g_comp);
+                            |dyn|::release::<u64>(move g_sizes);
+                            |dyn|::release::<u64>(move g_members);
+                            FlowAllocOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as a_offsets } ->
+                            match |dyn|::allocate_zeroed::<u64>(blks * 2u64) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    release_flow_prefix1(move bindings, move flow_pos, move flow_rows, move flow_scopes, move ord_block, move ord_pos);
+                                    release_flow_prefix2(move ord_cond, move ord_edges, move g_nodes, move g_frames, move g_reach, move g_comp);
+                                    |dyn|::release::<u64>(move g_sizes);
+                                    |dyn|::release::<u64>(move g_members);
+                                    |dyn|::release::<u64>(move a_offsets);
+                                    FlowAllocOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as a_preds } ->
+                                    match |dyn|::allocate_zeroed::<|stackifier|::ScopeSpan>(blks) {
+                                        |dyn|::CreateOutcome::Failed -> {
+                                            release_flow_prefix1(move bindings, move flow_pos, move flow_rows, move flow_scopes, move ord_block, move ord_pos);
+                                            release_flow_prefix2(move ord_cond, move ord_edges, move g_nodes, move g_frames, move g_reach, move g_comp);
+                                            |dyn|::release::<u64>(move g_sizes);
+                                            |dyn|::release::<u64>(move g_members);
+                                            |dyn|::release::<u64>(move a_offsets);
+                                            |dyn|::release::<u64>(move a_preds);
+                                            FlowAllocOutcome::Failed
+                                        },
+                                        |dyn|::CreateOutcome::Ok { buffer as a_loops } ->
+                                            match |dyn|::allocate_zeroed::<|stackifier|::ScopeSpan>(blks) {
+                                                |dyn|::CreateOutcome::Failed -> {
+                                                    release_flow_prefix1(
+                                                        move bindings,
+                                                        move flow_pos,
+                                                        move flow_rows,
+                                                        move flow_scopes,
+                                                        move ord_block,
+                                                        move ord_pos
+                                                    );
+                                                    release_flow_prefix2(move ord_cond, move ord_edges, move g_nodes, move g_frames, move g_reach, move g_comp);
+                                                    |dyn|::release::<u64>(move g_sizes);
+                                                    |dyn|::release::<u64>(move g_members);
+                                                    |dyn|::release::<u64>(move a_offsets);
+                                                    |dyn|::release::<u64>(move a_preds);
+                                                    |dyn|::release::<|stackifier|::ScopeSpan>(move a_loops);
+                                                    FlowAllocOutcome::Failed
+                                                },
+                                                |dyn|::CreateOutcome::Ok { buffer as a_forwards } ->
+                                                    FlowAllocOutcome::Ok {
+                                                        bufs: WasmFlowBuffers {
+                                                            bindings: move bindings,
+                                                            flow_pos: move flow_pos,
+                                                            flow_rows: move flow_rows,
+                                                            flow_scopes: move flow_scopes,
+                                                            ord_block: move ord_block,
+                                                            ord_pos: move ord_pos,
+                                                            ord_cond: move ord_cond,
+                                                            ord_edges: move ord_edges,
+                                                            g_nodes: move g_nodes,
+                                                            g_frames: move g_frames,
+                                                            g_reach: move g_reach,
+                                                            g_comp: move g_comp,
+                                                            g_sizes: move g_sizes,
+                                                            g_members: move g_members,
+                                                            a_offsets: move a_offsets,
+                                                            a_preds: move a_preds,
+                                                            a_loops: move a_loops,
+                                                            a_forwards: move a_forwards
+                                                        }
                                                     }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine alloc_flow_buffers_mid(
+    blks: u64,
+    bindings: |dyn|::DynamicBuffer<LocalBinding>,
+    flow_pos: |dyn|::DynamicBuffer<u64>,
+    flow_rows: |dyn|::DynamicBuffer<|structure|::Block>,
+    flow_scopes: |dyn|::DynamicBuffer<|stackifier|::ScopeOpenEntry>,
+    ord_block: |dyn|::DynamicBuffer<u64>,
+    ord_pos: |dyn|::DynamicBuffer<u64>
+) -> FlowAllocOutcome
+    requires blks <= |ir|::MAX_ABSTRACT_BLOCKS
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<bool8>(blks) {
+        |dyn|::CreateOutcome::Failed -> {
+            release_flow_prefix1(move bindings, move flow_pos, move flow_rows, move flow_scopes, move ord_block, move ord_pos);
+            FlowAllocOutcome::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as ord_cond } ->
+            match |dyn|::allocate_zeroed::<|stackifier|::CfgEdgePair>(blks * 2u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    release_flow_prefix1(move bindings, move flow_pos, move flow_rows, move flow_scopes, move ord_block, move ord_pos);
+                    |dyn|::release::<bool8>(move ord_cond);
+                    FlowAllocOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as ord_edges } ->
+                    match |dyn|::allocate_zeroed::<|graph|::Node>(blks) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            release_flow_prefix1(move bindings, move flow_pos, move flow_rows, move flow_scopes, move ord_block, move ord_pos);
+                            |dyn|::release::<bool8>(move ord_cond);
+                            |dyn|::release::<|stackifier|::CfgEdgePair>(move ord_edges);
+                            FlowAllocOutcome::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as g_nodes } ->
+                            match |dyn|::allocate_zeroed::<|graph|::Visit>(blks) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    release_flow_prefix1(move bindings, move flow_pos, move flow_rows, move flow_scopes, move ord_block, move ord_pos);
+                                    |dyn|::release::<bool8>(move ord_cond);
+                                    |dyn|::release::<|stackifier|::CfgEdgePair>(move ord_edges);
+                                    |dyn|::release::<|graph|::Node>(move g_nodes);
+                                    FlowAllocOutcome::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as g_frames } ->
+                                    match |dyn|::allocate_zeroed::<bool8>(blks) {
+                                        |dyn|::CreateOutcome::Failed -> {
+                                            release_flow_prefix1(move bindings, move flow_pos, move flow_rows, move flow_scopes, move ord_block, move ord_pos);
+                                            |dyn|::release::<bool8>(move ord_cond);
+                                            |dyn|::release::<|stackifier|::CfgEdgePair>(move ord_edges);
+                                            |dyn|::release::<|graph|::Node>(move g_nodes);
+                                            |dyn|::release::<|graph|::Visit>(move g_frames);
+                                            FlowAllocOutcome::Failed
+                                        },
+                                        |dyn|::CreateOutcome::Ok { buffer as g_reach } ->
+                                            match |dyn|::allocate_zeroed::<u64>(blks) {
+                                                |dyn|::CreateOutcome::Failed -> {
+                                                    release_flow_prefix1(
+                                                        move bindings,
+                                                        move flow_pos,
+                                                        move flow_rows,
+                                                        move flow_scopes,
+                                                        move ord_block,
+                                                        move ord_pos
+                                                    );
+                                                    |dyn|::release::<bool8>(move ord_cond);
+                                                    |dyn|::release::<|stackifier|::CfgEdgePair>(move ord_edges);
+                                                    |dyn|::release::<|graph|::Node>(move g_nodes);
+                                                    |dyn|::release::<|graph|::Visit>(move g_frames);
+                                                    |dyn|::release::<bool8>(move g_reach);
+                                                    FlowAllocOutcome::Failed
+                                                },
+                                                |dyn|::CreateOutcome::Ok { buffer as g_comp } ->
+                                                    alloc_flow_buffers_tail(
+                                                        blks,
+                                                        move bindings,
+                                                        move flow_pos,
+                                                        move flow_rows,
+                                                        move flow_scopes,
+                                                        move ord_block,
+                                                        move ord_pos,
+                                                        move ord_cond,
+                                                        move ord_edges,
+                                                        move g_nodes,
+                                                        move g_frames,
+                                                        move g_reach,
+                                                        move g_comp
+                                                    )
                                             }
                                     }
                             }
@@ -4065,9 +4318,7 @@ machine alloc_flow_buffers(
     let blks: u64 = |ir|::MAX_ABSTRACT_BLOCKS;
     let vregs: u64 = |ir|::MAX_ABSTRACT_VREGS;
     match |dyn|::allocate_zeroed::<LocalBinding>(vregs) {
-        |dyn|::CreateOutcome::Failed -> {
-            FlowAllocOutcome::Failed
-        },
+        |dyn|::CreateOutcome::Failed -> FlowAllocOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as bindings } ->
             match |dyn|::allocate_zeroed::<u64>(blks) {
                 |dyn|::CreateOutcome::Failed -> {
@@ -4109,238 +4360,15 @@ machine alloc_flow_buffers(
                                                     FlowAllocOutcome::Failed
                                                 },
                                                 |dyn|::CreateOutcome::Ok { buffer as ord_pos } ->
-                                                    match |dyn|::allocate_zeroed::<bool8>(blks) {
-                                                        |dyn|::CreateOutcome::Failed -> {
-                                                            |dyn|::release::<LocalBinding>(move bindings);
-                                                            |dyn|::release::<u64>(move flow_pos);
-                                                            |dyn|::release::<|structure|::Block>(move flow_rows);
-                                                            |dyn|::release::<|stackifier|::ScopeOpenEntry>(move flow_scopes);
-                                                            |dyn|::release::<u64>(move ord_block);
-                                                            |dyn|::release::<u64>(move ord_pos);
-                                                            FlowAllocOutcome::Failed
-                                                        },
-                                                        |dyn|::CreateOutcome::Ok { buffer as ord_cond } ->
-                                                            match |dyn|::allocate_zeroed::<|stackifier|::CfgEdgePair>(blks * 2u64) {
-                                                                |dyn|::CreateOutcome::Failed -> {
-                                                                    |dyn|::release::<LocalBinding>(move bindings);
-                                                                    |dyn|::release::<u64>(move flow_pos);
-                                                                    |dyn|::release::<|structure|::Block>(move flow_rows);
-                                                                    |dyn|::release::<|stackifier|::ScopeOpenEntry>(move flow_scopes);
-                                                                    |dyn|::release::<u64>(move ord_block);
-                                                                    |dyn|::release::<u64>(move ord_pos);
-                                                                    |dyn|::release::<bool8>(move ord_cond);
-                                                                    FlowAllocOutcome::Failed
-                                                                },
-                                                                |dyn|::CreateOutcome::Ok { buffer as ord_edges } ->
-                                                                    match |dyn|::allocate_zeroed::<|graph|::Node>(blks) {
-                                                                        |dyn|::CreateOutcome::Failed -> {
-                                                                            |dyn|::release::<LocalBinding>(move bindings);
-                                                                            |dyn|::release::<u64>(move flow_pos);
-                                                                            |dyn|::release::<|structure|::Block>(move flow_rows);
-                                                                            |dyn|::release::<|stackifier|::ScopeOpenEntry>(move flow_scopes);
-                                                                            |dyn|::release::<u64>(move ord_block);
-                                                                            |dyn|::release::<u64>(move ord_pos);
-                                                                            |dyn|::release::<bool8>(move ord_cond);
-                                                                            |dyn|::release::<|stackifier|::CfgEdgePair>(move ord_edges);
-                                                                            FlowAllocOutcome::Failed
-                                                                        },
-                                                                        |dyn|::CreateOutcome::Ok { buffer as g_nodes } ->
-                                                                            match |dyn|::allocate_zeroed::<|graph|::Visit>(blks) {
-                                                                                |dyn|::CreateOutcome::Failed -> {
-                                                                                    |dyn|::release::<LocalBinding>(move bindings);
-                                                                                    |dyn|::release::<u64>(move flow_pos);
-                                                                                    |dyn|::release::<|structure|::Block>(move flow_rows);
-                                                                                    |dyn|::release::<|stackifier|::ScopeOpenEntry>(move flow_scopes);
-                                                                                    |dyn|::release::<u64>(move ord_block);
-                                                                                    |dyn|::release::<u64>(move ord_pos);
-                                                                                    |dyn|::release::<bool8>(move ord_cond);
-                                                                                    |dyn|::release::<|stackifier|::CfgEdgePair>(move ord_edges);
-                                                                                    |dyn|::release::<|graph|::Node>(move g_nodes);
-                                                                                    FlowAllocOutcome::Failed
-                                                                                },
-                                                                                |dyn|::CreateOutcome::Ok { buffer as g_frames } ->
-                                                                                    match |dyn|::allocate_zeroed::<bool8>(blks) {
-                                                                                        |dyn|::CreateOutcome::Failed -> {
-                                                                                            |dyn|::release::<LocalBinding>(move bindings);
-                                                                                            |dyn|::release::<u64>(move flow_pos);
-                                                                                            |dyn|::release::<|structure|::Block>(move flow_rows);
-                                                                                            |dyn|::release::<|stackifier|::ScopeOpenEntry>(move flow_scopes);
-                                                                                            |dyn|::release::<u64>(move ord_block);
-                                                                                            |dyn|::release::<u64>(move ord_pos);
-                                                                                            |dyn|::release::<bool8>(move ord_cond);
-                                                                                            |dyn|::release::<|stackifier|::CfgEdgePair>(move ord_edges);
-                                                                                            |dyn|::release::<|graph|::Node>(move g_nodes);
-                                                                                            |dyn|::release::<|graph|::Visit>(move g_frames);
-                                                                                            FlowAllocOutcome::Failed
-                                                                                        },
-                                                                                        |dyn|::CreateOutcome::Ok { buffer as g_reach } ->
-                                                                                            match |dyn|::allocate_zeroed::<u64>(blks) {
-                                                                                                |dyn|::CreateOutcome::Failed -> {
-                                                                                                    |dyn|::release::<LocalBinding>(move bindings);
-                                                                                                    |dyn|::release::<u64>(move flow_pos);
-                                                                                                    |dyn|::release::<|structure|::Block>(move flow_rows);
-                                                                                                    |dyn|::release::<|stackifier|::ScopeOpenEntry>(move flow_scopes);
-                                                                                                    |dyn|::release::<u64>(move ord_block);
-                                                                                                    |dyn|::release::<u64>(move ord_pos);
-                                                                                                    |dyn|::release::<bool8>(move ord_cond);
-                                                                                                    |dyn|::release::<|stackifier|::CfgEdgePair>(move ord_edges);
-                                                                                                    |dyn|::release::<|graph|::Node>(move g_nodes);
-                                                                                                    |dyn|::release::<|graph|::Visit>(move g_frames);
-                                                                                                    |dyn|::release::<bool8>(move g_reach);
-                                                                                                    FlowAllocOutcome::Failed
-                                                                                                },
-                                                                                                |dyn|::CreateOutcome::Ok { buffer as g_comp } ->
-                                                                                                    match |dyn|::allocate_zeroed::<u64>(blks) {
-                                                                                                        |dyn|::CreateOutcome::Failed -> {
-                                                                                                            |dyn|::release::<LocalBinding>(move bindings);
-                                                                                                            |dyn|::release::<u64>(move flow_pos);
-                                                                                                            |dyn|::release::<|structure|::Block>(move flow_rows);
-                                                                                                            |dyn|::release::<|stackifier|::ScopeOpenEntry>(move flow_scopes);
-                                                                                                            |dyn|::release::<u64>(move ord_block);
-                                                                                                            |dyn|::release::<u64>(move ord_pos);
-                                                                                                            |dyn|::release::<bool8>(move ord_cond);
-                                                                                                            |dyn|::release::<|stackifier|::CfgEdgePair>(move ord_edges);
-                                                                                                            |dyn|::release::<|graph|::Node>(move g_nodes);
-                                                                                                            |dyn|::release::<|graph|::Visit>(move g_frames);
-                                                                                                            |dyn|::release::<bool8>(move g_reach);
-                                                                                                            |dyn|::release::<u64>(move g_comp);
-                                                                                                            FlowAllocOutcome::Failed
-                                                                                                        },
-                                                                                                        |dyn|::CreateOutcome::Ok { buffer as g_sizes } ->
-                                                                                                            match |dyn|::allocate_zeroed::<u64>(blks) {
-                                                                                                                |dyn|::CreateOutcome::Failed -> {
-                                                                                                                    |dyn|::release::<LocalBinding>(move bindings);
-                                                                                                                    |dyn|::release::<u64>(move flow_pos);
-                                                                                                                    |dyn|::release::<|structure|::Block>(move flow_rows);
-                                                                                                                    |dyn|::release::<|stackifier|::ScopeOpenEntry>(move flow_scopes);
-                                                                                                                    |dyn|::release::<u64>(move ord_block);
-                                                                                                                    |dyn|::release::<u64>(move ord_pos);
-                                                                                                                    |dyn|::release::<bool8>(move ord_cond);
-                                                                                                                    |dyn|::release::<|stackifier|::CfgEdgePair>(move ord_edges);
-                                                                                                                    |dyn|::release::<|graph|::Node>(move g_nodes);
-                                                                                                                    |dyn|::release::<|graph|::Visit>(move g_frames);
-                                                                                                                    |dyn|::release::<bool8>(move g_reach);
-                                                                                                                    |dyn|::release::<u64>(move g_comp);
-                                                                                                                    |dyn|::release::<u64>(move g_sizes);
-                                                                                                                    FlowAllocOutcome::Failed
-                                                                                                                },
-                                                                                                                |dyn|::CreateOutcome::Ok { buffer as g_members } ->
-                                                                                                                    match |dyn|::allocate_zeroed::<u64>(blks + 1u64) {
-                                                                                                                        |dyn|::CreateOutcome::Failed -> {
-                                                                                                                            |dyn|::release::<LocalBinding>(move bindings);
-                                                                                                                            |dyn|::release::<u64>(move flow_pos);
-                                                                                                                            |dyn|::release::<|structure|::Block>(move flow_rows);
-                                                                                                                            |dyn|::release::<|stackifier|::ScopeOpenEntry>(move flow_scopes);
-                                                                                                                            |dyn|::release::<u64>(move ord_block);
-                                                                                                                            |dyn|::release::<u64>(move ord_pos);
-                                                                                                                            |dyn|::release::<bool8>(move ord_cond);
-                                                                                                                            |dyn|::release::<|stackifier|::CfgEdgePair>(move ord_edges);
-                                                                                                                            |dyn|::release::<|graph|::Node>(move g_nodes);
-                                                                                                                            |dyn|::release::<|graph|::Visit>(move g_frames);
-                                                                                                                            |dyn|::release::<bool8>(move g_reach);
-                                                                                                                            |dyn|::release::<u64>(move g_comp);
-                                                                                                                            |dyn|::release::<u64>(move g_sizes);
-                                                                                                                            |dyn|::release::<u64>(move g_members);
-                                                                                                                            FlowAllocOutcome::Failed
-                                                                                                                        },
-                                                                                                                        |dyn|::CreateOutcome::Ok { buffer as a_offsets } ->
-                                                                                                                            match |dyn|::allocate_zeroed::<u64>(blks * 2u64) {
-                                                                                                                                |dyn|::CreateOutcome::Failed -> {
-                                                                                                                                    |dyn|::release::<LocalBinding>(move bindings);
-                                                                                                                                    |dyn|::release::<u64>(move flow_pos);
-                                                                                                                                    |dyn|::release::<|structure|::Block>(move flow_rows);
-                                                                                                                                    |dyn|::release::<|stackifier|::ScopeOpenEntry>(move flow_scopes);
-                                                                                                                                    |dyn|::release::<u64>(move ord_block);
-                                                                                                                                    |dyn|::release::<u64>(move ord_pos);
-                                                                                                                                    |dyn|::release::<bool8>(move ord_cond);
-                                                                                                                                    |dyn|::release::<|stackifier|::CfgEdgePair>(move ord_edges);
-                                                                                                                                    |dyn|::release::<|graph|::Node>(move g_nodes);
-                                                                                                                                    |dyn|::release::<|graph|::Visit>(move g_frames);
-                                                                                                                                    |dyn|::release::<bool8>(move g_reach);
-                                                                                                                                    |dyn|::release::<u64>(move g_comp);
-                                                                                                                                    |dyn|::release::<u64>(move g_sizes);
-                                                                                                                                    |dyn|::release::<u64>(move g_members);
-                                                                                                                                    |dyn|::release::<u64>(move a_offsets);
-                                                                                                                                    FlowAllocOutcome::Failed
-                                                                                                                                },
-                                                                                                                                |dyn|::CreateOutcome::Ok { buffer as a_preds } ->
-                                                                                                                                    match |dyn|::allocate_zeroed::<|stackifier|::ScopeSpan>(blks) {
-                                                                                                                                        |dyn|::CreateOutcome::Failed -> {
-                                                                                                                                            |dyn|::release::<LocalBinding>(move bindings);
-                                                                                                                                            |dyn|::release::<u64>(move flow_pos);
-                                                                                                                                            |dyn|::release::<|structure|::Block>(move flow_rows);
-                                                                                                                                            |dyn|::release::<|stackifier|::ScopeOpenEntry>(move flow_scopes);
-                                                                                                                                            |dyn|::release::<u64>(move ord_block);
-                                                                                                                                            |dyn|::release::<u64>(move ord_pos);
-                                                                                                                                            |dyn|::release::<bool8>(move ord_cond);
-                                                                                                                                            |dyn|::release::<|stackifier|::CfgEdgePair>(move ord_edges);
-                                                                                                                                            |dyn|::release::<|graph|::Node>(move g_nodes);
-                                                                                                                                            |dyn|::release::<|graph|::Visit>(move g_frames);
-                                                                                                                                            |dyn|::release::<bool8>(move g_reach);
-                                                                                                                                            |dyn|::release::<u64>(move g_comp);
-                                                                                                                                            |dyn|::release::<u64>(move g_sizes);
-                                                                                                                                            |dyn|::release::<u64>(move g_members);
-                                                                                                                                            |dyn|::release::<u64>(move a_offsets);
-                                                                                                                                            |dyn|::release::<u64>(move a_preds);
-                                                                                                                                            FlowAllocOutcome::Failed
-                                                                                                                                        },
-                                                                                                                                        |dyn|::CreateOutcome::Ok { buffer as a_loops } ->
-                                                                                                                                            match |dyn|::allocate_zeroed::<|stackifier|::ScopeSpan>(blks) {
-                                                                                                                                                |dyn|::CreateOutcome::Failed -> {
-                                                                                                                                                    |dyn|::release::<LocalBinding>(move bindings);
-                                                                                                                                                    |dyn|::release::<u64>(move flow_pos);
-                                                                                                                                                    |dyn|::release::<|structure|::Block>(move flow_rows);
-                                                                                                                                                    |dyn|::release::<|stackifier|::ScopeOpenEntry>(move flow_scopes);
-                                                                                                                                                    |dyn|::release::<u64>(move ord_block);
-                                                                                                                                                    |dyn|::release::<u64>(move ord_pos);
-                                                                                                                                                    |dyn|::release::<bool8>(move ord_cond);
-                                                                                                                                                    |dyn|::release::<|stackifier|::CfgEdgePair>(move ord_edges);
-                                                                                                                                                    |dyn|::release::<|graph|::Node>(move g_nodes);
-                                                                                                                                                    |dyn|::release::<|graph|::Visit>(move g_frames);
-                                                                                                                                                    |dyn|::release::<bool8>(move g_reach);
-                                                                                                                                                    |dyn|::release::<u64>(move g_comp);
-                                                                                                                                                    |dyn|::release::<u64>(move g_sizes);
-                                                                                                                                                    |dyn|::release::<u64>(move g_members);
-                                                                                                                                                    |dyn|::release::<u64>(move a_offsets);
-                                                                                                                                                    |dyn|::release::<u64>(move a_preds);
-                                                                                                                                                    |dyn|::release::<|stackifier|::ScopeSpan>(move a_loops);
-                                                                                                                                                    FlowAllocOutcome::Failed
-                                                                                                                                                },
-                                                                                                                                                |dyn|::CreateOutcome::Ok { buffer as a_forwards } ->
-                                                                                                                                                    FlowAllocOutcome::Ok {
-                                                                                                                                                        bufs: WasmFlowBuffers {
-                                                                                                                                                            bindings: move bindings,
-                                                                                                                                                            flow_pos: move flow_pos,
-                                                                                                                                                            flow_rows: move flow_rows,
-                                                                                                                                                            flow_scopes: move flow_scopes,
-                                                                                                                                                            ord_block: move ord_block,
-                                                                                                                                                            ord_pos: move ord_pos,
-                                                                                                                                                            ord_cond: move ord_cond,
-                                                                                                                                                            ord_edges: move ord_edges,
-                                                                                                                                                            g_nodes: move g_nodes,
-                                                                                                                                                            g_frames: move g_frames,
-                                                                                                                                                            g_reach: move g_reach,
-                                                                                                                                                            g_comp: move g_comp,
-                                                                                                                                                            g_sizes: move g_sizes,
-                                                                                                                                                            g_members: move g_members,
-                                                                                                                                                            a_offsets: move a_offsets,
-                                                                                                                                                            a_preds: move a_preds,
-                                                                                                                                                            a_loops: move a_loops,
-                                                                                                                                                            a_forwards: move a_forwards
-                                                                                                                                                        }
-                                                                                                                                                    }
-                                                                                                                                            }
-                                                                                                                                    }
-                                                                                                                            }
-                                                                                                                    }
-                                                                                                            }
-                                                                                                    }
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
+                                                    alloc_flow_buffers_mid(
+                                                        blks,
+                                                        move bindings,
+                                                        move flow_pos,
+                                                        move flow_rows,
+                                                        move flow_scopes,
+                                                        move ord_block,
+                                                        move ord_pos
+                                                    )
                                             }
                                     }
                             }
@@ -4441,6 +4469,46 @@ machine emit_program_with_core(
                 move core_bufs,
                 move flow_bufs
             )
+    }
+}
+
+machine finish_compiled_wasm_module(
+    summary: @|ir|::AbstractOperationProgram,
+    ab_types: @[u8],
+    entry_machine: |ir|::AbstractFunctionEntry,
+    entry_machine_id: u64,
+    entry_func_index: u32,
+    emitted_count: u64,
+    lowered_op_count: u64,
+    wasm_byte_length: u64,
+    scan_res: |validator|::SectionScanResult
+) -> CompiledWasmModule {
+    let entry_ret_map: ScalarValTypeMapping = classify_scalar_type_for_wasm32(entry_machine.signature.result_scalar_type);
+    let fingerprint: [u8; 32] = match summary.entry {
+        |publication|::AdmittedEntry::Published { entry } -> entry.terminal.program_fingerprint,
+        |publication|::AdmittedEntry::Declared { entry } -> zero_fingerprint()
+    };
+    CompiledWasmModule {
+        status: WASM_COMPILE_OK,
+        entry_machine_id: entry_machine_id,
+        entry_func_index: entry_func_index,
+        function_count: emitted_count,
+        lowered_op_count: lowered_op_count,
+        source_op_count: summary.operation_count,
+        section_count: scan_res.section_count,
+        wasm_byte_length: wasm_byte_length,
+        validator_status: scan_res.status,
+        entry_has_result: !entry_ret_map.is_unit,
+        entry_result_val_type: entry_ret_map.val_type,
+        entry_result_scalar_type: entry_machine.signature.result_scalar_type,
+        entry_param_count: entry_machine.signature.scalar_params.count as u64,
+        entry_parameters: copy_entry_params(
+            @summary.scalar_types,
+            ab_types,
+            entry_machine.signature.scalar_params.start,
+            entry_machine.signature.scalar_params.count
+        ),
+        program_fingerprint: fingerprint
     }
 }
 
@@ -4679,35 +4747,18 @@ machine emit_program_bound(
                                                     );
                                                     match scan_res.status != |validator|::VALIDATE_OK {
                                                         true -> failed_module(WASM_COMPILE_ERR_CORE_VALIDATION_FAILED, scan_res.status),
-                                                        false -> {
-                                                            let entry_machine: |ir|::AbstractFunctionEntry = ab_functions[index];
-                                                            let entry_ret_map: ScalarValTypeMapping = classify_scalar_type_for_wasm32(entry_machine.signature.result_scalar_type);
-                                                            CompiledWasmModule {
-                                                                status: WASM_COMPILE_OK,
-                                                                entry_machine_id: id,
-                                                                entry_func_index: entry_func_index,
-                                                                function_count: emitted_count,
-                                                                lowered_op_count: lowered.next_ops_cursor,
-                                                                source_op_count: summary.operation_count,
-                                                                section_count: scan_res.section_count,
-                                                                wasm_byte_length: encode_res.next_cursor,
-                                                                validator_status: scan_res.status,
-                                                                entry_has_result: !entry_ret_map.is_unit,
-                                                                entry_result_val_type: entry_ret_map.val_type,
-                                                                entry_result_scalar_type: entry_machine.signature.result_scalar_type,
-                                                                entry_param_count: entry_machine.signature.scalar_params.count as u64,
-                                                                entry_parameters: copy_entry_params(
-                                                                    @summary.scalar_types,
-                                                                    ab_types,
-                                                                    entry_machine.signature.scalar_params.start,
-                                                                    entry_machine.signature.scalar_params.count
-                                                                ),
-                                                                program_fingerprint: match summary.entry {
-                                                                    |publication|::AdmittedEntry::Published { entry } -> entry.terminal.program_fingerprint,
-                                                                    _ -> zero_fingerprint()
-                                                                }
-                                                            }
-                                                        }
+                                                        false ->
+                                                            finish_compiled_wasm_module(
+                                                                summary,
+                                                                ab_types,
+                                                                ab_functions[index],
+                                                                id,
+                                                                entry_func_index,
+                                                                emitted_count,
+                                                                lowered.next_ops_cursor,
+                                                                encode_res.next_cursor,
+                                                                scan_res
+                                                            )
                                                     }
                                                 }
                                             }
@@ -4994,6 +5045,10 @@ public machine emit_component(
                                                         @component_output[..],
                                                         encoded.next_cursor
                                                     );
+                                                    let wrapper_policy: u64 = match command {
+                                                        true -> |emit_wrap|::ENTRY_WRAPPER_COMPONENT_RUN,
+                                                        false -> DIRECT_EXPORT_POLICY
+                                                    };
                                                     match check.status == |comp_val|::COMP_VAL_OK {
                                                         false -> failed_component(WASM_COMPILE_ERR_COMPONENT_VALIDATION_FAILED, check.status),
                                                         true ->
@@ -5007,10 +5062,7 @@ public machine emit_component(
                                                                 core_module_count: check.core_module_section_count,
                                                                 component_export_count: check.seen_export_count,
                                                                 component_validator_status: check.status,
-                                                                entry_wrapper_policy: match command {
-                                                                    true -> |emit_wrap|::ENTRY_WRAPPER_COMPONENT_RUN,
-                                                                    false -> DIRECT_EXPORT_POLICY
-                                                                },
+                                                                entry_wrapper_policy: wrapper_policy,
                                                                 program_fingerprint: core.program_fingerprint
                                                             }
                                                     }

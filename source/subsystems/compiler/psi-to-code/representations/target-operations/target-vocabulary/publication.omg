@@ -445,6 +445,38 @@ public machine seal_publication_facts(
         }
     }
 
+    machine validate_one_function(
+        function: PublicationFunctionSpan,
+        sites_pool: @[PublicationSiteRow],
+        literals_pool: @[PublicationLiteralRow],
+        literal_bytes_pool: @[u8],
+        calls_pool: @[PublicationCallTargetRow]
+    ) -> u8 {
+        let bounds_ok: bool8 = function.sites_start <= sites_pool.length && function.sites_len <= sites_pool.length - function.sites_start && function.literals_start <= literals_pool.length
+            && function.literals_len <= literals_pool.length - function.literals_start && function.calls_start <= calls_pool.length && function.calls_len <= calls_pool.length - function.calls_start;
+        transition !bounds_ok {
+            true -> PUB_ERR_BOUNDS,
+            false -> {
+                let sites: @[PublicationSiteRow] = sites_pool[function.sites_start..function.sites_start + function.sites_len];
+                let s_err: u8 = validate_sites(sites, function.operation_count, 0u64);
+                transition s_err != PUB_OK {
+                    true -> s_err,
+                    false -> {
+                        let calls: @[PublicationCallTargetRow] = calls_pool[function.calls_start..function.calls_start + function.calls_len];
+                        let c_err: u8 = validate_calls(calls, sites, 0u64);
+                        transition c_err != PUB_OK {
+                            true -> c_err,
+                            false -> {
+                                let lits: @[PublicationLiteralRow] = literals_pool[function.literals_start..function.literals_start + function.literals_len];
+                                validate_literals(lits, literal_bytes_pool, sites, 0u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     machine validate_functions(
         functions: @[PublicationFunctionSpan],
         sites_pool: @[PublicationSiteRow],
@@ -456,6 +488,7 @@ public machine seal_publication_facts(
         requires index <= functions.length
         terminates by functions.length - index {
         transition index < functions.length {
+            false -> PUB_OK,
             true -> {
                 let function: PublicationFunctionSpan = functions[index];
                 let ordered_ok: bool8 = match index > 0u64 {
@@ -465,39 +498,14 @@ public machine seal_publication_facts(
                 transition !ordered_ok {
                     true -> PUB_ERR_FUNCTIONS_UNORDERED,
                     false -> {
-                        let bounds_ok: bool8 = function.sites_start <= sites_pool.length && function.sites_len <= sites_pool.length - function.sites_start
-                            && function.literals_start <= literals_pool.length && function.literals_len <= literals_pool.length - function.literals_start
-                            && function.calls_start <= calls_pool.length && function.calls_len <= calls_pool.length - function.calls_start;
-                        transition !bounds_ok {
-                            true -> PUB_ERR_BOUNDS,
-                            false -> {
-                                let sites: @[PublicationSiteRow] = sites_pool[function.sites_start..function.sites_start + function.sites_len];
-                                let s_err: u8 = validate_sites(sites, function.operation_count, 0u64);
-                                transition s_err != PUB_OK {
-                                    true -> s_err,
-                                    false -> {
-                                        let calls: @[PublicationCallTargetRow] = calls_pool[function.calls_start..function.calls_start + function.calls_len];
-                                        let c_err: u8 = validate_calls(calls, sites, 0u64);
-                                        transition c_err != PUB_OK {
-                                            true -> c_err,
-                                            false -> {
-                                                let lits: @[PublicationLiteralRow] = literals_pool[function.literals_start..function.literals_start + function.literals_len];
-                                                let l_err: u8 = validate_literals(lits, literal_bytes_pool, sites, 0u64);
-                                                transition l_err != PUB_OK {
-                                                    true -> l_err,
-                                                    false ->
-                                                        validate_functions(functions, sites_pool, literals_pool, literal_bytes_pool, calls_pool, index + 1u64)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                        let fn_err: u8 = validate_one_function(function, sites_pool, literals_pool, literal_bytes_pool, calls_pool);
+                        transition fn_err != PUB_OK {
+                            true -> fn_err,
+                            false -> validate_functions(functions, sites_pool, literals_pool, literal_bytes_pool, calls_pool, index + 1u64)
                         }
                     }
                 }
-            },
-            false -> PUB_OK
+            }
         }
     }
 

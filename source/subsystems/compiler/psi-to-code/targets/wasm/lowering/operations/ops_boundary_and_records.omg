@@ -258,6 +258,53 @@ public machine emit_boundary_direct_call_epilogue(
     }
 }
 
+machine emit_record_field_init_step(
+    out_ops: @mutable [|am|::WasmOp],
+    cursor: u64,
+    dst_ptr_local: u32,
+    is_memory64: bool8,
+    field: RecordFieldInitSpec
+) -> |am|::EmitStreamResult
+    requires cursor <= out_ops.length
+    ensures result.count <= out_ops.length {
+    match field.kind == FIELD_INIT_UNINITIALIZED {
+        true -> |am|::EmitStreamResult { ok: true, count: cursor },
+        false ->
+            match field.kind == FIELD_INIT_SCALAR {
+                true ->
+                    |lact|::emit_store_scalar_to_mem(
+                        out_ops,
+                        cursor,
+                        dst_ptr_local,
+                        field.dst_offset,
+                        field.val_or_src_local,
+                        field.scalar_kind,
+                        field.int_bits,
+                        is_memory64
+                    ),
+                false ->
+                    match field.kind == FIELD_INIT_STRUCTURAL {
+                        false -> |am|::EmitStreamResult { ok: false, count: cursor },
+                        true ->
+                            match field.byte_size == 0u64 {
+                                true -> |am|::EmitStreamResult { ok: true, count: cursor },
+                                false ->
+                                    |lact|::emit_copy_bytes(
+                                        out_ops,
+                                        cursor,
+                                        dst_ptr_local,
+                                        field.dst_offset,
+                                        field.val_or_src_local,
+                                        field.src_offset,
+                                        field.byte_size,
+                                        is_memory64
+                                    )
+                            }
+                    }
+            }
+    }
+}
+
 machine emit_record_field_inits_loop(
     out_ops: @mutable [|am|::WasmOp],
     cursor: u64,
@@ -271,61 +318,11 @@ machine emit_record_field_inits_loop(
     terminates by fields.length - field_index {
     transition field_index < fields.length {
         false -> |am|::EmitStreamResult { ok: true, count: cursor },
-        _ -> {
-            let field: RecordFieldInitSpec = fields[field_index];
-            match field.kind == FIELD_INIT_UNINITIALIZED {
-                true -> emit_record_field_inits_loop(out_ops, cursor, dst_ptr_local, is_memory64, fields, field_index + 1u64),
-                _ ->
-                    match field.kind == FIELD_INIT_SCALAR {
-                        true -> {
-                            let range_value: |am|::EmitStreamResult = |lact|::emit_store_scalar_to_mem(
-                                out_ops,
-                                cursor,
-                                dst_ptr_local,
-                                field.dst_offset,
-                                field.val_or_src_local,
-                                field.scalar_kind,
-                                field.int_bits,
-                                is_memory64
-                            );
-                            match range_value.ok {
-                                false -> range_value,
-                                _ -> emit_record_field_inits_loop(out_ops, range_value.count, dst_ptr_local, is_memory64, fields, field_index + 1u64)
-                            }
-                        },
-                        _ ->
-                            match field.kind == FIELD_INIT_STRUCTURAL {
-                                true ->
-                                    match field.byte_size == 0u64 {
-                                        true -> emit_record_field_inits_loop(out_ops, cursor, dst_ptr_local, is_memory64, fields, field_index + 1u64),
-                                        _ -> {
-                                            let right_value: |am|::EmitStreamResult = |lact|::emit_copy_bytes(
-                                                out_ops,
-                                                cursor,
-                                                dst_ptr_local,
-                                                field.dst_offset,
-                                                field.val_or_src_local,
-                                                field.src_offset,
-                                                field.byte_size,
-                                                is_memory64
-                                            );
-                                            match right_value.ok {
-                                                false -> right_value,
-                                                _ ->
-                                                    emit_record_field_inits_loop(
-                                                        out_ops,
-                                                        right_value.count,
-                                                        dst_ptr_local,
-                                                        is_memory64,
-                                                        fields,
-                                                        field_index + 1u64
-                                                    )
-                                            }
-                                        }
-                                    },
-                                _ -> |am|::EmitStreamResult { ok: false, count: cursor }
-                            }
-                    }
+        true -> {
+            let step: |am|::EmitStreamResult = emit_record_field_init_step(out_ops, cursor, dst_ptr_local, is_memory64, fields[field_index]);
+            match step.ok {
+                false -> step,
+                true -> emit_record_field_inits_loop(out_ops, step.count, dst_ptr_local, is_memory64, fields, field_index + 1u64)
             }
         }
     }

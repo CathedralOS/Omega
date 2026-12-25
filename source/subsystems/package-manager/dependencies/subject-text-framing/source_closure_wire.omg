@@ -4262,6 +4262,50 @@ machine subject_header_and_root_err(
     }
 }
 
+machine read_subject_target_and_root(
+    text: @[u8],
+    current: ReadCursor,
+    start_pos: u64,
+    prior_canonical: bool8,
+    limits: WireLimits,
+    pool_out: @mutable [u8]
+) -> SubjectHeaderAndRootRead
+    requires current.pos <= text.length
+    requires start_pos <= text.length
+    requires current.pool_used <= pool_out.length
+    ensures result.cursor.pos <= text.length
+    ensures result.cursor.pool_used <= pool_out.length {
+    let th: AtomRead = expect_atom_sep(text, start_pos, "target", SEP_NEWLINE);
+    transition th.status != SCW_OK {
+        true -> subject_header_and_root_err(current, th.status),
+        false -> {
+            mutable tgt_buf: [u8; 64] = zero_value::<[u8; 64]>();
+            let qt: QuotedRead = read_quoted_into_pool_sep(text, th.next_pos, 64u64, @mutable tgt_buf[..], 0u64, false, SEP_SPACE);
+            transition qt.status != SCW_OK {
+                true -> subject_header_and_root_err(current, qt.status),
+                false -> {
+                    let tgt_id: u64 = parse_target_profile_identity(@tgt_buf[0u64..qt.span.length]);
+                    transition tgt_id == TARGET_NONE {
+                        true -> subject_header_and_root_err(current, SCW_ERR_UNKNOWN_TARGET),
+                        false -> {
+                            let rr: RootRead = read_root(
+                                text,
+                                cursor_step(current, qt.next_pos, current.pool_used, prior_canonical && th.canonical && qt.canonical),
+                                limits,
+                                pool_out
+                            );
+                            transition rr.cursor.status != SCW_OK {
+                                true -> subject_header_and_root_err(current, rr.cursor.status),
+                                false -> SubjectHeaderAndRootRead { cursor: rr.cursor, target_id: tgt_id, root: rr.root }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine read_subject_header_target_and_root(
     text: @[u8],
     current: ReadCursor,
@@ -4290,42 +4334,7 @@ machine read_subject_header_target_and_root(
                             false -> SCW_ERR_UNSUPPORTED_VERSION
                         }
                     ),
-                false -> {
-                    let th: AtomRead = expect_atom_sep(text, ver.next_pos, "target", SEP_NEWLINE);
-                    transition th.status != SCW_OK {
-                        true -> subject_header_and_root_err(current, th.status),
-                        false -> {
-                            mutable tgt_buf: [u8; 64] = zero_value::<[u8; 64]>();
-                            let qt: QuotedRead = read_quoted_into_pool_sep(text, th.next_pos, 64u64, @mutable tgt_buf[..], 0u64, false, SEP_SPACE);
-                            transition qt.status != SCW_OK {
-                                true -> subject_header_and_root_err(current, qt.status),
-                                false -> {
-                                    let tgt_id: u64 = parse_target_profile_identity(@tgt_buf[0u64..qt.span.length]);
-                                    transition tgt_id == TARGET_NONE {
-                                        true -> subject_header_and_root_err(current, SCW_ERR_UNKNOWN_TARGET),
-                                        false -> {
-                                            let rr: RootRead = read_root(
-                                                text,
-                                                cursor_step(
-                                                    current,
-                                                    qt.next_pos,
-                                                    current.pool_used,
-                                                    h1.canonical && ver.canonical && th.canonical && qt.canonical
-                                                ),
-                                                limits,
-                                                pool_out
-                                            );
-                                            transition rr.cursor.status != SCW_OK {
-                                                true -> subject_header_and_root_err(current, rr.cursor.status),
-                                                false -> SubjectHeaderAndRootRead { cursor: rr.cursor, target_id: tgt_id, root: rr.root }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                false -> read_subject_target_and_root(text, current, ver.next_pos, h1.canonical && ver.canonical, limits, pool_out)
             }
         }
     }

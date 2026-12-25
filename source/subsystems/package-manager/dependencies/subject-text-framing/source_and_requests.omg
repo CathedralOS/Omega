@@ -749,6 +749,56 @@ machine read_alias_tail(
     }
 }
 
+machine read_path_request(
+    reader: @mutable |fr|::ReaderState,
+    max_id: u64
+) -> ReadDepRequestResult {
+    let item_value: |fr|::BytesResult = |fr|::reader_bytes(reader, max_id);
+    transition (item_value.err != |fr|::ERR_OK) {
+        true -> ReadDepRequestResult { record: empty_dep_request(), err: item_value.err },
+        false -> {
+            transition (item_value.bytes.len == 0u64) {
+                true -> {
+                    reader.err = |fr|::ERR_UNEXPECTED_FIELD;
+                    ReadDepRequestResult { record: empty_dep_request(), err: |fr|::ERR_UNEXPECTED_FIELD }
+                },
+                false -> read_alias_tail(reader, REQ_PATH, item_value.bytes, |fr|::empty_bytes32(), SEL_ROOT, |fr|::empty_bytes32(), max_id)
+            }
+        }
+    }
+}
+
+machine read_git_request(
+    reader: @mutable |fr|::ReaderState,
+    max_id: u64
+) -> ReadDepRequestResult {
+    let loc: |fr|::BytesResult = |fr|::reader_bytes(reader, max_id);
+    transition (loc.err != |fr|::ERR_OK) {
+        true -> ReadDepRequestResult { record: empty_dep_request(), err: loc.err },
+        false -> {
+            let rev: |fr|::BytesResult = |fr|::reader_bytes(reader, max_id);
+            transition (rev.err != |fr|::ERR_OK) {
+                true -> ReadDepRequestResult { record: empty_dep_request(), err: rev.err },
+                false -> {
+                    transition (loc.bytes.len == 0u64 || rev.bytes.len == 0u64) {
+                        true -> {
+                            reader.err = |fr|::ERR_UNEXPECTED_FIELD;
+                            ReadDepRequestResult { record: empty_dep_request(), err: |fr|::ERR_UNEXPECTED_FIELD }
+                        },
+                        false -> {
+                            let sel: ReadSelectionResult = read_selection(reader, max_id);
+                            transition (sel.err != |fr|::ERR_OK) {
+                                true -> ReadDepRequestResult { record: empty_dep_request(), err: sel.err },
+                                false -> read_alias_tail(reader, REQ_GIT, loc.bytes, rev.bytes, sel.kind, sel.name, max_id)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public machine read_request(
     reader: @mutable |fr|::ReaderState,
     max_id: u64
@@ -780,60 +830,10 @@ public machine read_request(
                         },
                         false -> {
                             transition (|fr|::bytes32_eq(tag.bytes, word_path())) {
-                                true -> {
-                                    let item_value: |fr|::BytesResult = |fr|::reader_bytes(reader, max_id);
-                                    transition (item_value.err != |fr|::ERR_OK) {
-                                        true -> ReadDepRequestResult { record: empty_dep_request(), err: item_value.err },
-                                        false -> {
-                                            transition (item_value.bytes.len == 0u64) {
-                                                true -> {
-                                                    reader.err = |fr|::ERR_UNEXPECTED_FIELD;
-                                                    ReadDepRequestResult { record: empty_dep_request(), err: |fr|::ERR_UNEXPECTED_FIELD }
-                                                },
-                                                false ->
-                                                    read_alias_tail(
-                                                        reader,
-                                                        REQ_PATH,
-                                                        item_value.bytes,
-                                                        |fr|::empty_bytes32(),
-                                                        SEL_ROOT,
-                                                        |fr|::empty_bytes32(),
-                                                        max_id
-                                                    )
-                                            }
-                                        }
-                                    }
-                                },
+                                true -> read_path_request(reader, max_id),
                                 false -> {
                                     transition (|fr|::bytes32_eq(tag.bytes, word_git())) {
-                                        true -> {
-                                            let loc: |fr|::BytesResult = |fr|::reader_bytes(reader, max_id);
-                                            transition (loc.err != |fr|::ERR_OK) {
-                                                true -> ReadDepRequestResult { record: empty_dep_request(), err: loc.err },
-                                                false -> {
-                                                    let rev: |fr|::BytesResult = |fr|::reader_bytes(reader, max_id);
-                                                    transition (rev.err != |fr|::ERR_OK) {
-                                                        true -> ReadDepRequestResult { record: empty_dep_request(), err: rev.err },
-                                                        false -> {
-                                                            transition (loc.bytes.len == 0u64 || rev.bytes.len == 0u64) {
-                                                                true -> {
-                                                                    reader.err = |fr|::ERR_UNEXPECTED_FIELD;
-                                                                    ReadDepRequestResult { record: empty_dep_request(), err: |fr|::ERR_UNEXPECTED_FIELD }
-                                                                },
-                                                                false -> {
-                                                                    let sel: ReadSelectionResult = read_selection(reader, max_id);
-                                                                    transition (sel.err != |fr|::ERR_OK) {
-                                                                        true -> ReadDepRequestResult { record: empty_dep_request(), err: sel.err },
-                                                                        false ->
-                                                                            read_alias_tail(reader, REQ_GIT, loc.bytes, rev.bytes, sel.kind, sel.name, max_id)
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        },
+                                        true -> read_git_request(reader, max_id),
                                         false -> {
                                             reader.err = |fr|::ERR_UNEXPECTED_FIELD;
                                             ReadDepRequestResult { record: empty_dep_request(), err: |fr|::ERR_UNEXPECTED_FIELD }
