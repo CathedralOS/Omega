@@ -21,7 +21,7 @@ pub(crate) use super::component_scalar_loans::{
 // neither the initial snapshot nor the host's decoder can replace that check.
 pub(crate) struct CheckedReferenceScalar {
     pub(crate) access: terminal_psi::StructuralAccess,
-    pub(crate) backing: std::rc::Rc<dyn crate::TerminalScalarBacking>,
+    pub(crate) backing: TerminalScalarBackingHandle,
     pub(crate) scalar: ScalarType,
     pub(crate) stored_scalar: ScalarType,
     pub(crate) restriction: Option<terminal_psi::StructuralFieldType>,
@@ -34,12 +34,13 @@ impl std::fmt::Debug for CheckedReferenceScalar {
             .finish_non_exhaustive()
     }
 }
-impl crate::TerminalScalarBacking for CheckedReferenceScalar {
+impl CheckedReferenceScalar {
     fn read(&self) -> Result<TerminalScalarValue, crate::TerminalEffectRejection> {
         let value = self.backing.read()?;
         self.validate(&value)?;
         Ok(value)
     }
+
     fn write(&self, value: TerminalScalarValue) -> Result<(), crate::TerminalEffectRejection> {
         if self.access != terminal_psi::StructuralAccess::MutableBorrow {
             return Err(crate::TerminalEffectRejection::new(
@@ -49,8 +50,7 @@ impl crate::TerminalScalarBacking for CheckedReferenceScalar {
         self.validate(&value)?;
         self.backing.write(value)
     }
-}
-impl CheckedReferenceScalar {
+
     fn validate(&self, value: &TerminalScalarValue) -> Result<(), crate::TerminalEffectRejection> {
         crate::storage::structural_storage::contents::validate_scalar_contents(
             self.scalar,
@@ -70,17 +70,23 @@ pub struct TerminalInvocationScalar(std::sync::Arc<std::sync::Mutex<TerminalScal
 
 impl TerminalInvocationScalar {
     /// Check the original cell lent by this invocation after guest reborrows.
-    pub fn shares_storage(&self, backing: &dyn TerminalScalarBacking) -> bool {
-        let mut current: &dyn std::any::Any = backing;
+    pub fn shares_storage(&self, backing: &TerminalScalarBackingHandle) -> bool {
+        let mut current = backing.inner();
         // The interpreter wraps a resident result to enforce the declared
         // access and representation at every read/write. The checked view
         // keeps the same identity; callers continue using the view itself.
-        while let Some(view) = current.downcast_ref::<CheckedReferenceScalar>() {
-            current = view.backing.as_ref();
+        loop {
+            match current {
+                ScalarBackingInner::CheckedReference(view) => current = view.backing.inner(),
+                ScalarBackingInner::Invocation(other) => {
+                    return std::sync::Arc::ptr_eq(&self.0, &other.0);
+                }
+                ScalarBackingInner::GuestHome(_)
+                | ScalarBackingInner::ComponentView(_)
+                | ScalarBackingInner::Overlay(_)
+                | ScalarBackingInner::External(_) => return false,
+            }
         }
-        current
-            .downcast_ref::<Self>()
-            .is_some_and(|other| std::sync::Arc::ptr_eq(&self.0, &other.0))
     }
 
     pub fn new(value: TerminalScalarValue) -> Result<Self, TerminalEffectRejection> {
@@ -119,9 +125,84 @@ impl TerminalScalarBacking for TerminalInvocationScalar {
     }
 }
 
-pub trait TerminalScalarBacking: std::fmt::Debug + std::any::Any {
+pub trait TerminalScalarBacking: std::fmt::Debug {
     fn read(&self) -> Result<TerminalScalarValue, TerminalEffectRejection>;
     fn write(&self, value: TerminalScalarValue) -> Result<(), TerminalEffectRejection>;
+}
+
+#[derive(Debug)]
+pub(crate) enum ScalarBackingInner {
+    GuestHome(super::component_scalar_loans::GuestScalarHome),
+    ComponentView(super::component_scalar_loans::ComponentScalarView),
+    CheckedReference(CheckedReferenceScalar),
+    Overlay(super::overlay::OverlayScalar),
+    Invocation(TerminalInvocationScalar),
+    External(Rc<dyn TerminalScalarBacking>),
+}
+
+/// Thin shared handle over a resident scalar cell. Built-in interpreter and
+/// invocation cells dispatch through a closed enum without `dyn Any` downcasts.
+#[derive(Debug, Clone)]
+pub struct TerminalScalarBackingHandle(Rc<ScalarBackingInner>);
+
+impl TerminalScalarBackingHandle {
+    pub fn external(backing: impl TerminalScalarBacking + 'static) -> Self {
+        Self(Rc::new(ScalarBackingInner::External(Rc::new(backing))))
+    }
+
+    pub fn from_external_rc(backing: Rc<impl TerminalScalarBacking + 'static>) -> Self {
+        Self(Rc::new(ScalarBackingInner::External(backing)))
+    }
+
+    pub fn invocation(scalar: TerminalInvocationScalar) -> Self {
+        Self(Rc::new(ScalarBackingInner::Invocation(scalar)))
+    }
+
+    pub(crate) fn guest_home(home: super::component_scalar_loans::GuestScalarHome) -> Self {
+        Self(Rc::new(ScalarBackingInner::GuestHome(home)))
+    }
+
+    pub(crate) fn component_view(view: super::component_scalar_loans::ComponentScalarView) -> Self {
+        Self(Rc::new(ScalarBackingInner::ComponentView(view)))
+    }
+
+    pub(crate) fn checked_reference(view: CheckedReferenceScalar) -> Self {
+        Self(Rc::new(ScalarBackingInner::CheckedReference(view)))
+    }
+
+    pub(crate) fn overlay(view: super::overlay::OverlayScalar) -> Self {
+        Self(Rc::new(ScalarBackingInner::Overlay(view)))
+    }
+
+    pub(crate) fn inner(&self) -> &ScalarBackingInner {
+        self.0.as_ref()
+    }
+
+    pub fn read(&self) -> Result<TerminalScalarValue, TerminalEffectRejection> {
+        match self.0.as_ref() {
+            ScalarBackingInner::GuestHome(home) => home.read(),
+            ScalarBackingInner::ComponentView(view) => view.read(),
+            ScalarBackingInner::CheckedReference(view) => view.read(),
+            ScalarBackingInner::Overlay(view) => view.read(),
+            ScalarBackingInner::Invocation(cell) => cell.read(),
+            ScalarBackingInner::External(backing) => backing.read(),
+        }
+    }
+
+    pub fn write(&self, value: TerminalScalarValue) -> Result<(), TerminalEffectRejection> {
+        match self.0.as_ref() {
+            ScalarBackingInner::GuestHome(home) => home.write(value),
+            ScalarBackingInner::ComponentView(view) => view.write(value),
+            ScalarBackingInner::CheckedReference(view) => view.write(value),
+            ScalarBackingInner::Overlay(view) => view.write(value),
+            ScalarBackingInner::Invocation(cell) => cell.write(value),
+            ScalarBackingInner::External(backing) => backing.write(value),
+        }
+    }
+
+    pub fn ptr_eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -129,7 +210,7 @@ pub(crate) enum ScalarCell {
     Local(TerminalScalarValue),
     Resident {
         scalar_type: ScalarType,
-        backing: Rc<dyn TerminalScalarBacking>,
+        backing: TerminalScalarBackingHandle,
     },
 }
 
@@ -146,7 +227,7 @@ impl PartialEq for ScalarCell {
                     scalar_type: right_type,
                     backing: right,
                 },
-            ) => left_type == right_type && Rc::ptr_eq(left, right),
+            ) => left_type == right_type && left.ptr_eq(right),
             _ => false,
         }
     }
@@ -157,7 +238,7 @@ impl Eq for ScalarCell {}
 impl ScalarCell {
     pub(crate) fn resident(
         original: TerminalScalarValue,
-        backing: Rc<dyn TerminalScalarBacking>,
+        backing: TerminalScalarBackingHandle,
     ) -> Result<Self, TerminalInterpretError> {
         let cell = Self::Resident {
             scalar_type: original.scalar_type(),
@@ -538,7 +619,7 @@ impl<Key: Ord> ScalarStorageRows<Key> {
                 },
             ) = original.rows.get(key)
             {
-                if matches!(incoming, ScalarCell::Resident { backing: other, .. } if Rc::ptr_eq(backing, other))
+                if matches!(incoming, ScalarCell::Resident { backing: other, .. } if backing.ptr_eq(other))
                 {
                     continue;
                 }
@@ -697,13 +778,13 @@ mod tests {
         let value = word(37);
         let cell = TerminalInvocationScalar::new(value.clone()).unwrap();
         let other = TerminalInvocationScalar::new(value.clone()).unwrap();
-        let view = CheckedReferenceScalar {
+        let view = TerminalScalarBackingHandle::checked_reference(CheckedReferenceScalar {
             access: terminal_psi::StructuralAccess::SharedBorrow,
-            backing: Rc::new(cell.clone()),
+            backing: TerminalScalarBackingHandle::invocation(cell.clone()),
             scalar: value.scalar_type(),
             stored_scalar: value.scalar_type(),
             restriction: None,
-        };
+        });
         assert!(cell.shares_storage(&view));
         assert!(!other.shares_storage(&view));
         assert!(view.write(word(99)).is_err());
@@ -713,7 +794,8 @@ mod tests {
     #[test]
     fn resident_observations_and_moves_share_one_original_but_copies_capture_values() {
         let home = backing();
-        let resident = ScalarCell::resident(word(37), home.clone()).unwrap();
+        let handle = TerminalScalarBackingHandle::from_external_rc(home.clone());
+        let resident = ScalarCell::resident(word(37), handle).unwrap();
         *home.value.borrow_mut() = word(91);
         assert_eq!(resident.read().unwrap(), word(91));
         let mut moved = resident.relocated(true).unwrap();
@@ -749,7 +831,8 @@ mod tests {
         );
         assert!(!rows.may_have_residents());
         let home = backing();
-        *rows.get_mut(&key).unwrap() = ScalarCell::resident(word(37), home.clone()).unwrap();
+        let handle = TerminalScalarBackingHandle::from_external_rc(home.clone());
+        *rows.get_mut(&key).unwrap() = ScalarCell::resident(word(37), handle).unwrap();
         assert!(rows.may_have_residents());
         let mut moved = rows.take();
         assert!(moved.may_have_residents());
@@ -764,8 +847,9 @@ mod tests {
     #[test]
     fn mismatched_or_faulted_original_storage_cannot_fall_back_to_local_contents() {
         let home = backing();
-        assert!(ScalarCell::resident(word(91), home.clone()).is_err());
-        let mut resident = ScalarCell::resident(word(37), home.clone()).unwrap();
+        let handle = TerminalScalarBackingHandle::from_external_rc(home.clone());
+        assert!(ScalarCell::resident(word(91), handle.clone()).is_err());
+        let mut resident = ScalarCell::resident(word(37), handle).unwrap();
         assert!(resident.write(TerminalScalarValue::Boolean(true)).is_err());
         assert_eq!(home.read().unwrap(), word(37));
         home.faulted.set(true);
@@ -781,6 +865,7 @@ mod tests {
     #[test]
     fn aggregate_replacement_keeps_the_original_home_after_pruning_old_rows() {
         let home = backing();
+        let handle = TerminalScalarBackingHandle::from_external_rc(home.clone());
         let root = crate::boundary::values::StructuralRuntimePlace {
             opaque_identity: 11,
             path: Vec::new(),
@@ -789,7 +874,7 @@ mod tests {
         original
             .insert_cell(
                 root.clone(),
-                ScalarCell::resident(word(37), home.clone()).unwrap(),
+                ScalarCell::resident(word(37), handle).unwrap(),
             )
             .unwrap();
         let mut replacement = ScalarStorageRows::new(None);
@@ -821,6 +906,7 @@ mod tests {
     #[test]
     fn incomplete_or_retyped_resident_replacement_refuses_before_writing() {
         let home = backing();
+        let handle = TerminalScalarBackingHandle::from_external_rc(home.clone());
         let root = crate::boundary::values::StructuralRuntimePlace {
             opaque_identity: 11,
             path: Vec::new(),
@@ -829,7 +915,7 @@ mod tests {
         original
             .insert_cell(
                 root.clone(),
-                ScalarCell::resident(word(37), home.clone()).unwrap(),
+                ScalarCell::resident(word(37), handle).unwrap(),
             )
             .unwrap();
         let mut replacement = ScalarStorageRows::new(None);
@@ -867,8 +953,9 @@ mod tests {
         .unwrap();
         let account = sponsor.begin_invocation(measurement, 100).unwrap();
         let home = backing();
+        let handle = TerminalScalarBackingHandle::from_external_rc(home.clone());
         let mut rows = ScalarStorageRows::new(Some(&account));
-        rows.insert_cell(1u32, ScalarCell::resident(word(37), home.clone()).unwrap())
+        rows.insert_cell(1u32, ScalarCell::resident(word(37), handle).unwrap())
             .unwrap();
         assert_eq!(sponsor.live_storage_cells(), 1);
 

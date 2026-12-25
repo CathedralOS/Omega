@@ -65,7 +65,7 @@ impl TerminalBuildBindingHost {
             .executed
             .iter()
             .position(|selection| {
-                matches!(selection, ActivationSelection::TestGroup(group) if group.owns_settings(disabled_backing.as_ref()))
+                matches!(selection, ActivationSelection::TestGroup(group) if group.owns_settings(disabled_backing))
             })
             .ok_or_else(refuse)?;
         drop(state);

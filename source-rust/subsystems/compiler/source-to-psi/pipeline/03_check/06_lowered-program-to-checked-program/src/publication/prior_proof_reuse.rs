@@ -27,7 +27,7 @@
 
 use std::fmt::Write as _;
 use std::io;
-use std::sync::Mutex;
+use std::sync::Arc;
 
 use arena::{CsrBuilder, CsrTable, DirectProbeTable, EpochMarks, IdTable};
 use semantic_vocabulary::{MachineId, ObligationId};
@@ -192,8 +192,8 @@ impl PendingPriorProof {
 
 /// Active per-machine skip plan consulted by `finish_discharge` and `publish_rankings`.
 pub(crate) struct PriorProofPlan {
-    reused_slots: Vec<bool>,
-    seals_by_slot: Vec<Mutex<Option<Vec<ObligationEvidenceSeal>>>>,
+    reused_slots: Arc<[bool]>,
+    seals_by_slot: Arc<[Arc<[ObligationEvidenceSeal]>]>,
     rank_comparisons: CsrTable<u8>,
     pub(crate) stats: PriorProofReuseStats,
 }
@@ -259,9 +259,7 @@ impl PriorProofPlan {
         if !self.is_reused(slot) {
             return None;
         }
-        let cell = self.seals_by_slot.get(slot)?;
-        let mut guard = cell.lock().ok()?;
-        guard.take()
+        self.seals_by_slot.get(slot).map(|seals| seals.to_vec())
     }
 }
 
@@ -608,8 +606,8 @@ fn build_reverse_dependency_csrs(
 
 fn build_full_recheck_plan(machine_count: usize) -> PriorProofPlan {
     PriorProofPlan {
-        reused_slots: vec![false; machine_count],
-        seals_by_slot: (0..machine_count).map(|_| Mutex::new(None)).collect(),
+        reused_slots: Arc::from(vec![false; machine_count]),
+        seals_by_slot: Arc::from([]),
         rank_comparisons: empty_rank_comparisons(machine_count),
         stats: PriorProofReuseStats {
             total_machines: machine_count,
@@ -734,8 +732,8 @@ pub(crate) fn plan_and_capture_prior_proof(
     let plan = prior.map(|prior_set| {
         if machine_count == 0 {
             return PriorProofPlan {
-                reused_slots: Vec::new(),
-                seals_by_slot: Vec::new(),
+                reused_slots: Arc::from([]),
+                seals_by_slot: Arc::from([]),
                 rank_comparisons: empty_rank_comparisons(0),
                 stats: PriorProofReuseStats {
                     total_machines: 0,
@@ -860,8 +858,8 @@ pub(crate) fn plan_and_capture_prior_proof(
         };
 
         let mut reused_slots = vec![false; machine_count];
-        let mut seals_by_slot: Vec<Mutex<Option<Vec<ObligationEvidenceSeal>>>> =
-            (0..machine_count).map(|_| Mutex::new(None)).collect();
+        let mut seals_by_slot: Vec<Arc<[ObligationEvidenceSeal]>> =
+            vec![Arc::from([]); machine_count];
         let mut reused_count = 0usize;
 
         for (slot, machine) in module.machines.iter().enumerate() {
@@ -881,7 +879,7 @@ pub(crate) fn plan_and_capture_prior_proof(
                 Vec::new()
             };
             reused_slots[slot] = true;
-            seals_by_slot[slot] = Mutex::new(Some(slot_seals));
+            seals_by_slot[slot] = Arc::from(slot_seals);
             reused_count += 1;
         }
 
@@ -894,8 +892,8 @@ pub(crate) fn plan_and_capture_prior_proof(
             ModularReuseDecision::PartialRecheck
         };
         PriorProofPlan {
-            reused_slots,
-            seals_by_slot,
+            reused_slots: Arc::from(reused_slots),
+            seals_by_slot: Arc::from(seals_by_slot),
             rank_comparisons: prior_set.rank_comparisons.clone(),
             stats: PriorProofReuseStats {
                 total_machines: machine_count,

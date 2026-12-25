@@ -145,7 +145,9 @@ pub use storage::provider_storage::{
     TerminalReturnedProviderStorage,
 };
 pub use storage::scalar_array::{TerminalScalarArrayResult, TerminalScalarArrayValue};
-pub use storage::scalar_storage::{TerminalInvocationScalar, TerminalScalarBacking};
+pub use storage::scalar_storage::{
+    TerminalInvocationScalar, TerminalScalarBacking, TerminalScalarBackingHandle,
+};
 pub use storage::structural_storage::contents::{
     TerminalBoundaryStorageValue, TerminalStorageContents,
 };

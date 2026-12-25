@@ -236,7 +236,10 @@ fn resident(
             },
             scalars: fields
                 .into_iter()
-                .map(|(path, _, _, backing)| TerminalReferenceScalarBacking { path, backing })
+                .map(|(path, _, _, backing)| TerminalReferenceScalarBacking {
+                    path,
+                    backing: crate::TerminalScalarBackingHandle::from_external_rc(backing),
+                })
                 .collect(),
         },
         references: Vec::new(),
@@ -1150,7 +1153,7 @@ fn ordinary_dispatch_resumes_the_same_live_provider_reference_completion() {
 
 struct OriginalStorageHandoff {
     owner: crate::TerminalStructuralValue,
-    backing: Rc<dyn TerminalScalarBacking>,
+    backing: crate::TerminalScalarBackingHandle,
     value: TerminalScalarValue,
     path: Vec<Path>,
     allocation_contents: usize,
@@ -1188,7 +1191,7 @@ impl crate::TerminalEffectHandler for OriginalStorageHandoff {
         let value = &request.values()[0];
         assert_eq!(value.path(), self.path.as_slice());
         assert_eq!(value.value(), self.value);
-        assert!(Rc::ptr_eq(value.backing().unwrap(), &self.backing));
+        assert!(value.backing().unwrap().ptr_eq(&self.backing));
         Err(TerminalEffectRejection::new(
             "original-storage handoff has no native pointer authority",
         ))
@@ -2924,7 +2927,7 @@ fn repeated_zeroed_record_fields_follow_copies_and_element_vacancies() {
             left.clone(),
             crate::storage::scalar_storage::ScalarCell::resident(
                 word(scalar(), 37),
-                resident.clone(),
+                crate::TerminalScalarBackingHandle::from_external_rc(resident.clone()),
             )
             .unwrap(),
         )
@@ -3060,8 +3063,11 @@ fn repeated_zeroed_primitive_and_atomic_cells_keep_their_backing() {
             .unwrap();
         snapshot.publish(&mut execution).unwrap();
         let resident = backing(word(scalar, 0));
-        *execution.primitive_cell_mut(&last).unwrap().unwrap() =
-            ScalarCell::resident(word(scalar, 0), resident.clone()).unwrap();
+        *execution.primitive_cell_mut(&last).unwrap().unwrap() = ScalarCell::resident(
+            word(scalar, 0),
+            crate::TerminalScalarBackingHandle::from_external_rc(resident.clone()),
+        )
+        .unwrap();
         execution
             .primitive_cell_mut(&last)
             .unwrap()

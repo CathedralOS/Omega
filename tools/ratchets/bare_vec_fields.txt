@@ -694,7 +694,6 @@
 1 source-rust/subsystems/compiler/psi-to-code/targets/target-aarch64/src/memory_inspection.rs
 1 source-rust/subsystems/compiler/psi-to-code/targets/target-x86_64/src/abi/frame_protocol.rs
 2 source-rust/subsystems/compiler/psi-to-code/targets/target-x86_64/src/generated_entry.rs
-15 source-rust/subsystems/compiler/psi-to-code/targets/target-x86_64/src/machine_effects/machine_effects.rs
 39 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/cfg/stackifier.rs
 21 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/codec/module.rs
 1 source-rust/subsystems/compiler/psi-to-code/targets/wasm/src/component/mod.rs
@@ -1171,7 +1170,7 @@
 1 source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/lower/frame_types_and_join_reads/join_reads.rs
 60 source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/lower/lower.rs
 4 source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/lower/places.rs
-10 source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/lower/places/contents.rs
+9 source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/lower/places/contents.rs
 9 source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/lower/places/declaration.rs
 17 source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/publication/qualifications.rs
 2 source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/publication/reach.rs
@@ -1426,7 +1425,7 @@
 15 source-rust/subsystems/interpreter/instructions/execution/runtime/state.rs
 1 source-rust/subsystems/interpreter/instructions/frame_store.rs
 1 source-rust/subsystems/interpreter/instructions/structural.rs
-8 source-rust/subsystems/interpreter/instructions/vm.rs
+3 source-rust/subsystems/interpreter/instructions/vm.rs
 1 source-rust/subsystems/interpreter/memory/bytes_and_views/byte_sequences/storage.rs
 1 source-rust/subsystems/interpreter/memory/bytes_and_views/element_views/element_views.rs
 1 source-rust/subsystems/interpreter/memory/bytes_and_views/element_views/immutable_sequence.rs
@@ -1472,7 +1471,6 @@
 3 source-rust/subsystems/package-manager/dependencies/prepare_project/prepare_project.rs
 6 source-rust/subsystems/package-manager/dependencies/source/acquisition.rs
 1 source-rust/subsystems/package-manager/dependencies/source/build_resolution.rs
-1 source-rust/subsystems/package-manager/dependencies/source/bundled.rs
 3 source-rust/subsystems/package-manager/dependencies/source/git/workspace.rs
 5 source-rust/subsystems/package-manager/dependencies/source/workspace_acquisition.rs
 1 source-rust/subsystems/package-manager/lockfile/acceptance.rs

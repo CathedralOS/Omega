@@ -15,9 +15,8 @@ use selected_instructions::MachineSizeKnowledge;
 use selected_instructions::MachineTrapBehavior;
 
 pub fn clobbers(_restore: bool) -> Vec<register_model::RegisterUnitId> {
-    crate::form_effects::cached_units()
-        .floating_control_clobbers
-        .to_vec()
+    let units = crate::form_effects::cached_units();
+    units.slice(units.floating_control_clobbers).to_vec()
 }
 
 pub fn effects(restore: bool) -> MachineEncodedEffects {
@@ -26,13 +25,13 @@ pub fn effects(restore: bool) -> MachineEncodedEffects {
         external_operand_reads: Vec::new(),
         external_operand_writes: Vec::new(),
         implicit_state: selected_instructions::ImplicitMachineState::None,
-        implicit_unit_uses: units.sp_fpcr_units.to_vec(),
+        implicit_unit_uses: units.slice(units.sp_fpcr_units).to_vec(),
         implicit_unit_defs: if restore {
-            units.fpcr_units.to_vec()
+            units.slice(units.fpcr_units).to_vec()
         } else {
             Vec::new()
         },
-        implicit_unit_clobbers: units.floating_control_clobbers.to_vec(),
+        implicit_unit_clobbers: units.slice(units.floating_control_clobbers).to_vec(),
         memory: if restore {
             MachineEncodedMemoryEffect::ReadFrameStorageV1 {
                 stack_pointer: units.sp_view,

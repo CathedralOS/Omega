@@ -170,6 +170,105 @@ impl AdmittedTerminalProgram<'_> {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+struct VmPoolEntryId(u32);
+
+impl arena::NumericId for VmPoolEntryId {
+    fn new(raw: u64) -> Option<Self> {
+        u32::try_from(raw).ok().filter(|&value| value > 0).map(Self)
+    }
+
+    fn get(self) -> u64 {
+        u64::from(self.0)
+    }
+}
+
+pub(super) struct CompiledMachinePoolsBuilder {
+    ops: arena::IdTable<VmPoolEntryId, CompiledOp>,
+    slot_indices: arena::IdTable<VmPoolEntryId, usize>,
+    param_slots: arena::IdTable<VmPoolEntryId, (usize, ScalarType)>,
+    structural_args: arena::IdTable<VmPoolEntryId, FastStructuralArg>,
+    record_fields: arena::IdTable<VmPoolEntryId, (StructuralFieldId, usize, ScalarType)>,
+    field_ids: arena::IdTable<VmPoolEntryId, StructuralFieldId>,
+    domains: arena::IdTable<VmPoolEntryId, semantic_vocabulary::StructuralDomainId>,
+    edge_rebinds: arena::IdTable<VmPoolEntryId, FastEdgeRebind>,
+    places: arena::IdTable<VmPoolEntryId, PlaceId>,
+    cleanups: arena::IdTable<VmPoolEntryId, FastCleanupAction>,
+    structural_results: arena::IdTable<VmPoolEntryId, terminal_psi::StructuralOperationResult>,
+}
+
+impl CompiledMachinePoolsBuilder {
+    fn new() -> Self {
+        Self {
+            ops: arena::IdTable::default(),
+            slot_indices: arena::IdTable::default(),
+            param_slots: arena::IdTable::default(),
+            structural_args: arena::IdTable::default(),
+            record_fields: arena::IdTable::default(),
+            field_ids: arena::IdTable::default(),
+            domains: arena::IdTable::default(),
+            edge_rebinds: arena::IdTable::default(),
+            places: arena::IdTable::default(),
+            cleanups: arena::IdTable::default(),
+            structural_results: arena::IdTable::default(),
+        }
+    }
+
+    fn range<T>(
+        pool: &mut arena::IdTable<VmPoolEntryId, T>,
+        iter: impl IntoIterator<Item = T>,
+    ) -> VmPoolRange {
+        let start = u32::try_from(pool.len()).expect("VM pool index fits in u32");
+        for item in iter {
+            let _ = pool.push(item);
+        }
+        let len = u32::try_from(pool.len() - start as usize).expect("VM pool length fits in u32");
+        if len == 0 {
+            VmPoolRange::EMPTY
+        } else {
+            VmPoolRange { start, len }
+        }
+    }
+
+    fn push_slice<T: Copy>(
+        pool: &mut arena::IdTable<VmPoolEntryId, T>,
+        slice: &[T],
+    ) -> VmPoolRange {
+        if slice.is_empty() {
+            return VmPoolRange::EMPTY;
+        }
+        let start = u32::try_from(pool.len()).expect("VM pool index fits in u32");
+        for &item in slice {
+            let _ = pool.push(item);
+        }
+        let len = u32::try_from(slice.len()).expect("VM pool length fits in u32");
+        VmPoolRange { start, len }
+    }
+
+    fn push_structural_result(&mut self, result: terminal_psi::StructuralOperationResult) -> u32 {
+        let index =
+            u32::try_from(self.structural_results.len()).expect("VM structural result fits in u32");
+        let _ = self.structural_results.push(result);
+        index
+    }
+
+    fn finish(self) -> CompiledMachinePools {
+        CompiledMachinePools {
+            ops: std::sync::Arc::from(self.ops.into_values()),
+            slot_indices: std::sync::Arc::from(self.slot_indices.into_values()),
+            param_slots: std::sync::Arc::from(self.param_slots.into_values()),
+            structural_args: std::sync::Arc::from(self.structural_args.into_values()),
+            record_fields: std::sync::Arc::from(self.record_fields.into_values()),
+            field_ids: std::sync::Arc::from(self.field_ids.into_values()),
+            domains: std::sync::Arc::from(self.domains.into_values()),
+            edge_rebinds: std::sync::Arc::from(self.edge_rebinds.into_values()),
+            places: std::sync::Arc::from(self.places.into_values()),
+            cleanups: std::sync::Arc::from(self.cleanups.into_values()),
+            structural_results: std::sync::Arc::from(self.structural_results.into_values()),
+        }
+    }
+}
+
 impl CompiledProgram {
     pub(crate) fn compile(program: &AdmittedTerminalProgram<'_>) -> Self {
         let module = &*program.catalogs;
@@ -201,17 +300,17 @@ impl CompiledProgram {
         machines.resize_with(machine_count, std::sync::OnceLock::new);
         let pure_scalar_states = (0..machine_count)
             .map(|_| std::sync::atomic::AtomicU8::new(0))
-            .collect();
+            .collect::<Vec<_>>();
         let borrowed_callable_states = (0..machine_count)
             .map(|_| std::sync::atomic::AtomicU8::new(0))
-            .collect();
+            .collect::<Vec<_>>();
 
         Self {
-            machines,
-            dense_machine_map,
-            overflow_machine_map,
-            pure_scalar_states,
-            borrowed_callable_states,
+            machines: std::sync::Arc::from(machines),
+            dense_machine_map: std::sync::Arc::from(dense_machine_map),
+            overflow_machine_map: std::sync::Arc::from(overflow_machine_map),
+            pure_scalar_states: std::sync::Arc::from(pure_scalar_states),
+            borrowed_callable_states: std::sync::Arc::from(borrowed_callable_states),
         }
     }
 
@@ -363,24 +462,33 @@ impl CompiledProgram {
         };
         let lookup_machine = |id: MachineId| -> Option<usize> { self.machine_index(id) };
 
+        let mut pools = CompiledMachinePoolsBuilder::new();
         let mut has_primitive_locals = false;
-        let mut block_scalar_params: Vec<Box<[(usize, ScalarType)]>> =
-            Vec::with_capacity(machine.blocks.len());
+        let mut block_scalar_params: Vec<VmPoolRange> = Vec::with_capacity(machine.blocks.len());
         let mut block_scalar_params_dense = Vec::with_capacity(machine.blocks.len());
         let mut block_op_places: Vec<Vec<PlaceId>> = Vec::with_capacity(machine.blocks.len());
         let mut block_has_primitive_local: Vec<bool> = Vec::with_capacity(machine.blocks.len());
         let mut structural_blocks: Vec<(usize, BlockId)> = Vec::new();
         for (block_idx, block) in machine.blocks.iter().enumerate() {
-            let mut scalar_params = Vec::with_capacity(block.parameters.len());
+            let param_start = u32::try_from(pools.param_slots.len()).expect("VM pool index fits");
             let mut all_dense = true;
             for param in &block.parameters {
                 if let Some(slot) = ScalarSlots::dense_index(param.id) {
-                    scalar_params.push((slot, param.scalar_type));
+                    let _ = pools.param_slots.push((slot, param.scalar_type));
                 } else {
                     all_dense = false;
                 }
             }
-            block_scalar_params.push(scalar_params.into_boxed_slice());
+            let param_len = u32::try_from(pools.param_slots.len() - param_start as usize)
+                .expect("VM pool len fits");
+            block_scalar_params.push(if param_len == 0 {
+                VmPoolRange::EMPTY
+            } else {
+                VmPoolRange {
+                    start: param_start,
+                    len: param_len,
+                }
+            });
             block_scalar_params_dense.push(all_dense);
             let mut op_places = Vec::new();
             let mut primitive_local = false;
@@ -400,9 +508,9 @@ impl CompiledProgram {
             block_has_primitive_local.push(primitive_local);
         }
 
-        let block_retire_places: Vec<(Box<[PlaceId]>, bool)> = if structural_blocks.is_empty() {
+        let block_retire_places: Vec<(VmPoolRange, bool)> = if structural_blocks.is_empty() {
             (0..machine.blocks.len())
-                .map(|_| (Box::from([]), false))
+                .map(|_| (VmPoolRange::EMPTY, false))
                 .collect()
         } else {
             let dominators = (machine.blocks.len() > 1)
@@ -434,7 +542,10 @@ impl CompiledProgram {
                         }
                         retire.dedup();
                     }
-                    (retire.into_boxed_slice(), retire_primitive_local)
+                    (
+                        CompiledMachinePoolsBuilder::push_slice(&mut pools.places, &retire),
+                        retire_primitive_local,
+                    )
                 })
                 .collect()
         };
@@ -455,22 +566,31 @@ impl CompiledProgram {
         };
         let mut compiled_blocks = Vec::with_capacity(machine.blocks.len());
         for block in &machine.blocks {
-            let ops = block
-                .operations
-                .iter()
-                .map(|op| {
-                    compile_op(
-                        op,
-                        machine,
-                        program,
-                        module,
-                        &types,
-                        package_sites,
-                        self,
-                        &lookup_machine,
-                    )
-                })
-                .collect();
+            let ops_start = u32::try_from(pools.ops.len()).expect("VM ops index fits in u32");
+            for op in &block.operations {
+                let compiled_op = compile_op(
+                    op,
+                    machine,
+                    program,
+                    module,
+                    &types,
+                    package_sites,
+                    self,
+                    &lookup_machine,
+                    &mut pools,
+                );
+                let _ = pools.ops.push(compiled_op);
+            }
+            let ops_len =
+                u32::try_from(pools.ops.len() - ops_start as usize).expect("VM ops len fits");
+            let ops = if ops_len == 0 {
+                VmPoolRange::EMPTY
+            } else {
+                VmPoolRange {
+                    start: ops_start,
+                    len: ops_len,
+                }
+            };
 
             let terminator = if block.assembly_exit.is_some() {
                 CompiledTerminator::Generic
@@ -487,18 +607,20 @@ impl CompiledProgram {
                     &block_retire_places,
                     has_primitive_locals,
                     return_type_is_claim_free,
+                    &mut pools,
                 )
             };
 
             compiled_blocks.push(CompiledBlock { ops, terminator });
         }
 
-        let scalar_params = machine
-            .parameters
-            .iter()
-            .filter_map(|param| Some((ScalarSlots::dense_index(param.id)?, param.scalar_type)))
-            .collect::<Vec<_>>()
-            .into_boxed_slice();
+        let scalar_params = CompiledMachinePoolsBuilder::range(
+            &mut pools.param_slots,
+            machine
+                .parameters
+                .iter()
+                .filter_map(|param| Some((ScalarSlots::dense_index(param.id)?, param.scalar_type))),
+        );
         let structural_params = machine
             .structural_parameters
             .iter()
@@ -509,15 +631,15 @@ impl CompiledProgram {
                     classify_fast_parameter(param, &types, program)?,
                 ))
             })
-            .collect::<Vec<_>>()
-            .into_boxed_slice();
+            .collect::<Vec<_>>();
 
         CompiledMachine {
             id: machine.id,
             entry_block_id: machine.entry,
-            blocks: compiled_blocks,
+            blocks: std::sync::Arc::from(compiled_blocks),
             scalar_params,
-            structural_params,
+            structural_params: std::sync::Arc::from(structural_params),
+            pools: pools.finish(),
         }
     }
 
@@ -577,6 +699,7 @@ pub(super) fn compile_op(
     package_sites: Option<&terminal_semantics::packages::CheckedPackageSites>,
     compiled_program: &CompiledProgram,
     lookup_machine: &impl Fn(MachineId) -> Option<usize>,
+    pools: &mut CompiledMachinePoolsBuilder,
 ) -> CompiledOp {
     if operation.suspension_crossing.is_some() {
         return CompiledOp::Generic;
@@ -927,7 +1050,7 @@ pub(super) fn compile_op(
                 };
                 return CompiledOp::PureScalarCall {
                     callee_idx,
-                    args: arg_slots.into_boxed_slice(),
+                    args: CompiledMachinePoolsBuilder::range(&mut pools.slot_indices, arg_slots),
                     dst,
                 };
             }
@@ -969,6 +1092,7 @@ pub(super) fn compile_op(
                 program,
                 compiled_program,
                 lookup_machine,
+                pools,
             ) {
                 return fast;
             }
@@ -993,6 +1117,7 @@ pub(super) fn compile_op(
                 program,
                 compiled_program,
                 lookup_machine,
+                pools,
             ) {
                 return fast;
             }
@@ -1064,7 +1189,10 @@ pub(super) fn compile_op(
                             place: result.place,
                             structural_type: result.structural_type,
                             is_affine: result.multiplicity == StructuralMultiplicity::Affine,
-                            fields: compiled_fields.into_boxed_slice(),
+                            fields: CompiledMachinePoolsBuilder::range(
+                                &mut pools.record_fields,
+                                compiled_fields,
+                            ),
                         };
                     }
                     if !decl.owns_linear_claim
@@ -1161,14 +1289,17 @@ pub(super) fn compile_op(
                             field: parent_field,
                             result_place: result.place,
                             result_type: result.structural_type,
-                            result_qualifications: result.qualifications.clone().into_boxed_slice(),
+                            result_qualifications: CompiledMachinePoolsBuilder::push_slice(
+                                &mut pools.domains,
+                                &result.qualifications,
+                            ),
                             is_affine: result.multiplicity == StructuralMultiplicity::Affine,
                             kind,
                         };
                     }
                     if result.qualifications.is_empty()
                         && let Some(fields) =
-                            plain_scalar_record_fields(types, result.structural_type)
+                            plain_scalar_record_fields(types, result.structural_type, pools)
                     {
                         return CompiledOp::FastCopyScalarRecord {
                             source: *source,
@@ -1264,7 +1395,8 @@ pub(super) fn compile_op(
                             matches!(producer.kind, OperationKind::EstablishStructuralLocal {}),
                         ))
                     });
-                if let Some(fields) = plain_scalar_record_fields(types, expected_source_type) {
+                if let Some(fields) = plain_scalar_record_fields(types, expected_source_type, pools)
+                {
                     let parent_field = match (path.as_slice(), field) {
                         ([], None) if expected_destination_type == expected_source_type => {
                             Some(None)
@@ -2099,6 +2231,7 @@ pub(super) fn compile_fast_borrowed_call(
     program: &AdmittedTerminalProgram<'_>,
     compiled_program: &CompiledProgram,
     lookup_machine: &impl Fn(MachineId) -> Option<usize>,
+    pools: &mut CompiledMachinePoolsBuilder,
 ) -> Option<CompiledOp> {
     if !claim_transfers.is_empty()
         || !crash_continuations.is_empty()
@@ -2137,7 +2270,7 @@ pub(super) fn compile_fast_borrowed_call(
             && res.qualification_establishments.is_empty()
             && res.claims.is_empty() =>
         {
-            FastCallDestination::Structural(Box::new((**res).clone()))
+            FastCallDestination::Structural(pools.push_structural_result((**res).clone()))
         }
         _ => return None,
     };
@@ -2169,7 +2302,10 @@ pub(super) fn compile_fast_borrowed_call(
         structural_args.push(FastStructuralArg {
             place: arg.place,
             expected_type: param.structural_type,
-            required_qualifications: param.qualifications.clone().into_boxed_slice(),
+            required_qualifications: CompiledMachinePoolsBuilder::push_slice(
+                &mut pools.domains,
+                &param.qualifications,
+            ),
             kind,
         });
     }
@@ -2188,17 +2324,21 @@ pub(super) fn compile_fast_borrowed_call(
     }
     Some(CompiledOp::FastBorrowedCall {
         callee_idx,
-        scalar_args: scalar_args.into_boxed_slice(),
-        structural_args: structural_args.into_boxed_slice(),
+        scalar_args: CompiledMachinePoolsBuilder::range(&mut pools.slot_indices, scalar_args),
+        structural_args: CompiledMachinePoolsBuilder::range(
+            &mut pools.structural_args,
+            structural_args,
+        ),
         dst,
     })
 }
 
 pub(super) fn compile_fast_cleanup_actions(
     actions: &[terminal_psi::TerminalAffineCleanupAction],
-) -> Option<Box<[FastCleanupAction]>> {
+    pools: &mut CompiledMachinePoolsBuilder,
+) -> Option<VmPoolRange> {
     if actions.is_empty() {
-        return Some(Box::from([]));
+        return Some(VmPoolRange::EMPTY);
     }
     let mut compiled = Vec::with_capacity(actions.len());
     for action in actions {
@@ -2213,7 +2353,10 @@ pub(super) fn compile_fast_cleanup_actions(
             | terminal_psi::TerminalAffineCleanupAction::InvokeOwned(_) => return None,
         }
     }
-    Some(compiled.into_boxed_slice())
+    Some(CompiledMachinePoolsBuilder::range(
+        &mut pools.cleanups,
+        compiled,
+    ))
 }
 
 pub(super) fn record_field_structural_type(
@@ -2288,7 +2431,8 @@ pub(super) fn plain_scalar_record_fields(
         terminal_psi::StructuralTypeDeclaration,
     >,
     record_type: StructuralTypeId,
-) -> Option<Box<[StructuralFieldId]>> {
+    pools: &mut CompiledMachinePoolsBuilder,
+) -> Option<VmPoolRange> {
     let decl = types.get(&record_type)?;
     if decl.quotient_carrier.is_some() || decl.owns_linear_claim {
         return None;
@@ -2317,7 +2461,10 @@ pub(super) fn plain_scalar_record_fields(
     if result.is_empty() {
         return None;
     }
-    Some(result.into_boxed_slice())
+    Some(CompiledMachinePoolsBuilder::range(
+        &mut pools.field_ids,
+        result,
+    ))
 }
 
 fn is_plain_inline_value_type(
@@ -2766,16 +2913,17 @@ pub(super) fn compile_fast_edge(
         terminal_psi::StructuralTypeDeclaration,
     >,
     find_block_idx: &impl Fn(BlockId) -> Option<usize>,
-    block_scalar_params: &[Box<[(usize, ScalarType)]>],
+    block_scalar_params: &[VmPoolRange],
     block_scalar_params_dense: &[bool],
-    block_retire_places: &[(Box<[PlaceId]>, bool)],
+    block_retire_places: &[(VmPoolRange, bool)],
+    pools: &mut CompiledMachinePoolsBuilder,
 ) -> Option<FastEdge> {
     if !machine.block_entry_claims.is_empty() {
         return None;
     }
-    let fast_cleanups = compile_fast_cleanup_actions(cleanup_actions)?;
+    let fast_cleanups = compile_fast_cleanup_actions(cleanup_actions, pools)?;
     let target_block = find_block_idx(target)?;
-    let (retire_places, retire_has_primitive_locals) = &block_retire_places[target_block];
+    let &(retire_places, retire_has_primitive_locals) = &block_retire_places[target_block];
     if !block_scalar_params_dense[target_block] {
         return None;
     }
@@ -2811,7 +2959,10 @@ pub(super) fn compile_fast_edge(
             arg_place: arg.place,
             param_place: param.place,
             expected_type: param.structural_type,
-            required_qualifications: param.qualifications.clone().into_boxed_slice(),
+            required_qualifications: CompiledMachinePoolsBuilder::push_slice(
+                &mut pools.domains,
+                &param.qualifications,
+            ),
             kind,
         });
     }
@@ -2830,26 +2981,26 @@ pub(super) fn compile_fast_edge(
         }
     }
 
-    let param_slots = block_scalar_params[target_block].clone();
-    let has_self_rebind =
-        param_slots
-            .iter()
-            .enumerate()
-            .any(|(param_position, &(param_slot, _))| {
-                param_slot != arg_slots[param_position]
-                    && arg_slots[param_position + 1..].contains(&param_slot)
-            });
+    let param_slots = block_scalar_params[target_block];
+    let has_self_rebind = param_slots
+        .slice(pools.param_slots.values().as_slice())
+        .iter()
+        .enumerate()
+        .any(|(param_position, &(param_slot, _))| {
+            param_slot != arg_slots[param_position]
+                && arg_slots[param_position + 1..].contains(&param_slot)
+        });
 
     Some(FastEdge {
         edge,
         target_id: target,
         target_block_idx: target_block,
-        arg_slots: arg_slots.into_boxed_slice(),
+        arg_slots: CompiledMachinePoolsBuilder::range(&mut pools.slot_indices, arg_slots),
         param_slots,
         has_self_rebind,
-        rebind_places: rebind_places.into_boxed_slice(),
-        retire_places: retire_places.clone(),
-        retire_has_primitive_locals: *retire_has_primitive_locals,
+        rebind_places: CompiledMachinePoolsBuilder::range(&mut pools.edge_rebinds, rebind_places),
+        retire_places,
+        retire_has_primitive_locals,
         cleanup_actions: fast_cleanups,
         records_retired_homes: machine
             .result
@@ -2868,11 +3019,12 @@ pub(super) fn compile_terminator(
         terminal_psi::StructuralTypeDeclaration,
     >,
     find_block_idx: &impl Fn(BlockId) -> Option<usize>,
-    block_scalar_params: &[Box<[(usize, ScalarType)]>],
+    block_scalar_params: &[VmPoolRange],
     block_scalar_params_dense: &[bool],
-    block_retire_places: &[(Box<[PlaceId]>, bool)],
+    block_retire_places: &[(VmPoolRange, bool)],
     has_primitive_locals: bool,
     return_type_is_claim_free: bool,
+    pools: &mut CompiledMachinePoolsBuilder,
 ) -> CompiledTerminator {
     match terminator {
         Terminator::Jump {
@@ -2897,6 +3049,7 @@ pub(super) fn compile_terminator(
                 block_scalar_params,
                 block_scalar_params_dense,
                 block_retire_places,
+                pools,
             ) {
                 return CompiledTerminator::FastJump(fast);
             }
@@ -2921,6 +3074,7 @@ pub(super) fn compile_terminator(
                     block_scalar_params,
                     block_scalar_params_dense,
                     block_retire_places,
+                    pools,
                 )
                 && let Some(false_edge) = compile_fast_edge(
                     when_false.edge,
@@ -2936,6 +3090,7 @@ pub(super) fn compile_terminator(
                     block_scalar_params,
                     block_scalar_params_dense,
                     block_retire_places,
+                    pools,
                 )
             {
                 return CompiledTerminator::FastConditional {
@@ -2950,7 +3105,7 @@ pub(super) fn compile_terminator(
             cleanup_actions,
             ..
         } => {
-            if let Some(fast_cleanups) = compile_fast_cleanup_actions(cleanup_actions)
+            if let Some(fast_cleanups) = compile_fast_cleanup_actions(cleanup_actions, pools)
                 && let TerminalMachineResult::Scalar(expected) = &machine.result
                 && let Some(value_slot) = ScalarSlots::dense_index(*value)
             {
@@ -2966,7 +3121,7 @@ pub(super) fn compile_terminator(
             cleanup_actions, ..
         } => {
             if matches!(machine.result, TerminalMachineResult::Unit)
-                && let Some(fast_cleanups) = compile_fast_cleanup_actions(cleanup_actions)
+                && let Some(fast_cleanups) = compile_fast_cleanup_actions(cleanup_actions, pools)
             {
                 return CompiledTerminator::FastReturnUnit {
                     has_primitive_locals,
@@ -2989,16 +3144,22 @@ pub(super) fn compile_terminator(
                 && types.get(&signature.structural_type).is_some_and(|decl| {
                     !matches!(decl.shape, StructuralTypeShape::Reference { .. })
                 })
-                && let Some(fast_cleanups) = compile_fast_cleanup_actions(cleanup_actions)
-                && !fast_cleanups.iter().any(|action| match action {
-                    FastCleanupAction::DiscardRoot(place)
-                    | FastCleanupAction::RetireHome(place) => *place == *source,
-                })
+                && let Some(fast_cleanups) = compile_fast_cleanup_actions(cleanup_actions, pools)
+                && !fast_cleanups
+                    .slice(pools.cleanups.values().as_slice())
+                    .iter()
+                    .any(|action| match action {
+                        FastCleanupAction::DiscardRoot(place)
+                        | FastCleanupAction::RetireHome(place) => *place == *source,
+                    })
             {
                 return CompiledTerminator::FastReturnStructural {
                     source: *source,
                     expected_type: signature.structural_type,
-                    expected_qualifications: signature.qualifications.clone().into_boxed_slice(),
+                    expected_qualifications: CompiledMachinePoolsBuilder::push_slice(
+                        &mut pools.domains,
+                        &signature.qualifications,
+                    ),
                     multiplicity: signature.multiplicity,
                     has_primitive_locals,
                     cleanup_actions: fast_cleanups,

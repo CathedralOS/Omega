@@ -257,7 +257,7 @@ fn vm_checks_the_call_and_continuation_even_on_a_recursive_edge() {
     let compiled = CompiledProgram::compile(&program);
     let checked = compiled.machine(&program, 0).unwrap();
     assert!(matches!(
-        checked.blocks[0].ops[0],
+        checked.blocks[0].ops.slice(&checked.pools.ops)[0],
         CompiledOp::PureScalarCall { callee_idx: 0, .. }
     ));
     assert!(compiled.machines[1].get().is_none());
@@ -270,31 +270,37 @@ fn vm_checks_the_call_and_continuation_even_on_a_recursive_edge() {
     };
     reject(|code| code.id = MachineId::new(2).unwrap());
     reject(|code| code.entry_block_id = BlockId::new(2).unwrap());
-    reject(|code| code.blocks.clear());
-    reject(|code| code.blocks[0].ops.clear());
+    reject(|code| code.blocks = std::sync::Arc::from([]));
     reject(|code| {
-        code.blocks[0].ops[0] = CompiledOp::BooleanConstant {
+        std::sync::Arc::get_mut(&mut code.blocks).unwrap()[0].ops = VmPoolRange::EMPTY;
+    });
+    reject(|code| {
+        let ops = std::sync::Arc::get_mut(&mut code.pools.ops).unwrap();
+        ops[0] = CompiledOp::BooleanConstant {
             width: semantic_vocabulary::BooleanWidth::BYTE,
             dst: 0,
             value: true,
         }
     });
     reject(|code| {
-        let CompiledOp::PureScalarCall { callee_idx, .. } = &mut code.blocks[0].ops[0] else {
+        let ops = std::sync::Arc::get_mut(&mut code.pools.ops).unwrap();
+        let CompiledOp::PureScalarCall { callee_idx, .. } = &mut ops[0] else {
             unreachable!()
         };
         *callee_idx = 1;
     });
     reject(|code| {
-        let CompiledOp::PureScalarCall { dst, .. } = &mut code.blocks[0].ops[0] else {
+        let ops = std::sync::Arc::get_mut(&mut code.pools.ops).unwrap();
+        let CompiledOp::PureScalarCall { dst, .. } = &mut ops[0] else {
             unreachable!()
         };
         *dst = Some((1, ValueId::new(2).unwrap()));
     });
     reject(|code| {
-        code.blocks[0].terminator = CompiledTerminator::FastReturnUnit {
+        let blocks = std::sync::Arc::get_mut(&mut code.blocks).unwrap();
+        blocks[0].terminator = CompiledTerminator::FastReturnUnit {
             has_primitive_locals: false,
-            cleanup_actions: Box::from([]),
+            cleanup_actions: VmPoolRange::EMPTY,
         }
     });
 
@@ -577,24 +583,27 @@ fn fast_edge_distinguishes_self_rebind_swap_from_direct_binding() {
         assert!(control::CheckedMachine::check(&module, 0, code).is_none());
     };
     reject(|code| {
-        let CompiledTerminator::FastJump(edge) = &mut code.blocks[0].terminator else {
+        let blocks = std::sync::Arc::get_mut(&mut code.blocks).unwrap();
+        let CompiledTerminator::FastJump(edge) = &mut blocks[0].terminator else {
             unreachable!()
         };
         edge.target_block_idx = 2;
     });
     reject(|code| {
+        let blocks = std::sync::Arc::get_mut(&mut code.blocks).unwrap();
         let CompiledTerminator::FastConditional {
             when_true,
             when_false,
             ..
-        } = &mut code.blocks[1].terminator
+        } = &mut blocks[1].terminator
         else {
             unreachable!()
         };
         std::mem::swap(when_true, when_false);
     });
     reject(|code| {
-        let CompiledTerminator::FastConditional { cond_slot, .. } = &mut code.blocks[1].terminator
+        let blocks = std::sync::Arc::get_mut(&mut code.blocks).unwrap();
+        let CompiledTerminator::FastConditional { cond_slot, .. } = &mut blocks[1].terminator
         else {
             unreachable!()
         };
@@ -700,7 +709,7 @@ fn fast_return_rejects_mismatched_scalar_type_and_result_kind() {
     ));
     let compiled = CompiledProgram::compile(&program);
     let mut tampered = compiled.compile_machine(&program, 1);
-    match &mut tampered.blocks[0].terminator {
+    match &mut std::sync::Arc::get_mut(&mut tampered.blocks).unwrap()[0].terminator {
         CompiledTerminator::FastReturnScalar { expected_type, .. } => {
             assert_eq!(*expected_type, ScalarType::Integer(u64_ty()));
             *expected_type = ScalarType::Boolean;
@@ -835,7 +844,10 @@ fn integer_constant_rejects_out_of_range_literal_on_fast_and_slow_paths() {
     ));
     let compiled = CompiledProgram::compile(&program);
     assert!(matches!(
-        compiled.machine(&program, 0).unwrap().blocks[0].ops[0],
+        {
+            let machine = compiled.machine(&program, 0).unwrap();
+            &machine.blocks[0].ops.slice(&machine.pools.ops)[0]
+        },
         CompiledOp::Generic
     ));
     let mut execution =
@@ -998,7 +1010,8 @@ fn fast_record_paths_enforce_write_only_read_and_linear_store_custody() {
         None,
     ));
     let compiled = CompiledProgram::compile(&program);
-    let ops = &compiled.machine(&program, 0).unwrap().blocks[0].ops;
+    let machine = compiled.machine(&program, 0).unwrap();
+    let ops = machine.blocks[0].ops.slice(&machine.pools.ops);
     assert!(matches!(ops[0], CompiledOp::Generic));
     assert!(matches!(ops[1], CompiledOp::Generic));
     assert!(matches!(ops[2], CompiledOp::Generic));
@@ -1431,29 +1444,30 @@ fn fast_scalar_record_lifecycle_and_structural_call_match_semantics() {
     ));
     let compiled = CompiledProgram::compile(&program);
     let main_compiled = compiled.machine(&program, 0).unwrap();
+    let main_ops = main_compiled.blocks[0].ops.slice(&main_compiled.pools.ops);
     assert!(matches!(
-        main_compiled.blocks[0].ops[3],
+        main_ops[3],
         CompiledOp::FastEstablishStructuralLocal {
             is_affine: true,
             ..
         }
     ));
     assert!(matches!(
-        main_compiled.blocks[0].ops[4],
+        main_ops[4],
         CompiledOp::FastEstablishScalarRecord {
             is_affine: true,
             ..
         }
     ));
     assert!(matches!(
-        main_compiled.blocks[0].ops[5],
+        main_ops[5],
         CompiledOp::FastStoreScalarRecord {
             source_is_affine: true,
             ..
         }
     ));
     assert!(matches!(
-        main_compiled.blocks[0].ops[6],
+        main_ops[6],
         CompiledOp::FastBorrowedCall {
             dst: FastCallDestination::Structural(_),
             ..
@@ -1764,22 +1778,23 @@ fn fast_establish_scalar_case_and_store_plain_inline_into_nested_record_and_arra
     ));
     let compiled = CompiledProgram::compile(&program);
     let main_compiled = compiled.machine(&program, 0).unwrap();
+    let main_ops = main_compiled.blocks[0].ops.slice(&main_compiled.pools.ops);
     assert!(matches!(
-        main_compiled.blocks[0].ops[2],
+        main_ops[2],
         CompiledOp::FastEstablishScalarCase {
             is_affine: true,
             ..
         }
     ));
     assert!(matches!(
-        main_compiled.blocks[0].ops[3],
+        main_ops[3],
         CompiledOp::FastStorePlainInline {
             source_is_affine: true,
             ..
         }
     ));
     assert!(matches!(
-        main_compiled.blocks[0].ops[5],
+        main_ops[5],
         CompiledOp::FastRecordFieldStore { .. }
     ));
 

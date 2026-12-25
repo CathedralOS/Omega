@@ -318,9 +318,7 @@ impl BoundaryStorageInputs {
                         .get(&key)
                         .or_else(|| raw_cells.get(&key))
                     {
-                        if !cell.owner.shares_backing(owner)
-                            || !std::rc::Rc::ptr_eq(&cell.backing, backing)
-                        {
+                        if !cell.owner.shares_backing(owner) || !cell.backing.ptr_eq(backing) {
                             return Err(malformed());
                         }
                     } else {

@@ -1,21 +1,23 @@
 // Binds overlaid scalar fields in a record to a shared bit-vector backing so writes through one field are visible through overlapping sibling fields, while copied records get a fresh backing.
 
 use super::primitive_storage::encoding::{decode, encode, encoded_bit_width};
-use super::scalar_storage::{ScalarCell, ScalarStorageRows};
+use super::scalar_storage::{
+    ScalarBackingInner, ScalarCell, ScalarStorageRows, TerminalScalarBackingHandle,
+};
+use crate::TerminalEffectRejection;
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::{StructuralScalarRuntimeField, TerminalScalarValue};
-use crate::{TerminalEffectRejection, TerminalScalarBacking};
 use psi_target_layouts::OverlayField;
 use std::{cell::RefCell, rc::Rc};
 
 #[derive(Debug)]
-struct OverlayScalar {
+pub(crate) struct OverlayScalar {
     field: OverlayField,
     bits: Rc<RefCell<Vec<bool>>>, // Shared across every field in one overlay group; indexed by `field.bits`.
 }
 
-impl TerminalScalarBacking for OverlayScalar {
-    fn read(&self) -> Result<TerminalScalarValue, TerminalEffectRejection> {
+impl OverlayScalar {
+    pub(crate) fn read(&self) -> Result<TerminalScalarValue, TerminalEffectRejection> {
         let expected_bits = encoded_bit_width(self.field.scalar)
             .map(usize::from)
             .ok_or_else(|| TerminalEffectRejection::new("invalid overlay field representation"))?;
@@ -38,7 +40,7 @@ impl TerminalScalarBacking for OverlayScalar {
             .map_err(|_| TerminalEffectRejection::new("invalid overlay field representation"))
     }
 
-    fn write(&self, value: TerminalScalarValue) -> Result<(), TerminalEffectRejection> {
+    pub(crate) fn write(&self, value: TerminalScalarValue) -> Result<(), TerminalEffectRejection> {
         let expected_bits = encoded_bit_width(self.field.scalar)
             .map(usize::from)
             .ok_or_else(|| TerminalEffectRejection::new("invalid overlay field write"))?;
@@ -122,8 +124,9 @@ impl ScalarStorageRows<StructuralScalarRuntimeField> {
             let cell = StructuralScalarRuntimeField::member(key.parent.clone(), field.field);
             let value = self.get(&cell).ok_or(malformed())?;
             if let ScalarCell::Resident { backing, .. } = value {
-                let backing: &dyn std::any::Any = backing.as_ref();
-                let view = backing.downcast_ref::<OverlayScalar>().ok_or(malformed())?;
+                let ScalarBackingInner::Overlay(view) = backing.inner() else {
+                    return Err(malformed());
+                };
                 if view.field != *field
                     || inherited
                         .as_ref()
@@ -173,7 +176,7 @@ impl ScalarStorageRows<StructuralScalarRuntimeField> {
             if matches!(value, ScalarCell::Local(_)) {
                 *value = ScalarCell::Resident {
                     scalar_type: field.scalar,
-                    backing: Rc::new(OverlayScalar {
+                    backing: TerminalScalarBackingHandle::overlay(OverlayScalar {
                         field: field.clone(),
                         bits: backing.clone(),
                     }),
@@ -189,8 +192,14 @@ impl ScalarCell {
         let Self::Resident { backing, .. } = self else {
             return None;
         };
-        let backing: &dyn std::any::Any = backing.as_ref();
-        Some(&backing.downcast_ref::<OverlayScalar>()?.field)
+        match backing.inner() {
+            ScalarBackingInner::Overlay(view) => Some(&view.field),
+            ScalarBackingInner::GuestHome(_)
+            | ScalarBackingInner::ComponentView(_)
+            | ScalarBackingInner::CheckedReference(_)
+            | ScalarBackingInner::Invocation(_)
+            | ScalarBackingInner::External(_) => None,
+        }
     }
 }
 

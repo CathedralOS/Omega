@@ -41,6 +41,7 @@ impl TerminalExecution<'_> {
     pub(crate) fn try_execute_compiled_op(
         &mut self,
         compiled_op: &CompiledOp,
+        pools: &CompiledMachinePools,
         program: &AdmittedTerminalProgram<'_>,
     ) -> Result<Option<OperationFlow>, TerminalInterpretError> {
         match compiled_op {
@@ -317,7 +318,12 @@ impl TerminalExecution<'_> {
                 callee_idx,
                 args,
                 dst,
-            } => self.exec_pure_scalar_call(*callee_idx, args, *dst, program),
+            } => self.exec_pure_scalar_call(
+                *callee_idx,
+                args.slice(&pools.slot_indices),
+                *dst,
+                program,
+            ),
             CompiledOp::FastBorrowedCall {
                 callee_idx,
                 scalar_args,
@@ -325,9 +331,10 @@ impl TerminalExecution<'_> {
                 dst,
             } => self.exec_fast_borrowed_call(
                 *callee_idx,
-                scalar_args,
-                structural_args,
+                scalar_args.slice(&pools.slot_indices),
+                structural_args.slice(&pools.structural_args),
                 dst,
+                pools,
                 program,
             ),
             CompiledOp::FastEstablishScalarRecord {
@@ -335,7 +342,12 @@ impl TerminalExecution<'_> {
                 structural_type,
                 is_affine,
                 fields,
-            } => self.exec_fast_establish_scalar_record(place, structural_type, is_affine, fields),
+            } => self.exec_fast_establish_scalar_record(
+                place,
+                structural_type,
+                is_affine,
+                fields.slice(&pools.record_fields),
+            ),
             CompiledOp::FastSharedDescriptorCopy {
                 source,
                 expected_source_type,
@@ -351,7 +363,7 @@ impl TerminalExecution<'_> {
                 field,
                 result_place,
                 result_type,
-                result_qualifications,
+                result_qualifications.slice(&pools.domains),
                 is_affine,
                 kind,
             ),
@@ -370,7 +382,7 @@ impl TerminalExecution<'_> {
                 result_place,
                 result_type,
                 is_affine,
-                fields,
+                fields.slice(&pools.field_ids),
             ),
             CompiledOp::FastStoreScalarRecord {
                 destination,
@@ -391,7 +403,7 @@ impl TerminalExecution<'_> {
                 is_vacant,
                 destination_is_affine,
                 source_is_affine,
-                fields,
+                fields.slice(&pools.field_ids),
             ),
             CompiledOp::FastByteSequenceSubslice {
                 source,

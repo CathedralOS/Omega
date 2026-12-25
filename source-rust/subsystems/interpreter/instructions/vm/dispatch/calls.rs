@@ -188,9 +188,10 @@ impl TerminalExecution<'_> {
             return Err(malformed());
         }
         let callee = program.compiled_machine(callee_idx)?;
-        if args.len() != callee.scalar_params.len() {
+        if args.len() != callee.scalar_params.len as usize {
             return Ok(None);
         }
+        let callee_scalar_params = callee.scalar_params.slice(&callee.pools.param_slots);
         if self.next_operation.checked_add(1).is_none() {
             return Err(malformed());
         }
@@ -204,7 +205,7 @@ impl TerminalExecution<'_> {
             let mut inline: [Option<TerminalScalarValue>; 8] = [const { None }; 8];
             for (slot_out, (&arg_slot, &(_, expected_ty))) in inline[..args.len()]
                 .iter_mut()
-                .zip(args.iter().zip(callee.scalar_params.iter()))
+                .zip(args.iter().zip(callee_scalar_params.iter()))
             {
                 let Some(val) = self.values.get_dense(arg_slot) else {
                     return Ok(None);
@@ -216,8 +217,7 @@ impl TerminalExecution<'_> {
             }
             let mut budget = self.reserve_cell_budget(1 + args.len())?;
             self.suspend_with_funded(result, Vec::new(), &mut budget)?;
-            for ((param_slot, _), slot_in) in callee
-                .scalar_params
+            for ((param_slot, _), slot_in) in callee_scalar_params
                 .iter()
                 .zip(inline[..args.len()].iter_mut())
             {
@@ -228,7 +228,7 @@ impl TerminalExecution<'_> {
             }
         } else {
             let mut arg_vals = Vec::with_capacity(args.len());
-            for (&arg_slot, &(_, expected_ty)) in args.iter().zip(callee.scalar_params.iter()) {
+            for (&arg_slot, &(_, expected_ty)) in args.iter().zip(callee_scalar_params.iter()) {
                 let Some(val) = self.values.get_dense(arg_slot) else {
                     return Ok(None);
                 };
@@ -239,7 +239,7 @@ impl TerminalExecution<'_> {
             }
             let mut budget = self.reserve_cell_budget(1 + args.len())?;
             self.suspend_with_funded(result, Vec::new(), &mut budget)?;
-            for ((param_slot, _), val) in callee.scalar_params.iter().zip(arg_vals) {
+            for ((param_slot, _), val) in callee_scalar_params.iter().zip(arg_vals) {
                 self.values
                     .set_dense_funded(*param_slot, val, &mut budget)?;
             }
@@ -257,6 +257,7 @@ impl TerminalExecution<'_> {
         scalar_args: &[usize],
         structural_args: &[FastStructuralArg],
         dst: &FastCallDestination,
+        pools: &CompiledMachinePools,
         program: &AdmittedTerminalProgram<'_>,
     ) -> Result<Option<OperationFlow>, TerminalInterpretError> {
         if self.call_observations.is_some()
@@ -271,7 +272,8 @@ impl TerminalExecution<'_> {
             return Err(malformed());
         }
         let callee = program.compiled_machine(callee_idx)?;
-        if scalar_args.len() != callee.scalar_params.len()
+        let callee_scalar_params = callee.scalar_params.slice(&callee.pools.param_slots);
+        if scalar_args.len() != callee_scalar_params.len()
             || structural_args.len() != callee.structural_params.len()
         {
             return Ok(None);
@@ -290,7 +292,7 @@ impl TerminalExecution<'_> {
                 let Some(binding) = self.fast_borrowed_binding(
                     arg.place,
                     arg.expected_type,
-                    &arg.required_qualifications,
+                    arg.required_qualifications.slice(&pools.domains),
                     arg.kind,
                 ) else {
                     return Ok(None);
@@ -304,7 +306,7 @@ impl TerminalExecution<'_> {
                 let Some(binding) = self.fast_borrowed_binding(
                     arg.place,
                     arg.expected_type,
-                    &arg.required_qualifications,
+                    arg.required_qualifications.slice(&pools.domains),
                     arg.kind,
                 ) else {
                     return Ok(None);
@@ -318,7 +320,7 @@ impl TerminalExecution<'_> {
         if scalar_args.len() <= 8 {
             for (slot_out, (&arg_slot, &(_, expected_ty))) in staged_scalars[..scalar_args.len()]
                 .iter_mut()
-                .zip(scalar_args.iter().zip(callee.scalar_params.iter()))
+                .zip(scalar_args.iter().zip(callee_scalar_params.iter()))
             {
                 let Some(val) = self.values.get_dense(arg_slot) else {
                     return Ok(None);
@@ -331,7 +333,7 @@ impl TerminalExecution<'_> {
         } else {
             overflow_scalars.reserve(scalar_args.len());
             for (&arg_slot, &(_, expected_ty)) in
-                scalar_args.iter().zip(callee.scalar_params.iter())
+                scalar_args.iter().zip(callee_scalar_params.iter())
             {
                 let Some(val) = self.values.get_dense(arg_slot) else {
                     return Ok(None);
@@ -345,7 +347,8 @@ impl TerminalExecution<'_> {
         let call_result = match dst {
             FastCallDestination::Unit => SuspendedCallResult::Unit,
             FastCallDestination::Scalar { id, .. } => SuspendedCallResult::Scalar(*id),
-            FastCallDestination::Structural(result) => {
+            FastCallDestination::Structural(result_index) => {
+                let result = &pools.structural_results[*result_index as usize];
                 if self.structural_values.contains_key(&result.place)
                     || self.scalar_array_values.contains_key(&result.place)
                     || self.byte_sequence_values.contains_key(&result.place)
@@ -359,7 +362,7 @@ impl TerminalExecution<'_> {
                     return Ok(None);
                 }
                 SuspendedCallResult::Structural {
-                    result: (**result).clone(),
+                    result: result.clone(),
                     opened_owner: None,
                     claim_origin: crate::engine::execution::ResultClaimOrigin::CalleeReturn,
                     expected_reference_backings: Default::default(),
@@ -443,8 +446,7 @@ impl TerminalExecution<'_> {
             }
         }
         if scalar_args.len() <= 8 {
-            for ((param_slot, _), slot_in) in callee
-                .scalar_params
+            for ((param_slot, _), slot_in) in callee_scalar_params
                 .iter()
                 .zip(staged_scalars[..scalar_args.len()].iter_mut())
             {
@@ -454,7 +456,7 @@ impl TerminalExecution<'_> {
                 }
             }
         } else {
-            for ((param_slot, _), val) in callee.scalar_params.iter().zip(overflow_scalars) {
+            for ((param_slot, _), val) in callee_scalar_params.iter().zip(overflow_scalars) {
                 self.values
                     .set_dense_funded(*param_slot, val, &mut budget)?;
             }

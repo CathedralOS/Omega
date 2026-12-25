@@ -180,14 +180,14 @@ fn warm_row_needs_write_frame_override(
 pub struct MachineSlots {
     /// Sorted by machine. The second field is the machine's position in
     /// `module.machines`.
-    by_id: Box<[(MachineId, usize)]>,
+    by_id: Arc<[(MachineId, usize)]>,
     /// One-based slots, with zero for gaps. An empty slice selects binary search.
-    dense_handles: Box<[u32]>,
+    dense_handles: Arc<[u32]>,
 }
 
 impl MachineSlots {
     pub fn new(module: &TerminalModule) -> Result<Self, DescriptorGraphError> {
-        let mut by_id: Box<[(MachineId, usize)]> = module
+        let mut by_id: Vec<(MachineId, usize)> = module
             .machines
             .iter()
             .enumerate()
@@ -204,18 +204,18 @@ impl MachineSlots {
         // binary search over `by_id` to avoid oversized allocations on sparse IDs.
         let max_id = by_id.last().map_or(0, |(id, _)| id.get());
         let dense_limit = by_id.len().saturating_mul(4).saturating_add(64) as u64;
-        let dense_handles =
+        let dense_handles: Arc<[u32]> =
             if !by_id.is_empty() && max_id <= dense_limit && u32::try_from(by_id.len()).is_ok() {
                 let mut table = vec![0u32; max_id as usize + 1];
                 for &(id, slot) in &by_id {
                     table[id.get() as usize] = (slot + 1) as u32;
                 }
-                table.into_boxed_slice()
+                Arc::from(table)
             } else {
-                Box::default()
+                Arc::from([])
             };
         Ok(Self {
-            by_id,
+            by_id: Arc::from(by_id),
             dense_handles,
         })
     }
@@ -277,15 +277,15 @@ type ZeroedCaseRows = Vec<(Vec<DescriptorPathSegment>, StructuralCaseId)>;
 pub(crate) struct ReusableZeroedCases {
     types: crate::descriptor_lifetimes::locations::ReusableStructuralTypeIndex,
     #[cfg(test)]
-    by_position: Box<[OnceLock<ZeroedCaseRows>]>,
-    has_cases: Box<[OnceLock<bool>]>,
+    by_position: Arc<[OnceLock<ZeroedCaseRows>]>,
+    has_cases: Arc<[OnceLock<bool>]>,
 }
 
 pub(crate) struct ZeroedCases<'m> {
     types: StructuralTypeIndex<'m>,
     #[cfg(test)]
-    by_position: Box<[OnceLock<ZeroedCaseRows>]>,
-    has_cases: Box<[OnceLock<bool>]>,
+    by_position: Arc<[OnceLock<ZeroedCaseRows>]>,
+    has_cases: Arc<[OnceLock<bool>]>,
 }
 
 impl<'m> ZeroedCases<'m> {
@@ -422,7 +422,7 @@ impl SharedDescriptorMachine {
 }
 
 enum SharedCallees {
-    Inline(Box<[MachineId]>),
+    Inline(Arc<[MachineId]>),
     Seeded(Arc<[MachineId]>),
 }
 
@@ -500,7 +500,7 @@ pub struct DescriptorRowFamily {
     identity: RowFamilyIdentity, // Bumped on slot invalidation so stale summaries are rejected.
     slot_kind: DescriptorSlotKind, // Slot kind shared by every row in `by_slot`.
     types_len: usize,            // Guards `entry_state_cell` against mismatched type tables.
-    by_slot: Box<[OnceLock<SharedRowResult>]>, // Indexed by position in `module.machines`.
+    by_slot: Arc<[OnceLock<SharedRowResult>]>, // Indexed by position in `module.machines`.
 }
 
 impl DescriptorRowFamily {
@@ -527,9 +527,12 @@ impl DescriptorRowFamily {
         if slots.is_empty() {
             return;
         }
+        let Some(by_slot) = Arc::get_mut(&mut self.by_slot) else {
+            return;
+        };
         self.identity = RowFamilyIdentity::next();
         for &slot in slots {
-            if let Some(entry) = self.by_slot.get_mut(slot) {
+            if let Some(entry) = by_slot.get_mut(slot) {
                 *entry = OnceLock::new();
             }
         }
@@ -552,10 +555,13 @@ impl DescriptorRowFamily {
             self.invalidate_slots(slots);
             return;
         }
+        let Some(by_slot) = Arc::get_mut(&mut self.by_slot) else {
+            return;
+        };
         let mut any_changed = false;
         let mut new_defs: Vec<crate::descriptor_lifetimes::DescriptorLocation> = Vec::new();
         for &slot in slots {
-            let Some(entry) = self.by_slot.get_mut(slot) else {
+            let Some(entry) = by_slot.get_mut(slot) else {
                 continue;
             };
             let Some(machine) = module.machines.get(slot) else {
@@ -1038,13 +1044,13 @@ pub struct ModuleAnalyses<'m> {
     module: &'m TerminalModule,
     machine_slots: MachineSlots,
     /// The module's machines sorted by identity, as row adaptation reads them.
-    roster: Box<[&'m TerminalMachine]>,
+    roster: Arc<[&'m TerminalMachine]>,
     // Borrowed rows belong to this module. Rebinding a reusable bundle
     // must start with an empty index, even when machine IDs are unchanged.
     qualification_changes: OnceLock<crate::structural_qualifications::MachineChangesIndex>,
     zeroed_cases: ZeroedCases<'m>,
     /// Positions of bodies that contain a dynamic call, ascending.
-    dynamic_slots: OnceLock<Box<[usize]>>,
+    dynamic_slots: OnceLock<Arc<[usize]>>,
     clause_operations: OnceLock<Result<crate::closed_conformances::ClauseOperations, &'static str>>,
     rows: [OnceLock<DescriptorRowFamily>; SLOT_KINDS],
     /// Borrowed-storage dataflow summaries, shared by the analyses this bundle
@@ -1069,14 +1075,14 @@ pub struct ModuleAnalyses<'m> {
     /// The instantiated field and call types for each verified package use.
     package_sites: OnceLock<Result<crate::packages::CheckedPackageSites, &'static str>>,
     /// Indexed `module.proofs.assembly_linear_disposals` rows sorted by `MachineId`.
-    pub(crate) assembly_disposals: OnceLock<Box<[(MachineId, usize)]>>,
+    pub(crate) assembly_disposals: OnceLock<Arc<[(MachineId, usize)]>>,
     /// Pass-1 precomputed structural layout property bitmasks (`TYF_NO_PADDING`,
     /// `TYF_ALL_BITS_VALID`, `TYF_HAS_BORROWED_STORAGE`) indexed by dense
     /// declaration slot.
     layout_properties: OnceLock<crate::StructuralLayoutProperties>,
     /// Per-machine flag indexed by `module.machines` position: whether a callee
     /// accepts a writable parameter that can retain stored references.
-    callee_may_store: OnceLock<Box<[bool]>>,
+    callee_may_store: OnceLock<Arc<[bool]>>,
 }
 
 /// Owned, lifetime-free caches detached from a `ModuleAnalyses` so a caller
@@ -1086,7 +1092,7 @@ pub struct ReusableModuleAnalyses {
     tracks_native_addresses: bool,
     machine_slots: MachineSlots,
     zeroed_cases: ReusableZeroedCases,
-    dynamic_slots: OnceLock<Box<[usize]>>,
+    dynamic_slots: OnceLock<Arc<[usize]>>,
     rows: [OnceLock<DescriptorRowFamily>; SLOT_KINDS],
     descriptor_summaries: Option<crate::descriptors::dataflow::module_summaries::ReusableSummaries>,
     fences: crate::plain_affine::ReusableCallFences,
@@ -1096,9 +1102,9 @@ pub struct ReusableModuleAnalyses {
     clause_operations: OnceLock<Result<crate::closed_conformances::ClauseOperations, &'static str>>,
     callable_values: OnceLock<Result<CallableValueRows, CallableValuePreparationError>>,
     package_sites: OnceLock<Result<crate::packages::CheckedPackageSites, &'static str>>,
-    assembly_disposals: OnceLock<Box<[(MachineId, usize)]>>,
+    assembly_disposals: OnceLock<Arc<[(MachineId, usize)]>>,
     layout_properties: OnceLock<crate::StructuralLayoutProperties>,
-    callee_may_store: OnceLock<Box<[bool]>>,
+    callee_may_store: OnceLock<Arc<[bool]>>,
 }
 
 impl ReusableModuleAnalyses {
@@ -1121,7 +1127,7 @@ impl ReusableModuleAnalyses {
             return None;
         }
         let family = self.rows[kind_index(DescriptorSlotKind::BorrowedStorage)].get_mut()?;
-        let cell = family.by_slot.get_mut(slot)?;
+        let cell = Arc::get_mut(&mut family.by_slot)?.get_mut(slot)?;
         let matches = cell
             .get()
             .and_then(|res| res.as_ref().ok())
@@ -1137,7 +1143,7 @@ impl ReusableModuleAnalyses {
             SharedDescriptorMachine::Seeded(arc) => arc,
         };
         let callees: Arc<[MachineId]> = match shared.callees {
-            SharedCallees::Inline(boxed) => Arc::from(boxed),
+            SharedCallees::Inline(arc) => arc,
             SharedCallees::Seeded(arc) => arc,
         };
         let summary = self
@@ -1170,11 +1176,12 @@ impl<'m> ModuleAnalyses<'m> {
     /// Refuses a module that declares one machine identity twice.
     pub fn new(module: &'m TerminalModule) -> Result<Self, DescriptorGraphError> {
         let machine_slots = MachineSlots::new(module)?;
-        let roster = machine_slots
+        let roster: Vec<_> = machine_slots
             .by_id
             .iter()
             .map(|(_, slot)| &module.machines[*slot])
             .collect();
+        let roster = Arc::from(roster);
         Ok(Self {
             nominal_calls: &[],
             tracks_native_addresses: crate::storage::native_borrows::tracks_native_addresses(
@@ -1386,12 +1393,13 @@ impl<'m> ModuleAnalyses<'m> {
                 },
             ));
         }
-        let roster = carried
+        let roster: Vec<_> = carried
             .machine_slots
             .by_id
             .iter()
             .map(|(_, slot)| &module.machines[*slot])
             .collect();
+        let roster = Arc::from(roster);
         let dynamic_slots = if !any_mutated {
             carried.dynamic_slots
         } else {
@@ -1473,7 +1481,7 @@ impl<'m> ModuleAnalyses<'m> {
             .get_or_init(|| {
                 let rows = &self.module.proofs.assembly_linear_disposals;
                 if rows.is_empty() {
-                    return Vec::new().into_boxed_slice();
+                    return Arc::from([]);
                 }
                 let mut indexed: Vec<_> = rows
                     .iter()
@@ -1483,7 +1491,7 @@ impl<'m> ModuleAnalyses<'m> {
                 if indexed.len() > 1 && !indexed.is_sorted_by_key(|(machine, _)| *machine) {
                     indexed.sort_by_key(|(machine, _)| *machine);
                 }
-                indexed.into_boxed_slice()
+                Arc::from(indexed)
             })
             .as_ref()
     }
@@ -1774,7 +1782,7 @@ impl<'m> ModuleAnalyses<'m> {
 
         let affected_count = slots.iter().filter(|slot| slot.affected).count();
         let mut affected = Vec::with_capacity(affected_count);
-        for &(machine, slot) in &self.machine_slots.by_id {
+        for &(machine, slot) in self.machine_slots.by_id.iter() {
             if slots[slot].affected {
                 affected.push(machine);
             }
@@ -1927,7 +1935,7 @@ impl<'m> ModuleAnalyses<'m> {
             }
             Ok(SharedRow {
                 machine: SharedDescriptorMachine::Inline(machine),
-                callees: SharedCallees::Inline(callees.into_boxed_slice()),
+                callees: SharedCallees::Inline(Arc::from(callees)),
                 entry_state: OnceLock::new(),
             })
         })

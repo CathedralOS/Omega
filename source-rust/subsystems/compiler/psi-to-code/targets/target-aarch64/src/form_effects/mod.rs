@@ -18,30 +18,57 @@ use std::sync::OnceLock;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MissingRegister;
 
-pub(crate) struct FormEffectUnits {
-    pub sp_view: RegisterViewId,
-    // Every slice below is sorted and deduplicated by `RegisterUnitId`.
-    pub pc_units: Box<[RegisterUnitId]>,
-    pub sp_pc_units: Box<[RegisterUnitId]>,
-    pub sp_fpcr_units: Box<[RegisterUnitId]>,
-    pub fpcr_units: Box<[RegisterUnitId]>,
-    pub nzcv_units: Box<[RegisterUnitId]>,
-    pub floating_control_clobbers: Box<[RegisterUnitId]>,
-    pub float_policy_trapping_clobbers: Box<[RegisterUnitId]>,
-    pub float_policy_saturating_clobbers: Box<[RegisterUnitId]>,
-    pub ieee_float_clobbers: Box<[RegisterUnitId]>,
-    pub reg_access_read_clobbers: Box<[RegisterUnitId]>,
-    pub reg_access_write_clobbers: Box<[RegisterUnitId]>,
-    pub hosted_exit_linux_clobbers: Box<[RegisterUnitId]>,
-    pub hosted_exit_macos_clobbers: Box<[RegisterUnitId]>,
-    pub hosted_write_linux_clobbers: Box<[RegisterUnitId]>,
-    pub hosted_write_macos_clobbers: Box<[RegisterUnitId]>,
-    pub atomic_retry_clobbers: Box<[RegisterUnitId]>,
-    pub atomic_retry_compare_clobbers: Box<[RegisterUnitId]>,
-    pub atomic_compare_clobbers: Box<[RegisterUnitId]>,
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct UnitRange {
+    start: u16,
+    len: u16,
 }
 
-fn sorted_units_for(names: &[&str]) -> Box<[RegisterUnitId]> {
+impl UnitRange {
+    #[inline]
+    pub(crate) const fn from_parts(start: u16, len: u16) -> Self {
+        Self { start, len }
+    }
+
+    #[inline]
+    pub(crate) fn slice(self, units: &[RegisterUnitId]) -> &[RegisterUnitId] {
+        let start = self.start as usize;
+        &units[start..start + self.len as usize]
+    }
+}
+
+pub(crate) struct FormEffectUnits {
+    pub sp_view: RegisterViewId,
+    units: std::sync::Arc<[RegisterUnitId]>,
+    // Every range below is sorted and deduplicated by `RegisterUnitId`.
+    pub pc_units: UnitRange,
+    pub sp_pc_units: UnitRange,
+    pub sp_fpcr_units: UnitRange,
+    pub fpcr_units: UnitRange,
+    pub nzcv_units: UnitRange,
+    pub floating_control_clobbers: UnitRange,
+    pub float_policy_trapping_clobbers: UnitRange,
+    pub float_policy_saturating_clobbers: UnitRange,
+    pub ieee_float_clobbers: UnitRange,
+    pub reg_access_read_clobbers: UnitRange,
+    pub reg_access_write_clobbers: UnitRange,
+    pub hosted_exit_linux_clobbers: UnitRange,
+    pub hosted_exit_macos_clobbers: UnitRange,
+    pub hosted_write_linux_clobbers: UnitRange,
+    pub hosted_write_macos_clobbers: UnitRange,
+    pub atomic_retry_clobbers: UnitRange,
+    pub atomic_retry_compare_clobbers: UnitRange,
+    pub atomic_compare_clobbers: UnitRange,
+}
+
+impl FormEffectUnits {
+    #[inline]
+    pub(crate) fn slice(&self, range: UnitRange) -> &[RegisterUnitId] {
+        range.slice(&self.units)
+    }
+}
+
+fn push_sorted_units_for(pool: &mut Vec<RegisterUnitId>, names: &[&str]) -> UnitRange {
     let physical = crate::aarch64_physical_register_model_ref();
     let mut units = Vec::new();
     for &name in names {
@@ -54,37 +81,65 @@ fn sorted_units_for(names: &[&str]) -> Box<[RegisterUnitId]> {
         units.sort_unstable();
     }
     units.dedup();
-    units.into_boxed_slice()
+    let start = u16::try_from(pool.len()).expect("AArch64 unit pool start fits in u16");
+    let len = u16::try_from(units.len()).expect("AArch64 unit pool len fits in u16");
+    pool.extend_from_slice(&units);
+    UnitRange { start, len }
 }
 
 pub(crate) fn cached_units() -> &'static FormEffectUnits {
-    static CACHE: OnceLock<FormEffectUnits> = OnceLock::new();
-    CACHE.get_or_init(|| {
+    static UNITS: OnceLock<FormEffectUnits> = OnceLock::new();
+    UNITS.get_or_init(|| {
         let physical = crate::aarch64_physical_register_model_ref();
         let sp_view = physical
             .view_named("sp")
             .expect("canonical AArch64 model declares sp")
             .id;
+        let mut pool = Vec::new();
+        let pc_units = push_sorted_units_for(&mut pool, &["pc"]);
+        let sp_pc_units = push_sorted_units_for(&mut pool, &["sp", "pc"]);
+        let sp_fpcr_units = push_sorted_units_for(&mut pool, &["sp", "fpcr"]);
+        let fpcr_units = push_sorted_units_for(&mut pool, &["fpcr"]);
+        let nzcv_units = push_sorted_units_for(&mut pool, &["nzcv"]);
+        let floating_control_clobbers = push_sorted_units_for(&mut pool, &["x9", "x16"]);
+        let float_policy_trapping_clobbers = push_sorted_units_for(&mut pool, &["q16", "nzcv"]);
+        let float_policy_saturating_clobbers =
+            push_sorted_units_for(&mut pool, &["q16", "q17", "nzcv"]);
+        let ieee_float_clobbers = push_sorted_units_for(&mut pool, &["q16", "q17", "q18"]);
+        let reg_access_read_clobbers = push_sorted_units_for(&mut pool, &["x9", "x15"]);
+        let reg_access_write_clobbers =
+            push_sorted_units_for(&mut pool, &["x9", "x10", "x11", "x15"]);
+        let hosted_exit_linux_clobbers = push_sorted_units_for(&mut pool, &["x0", "x8", "nzcv"]);
+        let hosted_exit_macos_clobbers = push_sorted_units_for(&mut pool, &["x0", "x16", "nzcv"]);
+        let hosted_write_linux_clobbers =
+            push_sorted_units_for(&mut pool, &["x0", "x1", "x2", "x8", "nzcv"]);
+        let hosted_write_macos_clobbers =
+            push_sorted_units_for(&mut pool, &["x0", "x1", "x2", "x16", "nzcv"]);
+        let atomic_retry_clobbers = push_sorted_units_for(&mut pool, &["x16", "x17"]);
+        let atomic_retry_compare_clobbers =
+            push_sorted_units_for(&mut pool, &["x16", "x17", "nzcv"]);
+        let atomic_compare_clobbers = push_sorted_units_for(&mut pool, &["nzcv"]);
         FormEffectUnits {
             sp_view,
-            pc_units: sorted_units_for(&["pc"]),
-            sp_pc_units: sorted_units_for(&["sp", "pc"]),
-            sp_fpcr_units: sorted_units_for(&["sp", "fpcr"]),
-            fpcr_units: sorted_units_for(&["fpcr"]),
-            nzcv_units: sorted_units_for(&["nzcv"]),
-            floating_control_clobbers: sorted_units_for(&["x9", "x16"]),
-            float_policy_trapping_clobbers: sorted_units_for(&["q16", "nzcv"]),
-            float_policy_saturating_clobbers: sorted_units_for(&["q16", "q17", "nzcv"]),
-            ieee_float_clobbers: sorted_units_for(&["q16", "q17", "q18"]),
-            reg_access_read_clobbers: sorted_units_for(&["x9", "x15"]),
-            reg_access_write_clobbers: sorted_units_for(&["x9", "x10", "x11", "x15"]),
-            hosted_exit_linux_clobbers: sorted_units_for(&["x0", "x8", "nzcv"]),
-            hosted_exit_macos_clobbers: sorted_units_for(&["x0", "x16", "nzcv"]),
-            hosted_write_linux_clobbers: sorted_units_for(&["x0", "x1", "x2", "x8", "nzcv"]),
-            hosted_write_macos_clobbers: sorted_units_for(&["x0", "x1", "x2", "x16", "nzcv"]),
-            atomic_retry_clobbers: sorted_units_for(&["x16", "x17"]),
-            atomic_retry_compare_clobbers: sorted_units_for(&["x16", "x17", "nzcv"]),
-            atomic_compare_clobbers: sorted_units_for(&["nzcv"]),
+            units: std::sync::Arc::from(pool),
+            pc_units,
+            sp_pc_units,
+            sp_fpcr_units,
+            fpcr_units,
+            nzcv_units,
+            floating_control_clobbers,
+            float_policy_trapping_clobbers,
+            float_policy_saturating_clobbers,
+            ieee_float_clobbers,
+            reg_access_read_clobbers,
+            reg_access_write_clobbers,
+            hosted_exit_linux_clobbers,
+            hosted_exit_macos_clobbers,
+            hosted_write_linux_clobbers,
+            hosted_write_macos_clobbers,
+            atomic_retry_clobbers,
+            atomic_retry_compare_clobbers,
+            atomic_compare_clobbers,
         }
     })
 }

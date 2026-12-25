@@ -1159,7 +1159,8 @@ fn slot_inventory_template_indexed<'t>(
     types
         .slot_inventory_cell(position, key)
         .get_or_init(|| {
-            compute_slot_inventory_template(kind, scope, types, structural_type).map(Box::new)
+            compute_slot_inventory_template(kind, scope, types, structural_type)
+                .map(std::sync::Arc::new)
         })
         .as_deref()
 }

@@ -258,7 +258,7 @@ mod tests {
                         NominalDeclarationIdentity::new(terminal_psi::TerminalIdentityIndex(
                             op as u32,
                         )),
-                        "operator::call()->unit".to_owned(),
+                        "operator::call()->unit".into(),
                         None,
                     )
                     .unwrap(),

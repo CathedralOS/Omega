@@ -10,13 +10,12 @@ use semantic_vocabulary::{
     BoundaryMachineId, CanonicalStructuralPathSegment, IntegerSign, IntegerType, IntegerValue,
     ScalarType,
 };
-use std::rc::Rc;
 use target_vocabulary::NormalizedForeignCallBinding;
 use terminal_interpreter::{
     TerminalEffect, TerminalEffectHandler, TerminalEffectRejection, TerminalEffectResult,
     TerminalImportAdapter, TerminalImportSignature, TerminalInvocationScalar,
     TerminalOriginalScalarBackings, TerminalOriginalStorageRequest, TerminalProgram,
-    TerminalScalarBacking, TerminalScalarValue,
+    TerminalScalarValue,
 };
 use terminal_psi::{
     BoundaryMachineDeclaration, BoundaryMachineResult, BoundaryParameterKind, StructuralAccess,
@@ -167,8 +166,9 @@ impl TerminalEffectHandler for CStringLengthImport {
             std::iter::once(loaned).chain(request.allocation_contents()),
         )?);
         // `strlen` only reads, so the loaned byte keeps its value in a host cell.
-        let backing: Rc<dyn TerminalScalarBacking> =
-            Rc::new(TerminalInvocationScalar::new(loaned.value())?);
+        let backing = terminal_interpreter::TerminalScalarBackingHandle::invocation(
+            TerminalInvocationScalar::new(loaned.value())?,
+        );
         Ok(vec![vec![backing]])
     }
 

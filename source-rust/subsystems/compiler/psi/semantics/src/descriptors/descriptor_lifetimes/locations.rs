@@ -52,8 +52,11 @@ impl TypeSlot {
 }
 
 enum TypeSlots {
-    Dense { base: u64, slots: Box<[TypeSlot]> },
-    Sparse(Box<[(StructuralTypeId, TypeSlot)]>),
+    Dense {
+        base: u64,
+        slots: std::sync::Arc<[TypeSlot]>,
+    },
+    Sparse(std::sync::Arc<[(StructuralTypeId, TypeSlot)]>),
 }
 
 /// Classification of a deduplicated non-empty slot in a `SlotInventoryTemplate`
@@ -114,15 +117,18 @@ pub(crate) struct ReusableStructuralTypeIndex {
     len: usize,
     slots: TypeSlots,
     leaf_indices: std::sync::OnceLock<Vec<usize>>,
-    slot_inventories:
-        std::sync::OnceLock<Box<[std::sync::OnceLock<Option<Box<SlotInventoryTemplate>>>]>>,
-    shared_mutations: std::sync::OnceLock<Box<[std::sync::OnceLock<crate::SharedMutation>]>>,
-    plain_owned_shapes: std::sync::OnceLock<Box<[std::sync::OnceLock<bool>]>>,
-    borrow_flags: std::sync::OnceLock<Box<[std::sync::atomic::AtomicU8]>>,
-    case_type_flags: std::sync::OnceLock<Box<[std::sync::atomic::AtomicU8]>>,
-    copyable_case_subtypes:
-        std::sync::OnceLock<Box<[std::sync::OnceLock<Box<[StructuralTypeId]>>]>>,
-    type_defaults: std::sync::OnceLock<Result<Box<[bool]>, &'static str>>,
+    slot_inventories: std::sync::OnceLock<
+        std::sync::Arc<[std::sync::OnceLock<Option<std::sync::Arc<SlotInventoryTemplate>>>]>,
+    >,
+    shared_mutations:
+        std::sync::OnceLock<std::sync::Arc<[std::sync::OnceLock<crate::SharedMutation>]>>,
+    plain_owned_shapes: std::sync::OnceLock<std::sync::Arc<[std::sync::OnceLock<bool>]>>,
+    borrow_flags: std::sync::OnceLock<std::sync::Arc<[std::sync::atomic::AtomicU8]>>,
+    case_type_flags: std::sync::OnceLock<std::sync::Arc<[std::sync::atomic::AtomicU8]>>,
+    copyable_case_subtypes: std::sync::OnceLock<
+        std::sync::Arc<[std::sync::OnceLock<std::sync::Arc<[StructuralTypeId]>>]>,
+    >,
+    type_defaults: std::sync::OnceLock<Result<std::sync::Arc<[bool]>, &'static str>>,
 }
 
 /// Descriptor dataflow looks up contiguous type IDs directly and sparse
@@ -134,23 +140,26 @@ pub struct StructuralTypeIndex<'a> {
     leaf_indices: std::sync::OnceLock<Vec<usize>>,
     /// Lazily populated per-type slot inventory templates keyed by
     /// `position * SLOT_INVENTORY_KEYS_PER_TYPE + key`.
-    slot_inventories:
-        std::sync::OnceLock<Box<[std::sync::OnceLock<Option<Box<SlotInventoryTemplate>>>]>>,
+    slot_inventories: std::sync::OnceLock<
+        std::sync::Arc<[std::sync::OnceLock<Option<std::sync::Arc<SlotInventoryTemplate>>>]>,
+    >,
     /// Lazily populated per-type `SharedMutation` results keyed by declaration position.
-    shared_mutations: std::sync::OnceLock<Box<[std::sync::OnceLock<crate::SharedMutation>]>>,
+    shared_mutations:
+        std::sync::OnceLock<std::sync::Arc<[std::sync::OnceLock<crate::SharedMutation>]>>,
     /// Lazily populated per-type `plain_owned_shape` results keyed by declaration position.
-    plain_owned_shapes: std::sync::OnceLock<Box<[std::sync::OnceLock<bool>]>>,
+    plain_owned_shapes: std::sync::OnceLock<std::sync::Arc<[std::sync::OnceLock<bool>]>>,
     /// Lazily populated per-type bitflags for borrowed-storage, reference, and
     /// ordinary-type reachability.
-    borrow_flags: std::sync::OnceLock<Box<[std::sync::atomic::AtomicU8]>>,
+    borrow_flags: std::sync::OnceLock<std::sync::Arc<[std::sync::atomic::AtomicU8]>>,
     /// Lazily populated per-type case-flow reachability bitflags (`CONTAINS_CASE_*`).
-    case_type_flags: std::sync::OnceLock<Box<[std::sync::atomic::AtomicU8]>>,
+    case_type_flags: std::sync::OnceLock<std::sync::Arc<[std::sync::atomic::AtomicU8]>>,
     /// Lazily populated sorted unique copyable sum-bearing subtypes reachable
     /// from each declaration position (populated only when `contains_sum_case` is true).
-    copyable_case_subtypes:
-        std::sync::OnceLock<Box<[std::sync::OnceLock<Box<[StructuralTypeId]>>]>>,
+    copyable_case_subtypes: std::sync::OnceLock<
+        std::sync::Arc<[std::sync::OnceLock<std::sync::Arc<[StructuralTypeId]>>]>,
+    >,
     /// Lazily populated per-type default-requirement reachability flags.
-    type_defaults: std::sync::OnceLock<Result<Box<[bool]>, &'static str>>,
+    type_defaults: std::sync::OnceLock<Result<std::sync::Arc<[bool]>, &'static str>>,
 }
 
 impl<'a> StructuralTypeIndex<'a> {
@@ -209,7 +218,7 @@ impl<'a> StructuralTypeIndex<'a> {
             }
             TypeSlots::Dense {
                 base: min_id,
-                slots: slots.into_boxed_slice(),
+                slots: std::sync::Arc::from(slots),
             }
         } else {
             let mut entries: Vec<_> = types
@@ -229,7 +238,7 @@ impl<'a> StructuralTypeIndex<'a> {
                 previous.record(*slot);
                 true
             });
-            TypeSlots::Sparse(entries.into_boxed_slice())
+            TypeSlots::Sparse(std::sync::Arc::from(entries))
         };
         Self {
             types,
@@ -279,7 +288,7 @@ impl<'a> StructuralTypeIndex<'a> {
         &self,
         position: usize,
         key: usize,
-    ) -> &std::sync::OnceLock<Option<Box<SlotInventoryTemplate>>> {
+    ) -> &std::sync::OnceLock<Option<std::sync::Arc<SlotInventoryTemplate>>> {
         let table = self.slot_inventories.get_or_init(|| {
             (0..self
                 .types
@@ -314,7 +323,10 @@ impl<'a> StructuralTypeIndex<'a> {
 
     pub(crate) fn type_defaults(&self) -> Result<&[bool], &'static str> {
         self.type_defaults
-            .get_or_init(|| crate::structural_qualifications::compute_type_defaults(self.types))
+            .get_or_init(|| {
+                crate::structural_qualifications::compute_type_defaults(self.types)
+                    .map(std::sync::Arc::from)
+            })
             .as_deref()
             .map_err(|&detail| detail)
     }
@@ -596,7 +608,7 @@ impl<'a> StructuralTypeIndex<'a> {
                     found.sort_unstable();
                     found.dedup();
                 }
-                found.into_boxed_slice()
+                std::sync::Arc::from(found)
             })
             .as_ref()
     }

@@ -13,7 +13,10 @@ use selected_instructions::MachineTrapBehavior;
 
 pub fn effects() -> MachineEncodedEffects {
     MachineEncodedEffects {
-        implicit_unit_clobbers: super::cached_units().port_write_clobbers.to_vec(),
+        implicit_unit_clobbers: {
+            let cached = super::cached_units();
+            cached.slice(cached.port_write_clobbers).to_vec()
+        },
         trap: MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
         ..MachineEncodedEffects::fallthrough_v1(Vec::new(), Vec::new())
     }

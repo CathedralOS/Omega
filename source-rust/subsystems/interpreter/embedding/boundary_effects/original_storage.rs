@@ -1,14 +1,13 @@
 // Host-facing request, root, loan, and reference types for exporting original
 // guest storage allocations to an effect handler.
 
-use crate::{TerminalScalarBacking, TerminalScalarValue};
+use crate::{TerminalScalarBackingHandle, TerminalScalarValue};
 use semantic_vocabulary::{CanonicalStructuralPathSegment, StructuralTypeId};
-use std::rc::Rc;
 use terminal_psi::{StructuralAccess, TerminalPsiIdentity};
 
 pub(crate) struct OriginalByteCell {
     pub(crate) owner: crate::storage::byte_sequences::ByteSequenceView,
-    pub(crate) backing: Rc<dyn TerminalScalarBacking>,
+    pub(crate) backing: TerminalScalarBackingHandle,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -39,7 +38,7 @@ impl TerminalOriginalStorageRoot {
 pub struct TerminalOriginalScalarValue {
     pub(crate) path: Vec<CanonicalStructuralPathSegment>,
     pub(crate) value: TerminalScalarValue,
-    pub(crate) backing: Option<Rc<dyn TerminalScalarBacking>>,
+    pub(crate) backing: Option<TerminalScalarBackingHandle>,
 }
 impl TerminalOriginalScalarValue {
     pub fn path(&self) -> &[CanonicalStructuralPathSegment] {
@@ -48,7 +47,7 @@ impl TerminalOriginalScalarValue {
     pub fn value(&self) -> TerminalScalarValue {
         self.value.clone()
     }
-    pub fn backing(&self) -> Option<&Rc<dyn TerminalScalarBacking>> {
+    pub fn backing(&self) -> Option<&TerminalScalarBackingHandle> {
         self.backing.as_ref()
     }
 }
@@ -178,7 +177,7 @@ impl TerminalOriginalStorageLoan {
     }
 }
 
-pub type TerminalOriginalScalarBackings = Vec<Vec<Rc<dyn TerminalScalarBacking>>>;
+pub type TerminalOriginalScalarBackings = Vec<Vec<TerminalScalarBackingHandle>>;
 
 #[derive(Debug)]
 pub struct TerminalOriginalReferenceValue {

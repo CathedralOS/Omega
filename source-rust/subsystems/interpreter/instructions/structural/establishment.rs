@@ -351,7 +351,10 @@ impl TerminalExecution<'_> {
                         restriction,
                         stored_scalar,
                     };
-                    let resident = ScalarCell::resident(value, std::rc::Rc::new(checked))?;
+                    let resident = ScalarCell::resident(
+                        value,
+                        crate::TerminalScalarBackingHandle::checked_reference(checked),
+                    )?;
                     storage.install_resident_scalar(
                         &destination,
                         resident,

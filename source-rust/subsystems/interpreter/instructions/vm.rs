@@ -185,7 +185,7 @@ pub(crate) enum CompiledOp {
     /// or services).
     PureScalarCall {
         callee_idx: usize,
-        args: Box<[usize]>,
+        args: VmPoolRange,
         dst: Option<(usize, ValueId)>,
     },
     /// Direct unit, scalar, or plain structural call to a machine taking
@@ -193,8 +193,8 @@ pub(crate) enum CompiledOp {
     /// scalar parameters.
     FastBorrowedCall {
         callee_idx: usize,
-        scalar_args: Box<[usize]>,
-        structural_args: Box<[FastStructuralArg]>,
+        scalar_args: VmPoolRange,
+        structural_args: VmPoolRange,
         dst: FastCallDestination,
     },
     /// Direct construction of a plain scalar-only record with no structural
@@ -203,7 +203,7 @@ pub(crate) enum CompiledOp {
         place: PlaceId,
         structural_type: StructuralTypeId,
         is_affine: bool,
-        fields: Box<[(StructuralFieldId, usize, ScalarType)]>,
+        fields: VmPoolRange,
     },
     /// Direct whole or single-field copy of a shared immutable byte-sequence
     /// or element-view descriptor.
@@ -213,7 +213,7 @@ pub(crate) enum CompiledOp {
         field: Option<terminal_psi::TerminalIdentityIndex>,
         result_place: PlaceId,
         result_type: StructuralTypeId,
-        result_qualifications: Box<[semantic_vocabulary::StructuralDomainId]>,
+        result_qualifications: VmPoolRange,
         is_affine: bool,
         kind: FastDescriptorKind,
     },
@@ -225,7 +225,7 @@ pub(crate) enum CompiledOp {
         result_place: PlaceId,
         result_type: StructuralTypeId,
         is_affine: bool,
-        fields: Box<[StructuralFieldId]>,
+        fields: VmPoolRange,
     },
     /// Direct whole or single-field store of a plain scalar-only record.
     FastStoreScalarRecord {
@@ -237,7 +237,7 @@ pub(crate) enum CompiledOp {
         is_vacant: bool,
         destination_is_affine: bool,
         source_is_affine: bool,
-        fields: Box<[StructuralFieldId]>,
+        fields: VmPoolRange,
     },
     /// Direct immutable shared byte-sequence subslice.
     FastByteSequenceSubslice {
@@ -537,11 +537,43 @@ pub(crate) enum BorrowedParamKind {
     OwnedElementView { is_affine: bool },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub(crate) struct VmPoolRange {
+    pub(crate) start: u32,
+    pub(crate) len: u32,
+}
+
+impl VmPoolRange {
+    pub(crate) const EMPTY: Self = Self { start: 0, len: 0 };
+
+    #[inline]
+    pub(crate) fn slice<T>(self, pool: &[T]) -> &[T] {
+        let start = self.start as usize;
+        let end = start + self.len as usize;
+        &pool[start..end]
+    }
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct CompiledMachinePools {
+    pub(crate) ops: std::sync::Arc<[CompiledOp]>,
+    pub(crate) slot_indices: std::sync::Arc<[usize]>,
+    pub(crate) param_slots: std::sync::Arc<[(usize, ScalarType)]>,
+    pub(crate) structural_args: std::sync::Arc<[FastStructuralArg]>,
+    pub(crate) record_fields: std::sync::Arc<[(StructuralFieldId, usize, ScalarType)]>,
+    pub(crate) field_ids: std::sync::Arc<[StructuralFieldId]>,
+    pub(crate) domains: std::sync::Arc<[semantic_vocabulary::StructuralDomainId]>,
+    pub(crate) edge_rebinds: std::sync::Arc<[FastEdgeRebind]>,
+    pub(crate) places: std::sync::Arc<[PlaceId]>,
+    pub(crate) cleanups: std::sync::Arc<[FastCleanupAction]>,
+    pub(crate) structural_results: std::sync::Arc<[terminal_psi::StructuralOperationResult]>,
+}
+
 #[derive(Debug)]
 pub(crate) struct FastStructuralArg {
     pub(crate) place: PlaceId,
     pub(crate) expected_type: StructuralTypeId,
-    pub(crate) required_qualifications: Box<[semantic_vocabulary::StructuralDomainId]>,
+    pub(crate) required_qualifications: VmPoolRange,
     pub(crate) kind: BorrowedParamKind,
 }
 
@@ -550,7 +582,7 @@ pub(crate) struct FastEdgeRebind {
     pub(crate) arg_place: PlaceId,
     pub(crate) param_place: PlaceId,
     pub(crate) expected_type: StructuralTypeId,
-    pub(crate) required_qualifications: Box<[semantic_vocabulary::StructuralDomainId]>,
+    pub(crate) required_qualifications: VmPoolRange,
     pub(crate) kind: BorrowedParamKind,
 }
 
@@ -586,7 +618,7 @@ pub(crate) enum FastDescriptorKind {
 pub(crate) enum FastCallDestination {
     Unit,
     Scalar { slot: usize, id: ValueId },
-    Structural(Box<terminal_psi::StructuralOperationResult>),
+    Structural(u32),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -600,22 +632,22 @@ pub(crate) struct FastEdge {
     pub(crate) edge: EdgeId,
     pub(crate) target_id: BlockId,
     pub(crate) target_block_idx: usize,
-    pub(crate) arg_slots: Box<[usize]>,
-    pub(crate) param_slots: Box<[(usize, ScalarType)]>,
+    pub(crate) arg_slots: VmPoolRange,
+    pub(crate) param_slots: VmPoolRange,
     /// True when writing `param_slots[i]` before reading a later `arg_slots[j]`
     /// (`j > i`) could clobber that source slot, requiring simultaneous staging.
     pub(crate) has_self_rebind: bool,
     /// Borrowed structural block parameters that rebind directly from a live
     /// borrowed structural place.
-    pub(crate) rebind_places: Box<[FastEdgeRebind]>,
+    pub(crate) rebind_places: VmPoolRange,
     /// Sorted structural places defined in `target_id` or in non-dominating
     /// blocks that must be retired if live when entering `target_id`.
-    pub(crate) retire_places: Box<[PlaceId]>,
+    pub(crate) retire_places: VmPoolRange,
     /// True if any entry in `retire_places` is produced by `EstablishPrimitiveLocal`.
     pub(crate) retire_has_primitive_locals: bool,
     /// Trivial whole-place cleanup actions (`DiscardRoot` / `RetireHome`) to
     /// run before installing the successor's bindings.
-    pub(crate) cleanup_actions: Box<[FastCleanupAction]>,
+    pub(crate) cleanup_actions: VmPoolRange,
     /// True when the enclosing machine returns a structural value and
     /// `DiscardRoot` / `RetireHome` must record retired producer homes.
     pub(crate) records_retired_homes: bool,
@@ -633,26 +665,26 @@ pub(crate) enum CompiledTerminator {
         value_slot: usize,
         expected_type: ScalarType,
         has_primitive_locals: bool,
-        cleanup_actions: Box<[FastCleanupAction]>,
+        cleanup_actions: VmPoolRange,
     },
     FastReturnUnit {
         has_primitive_locals: bool,
-        cleanup_actions: Box<[FastCleanupAction]>,
+        cleanup_actions: VmPoolRange,
     },
     FastReturnStructural {
         source: PlaceId,
         expected_type: StructuralTypeId,
-        expected_qualifications: Box<[semantic_vocabulary::StructuralDomainId]>,
+        expected_qualifications: VmPoolRange,
         multiplicity: StructuralMultiplicity,
         has_primitive_locals: bool,
-        cleanup_actions: Box<[FastCleanupAction]>,
+        cleanup_actions: VmPoolRange,
     },
     Generic,
 }
 
 #[derive(Debug)]
 pub(crate) struct CompiledBlock {
-    pub(crate) ops: Vec<CompiledOp>,
+    pub(crate) ops: VmPoolRange,
     pub(crate) terminator: CompiledTerminator,
 }
 
@@ -660,9 +692,10 @@ pub(crate) struct CompiledBlock {
 pub(crate) struct CompiledMachine {
     pub(crate) id: MachineId, // Source machine identity; verified against `module.machines[idx]`.
     pub(crate) entry_block_id: BlockId, // Entry block ID entered on fast call dispatch.
-    pub(crate) blocks: Vec<CompiledBlock>, // Indexed 1:1 with `TerminalMachine::blocks`.
-    pub(crate) scalar_params: Box<[(usize, ScalarType)]>, // Dense `(slot, type)` pairs for entry scalar parameters.
-    pub(crate) structural_params: Box<[(PlaceId, StructuralTypeId, BorrowedParamKind)]>, // Entry borrowed structural parameters for `FastBorrowedCall`.
+    pub(crate) blocks: std::sync::Arc<[CompiledBlock]>, // Indexed 1:1 with `TerminalMachine::blocks`.
+    pub(crate) scalar_params: VmPoolRange, // Dense `(slot, type)` pairs for entry scalar parameters in `pools.param_slots`.
+    pub(crate) structural_params: std::sync::Arc<[(PlaceId, StructuralTypeId, BorrowedParamKind)]>, // Entry borrowed structural parameters for `FastBorrowedCall`.
+    pub(crate) pools: CompiledMachinePools, // Flat per-machine bytecode and operand side-pools.
 }
 
 impl CompiledMachine {
@@ -687,13 +720,13 @@ impl CompiledMachine {
 #[derive(Debug)]
 pub(crate) struct CompiledProgram {
     /// Lazily compiled per-machine bytecode, indexed in `module.machines` order.
-    machines: Vec<std::sync::OnceLock<Option<control::CheckedMachine>>>,
+    machines: std::sync::Arc<[std::sync::OnceLock<Option<control::CheckedMachine>>]>,
     /// Dense lookup from `MachineId::get() - 1` -> index in `machines` (u32::MAX if absent).
-    dense_machine_map: Vec<u32>,
+    dense_machine_map: std::sync::Arc<[u32]>,
     /// Sorted fallback map for machine IDs above the dense table cap.
-    overflow_machine_map: Vec<(MachineId, usize)>,
+    overflow_machine_map: std::sync::Arc<[(MachineId, usize)]>,
     /// Lazily classified pure-scalar eligibility per machine (0=unclassified, 1=false, 2=true).
-    pure_scalar_states: Box<[std::sync::atomic::AtomicU8]>,
+    pure_scalar_states: std::sync::Arc<[std::sync::atomic::AtomicU8]>,
     /// Lazily classified fast-structural call eligibility per machine (0=unclassified, 1=false, 2=true).
-    borrowed_callable_states: Box<[std::sync::atomic::AtomicU8]>,
+    borrowed_callable_states: std::sync::Arc<[std::sync::atomic::AtomicU8]>,
 }

@@ -20,11 +20,13 @@ use selected_instructions::MachineTrapBehavior;
 use selected_instructions::ieee_float_arithmetic_is_trapping;
 
 pub fn implicit_uses() -> Vec<RegisterUnitId> {
-    super::cached_units().mxcsr.to_vec()
+    let cached = super::cached_units();
+    cached.slice(cached.mxcsr).to_vec()
 }
 
 pub fn clobbers() -> Vec<RegisterUnitId> {
-    super::cached_units().xmm4_xmm5.to_vec()
+    let cached = super::cached_units();
+    cached.slice(cached.xmm4_xmm5).to_vec()
 }
 
 // Operations that branch on NaN/class/range or emulate unsigned 64-bit
@@ -55,17 +57,17 @@ pub fn effects(form: IeeeFloatArithmeticForm) -> MachineEncodedEffects {
     let inputs = form.operand_count() as u16;
     let directed = form.operation.rounding_direction().is_some();
     let clobbers = if form.operand_count() == 3 {
-        cached.xmm3_xmm4_xmm5.to_vec()
+        cached.slice(cached.xmm3_xmm4_xmm5).to_vec()
     } else if conversion_control(form) {
-        cached.xmm4_xmm5_cond_flags.to_vec()
+        cached.slice(cached.xmm4_xmm5_cond_flags).to_vec()
     } else {
-        cached.xmm4_xmm5.to_vec()
+        cached.slice(cached.xmm4_xmm5).to_vec()
     };
     let mut encoded = MachineEncodedEffects {
         implicit_unit_uses: if directed {
-            cached.rsp_mxcsr.to_vec()
+            cached.slice(cached.rsp_mxcsr).to_vec()
         } else {
-            cached.mxcsr.to_vec()
+            cached.slice(cached.mxcsr).to_vec()
         },
         implicit_unit_clobbers: clobbers,
         ..MachineEncodedEffects::fallthrough_v1((0..inputs).collect(), vec![inputs])

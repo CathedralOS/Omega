@@ -199,36 +199,42 @@ impl TerminalExecution<'_> {
     pub(crate) fn try_execute_fast_edge(
         &mut self,
         edge: &FastEdge,
+        pools: &CompiledMachinePools,
         terminator: &Terminator,
         meter: &mut (impl terminal_work::ExecutionMeter + ?Sized),
     ) -> Result<Option<crate::engine::execution::TerminatorFlow>, TerminalInterpretError> {
+        let cleanup_actions = edge.cleanup_actions.slice(&pools.cleanups);
+        let retire_places = edge.retire_places.slice(&pools.places);
+        let rebind_places = edge.rebind_places.slice(&pools.edge_rebinds);
+        let arg_slots = edge.arg_slots.slice(&pools.slot_indices);
+        let param_slots = edge.param_slots.slice(&pools.param_slots);
         if !self.linear_homes.is_empty() {
             return Ok(None);
         }
-        if !self.preflight_fast_cleanups(&edge.cleanup_actions, edge.records_retired_homes) {
+        if !self.preflight_fast_cleanups(cleanup_actions, edge.records_retired_homes) {
             return Ok(None);
         }
         // Check that neither `retire_places` nor `rebind_places` conflicts with
         // live affine discards or live claims (unrelated affine locals in the
         // frame stay untouched on the fast edge!).
         if !self.live_affine_frontier.is_empty() {
-            if !edge.retire_places.is_empty()
+            if !retire_places.is_empty()
                 && self.live_affine_frontier.iter().any(|entry| {
-                    Self::sorted_places_contains(&edge.retire_places, entry.place)
-                        && !edge.cleanup_actions.iter().any(|action| {
+                    Self::sorted_places_contains(retire_places, entry.place)
+                        && !cleanup_actions.iter().any(|action| {
                             matches!(action, FastCleanupAction::DiscardRoot(p) if *p == entry.place)
                         })
-                        && !edge.rebind_places.iter().any(|rebind| {
+                        && !rebind_places.iter().any(|rebind| {
                             rebind.kind.is_affine_owned() && rebind.arg_place == entry.place
                         })
                 })
             {
                 return Ok(None);
             }
-            for rebind in edge.rebind_places.iter() {
+            for rebind in rebind_places.iter() {
                 let param_is_retired_by_move =
                     rebind.kind.is_affine_owned() && rebind.arg_place == rebind.param_place;
-                let param_is_cleaned = edge.cleanup_actions.iter().any(|action| {
+                let param_is_cleaned = cleanup_actions.iter().any(|action| {
                     matches!(action, FastCleanupAction::DiscardRoot(p) if *p == rebind.param_place)
                 });
                 if !param_is_retired_by_move
@@ -273,22 +279,22 @@ impl TerminalExecution<'_> {
             }
         }
         if !self.live_claims.is_empty() {
-            if !edge.retire_places.is_empty()
+            if !retire_places.is_empty()
                 && self.live_claims.values().any(|claim| {
                     claim
                         .place
-                        .is_some_and(|p| Self::sorted_places_contains(&edge.retire_places, p))
+                        .is_some_and(|p| Self::sorted_places_contains(retire_places, p))
                 })
             {
                 return Ok(None);
             }
-            if edge.rebind_places.iter().any(|rebind| {
+            if rebind_places.iter().any(|rebind| {
                 crate::engine::custody::place_is_claimed(&self.live_claims, rebind.param_place)
             }) {
                 return Ok(None);
             }
         }
-        let needs_retire = self.has_live_retire_place(&edge.retire_places);
+        let needs_retire = self.has_live_retire_place(retire_places);
         if needs_retire
             && (edge.retire_has_primitive_locals
                 || !self.access_view_occurrences.is_empty()
@@ -296,7 +302,7 @@ impl TerminalExecution<'_> {
                 || !self.aggregate_argument_backings.is_empty()
                 || !self.primitive_loan_values.is_empty()
                 || (self.may_have_descriptor_cells()
-                    && edge.retire_places.iter().any(|place| {
+                    && retire_places.iter().any(|place| {
                         self.structural_values
                             .get(place)
                             .is_some_and(|val| self.needs_descriptor_retirement(val))
@@ -304,9 +310,9 @@ impl TerminalExecution<'_> {
         {
             return Ok(None);
         }
-        if !edge.rebind_places.is_empty()
+        if !rebind_places.is_empty()
             && ((self.may_have_descriptor_cells()
-                && edge.rebind_places.iter().any(|rebind| {
+                && rebind_places.iter().any(|rebind| {
                     rebind.arg_place != rebind.param_place
                         && self
                             .structural_values
@@ -314,8 +320,7 @@ impl TerminalExecution<'_> {
                             .is_some_and(|val| self.needs_descriptor_retirement(val))
                 }))
                 || (!self.scalar_array_values.is_empty()
-                    && edge
-                        .rebind_places
+                    && rebind_places
                         .iter()
                         .any(|rebind| self.scalar_array_values.contains_key(&rebind.param_place))))
         {
@@ -340,18 +345,17 @@ impl TerminalExecution<'_> {
             BorrowedParamKind,
             FastBorrowedValue,
         )> = Vec::new();
-        let has_cleanups = !edge.cleanup_actions.is_empty();
-        let has_affine_owned_move = edge
-            .rebind_places
+        let has_cleanups = !cleanup_actions.is_empty();
+        let has_affine_owned_move = rebind_places
             .iter()
             .any(|rebind| rebind.kind.is_affine_owned());
         let mut rebind_cells = 0usize;
-        if edge.rebind_places.len() == 1 {
-            let rebind = &edge.rebind_places[0];
+        if rebind_places.len() == 1 {
+            let rebind = &rebind_places[0];
             let Some(binding) = self.fast_borrowed_binding(
                 rebind.arg_place,
                 rebind.expected_type,
-                &rebind.required_qualifications,
+                rebind.required_qualifications.slice(&pools.domains),
                 rebind.kind,
             ) else {
                 return Ok(None);
@@ -365,15 +369,15 @@ impl TerminalExecution<'_> {
                     binding,
                 ));
             }
-        } else if edge.rebind_places.len() <= 4 && !edge.rebind_places.is_empty() {
-            for (slot_out, rebind) in inline_rebinds[..edge.rebind_places.len()]
+        } else if rebind_places.len() <= 4 && !rebind_places.is_empty() {
+            for (slot_out, rebind) in inline_rebinds[..rebind_places.len()]
                 .iter_mut()
-                .zip(edge.rebind_places.iter())
+                .zip(rebind_places.iter())
             {
                 let Some(binding) = self.fast_borrowed_binding(
                     rebind.arg_place,
                     rebind.expected_type,
-                    &rebind.required_qualifications,
+                    rebind.required_qualifications.slice(&pools.domains),
                     rebind.kind,
                 ) else {
                     return Ok(None);
@@ -386,14 +390,14 @@ impl TerminalExecution<'_> {
                     binding,
                 ));
             }
-            inline_rebind_count = edge.rebind_places.len();
-        } else if !edge.rebind_places.is_empty() {
-            multi_rebind.reserve(edge.rebind_places.len());
-            for rebind in edge.rebind_places.iter() {
+            inline_rebind_count = rebind_places.len();
+        } else if !rebind_places.is_empty() {
+            multi_rebind.reserve(rebind_places.len());
+            for rebind in rebind_places.iter() {
                 let Some(binding) = self.fast_borrowed_binding(
                     rebind.arg_place,
                     rebind.expected_type,
-                    &rebind.required_qualifications,
+                    rebind.required_qualifications.slice(&pools.domains),
                     rebind.kind,
                 ) else {
                     return Ok(None);
@@ -408,9 +412,9 @@ impl TerminalExecution<'_> {
             }
         }
         let scalar_cells = if self.account.is_some() {
-            edge.arg_slots
+            arg_slots
                 .iter()
-                .zip(edge.param_slots.iter())
+                .zip(param_slots.iter())
                 .filter(|&(&arg_slot, &(param_slot, _))| {
                     (edge.has_self_rebind || arg_slot != param_slot)
                         && !self.values.is_dense_occupied(param_slot)
@@ -420,7 +424,7 @@ impl TerminalExecution<'_> {
             0
         };
         let mut budget;
-        if edge.arg_slots.is_empty() {
+        if arg_slots.is_empty() {
             if let Err(error) = meter.charge_successor(
                 self.program.identity.semantic(),
                 self.current_machine,
@@ -433,8 +437,7 @@ impl TerminalExecution<'_> {
             }
             budget = self.reserve_cell_budget(rebind_cells)?;
         } else if !edge.has_self_rebind {
-            for (&arg_slot, &(_, expected_ty)) in edge.arg_slots.iter().zip(edge.param_slots.iter())
-            {
+            for (&arg_slot, &(_, expected_ty)) in arg_slots.iter().zip(param_slots.iter()) {
                 let Some(val) = self.values.get_dense(arg_slot) else {
                     return Ok(None);
                 };
@@ -453,8 +456,7 @@ impl TerminalExecution<'_> {
                     .map(Some);
             }
             budget = self.reserve_cell_budget(scalar_cells + rebind_cells)?;
-            for (&arg_slot, &(param_slot, _)) in edge.arg_slots.iter().zip(edge.param_slots.iter())
-            {
+            for (&arg_slot, &(param_slot, _)) in arg_slots.iter().zip(param_slots.iter()) {
                 if arg_slot != param_slot {
                     let val = self
                         .values
@@ -464,11 +466,11 @@ impl TerminalExecution<'_> {
                     self.values.set_dense_funded(param_slot, val, &mut budget)?;
                 }
             }
-        } else if edge.arg_slots.len() <= 8 {
+        } else if arg_slots.len() <= 8 {
             let mut inline: [Option<TerminalScalarValue>; 8] = [const { None }; 8];
-            for (slot_out, (&arg_slot, &(_, expected_ty))) in inline[..edge.arg_slots.len()]
+            for (slot_out, (&arg_slot, &(_, expected_ty))) in inline[..arg_slots.len()]
                 .iter_mut()
-                .zip(edge.arg_slots.iter().zip(edge.param_slots.iter()))
+                .zip(arg_slots.iter().zip(param_slots.iter()))
             {
                 let Some(val) = self.values.get_dense(arg_slot) else {
                     return Ok(None);
@@ -489,10 +491,8 @@ impl TerminalExecution<'_> {
                     .map(Some);
             }
             budget = self.reserve_cell_budget(scalar_cells + rebind_cells)?;
-            for ((param_slot, _), slot_in) in edge
-                .param_slots
-                .iter()
-                .zip(inline[..edge.arg_slots.len()].iter_mut())
+            for ((param_slot, _), slot_in) in
+                param_slots.iter().zip(inline[..arg_slots.len()].iter_mut())
             {
                 if let Some(val) = slot_in.take() {
                     self.values
@@ -500,9 +500,8 @@ impl TerminalExecution<'_> {
                 }
             }
         } else {
-            let mut staged = Vec::with_capacity(edge.arg_slots.len());
-            for (&arg_slot, &(_, expected_ty)) in edge.arg_slots.iter().zip(edge.param_slots.iter())
-            {
+            let mut staged = Vec::with_capacity(arg_slots.len());
+            for (&arg_slot, &(_, expected_ty)) in arg_slots.iter().zip(param_slots.iter()) {
                 let Some(val) = self.values.get_dense(arg_slot) else {
                     return Ok(None);
                 };
@@ -522,16 +521,16 @@ impl TerminalExecution<'_> {
                     .map(Some);
             }
             budget = self.reserve_cell_budget(scalar_cells + rebind_cells)?;
-            for ((param_slot, _), val) in edge.param_slots.iter().zip(staged) {
+            for ((param_slot, _), val) in param_slots.iter().zip(staged) {
                 self.values
                     .set_dense_funded(*param_slot, val, &mut budget)?;
             }
         }
-        self.commit_fast_cleanups(&edge.cleanup_actions);
+        self.commit_fast_cleanups(cleanup_actions);
         if has_affine_owned_move {
-            for rebind in edge.rebind_places.iter() {
+            for rebind in rebind_places.iter() {
                 if rebind.kind.is_affine_owned()
-                    && (edge.rebind_places.len() > 1
+                    && (rebind_places.len() > 1
                         || rebind.arg_place != rebind.param_place
                         || needs_retire
                         || has_cleanups)
@@ -563,10 +562,10 @@ impl TerminalExecution<'_> {
         if needs_retire {
             let has_bytes = !self.byte_sequence_values.is_empty();
             let has_views = !self.element_view_values.is_empty();
-            if self.structural_values.len() < edge.retire_places.len() {
-                let last_index = edge.retire_places.len() - 1;
-                let first_retire = edge.retire_places[0];
-                let last_retire = edge.retire_places[last_index];
+            if self.structural_values.len() < retire_places.len() {
+                let last_index = retire_places.len() - 1;
+                let first_retire = retire_places[0];
+                let last_retire = retire_places[last_index];
                 let first_raw = first_retire.get();
                 let is_contiguous = last_retire.get() - first_raw == last_index as u64;
                 let in_retire_set = |place: PlaceId| -> bool {
@@ -580,10 +579,8 @@ impl TerminalExecution<'_> {
                         return false;
                     }
                     let offset = (place.get() - first_raw) as usize;
-                    (offset < last_index && edge.retire_places[offset] == place)
-                        || edge.retire_places[1..last_index]
-                            .binary_search(&place)
-                            .is_ok()
+                    (offset < last_index && retire_places[offset] == place)
+                        || retire_places[1..last_index].binary_search(&place).is_ok()
                 };
                 self.structural_values
                     .retain(|&place, _| !in_retire_set(place));
@@ -596,7 +593,7 @@ impl TerminalExecution<'_> {
                         .retain(|&place, _| !in_retire_set(place));
                 }
             } else {
-                for &place in edge.retire_places.iter() {
+                for &place in retire_places.iter() {
                     if self.structural_values.remove(&place).is_some() {
                         if has_bytes {
                             self.byte_sequence_values.remove(&place);

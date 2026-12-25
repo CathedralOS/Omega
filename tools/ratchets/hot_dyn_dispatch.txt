@@ -3,18 +3,8 @@
 # monomorphic `api_raw` calls.
 # Written by `./target/release/xtask check-rules --update-hot-dyn-dispatch`.
 1 source-rust/subsystems/interpreter/embedding/boundary_effects/boundary_effects.rs
-4 source-rust/subsystems/interpreter/embedding/boundary_effects/original_storage.rs
-1 source-rust/subsystems/interpreter/embedding/boundary_effects/results.rs
-1 source-rust/subsystems/interpreter/embedding/boundary_inputs/byte_arrays/storage.rs
-1 source-rust/subsystems/interpreter/embedding/boundary_storage_inputs/byte_views.rs
 1 source-rust/subsystems/interpreter/embedding/instance/component_binding.rs
 1 source-rust/subsystems/interpreter/embedding/instance/discard.rs
 5 source-rust/subsystems/interpreter/embedding/instance/instance.rs
 4 source-rust/subsystems/interpreter/host/native-worker/src/runtime/native_provider_runtime/native_provider_runtime.rs
-3 source-rust/subsystems/interpreter/host/src/execution/host_imports/filesystem/windows/mapped.rs
-3 source-rust/subsystems/interpreter/host/src/execution/host_imports/native_provider/original_homes.rs
-1 source-rust/subsystems/interpreter/host/src/execution/host_imports/native_provider/provider_results.rs
-1 source-rust/subsystems/interpreter/host/src/execution/host_imports/numerics/c_string_length.rs
-4 source-rust/subsystems/interpreter/memory/primitives/component_scalar_loans.rs
-2 source-rust/subsystems/interpreter/memory/primitives/overlay.rs
-5 source-rust/subsystems/interpreter/memory/primitives/scalar_storage.rs
+1 source-rust/subsystems/interpreter/memory/primitives/scalar_storage.rs

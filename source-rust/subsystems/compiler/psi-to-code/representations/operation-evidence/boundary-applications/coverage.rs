@@ -224,7 +224,7 @@ mod tests {
             operation,
             BoundaryOperatorRequirement::new(
                 NominalDeclarationIdentity::new(terminal_psi::TerminalIdentityIndex(1)),
-                "operator::call()->unit".to_owned(),
+                std::sync::Arc::from("operator::call()->unit"),
                 None,
             )
             .unwrap(),

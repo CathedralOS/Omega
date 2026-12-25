@@ -22,15 +22,15 @@ pub fn effects(
     // Linux passes the syscall number in x8 while macOS uses x16; the 16-byte
     // sequence ends with a trailing BRK so control traps if exit ever returns.
     let clobbers = if target == NativeTarget::macos_arm64() {
-        units.hosted_exit_macos_clobbers.to_vec()
+        units.slice(units.hosted_exit_macos_clobbers).to_vec()
     } else {
-        units.hosted_exit_linux_clobbers.to_vec()
+        units.slice(units.hosted_exit_linux_clobbers).to_vec()
     };
     Ok(MachineEncodedEffects {
         external_operand_reads: vec![0],
         external_operand_writes: Vec::new(),
         implicit_state: selected_instructions::ImplicitMachineState::None,
-        implicit_unit_uses: units.pc_units.to_vec(),
+        implicit_unit_uses: units.slice(units.pc_units).to_vec(),
         implicit_unit_defs: Vec::new(),
         implicit_unit_clobbers: clobbers,
         memory: MachineEncodedMemoryEffect::NoneV1,

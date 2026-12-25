@@ -23,7 +23,7 @@ use terminal_interpreter::{
 #[cfg(windows)]
 use terminal_interpreter::{
     TerminalInvocationScalar, TerminalOriginalScalarBackings, TerminalOriginalStorageRequest,
-    TerminalScalarBacking,
+    TerminalScalarBackingHandle,
 };
 use terminal_psi::BoundaryMachineDeclaration;
 #[cfg(windows)]
@@ -131,11 +131,11 @@ fn scalar_u8(value: &TerminalScalarValue) -> Result<u8, TerminalEffectRejection>
 struct PendingOpenRelative {
     root_guest: i64,
     child_utf16: Vec<u16>,
-    output_handle: Rc<dyn TerminalScalarBacking>,
+    output_handle: TerminalScalarBackingHandle,
     output_handle_type: IntegerType,
-    iosb_status: Rc<dyn TerminalScalarBacking>,
+    iosb_status: TerminalScalarBackingHandle,
     iosb_status_type: IntegerType,
-    iosb_info: Rc<dyn TerminalScalarBacking>,
+    iosb_info: TerminalScalarBackingHandle,
     iosb_info_type: IntegerType,
 }
 
@@ -300,8 +300,10 @@ fn prepare_open_relative(
         let mut row = Vec::with_capacity(request.values().len());
         for value in request.values() {
             let backing = match value.backing() {
-                Some(existing) => Rc::clone(existing),
-                None => Rc::new(TerminalInvocationScalar::new(value.value())?),
+                Some(existing) => existing.clone(),
+                None => TerminalScalarBackingHandle::invocation(TerminalInvocationScalar::new(
+                    value.value(),
+                )?),
             };
             row.push(backing);
         }
@@ -316,7 +318,7 @@ fn prepare_open_relative(
     }
     let output_handle_type =
         integer_carrier(&handle_req.values()[0].value(), IntegerSign::Signed, 64)?;
-    let output_handle = Rc::clone(&backings[handle_req_idx][0]);
+    let output_handle = backings[handle_req_idx][0].clone();
 
     let (_, attrs_req) = find_unique_request(requests, |request| {
         request.argument_index() == 1 && request.argument_path().is_empty()
@@ -497,8 +499,8 @@ fn prepare_open_relative(
         scalar_at_view_path(iosb_req, &[Path::Field(fields.iosb_info)])?;
     let iosb_status_type = integer_carrier(&iosb_status_val, IntegerSign::Signed, 64)?;
     let iosb_info_type = integer_carrier(&iosb_info_val, IntegerSign::Unsigned, 64)?;
-    let iosb_status = Rc::clone(&backings[iosb_req_idx][iosb_status_idx]);
-    let iosb_info = Rc::clone(&backings[iosb_req_idx][iosb_info_idx]);
+    let iosb_status = backings[iosb_req_idx][iosb_status_idx].clone();
+    let iosb_info = backings[iosb_req_idx][iosb_info_idx].clone();
 
     Ok((
         backings,

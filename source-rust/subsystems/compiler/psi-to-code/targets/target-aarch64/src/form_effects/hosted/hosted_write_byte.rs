@@ -19,15 +19,15 @@ use target::NativeTarget;
 pub fn effects(target: NativeTarget) -> MachineEncodedEffects {
     let units = crate::form_effects::cached_units();
     let clobbers = if target == NativeTarget::macos_arm64() {
-        units.hosted_write_macos_clobbers.to_vec()
+        units.slice(units.hosted_write_macos_clobbers).to_vec()
     } else {
-        units.hosted_write_linux_clobbers.to_vec()
+        units.slice(units.hosted_write_linux_clobbers).to_vec()
     };
     MachineEncodedEffects {
         external_operand_reads: vec![0],
         external_operand_writes: Vec::new(),
         implicit_state: selected_instructions::ImplicitMachineState::None,
-        implicit_unit_uses: units.sp_pc_units.to_vec(),
+        implicit_unit_uses: units.slice(units.sp_pc_units).to_vec(),
         implicit_unit_defs: Vec::new(),
         implicit_unit_clobbers: clobbers,
         memory: MachineEncodedMemoryEffect::HostedWriteByteV1 {

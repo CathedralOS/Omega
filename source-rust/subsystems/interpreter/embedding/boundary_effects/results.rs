@@ -62,12 +62,12 @@ pub enum TerminalEffectResult {
 #[derive(Debug, Clone)]
 pub struct TerminalReferenceScalarBacking {
     pub path: Vec<semantic_vocabulary::CanonicalStructuralPathSegment>,
-    pub backing: std::rc::Rc<dyn crate::TerminalScalarBacking>,
+    pub backing: crate::TerminalScalarBackingHandle,
 }
 
 impl PartialEq for TerminalReferenceScalarBacking {
     fn eq(&self, other: &Self) -> bool {
-        self.path == other.path && std::rc::Rc::ptr_eq(&self.backing, &other.backing)
+        self.path == other.path && self.backing.ptr_eq(&other.backing)
     }
 }
 impl Eq for TerminalReferenceScalarBacking {}

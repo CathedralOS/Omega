@@ -47,8 +47,9 @@ fn paused_return(units: u64) -> TerminalExecution<'static> {
         ));
     module.machines.push(callee);
     let program = publish_fixture(&fixture).program;
+    let first_machine = program.compiled_machine(0).unwrap();
     assert!(matches!(
-        program.compiled_machine(0).unwrap().blocks[0].ops[0],
+        first_machine.blocks[0].ops.slice(&first_machine.pools.ops)[0],
         CompiledOp::Generic
     ));
     assert!(matches!(

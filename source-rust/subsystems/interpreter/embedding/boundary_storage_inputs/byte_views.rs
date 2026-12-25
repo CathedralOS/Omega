@@ -60,7 +60,7 @@ pub(crate) struct BoundaryByteViewBinding {
     pub(crate) source: ByteSequenceBinding,
     referent: TerminalStructuralValue,
     original: ByteSequenceStorage, // Pre-call byte snapshot checked for immutability on shared borrows.
-    pub(crate) residents: Vec<std::rc::Rc<dyn crate::TerminalScalarBacking>>, // Raw-byte resident cells when not backed by an array window or provider representation.
+    pub(crate) residents: Vec<crate::TerminalScalarBackingHandle>, // Raw-byte resident cells when not backed by an array window or provider representation.
 }
 
 impl BoundaryStorageInputs {

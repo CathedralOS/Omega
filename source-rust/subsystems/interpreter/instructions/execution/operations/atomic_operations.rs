@@ -64,7 +64,7 @@ impl TerminalExecution<'_> {
         let guest_atomic = match backing {
             Some(ScalarCell::Local(_)) => true,
             Some(ScalarCell::Resident { backing, .. }) => {
-                is_guest_atomic_backing(backing.as_ref(), scalar_type)
+                is_guest_atomic_backing(&backing, scalar_type)
             }
             None => false,
         };

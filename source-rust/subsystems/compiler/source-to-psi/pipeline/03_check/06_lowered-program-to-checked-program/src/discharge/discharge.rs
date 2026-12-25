@@ -404,7 +404,7 @@ pub(crate) struct PassOneBodyStorage {
 }
 
 pub(crate) enum PassOneBodyStorageFlow<'a> {
-    Capture(&'a std::sync::Mutex<Option<PassOneBodyStorage>>),
+    Capture(&'a mut Option<PassOneBodyStorage>),
     Reuse {
         saved: &'a PassOneBodyStorage,
         allow_body_facts: bool,
@@ -2109,22 +2109,28 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
         } if fact_accounting.accounts_boundary()
     )
     .then(checked_program::CheckedSemanticFacts::default);
+    struct PassOneMachineCapture {
+        slot: usize,
+        snapshot: Option<PassOneMachineSnapshot>,
+        hints: Option<PassOneMachineHints>,
+        structure: Option<std::sync::Arc<MachineStructure>>,
+        body_storage: Option<PassOneBodyStorage>,
+    }
     // PassOneSnapshots is consumed as a unit. If the closure exceeds the
     // existing body storage budget, the hints and analysis copies would
     // also be discarded without ever reaching the optimized closure.
     const MAX_BODY_STORAGE_CAPTURE_MACHINES: usize = 8_192;
-    let capture_count = (matches!(pass_one_reuse, PassOneDischargeReuse::Capture(_))
-        && module.machines.len() <= MAX_BODY_STORAGE_CAPTURE_MACHINES)
-        .then_some(module.machines.len());
-
-    fn capture_slots<T>(count: Option<usize>) -> Option<Vec<std::sync::Mutex<Option<T>>>> {
-        count.map(|n| (0..n).map(|_| std::sync::Mutex::new(None)).collect())
-    }
-
-    let captured_snapshots = capture_slots::<PassOneMachineSnapshot>(capture_count);
-    let captured_hints = capture_slots::<PassOneMachineHints>(capture_count);
-    let captured_body_storage = capture_slots::<PassOneBodyStorage>(capture_count);
-    let captured_structures = capture_slots::<std::sync::Arc<MachineStructure>>(capture_count);
+    let capture_snapshots = matches!(pass_one_reuse, PassOneDischargeReuse::Capture(_))
+        && module.machines.len() <= MAX_BODY_STORAGE_CAPTURE_MACHINES;
+    let capture_body_storage = capture_snapshots;
+    let mut captured_snapshots: Option<Vec<Option<PassOneMachineSnapshot>>> =
+        capture_snapshots.then(|| (0..module.machines.len()).map(|_| None).collect());
+    let mut captured_hints: Option<Vec<Option<PassOneMachineHints>>> =
+        capture_snapshots.then(|| (0..module.machines.len()).map(|_| None).collect());
+    let mut captured_body_storage: Option<Vec<Option<PassOneBodyStorage>>> =
+        capture_body_storage.then(|| (0..module.machines.len()).map(|_| None).collect());
+    let mut captured_structures: Option<Vec<Option<std::sync::Arc<MachineStructure>>>> =
+        capture_body_storage.then(|| (0..module.machines.len()).map(|_| None).collect());
     let reuse_ref = match &pass_one_reuse {
         PassOneDischargeReuse::Reuse(reuse) => Some(*reuse),
         PassOneDischargeReuse::None | PassOneDischargeReuse::Capture(_) => None,
@@ -2163,6 +2169,7 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                     },
                     Vec::new(),
                     None,
+                    None,
                 ));
             }
             let lowered = terminal_machine(&module.machines, id, id)?;
@@ -2195,7 +2202,7 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                 drop(owned_formed);
                 let (reused_discharge, reused_seals) = entry.discharge_and_seals();
                 release_accepted_machine_tables(tables, retention, !inputs.branches.is_empty());
-                return Ok((reused_discharge, reused_seals, None));
+                return Ok((reused_discharge, reused_seals, None, None));
             }
             if let Some(plan) = prior_plan
                 && let Some(reused_seals) = plan.take_reused_seals(machine_slot)
@@ -2207,7 +2214,7 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                         Vec::new(),
                     );
                 release_accepted_machine_tables(tables, retention, !inputs.branches.is_empty());
-                return Ok((reused_discharge, reused_seals, None));
+                return Ok((reused_discharge, reused_seals, None, None));
             }
             if let Some(reuse) = reuse_ref
                 && reuse.changed_machines.get(machine_slot).copied() == Some(false)
@@ -2234,31 +2241,26 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                     drop(entry_guard);
                     drop(owned_formed);
                     release_accepted_machine_tables(tables, retention, !inputs.branches.is_empty());
-                    return Ok((reused.discharge, reused.seals, reused.facts));
+                    return Ok((reused.discharge, reused.seals, reused.facts, None));
                 }
             }
-            if let Some(snapshots) = &captured_snapshots
-                && machine_slot < snapshots.len()
-            {
-                let (claims_ok, entry_claims_len, block_entry_claims_len) =
-                    claims_summary_for_machine(verified, id);
-                let snapshot = PassOneMachineSnapshot {
-                    obligations_len: tables.obligations.len(),
-                    beyond: beyond.clone(),
-                    call_witnesses: call_witnesses.clone(),
-                    borrow_ends: borrow_ends.unwrap_or(&[]).to_vec(),
-                    claims_ok,
-                    entry_claims_len,
-                    block_entry_claims_len,
-                };
-                if let Ok(mut slot) = snapshots[machine_slot].lock() {
-                    *slot = Some(snapshot);
-                }
-            }
+            let captured_snapshot = (capture_snapshots && machine_slot < module.machines.len())
+                .then(|| {
+                    let (claims_ok, entry_claims_len, block_entry_claims_len) =
+                        claims_summary_for_machine(verified, id);
+                    PassOneMachineSnapshot {
+                        obligations_len: tables.obligations.len(),
+                        beyond: beyond.clone(),
+                        call_witnesses: call_witnesses.clone(),
+                        borrow_ends: borrow_ends.unwrap_or(&[]).to_vec(),
+                        claims_ok,
+                        entry_claims_len,
+                        block_entry_claims_len,
+                    }
+                });
             let mut pass1_conditions: Option<PrecomputedMachineConditions> = None;
-            if captured_body_storage
-                .as_ref()
-                .is_some_and(|slots| machine_slot < slots.len())
+            if capture_body_storage
+                && machine_slot < module.machines.len()
                 && let (Ok(layout_calls), Ok(layout_returns), Ok(content_returns)) = (
                     terminal_semantics::layout_call_conditions_in(analyses, lowered),
                     terminal_semantics::layout_return_conditions_in(analyses, lowered),
@@ -2273,16 +2275,16 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                     content_returns,
                 });
             }
-            if let Some(structures_out) = &captured_structures
-                && machine_slot < structures_out.len()
+            let captured_structure = if capture_body_storage
+                && machine_slot < module.machines.len()
                 && let Some(Ok(formed)) = &owned_formed
-                && let Ok(mut slot) = structures_out[machine_slot].lock()
             {
-                *slot = Some(std::sync::Arc::clone(&formed.structure));
-            }
-            let local_hint_sink = captured_hints
-                .as_ref()
-                .map(|_| std::sync::Mutex::new(PassOneCapturedMachineHints::default()));
+                Some(std::sync::Arc::clone(&formed.structure))
+            } else {
+                None
+            };
+            let local_hint_sink = capture_snapshots
+                .then(|| std::sync::Mutex::new(PassOneCapturedMachineHints::default()));
             let pass2_hints_ref = reuse_ref
                 .and_then(|reuse| reuse.machine_hints.get(machine_slot))
                 .and_then(Option::as_ref);
@@ -2304,9 +2306,7 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
             } else {
                 None
             };
-            let local_body_storage_sink = captured_body_storage
-                .as_ref()
-                .map(|_| std::sync::Mutex::new(None));
+            let mut local_body_storage_sink: Option<PassOneBodyStorage> = None;
             let mut precomputed_conditions: Option<PrecomputedMachineConditions> = pass1_conditions
                 .as_ref()
                 .map(|cond| PrecomputedMachineConditions {
@@ -2357,8 +2357,10 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                     });
                     matched
                 });
-            let body_storage_flow = if let Some(sink) = local_body_storage_sink.as_ref() {
-                Some(PassOneBodyStorageFlow::Capture(sink))
+            let body_storage_flow = if capture_body_storage {
+                Some(PassOneBodyStorageFlow::Capture(
+                    &mut local_body_storage_sink,
+                ))
             } else {
                 reused_body_storage_ref.map(|saved| PassOneBodyStorageFlow::Reuse {
                     saved,
@@ -2402,36 +2404,36 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                 activity,
                 &mut guard,
             )?;
-            if let (Some(slots), Some(sink)) = (&captured_body_storage, local_body_storage_sink)
-                && machine_slot < slots.len()
-                && let Ok(Some(mut saved)) = sink.into_inner()
+            let captured_body_storage_entry = if capture_body_storage
+                && machine_slot < module.machines.len()
             {
-                let conditions = pass1_conditions.take().or_else(|| {
-                    Some(PrecomputedMachineConditions {
-                        layout_calls: terminal_semantics::layout_call_conditions_in(
-                            analyses, lowered,
-                        )
-                        .ok()?,
-                        layout_returns: terminal_semantics::layout_return_conditions_in(
-                            analyses, lowered,
-                        )
-                        .ok()?,
-                        content_returns:
-                            terminal_semantics::content_transformations::forwarding::checked_returns_in(
+                local_body_storage_sink.and_then(|mut saved| {
+                    let conditions = pass1_conditions.take().or_else(|| {
+                        Some(PrecomputedMachineConditions {
+                            layout_calls: terminal_semantics::layout_call_conditions_in(
                                 analyses, lowered,
                             )
                             .ok()?,
-                    })
-                });
-                if let Some(cond) = conditions
-                    && let Ok(mut slot) = slots[machine_slot].lock()
-                {
+                            layout_returns: terminal_semantics::layout_return_conditions_in(
+                                analyses, lowered,
+                            )
+                            .ok()?,
+                            content_returns:
+                                terminal_semantics::content_transformations::forwarding::checked_returns_in(
+                                    analyses, lowered,
+                                )
+                                .ok()?,
+                        })
+                    });
+                    let cond = conditions?;
                     saved.layout_calls = cond.layout_calls;
                     saved.layout_returns = cond.layout_returns;
                     saved.content_returns = cond.content_returns;
-                    *slot = Some(saved);
-                }
-            }
+                    Some(saved)
+                })
+            } else {
+                None
+            };
             if reuse_ref.is_some() {
                 let proposed_ok = result.verdicts.values().all(Result::is_ok)
                     && result.uses.iter().all(|used| used.verdict.is_ok())
@@ -2470,14 +2472,13 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                     )?;
                 }
             }
-            if let (Some(slots), Some(sink)) = (&captured_hints, local_hint_sink)
-                && machine_slot < slots.len()
-                && let Ok(captured_machine) = sink.into_inner()
-                && let Some(built_hints) = PassOneMachineHints::from_captured(captured_machine)
-                && let Ok(mut slot) = slots[machine_slot].lock()
-            {
-                *slot = Some(built_hints);
-            }
+            let captured_hint = if capture_snapshots && machine_slot < module.machines.len() {
+                local_hint_sink
+                    .and_then(|sink| sink.into_inner().ok())
+                    .and_then(PassOneMachineHints::from_captured)
+            } else {
+                None
+            };
             guard.record_final_counts(tables.obligations.len(), tables.knowledge.len());
             guard.set_subphase("seals", tables.knowledge.len());
             let mut machine_seals = Vec::new();
@@ -2565,13 +2566,45 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                     }
                 }
             }
-            Ok((result, machine_seals, machine_facts))
+            let machine_capture = capture_snapshots.then_some(PassOneMachineCapture {
+                slot: machine_slot,
+                snapshot: captured_snapshot,
+                hints: captured_hint,
+                structure: captured_structure,
+                body_storage: captured_body_storage_entry,
+            });
+            Ok((result, machine_seals, machine_facts, machine_capture))
         },
-        |(machine, mut machine_seals, machine_facts)| {
+        |(machine, mut machine_seals, machine_facts, machine_capture)| {
             seals.append(&mut machine_seals);
             if let (Some(collected), Some(mut extracted)) = (&mut collected_facts, machine_facts) {
                 collected.facts.append(&mut extracted.facts);
                 collected.unresolved.append(&mut extracted.unresolved);
+            }
+            if let Some(capture) = machine_capture {
+                if let (Some(slots), Some(snapshot)) = (&mut captured_snapshots, capture.snapshot)
+                    && capture.slot < slots.len()
+                {
+                    slots[capture.slot] = Some(snapshot);
+                }
+                if let (Some(slots), Some(hints)) = (&mut captured_hints, capture.hints)
+                    && capture.slot < slots.len()
+                {
+                    slots[capture.slot] = Some(hints);
+                }
+                if let (Some(slots), Some(structure)) =
+                    (&mut captured_structures, capture.structure)
+                    && capture.slot < slots.len()
+                {
+                    structure.join_plan.release_caches();
+                    slots[capture.slot] = Some(structure);
+                }
+                if let (Some(slots), Some(body_storage)) =
+                    (&mut captured_body_storage, capture.body_storage)
+                    && capture.slot < slots.len()
+                {
+                    slots[capture.slot] = Some(body_storage);
+                }
             }
             machine
         },
@@ -2581,10 +2614,10 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
     }
     if let (
         PassOneDischargeReuse::Capture(out),
-        Some(captured),
-        Some(captured_hints),
-        Some(captured_structures),
-        Some(captured_body_storage),
+        Some(machines),
+        Some(hints),
+        Some(structures),
+        Some(body_storage),
     ) = (
         &mut pass_one_reuse,
         captured_snapshots,
@@ -2592,28 +2625,6 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
         captured_structures,
         captured_body_storage,
     ) {
-        let machines = captured
-            .into_iter()
-            .map(|cell| cell.into_inner().ok().flatten())
-            .collect();
-        let hints: Vec<Option<PassOneMachineHints>> = captured_hints
-            .into_iter()
-            .map(|cell| cell.into_inner().ok().flatten())
-            .collect();
-        let structures: Vec<Option<std::sync::Arc<MachineStructure>>> = captured_structures
-            .into_iter()
-            .map(|cell| {
-                let structure = cell.into_inner().ok().flatten();
-                if let Some(reusable) = &structure {
-                    reusable.join_plan.release_caches();
-                }
-                structure
-            })
-            .collect();
-        let body_storage = captured_body_storage
-            .into_iter()
-            .map(|cell| cell.into_inner().ok().flatten())
-            .collect();
         **out = Some(PassOneSnapshots {
             machines,
             hints,
