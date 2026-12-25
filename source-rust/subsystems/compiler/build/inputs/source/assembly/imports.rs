@@ -395,8 +395,8 @@ fn try_admit_core_closure_batch(
                     loaded.source_id,
                     direct.span,
                     direct.ordinal,
-                    direct.authored_path.clone(),
-                    direct.alias.clone(),
+                    direct.authored_path.to_string(),
+                    direct.alias.to_string(),
                     core.file_path(direct.target).to_path_buf(),
                 ));
         }
@@ -550,7 +550,7 @@ fn collect_parsed_units(
         if let Some(unit) = storage.take_retained_unit(&file.path) {
             *slot = Some(unit);
         } else if let Some(entry) = &storage.entry
-            && entry.path == file.path
+            && entry.path.as_ref() == file.path.as_path()
         {
             *slot = Some(std::sync::Arc::clone(&entry.syntax));
         } else {

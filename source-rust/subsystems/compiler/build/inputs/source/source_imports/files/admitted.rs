@@ -13,14 +13,15 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum FileOwner {
     Package(PackageKeyIdentity),
-    Root(PathBuf),
+    Root(Box<Path>),
 }
 
 impl FileOwner {
     fn of(source: &SourceFile) -> Self {
-        source
-            .package_identity
-            .map_or_else(|| Self::Root(source.package_root.clone()), Self::Package)
+        source.package_identity.map_or_else(
+            || Self::Root(Box::from(source.package_root.as_path())),
+            Self::Package,
+        )
     }
 }
 
@@ -351,7 +352,7 @@ pub(crate) fn build_product_file_imports(
                         }
                     };
                     (
-                        FileOwner::Root(core),
+                        FileOwner::Root(core.into_boxed_path()),
                         core_relative_path(path).map_err(|reason| {
                             vec![
                                 Diagnostic::error(reason)
@@ -377,7 +378,7 @@ pub(crate) fn build_product_file_imports(
                         .sources
                         .product_owner_at(source.source_span(import.span))
                         .map_or_else(
-                            || FileOwner::Root(source.package_root.clone()),
+                            || FileOwner::Root(source.package_root.as_path().into()),
                             FileOwner::Package,
                         ),
                     path.as_ref(),

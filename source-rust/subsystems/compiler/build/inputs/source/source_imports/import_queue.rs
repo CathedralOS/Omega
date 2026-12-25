@@ -83,7 +83,7 @@ pub(super) fn hash_clean_path(bytes: &[u8]) -> u64 {
 
 #[derive(Debug)]
 struct ImportSource {
-    path: PathBuf,
+    path: Box<Path>,
     scope: DependencyScope,
     supplied: bool,
 }
@@ -140,7 +140,7 @@ impl ImportQueue {
             let same_path = if !self.non_clean_paths {
                 source.path.as_os_str().as_encoded_bytes() == path_bytes
             } else {
-                source.path == *path
+                source.path.as_ref() == path.as_ref()
             };
             if source.scope == scope && same_path {
                 source.supplied |= supplied;
@@ -149,7 +149,10 @@ impl ImportQueue {
         }
         let index = self.sources.len();
         self.sources.push(ImportSource {
-            path: path.into_owned(),
+            path: match path {
+                Cow::Borrowed(path) => Box::from(path),
+                Cow::Owned(path) => path.into_boxed_path(),
+            },
             scope,
             supplied,
         });
@@ -181,7 +184,7 @@ impl ImportQueue {
             return self
                 .sources
                 .iter()
-                .any(|source| source.scope == scope && source.path == path);
+                .any(|source| source.scope == scope && source.path.as_ref() == path);
         }
         let hash = path_hash(path);
         let start = self.by_path.partition_point(|&(key, _)| key < hash);
@@ -190,7 +193,7 @@ impl ImportQueue {
                 break;
             }
             let source = &self.sources[index];
-            if source.scope == scope && source.path == path {
+            if source.scope == scope && source.path.as_ref() == path {
                 return true;
             }
         }
@@ -206,7 +209,7 @@ impl ImportQueue {
         for index in self.pending.drain(..) {
             let source = &self.sources[index];
             if !source.supplied {
-                frontier.push((source.path.clone(), source.scope));
+                frontier.push((source.path.to_path_buf(), source.scope));
             }
         }
         (!frontier.is_empty()).then_some(frontier)

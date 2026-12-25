@@ -14,8 +14,8 @@ pub(crate) struct CoreDirectImport {
     pub(crate) target: usize,
     pub(crate) ordinal: usize,
     pub(crate) span: source_text::Span,
-    pub(crate) authored_path: String,
-    pub(crate) alias: String,
+    pub(crate) authored_path: Box<str>,
+    pub(crate) alias: Box<str>,
     used_in_build: bool,
     used_in_product: bool,
     used_in_product_query: bool,
@@ -44,7 +44,7 @@ pub(crate) struct RetainedBuildPrelude {
 }
 
 pub(crate) struct CoreFiles {
-    root: PathBuf,
+    root: Box<Path>,
     tree: Arc<CapturedSourceTree>,
     files: Vec<CoreFile>,
     by_path: Vec<usize>, // Indices ordered by the exact OS spelling.
@@ -52,8 +52,8 @@ pub(crate) struct CoreFiles {
 }
 
 struct CoreFile {
-    name: String,
-    path: PathBuf,
+    name: Box<str>,
+    path: Box<Path>,
     origin: source_admission::SourceOrigin,
     text: OnceLock<Arc<str>>,
     parsed: OnceLock<(
@@ -126,8 +126,8 @@ impl CoreFiles {
                 let origin = fixed_origin
                     .unwrap_or_else(|| super::super::frontier::core_source_origin(root, &path));
                 files.push(CoreFile {
-                    name,
-                    path,
+                    name: name.into_boxed_str(),
+                    path: path.into_boxed_path(),
                     origin,
                     text: OnceLock::new(),
                     parsed: OnceLock::new(),
@@ -139,7 +139,7 @@ impl CoreFiles {
         let mut by_path: Vec<_> = (0..files.len()).collect();
         by_path.sort_unstable_by_key(|&index| files[index].path.as_os_str());
         Self {
-            root: root.into(),
+            root: Box::from(root),
             tree: Arc::clone(tree),
             files,
             by_path,
@@ -169,7 +169,7 @@ impl CoreFiles {
 
     fn direct_index_by_name(&self, name: &str) -> Option<usize> {
         self.files
-            .binary_search_by(|file| file.name.as_str().cmp(name))
+            .binary_search_by(|file| file.name.as_ref().cmp(name))
             .ok()
     }
 
@@ -226,13 +226,16 @@ impl CoreFiles {
                 continue;
             }
             let (relative, authored_path) = match import.target.root.as_deref() {
-                None => (import.target.path.as_ref(), import.target.path.to_string()),
+                None => (import.target.path.as_ref(), import.target.path.clone()),
                 Some("omega") => {
                     if super::is_build_file(Some("omega"), &import.target.path) {
                         return None;
                     }
                     let relative = super::core_relative_path(&import.target.path).ok()?;
-                    (relative, format!("{{omega}}/{}", import.target.path))
+                    (
+                        relative,
+                        format!("{{omega}}/{}", import.target.path).into_boxed_str(),
+                    )
                 }
                 Some(_) => return None,
             };
@@ -242,7 +245,7 @@ impl CoreFiles {
                 ordinal: import.ordinal,
                 span: import.span,
                 authored_path,
-                alias: import.target.alias.to_string(),
+                alias: import.target.alias.clone(),
                 used_in_build,
                 used_in_product,
                 used_in_product_query: import
@@ -272,8 +275,8 @@ impl CoreFiles {
                 target,
                 ordinal: import.ordinal,
                 span: import.span,
-                authored_path: format!("{{omega}}/{}", import.target.path),
-                alias: import.target.alias.to_string(),
+                authored_path: format!("{{omega}}/{}", import.target.path).into_boxed_str(),
+                alias: import.target.alias.clone(),
                 used_in_build: true,
                 used_in_product: false,
                 used_in_product_query: false,

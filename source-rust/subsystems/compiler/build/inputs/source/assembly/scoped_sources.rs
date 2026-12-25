@@ -146,7 +146,10 @@ impl DeferredProductSources {
             && let Some(roots) = &checkpoint.product_roots
         {
             for root in roots.iter() {
-                imports.seed(root.clone(), source_provenance::DependencyScope::Product);
+                imports.seed(
+                    root.to_path_buf(),
+                    source_provenance::DependencyScope::Product,
+                );
             }
         }
         load_source_frontiers(

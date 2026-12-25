@@ -9,10 +9,33 @@ use source_text::SourceId;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-#[derive(Clone, record_storage::Record)]
+#[derive(Clone)]
 pub(crate) struct NamedSource {
-    pub path: PathBuf, // Canonical path of the selected entry source file.
+    pub path: Box<Path>, // Canonical path of the selected entry source file.
     pub syntax: Arc<RetainedSourceParse>, // Parsed syntax retained so profile and `main` discovery do not re-parse.
+}
+
+impl record_storage::Record for NamedSource {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        output.record(|output| {
+            self.path.to_path_buf().write(output)?;
+            self.syntax.write(output)
+        })
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        input.record(|input| {
+            Ok(Self {
+                path: PathBuf::read(input)?.into_boxed_path(),
+                syntax: record_storage::Record::read(input)?,
+            })
+        })
+    }
 }
 
 impl NamedSource {
@@ -25,7 +48,7 @@ impl NamedSource {
             .iter()
             .any(|binding| match &binding.implementation {
                 RootBindingSelection::Described(description) => {
-                    description.declaration.source().path == self.path
+                    description.declaration.source().path.as_path() == self.path.as_ref()
                 }
                 RootBindingSelection::AuthoredPath(name) => {
                     name != "build" && self.syntax.free_machines(name).next().is_some()
@@ -38,7 +61,8 @@ impl NamedSource {
         files: &source_compiler::representations::source_inputs::SourceMap,
     ) -> Result<Option<source_admission::RetainedDeclaration>, Vec<Diagnostic>> {
         let Some(file) = files.selected_files().find(|file| {
-            file.path == self.path && file.dependency_scope == DependencyScope::Product
+            file.path.as_path() == self.path.as_ref()
+                && file.dependency_scope == DependencyScope::Product
         }) else {
             return Ok(None);
         };
@@ -246,8 +270,8 @@ fn build_profiles<'source>(
 
 /// Source roots for this Build and the Product it can open.
 pub(crate) struct StageRoots {
-    pub build: Option<(PathBuf, source_text::Span)>, // Entry path and exact free `build` / profile declaration span, if present.
-    pub product: Vec<PathBuf>, // Product root paths opened alongside or in place of a Build entry.
+    pub build: Option<(Box<Path>, source_text::Span)>, // Entry path and exact free `build` / profile declaration span, if present.
+    pub product: Vec<Box<Path>>, // Product root paths opened alongside or in place of a Build entry.
 }
 
 impl StageRoots {
@@ -327,7 +351,7 @@ impl StageRoots {
         }
         let has_main = syntax.free_machines("main").next().is_some();
         let product = if build_name.is_none() || has_main {
-            vec![path.clone()]
+            vec![Box::from(path.as_path())]
         } else {
             let main = if successor {
                 storage.default_package_root().join("main.omg")
@@ -335,16 +359,17 @@ impl StageRoots {
                 path.with_file_name("main.omg")
             };
             (main != path && filesystem.is_file(&main))
-                .then_some(main)
+                .then(|| main.into_boxed_path())
                 .into_iter()
                 .collect()
         };
+        let boxed_path = path.into_boxed_path();
         storage.entry = Some(NamedSource {
-            path: path.clone(),
+            path: boxed_path.clone(),
             syntax: Arc::new(syntax),
         });
         Ok(Self {
-            build: build_name.map(|name| (path, name)),
+            build: build_name.map(|name| (boxed_path, name)),
             product,
         })
     }
@@ -360,7 +385,8 @@ impl StageRoots {
                     .sources
                     .selected_files()
                     .find(|file| {
-                        file.path == *path && file.dependency_scope == DependencyScope::Build
+                        file.path.as_path() == path.as_ref()
+                            && file.dependency_scope == DependencyScope::Build
                     })
                     .map(|file| file.source_span(*name))
                     .ok_or_else(|| {

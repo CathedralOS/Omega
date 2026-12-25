@@ -821,12 +821,12 @@ impl SourceStorage {
                     continue;
                 };
                 let start =
-                    entries.partition_point(|entry| entry.root.as_path() < prep.root.as_path());
+                    entries.partition_point(|entry| entry.root.as_ref() < prep.root.as_path());
                 let already_present = entries[start..]
                     .iter()
-                    .take_while(|entry| entry.root == prep.root)
+                    .take_while(|entry| entry.root.as_ref() == prep.root.as_path())
                     .any(|entry| {
-                        entry.mount_root == *mount_root
+                        entry.mount_root.as_ref() == mount_root.as_path()
                             && (std::sync::Arc::ptr_eq(&entry.tree, tree) || entry.tree == *tree)
                     });
                 if !already_present {
@@ -1309,7 +1309,7 @@ impl SourceStorage {
             })?;
         Ok(Some(crate::AnonymousSourceCapture {
             build_owner: self.build_owner,
-            root: self.default_package_root.clone(),
+            root: self.default_package_root.as_path().into(),
             capture: capture.clone(),
             acquisition: self.unbound_acquisition.clone(),
             filesystem: self.filesystem.clone(),

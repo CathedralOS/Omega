@@ -6,7 +6,7 @@ use diagnostics::Diagnostic;
 use std::path::Path;
 
 pub(crate) struct GeneratedFile<'source> {
-    pub logical_path: std::path::PathBuf,
+    pub logical_path: Box<Path>,
     pub source: &'source build_consent::build_output::PackageGeneratedSource,
     pub stratum: source_admission::SourceResolutionStratum,
     pub scope: source_provenance::DependencyScope,
@@ -65,7 +65,8 @@ impl<'source> GeneratedFiles<'source> {
                     let last = &self.entries[last_idx];
                     match last
                         .logical_path
-                        .cmp(&logical_path)
+                        .as_ref()
+                        .cmp(logical_path.as_path())
                         .then_with(|| last.scope.cmp(&scope))
                     {
                         std::cmp::Ordering::Less => Err(self.occupied.len()),
@@ -76,7 +77,8 @@ impl<'source> GeneratedFiles<'source> {
                                 let entry = &self.entries[existing];
                                 entry
                                     .logical_path
-                                    .cmp(&logical_path)
+                                    .as_ref()
+                                    .cmp(logical_path.as_path())
                                     .then_with(|| entry.scope.cmp(&scope))
                             })
                         }
@@ -98,7 +100,7 @@ impl<'source> GeneratedFiles<'source> {
             }
             let entry_index = self.entries.len();
             self.entries.push(GeneratedFile {
-                logical_path,
+                logical_path: logical_path.into_boxed_path(),
                 source,
                 scope,
                 stratum,

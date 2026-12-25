@@ -5,16 +5,51 @@ use build_consent::source_acquisition::capture::{CapturedSourceNode, CapturedSou
 use semantic_vocabulary::PackageKeyIdentity;
 use std::sync::Arc;
 
-#[derive(Clone, record_storage::Record)]
+#[derive(Clone)]
 pub struct AnonymousSourceCapture {
     pub(crate) build_owner: Option<PackageKeyIdentity>,
     pub(crate) acquisition: Option<crate::CapturedLocalSource>,
-    pub(crate) root: std::path::PathBuf, // Canonical live root of the anonymous capture.
+    pub(crate) root: Box<std::path::Path>, // Canonical live root of the anonymous capture.
     pub(crate) capture: Arc<CapturedSourceTree>, // Complete captured source tree.
     pub(crate) filesystem: build_consent::source_acquisition::capture::SourceFileSystem, // Captured virtual filesystem used during assembly.
     pub(crate) semantic_dependencies: Vec<[u8; 32]>, // Applicable core and imported toolchain source digests.
     pub(crate) sources: Arc<source_compiler::representations::source_inputs::SourceMap>, // Retained source map prior to owner binding.
     pub(crate) installed_roots: crate::source::source_imports::InstalledSourceRoots, // Closed installed source roots of this capture.
+}
+
+impl record_storage::Record for AnonymousSourceCapture {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        output.record(|output| {
+            self.build_owner.write(output)?;
+            self.acquisition.write(output)?;
+            self.root.to_path_buf().write(output)?;
+            self.capture.write(output)?;
+            self.filesystem.write(output)?;
+            self.semantic_dependencies.write(output)?;
+            self.sources.write(output)?;
+            self.installed_roots.write(output)
+        })
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        input.record(|input| {
+            Ok(Self {
+                build_owner: record_storage::Record::read(input)?,
+                acquisition: record_storage::Record::read(input)?,
+                root: std::path::PathBuf::read(input)?.into_boxed_path(),
+                capture: record_storage::Record::read(input)?,
+                filesystem: record_storage::Record::read(input)?,
+                semantic_dependencies: record_storage::Record::read(input)?,
+                sources: record_storage::Record::read(input)?,
+                installed_roots: record_storage::Record::read(input)?,
+            })
+        })
+    }
 }
 
 /// The real identity of a completed anonymous Build product, bound to the source
@@ -181,7 +216,7 @@ impl source_compiler::compile_time_invocations::InvocationSourceConsent for Anon
                 sources.source_is_selected(span.source_id)
                     && file.origin == source_admission::SourceOrigin::User
                     && file.package_identity.is_none()
-                    && file.package_root == self.root
+                    && file.package_root.as_path() == self.root.as_ref()
                     && file.dependency_scope == purpose
                     && span.span.start <= span.span.end
                     && span.span.end <= file.source.len()
@@ -436,7 +471,7 @@ mod tests {
         let capture = AnonymousSourceCapture {
             build_owner: None,
             acquisition: None,
-            root,
+            root: root.into_boxed_path(),
             capture: tree,
             filesystem,
             semantic_dependencies: Vec::new(),
@@ -479,7 +514,7 @@ mod tests {
             source_provenance::DependencyScope::Build
         ));
         let mut another_root = capture;
-        another_root.root = PathBuf::from("/another-root");
+        another_root.root = Box::from(std::path::Path::new("/another-root"));
         assert!(!another_root.allows_selection(
             &sources,
             span,

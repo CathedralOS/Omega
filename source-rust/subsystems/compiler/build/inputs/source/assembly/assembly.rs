@@ -73,16 +73,16 @@ pub(crate) type SharedInstalledCapture = Arc<
 >;
 
 pub(crate) struct SharedLogicalInventoryUnit {
-    pub(crate) path: PathBuf,
+    pub(crate) path: Box<std::path::Path>,
     pub(crate) declares_operator_family: bool,
     pub(crate) syntax: Option<Arc<source_compiler::RetainedSourceParse>>,
 }
 
 pub(crate) struct SharedLogicalInventoryRecord {
-    pub(crate) root: PathBuf,
-    pub(crate) mount_root: PathBuf,
+    pub(crate) root: Box<std::path::Path>,
+    pub(crate) mount_root: Box<std::path::Path>,
     pub(crate) tree: Arc<build_consent::source_acquisition::capture::CapturedSourceTree>,
-    pub(crate) boundaries: Arc<[PathBuf]>, // Discovered `build.omg` subpackage boundaries in the base capture.
+    pub(crate) boundaries: Arc<[Box<std::path::Path>]>, // Discovered `build.omg` subpackage boundaries in the base capture.
     pub(crate) units: Arc<[SharedLogicalInventoryUnit]>,
     pub(crate) by_path: Arc<[u32]>,
     pub(crate) operator_family_indices: Arc<[u32]>, // Indices into `units` where `declares_operator_family` is true.
@@ -334,14 +334,56 @@ impl BuildScopeStageInputs {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct RecordedPath(Box<std::path::Path>);
+
+impl RecordedPath {
+    pub(super) fn from_path(path: &std::path::Path) -> Self {
+        Self(Box::from(path))
+    }
+
+    pub(super) fn from_boxed(path: Box<std::path::Path>) -> Self {
+        Self(path)
+    }
+}
+
+impl std::ops::Deref for RecordedPath {
+    type Target = std::path::Path;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl PartialEq<PathBuf> for RecordedPath {
+    fn eq(&self, other: &PathBuf) -> bool {
+        self.0.as_ref() == other.as_path()
+    }
+}
+
+impl record_storage::Record for RecordedPath {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        self.0.to_path_buf().write(output)
+    }
+
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        Ok(Self(PathBuf::read(input)?.into_boxed_path()))
+    }
+}
+
 #[derive(record_storage::Record)]
 pub struct ImmutableSourceParseCheckpoint {
-    root_path: PathBuf, // Entry path used to validate child package inputs.
+    root_path: RecordedPath, // Entry path used to validate child package inputs.
     source_storage: Arc<SourceStorage>, // Frozen captured prefix shared via `Arc` across target forks.
     build_source: Option<BuildSourceSelection>, // Authored or compiler-default Build entry selected at prepare time.
     package_imports: Arc<[PendingPackageImport]>, // Cross-package imports deferred until target-specific `PackageCompilationInputs` arrive.
     package_source_inputs: Option<Arc<crate::PackageCompilationSourceInputs>>, // Must match child `PackageCompilationInputs::source_inputs()` on `assemble`.
-    product_roots: Option<Arc<[PathBuf]>>, // `Some` before Product assembly; taken once when `DeferredProductSources::assemble` runs.
+    product_roots: Option<Arc<[RecordedPath]>>, // `Some` before Product assembly; taken once when `DeferredProductSources::assemble` runs.
 }
 
 #[derive(record_storage::Record)]
