@@ -84,12 +84,12 @@ mod canonical_scalar {
                             .identities
                             .text(candidate.provider_identity)
                             .ok_or("scalar accounting lost provider identity")?
-                            .to_owned(),
+                            .into(),
                         provider_declaration: module
                             .identities
                             .text(candidate.provider_declaration.identity())
                             .ok_or("scalar accounting lost selecting declaration")?
-                            .to_owned(),
+                            .into(),
                     });
                 }
                 if selections.len() != expected_count {

@@ -171,8 +171,8 @@ pub(super) fn prepare<'host, 'code>(
                 .identities
                 .text(candidate.provider_identity)
                 .ok_or("Build provider lost its callable identity")?
-                .to_owned(),
-            provider_declaration: provider.declaration().to_owned(),
+                .into(),
+            provider_declaration: provider.declaration().into(),
             candidate: candidate.candidate,
         };
         let admitted = admit_component_provider(receiver, *boundary, artifact.view(), &selected)?;

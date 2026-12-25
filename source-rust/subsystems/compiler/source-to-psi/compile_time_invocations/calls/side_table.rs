@@ -367,7 +367,7 @@ fn execute_produced(
                         "side-table invocation provider candidate lost its identity".to_owned(),
                     )
                 })?
-                .to_owned();
+                .into();
             let provider_declaration = module
                 .identities
                 .text(candidate.provider_declaration.identity())
@@ -376,7 +376,7 @@ fn execute_produced(
                         "side-table invocation provider candidate lost its declaration".to_owned(),
                     )
                 })?
-                .to_owned();
+                .into();
             selections.push(psi_provider_selections::ProviderInstallationSelection {
                 boundary: candidate.boundary,
                 provider_identity,

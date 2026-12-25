@@ -2127,7 +2127,7 @@ pub fn check_provider_reach_roots(
                         dependency: gate.map(|edge| AdmittingDependency {
                             requester: edge.requester,
                             target: edge.package,
-                            alias: edge.alias.to_string(),
+                            alias: edge.alias.as_ref().into(),
                         }),
                         calls: call_path(&paths, &root_paths, current),
                     });
@@ -2262,7 +2262,7 @@ mod tests {
             product_eligible: true,
             supplies_checked_body: true,
             type_parameter_count: 0,
-            compiler_evaluation: Err(String::new()),
+            compiler_evaluation: Err("".into()),
             synchronous_invocations: Ok(Vec::new()),
         }
     }

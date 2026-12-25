@@ -230,9 +230,9 @@ fn select_boundary_chunk<T: CandidateRef>(
     };
     selections.push(psi_provider_selections::ProviderInstallationSelection {
         boundary,
-        provider_identity: provider_identity.to_owned(),
+        provider_identity: provider_identity.into(),
         candidate: candidate.candidate,
-        provider_declaration: provider_declaration.to_owned(),
+        provider_declaration: provider_declaration.into(),
     });
     installed_candidates.push(candidate.clone());
     Ok(())

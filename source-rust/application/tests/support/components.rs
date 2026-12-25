@@ -46,14 +46,11 @@ pub fn admit(
         .unwrap();
     let selected = ProviderInstallationSelection {
         boundary: candidate.boundary,
-        provider_identity: identities
-            .text(candidate.provider_identity)
-            .unwrap()
-            .to_owned(),
+        provider_identity: identities.text(candidate.provider_identity).unwrap().into(),
         provider_declaration: identities
             .text(candidate.provider_declaration.identity())
             .unwrap()
-            .to_owned(),
+            .into(),
         candidate: candidate.candidate,
     };
     admit_component_provider(receiver.view(), slot.id, supplier.view(), &selected).unwrap()

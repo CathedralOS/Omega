@@ -206,7 +206,7 @@ mod roster_match_tests {
         ProviderInstallationSelection {
             boundary: BoundaryMachineId::new(id).unwrap(),
             candidate: MachineId::new(id).unwrap(),
-            provider_identity: format!("Provider_{id:03}"),
+            provider_identity: format!("Provider_{id:03}").into(),
             provider_declaration: "map::Provider".into(),
         }
     }

@@ -46,8 +46,8 @@ use semantic_vocabulary::{BoundaryMachineId, MachineId};
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub struct ProviderInstallationSelection {
     pub boundary: BoundaryMachineId,
-    pub provider_identity: String,
-    pub provider_declaration: String,
+    pub provider_identity: Box<str>,
+    pub provider_declaration: Box<str>,
     pub candidate: MachineId,
 }
 
@@ -442,11 +442,11 @@ fn admit_provider_selections(
                 .candidates_for_boundary(selection.boundary)
                 .filter(|candidate| {
                     module.identities.text(candidate.provider_identity)
-                        == Some(selection.provider_identity.as_str())
+                        == Some(selection.provider_identity.as_ref())
                         && module
                             .identities
                             .text(candidate.provider_declaration.identity())
-                            == Some(selection.provider_declaration.as_str())
+                            == Some(selection.provider_declaration.as_ref())
                         && candidate.candidate == selection.candidate
                 });
             let candidate = candidates.next();
@@ -631,8 +631,8 @@ mod termination_tests {
 
         let selection = ProviderInstallationSelection {
             boundary: boundary_id,
-            provider_identity: "pkg::Impl::run".to_owned(),
-            provider_declaration: "pkg::Impl".to_owned(),
+            provider_identity: "pkg::Impl::run".into(),
+            provider_declaration: "pkg::Impl".into(),
             candidate: machine_id,
         };
         (module, selection)
