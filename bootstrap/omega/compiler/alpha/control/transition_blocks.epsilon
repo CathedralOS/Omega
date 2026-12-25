@@ -138,7 +138,17 @@ machine OmegaScalarCompiler::emit_pattern_local(@mutable self, local: i32, subje
 }
 
 machine OmegaScalarCompiler::emit_checked_store(@mutable self, target: i32, value: i32) -> i32 {
-    return (self.emit_place_address(target) == 1) &&
+    transition self.place_is_direct(target) {
+        1 -> direct_store()
+        _ -> indirect_store()
+    }
+    machine direct_store() {
+        return (self.emit_value(value) == 1) &&
+            (self.emit_cell_address(1, self.direct_place_offset(target)) == 1) &&
+            (self.emit_assignment_store(target) == 1);
+    }
+    machine indirect_store() {
+        return (self.emit_place_address(target) == 1) &&
             (self.emit_save_address(294912 + target) == 1) &&
             (self.emit_value(value) == 1) &&
             (self.tape.emit_rr(2, 2, 0) == 1) &&
@@ -146,6 +156,7 @@ machine OmegaScalarCompiler::emit_checked_store(@mutable self, target: i32, valu
             (self.tape.emit_rr(2, 1, 0) == 1) &&
             (self.tape.emit_rr(2, 0, 2) == 1) &&
             (self.emit_assignment_store(target) == 1);
+    }
 }
 
 // The checked assignment has already captured both addresses. A copy

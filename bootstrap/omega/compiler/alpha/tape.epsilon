@@ -440,7 +440,10 @@ machine AlphaTapeBuffer::emit_rr(@mutable self, opcode: i32, left: i32, right: i
     return self.append_instruction(opcode, 3, left, right, 0, 0);
 }
 machine AlphaTapeBuffer::emit_imm(@mutable self, register: i32, low: i32, high: i32) -> i32 {
-    return self.append_instruction(1, 10, register, 0, low, high);
+    transition (low == 0) && (high == 0) {
+        true -> self.append_instruction(4, 3, register, register, 0, 0)
+        _ -> self.append_instruction(1, 10, register, 0, low, high)
+    }
 }
 machine AlphaTapeBuffer::emit_jump(@mutable self, opcode: i32, target: i32) -> i32 {
     return self.append_instruction(opcode, 25, 0, 0, target, 0);
