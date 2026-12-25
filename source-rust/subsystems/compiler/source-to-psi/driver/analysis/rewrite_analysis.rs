@@ -171,7 +171,7 @@ pub fn analyze_source_rewrites(
             }
             if !writable_sources[source_span.source_id.0] {
                 let file_canonical =
-                    std::fs::canonicalize(&file.path).unwrap_or_else(|_| file.path.clone());
+                    std::fs::canonicalize(&file.path).unwrap_or_else(|_| file.path.to_path_buf());
                 if !file_canonical.starts_with(&writable_root)
                     && !file.path.starts_with(&writable_root)
                 {
@@ -180,7 +180,7 @@ pub fn analyze_source_rewrites(
                 writable_sources[source_span.source_id.0] = true;
                 snapshots.push(SourceRewriteSnapshot {
                     source_id: file.source_id,
-                    path: Box::from(file.path.as_path()),
+                    path: file.path.clone(),
                     source: Arc::clone(&file.source),
                 });
             }
@@ -785,7 +785,7 @@ fn collect_call_markers(
         {
             findings.push(SourceRewriteFinding {
                 source_id: call_source_span.source_id,
-                path: Box::from(file.path.as_path()),
+                path: file.path.clone(),
                 kind: SourceRewriteFindingKind::CallMarker {
                     call_span: call_source_span.span,
                     strip_suspend,
@@ -824,7 +824,7 @@ fn collect_clause_findings(
         if provably_terminates {
             findings.push(SourceRewriteFinding {
                 source_id: source_span.source_id,
-                path: Box::from(file.path.as_path()),
+                path: file.path.clone(),
                 kind: SourceRewriteFindingKind::MachineTerminatesOptOut {
                     machine_span: source_span.span,
                 },
@@ -846,7 +846,7 @@ fn collect_clause_findings(
         {
             findings.push(SourceRewriteFinding {
                 source_id: keyword_span.source_id,
-                path: Box::from(file.path.as_path()),
+                path: file.path.clone(),
                 kind: SourceRewriteFindingKind::MachineSuspendsOptOut {
                     keyword_span: keyword_span.span,
                 },
@@ -863,7 +863,7 @@ fn collect_clause_findings(
         {
             findings.push(SourceRewriteFinding {
                 source_id: keyword_span.source_id,
-                path: Box::from(file.path.as_path()),
+                path: file.path.clone(),
                 kind: SourceRewriteFindingKind::MachineBlocksOptOut {
                     keyword_span: keyword_span.span,
                 },
@@ -883,7 +883,7 @@ fn collect_clause_findings(
             {
                 findings.push(SourceRewriteFinding {
                     source_id: keyword_span.source_id,
-                    path: Box::from(file.path.as_path()),
+                    path: file.path.clone(),
                     kind: SourceRewriteFindingKind::MachineCrashesOptOut {
                         keyword_span: keyword_span.span,
                     },
@@ -915,7 +915,7 @@ fn collect_clause_findings(
             let handler_span = handler_ident.source_span();
             findings.push(SourceRewriteFinding {
                 source_id: handler_span.source_id,
-                path: Box::from(file.path.as_path()),
+                path: file.path.clone(),
                 kind: SourceRewriteFindingKind::MachineInvokesClause {
                     clause_span: handler_span.span,
                 },

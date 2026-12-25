@@ -539,8 +539,8 @@ mod tests {
         ] {
             let file = SourceFile {
                 source_id: SourceId(0),
-                package_root: PathBuf::from("system"),
-                path: PathBuf::from("system").join("entry.omg"),
+                package_root: std::path::Path::new("system").into(),
+                path: PathBuf::from("system").join("entry.omg").into_boxed_path(),
                 package_identity: None,
                 dependency_scope: DependencyScope::Product,
                 origin,
@@ -557,8 +557,8 @@ mod tests {
     fn provider_identity_binds_the_selected_target_and_each_operator_overload() {
         let file = SourceFile {
             source_id: SourceId(0),
-            package_root: "root".into(),
-            path: "root/source.omg".into(),
+            package_root: std::path::Path::new("root").into(),
+            path: std::path::Path::new("root/source.omg").into(),
             package_identity: None,
             dependency_scope: DependencyScope::Product,
             origin: SourceOrigin::User,
@@ -655,8 +655,8 @@ mod tests {
             let source_id = SourceId(usize::from(prepend_unused));
             let file = SourceFile {
                 source_id,
-                package_root: PathBuf::from("root"),
-                path: PathBuf::from("root/source.omg"),
+                package_root: std::path::Path::new("root").into(),
+                path: std::path::Path::new("root/source.omg").into(),
                 package_identity: None,
                 dependency_scope: DependencyScope::Product,
                 origin: SourceOrigin::User,
@@ -667,8 +667,8 @@ mod tests {
             if prepend_unused {
                 files.push(SourceFile {
                     source_id: SourceId(0),
-                    package_root: PathBuf::from("root"),
-                    path: PathBuf::from("root/unused.omg"),
+                    package_root: std::path::Path::new("root").into(),
+                    path: std::path::Path::new("root/unused.omg").into(),
                     package_identity: None,
                     dependency_scope: DependencyScope::Product,
                     origin: SourceOrigin::User,
@@ -725,8 +725,8 @@ mod tests {
         let mut pool = SelectionSources::new();
         let make_file = |idx: usize, body: &str| SourceFile {
             source_id: SourceId(idx + 100),
-            path: std::path::PathBuf::from(format!("/pkg/file_{idx}.omg")),
-            package_root: std::path::PathBuf::from("/pkg"),
+            path: std::path::PathBuf::from(format!("/pkg/file_{idx}.omg")).into_boxed_path(),
+            package_root: std::path::Path::new("/pkg").into(),
             source: Arc::from(body),
             origin: SourceOrigin::User,
             resolution_stratum: SourceResolutionStratum::Base,

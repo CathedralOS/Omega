@@ -131,7 +131,7 @@ impl PendingPackageImport {
                 .join(source_admission::GENERATED_SOURCE_DIRECTORY)
                 .join(&self.request.relative_path);
             if sources.selected_files().any(|file| {
-                file.path == emitted
+                file.path.as_ref() == emitted.as_path()
                     && file.package_identity == Some(self.request.package)
                     && file.dependency_scope == self.scope
                     && file.resolution_stratum != source_admission::SourceResolutionStratum::Base
@@ -406,7 +406,9 @@ impl<'a> SelectedSourceIndex<'a> {
                     .iter()
                     .take_while(|(key, _)| *key == hash)
                     .map(|(_, file)| *file)
-                    .filter(|source| source.dependency_scope == scope && source.path == path);
+                    .filter(|source| {
+                        source.dependency_scope == scope && source.path.as_ref() == path
+                    });
                 let Some(first) = candidates.next() else {
                     return SelectedLookup::Missing;
                 };
@@ -537,8 +539,8 @@ mod tests {
     fn file(path: &str, root: &str, text: &str) -> SourceFile {
         SourceFile {
             source_id: SourceId(0),
-            path: PathBuf::from(path),
-            package_root: PathBuf::from(root),
+            path: std::path::Path::new(path).into(),
+            package_root: std::path::Path::new(root).into(),
             package_identity: None,
             dependency_scope: DependencyScope::Product,
             origin: SourceOrigin::User,
@@ -644,7 +646,7 @@ mod tests {
         let parsed = SourceInput(
             [source_admission::LoadedSource {
                 source_id: author,
-                path: "/app/build.omg".into(),
+                path: std::path::Path::new("/app/build.omg").into(),
                 source: "use {kit}/api.omg as chosen; machine build() { |chosen|::run(); }".into(),
                 scope: DependencyScope::Build,
                 ..Default::default()

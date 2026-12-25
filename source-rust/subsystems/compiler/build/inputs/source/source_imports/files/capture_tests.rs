@@ -64,7 +64,7 @@ machine inspect(layout: |layout|::Layout) {
     let parsed = SourceInput(
         [source_admission::LoadedSource {
             source_id: source_text::SourceId(1),
-            path: root.join("sub/main.omg"),
+            path: root.join("sub/main.omg").into_boxed_path(),
             source: Arc::from(imports),
             origin: None,
             scope: DependencyScope::Product,
@@ -194,8 +194,8 @@ fn a_captured_file_link_selects_its_source_with_the_same_package_permissions() {
     );
     let selected = source_admission::RetainedDeclaration::from_source_occurrence(
         source_admission::SourceFile {
-            path: vendor.join("configure.omg"),
-            package_root: vendor.clone(),
+            path: vendor.join("configure.omg").into_boxed_path(),
+            package_root: vendor.clone().into_boxed_path(),
             source_id: source_text::SourceId(0),
             package_identity: None,
             source: "machine build() {}".into(),

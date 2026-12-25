@@ -347,8 +347,8 @@ impl SharedFileFactLedger {
             return AdmittedSource {
                 file: SourceFile {
                     source_id,
-                    path,
-                    package_root,
+                    path: path.into_boxed_path(),
+                    package_root: package_root.into_boxed_path(),
                     package_identity,
                     dependency_scope,
                     origin,
@@ -364,8 +364,8 @@ impl SharedFileFactLedger {
         }
         let file = SourceFile {
             source_id,
-            path,
-            package_root,
+            path: path.into_boxed_path(),
+            package_root: package_root.into_boxed_path(),
             package_identity,
             dependency_scope,
             origin,
@@ -374,8 +374,8 @@ impl SharedFileFactLedger {
         };
         let admitted = AdmittedSource::new(file);
         let facts = Arc::new(SharedFileFacts {
-            path: admitted.file.path.clone().into_boxed_path(),
-            package_root: admitted.file.package_root.clone().into_boxed_path(),
+            path: admitted.file.path.clone(),
+            package_root: admitted.file.package_root.clone(),
             package_identity: admitted.file.package_identity,
             origin: admitted.file.origin,
             resolution_stratum: admitted.file.resolution_stratum,
@@ -421,8 +421,8 @@ impl SharedFileFactLedger {
         }
         let file = SourceFile {
             source_id: SourceId(0),
-            path: path.to_path_buf(),
-            package_root: package_root.to_path_buf(),
+            path: Box::from(path),
+            package_root: Box::from(package_root),
             package_identity,
             dependency_scope: DependencyScope::Product,
             origin,
@@ -431,8 +431,8 @@ impl SharedFileFactLedger {
         };
         let admitted = AdmittedSource::new(file);
         let facts = Arc::new(SharedFileFacts {
-            path: admitted.file.path.into_boxed_path(),
-            package_root: admitted.file.package_root.into_boxed_path(),
+            path: admitted.file.path,
+            package_root: admitted.file.package_root,
             package_identity: admitted.file.package_identity,
             origin: admitted.file.origin,
             resolution_stratum: admitted.file.resolution_stratum,
@@ -827,9 +827,9 @@ impl SourceCatalogue {
         let admitted = self.append_checked_instance_hashed(
             base_hash,
             instance_hash,
-            occurrence.path.clone(),
+            occurrence.path.to_path_buf(),
             Arc::clone(&occurrence.source),
-            occurrence.package_root.clone(),
+            occurrence.package_root.to_path_buf(),
             occurrence.package_identity,
             occurrence.origin,
             occurrence.resolution_stratum,

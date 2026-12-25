@@ -9,7 +9,7 @@ use crate::source::source_imports::{ImportQueue, ResolvedSourceImport, SourceSto
 use artifacts::compile_timings::CompileTimings;
 use diagnostics::Diagnostic;
 use source_admission::{SourceContents, SourceOrigin, SourceResolutionStratum};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 pub(super) fn append_default_build(
@@ -34,7 +34,7 @@ pub(super) fn append_default_build(
         })?;
     let admitted = storage.admit_source(
         SourceContents {
-            path: PathBuf::from(source_admission::source_identity::DEFAULT_BUILD_PATH),
+            path: Path::new(source_admission::source_identity::DEFAULT_BUILD_PATH).into(),
             source,
             scope: source_provenance::DependencyScope::Build,
         },
@@ -102,7 +102,7 @@ pub(super) fn append_build_prelude(
     };
     let admitted = storage.admit_source(
         SourceContents {
-            path: PathBuf::from(source_admission::source_identity::BUILD_PRELUDE_ROOT),
+            path: Path::new(source_admission::source_identity::BUILD_PRELUDE_ROOT).into(),
             source: Arc::clone(&prelude.source.declarations),
             scope: source_provenance::DependencyScope::Build,
         },
@@ -129,7 +129,8 @@ pub(super) fn append_build_prelude(
             SourceContents {
                 path: Path::new(source_admission::source_identity::BUILD_PRELUDE_ROOT)
                     .join(namespace)
-                    .join("mod.omg"),
+                    .join("mod.omg")
+                    .into_boxed_path(),
                 source: Arc::clone(text),
                 scope: source_provenance::DependencyScope::Build,
             },

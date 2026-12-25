@@ -59,14 +59,15 @@ impl PackageBuildEntries {
             // The compiler's synthetic default Build entry lives in toolchain
             // virtual space, not in the package's captured source tree.
             if source.origin == SourceOrigin::Toolchain
-                && source.path == Path::new(source_admission::source_identity::DEFAULT_BUILD_PATH)
+                && source.path.as_ref()
+                    == Path::new(source_admission::source_identity::DEFAULT_BUILD_PATH)
             {
                 continue;
             }
             if declaration.kind() != symbols::SymbolKind::Machine
                 || source.origin != SourceOrigin::User
                 || source.dependency_scope != source_provenance::DependencyScope::Build
-                || source.package_root != root
+                || source.package_root.as_ref() != root
             {
                 return Err(
                     "selected Build entry is outside its original source acquisition".into(),

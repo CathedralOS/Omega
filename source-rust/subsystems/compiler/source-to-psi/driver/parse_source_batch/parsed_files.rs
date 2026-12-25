@@ -181,7 +181,7 @@ impl SourceSyntax {
         let mut summary = if let Some(retained_summary) = unit.summary_or_compute() {
             ParsedSourceSummary {
                 source_id: file.source_id,
-                path: file.path.clone().into_boxed_path(),
+                path: file.path.clone(),
                 source: Arc::clone(&file.source),
                 origin: file.origin,
                 root_items: SourceItems {
@@ -220,7 +220,7 @@ impl SourceSyntax {
         });
         self.deferred.push(DeferredParsedUnit {
             id: file.source_id,
-            path: file.path.clone().into_boxed_path(),
+            path: file.path.clone(),
             source: Arc::clone(&file.source),
             scope: file.scope,
             origin: file.origin,
@@ -242,7 +242,7 @@ impl SourceSyntax {
         for entry in deferred {
             loaded.push(source_files::LoadedSource {
                 source_id: entry.id,
-                path: entry.path.into_path_buf(),
+                path: entry.path,
                 source: entry.source,
                 origin: entry.origin,
                 scope: entry.scope,
@@ -350,7 +350,7 @@ impl SourceSyntax {
         for unit in self.files.drain(..) {
             let selected = files.get(unit.id).is_some_and(|file| {
                 files.source_is_selected(unit.id)
-                    && file.path.as_path() == unit.path.as_ref()
+                    && file.path == unit.path
                     && file.source == unit.source
                     && file.dependency_scope == unit.scope
                     && Some(file.origin) == unit.origin
@@ -407,7 +407,7 @@ impl SourceSyntax {
                 .logical_filename(id)
                 .and_then(Result::ok)
                 .unwrap_or_default();
-            (file.package_identity.as_ref(), name, file.path.as_path())
+            (file.package_identity.as_ref(), name, file.path.as_ref())
         };
         if items.len() <= 1 || items.is_sorted_by_key(|(id, _)| key(*id)) {
             return Ok(());

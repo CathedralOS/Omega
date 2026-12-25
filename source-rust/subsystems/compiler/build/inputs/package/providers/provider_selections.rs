@@ -300,8 +300,8 @@ impl VerifiedSourceTable {
         let entry = &self.entries[entry_index];
         source_admission::SourceFile {
             source_id: original.source_id,
-            path: entry.admitted_path.to_path_buf(),
-            package_root: entry.admitted_package_root.to_path_buf(),
+            path: entry.admitted_path.clone(),
+            package_root: entry.admitted_package_root.clone(),
             package_identity: original.package_identity,
             dependency_scope: original.dependency_scope,
             origin: original.origin,
@@ -357,7 +357,7 @@ impl PackageCompilationInputs {
                         if let Some(identity) = file.package_identity {
                             selected_packages.push(identity);
                         }
-                        selected_paths.push(file.path.as_path());
+                        selected_paths.push(file.path.as_ref());
                     }
                     if selected_packages.len() > 1 {
                         if !selected_packages.is_sorted() {
@@ -738,7 +738,10 @@ impl PackageCompilationInputs {
                     "provider anchor is outside the core toolchain".into(),
                 ));
             }
-            (original.path.clone(), original.package_root.clone())
+            (
+                original.path.to_path_buf(),
+                original.package_root.to_path_buf(),
+            )
         } else {
             let owner = original.package_identity.ok_or_else(|| {
                 refuse("provider declaration has no immutable supplying package".into())
@@ -841,8 +844,8 @@ mod tests {
     ) -> SourceFile {
         SourceFile {
             source_id: SourceId(source_id),
-            path: path.to_path_buf(),
-            package_root: package_root.to_path_buf(),
+            path: Box::from(path),
+            package_root: Box::from(package_root),
             package_identity,
             dependency_scope: DependencyScope::Product,
             origin,
@@ -933,8 +936,8 @@ mod tests {
         );
 
         let rebuilt = verified_sources.build_source_file(entry_first, &base_source);
-        assert_eq!(rebuilt.path, admitted_path);
-        assert_eq!(rebuilt.package_root, admitted_root);
+        assert_eq!(rebuilt.path.as_ref(), admitted_path.as_path());
+        assert_eq!(rebuilt.package_root.as_ref(), admitted_root.as_path());
         assert_eq!(rebuilt.resolution_stratum, SourceResolutionStratum::Base);
         assert!(Arc::ptr_eq(&rebuilt.source, &shared_text));
 
@@ -1309,7 +1312,7 @@ mod tests {
         for (index, file) in files.iter().enumerate() {
             let key = AdmittedSourceKeyRef::from_source(package, file);
             assert_eq!(table.lookup(&key), Some(index));
-            assert_eq!(table.admitted_path(index), file.path.as_path());
+            assert_eq!(table.admitted_path(index), file.path.as_ref());
         }
 
         // Verify already-sorted indices skip sorting cleanly and preserve order.

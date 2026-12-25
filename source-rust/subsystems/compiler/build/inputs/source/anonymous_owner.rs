@@ -216,7 +216,7 @@ impl source_compiler::compile_time_invocations::InvocationSourceConsent for Anon
                 sources.source_is_selected(span.source_id)
                     && file.origin == source_admission::SourceOrigin::User
                     && file.package_identity.is_none()
-                    && file.package_root.as_path() == self.root.as_ref()
+                    && file.package_root == self.root
                     && file.dependency_scope == purpose
                     && span.span.start <= span.span.end
                     && span.span.end <= file.source.len()

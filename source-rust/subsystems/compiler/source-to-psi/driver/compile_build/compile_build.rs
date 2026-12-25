@@ -166,8 +166,8 @@ impl SideTableBuildInterval {
         let default_path =
             std::path::Path::new(source_admission::source_identity::DEFAULT_BUILD_PATH);
         let toolchain_default = file.origin == source_admission::SourceOrigin::Toolchain
-            && file.path == default_path
-            && file.package_root == default_path
+            && file.path.as_ref() == default_path
+            && file.package_root.as_ref() == default_path
             && file.package_identity.is_none()
             && file.dependency_scope == DependencyScope::Build;
         if !toolchain_default {
@@ -1950,7 +1950,7 @@ impl ProductDeclarationSource {
             .map(|file| {
                 (
                     file.source_id,
-                    file.path.clone(),
+                    file.path.to_path_buf(),
                     file.dependency_scope,
                     file.package_identity,
                 )
@@ -2102,7 +2102,10 @@ mod tests {
             .unwrap();
         let consts = anonymous_interval.rejoinable_const_declarations();
         assert_eq!(consts.len(), 1);
-        assert_eq!(consts[0].0.path, PathBuf::from("package/build.omg"));
+        assert_eq!(
+            consts[0].0.path.as_ref(),
+            std::path::Path::new("package/build.omg")
+        );
 
         let anonymous_entry = anonymous_interval
             .program

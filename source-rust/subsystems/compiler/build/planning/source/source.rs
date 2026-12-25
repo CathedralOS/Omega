@@ -987,11 +987,14 @@ impl PlanningSource {
     pub(crate) fn retain_build_files(&self, root: &Path, previous: &mut Vec<Arc<Path>>) {
         if let Some(authors) = &self.query_authors {
             for file in authors.selected_files().filter(|file| {
-                file.package_root == root
+                file.package_root.as_ref() == root
                     && file.dependency_scope == source_provenance::DependencyScope::Build
             }) {
-                if !previous.iter().any(|existing| **existing == file.path) {
-                    previous.push(Arc::from(file.path.as_path()));
+                if !previous
+                    .iter()
+                    .any(|existing| existing.as_ref() == file.path.as_ref())
+                {
+                    previous.push(Arc::from(file.path.as_ref()));
                 }
             }
         }

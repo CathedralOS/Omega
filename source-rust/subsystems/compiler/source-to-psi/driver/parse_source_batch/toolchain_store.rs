@@ -167,7 +167,7 @@ mod tests {
     fn parse_sample(source: &str) -> RetainedSourceParse {
         let sources: LoadedSources = [LoadedSource {
             source_id: SourceId(0),
-            path: std::path::PathBuf::from("core/sample.omg"),
+            path: std::path::Path::new("core/sample.omg").into(),
             source: Arc::from(source),
             origin: Some(SourceOrigin::Toolchain),
             scope: DependencyScope::Product,

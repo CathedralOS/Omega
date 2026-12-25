@@ -262,9 +262,9 @@ fn required_source_members(
     let authored = sources.selected_files().filter(|file| {
         file.origin == source_admission::SourceOrigin::User
             && file.resolution_stratum == source_admission::SourceResolutionStratum::Base
-            && file.package_root == root
+            && file.package_root.as_ref() == root
     });
-    let paths = std::iter::once(entry).chain(authored.map(|file| file.path.as_path()));
+    let paths = std::iter::once(entry).chain(authored.map(|file| file.path.as_ref()));
     let mut required_members = Vec::new();
     for path in paths {
         let resolved = match filesystem {

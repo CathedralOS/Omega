@@ -280,7 +280,7 @@ impl InvocationSourceConsent for SuppliedLibraryConsent {
         self.libraries.iter().any(|library| {
             let inputs = &library.dependency().inputs;
             file.package_identity == Some(inputs.root())
-                && inputs.package_root(inputs.root()) == Some(file.package_root.as_path())
+                && inputs.package_root(inputs.root()) == Some(file.package_root.as_ref())
         })
     }
 }

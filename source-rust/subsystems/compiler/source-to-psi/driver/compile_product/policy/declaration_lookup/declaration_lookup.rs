@@ -256,7 +256,7 @@ impl<'path> SideTableProductScope<'path> {
             target,
             path,
             occurrence_package: file.and_then(|entry| entry.package_identity),
-            occurrence_root: file.map(|entry| entry.package_root.clone().into_boxed_path()),
+            occurrence_root: file.map(|entry| entry.package_root.clone()),
             has_occurrence_file: file.is_some() && selection.is_ok(),
         }
     }
@@ -290,7 +290,7 @@ impl<'path> SideTableProductScope<'path> {
         let same_package = match (self.occurrence_package, item_file.package_identity) {
             (Some(left), Some(right)) => left == right,
             (None, None) => self.occurrence_root.as_deref().is_some_and(|root| {
-                root == item_file.package_root.as_path()
+                root == item_file.package_root.as_ref()
                     || item_file.package_root.starts_with(root)
                     || root == std::path::Path::new(".")
             }),

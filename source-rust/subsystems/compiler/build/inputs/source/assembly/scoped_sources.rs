@@ -107,7 +107,7 @@ impl DeferredProductSources {
             file.origin == source_admission::SourceOrigin::User
                 && file.package_identity.is_none()
                 && file.dependency_scope == source_provenance::DependencyScope::Product
-                && file.package_root == checkpoint.source_storage.default_package_root()
+                && file.package_root.as_ref() == checkpoint.source_storage.default_package_root()
         }) {
             return Ok((projected, None));
         }

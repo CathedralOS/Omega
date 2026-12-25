@@ -266,7 +266,7 @@ pub(super) fn entry_contract_services_from_entries<'a>(
                 return false;
             };
             file.package_identity == contract.package_owner
-                && file.package_root.as_path() == contract.installed_root.as_ref()
+                && file.package_root == contract.installed_root
                 && relative_path == std::path::Path::new(contract.relative_source)
                 && target.owns_boundary_schema(declaration_path)
         });

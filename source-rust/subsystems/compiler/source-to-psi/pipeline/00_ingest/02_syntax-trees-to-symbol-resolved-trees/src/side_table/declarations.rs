@@ -219,7 +219,7 @@ pub(super) fn index_scoped_aliases(
                 .as_os_str()
                 .as_encoded_bytes()
                 .starts_with(prelude_root.as_bytes());
-            if maybe_prelude && file.path == std::path::Path::new(prelude_root) {
+            if maybe_prelude && file.path.as_ref() == std::path::Path::new(prelude_root) {
                 let prelude_scope = symbols.ensure_source_module(file.source_id);
                 symbols.set_build_prelude_module(prelude_scope);
                 sink.side_table.prelude_sources.push(file.source_id);
@@ -392,7 +392,7 @@ pub(super) fn index_scoped_aliases(
                 Vec<SymbolId>,
             )> = Vec::new();
             for build_file in &user_build_files {
-                let root = build_file.package_root.as_path();
+                let root = build_file.package_root.as_ref();
                 if let Some(last) = groups.last_mut()
                     && last.0 == build_file.package_identity
                     && last.1 == root
@@ -411,7 +411,7 @@ pub(super) fn index_scoped_aliases(
                 if product_file.dependency_scope != source_provenance::DependencyScope::Product {
                     return;
                 }
-                let target_root = product_file.package_root.as_path();
+                let target_root = product_file.package_root.as_ref();
                 let group_index = groups.binary_search_by(|group| {
                     group
                         .0

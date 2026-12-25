@@ -3149,11 +3149,11 @@ fn nested_program_entry_resolves_from_the_manifest_package_root() {
     let mut files = Arc::unwrap_or_clone(loaded.sources.unwrap());
     let build_library = library.join("build");
     files.retain_selected_sources(|file| {
-        file.path != manifest && !file.path.starts_with(&build_library)
+        file.path.as_ref() != manifest.as_path() && !file.path.starts_with(&build_library)
     });
     let primary = files
         .selected_files()
-        .find(|file| file.path == entry)
+        .find(|file| file.path.as_ref() == entry.as_path())
         .expect("manifest imports the program")
         .source_id;
     let parsed =
@@ -9300,7 +9300,7 @@ fn package_review_delegates_only_the_named_boundary_input() {
         files.bind_anonymous_owner(&directory, package).unwrap();
         let primary = files
             .selected_files()
-            .find(|file| file.path == entry)
+            .find(|file| file.path.as_ref() == entry.as_path())
             .unwrap()
             .source_id;
         let parsed = crate::ParsedStageSources::parse(

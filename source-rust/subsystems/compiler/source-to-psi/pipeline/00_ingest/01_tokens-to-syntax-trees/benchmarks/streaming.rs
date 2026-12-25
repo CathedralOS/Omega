@@ -36,7 +36,7 @@ fn measure() -> Result<(), String> {
             bytes += source.len() as u64;
             LoadedSource {
                 source_id: SourceId(index),
-                path: path.into(),
+                path: std::path::Path::new(path).into(),
                 source,
                 ..Default::default()
             }

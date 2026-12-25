@@ -52,7 +52,7 @@ impl InterpretedProviderSelections {
         let mut build_files = loaded
             .selected_files()
             .filter(|file| file.dependency_scope == source_provenance::DependencyScope::Build)
-            .map(|file| file.path.as_path())
+            .map(|file| file.path.as_ref())
             .collect::<Vec<_>>();
         if build_files.len() > 1 {
             if !build_files.is_sorted() {
@@ -63,7 +63,7 @@ impl InterpretedProviderSelections {
         let defaults = self.defaults.iter().filter(|choice| {
             choice.subject.declarations().any(|subject| {
                 build_files
-                    .binary_search(&subject.source().path.as_path())
+                    .binary_search(&subject.source().path.as_ref())
                     .is_ok()
             })
         });
@@ -72,9 +72,9 @@ impl InterpretedProviderSelections {
             // Only Base-stratum files need reloading from disk; generated files
             // arrive via their syntax-tree handoff.
             if file.resolution_stratum == SourceResolutionStratum::Base
-                && build_files.binary_search(&file.path.as_path()).is_err()
+                && build_files.binary_search(&file.path.as_ref()).is_err()
             {
-                missing.push(file.path.clone());
+                missing.push(file.path.to_path_buf());
             }
         };
         for choice in self.overrides.iter().chain(defaults) {

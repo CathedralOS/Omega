@@ -13,8 +13,8 @@ const SOURCE: &str = "public machine fixture() {}\n";
 fn source_commitments_preserve_the_published_framing() {
     let file = SourceFile {
         source_id: SourceId(0),
-        path: "/compiler/core/identity/fixture.omg".into(),
-        package_root: "/compiler/core".into(),
+        path: std::path::Path::new("/compiler/core/identity/fixture.omg").into(),
+        package_root: std::path::Path::new("/compiler/core").into(),
         package_identity: None,
         dependency_scope: DependencyScope::Product,
         origin: SourceOrigin::Toolchain,

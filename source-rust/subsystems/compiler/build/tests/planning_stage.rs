@@ -406,7 +406,7 @@ fn authored_build_returns_its_application_and_target_bindings() {
             .parsed
             .files
             .selected_files()
-            .any(|file| file.path == root)
+            .any(|file| file.path.as_ref() == root.as_path())
     );
     assert_eq!(product.package_inputs().unwrap().root(), subject);
     let planned = product.product_stage(&[TargetProfile::LinuxX64]).unwrap();

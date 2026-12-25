@@ -58,12 +58,11 @@ impl RejoinableConstIndex {
     ) -> Self {
         let mut entries: Vec<_> = entries.into_iter().collect();
         if entries.len() > 1
-            && !entries
-                .is_sorted_by_key(|row| (row.0.path.as_path(), row.1.start, row.1.end, row.2))
+            && !entries.is_sorted_by_key(|row| (row.0.path.as_ref(), row.1.start, row.1.end, row.2))
         {
             entries.sort_unstable_by(|left, right| {
-                (left.0.path.as_path(), left.1.start, left.1.end, left.2).cmp(&(
-                    right.0.path.as_path(),
+                (left.0.path.as_ref(), left.1.start, left.1.end, left.2).cmp(&(
+                    right.0.path.as_ref(),
                     right.1.start,
                     right.1.end,
                     right.2,
@@ -98,14 +97,14 @@ impl RejoinableConstIndex {
             return Err("retained declaration is absent or changed in the admitted source context");
         }
         let span = declaration.span();
-        let key = (declaration.source().path.as_path(), span.start, span.end);
+        let key = (declaration.source().path.as_ref(), span.start, span.end);
         let start = self
             .entries
-            .partition_point(|row| (row.0.path.as_path(), row.1.start, row.1.end) < key);
+            .partition_point(|row| (row.0.path.as_ref(), row.1.start, row.1.end) < key);
         let mut selected: Option<u64> = None;
         for row in self.entries[start..]
             .iter()
-            .take_while(|row| (row.0.path.as_path(), row.1.start, row.1.end) == key)
+            .take_while(|row| (row.0.path.as_ref(), row.1.start, row.1.end) == key)
         {
             if !row.0.continues_capture_of(declaration.source()) {
                 continue;

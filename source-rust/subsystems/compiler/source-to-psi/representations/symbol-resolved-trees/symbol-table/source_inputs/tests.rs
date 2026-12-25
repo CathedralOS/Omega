@@ -122,8 +122,8 @@ mod source_map_tests {
     fn source_span_carries_source_identity() {
         let file = SourceFile {
             source_id: SourceId(7),
-            path: PathBuf::from("main.omg"),
-            package_root: PathBuf::from("."),
+            path: std::path::Path::new("main.omg").into(),
+            package_root: std::path::Path::new(".").into(),
             package_identity: None,
             dependency_scope: DependencyScope::Product,
             origin: SourceOrigin::User,
@@ -459,7 +459,7 @@ mod identity_tests {
             contract,
         );
         assert!(consumed_source_unit(&file, true).is_err());
-        file.path = "<build-prelude>".into();
+        file.path = std::path::Path::new("<build-prelude>").into();
         assert!(consumed_source_unit(&file, false).is_err());
     }
 
@@ -1050,12 +1050,14 @@ mod identity_tests {
         );
 
         let filtered = sources
-            .toolchain_source_identities_matching(|file| file.package_root != core_root)
+            .toolchain_source_identities_matching(|file| {
+                file.package_root.as_ref() != core_root.as_path()
+            })
             .unwrap();
         let recomputed = source_admission::source_identity::toolchain_source_identities(
             sources
                 .selected_files()
-                .filter(|file| file.package_root != core_root),
+                .filter(|file| file.package_root.as_ref() != core_root.as_path()),
         )
         .unwrap();
         assert_eq!(filtered, recomputed);
