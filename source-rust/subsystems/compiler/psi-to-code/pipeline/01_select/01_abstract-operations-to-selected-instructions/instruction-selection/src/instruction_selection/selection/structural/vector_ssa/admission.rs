@@ -1483,3 +1483,58 @@ pub(super) fn packed_op_admits_vector_input(
             target_env,
         )
 }
+
+/// Returns the chunk index when `inst` is a scalar lane read of `place` that
+/// lowers through per-read `BoundaryStaging` stack spilling in
+/// `primitive_locals::read` rather than a direct register-to-GPR extract.
+pub(super) fn staged_scalar_lane_read_chunk(
+    source: &NativeFunction<'_>,
+    target_env: NativeTarget,
+    inst: &LegalizedScalarInstruction,
+    place: PlaceId,
+    spec: VectorSsaSpec,
+    constraints: &SelectedConstraintKeys,
+) -> Option<usize> {
+    if !matches!(
+        &inst.kind,
+        LegalizedScalarInstructionKind::StructuralScalarFieldRead { .. }
+            | LegalizedScalarInstructionKind::PrimitiveScalarRead { .. }
+    ) {
+        return None;
+    }
+    let (read_place, byte_offset, pointer_slots) =
+        crate::instruction_selection::selection::primitive_local_input::read_geometry(
+            source, inst,
+        )?;
+    if read_place != place || !pointer_slots.is_empty() {
+        return None;
+    }
+    let def = inst.result?;
+    let shape = calling_conventions::terminal_layout::register_storage_shape(def.scalar_type)?;
+    let chunk_index = usize::try_from(byte_offset / spec.chunk_bytes).ok()?;
+    let offset_in_chunk = byte_offset % spec.chunk_bytes;
+    let direct_gpr64 = spec.chunk_bytes == 16
+        && shape.byte_size == 8
+        && matches!(
+            def.scalar_type.as_checking(),
+            semantic_vocabulary::ScalarType::Integer(_)
+        )
+        && match offset_in_chunk {
+            0 => constraints.packed_to_gpr64.is_some(),
+            8 => constraints.packed_high_to_gpr64.is_some(),
+            _ => false,
+        };
+    let direct_aarch64_lane = spec.chunk_bytes == 16
+        && target_env.architecture == Architecture::Aarch64
+        && constraints.packed_to_gpr64.is_some()
+        && matches!(shape.byte_size, 1 | 2 | 4 | 8)
+        && offset_in_chunk.is_multiple_of(shape.byte_size)
+        && offset_in_chunk
+            .checked_add(shape.byte_size)
+            .is_some_and(|end| end <= 16)
+        && !matches!(
+            def.scalar_type,
+            semantic_vocabulary::ClosedScalarType::Callable(_)
+        );
+    (!direct_gpr64 && !direct_aarch64_lane).then_some(chunk_index)
+}

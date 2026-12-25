@@ -85,25 +85,79 @@ machine build(builder: @mutable BuildPlan) {{
     Code(product)
 }
 
+// Wrap raw x86-64 `.text` bytes in a minimal relocatable ELF64 object so
+// both GNU `objdump` and Apple/LLVM `objdump` decode at instruction boundaries
+// without needing GNU-only `-b binary`.
+fn wrap_x86_64_elf_object(text: &[u8]) -> Vec<u8> {
+    const EHDR_SIZE: usize = 64;
+    const SHDR_SIZE: usize = 64;
+    const SHSTRTAB: &[u8] = b"\0.text\0.shstrtab\0";
+    let text_offset = EHDR_SIZE;
+    let shstrtab_offset = text_offset + text.len();
+    let shoff = (shstrtab_offset + SHSTRTAB.len() + 7) & !7;
+    let mut object = Vec::with_capacity(shoff + 3 * SHDR_SIZE);
+
+    // ELF64 header (ET_REL = 1, EM_X86_64 = 62, 3 sections, shstrndx = 2).
+    object.extend_from_slice(&[0x7f, b'E', b'L', b'F', 2, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    object.extend_from_slice(&1u16.to_le_bytes()); // e_type: ET_REL
+    object.extend_from_slice(&62u16.to_le_bytes()); // e_machine: EM_X86_64
+    object.extend_from_slice(&1u32.to_le_bytes()); // e_version
+    object.extend_from_slice(&0u64.to_le_bytes()); // e_entry
+    object.extend_from_slice(&0u64.to_le_bytes()); // e_phoff
+    object.extend_from_slice(&(shoff as u64).to_le_bytes()); // e_shoff
+    object.extend_from_slice(&0u32.to_le_bytes()); // e_flags
+    object.extend_from_slice(&(EHDR_SIZE as u16).to_le_bytes()); // e_ehsize
+    object.extend_from_slice(&0u16.to_le_bytes()); // e_phentsize
+    object.extend_from_slice(&0u16.to_le_bytes()); // e_phnum
+    object.extend_from_slice(&(SHDR_SIZE as u16).to_le_bytes()); // e_shentsize
+    object.extend_from_slice(&3u16.to_le_bytes()); // e_shnum
+    object.extend_from_slice(&2u16.to_le_bytes()); // e_shstrndx
+
+    object.extend_from_slice(text);
+    object.extend_from_slice(SHSTRTAB);
+    object.resize(shoff, 0);
+
+    // Section 0: SHT_NULL
+    object.resize(shoff + SHDR_SIZE, 0);
+
+    // Section 1: .text (SHT_PROGBITS = 1, SHF_ALLOC | SHF_EXECINSTR = 6)
+    object.extend_from_slice(&1u32.to_le_bytes()); // sh_name (".text")
+    object.extend_from_slice(&1u32.to_le_bytes()); // sh_type: SHT_PROGBITS
+    object.extend_from_slice(&6u64.to_le_bytes()); // sh_flags: ALLOC | EXECINSTR
+    object.extend_from_slice(&0u64.to_le_bytes()); // sh_addr
+    object.extend_from_slice(&(text_offset as u64).to_le_bytes()); // sh_offset
+    object.extend_from_slice(&(text.len() as u64).to_le_bytes()); // sh_size
+    object.extend_from_slice(&0u32.to_le_bytes()); // sh_link
+    object.extend_from_slice(&0u32.to_le_bytes()); // sh_info
+    object.extend_from_slice(&16u64.to_le_bytes()); // sh_addralign
+    object.extend_from_slice(&0u64.to_le_bytes()); // sh_entsize
+
+    // Section 2: .shstrtab (SHT_STRTAB = 3)
+    object.extend_from_slice(&7u32.to_le_bytes()); // sh_name (".shstrtab")
+    object.extend_from_slice(&3u32.to_le_bytes()); // sh_type: SHT_STRTAB
+    object.extend_from_slice(&0u64.to_le_bytes()); // sh_flags
+    object.extend_from_slice(&0u64.to_le_bytes()); // sh_addr
+    object.extend_from_slice(&(shstrtab_offset as u64).to_le_bytes()); // sh_offset
+    object.extend_from_slice(&(SHSTRTAB.len() as u64).to_le_bytes()); // sh_size
+    object.extend_from_slice(&0u32.to_le_bytes()); // sh_link
+    object.extend_from_slice(&0u32.to_le_bytes()); // sh_info
+    object.extend_from_slice(&1u64.to_le_bytes()); // sh_addralign
+    object.extend_from_slice(&0u64.to_le_bytes()); // sh_entsize
+
+    object
+}
+
 // Decode x86 instructions at instruction boundaries. Prefix bytes can also
 // occur in immediates and displacements.
 fn disassemble(bytes: &[u8]) -> String {
     let scratch = TemporaryDirectory::create("codegen-text", false).unwrap();
-    let path = scratch.path().join("text.bin");
-    fs::write(&path, bytes).unwrap();
+    let path = scratch.path().join("text.o");
+    fs::write(&path, wrap_x86_64_elf_object(bytes)).unwrap();
     let output = Command::new("objdump")
-        .args([
-            "-D",
-            "-b",
-            "binary",
-            "-m",
-            "i386:x86-64",
-            "-Mintel",
-            "--no-show-raw-insn",
-        ])
+        .args(["-d", "-Mintel", "--no-show-raw-insn"])
         .arg(path)
         .output()
-        .expect("GNU objdump");
+        .expect("objdump");
     assert!(
         output.status.success(),
         "{}",
@@ -114,7 +168,23 @@ fn disassemble(bytes: &[u8]) -> String {
         .lines()
         .filter_map(|line| line.split_once(':'))
         .filter(|(address, _)| usize::from_str_radix(address.trim(), 16).is_ok())
-        .map(|(_, instruction)| instruction.trim())
+        .map(|(_, instruction)| {
+            // Normalize LLVM objdump Intel formatting to match GNU objdump.
+            let mut line = instruction.trim().replace('\t', " ");
+            while line.contains("  ") {
+                line = line.replace("  ", " ");
+            }
+            line.replace(", ", ",")
+                .replace(" + ", "+")
+                .replace(" - ", "-")
+                .replace("zmmword ptr", "ZMMWORD PTR")
+                .replace("ymmword ptr", "YMMWORD PTR")
+                .replace("xmmword ptr", "XMMWORD PTR")
+                .replace("qword ptr", "QWORD PTR")
+                .replace("dword ptr", "DWORD PTR")
+                .replace("word ptr", "WORD PTR")
+                .replace("byte ptr", "BYTE PTR")
+        })
         .collect::<Vec<_>>()
         .join("\n");
     assert!(

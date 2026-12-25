@@ -229,6 +229,7 @@ pub(super) fn promote_with_entries(
             + 1;
         let mut changed = false;
         let mut folded_average = false;
+        let mut widened_stores: Vec<SelectedInstructionId> = Vec::new();
         let mut copies = None;
         for index in 0..function.blocks.len() {
             let block = &function.blocks[index];
@@ -405,10 +406,45 @@ pub(super) fn promote_with_entries(
                     matches!(candidate, Operation::Binary(Binary::AverageUnsignedByte));
                 start += added + 1;
             }
+            if let Some(store_512_key) = keys.packed_store_512
+                && keys.packed_insert_high_256_of_512_reg.is_some()
+                && !function
+                    .boundary_settlements
+                    .iter()
+                    .any(|settlement| settlement.block == function.blocks[index].id)
+            {
+                let contracts_mut = std::sync::Arc::make_mut(&mut function.contracts);
+                let mut builder = Builder {
+                    environment,
+                    keys,
+                    next: &mut next,
+                    registers: &mut contracts_mut.virtual_registers,
+                    prefix: Vec::new(),
+                };
+                if coalesce_adjacent_256_stores(
+                    &mut function.blocks[index].instructions,
+                    &contracts_mut.memory_accesses,
+                    store_512_key,
+                    &mut builder,
+                    &mut widened_stores,
+                )? {
+                    changed = true;
+                    folded_average = true;
+                }
+            }
         }
         if changed {
             if let Some(copies) = copies {
                 copies.remap_accesses(function);
+            }
+            if !widened_stores.is_empty() {
+                widened_stores.sort_unstable();
+                for access in &mut std::sync::Arc::make_mut(&mut function.contracts).memory_accesses
+                {
+                    if widened_stores.binary_search(&access.instruction).is_ok() {
+                        access.byte_count = 64;
+                    }
+                }
             }
             if folded_average {
                 run_baseline_dce(function);
@@ -436,6 +472,148 @@ struct Builder<'a> {
     next: &'a mut u32,
     registers: &'a mut Vec<VirtualRegister>,
     prefix: Vec<SelectedInstruction>,
+}
+
+/// Coalesces adjacent 256-bit stores `[base + off]` and `[base + off + 32]` in
+/// an AVX-512F-proven block into a single 512-bit store (`vmovdqu64`), reusing
+/// the parent ZMM register directly when both halves came from
+/// `PackedExtract256Of512Reg` of the same ZMM value.
+fn coalesce_adjacent_256_stores(
+    rows: &mut Vec<SelectedInstruction>,
+    memory_accesses: &[selected_instructions::SelectedMemoryAccess],
+    store_512_key: RegisterConstraintKey,
+    builder: &mut Builder<'_>,
+    widened_stores: &mut Vec<SelectedInstructionId>,
+) -> Result<bool, StructuralRewriteError> {
+    let store_512_row = constraint_row(builder.environment, store_512_key)?;
+    let compatible_accesses = |lo_id: SelectedInstructionId, hi_id: SelectedInstructionId| {
+        let mut lo_acc = memory_accesses.iter().filter(|a| a.instruction == lo_id);
+        let mut hi_acc = memory_accesses.iter().filter(|a| a.instruction == hi_id);
+        match (lo_acc.next(), hi_acc.next(), lo_acc.next(), hi_acc.next()) {
+            (None, None, None, None) => true,
+            (Some(lo), Some(hi), None, None) => {
+                !is_obligation_memory_role(&lo.role)
+                    && lo.role == hi.role
+                    && lo.place == hi.place
+                    && lo.byte_count == 32
+                    && hi.byte_count == 32
+                    && lo.byte_offset.checked_add(32) == Some(hi.byte_offset)
+            }
+            _ => false,
+        }
+    };
+    let mut changed = false;
+    let mut pos = 0usize;
+    while pos + 1 < rows.len() {
+        let (
+            Kind::PackedStore256 {
+                byte_offset: lo_off,
+            },
+            Kind::PackedStore256 {
+                byte_offset: hi_off,
+            },
+        ) = (rows[pos].kind, rows[pos + 1].kind)
+        else {
+            pos += 1;
+            continue;
+        };
+        if lo_off.checked_add(32) != Some(hi_off)
+            || rows[pos].operands.len() != 2
+            || rows[pos + 1].operands.len() != 2
+            || rows[pos].operands[0].virtual_register != rows[pos + 1].operands[0].virtual_register
+            || rows[pos].provenance.has_any_obligations()
+            || rows[pos + 1].provenance.has_any_obligations()
+            || !compatible_accesses(rows[pos].id, rows[pos + 1].id)
+        {
+            pos += 1;
+            continue;
+        }
+        let base = rows[pos].operands[0].virtual_register;
+        let lo_val = rows[pos].operands[1].virtual_register;
+        let hi_val = rows[pos + 1].operands[1].virtual_register;
+        // Check if `lo_val` and `hi_val` are direct low/high 256-bit extracts
+        // of the same ZMM register with no intervening redefinition.
+        let parent_zmm =
+            |vreg: VirtualRegisterId, expect_high: bool| -> Option<VirtualRegisterId> {
+                let def_pos = rows[..pos]
+                    .iter()
+                    .rposition(|row| row.vreg_defs().any(|def| def == vreg))?;
+                let Kind::PackedExtract256Of512Reg {
+                    high,
+                    linear_pack: false,
+                } = rows[def_pos].kind
+                else {
+                    return None;
+                };
+                if high != expect_high {
+                    return None;
+                }
+                let zmm = rows[def_pos].vreg_uses().next()?;
+                let redefined = rows[def_pos + 1..pos]
+                    .iter()
+                    .any(|row| row.vreg_defs().any(|def| def == zmm));
+                (!redefined).then_some(zmm)
+            };
+        let wide = match (parent_zmm(lo_val, false), parent_zmm(hi_val, true)) {
+            (Some(lo_zmm), Some(hi_zmm)) if lo_zmm == hi_zmm => lo_zmm,
+            _ => builder.join([lo_val, hi_val])?,
+        };
+        let mut combined_prov = rows[pos].provenance.clone();
+        let hi_prov = rows[pos + 1].provenance.clone();
+        cleanup::merge_transfers(&mut combined_prov, std::iter::once(hi_prov));
+        let kept_id = rows[pos].id;
+        let frame_base = builder
+            .keys
+            .packed_store_512_frame
+            .and_then(|key| constraint_row(builder.environment, key).ok())
+            .filter(|row| row.operands.len() == 1)
+            .and_then(|frame_row| {
+                let def_pos = rows[..pos]
+                    .iter()
+                    .rposition(|row| row.vreg_defs().any(|def| def == base))?;
+                let Kind::FrameAddress {
+                    slot,
+                    byte_offset: base_off,
+                } = rows[def_pos].kind
+                else {
+                    return None;
+                };
+                let total_off = base_off.checked_add(lo_off)?;
+                Some((frame_row, slot, total_off))
+            });
+        let store_512 = if let Some((frame_row, slot, total_off)) = frame_base {
+            instruction_from_row(
+                kept_id,
+                Kind::PackedStore512Frame {
+                    slot,
+                    byte_offset: total_off,
+                },
+                &[wide],
+                combined_prov,
+                frame_row,
+            )?
+        } else {
+            instruction_from_row(
+                kept_id,
+                Kind::PackedStore512 {
+                    byte_offset: lo_off,
+                },
+                &[base, wide],
+                combined_prov,
+                store_512_row,
+            )?
+        };
+        rows[pos] = store_512;
+        rows.remove(pos + 1);
+        let added = builder.prefix.len();
+        if added > 0 {
+            rows.splice(pos..pos, std::mem::take(&mut builder.prefix));
+        }
+        widened_stores.push(kept_id);
+        changed = true;
+        pos += added + 1;
+    }
+    Ok(changed)
 }
 
 impl Builder<'_> {
