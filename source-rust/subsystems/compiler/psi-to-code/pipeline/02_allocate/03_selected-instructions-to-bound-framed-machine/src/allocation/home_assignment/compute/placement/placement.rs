@@ -1,0 +1,584 @@
+// Minimum-remaining-values (MRV) graph-coloring register placement with
+// copy-affinity lookahead, two-address and consecutive-tuple scoring,
+// bitmask/slice dual paths, and post-coloring recoloring/coalescing.
+
+mod bitmask;
+mod consecutive_tuples;
+mod preference;
+mod recolor;
+#[cfg(test)]
+mod tests;
+
+use bitmask::*;
+use preference::*;
+#[cfg(all(test, feature = "allocation-research"))]
+pub(super) use recolor::exchange::{improve, refine};
+
+use crate::register_mask::RegisterMask;
+
+use register_model::{RegisterViewId, ValidatedPhysicalRegisterModel};
+use selected_instructions::VirtualRegisterId;
+
+use super::domain::{AllocationDomain, DomainScratch, build_domains_reusing};
+use super::prepared_affinities::PreparedAffinities;
+use super::prepared_conflicts::{PreparedConflicts, PreparedConflictsScratch};
+use super::preservation_preference::{PreservationPreference, ViewChoice};
+use super::two_address::PreparedTwoAddressPreferences;
+use crate::allocation::assignment::runtime_spill::recovery::{
+    LoopTopologyScratch, compute_loop_depths_into,
+};
+use crate::allocation::{FunctionRegisterHomes, RegisterHomeError, VirtualRegisterHome};
+use register_homes::FunctionAllocationLegality;
+use selected_instructions::{FunctionLiveRanges, SelectedFunction};
+
+/// Borrowed per-function inputs for register-home placement.
+#[derive(Clone, Copy)]
+pub(crate) struct PlacementInputs<'a> {
+    pub(crate) function: usize,
+    pub(crate) legality: &'a FunctionAllocationLegality,
+    pub(crate) ranges: &'a FunctionLiveRanges,
+    pub(crate) selected: Option<&'a SelectedFunction>,
+    pub(crate) physical: &'a ValidatedPhysicalRegisterModel,
+    pub(crate) avoid_mask: RegisterMask,
+    pub(crate) avoid_views: &'a [bool],
+}
+
+/// Flat range-pool storing per-domain viable candidate views in a single
+/// contiguous `Vec<RegisterViewId>` instead of a nested `Vec<Vec<RegisterViewId>>`.
+/// Candidate lists only shrink in place during fallback coloring, so each
+/// domain's `(start, length)` slice updates in O(1) without reallocation.
+#[derive(Default)]
+pub(crate) struct ViableViewPool {
+    pub(super) ranges: Vec<(u32, u32)>,
+    pub(super) views: Vec<RegisterViewId>,
+}
+
+impl ViableViewPool {
+    #[cfg(test)]
+    pub(super) fn from_domains(domains: &[AllocationDomain<'_>]) -> Self {
+        let mut pool = Self::default();
+        pool.reset(domains);
+        pool
+    }
+
+    pub(super) fn reset(&mut self, domains: &[AllocationDomain<'_>]) {
+        self.ranges.clear();
+        self.views.clear();
+        self.ranges.reserve(domains.len());
+        let estimated_views: usize = domains
+            .iter()
+            .map(|domain| {
+                if !domain.candidates.is_empty() {
+                    domain.candidates.len()
+                } else {
+                    domain.candidates_mask.count_ones() as usize
+                }
+            })
+            .sum();
+        self.views.reserve(estimated_views);
+        for domain in domains {
+            let start = self.views.len() as u32;
+            domain.push_candidates_into(&mut self.views);
+            let length = self.views.len() as u32 - start;
+            self.ranges.push((start, length));
+        }
+    }
+
+    #[inline]
+    pub(super) fn views(&self, domain_index: usize) -> &[RegisterViewId] {
+        let (start, length) = self.ranges[domain_index];
+        let start = start as usize;
+        &self.views[start..start + length as usize]
+    }
+
+    #[inline]
+    pub(super) fn len(&self, domain_index: usize) -> usize {
+        self.ranges[domain_index].1 as usize
+    }
+
+    #[inline]
+    pub(super) fn retain_domain_views(
+        &mut self,
+        domain_index: usize,
+        mut keep: impl FnMut(RegisterViewId) -> bool,
+    ) {
+        let (start, length) = self.ranges[domain_index];
+        let start = start as usize;
+        let end = start + length as usize;
+        let mut retained = start;
+        for position in start..end {
+            let candidate = self.views[position];
+            if keep(candidate) {
+                self.views[retained] = candidate;
+                retained += 1;
+            }
+        }
+        self.ranges[domain_index].1 = (retained - start) as u32;
+    }
+}
+
+pub(super) struct PlacementContext<'a> {
+    pub(super) function: usize,
+    pub(super) legality: &'a FunctionAllocationLegality,
+    pub(super) domains: &'a [AllocationDomain<'a>],
+    pub(super) max_reg_id: usize,
+    pub(super) physical: &'a ValidatedPhysicalRegisterModel,
+    pub(super) preference: &'a PreservationPreference,
+}
+
+pub(super) struct PreparedPlacementTables<'a> {
+    pub(super) affinities: &'a PreparedAffinities,
+    pub(super) two_address: &'a PreparedTwoAddressPreferences,
+    pub(super) consecutive: &'a PreparedConsecutiveTuples,
+    pub(super) conflicts: &'a PreparedConflicts,
+}
+
+pub(super) struct BitmaskPlacementState<'a> {
+    pub(super) viable_masks: &'a mut [RegisterMask],
+    pub(super) degrees: &'a mut [usize],
+    pub(super) active: &'a mut Vec<bool>,
+    pub(super) homes: &'a mut Vec<Option<RegisterViewId>>,
+    pub(super) assigned_partner_mask: &'a mut Vec<RegisterMask>,
+    pub(super) viable_counts: &'a mut Vec<u32>,
+}
+
+pub(super) struct PlacementReadState<'a> {
+    pub(super) domains: &'a [AllocationDomain<'a>],
+    pub(super) active: &'a [bool],
+    pub(super) homes: &'a [Option<RegisterViewId>],
+    pub(super) physical: &'a ValidatedPhysicalRegisterModel,
+}
+
+/// Growable per-session register-placement scratch buffers reset and reused
+/// across functions (zero hard caps; every `Vec` grows to the compilation
+/// unit's high-water mark and is cleared without reallocating).
+#[derive(Default)]
+pub(crate) struct PlacementScratch {
+    domain_scratch: DomainScratch,
+    domain_of: Vec<u32>, // Maps VirtualRegisterId -> domain index, or `u32::MAX` for inactive/unmapped registers.
+    loop_topology: LoopTopologyScratch,
+    affinities: PreparedAffinities,
+    consecutive: PreparedConsecutiveTuples,
+    conflicts: PreparedConflicts,
+    conflicts_scratch: PreparedConflictsScratch,
+    two_address: PreparedTwoAddressPreferences,
+    viable_pool: ViableViewPool,
+    viable_masks: Vec<RegisterMask>,
+    degrees: Vec<usize>,
+    static_keys_u64: RegAllocPlan<u64>,
+    static_keys_u128: RegAllocPlan<u128>,
+    selection_tree_slice: PackedSelectionTree<SelectionKey>,
+    active: Vec<bool>,
+    homes: Vec<Option<RegisterViewId>>,
+    assigned_partner_mask: Vec<RegisterMask>,
+    viable_counts: Vec<u32>,
+    selection_tree_u64: PackedSelectionTree<u64>,
+    selection_tree_u128: PackedSelectionTree<u128>,
+    used_preserved: Vec<bool>,
+    exchange_scratch: recolor::exchange::ExchangeScratch,
+    pub(crate) post_coloring_coalescing: bool,
+    pub(crate) reuse_single_function_depths: bool,
+    loop_depths_machine: Option<(semantic_vocabulary::MachineId, usize)>,
+}
+
+impl PlacementScratch {
+    pub(crate) fn reset_for_single_function(&mut self, post_coloring_coalescing: bool) {
+        self.post_coloring_coalescing = post_coloring_coalescing;
+        self.reuse_single_function_depths = true;
+        self.loop_depths_machine = None;
+    }
+}
+
+pub(crate) fn compute_function(
+    function: usize,
+    legality: &FunctionAllocationLegality,
+    ranges: &FunctionLiveRanges,
+    selected: Option<&SelectedFunction>,
+    physical: &ValidatedPhysicalRegisterModel,
+    pressure: Option<&mut Vec<RegisterHomeError>>,
+) -> Result<FunctionRegisterHomes, RegisterHomeError> {
+    super::compute_function_with_avoided_views(
+        PlacementInputs {
+            function,
+            legality,
+            ranges,
+            selected,
+            physical,
+            avoid_mask: RegisterMask::EMPTY,
+            avoid_views: &[],
+        },
+        pressure,
+    )
+}
+
+#[cfg_attr(feature = "allocation-research", allow(dead_code))]
+pub(crate) fn compute_function_with_avoided_views(
+    inputs: PlacementInputs<'_>,
+    pressure: Option<&mut Vec<RegisterHomeError>>,
+) -> Result<FunctionRegisterHomes, RegisterHomeError> {
+    let mut scratch = PlacementScratch::default();
+    compute_function_with_avoided_views_and_scratch(inputs, pressure, &mut scratch)
+}
+
+pub(crate) fn compute_function_with_avoided_views_and_scratch(
+    inputs: PlacementInputs<'_>,
+    pressure: Option<&mut Vec<RegisterHomeError>>,
+    scratch: &mut PlacementScratch,
+) -> Result<FunctionRegisterHomes, RegisterHomeError> {
+    #[cfg(feature = "home-probes")]
+    return crate::home_probe::place(
+        inputs.function,
+        inputs.legality,
+        inputs.ranges,
+        inputs.selected,
+        inputs.physical,
+        inputs.avoid_mask,
+        inputs.avoid_views,
+        pressure,
+        |requested_pressure| assign_with_scratch(inputs, requested_pressure, scratch),
+    );
+    #[cfg(not(feature = "home-probes"))]
+    assign_with_scratch(inputs, pressure, scratch)
+}
+
+pub(super) fn assign_with_scratch(
+    inputs: PlacementInputs<'_>,
+    pressure: Option<&mut Vec<RegisterHomeError>>,
+    scratch: &mut PlacementScratch,
+) -> Result<FunctionRegisterHomes, RegisterHomeError> {
+    let PlacementInputs {
+        function,
+        legality,
+        ranges,
+        selected,
+        physical,
+        avoid_mask,
+        avoid_views,
+    } = inputs;
+    if legality.virtual_registers.len() != ranges.virtual_registers.len() {
+        return Err(RegisterHomeError::FunctionMismatch { function });
+    }
+    let domains = build_domains_reusing(function, legality, ranges, &mut scratch.domain_scratch)?;
+    if domains.is_empty() {
+        return Ok(FunctionRegisterHomes {
+            machine: legality.machine,
+            assignments: Vec::new(),
+        });
+    }
+    fill_domain_indices(legality, &domains, &mut scratch.domain_of);
+    let max_reg_id = scratch.domain_of.len() - 1;
+    let architecture = physical.model().architecture;
+    let needs_two_address_depths = selected.is_some_and(|body| body.blocks.len() > 1)
+        && !matches!(
+            architecture,
+            target::Architecture::Alpha
+                | target::Architecture::Riscv64
+                | target::Architecture::Wasm32
+                | target::Architecture::Wasm64
+        );
+    if !ranges.copy_affinities.is_empty() || needs_two_address_depths {
+        let block_count = selected.map_or(ranges.block_domains.len(), |body| body.blocks.len());
+        let depths_ready = scratch.reuse_single_function_depths
+            && scratch.loop_depths_machine == Some((legality.machine, block_count));
+        if !depths_ready {
+            compute_loop_depths_into(ranges, selected, &mut scratch.loop_topology);
+            if scratch.reuse_single_function_depths {
+                scratch.loop_depths_machine = Some((legality.machine, block_count));
+            }
+        }
+    } else if !scratch.reuse_single_function_depths {
+        scratch.loop_topology.depths.clear();
+    }
+    scratch.affinities.reset_weighted(
+        domains.len(),
+        &scratch.domain_of,
+        &ranges.copy_affinities,
+        &scratch.loop_topology.depths,
+    );
+    scratch.consecutive.reset(
+        domains.len(),
+        &scratch.domain_of,
+        &ranges.consecutive_tuples,
+    );
+    scratch.conflicts.reset(
+        function,
+        &domains,
+        &scratch.domain_of,
+        ranges,
+        physical,
+        &scratch.affinities,
+        &mut scratch.conflicts_scratch,
+    )?;
+    if architecture == target::Architecture::Aarch64
+        && let Some(function) = selected
+    {
+        scratch.affinities.prefer_aarch64_arguments(
+            function,
+            physical,
+            &domains,
+            &scratch.domain_of,
+            &scratch.conflicts,
+        );
+    }
+    scratch.two_address.reset_weighted(
+        architecture,
+        domains.len(),
+        &scratch.domain_of,
+        selected,
+        &scratch.conflicts,
+        &scratch.loop_topology.depths,
+    );
+    let preference = PreservationPreference::with_avoided_views(physical, avoid_mask, avoid_views);
+    if scratch.conflicts.uses_bitmasks() {
+        let context = PlacementContext {
+            function,
+            legality,
+            domains: &domains,
+            max_reg_id,
+            physical,
+            preference: &preference,
+        };
+        return compute_function_bitmask_with_scratch(&context, pressure, scratch);
+    }
+    let mut unplaced = recolor::Unplaced::new(pressure);
+    scratch.active.clear();
+    scratch.active.resize(domains.len(), true);
+    scratch.homes.clear();
+    scratch.homes.resize(max_reg_id + 1, None);
+    scratch.used_preserved.clear();
+    scratch
+        .used_preserved
+        .resize(physical.model().views.len(), false);
+    scratch.viable_pool.reset(&domains);
+    scratch.degrees.clear();
+    scratch
+        .degrees
+        .extend((0..domains.len()).map(|domain_index| scratch.conflicts.degree(domain_index)));
+    let unassigned = &mut scratch.selection_tree_slice;
+    unassigned.reset_from_fn(domains.len(), |domain_index| {
+        selection_key(
+            domain_index,
+            &scratch.viable_pool,
+            &scratch.degrees,
+            &domains,
+        )
+    });
+    while let Some(domain_index) = unassigned.pop_first() {
+        scratch.active[domain_index] = false;
+        let read_state = PlacementReadState {
+            domains: &domains,
+            active: &scratch.active,
+            homes: &scratch.homes,
+            physical,
+        };
+        let prepared = PreparedPlacementTables {
+            affinities: &scratch.affinities,
+            two_address: &scratch.two_address,
+            consecutive: &scratch.consecutive,
+            conflicts: &scratch.conflicts,
+        };
+        let view = preferred_view(
+            domain_index,
+            &scratch.viable_pool,
+            &read_state,
+            &prepared,
+            ViewChoice {
+                preference: &preference,
+                used_mask: RegisterMask::EMPTY,
+                used: &scratch.used_preserved,
+            },
+        );
+        let Some(view) = view else {
+            unplaced.record(function, &domains, domain_index)?;
+            for remaining in scratch.conflicts.get_constrained_neighbors(domain_index) {
+                if scratch.active[remaining] {
+                    scratch.degrees[remaining] -= 1;
+                    unassigned.set_key(
+                        remaining,
+                        selection_key(remaining, &scratch.viable_pool, &scratch.degrees, &domains),
+                    );
+                }
+            }
+            continue;
+        };
+        preference.mark_used(view, &mut scratch.used_preserved);
+        scratch.homes[domains[domain_index].leader_member.virtual_register.0 as usize] = Some(view);
+        for &member in &domains[domain_index].extra_members {
+            scratch.homes[member.virtual_register.0 as usize] = Some(view);
+        }
+        for (remaining, pair) in scratch
+            .conflicts
+            .get_constrained_neighbors_with_pair(domain_index)
+        {
+            if !scratch.active[remaining] {
+                continue;
+            }
+            scratch.degrees[remaining] -= 1;
+            let rev_pair = pair.reversed();
+            scratch
+                .viable_pool
+                .retain_domain_views(remaining, |candidate| {
+                    !scratch
+                        .conflicts
+                        .conflicts_with_pair(rev_pair, candidate, view)
+                });
+            unassigned.set_key(
+                remaining,
+                selection_key(remaining, &scratch.viable_pool, &scratch.degrees, &domains),
+            );
+        }
+    }
+    unplaced.resolve(function, &domains, &scratch.conflicts, &mut scratch.homes)?;
+    if scratch.post_coloring_coalescing {
+        recolor::coalesce(
+            &domains,
+            &scratch.conflicts,
+            &mut scratch.homes,
+            &scratch.affinities,
+            &preference,
+            &mut scratch.exchange_scratch,
+        );
+    }
+    Ok(assemble_homes(legality, &scratch.homes))
+}
+
+pub(super) fn fill_domain_indices(
+    legality: &FunctionAllocationLegality,
+    domains: &[AllocationDomain<'_>],
+    domain_of: &mut Vec<u32>,
+) {
+    let max_reg_id = legality
+        .virtual_registers
+        .iter()
+        .map(|register| register.virtual_register.0 as usize)
+        .max()
+        .unwrap_or(0);
+    domain_of.clear();
+    domain_of.resize(max_reg_id + 1, u32::MAX);
+    for (domain_index, domain) in domains.iter().enumerate() {
+        domain_of[domain.leader_member.virtual_register.0 as usize] = domain_index as u32;
+        for &member in &domain.extra_members {
+            domain_of[member.virtual_register.0 as usize] = domain_index as u32;
+        }
+    }
+}
+
+pub(super) fn domain_indices(
+    legality: &FunctionAllocationLegality,
+    domains: &[AllocationDomain<'_>],
+) -> Vec<u32> {
+    let mut domain_of = Vec::new();
+    fill_domain_indices(legality, domains, &mut domain_of);
+    domain_of
+}
+
+#[inline]
+pub(crate) fn exchanges_enabled() -> bool {
+    #[cfg(feature = "allocation-research")]
+    {
+        std::env::var_os("OMEGA_RESEARCH_NO_EXCHANGES").is_none()
+            && std::env::var_os("OMEGA_RESEARCH_BASELINE").is_none()
+    }
+    #[cfg(not(feature = "allocation-research"))]
+    true
+}
+
+/// A single-function recovery used conservative call clobbers. Revisit only
+/// singly occupied preserved views after finalized callees widen the lists.
+pub(crate) fn reuse_caller_scratch(
+    function: usize,
+    legality: &FunctionAllocationLegality,
+    ranges: &FunctionLiveRanges,
+    physical: &ValidatedPhysicalRegisterModel,
+    homes: &mut FunctionRegisterHomes,
+) -> Result<(), RegisterHomeError> {
+    let mut domain_scratch = DomainScratch::default();
+    let domains = build_domains_reusing(function, legality, ranges, &mut domain_scratch)?;
+    if domains.is_empty() || domains.len() > recolor::exchange::MAX_DOMAINS {
+        return Ok(());
+    }
+    let domain_of = domain_indices(legality, &domains);
+    let mut assigned = vec![None; domain_of.len()];
+    for home in &homes.assignments {
+        assigned[home.virtual_register.0 as usize] = Some(home.view);
+    }
+    let copies = PreparedAffinities::new(domains.len(), &domain_of, &[]);
+    let conflicts =
+        PreparedConflicts::new(function, &domains, &domain_of, ranges, physical, &copies)?;
+    // A singly occupied view cannot be part of an inter-domain match.
+    // Leave every other domain alone, including every existing matched pair.
+    let preference = PreservationPreference::with_avoided_views(physical, RegisterMask::EMPTY, &[]);
+    recolor::exchange::improve(&domains, &conflicts, &mut assigned, &copies, &preference);
+    for home in &mut homes.assignments {
+        home.view = assigned[home.virtual_register.0 as usize].unwrap();
+    }
+    Ok(())
+}
+
+pub(super) fn assemble_homes(
+    legality: &FunctionAllocationLegality,
+    homes: &[Option<RegisterViewId>],
+) -> FunctionRegisterHomes {
+    FunctionRegisterHomes {
+        machine: legality.machine,
+        assignments: legality
+            .virtual_registers
+            .iter()
+            .filter(|register| !register.spans.is_empty())
+            .map(|register| VirtualRegisterHome {
+                virtual_register: register.virtual_register,
+                class: register.class,
+                view: homes[register.virtual_register.0 as usize]
+                    .expect("active register has assigned home"),
+            })
+            .collect(),
+    }
+}
+
+pub(super) struct PartnerOutlookEntry {
+    pub(super) partner_domain: usize,
+    pub(super) pending: usize,
+    pub(super) peak: usize,
+    pub(super) assigned_start: u32,
+    pub(super) assigned_len: u32,
+}
+
+/// Flat range-pool of per-partner assigned-view weight counts, replacing nested
+/// `Vec<(usize, PartnerOutlook { assigned: Vec<...> })>` allocations.
+#[derive(Default)]
+pub(super) struct PartnerOutlooks {
+    pub(super) entries: Vec<PartnerOutlookEntry>,
+    pub(super) assigned: Vec<(RegisterViewId, usize)>,
+}
+
+/// Static priorities for one coloring pass. Small functions never allocate
+/// a key buffer. Larger functions reuse the worker's high-water allocation.
+#[derive(Default)]
+pub(super) struct RegAllocPlan<Key> {
+    pub(super) overflow: Vec<Key>,
+}
+
+struct PackedSelectionTree<K: SelectionOrder> {
+    base: usize, // Power-of-two leaf offset (`>= domain_count`); leaves live at `base..base + domain_count`.
+    tree: Vec<K>, // 1-indexed min-segment tree of length `2 * base`; `K::EMPTY` marks removed/unused slots.
+}
+
+pub(super) struct ConsecutiveTupleDomains {
+    pub(super) count: u8,
+    pub(super) domains: [Option<usize>; 4],
+    pub(super) registers: [VirtualRegisterId; 4],
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct DomainConsecutiveRef {
+    pub(super) tuple_index: u32,
+    pub(super) slot: u8,
+}
+
+#[derive(Default)]
+pub(super) struct PreparedConsecutiveTuples {
+    pub(super) tuples: Vec<ConsecutiveTupleDomains>,
+    pub(super) offsets: Vec<u32>,
+    pub(super) entries: Vec<DomainConsecutiveRef>,
+    pub(super) cursors: Vec<u32>,
+}
