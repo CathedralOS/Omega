@@ -1680,15 +1680,18 @@ pub(super) fn register_specialized_generic_boundary_machines(
                 let first_state =
                     first_state_handle.map(|handle| context.syntax.items.state(handle).clone());
                 context.last_boundary_delegation = None;
-                let signature_result = lower_machine_signature_with_type_args_and_signatures(
+                let signature_result = lower_machine_signature(
                     context,
-                    Some(signatures),
-                    bootstrap_machine,
-                    None,
-                    symbol_id,
-                    &machine_decl,
-                    first_state.as_ref(),
-                    Some(&type_args),
+                    MachineSignatureRequest {
+                        signatures: Some(signatures),
+                        explicit_type_args: Some(&type_args),
+                        ..MachineSignatureRequest::new(
+                            bootstrap_machine,
+                            symbol_id,
+                            &machine_decl,
+                            first_state.as_ref(),
+                        )
+                    },
                 );
                 context.active_spec_type_arg_refs = prev_arg_refs;
                 context.active_const_overrides.clear();

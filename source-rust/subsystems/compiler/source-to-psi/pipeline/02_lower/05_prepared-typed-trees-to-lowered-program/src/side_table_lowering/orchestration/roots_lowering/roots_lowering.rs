@@ -833,36 +833,40 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
         terminal_psi::TerminalIdentityTable,
         Vec<std::sync::Arc<str>>,
     )> = None;
-    let mut elaboration = crate::elaboration::lower_side_table_program_with_tail(
-        (program_entry.is_some() || matches!(scope, EntryScope::Initializer(_))).then_some(entry),
-        &mut declarations,
-        &context.scalar_applications,
+    let record_declarations = collect_record_declaration_identities(&context);
+    let mut elaboration = crate::elaboration::lower_side_table_program(
         &bodies,
         &signatures,
-        &context.theorem_parameters,
-        &context.records,
-        &[],
-        Some(&binder_crash_relaxations),
-        &context.callables,
-        &context.boundaries,
-        &context.field_openings,
-        &context.package_schemas,
-        &context.nominal,
-        &domains,
-        &context.build_selections,
-        &collect_record_declaration_identities(&context),
-        publication,
-        prelude_reuse.finished_storage,
-        frozen_tail_hit
-            .as_ref()
-            .map(|tail| tail.elaboration.as_ref()),
-        pending_tail_plan.as_ref().map(|pending| {
-            (
-                pending.first_machine_id,
-                pending.last_machine_id,
-                &mut captured_tail_identities,
-            )
-        }),
+        crate::elaboration::SideTableProgramOptions {
+            entry: (program_entry.is_some() || matches!(scope, EntryScope::Initializer(_)))
+                .then_some(entry),
+            declarations: &mut declarations,
+            domains: &context.scalar_applications,
+            theorems: &context.theorem_parameters,
+            records: Some(&context.records),
+            binder_crash_relaxations: Some(&binder_crash_relaxations),
+            callables: Some(&context.callables),
+            boundaries: Some(&context.boundaries),
+            field_openings: Some(&context.field_openings),
+            schemas: &context.package_schemas,
+            nominal: &context.nominal,
+            issued_domains: &domains,
+            build_selections: &context.build_selections,
+            record_declarations: &record_declarations,
+            publication,
+            prelude_ledger: prelude_reuse.finished_storage,
+            frozen_tail: frozen_tail_hit
+                .as_ref()
+                .map(|tail| tail.elaboration.as_ref()),
+            capture_tail: pending_tail_plan.as_ref().map(|pending| {
+                (
+                    pending.first_machine_id,
+                    pending.last_machine_id,
+                    &mut captured_tail_identities,
+                )
+            }),
+            ..Default::default()
+        },
     )?;
 
     elaboration.names = names;

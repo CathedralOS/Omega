@@ -595,27 +595,13 @@ pub(super) fn lower_width_and_layout_forms(
                 }],
                 has_selected_call: false,
             });
-            let empty_records = IdTable::default();
-            let empty_callables = crate::callables::CallableNamespace::default();
-            let empty_boundaries = crate::declare::boundaries::BoundaryNamespace::default();
-            let empty_field_openings = crate::read::field_openings::FieldOpenings::default();
             let mut elaboration = crate::elaboration::lower_side_table_program(
-                Some(entry_id),
-                &mut [],
-                &[],
                 &bodies,
                 &signatures,
-                &[],
-                &empty_records,
-                &empty_callables,
-                &empty_boundaries,
-                &empty_field_openings,
-                &[],
-                &[],
-                &[],
-                &[],
-                &[],
-                terminal_codec::TerminalPublication::Portable,
+                crate::elaboration::SideTableProgramOptions {
+                    entry: Some(entry_id),
+                    ..Default::default()
+                },
             )?;
             crate::elaboration::finish_side_table_storage(entry_id, &mut elaboration)?;
             attach_single_form_declaration_and_envelope(
@@ -1029,26 +1015,15 @@ pub(super) fn lower_width_and_layout_forms(
             };
             let mut check_bodies = IdTable::default();
             check_bodies.push(body);
-            let empty_callables = crate::callables::CallableNamespace::default();
-            let empty_boundaries = crate::declare::boundaries::BoundaryNamespace::default();
-            let empty_field_openings = crate::read::field_openings::FieldOpenings::default();
             let Ok(mut elaboration) = crate::elaboration::lower_side_table_program(
-                Some(entry_id),
-                &mut [],
-                &[],
                 &check_bodies,
                 &signatures,
-                &[],
-                &context.records,
-                &empty_callables,
-                &empty_boundaries,
-                &empty_field_openings,
-                &[],
-                &context.nominal,
-                &[],
-                &[],
-                &[],
-                terminal_codec::TerminalPublication::Portable,
+                crate::elaboration::SideTableProgramOptions {
+                    entry: Some(entry_id),
+                    records: Some(&context.records),
+                    nominal: &context.nominal,
+                    ..Default::default()
+                },
             ) else {
                 continue;
             };
@@ -1264,29 +1239,13 @@ pub(super) fn lower_width_and_layout_forms(
                             }],
                             has_selected_call: false,
                         });
-                        let empty_records = IdTable::default();
-                        let empty_callables = crate::callables::CallableNamespace::default();
-                        let empty_boundaries =
-                            crate::declare::boundaries::BoundaryNamespace::default();
-                        let empty_field_openings =
-                            crate::read::field_openings::FieldOpenings::default();
                         if let Ok(mut elaboration) = crate::elaboration::lower_side_table_program(
-                            Some(entry_id),
-                            &mut [],
-                            &[],
                             &bodies,
                             &signatures,
-                            &[],
-                            &empty_records,
-                            &empty_callables,
-                            &empty_boundaries,
-                            &empty_field_openings,
-                            &[],
-                            &[],
-                            &[],
-                            &[],
-                            &[],
-                            terminal_codec::TerminalPublication::Portable,
+                            crate::elaboration::SideTableProgramOptions {
+                                entry: Some(entry_id),
+                                ..Default::default()
+                            },
                         ) && crate::elaboration::finish_side_table_storage(
                             entry_id,
                             &mut elaboration,
@@ -1436,29 +1395,13 @@ pub(super) fn lower_width_and_layout_forms(
                         }],
                         has_selected_call: false,
                     });
-                        let empty_records = IdTable::default();
-                        let empty_callables = crate::callables::CallableNamespace::default();
-                        let empty_boundaries =
-                            crate::declare::boundaries::BoundaryNamespace::default();
-                        let empty_field_openings =
-                            crate::read::field_openings::FieldOpenings::default();
                         if let Ok(mut elaboration) = crate::elaboration::lower_side_table_program(
-                            Some(entry_id),
-                            &mut [],
-                            &[],
                             &bodies,
                             &signatures,
-                            &[],
-                            &empty_records,
-                            &empty_callables,
-                            &empty_boundaries,
-                            &empty_field_openings,
-                            &[],
-                            &[],
-                            &[],
-                            &[],
-                            &[],
-                            terminal_codec::TerminalPublication::Portable,
+                            crate::elaboration::SideTableProgramOptions {
+                                entry: Some(entry_id),
+                                ..Default::default()
+                            },
                         ) && crate::elaboration::finish_side_table_storage(
                             entry_id,
                             &mut elaboration,

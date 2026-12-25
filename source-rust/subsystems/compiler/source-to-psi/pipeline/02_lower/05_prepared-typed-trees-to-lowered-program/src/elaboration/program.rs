@@ -26,121 +26,50 @@ fn foreign(machine: MachineId, detail: impl Into<String>) -> terminal_check_tabl
     }
 }
 
-/// Lowers closed bodies that were already read; `entry` is machine 1.
+pub(crate) type TailIdentityCapture<'a> = (
+    MachineId,
+    MachineId,
+    &'a mut Option<(
+        terminal_psi::TerminalIdentityTable,
+        Vec<std::sync::Arc<str>>,
+    )>,
+);
+
+/// Optional metadata and prelude-reuse hooks for [`lower_side_table_program`].
+#[derive(Default)]
+pub(crate) struct SideTableProgramOptions<'a, 'source> {
+    pub(crate) entry: Option<MachineId>,
+    pub(crate) declarations: &'a mut [crate::side_table_lowering::PlannedDeclaration<'source>],
+    pub(crate) domains: &'a [qualifications::ScalarApplication],
+    pub(crate) theorems: &'a [terminal_psi::TheoremParameter],
+    pub(crate) records: Option<&'a IdTable<StructuralTypeId, RecordType>>,
+    pub(crate) requirements: &'a [MachineId],
+    pub(crate) binder_crash_relaxations: Option<&'a IdTable<MachineId, [bool; 2]>>,
+    pub(crate) callables: Option<&'a callables::CallableNamespace>,
+    pub(crate) boundaries: Option<&'a declare::boundaries::BoundaryNamespace>,
+    pub(crate) field_openings: Option<&'a read::field_openings::FieldOpenings>,
+    pub(crate) schemas: &'a [terminal_psi::TerminalPackageSchema],
+    pub(crate) nominal: &'a [qualifications::NominalApplication],
+    pub(crate) issued_domains: &'a [crate::side_table_lowering::access::IssuedDomain],
+    pub(crate) build_selections: &'a [terminal_check_tables::program::LoweredBuildSelection],
+    pub(crate) record_declarations: &'a [crate::side_table_lowering::RecordDeclarationIdentity],
+    pub(crate) publication: terminal_codec::TerminalPublication,
+    pub(crate) prelude_ledger: Option<&'a super::prelude_storage::FinishedPreludeStorageLedger>,
+    pub(crate) frozen_tail: Option<&'a super::prelude_storage::FrozenTailElaboration>,
+    pub(crate) capture_tail: Option<TailIdentityCapture<'a>>,
+}
+
 /// Lowers side-table-produced bodies, signatures, records, callable contracts/descriptors,
 /// and boundary declarations into canonical Terminal Psi (`Elaboration`).
 pub(crate) fn lower_side_table_program(
-    entry: Option<MachineId>,
-    declarations: &mut [crate::side_table_lowering::PlannedDeclaration<'_>],
-    domains: &[qualifications::ScalarApplication],
     bodies: &IdTable<MachineId, Body>,
     signatures: &IdTable<MachineId, Signature>,
-    theorems: &[terminal_psi::TheoremParameter],
-    records: &IdTable<StructuralTypeId, RecordType>,
-    callables: &callables::CallableNamespace,
-    boundaries: &declare::boundaries::BoundaryNamespace,
-    field_openings: &read::field_openings::FieldOpenings,
-    schemas: &[terminal_psi::TerminalPackageSchema],
-    nominal: &[qualifications::NominalApplication],
-    issued_domains: &[crate::side_table_lowering::access::IssuedDomain],
-    build_selections: &[terminal_check_tables::program::LoweredBuildSelection],
-    record_declarations: &[crate::side_table_lowering::RecordDeclarationIdentity],
-    publication: terminal_codec::TerminalPublication,
+    options: SideTableProgramOptions<'_, '_>,
 ) -> Checked<Elaboration> {
-    lower_side_table_program_with_options(
+    let SideTableProgramOptions {
         entry,
         declarations,
         domains,
-        bodies,
-        signatures,
-        theorems,
-        records,
-        &[],
-        None,
-        callables,
-        boundaries,
-        field_openings,
-        schemas,
-        nominal,
-        issued_domains,
-        build_selections,
-        record_declarations,
-        publication,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn lower_side_table_program_with_options(
-    entry: Option<MachineId>,
-    declarations: &mut [crate::side_table_lowering::PlannedDeclaration<'_>],
-    domains: &[qualifications::ScalarApplication],
-    bodies: &IdTable<MachineId, Body>,
-    signatures: &IdTable<MachineId, Signature>,
-    theorems: &[terminal_psi::TheoremParameter],
-    records: &IdTable<StructuralTypeId, RecordType>,
-    requirements: &[MachineId],
-    binder_crash_relaxations: Option<&IdTable<MachineId, [bool; 2]>>,
-    callables: &callables::CallableNamespace,
-    boundaries: &declare::boundaries::BoundaryNamespace,
-    field_openings: &read::field_openings::FieldOpenings,
-    schemas: &[terminal_psi::TerminalPackageSchema],
-    nominal: &[qualifications::NominalApplication],
-    issued_domains: &[crate::side_table_lowering::access::IssuedDomain],
-    build_selections: &[terminal_check_tables::program::LoweredBuildSelection],
-    record_declarations: &[crate::side_table_lowering::RecordDeclarationIdentity],
-    publication: terminal_codec::TerminalPublication,
-) -> Checked<Elaboration> {
-    lower_side_table_program_with_options_and_prelude(
-        entry,
-        declarations,
-        domains,
-        bodies,
-        signatures,
-        theorems,
-        records,
-        requirements,
-        binder_crash_relaxations,
-        callables,
-        boundaries,
-        field_openings,
-        schemas,
-        nominal,
-        issued_domains,
-        build_selections,
-        record_declarations,
-        publication,
-        None,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn lower_side_table_program_with_options_and_prelude(
-    entry: Option<MachineId>,
-    declarations: &mut [crate::side_table_lowering::PlannedDeclaration<'_>],
-    domains: &[qualifications::ScalarApplication],
-    bodies: &IdTable<MachineId, Body>,
-    signatures: &IdTable<MachineId, Signature>,
-    theorems: &[terminal_psi::TheoremParameter],
-    records: &IdTable<StructuralTypeId, RecordType>,
-    requirements: &[MachineId],
-    binder_crash_relaxations: Option<&IdTable<MachineId, [bool; 2]>>,
-    callables: &callables::CallableNamespace,
-    boundaries: &declare::boundaries::BoundaryNamespace,
-    field_openings: &read::field_openings::FieldOpenings,
-    schemas: &[terminal_psi::TerminalPackageSchema],
-    nominal: &[qualifications::NominalApplication],
-    issued_domains: &[crate::side_table_lowering::access::IssuedDomain],
-    build_selections: &[terminal_check_tables::program::LoweredBuildSelection],
-    record_declarations: &[crate::side_table_lowering::RecordDeclarationIdentity],
-    publication: terminal_codec::TerminalPublication,
-    prelude_ledger: Option<&super::prelude_storage::FinishedPreludeStorageLedger>,
-) -> Checked<Elaboration> {
-    lower_side_table_program_with_tail(
-        entry,
-        declarations,
-        domains,
-        bodies,
-        signatures,
         theorems,
         records,
         requirements,
@@ -155,42 +84,18 @@ pub(crate) fn lower_side_table_program_with_options_and_prelude(
         record_declarations,
         publication,
         prelude_ledger,
-        None,
-        None,
-    )
-}
+        frozen_tail,
+        capture_tail,
+    } = options;
+    let empty_records = IdTable::default();
+    let records = records.unwrap_or(&empty_records);
+    let empty_callables = callables::CallableNamespace::default();
+    let callables = callables.unwrap_or(&empty_callables);
+    let empty_boundaries = declare::boundaries::BoundaryNamespace::default();
+    let boundaries = boundaries.unwrap_or(&empty_boundaries);
+    let empty_field_openings = read::field_openings::FieldOpenings::default();
+    let field_openings = field_openings.unwrap_or(&empty_field_openings);
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn lower_side_table_program_with_tail(
-    entry: Option<MachineId>,
-    declarations: &mut [crate::side_table_lowering::PlannedDeclaration<'_>],
-    domains: &[qualifications::ScalarApplication],
-    bodies: &IdTable<MachineId, Body>,
-    signatures: &IdTable<MachineId, Signature>,
-    theorems: &[terminal_psi::TheoremParameter],
-    records: &IdTable<StructuralTypeId, RecordType>,
-    requirements: &[MachineId],
-    binder_crash_relaxations: Option<&IdTable<MachineId, [bool; 2]>>,
-    callables: &callables::CallableNamespace,
-    boundaries: &declare::boundaries::BoundaryNamespace,
-    field_openings: &read::field_openings::FieldOpenings,
-    schemas: &[terminal_psi::TerminalPackageSchema],
-    nominal: &[qualifications::NominalApplication],
-    issued_domains: &[crate::side_table_lowering::access::IssuedDomain],
-    build_selections: &[terminal_check_tables::program::LoweredBuildSelection],
-    record_declarations: &[crate::side_table_lowering::RecordDeclarationIdentity],
-    publication: terminal_codec::TerminalPublication,
-    prelude_ledger: Option<&super::prelude_storage::FinishedPreludeStorageLedger>,
-    frozen_tail: Option<&super::prelude_storage::FrozenTailElaboration>,
-    capture_tail: Option<(
-        MachineId,
-        MachineId,
-        &mut Option<(
-            terminal_psi::TerminalIdentityTable,
-            Vec<std::sync::Arc<str>>,
-        )>,
-    )>,
-) -> Checked<Elaboration> {
     let mut machine_signatures = signatures.clone();
     // Component analysis and retry publication use the same nominal owners.
     // Synthetic machines without a declaration are absent from both sets.
