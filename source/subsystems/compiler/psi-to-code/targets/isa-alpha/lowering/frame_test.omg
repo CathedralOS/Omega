@@ -10571,3 +10571,143 @@ public machine test_packed_128_bit_ops_on_alpha_vm()
     require_true(!|packed|::emit_packed_binary(@mutable bad_t, @mutable bad_code[..], 9u8, 16u8, 17u8, 18u8));
     require_true(!|packed|::emit_packed_binary(@mutable bad_t, @mutable bad_code[..], |packed|::ALPHA_PACKED_BIN_ADD_U8X16, 3u8, 17u8, 18u8));
 }
+
+public machine test_element_view_ops_on_alpha_vm()
+    satisfies AlphaFrameTests::run
+    crashes? Trap {
+    // Verify bounded-bytes establishment, representation regions, element-view
+    // scalar & projected read/write, bounds-check traps, and fail-closed checks
+    // on the in-process Alpha VM.
+    mutable t: |tape|::Tape;
+    mutable code: [u8; 8192];
+    let stdin: [u8; 1] = [0u8];
+    t.writing = true;
+
+    let bounded_ptr: u64 = |tape|::FRAME_STACK_ORIGIN +% 64u64;
+    let view_ptr: u64 = |tape|::FRAME_STACK_ORIGIN +% 128u64;
+    let struct_buf: u64 = |tape|::FRAME_STACK_ORIGIN +% 192u64;
+    let struct_view: u64 = |tape|::FRAME_STACK_ORIGIN +% 256u64;
+
+    // 1. BoundedBytes establishment: bounded_buf = { len = 4, bytes = [0xFE, 0xFF, 0x34, 0x12] }.
+    |tape|::immediate(@mutable t, @mutable code[..], 16u8, bounded_ptr);
+    |tape|::immediate(@mutable t, @mutable code[..], 17u8, view_ptr);
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 4u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::STORE, 16u8, 3u8);
+    |tape|::immediate(@mutable t, @mutable code[..], 4u8, 8u64);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::MOV, 5u8, 16u8);
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::ADD, 5u8, 4u8);
+    |tape|::immediate(@mutable t, @mutable code[..], 3u8, 305463294u64); // 0x1234_FFFE
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::STORE, 5u8, 3u8);
+
+    require_true(|element_views|::emit_element_view_establish_from_bounded_bytes(@mutable t, @mutable code[..], 17u8, 16u8));
+    require_true(|element_views|::emit_element_view_length(@mutable t, @mutable code[..], 17u8, 20u8));
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 4u64);
+
+    // 2. Scalar read/write on byte view (signed i8 read of 0xFE == -2, write 0x42 at index 1, read back).
+    |tape|::immediate(@mutable t, @mutable code[..], 18u8, 0u64);
+    require_true(|element_views|::emit_element_view_read(@mutable t, @mutable code[..], 17u8, 18u8, 1u64, 1u8, true, 20u8, true));
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 18446744073709551614u64);
+    |tape|::immediate(@mutable t, @mutable code[..], 18u8, 1u64);
+    |tape|::immediate(@mutable t, @mutable code[..], 19u8, 66u64);
+    require_true(|element_views|::emit_element_view_write(@mutable t, @mutable code[..], 17u8, 18u8, 1u64, 1u8, 19u8, true));
+    require_true(|element_views|::emit_element_view_read(@mutable t, @mutable code[..], 17u8, 18u8, 1u64, 1u8, false, 20u8, true));
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 66u64);
+
+    // 3. WholeRepresentation: 3 elements of stride 8 reinterpreted as stride 2 -> length 12.
+    |tape|::immediate(@mutable t, @mutable code[..], 21u8, struct_buf);
+    |tape|::immediate(@mutable t, @mutable code[..], 22u8, struct_view);
+    |tape|::immediate(@mutable t, @mutable code[..], 23u8, 3u64);
+    |tape|::immediate(@mutable t, @mutable code[..], 24u8, 0u64);
+    require_true(|element_views|::emit_element_view_establish_representation(
+        @mutable t,
+        @mutable code[..],
+        22u8,
+        21u8,
+        |element_views|::ALPHA_VIEW_REGION_WHOLE_REPRESENTATION,
+        23u8,
+        24u8,
+        8u64,
+        2u64
+    ));
+    require_true(|element_views|::emit_element_view_length(@mutable t, @mutable code[..], 22u8, 20u8));
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 12u64);
+
+    // 4. RepresentationBytes: slice [2..6) from struct_buf -> data_ptr = struct_buf + 2, len = 4.
+    |tape|::immediate(@mutable t, @mutable code[..], 23u8, 2u64);
+    |tape|::immediate(@mutable t, @mutable code[..], 24u8, 6u64);
+    require_true(|element_views|::emit_element_view_establish_representation(
+        @mutable t,
+        @mutable code[..],
+        22u8,
+        21u8,
+        |element_views|::ALPHA_VIEW_REGION_REPRESENTATION_BYTES,
+        23u8,
+        24u8,
+        1u64,
+        1u64
+    ));
+    |tape|::pair(@mutable t, @mutable code[..], |tape|::LOAD, 20u8, 22u8);
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, struct_buf +% 2u64);
+    require_true(|element_views|::emit_element_view_length(@mutable t, @mutable code[..], 22u8, 20u8));
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 4u64);
+
+    // 5. Projected read & write on element view of 16-byte structs: write i16 (-300) at elem[1].field(+4), read back signed.
+    |tape|::immediate(@mutable t, @mutable code[..], 23u8, 2u64);
+    require_true(|element_views|::emit_element_view_establish(@mutable t, @mutable code[..], 22u8, 21u8, 23u8));
+    let field_step: [|element_views|::AlphaPathStep; 1] = [|element_views|::AlphaPathStep { step_kind: |element_views|::ALPHA_PATH_STATIC_OFFSET, static_offset: 4u64, index_reg: 0u8, element_stride: 0u64 }];
+    |tape|::immediate(@mutable t, @mutable code[..], 18u8, 1u64);
+    |tape|::immediate(@mutable t, @mutable code[..], 19u8, 18446744073709551316u64); // -300
+    require_true(|element_views|::emit_element_view_projected_write(@mutable t, @mutable code[..], 22u8, 18u8, 16u64, @field_step[..], 2u8, 19u8, true));
+    require_true(|element_views|::emit_element_view_projected_read(@mutable t, @mutable code[..], 22u8, 18u8, 16u64, @field_step[..], 2u8, true, 20u8, true));
+    emit_assert_reg_eq(@mutable t, @mutable code[..], 20u8, 18446744073709551316u64);
+
+    |tape|::immediate(@mutable t, @mutable code[..], 0u8, 0u64);
+    |tape|::byte(@mutable t, @mutable code[..], |tape|::HALT);
+    |tape|::byte(@mutable t, @mutable code[..], 0u8);
+    match t.length <= code.length {
+        true -> {
+            let ran: AlphaFullRunOutcome = eval_alpha_full_tape(@code[..], t.length, @stdin[..0]);
+            require_true(ran.halted && ran.exit_code == 0u64);
+        },
+        false -> require_true(false)
+    };
+
+    // 6. Bounds-check trap on out-of-range index (index == len == 2).
+    mutable tt: |tape|::Tape;
+    mutable tcode: [u8; 1024];
+    tt.writing = true;
+    |tape|::immediate(@mutable tt, @mutable tcode[..], 21u8, struct_buf);
+    |tape|::immediate(@mutable tt, @mutable tcode[..], 22u8, struct_view);
+    |tape|::immediate(@mutable tt, @mutable tcode[..], 23u8, 2u64);
+    require_true(|element_views|::emit_element_view_establish(@mutable tt, @mutable tcode[..], 22u8, 21u8, 23u8));
+    |tape|::immediate(@mutable tt, @mutable tcode[..], 18u8, 2u64);
+    require_true(|element_views|::emit_element_view_read(@mutable tt, @mutable tcode[..], 22u8, 18u8, 8u64, 8u8, false, 20u8, true));
+    |tape|::immediate(@mutable tt, @mutable tcode[..], 0u8, 0u64);
+    |tape|::byte(@mutable tt, @mutable tcode[..], |tape|::HALT);
+    |tape|::byte(@mutable tt, @mutable tcode[..], 0u8);
+    match tt.length <= tcode.length {
+        true -> {
+            let tran: AlphaFullRunOutcome = eval_alpha_full_tape(@tcode[..], tt.length, @stdin[..0]);
+            require_true(!tran.halted);
+        },
+        false -> require_true(false)
+    };
+
+    // 7. Fail-closed checks: indivisible stride, bad region kind, bad width.
+    mutable bad_t: |tape|::Tape;
+    mutable bad_code: [u8; 16];
+    require_true(!|element_views|::emit_element_view_establish_representation(
+        @mutable bad_t,
+        @mutable bad_code[..],
+        22u8,
+        21u8,
+        |element_views|::ALPHA_VIEW_REGION_WHOLE_REPRESENTATION,
+        23u8,
+        24u8,
+        6u64,
+        4u64
+    ));
+    require_true(!|element_views|::emit_element_view_establish_representation(@mutable bad_t, @mutable bad_code[..], 22u8, 21u8, 9u8, 23u8, 24u8, 8u64, 8u64));
+    require_true(!|element_views|::emit_element_view_read(@mutable bad_t, @mutable bad_code[..], 22u8, 18u8, 8u64, 3u8, false, 20u8, true));
+    require_true(!|element_views|::emit_element_view_write(@mutable bad_t, @mutable bad_code[..], 22u8, 18u8, 8u64, 3u8, 19u8, true));
+}

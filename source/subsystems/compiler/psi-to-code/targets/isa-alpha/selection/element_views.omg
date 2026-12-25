@@ -1,8 +1,13 @@
+use selection/memory.omg;
 use tape.omg;
 
 public const ALPHA_PATH_STATIC_OFFSET: u8 = 0u8;
 public const ALPHA_PATH_DEREF_PTR: u8 = 1u8;
 public const ALPHA_PATH_RUNTIME_INDEX: u8 = 2u8;
+
+public const ALPHA_VIEW_REGION_WHOLE_COLLECTION: u8 = 0u8;
+public const ALPHA_VIEW_REGION_WHOLE_REPRESENTATION: u8 = 1u8;
+public const ALPHA_VIEW_REGION_REPRESENTATION_BYTES: u8 = 2u8;
 
 public data AlphaPathStep [copy] {
     step_kind: u8;
@@ -243,6 +248,306 @@ public machine emit_element_view_subslice(
             |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
             |tape|::pair(t, out, |tape|::STORE, 11u8, 14u8);
             true
+        }
+    }
+}
+
+// Mirrors Rust `element_views.rs::establish_element_view` (`SourceKind::BoundedBytes`):
+// reads the current byte length from `bounded_bytes_ptr_reg + 0`, computes the inline
+// payload pointer `bounded_bytes_ptr_reg + 8`, and writes `{ data_ptr, length }` to
+// `dst_view_ptr_reg`. Aliasing-safe when `dst_view_ptr_reg == bounded_bytes_ptr_reg`.
+// Clobbers `R4`, `R11..R13`.
+public machine emit_element_view_establish_from_bounded_bytes(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst_view_ptr_reg: u8,
+    bounded_bytes_ptr_reg: u8
+) -> bool8 {
+    transition dst_view_ptr_reg >= 32u8 || bounded_bytes_ptr_reg >= 32u8 {
+        true -> false,
+        false -> {
+            |tape|::pair(t, out, |tape|::MOV, 11u8, dst_view_ptr_reg);
+            |tape|::pair(t, out, |tape|::MOV, 12u8, bounded_bytes_ptr_reg);
+            |tape|::pair(t, out, |tape|::LOAD, 13u8, 12u8);
+            |tape|::immediate(t, out, 4u8, 8u64);
+            |tape|::pair(t, out, |tape|::ADD, 12u8, 4u8);
+            |tape|::pair(t, out, |tape|::STORE, 11u8, 12u8);
+            |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+            |tape|::pair(t, out, |tape|::STORE, 11u8, 13u8);
+            true
+        }
+    }
+}
+
+// Mirrors Rust `element_views.rs::establish_element_view` region handling:
+// - `ALPHA_VIEW_REGION_WHOLE_COLLECTION`: `{ src_ptr, arg1_reg }` (`src_stride == dst_stride > 0`).
+// - `ALPHA_VIEW_REGION_WHOLE_REPRESENTATION`: `{ src_ptr, arg1_reg * (src_stride / dst_stride) }`
+//   (`dst_stride > 0 && src_stride >= dst_stride && src_stride % dst_stride == 0`).
+// - `ALPHA_VIEW_REGION_REPRESENTATION_BYTES`: traps unless unsigned `arg1_reg <= arg2_reg`,
+//   writes `{ src_ptr + arg1_reg, arg2_reg - arg1_reg }` (`dst_stride == 1`).
+// Aliasing-safe across all input registers. Clobbers `R3..R14`.
+public machine emit_element_view_establish_representation(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    dst_view_ptr_reg: u8,
+    src_ptr_reg: u8,
+    region_kind: u8,
+    arg1_reg: u8,
+    arg2_reg: u8,
+    src_stride: u64,
+    dst_stride: u64
+) -> bool8 {
+    transition dst_view_ptr_reg >= 32u8 || src_ptr_reg >= 32u8 || arg1_reg >= 32u8 || arg2_reg >= 32u8 {
+        true -> false,
+        false -> {
+            transition {
+                region_kind == ALPHA_VIEW_REGION_WHOLE_COLLECTION ->
+                    match dst_stride == 0u64 || src_stride != dst_stride {
+                        true -> false,
+                        false -> emit_element_view_establish(t, out, dst_view_ptr_reg, src_ptr_reg, arg1_reg)
+                    },
+                region_kind == ALPHA_VIEW_REGION_WHOLE_REPRESENTATION ->
+                    match dst_stride == 0u64 || src_stride < dst_stride || src_stride % dst_stride != 0u64 {
+                        true -> false,
+                        false -> {
+                            let scale: u64 = src_stride / dst_stride;
+                            |tape|::pair(t, out, |tape|::MOV, 11u8, dst_view_ptr_reg);
+                            |tape|::pair(t, out, |tape|::MOV, 12u8, src_ptr_reg);
+                            |tape|::pair(t, out, |tape|::MOV, 13u8, arg1_reg);
+                            match scale != 1u64 {
+                                true -> {
+                                    |tape|::immediate(t, out, 3u8, scale);
+                                    |tape|::pair(t, out, |tape|::MUL, 13u8, 3u8);
+                                },
+                                false -> {}
+                            };
+                            |tape|::pair(t, out, |tape|::STORE, 11u8, 12u8);
+                            |tape|::immediate(t, out, 4u8, 8u64);
+                            |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+                            |tape|::pair(t, out, |tape|::STORE, 11u8, 13u8);
+                            true
+                        }
+                    },
+                region_kind == ALPHA_VIEW_REGION_REPRESENTATION_BYTES ->
+                    match dst_stride != 1u64 {
+                        true -> false,
+                        false -> {
+                            |tape|::pair(t, out, |tape|::MOV, 11u8, dst_view_ptr_reg);
+                            |tape|::pair(t, out, |tape|::MOV, 12u8, src_ptr_reg);
+                            |tape|::pair(t, out, |tape|::MOV, 13u8, arg1_reg);
+                            |tape|::pair(t, out, |tape|::MOV, 14u8, arg2_reg);
+                            // Unsigned bounds check: trap if end <u start.
+                            |tape|::immediate(t, out, 3u8, 9223372036854775808u64);
+                            |tape|::pair(t, out, |tape|::MOV, 7u8, 13u8);
+                            |tape|::pair(t, out, |tape|::ADD, 7u8, 3u8);
+                            |tape|::pair(t, out, |tape|::MOV, 8u8, 14u8);
+                            |tape|::pair(t, out, |tape|::ADD, 8u8, 3u8);
+                            |tape|::pair(t, out, |tape|::JLT, 8u8, 7u8);
+                            let trap_start_gt_end: u64 = |tape|::forward(t, out);
+                            |tape|::byte(t, out, |tape|::JMP);
+                            let bounds_ok: u64 = |tape|::forward(t, out);
+                            |tape|::resolve(t, out, trap_start_gt_end);
+                            |tape|::byte(t, out, |tape|::TRAP);
+                            |tape|::resolve(t, out, bounds_ok);
+                            |tape|::pair(t, out, |tape|::ADD, 12u8, 13u8);
+                            |tape|::pair(t, out, |tape|::SUB, 14u8, 13u8);
+                            |tape|::pair(t, out, |tape|::STORE, 11u8, 12u8);
+                            |tape|::immediate(t, out, 4u8, 8u64);
+                            |tape|::pair(t, out, |tape|::ADD, 11u8, 4u8);
+                            |tape|::pair(t, out, |tape|::STORE, 11u8, 14u8);
+                            true
+                        }
+                    },
+                _ -> false
+            }
+        }
+    }
+}
+
+// Mirrors Rust `element_views.rs::element_view_element_address`: loads `data_ptr`
+// from `view_ptr_reg + 0`, optionally traps unless unsigned `index_reg < length`
+// (`view_ptr_reg + 8`), and stores `data_ptr + index_reg * element_stride` into
+// `dst_ptr_reg`. Aliasing-safe across all registers. Clobbers `R3..R11` only.
+public machine emit_element_view_element_address(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    view_ptr_reg: u8,
+    index_reg: u8,
+    element_stride: u64,
+    dst_ptr_reg: u8,
+    check_bounds: bool8
+) -> bool8 {
+    transition view_ptr_reg >= 32u8 || index_reg >= 32u8 || dst_ptr_reg >= 32u8 {
+        true -> false,
+        false -> {
+            |tape|::pair(t, out, |tape|::MOV, 9u8, view_ptr_reg);
+            |tape|::pair(t, out, |tape|::MOV, 10u8, index_reg);
+            |tape|::pair(t, out, |tape|::LOAD, 11u8, 9u8);
+            match check_bounds {
+                true -> {
+                    |tape|::immediate(t, out, 4u8, 8u64);
+                    |tape|::pair(t, out, |tape|::MOV, 5u8, 9u8);
+                    |tape|::pair(t, out, |tape|::ADD, 5u8, 4u8);
+                    |tape|::pair(t, out, |tape|::LOAD, 6u8, 5u8);
+                    |tape|::immediate(t, out, 3u8, 9223372036854775808u64);
+                    |tape|::pair(t, out, |tape|::MOV, 7u8, 10u8);
+                    |tape|::pair(t, out, |tape|::ADD, 7u8, 3u8);
+                    |tape|::pair(t, out, |tape|::MOV, 8u8, 6u8);
+                    |tape|::pair(t, out, |tape|::ADD, 8u8, 3u8);
+                    |tape|::pair(t, out, |tape|::JLT, 7u8, 8u8);
+                    let bounds_ok: u64 = |tape|::forward(t, out);
+                    |tape|::byte(t, out, |tape|::TRAP);
+                    |tape|::resolve(t, out, bounds_ok);
+                },
+                false -> {}
+            };
+            match element_stride != 0u64 {
+                true -> {
+                    |tape|::pair(t, out, |tape|::MOV, 5u8, 10u8);
+                    match element_stride != 1u64 {
+                        true -> {
+                            |tape|::immediate(t, out, 4u8, element_stride);
+                            |tape|::pair(t, out, |tape|::MUL, 5u8, 4u8);
+                        },
+                        false -> {}
+                    };
+                    |tape|::pair(t, out, |tape|::ADD, 11u8, 5u8);
+                },
+                false -> {}
+            };
+            |tape|::pair(t, out, |tape|::MOV, dst_ptr_reg, 11u8);
+            true
+        }
+    }
+}
+
+// Mirrors Rust `element_views.rs::element_view_read`: computes element address
+// and loads `width_bytes` (1/2/4/8) little-endian bytes with sign/zero extension
+// into `dst_val_reg`. Clobbers `R3..R12`.
+public machine emit_element_view_read(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    view_ptr_reg: u8,
+    index_reg: u8,
+    element_stride: u64,
+    width_bytes: u8,
+    signed: bool8,
+    dst_val_reg: u8,
+    check_bounds: bool8
+) -> bool8 {
+    transition view_ptr_reg >= 32u8 || index_reg >= 32u8 || dst_val_reg >= 32u8 || |memory|::atomic_width_bits(width_bytes) == 0u16 {
+        true -> false,
+        false ->
+            match emit_element_view_element_address(t, out, view_ptr_reg, index_reg, element_stride, 12u8, check_bounds) {
+                false -> false,
+                true ->
+                    match |memory|::load_le_into_r11(t, out, 12u8, width_bytes, signed) {
+                        false -> false,
+                        true -> {
+                            |tape|::pair(t, out, |tape|::MOV, dst_val_reg, 11u8);
+                            true
+                        }
+                    }
+            }
+    }
+}
+
+// Mirrors Rust `element_views.rs::element_view_write`: computes element address
+// and stores `width_bytes` (1/2/4/8) little-endian bytes from `src_val_reg`.
+// Clobbers `R3..R13`.
+public machine emit_element_view_write(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    view_ptr_reg: u8,
+    index_reg: u8,
+    element_stride: u64,
+    width_bytes: u8,
+    src_val_reg: u8,
+    check_bounds: bool8
+) -> bool8 {
+    transition view_ptr_reg >= 32u8 || index_reg >= 32u8 || src_val_reg >= 32u8 || |memory|::atomic_width_bits(width_bytes) == 0u16 {
+        true -> false,
+        false -> {
+            |tape|::pair(t, out, |tape|::MOV, 13u8, src_val_reg);
+            match emit_element_view_element_address(t, out, view_ptr_reg, index_reg, element_stride, 12u8, check_bounds) {
+                false -> false,
+                true -> |memory|::store_le_from_reg(t, out, 12u8, 13u8, width_bytes)
+            }
+        }
+    }
+}
+
+// Mirrors Rust `element_views.rs::element_view_projected_read`: resolves element
+// address, applies `steps` projection inside the element, and loads `width_bytes`
+// (1/2/4/8) little-endian bytes with sign/zero extension into `dst_val_reg`.
+// Clobbers `R3..R12`.
+public machine emit_element_view_projected_read(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    view_ptr_reg: u8,
+    index_reg: u8,
+    element_stride: u64,
+    steps: @[AlphaPathStep],
+    width_bytes: u8,
+    signed: bool8,
+    dst_val_reg: u8,
+    check_bounds: bool8
+) -> bool8 {
+    transition view_ptr_reg >= 32u8 || index_reg >= 32u8 || dst_val_reg >= 32u8 || |memory|::atomic_width_bits(width_bytes) == 0u16 || !validate_path_steps_loop(
+            steps,
+            0u64,
+            0u64
+        ) {
+        true -> false,
+        false ->
+            match emit_element_view_element_address(t, out, view_ptr_reg, index_reg, element_stride, 12u8, check_bounds) {
+                false -> false,
+                true ->
+                    match emit_projected_path(t, out, 12u8, steps, 12u8) {
+                        false -> false,
+                        true ->
+                            match |memory|::load_le_into_r11(t, out, 12u8, width_bytes, signed) {
+                                false -> false,
+                                true -> {
+                                    |tape|::pair(t, out, |tape|::MOV, dst_val_reg, 11u8);
+                                    true
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors Rust `element_views.rs::element_view_projected_write`: resolves element
+// address, applies `steps` projection inside the element, and stores `width_bytes`
+// (1/2/4/8) little-endian bytes from `src_val_reg`. Clobbers `R3..R13`.
+public machine emit_element_view_projected_write(
+    t: @mutable |tape|::Tape,
+    out: @mutable [u8],
+    view_ptr_reg: u8,
+    index_reg: u8,
+    element_stride: u64,
+    steps: @[AlphaPathStep],
+    width_bytes: u8,
+    src_val_reg: u8,
+    check_bounds: bool8
+) -> bool8 {
+    transition view_ptr_reg >= 32u8 || index_reg >= 32u8 || src_val_reg >= 32u8 || |memory|::atomic_width_bits(width_bytes) == 0u16 || !validate_path_steps_loop(
+            steps,
+            0u64,
+            0u64
+        ) {
+        true -> false,
+        false -> {
+            |tape|::pair(t, out, |tape|::MOV, 13u8, src_val_reg);
+            match emit_element_view_element_address(t, out, view_ptr_reg, index_reg, element_stride, 12u8, check_bounds) {
+                false -> false,
+                true ->
+                    match emit_projected_path(t, out, 12u8, steps, 12u8) {
+                        false -> false,
+                        true -> |memory|::store_le_from_reg(t, out, 12u8, 13u8, width_bytes)
+                    }
+            }
         }
     }
 }
