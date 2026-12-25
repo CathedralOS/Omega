@@ -76,13 +76,17 @@ public machine retain(
                                 false ->
                                     match (distinct_shift_binders(@typed.pool, signature)) {
                                         true -> {
-                                            |side|::policy_operators_set(typed, index - 1, |side|::PolicyOperator {
-                                                owner: owner,
-                                                right_owner: right,
-                                                spelling: spelling.op,
-                                                left: left != 0,
-                                                right: right != 0
-                                            });
+                                            |side|::policy_operators_set(
+                                                typed,
+                                                index - 1,
+                                                |side|::PolicyOperator {
+                                                    owner: owner,
+                                                    right_owner: right,
+                                                    spelling: spelling.op,
+                                                    left: left != 0,
+                                                    right: right != 0
+                                                }
+                                            );
                                             |side|::mark_symbol_dirty(typed, |side|::COLD_POLICY_OPERATORS, index - 1);
                                         },
                                         false -> {}
@@ -101,13 +105,17 @@ public machine retain(
                         false ->
                             match (same_binder(@typed.pool, signature, returns_bool)) {
                                 true -> {
-                                    |side|::policy_operators_set(typed, index - 1, |side|::PolicyOperator {
-                                        owner: owner,
-                                        right_owner: 0,
-                                        spelling: spelling.op,
-                                        left: left != 0,
-                                        right: right != 0
-                                    });
+                                    |side|::policy_operators_set(
+                                        typed,
+                                        index - 1,
+                                        |side|::PolicyOperator {
+                                            owner: owner,
+                                            right_owner: 0,
+                                            spelling: spelling.op,
+                                            left: left != 0,
+                                            right: right != 0
+                                        }
+                                    );
                                     |side|::mark_symbol_dirty(typed, |side|::COLD_POLICY_OPERATORS, index - 1);
                                 },
                                 false -> {}
@@ -241,7 +249,7 @@ machine select_shift_policy_operator(
                 left: lhs,
                 right: rhs
             };
-            let target: u32 = candidate(|side|::policy_operators_slice(typed), pattern, 0, 0);
+            let target: u32 = select_candidate(typed, pattern);
             match target != 0 {
                 false -> 0,
                 true -> {
@@ -313,7 +321,7 @@ machine select_binary_policy_operator(
                 left: lhs,
                 right: rhs
             };
-            let target: u32 = candidate(|side|::policy_operators_slice(typed), pattern, 0, 0);
+            let target: u32 = select_candidate(typed, pattern);
             match target != 0 {
                 false -> 0,
                 true -> {
@@ -359,7 +367,8 @@ public machine select(
     slot: u64,
     typed: @mutable |side|::TypedSyntaxSideTable
 ) -> u32 {
-    transition expression.policy != |numeric|::ARITH_EXACT || slot >= typed.call_targets.length || slot >= typed.inferred_calls.length {
+    transition expression.policy != |numeric|::ARITH_EXACT || (typed.symbol_dirty & |side|::COLD_POLICY_OPERATORS) == 0u32 || slot >= typed.call_targets.length
+            || slot >= typed.inferred_calls.length {
         true -> 0,
         false -> {
             let left_type: |side|::RuntimeType = |side|::runtime_type(@typed.pool, left);
@@ -375,6 +384,18 @@ public machine select(
             }
         }
     }
+}
+
+machine select_candidate(
+    typed: @|side|::TypedSyntaxSideTable,
+    pattern: |side|::PolicyOperator
+) -> u32 {
+    let rows: @[|side|::PolicyOperator] = |side|::policy_operators_slice(typed);
+    let scan_end: u64 = match (typed.symbol_dirty_end as u64) < rows.length {
+        true -> typed.symbol_dirty_end as u64,
+        false -> rows.length
+    };
+    candidate(@rows[..scan_end], pattern, 0, 0)
 }
 
 machine candidate(
@@ -535,11 +556,12 @@ machine local_candidate(
                         |side|::type_kind(@typed.pool, signature) != |side|::TY_KIND_MACHINE || |side|::type_data_b(@typed.pool, signature) != 2 -> false,
                         first >= typed.pool.args.length || first + 1 >= typed.pool.args.length || first + 1 >= (typed.pool.args_count as u64) -> false,
                         _ ->
-                            |side|::pool_args_get(@typed.pool, first) == pattern.left && |side|::pool_args_get(@typed.pool, first + 1) == pattern.right && matches_domain(
+                            |side|::pool_args_get(@typed.pool, first) == pattern.left && |side|::pool_args_get(@typed.pool, first + 1) == pattern.right
+                                && matches_domain(resolved, parameters[start - 1], pattern.left_domain) && matches_domain(
                                 resolved,
-                                parameters[start - 1],
-                                pattern.left_domain
-                            ) && matches_domain(resolved, parameters[start], pattern.right_domain)
+                                parameters[start],
+                                pattern.right_domain
+                            )
                     }
                 }
             };

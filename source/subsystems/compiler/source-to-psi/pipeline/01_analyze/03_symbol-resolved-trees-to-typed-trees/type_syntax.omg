@@ -90,20 +90,35 @@ public machine complete_stored_fields(
                     false -> wave
                 };
                 let receiver: u32 = (slot + 1) as u32;
-                let owner: u32 = |tside|::pool_data_a_get(@typed.pool, slot);
-                let eligible: bool8 = slot < active_limit || (|tside|::pool_kind_get(@typed.pool, slot) == |tside|::TY_KIND_GENERIC_INSTANCE && |tside|::pool_data_c_get(@typed.pool, slot) > 0
-                    && constant_arguments(@typed.pool, |tside|::pool_data_b_get(@typed.pool, slot) as u64, |tside|::pool_data_c_get(@typed.pool, slot) as u64));
-                match eligible && owner > 0 && owner <= resolved.symbol_count && (owner as u64) <= |tside|::MAX_TYPED_SYMBOLS && |tside|::data_parameters_get(typed, (owner - 1) as u64).arguments > 0
-                        && |tside|::valid_data_application(typed, receiver) && |tside|::closed_stored_application(resolved, @typed.pool, receiver, closure) {
-                    true ->
-                        members(
-                            resolved,
-                            typed,
-                            receiver,
-                            owner,
-                            |rside|::next_child_symbol(resolved, owner, |rside|::SYMBOL_NONE),
-                            resolved.symbol_count as u64
-                        ),
+                match |tside|::pool_kind_get(@typed.pool, slot) == |tside|::TY_KIND_GENERIC_INSTANCE {
+                    true -> {
+                        let owner: u32 = |tside|::pool_data_a_get(@typed.pool, slot);
+                        let eligible: bool8 = slot < active_limit || (|tside|::pool_data_c_get(@typed.pool, slot) > 0 && constant_arguments(
+                            @typed.pool,
+                            |tside|::pool_data_b_get(@typed.pool, slot) as u64,
+                            |tside|::pool_data_c_get(@typed.pool, slot) as u64
+                        ));
+                        match eligible && owner > 0 && owner <= resolved.symbol_count && (owner as u64) <= |tside|::MAX_TYPED_SYMBOLS && |tside|::data_parameters_get(
+                                typed,
+                                (owner - 1) as u64
+                            ).arguments > 0 && |tside|::valid_data_application(typed, receiver) && |tside|::closed_stored_application(
+                                resolved,
+                                @typed.pool,
+                                receiver,
+                                closure
+                            ) {
+                            true ->
+                                members(
+                                    resolved,
+                                    typed,
+                                    receiver,
+                                    owner,
+                                    |rside|::next_child_symbol(resolved, owner, |rside|::SYMBOL_NONE),
+                                    resolved.symbol_count as u64
+                                ),
+                            false -> {}
+                        };
+                    },
                     false -> {}
                 };
                 apply(resolved, typed, closure, slot + 1, active_limit, active_wave)
@@ -434,16 +449,46 @@ machine type_declaration_expression(
 }
 
 // Infer open declarations before checking bodies that can refer to them.
+// Avoid zeroing the ~56 KiB worklist and local context when no pending
+// unannotated constant exists in the cohort.
 public machine infer_unannotated_types_in_cohort(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     pending: @mutable [PendingConstant],
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
-    let source: @|spelling_pool|::StringPool = @tables.spellings;
-    mutable stack: |work|::ExprWorkStack;
-    mutable locals: |work|::LocalTypeContext;
-    visit(source, tables, resolved, pending, 0, @mutable stack, @mutable locals, typed)
+    transition |tside|::is_ok(typed) && has_pending_initializer(@pending[..], 0u64) {
+        false -> {},
+        true -> run_cohort(tables, resolved, pending, typed)
+    }
+
+    machine has_pending_initializer(
+        pending: @[PendingConstant],
+        index: u64
+    ) -> bool8
+        requires index <= pending.length
+        terminates by pending.length - index {
+        transition index < pending.length {
+            false -> false,
+            true ->
+                match pending[index].initializer.arena_index != 0u32 {
+                    true -> true,
+                    false -> has_pending_initializer(pending, index + 1u64)
+                }
+        }
+    }
+
+    machine run_cohort(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        pending: @mutable [PendingConstant],
+        typed: @mutable |tside|::TypedSyntaxSideTable
+    ) {
+        let source: @|spelling_pool|::StringPool = @tables.spellings;
+        mutable stack: |work|::ExprWorkStack;
+        mutable locals: |work|::LocalTypeContext;
+        visit(source, tables, resolved, pending, 0, @mutable stack, @mutable locals, typed)
+    }
 
     machine visit(
         source: @|spelling_pool|::StringPool,
@@ -723,13 +768,22 @@ public machine type_machine_body_reusing(
                     owner == 0 || owner > typed.ranking_expression_custody.length || owner > resolved.ranking_views.length ->
                         |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
                     _ -> {
-                        let view: |rside|::RankingViewSelection = ranking_view(@declaration, |rside|::ranking_views_get(resolved, owner - 1), subject, @typed.pool);
-                        |tside|::ranking_expression_custody_set(typed, owner - 1, |tside|::RankingExpressionCustody {
-                            subjects: declaration.ranking_subjects,
-                            view: view,
-                            view_arguments: declaration.ranking_view_arguments,
-                            rank_range: bounds
-                        });
+                        let view: |rside|::RankingViewSelection = ranking_view(
+                            @declaration,
+                            |rside|::ranking_views_get(resolved, owner - 1),
+                            subject,
+                            @typed.pool
+                        );
+                        |tside|::ranking_expression_custody_set(
+                            typed,
+                            owner - 1,
+                            |tside|::RankingExpressionCustody {
+                                subjects: declaration.ranking_subjects,
+                                view: view,
+                                view_arguments: declaration.ranking_view_arguments,
+                                rank_range: bounds
+                            }
+                        );
                         |tside|::mark_symbol_dirty(typed, |tside|::COLD_RANKING_EXPRESSION_CUSTODY, owner - 1);
                     }
                 };

@@ -8086,6 +8086,7 @@ public machine test_policy_shift_and_combined_cast_twins()
                     right: false
                 }
             );
+            |tside|::mark_symbol_dirty(@mutable typed, |tside|::COLD_POLICY_OPERATORS, 10u64);
             require_ok(|policy_operators|::select(shr, wrapping_u64, |tside|::TYPE_U64, 0u64, @mutable typed) == wrapping_u64);
             require_ok(|tside|::call_targets_get(@typed, 0) == 11u32);
             let applied: u32 = |tside|::inferred_calls_get(@typed, 0);
@@ -8107,6 +8108,7 @@ public machine test_policy_shift_and_combined_cast_twins()
                     right: true
                 }
             );
+            |tside|::mark_symbol_dirty(@mutable typed, |tside|::COLD_POLICY_OPERATORS, 11u64);
             require_ok(|policy_operators|::select(shr, wrapping_u64, trapping_u8, 1u64, @mutable typed) == wrapping_u64);
             require_ok(|tside|::call_targets_get(@typed, 1) == 12u32);
             |tside|::typed_syntax_side_table_release(move typed);
@@ -9461,6 +9463,7 @@ public machine test_policy_operator_and_argument_boundaries()
                     right: true
                 }
             );
+            |tside|::mark_symbol_dirty(@mutable typed, |tside|::COLD_POLICY_OPERATORS, 10u64);
             require_ok(|policy_operators|::select(add, wrapping, wrapping, 0, @mutable typed) == wrapping);
             require_ok(|policy_operators|::select(add, wrapping, saturating, 1, @mutable typed) == 0);
             require_ok(|tside|::accepts_call_argument(@typed.pool, wrapping, wrapping));
@@ -9512,6 +9515,7 @@ public machine test_policy_comparison_bool8_and_non_bool_twins()
                     right: false
                 }
             );
+            |tside|::mark_symbol_dirty(@mutable typed, |tside|::COLD_POLICY_OPERATORS, 10u64);
             let le: |exprs|::TableBinaryExpression = |exprs|::TableBinaryExpression {
                 operator: |exprs|::BinaryOperator::LessOrEqual,
                 policy: |numeric|::ARITH_EXACT,

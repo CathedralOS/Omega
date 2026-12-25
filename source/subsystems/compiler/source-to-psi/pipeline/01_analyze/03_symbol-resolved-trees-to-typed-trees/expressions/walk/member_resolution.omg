@@ -323,9 +323,14 @@ machine resolve_qualified_name_member(
                     let member_ident: |ids|::Identifier = |exprs|::expr_path_members_get(@tables.expressions, last_idx);
                     let owner_name: u32 = |queries|::lookup_identifier_name_id(source, @tables.expressions.path_text, resolved, owner_ident);
                     let member_name: u32 = |queries|::lookup_identifier_name_id(source, @tables.expressions.path_text, resolved, member_ident);
+                    let names: @[u32] = |rside|::symbol_name_slice(resolved);
+                    let scan_limit: u64 = match limit <= names.length {
+                        true -> limit,
+                        false -> names.length
+                    };
                     transition owner_name == 0 || member_name == 0 {
                         true -> |rside|::SYMBOL_NONE,
-                        false -> scan_owners(resolved, typed, owner_name, member_name, 0, limit)
+                        false -> scan_owners(resolved, names, typed, owner_name, member_name, 0, scan_limit)
                     }
                 }
             }
@@ -334,18 +339,19 @@ machine resolve_qualified_name_member(
 
     machine scan_owners(
         resolved: @|rside|::ResolvedSyntaxSideTable,
+        names: @[u32],
         typed: @|tside|::TypedSyntaxSideTable,
         owner_name: u32,
         member_name: u32,
         index: u64,
         limit: u64
     ) -> u32
-        requires index <= limit && limit <= |rside|::MAX_SYMBOLS
+        requires index <= limit && limit <= |rside|::MAX_SYMBOLS && limit <= names.length
         terminates by limit - index {
         transition {
             index >= limit -> |rside|::SYMBOL_NONE,
             // Most declarations have another name. Classify only the rest.
-            |rside|::symbol_name_get(resolved, index) != owner_name -> scan_owners(resolved, typed, owner_name, member_name, index + 1, limit),
+            names[index] != owner_name -> scan_owners(resolved, names, typed, owner_name, member_name, index + 1, limit),
             _ -> {
                 let kind: u8 = |rside|::symbol_kind_get(resolved, index);
                 let head_trait: u32 = match kind == |rside|::KIND_GENERIC_PARAM && index < resolved.implementation_heads.length {
@@ -366,7 +372,7 @@ machine resolve_qualified_name_member(
                 let is_owner: bool8 = kind == |rside|::KIND_TRAIT || kind == |rside|::KIND_DATA || kind == |rside|::KIND_CONFORMANCE || kind == |rside|::KIND_DOMAIN
                     || impl_trait != |rside|::SYMBOL_NONE;
                 transition is_owner {
-                    false -> scan_owners(resolved, typed, owner_name, member_name, index + 1, limit),
+                    false -> scan_owners(resolved, names, typed, owner_name, member_name, index + 1, limit),
                     true -> {
                         let owner_sym: u32 = match impl_trait != |rside|::SYMBOL_NONE {
                             true -> impl_trait,
@@ -379,7 +385,7 @@ machine resolve_qualified_name_member(
                         };
                         transition child != |rside|::SYMBOL_NONE {
                             true -> child,
-                            false -> scan_owners(resolved, typed, owner_name, member_name, index + 1, limit)
+                            false -> scan_owners(resolved, names, typed, owner_name, member_name, index + 1, limit)
                         }
                     }
                 }
@@ -414,24 +420,35 @@ machine lookup_data_symbol_by_name(
     };
     let name_id: u32 = |rside|::lookup_name_id(@resolved.names, target_name);
     let module_local: u32 = |rside|::find_child_by_name_and_kind(resolved, resolved.active_module, name_id, |rside|::KIND_DATA);
+    let names: @[u32] = |rside|::symbol_name_slice(resolved);
+    let kinds: @[u8] = |rside|::symbol_kind_slice(resolved);
+    let capped_names: u64 = match limit <= names.length {
+        true -> limit,
+        false -> names.length
+    };
+    let scan_limit: u64 = match capped_names <= kinds.length {
+        true -> capped_names,
+        false -> kinds.length
+    };
     transition {
         name_id == 0u32 -> |rside|::SYMBOL_NONE,
         module_local != |rside|::SYMBOL_NONE -> module_local,
-        _ -> scan(resolved, name_id, 0u64, limit)
+        _ -> scan(names, kinds, name_id, 0u64, scan_limit)
     }
 
     machine scan(
-        resolved: @|rside|::ResolvedSyntaxSideTable,
+        names: @[u32],
+        kinds: @[u8],
         name_id: u32,
         symbol_index: u64,
         limit: u64
     ) -> u32
-        requires symbol_index <= limit && limit <= |rside|::MAX_SYMBOLS
+        requires symbol_index <= limit && limit <= |rside|::MAX_SYMBOLS && limit <= names.length && limit <= kinds.length
         terminates by limit - symbol_index {
         transition {
             symbol_index >= limit -> |rside|::SYMBOL_NONE,
-            |rside|::symbol_name_get(resolved, symbol_index) == name_id && |rside|::symbol_kind_get(resolved, symbol_index) == |rside|::KIND_DATA -> (symbol_index + 1u64) as u32,
-            _ -> scan(resolved, name_id, symbol_index + 1u64, limit)
+            names[symbol_index] == name_id && kinds[symbol_index] == |rside|::KIND_DATA -> (symbol_index + 1u64) as u32,
+            _ -> scan(names, kinds, name_id, symbol_index + 1u64, limit)
         }
     }
 }
@@ -531,7 +548,10 @@ machine builtin_function_call_return_type(
                     let first_index: u64 = value.arguments.start.arena_index as u64;
                     match value.arguments.count > 0u32 && first_index > 0u64 && first_index <= (tables.expressions.handle_count as u64) && first_index <= tables.expressions.expression_handles.length {
                         true -> {
-                            let first_arg_ty: u32 = |queries|::get_expr_type(typed, |exprs|::expr_expression_handles_get(@tables.expressions, first_index - 1u64));
+                            let first_arg_ty: u32 = |queries|::get_expr_type(
+                                typed,
+                                |exprs|::expr_expression_handles_get(@tables.expressions, first_index - 1u64)
+                            );
                             match first_arg_ty != |tside|::TYPE_NONE {
                                 true -> first_arg_ty,
                                 false -> |tside|::TYPE_UNIT

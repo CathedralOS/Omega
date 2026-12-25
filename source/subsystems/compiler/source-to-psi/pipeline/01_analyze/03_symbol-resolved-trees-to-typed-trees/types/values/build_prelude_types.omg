@@ -292,39 +292,38 @@ machine seed_prelude_data_lifetimes(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
     let limit: u64 = resolved.symbol_count as u64;
-    transition limit <= |rside|::MAX_SYMBOLS && limit <= typed.data_parameters.length {
+    let prelude_flags: @[bool8] = |rside|::build_prelude_data_slice(resolved);
+    let kinds: @[u8] = |rside|::symbol_kind_slice(resolved);
+    let lifetime_counts: @[u32] = |rside|::data_lifetime_count_slice(resolved);
+    transition limit <= |rside|::MAX_SYMBOLS && limit <= typed.data_parameters.length && limit <= prelude_flags.length && limit <= kinds.length
+            && limit <= lifetime_counts.length {
         false -> {},
-        true -> walk(resolved, typed, 0u64, limit)
+        true -> walk(prelude_flags, kinds, lifetime_counts, typed, 0u64, limit)
     }
 
     machine walk(
-        resolved: @|rside|::ResolvedSyntaxSideTable,
+        prelude_flags: @[bool8],
+        kinds: @[u8],
+        lifetime_counts: @[u32],
         typed: @mutable |tside|::TypedSyntaxSideTable,
         slot: u64,
         limit: u64
     )
-        requires slot <= limit && limit <= |rside|::MAX_SYMBOLS
+        requires slot <= limit && limit <= |rside|::MAX_SYMBOLS && limit <= prelude_flags.length && limit <= kinds.length && limit <= lifetime_counts.length
         terminates by limit - slot {
         transition slot < limit && |tside|::is_ok(typed) {
             false -> {},
             true -> {
-                match slot < typed.data_parameters.length && slot < resolved.build_prelude_data.length && |rside|::build_prelude_data_get(resolved, slot)
-                        && |rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_DATA && slot < resolved.data_lifetime_count.length && |rside|::data_lifetime_count_get(
-                        resolved,
-                        slot
-                    ) > 0u32 {
+                match slot < typed.data_parameters.length && prelude_flags[slot] && kinds[slot] == |rside|::KIND_DATA && lifetime_counts[slot] > 0u32 {
                     true -> {
                         mutable row_w_314: |tside|::DataParameters = |tside|::data_parameters_get(typed, slot);
-                        row_w_314.lifetimes = |rside|::data_lifetime_count_get(resolved, slot);
+                        row_w_314.lifetimes = lifetime_counts[slot];
                         |tside|::data_parameters_set(typed, slot, row_w_314);
                         |tside|::mark_symbol_dirty(typed, |tside|::COLD_DATA_PARAMETERS, slot);
                     },
                     false -> {}
                 };
-                match slot < limit && slot + 1u64 <= limit && limit <= |rside|::MAX_SYMBOLS {
-                    true -> walk(resolved, typed, slot + 1u64, limit),
-                    false -> {}
-                }
+                walk(prelude_flags, kinds, lifetime_counts, typed, slot + 1u64, limit)
             }
         }
     }
@@ -335,27 +334,40 @@ machine seed_prelude_variants(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
     let limit: u64 = resolved.symbol_count as u64;
-    transition limit <= |rside|::MAX_SYMBOLS && limit <= |tside|::MAX_TYPED_SYMBOLS {
+    let kinds: @[u8] = |rside|::symbol_kind_slice(resolved);
+    let decl_indices: @[u32] = |rside|::symbol_decl_index_slice(resolved);
+    let parents: @[u32] = |rside|::symbol_parent_slice(resolved);
+    let prelude_flags: @[bool8] = |rside|::build_prelude_data_slice(resolved);
+    transition limit <= |rside|::MAX_SYMBOLS && limit <= |tside|::MAX_TYPED_SYMBOLS && limit <= kinds.length && limit <= decl_indices.length && limit <= parents.length {
         false -> {},
-        true -> walk(resolved, typed, 0u64, limit)
+        true -> walk(resolved, kinds, decl_indices, parents, prelude_flags, typed, 0u64, limit)
     }
 
     machine walk(
         resolved: @|rside|::ResolvedSyntaxSideTable,
+        kinds: @[u8],
+        decl_indices: @[u32],
+        parents: @[u32],
+        prelude_flags: @[bool8],
         typed: @mutable |tside|::TypedSyntaxSideTable,
         slot: u64,
         limit: u64
     )
-        requires slot <= limit && limit <= |rside|::MAX_SYMBOLS && limit <= |tside|::MAX_TYPED_SYMBOLS
+        requires slot <= limit
+            && limit <= |rside|::MAX_SYMBOLS
+            && limit <= |tside|::MAX_TYPED_SYMBOLS
+            && limit <= kinds.length
+            && limit <= decl_indices.length
+            && limit <= parents.length
         terminates by limit - slot {
         transition slot < limit && |tside|::is_ok(typed) {
             false -> {},
             true -> {
-                match |rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_VARIANT && |rside|::symbol_decl_index_get(resolved, slot) == |rside|::NO_ROOT_DECLARATION {
+                match kinds[slot] == |rside|::KIND_VARIANT && decl_indices[slot] == |rside|::NO_ROOT_DECLARATION {
                     true -> {
-                        let owner: u32 = |rside|::symbol_parent_get(resolved, slot);
+                        let owner: u32 = parents[slot];
                         let owner_slot: u64 = (owner -| 1u32) as u64;
-                        match owner != |rside|::SYMBOL_NONE && owner_slot < |rside|::MAX_SYMBOLS && |rside|::build_prelude_data_get(resolved, owner_slot) {
+                        match owner != |rside|::SYMBOL_NONE && owner_slot < |rside|::MAX_SYMBOLS && owner_slot < prelude_flags.length && prelude_flags[owner_slot] {
                             true -> {
                                 let data_ty: u32 = |tside|::sym_types_get(typed, owner_slot);
                                 let variant_sym: u32 = (slot + 1u64) as u32;
@@ -380,7 +392,7 @@ machine seed_prelude_variants(
                     },
                     false -> {}
                 };
-                walk(resolved, typed, slot + 1u64, limit)
+                walk(resolved, kinds, decl_indices, parents, prelude_flags, typed, slot + 1u64, limit)
             }
         }
     }

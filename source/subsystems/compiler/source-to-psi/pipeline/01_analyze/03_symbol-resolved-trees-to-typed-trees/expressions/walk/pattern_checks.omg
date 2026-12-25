@@ -96,7 +96,14 @@ machine check_pattern(
                         false -> {
                             let sb_slot: u64 = (pattern.subject_binding.arena_index - 1u32) as u64;
                             match sb_slot < resolved.expr_syms.length {
-                                true -> |type_declarations|::check_callable_binding_collision(resolved, |rside|::expr_syms_get(resolved, sb_slot), subject, span, typed),
+                                true ->
+                                    |type_declarations|::check_callable_binding_collision(
+                                        resolved,
+                                        |rside|::expr_syms_get(resolved, sb_slot),
+                                        subject,
+                                        span,
+                                        typed
+                                    ),
                                 false -> {}
                             };
                         }
@@ -163,11 +170,8 @@ machine check_destructure(
                         match |tside|::select_field_once(@mutable typed.selected_fields, symbol) {
                             true -> {
                                 match field.action {
-                                    |exprs|::MatchFieldAction::Bind { binding } -> {
-                                        let field_ty: u32 = |type_declarations|::get_sym_type(typed, symbol);
-                                        let bind_sym: u32 = find_pattern_binding_symbol(resolved, id as u32);
-                                        |type_declarations|::check_callable_binding_collision(resolved, bind_sym, field_ty, binding.source_span.span, typed);
-                                    },
+                                    |exprs|::MatchFieldAction::Bind { binding } ->
+                                        check_field_binding(resolved, typed, symbol, id as u32, binding.source_span.span),
                                     _ -> {}
                                 };
                             },
@@ -182,30 +186,50 @@ machine check_destructure(
         }
     }
 
+    machine check_field_binding(
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @mutable |tside|::TypedSyntaxSideTable,
+        symbol: u32,
+        decl_slot: u32,
+        span: |rel|::SyntaxSpan
+    ) {
+        let field_ty: u32 = |type_declarations|::get_sym_type(typed, symbol);
+        match |type_declarations|::is_callable_binding_type(@typed.pool, field_ty) {
+            true -> {
+                let bind_sym: u32 = find_pattern_binding_symbol(resolved, decl_slot);
+                |type_declarations|::check_callable_binding_collision(resolved, bind_sym, field_ty, span, typed);
+            },
+            false -> {}
+        }
+    }
+
     machine find_pattern_binding_symbol(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         decl_slot: u32
     ) -> u32 {
         let limit: u64 = resolved.symbol_count as u64;
-        transition limit == 0u64 || limit > |rside|::MAX_SYMBOLS {
+        let decl_indices: @[u32] = |rside|::symbol_decl_index_slice(resolved);
+        let kinds: @[u8] = |rside|::symbol_kind_slice(resolved);
+        transition limit == 0u64 || limit > |rside|::MAX_SYMBOLS || limit > decl_indices.length || limit > kinds.length {
             true -> |rside|::SYMBOL_NONE,
-            false -> scan_binding(resolved, decl_slot, 0u64, limit)
+            false -> scan_binding(decl_indices, kinds, decl_slot, 0u64, limit)
         }
 
         machine scan_binding(
-            resolved: @|rside|::ResolvedSyntaxSideTable,
+            decl_indices: @[u32],
+            kinds: @[u8],
             decl_slot: u32,
             index: u64,
             limit: u64
         ) -> u32
-            requires index <= limit && limit <= |rside|::MAX_SYMBOLS
+            requires index <= limit && limit <= |rside|::MAX_SYMBOLS && limit <= decl_indices.length && limit <= kinds.length
             terminates by limit - index {
             transition index == limit {
                 true -> |rside|::SYMBOL_NONE,
                 false ->
-                    match |rside|::symbol_kind_get(resolved, index) == |rside|::KIND_PATTERN_BINDING && |rside|::symbol_decl_index_get(resolved, index) == decl_slot {
+                    match decl_indices[index] == decl_slot && kinds[index] == |rside|::KIND_PATTERN_BINDING {
                         true -> (index as u32) + 1u32,
-                        false -> scan_binding(resolved, decl_slot, index + 1u64, limit)
+                        false -> scan_binding(decl_indices, kinds, decl_slot, index + 1u64, limit)
                     }
             }
         }

@@ -579,14 +579,9 @@ machine operands(
                                 |dyn|::CreateOutcome::Ok { buffer as work_init } -> {
                                     mutable work: |dyn|::DynamicBuffer<u32> = move work_init;
                                     let view: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable work);
-                                    let res: bool8 = match view.length >= 2u64 {
-                                        false -> false,
-                                        true -> {
-                                            view[0] = expression.right.arena_index;
-                                            view[1] = expression.left.arena_index;
-                                            walk(tables, resolved, context, typed, view, 2, needed)
-                                        }
-                                    };
+                                    view[0] = expression.right.arena_index;
+                                    view[1] = expression.left.arena_index;
+                                    let res: bool8 = walk(tables, resolved, context, typed, view, 2, needed);
                                     |dyn|::release::<u32>(move work);
                                     res
                                 }

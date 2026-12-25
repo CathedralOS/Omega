@@ -38,7 +38,7 @@ data ArgumentPair [copy] {
 // Ordinary applications have few arguments. Only a wider comparison
 // needs space for every argument in the pool.
 const APPLICATION_PAIRS: u64 = 64u64;
-const WIDE_APPLICATION_PAIRS: u64 = 4096u64;
+const WIDE_APPLICATION_PAIRS: u64 = 256u64;
 const WIDER_TABLES: u64 = 2u64;
 
 data ApplicationMatch [copy] {
@@ -151,17 +151,8 @@ machine compatible_application(
                     |dyn|::CreateOutcome::Ok { buffer as pending_init } -> {
                         mutable pending: |dyn|::DynamicBuffer<ArgumentPair> = move pending_init;
                         let view: @mutable [ArgumentPair] = |dyn|::as_mut_slice::<ArgumentPair>(@mutable pending);
-                        let res: bool8 = match view.length >= 1u64 {
-                            false -> false,
-                            true ->
-                                match view.length <= |tside|::MAX_TYPE_ARGS {
-                                    false -> false,
-                                    true -> {
-                                        view[0] = ArgumentPair { left: expected, right: actual };
-                                        walk(pool, infer, view, 1, |tside|::MAX_TYPES + |tside|::MAX_TYPE_ARGS) in ApplicationMatch::Equal
-                                    }
-                                }
-                        };
+                        view[0] = ArgumentPair { left: expected, right: actual };
+                        let res: bool8 = walk(pool, infer, view, 1, |tside|::MAX_TYPES + |tside|::MAX_TYPE_ARGS) in ApplicationMatch::Equal;
                         |dyn|::release::<ArgumentPair>(move pending);
                         res
                     }

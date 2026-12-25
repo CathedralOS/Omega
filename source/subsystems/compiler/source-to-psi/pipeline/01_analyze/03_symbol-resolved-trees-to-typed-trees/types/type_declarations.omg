@@ -283,7 +283,9 @@ public machine extend_typed_side_table(
     first: u64
 ) {
     let limit: u64 = resolved.symbol_count as u64;
-    transition first <= limit && limit <= |rside|::MAX_SYMBOLS && limit <= |tside|::MAX_TYPED_SYMBOLS {
+    let kinds: @[u8] = |rside|::symbol_kind_slice(resolved);
+    let names: @[u32] = |rside|::symbol_name_slice(resolved);
+    transition first <= limit && limit <= |rside|::MAX_SYMBOLS && limit <= |tside|::MAX_TYPED_SYMBOLS && limit <= kinds.length && limit <= names.length {
         true -> {
             // A dependency can introduce installed operations after initial typing.
             typed.sealed_primitives = resolved.primitives.sealed_primitives;
@@ -295,27 +297,29 @@ public machine extend_typed_side_table(
                 },
                 false -> {}
             };
-            seed_symbols(resolved, typed, first, limit, |tside|::TYPE_NONE)
+            seed_symbols(resolved, kinds, names, typed, first, limit, |tside|::TYPE_NONE)
         },
         false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, 0u32, 0u32)
     }
 
     machine seed_symbols(
         resolved: @|rside|::ResolvedSyntaxSideTable,
+        kinds: @[u8],
+        names: @[u32],
         typed: @mutable |tside|::TypedSyntaxSideTable,
         slot: u64,
         limit: u64,
         builtin_fn_ty: u32
     )
-        requires slot <= limit && limit <= |rside|::MAX_SYMBOLS && limit <= |tside|::MAX_TYPED_SYMBOLS
+        requires slot <= limit && limit <= |rside|::MAX_SYMBOLS && limit <= |tside|::MAX_TYPED_SYMBOLS && limit <= kinds.length && limit <= names.length
         terminates by limit - slot {
         transition slot < limit && |tside|::is_ok(typed) {
             true -> {
-                let kind: u8 = |rside|::symbol_kind_get(resolved, slot);
+                let kind: u8 = kinds[slot];
                 let sym_id: u32 = (slot + 1u64) as u32;
                 let next_builtin_fn_ty: u32 = match (kind == |rside|::KIND_BUILTIN_TYPE) {
                     true -> {
-                        let builtin_ty: u32 = builtin_type_id_for_name(@resolved.names, |rside|::symbol_name_get(resolved, slot), typed);
+                        let builtin_ty: u32 = builtin_type_id_for_name(@resolved.names, names[slot], typed);
                         |tside|::sym_types_set(typed, slot, builtin_ty);
                         builtin_fn_ty
                     },
@@ -365,7 +369,7 @@ public machine extend_typed_side_table(
                                 }
                         }
                 };
-                seed_symbols(resolved, typed, slot + 1u64, limit, next_builtin_fn_ty)
+                seed_symbols(resolved, kinds, names, typed, slot + 1u64, limit, next_builtin_fn_ty)
             },
             false -> {}
         }
@@ -1546,9 +1550,9 @@ public machine lower_type_or_application(
     lower_type_or_application_with_siblings(tables, resolved, handle, owner, arguments, @empty_siblings[..], typed)
 }
 
-// Fast path for type references whose type is already available without a 3 KiB TypeWorkStack.
+// Fast path for leaf type references (`Unit`, `Named`, `Callable`) without a 3 KiB TypeWorkStack.
 // Returns TYPE_NONE when full worklist lowering (or refusal handling) is required.
-machine try_lower_leaf_type_ref(
+machine try_lower_atomic_type_ref(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     slot: u64,
@@ -1578,15 +1582,113 @@ machine try_lower_leaf_type_ref(
             let sym: u32 = |rside|::type_syms_get(resolved, slot);
             get_sym_type(typed, sym)
         },
+        _ -> |tside|::TYPE_NONE
+    }
+}
+
+machine resolve_or_lower_atomic_child(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    handle: |rel|::PageHandle,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let existing: u32 = get_type_ref_type(typed, handle);
+    transition existing != |tside|::TYPE_NONE {
+        true -> existing,
+        false -> {
+            transition handle.arena_index == 0u32 {
+                true -> |tside|::TYPE_NONE,
+                false -> {
+                    let child_slot: u64 = (handle.arena_index - 1u32) as u64;
+                    transition child_slot < tables.type_references.count && child_slot < tables.type_references.nodes.length && child_slot < |tside|::MAX_TYPE_REF_TYPES {
+                        false -> |tside|::TYPE_NONE,
+                        true -> {
+                            let lowered: u32 = try_lower_atomic_type_ref(tables, resolved, child_slot, typed);
+                            match lowered != |tside|::TYPE_NONE {
+                                true -> {
+                                    |tside|::type_ref_types_set(typed, child_slot, lowered);
+                                    typed.metrics.lowered_type_refs = increment_metric_u32(typed.metrics.lowered_type_refs);
+                                    lowered
+                                },
+                                false -> |tside|::TYPE_NONE
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine resolve_or_lower_referee(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    handle: |rel|::PageHandle,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    let atomic: u32 = resolve_or_lower_atomic_child(tables, resolved, handle, typed);
+    transition atomic != |tside|::TYPE_NONE {
+        true -> atomic,
+        false -> {
+            transition handle.arena_index == 0u32 {
+                true -> |tside|::TYPE_NONE,
+                false -> {
+                    let child_slot: u64 = (handle.arena_index - 1u32) as u64;
+                    transition child_slot < tables.type_references.count && child_slot < tables.type_references.nodes.length && child_slot < |tside|::MAX_TYPE_REF_TYPES {
+                        false -> |tside|::TYPE_NONE,
+                        true ->
+                            match |types|::tref_nodes_get(@tables.type_references, child_slot) {
+                                |types|::TypeReferenceNode::Slice { element_type } -> {
+                                    let elem_ty: u32 = resolve_or_lower_atomic_child(tables, resolved, element_type, typed);
+                                    transition elem_ty == |tside|::TYPE_NONE {
+                                        true -> |tside|::TYPE_NONE,
+                                        false -> {
+                                            let slice_ty: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, elem_ty, 0u32, 0u32);
+                                            match slice_ty != |tside|::TYPE_NONE {
+                                                true -> {
+                                                    |tside|::type_ref_types_set(typed, child_slot, slice_ty);
+                                                    typed.metrics.lowered_type_refs = increment_metric_u32(typed.metrics.lowered_type_refs);
+                                                    slice_ty
+                                                },
+                                                false -> |tside|::TYPE_NONE
+                                            }
+                                        }
+                                    }
+                                },
+                                _ -> |tside|::TYPE_NONE
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Fast path for shallow type references (`Unit`, `Named`, `Callable`, `@T`, `[T]`, `@[T]`)
+// without probing or zeroing a 3 KiB TypeWorkStack frame.
+machine try_lower_leaf_type_ref(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    slot: u64,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32
+    requires slot < tables.type_references.nodes.length {
+    match |types|::tref_nodes_get(@tables.type_references, slot) {
+        |types|::TypeReferenceNode::Unit -> |tside|::TYPE_UNIT,
+        |types|::TypeReferenceNode::Named { .. } -> try_lower_atomic_type_ref(tables, resolved, slot, typed),
+        |types|::TypeReferenceNode::Callable { .. } -> {
+            let sym: u32 = |rside|::type_syms_get(resolved, slot);
+            get_sym_type(typed, sym)
+        },
         |types|::TypeReferenceNode::Reference { referee, access,.. } -> {
-            let inner_ty: u32 = get_type_ref_type(typed, referee);
+            let inner_ty: u32 = resolve_or_lower_referee(tables, resolved, referee, typed);
             transition inner_ty == |tside|::TYPE_NONE {
                 true -> |tside|::TYPE_NONE,
                 false -> |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_REFERENCE, inner_ty, access as u32, 0u32)
             }
         },
         |types|::TypeReferenceNode::Slice { element_type } -> {
-            let elem_ty: u32 = get_type_ref_type(typed, element_type);
+            let elem_ty: u32 = resolve_or_lower_atomic_child(tables, resolved, element_type, typed);
             transition elem_ty == |tside|::TYPE_NONE {
                 true -> |tside|::TYPE_NONE,
                 false -> |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_SLICE, elem_ty, 0u32, 0u32)
@@ -1596,6 +1698,8 @@ machine try_lower_leaf_type_ref(
     }
 }
 
+// Keep the hot entry frame free of the 3 KiB `TypeWorkStack` so already-lowered
+// and shallow (`T`, `@T`, `[T]`, `@[T]`) references never zero stack storage.
 machine lower_type_or_application_with_siblings(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -1606,13 +1710,7 @@ machine lower_type_or_application_with_siblings(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32 {
     transition {
-        owner != 0 -> {
-            mutable stack: TypeWorkStack;
-            stack.len = 0;
-            type_arguments(tables, arguments, STATIC_EXPAND, @mutable stack, typed);
-            drain(tables, resolved, siblings, @mutable stack, typed, TYPE_WORKLIST_FUEL);
-            instance_type(tables, resolved, owner, arguments, STATIC_FINISH, @mutable stack, typed)
-        },
+        owner != 0 -> lower_type_worklist(tables, resolved, handle, owner, arguments, siblings, typed),
         handle.arena_index == 0u32 -> |tside|::TYPE_UNIT,
         _ -> {
             let existing: u32 = get_type_ref_type(typed, handle);
@@ -1631,16 +1729,35 @@ machine lower_type_or_application_with_siblings(
                             typed.metrics.lowered_type_refs = increment_metric_u32(typed.metrics.lowered_type_refs);
                             fast
                         },
-                        false -> {
-                            mutable stack: TypeWorkStack;
-                            stack.len = 0u64;
-                            push_type_work(@mutable stack, TYPE_PHASE_EXPAND, handle, typed);
-                            drain(tables, resolved, siblings, @mutable stack, typed, TYPE_WORKLIST_FUEL);
-                            get_type_ref_type(typed, handle)
-                        }
+                        false -> lower_type_worklist(tables, resolved, handle, 0u32, arguments, siblings, typed)
                     }
                 }
             }
+        }
+    }
+}
+
+machine lower_type_worklist(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    handle: |rel|::PageHandle,
+    owner: u32,
+    arguments: |rel|::PageHandleSpan,
+    siblings: @[SiblingValueField],
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) -> u32 {
+    mutable stack: TypeWorkStack;
+    stack.len = 0u64;
+    transition owner != 0u32 {
+        true -> {
+            type_arguments(tables, arguments, STATIC_EXPAND, @mutable stack, typed);
+            drain(tables, resolved, siblings, @mutable stack, typed, TYPE_WORKLIST_FUEL);
+            instance_type(tables, resolved, owner, arguments, STATIC_FINISH, @mutable stack, typed)
+        },
+        false -> {
+            push_type_work(@mutable stack, TYPE_PHASE_EXPAND, handle, typed);
+            drain(tables, resolved, siblings, @mutable stack, typed, TYPE_WORKLIST_FUEL);
+            get_type_ref_type(typed, handle)
         }
     }
 
@@ -1923,24 +2040,14 @@ machine type_callable(
     }
 }
 
-// Alias declarations may leave the ceiling open. Check it at the runtime
-// destination, even if that destination is never called. Results have no
-// binding symbol and must not replace the returning machine's own contract.
-public machine check_callable_binding_collision(
-    resolved: @|rside|::ResolvedSyntaxSideTable,
-    binding_symbol: u32,
-    ty: u32,
-    span: |rel|::SyntaxSpan,
-    typed: @mutable |tside|::TypedSyntaxSideTable
-) {
-    let carrier: u32 = peel_binding_references(@typed.pool, ty, 8u64);
-    transition |tside|::is_ok(typed) && |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_MACHINE && |rside|::collides_with_visible_machine(
-            resolved,
-            binding_symbol
-        ) {
-        true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, span.start as u64, span.end as u64, 0u32, ty),
-        false -> {}
-    }
+// Returns whether a bound value's underlying carrier (after peeling references)
+// is a callable machine type that can collide with a visible machine symbol.
+public machine is_callable_binding_type(
+    pool: @|tside|::TypePool,
+    ty: u32
+) -> bool8 {
+    let carrier: u32 = peel_binding_references(pool, ty, 8u64);
+    |tside|::type_kind(pool, carrier) == |tside|::TY_KIND_MACHINE
 
     machine peel_binding_references(
         pool: @|tside|::TypePool,
@@ -1952,6 +2059,22 @@ public machine check_callable_binding_collision(
             true -> current,
             false -> peel_binding_references(pool, |tside|::type_data_a(pool, current), fuel - 1u64)
         }
+    }
+}
+
+// Alias declarations may leave the ceiling open. Check it at the runtime
+// destination, even if that destination is never called. Results have no
+// binding symbol and must not replace the returning machine's own contract.
+public machine check_callable_binding_collision(
+    resolved: @|rside|::ResolvedSyntaxSideTable,
+    binding_symbol: u32,
+    ty: u32,
+    span: |rel|::SyntaxSpan,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    transition |tside|::is_ok(typed) && is_callable_binding_type(@typed.pool, ty) && |rside|::collides_with_visible_machine(resolved, binding_symbol) {
+        true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CONTRACT_MISMATCH, span.start as u64, span.end as u64, 0u32, ty),
+        false -> {}
     }
 }
 
