@@ -1621,10 +1621,17 @@ fn review_inventory(module: &TerminalModule) -> Result<(), String> {
         // data declarations, or generic templates) has no concrete machines;
         // `visit_at` emits `Other(255)` only for the absent entry while still
         // checking every global obligation (121, 122, 152, 153).
+        // Likewise, an entryless library package may invoke a caller-supplied
+        // callable parameter (`CallMachine`) without constructing a local
+        // descriptor itself; admit `Other(111)` only when `descriptors` is
+        // empty (non-empty catalogs with foreign machine IDs still fail closed,
+        // and executable publication still requires local descriptors).
         reviewed_for_publication(row)
             || (row == SynchronizationRow::Other(121) && *provider_crossings)
             || matches!(row, SynchronizationRow::Other(77 | 152))
             || (module.machines.is_empty() && row == SynchronizationRow::Other(255))
+            || (module.execution.callables.descriptors.is_empty()
+                && row == SynchronizationRow::Other(111))
     };
     let pending = |id| {
         // Inventory all declared synchronous service edges. No provider
@@ -3017,5 +3024,82 @@ mod tests {
         let tampered_summary = ClosedSynchronization::inspect(&tampered);
         assert!(tampered_summary.admit_publication().is_err());
         assert!(admit_psi_publication(&tampered).is_err());
+    }
+
+    #[test]
+    fn package_inventory_admits_open_callable_parameter_call_but_rejects_foreign_descriptor() {
+        let bytes = include_bytes!(
+            "../../../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
+        );
+        let artifact = crate::CanonicalTerminalArtifact::from_bytes(bytes).unwrap();
+        let mut module = TerminalModule::declarations();
+        let mut machine = artifact.semantic_module().machines[0].clone();
+        let machine_id = semantic_vocabulary::MachineId::new(1).unwrap();
+        machine.id = machine_id;
+        machine.published_may_suspend = false;
+        machine.declared_must_block = false;
+        machine.declared_must_suspend = false;
+        machine.blocks = vec![terminal_psi::Block::plain(
+            machine.entry,
+            vec![],
+            Terminator::ReturnUnit {
+                edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+                cleanup_actions: vec![],
+            },
+        )];
+        machine.blocks[0]
+            .operations
+            .push(terminal_psi::Operation::unsuspended(
+                semantic_vocabulary::OperationId::new(1).unwrap(),
+                terminal_psi::OperationResult::Unit,
+                OperationKind::CallMachine {
+                    callee: semantic_vocabulary::ValueId::new(1).unwrap(),
+                    contract: semantic_vocabulary::CallableContractId::new(1).unwrap(),
+                    arguments: vec![],
+                    erased_arguments: vec![],
+                    erased_proof_arguments: vec![],
+                    structural_arguments: vec![],
+                    claim_transfers: vec![],
+                    requirement_obligations: vec![],
+                    crash_continuations: vec![],
+                },
+            ));
+        module.machines.push(machine);
+
+        // Library package invoking a caller-supplied callable parameter with no local descriptors:
+        // package inventory review admits it, while closed executable publication still refuses tag 111.
+        assert!(review_inventory(&module).is_ok());
+        let mut closed_exec = module.clone();
+        closed_exec.entry = Some(TargetMachineCallable::Machine(machine_id));
+        assert!(
+            admit_psi_publication(&closed_exec)
+                .unwrap_err()
+                .contains("tag 111")
+        );
+        assert_eq!(
+            first_unreviewed_row(&closed_exec, closed_exec.entry),
+            Some((machine_id.get(), 111))
+        );
+
+        // Fail-closed negative twin: a non-empty descriptor catalog pointing to a missing/foreign
+        // machine ID must still be refused by package inventory review with tag 111.
+        let mut foreign = module.clone();
+        foreign
+            .execution
+            .callables
+            .descriptors
+            .push(terminal_psi::TerminalMachineDescriptor {
+                id: semantic_vocabulary::MachineDescriptorId::new(1).unwrap(),
+                contract: semantic_vocabulary::CallableContractId::new(1).unwrap(),
+                machine: semantic_vocabulary::MachineId::new(999).unwrap(),
+                origin: terminal_psi::TerminalMachineDescriptorOrigin {
+                    application: terminal_psi::TerminalIdentityIndex(1),
+                    conformance: None,
+                    requirement: None,
+                },
+                refinement_obligations: vec![],
+                refinement_evidence: vec![],
+            });
+        assert!(review_inventory(&foreign).unwrap_err().contains("tag 111"));
     }
 }
