@@ -961,45 +961,21 @@ public machine compare_entry_range_provenance(
     right: EntryContractRangeProvenance
 ) -> i8 {
     let m_cmp: i8 = compare_u64(left.machine_id, right.machine_id);
-    match m_cmp != 0i8 {
-        true -> m_cmp,
-        false -> {
-            let v_cmp: i8 = compare_u64(left.value_id, right.value_id);
-            match v_cmp != 0i8 {
-                true -> v_cmp,
-                false -> {
-                    let c_cmp: i8 = compare_u64(left.contract_id, right.contract_id);
-                    match c_cmp != 0i8 {
-                        true -> c_cmp,
-                        false -> {
-                            let o_cmp: i8 = compare_clause_origin(left.clause_origin, right.clause_origin);
-                            match o_cmp != 0i8 {
-                                true -> o_cmp,
-                                false -> {
-                                    let d_cmp: i8 = compare_bytes(@left.clause_digest[..], @right.clause_digest[..]);
-                                    match d_cmp != 0i8 {
-                                        true -> d_cmp,
-                                        false -> {
-                                            let lo_cmp: i8 = compare_i128(left.proved_range.min, right.proved_range.min);
-                                            match lo_cmp != 0i8 {
-                                                true -> lo_cmp,
-                                                false -> {
-                                                    let hi_cmp: i8 = compare_i128(left.proved_range.max, right.proved_range.max);
-                                                    match hi_cmp != 0i8 {
-                                                        true -> hi_cmp,
-                                                        false -> compare_bytes(@left.provenance_identity[..], @right.provenance_identity[..])
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    let v_cmp: i8 = compare_u64(left.value_id, right.value_id);
+    let c_cmp: i8 = compare_u64(left.contract_id, right.contract_id);
+    let o_cmp: i8 = compare_clause_origin(left.clause_origin, right.clause_origin);
+    let d_cmp: i8 = compare_bytes(@left.clause_digest[..], @right.clause_digest[..]);
+    let lo_cmp: i8 = compare_i128(left.proved_range.min, right.proved_range.min);
+    let hi_cmp: i8 = compare_i128(left.proved_range.max, right.proved_range.max);
+    transition {
+        m_cmp != 0i8 -> m_cmp,
+        v_cmp != 0i8 -> v_cmp,
+        c_cmp != 0i8 -> c_cmp,
+        o_cmp != 0i8 -> o_cmp,
+        d_cmp != 0i8 -> d_cmp,
+        lo_cmp != 0i8 -> lo_cmp,
+        hi_cmp != 0i8 -> hi_cmp,
+        _ -> compare_bytes(@left.provenance_identity[..], @right.provenance_identity[..])
     }
 }
 
@@ -1008,45 +984,21 @@ public machine compare_entry_order_provenance(
     right: EntryContractOrderProvenance
 ) -> i8 {
     let m_cmp: i8 = compare_u64(left.machine_id, right.machine_id);
-    match m_cmp != 0i8 {
-        true -> m_cmp,
-        false -> {
-            let lv_cmp: i8 = compare_u64(left.left_value_id, right.left_value_id);
-            match lv_cmp != 0i8 {
-                true -> lv_cmp,
-                false -> {
-                    let rv_cmp: i8 = compare_u64(left.right_value_id, right.right_value_id);
-                    match rv_cmp != 0i8 {
-                        true -> rv_cmp,
-                        false -> {
-                            let c_cmp: i8 = compare_u64(left.contract_id, right.contract_id);
-                            match c_cmp != 0i8 {
-                                true -> c_cmp,
-                                false -> {
-                                    let o_cmp: i8 = compare_clause_origin(left.clause_origin, right.clause_origin);
-                                    match o_cmp != 0i8 {
-                                        true -> o_cmp,
-                                        false -> {
-                                            let d_cmp: i8 = compare_bytes(@left.clause_digest[..], @right.clause_digest[..]);
-                                            match d_cmp != 0i8 {
-                                                true -> d_cmp,
-                                                false -> {
-                                                    let ord_cmp: i8 = compare_u8(left.proved_order.bits, right.proved_order.bits);
-                                                    match ord_cmp != 0i8 {
-                                                        true -> ord_cmp,
-                                                        false -> compare_bytes(@left.provenance_identity[..], @right.provenance_identity[..])
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    let lv_cmp: i8 = compare_u64(left.left_value_id, right.left_value_id);
+    let rv_cmp: i8 = compare_u64(left.right_value_id, right.right_value_id);
+    let c_cmp: i8 = compare_u64(left.contract_id, right.contract_id);
+    let o_cmp: i8 = compare_clause_origin(left.clause_origin, right.clause_origin);
+    let d_cmp: i8 = compare_bytes(@left.clause_digest[..], @right.clause_digest[..]);
+    let ord_cmp: i8 = compare_u8(left.proved_order.bits, right.proved_order.bits);
+    transition {
+        m_cmp != 0i8 -> m_cmp,
+        lv_cmp != 0i8 -> lv_cmp,
+        rv_cmp != 0i8 -> rv_cmp,
+        c_cmp != 0i8 -> c_cmp,
+        o_cmp != 0i8 -> o_cmp,
+        d_cmp != 0i8 -> d_cmp,
+        ord_cmp != 0i8 -> ord_cmp,
+        _ -> compare_bytes(@left.provenance_identity[..], @right.provenance_identity[..])
     }
 }
 
@@ -1199,32 +1151,14 @@ machine first_accounted_machine_id(
     upstream_sealed_sites: @[SealedSiteFact],
     upstream_carrier_entries: @[PhysicalCarrierEntry]
 ) -> u64 {
-    match upstream_ranges.count > 0u64 {
-        true -> upstream_ranges.rows[0u64].machine_id,
-        false ->
-            match upstream_param_orders.length > 0u64 {
-                true -> upstream_param_orders[0u64].machine_id,
-                false ->
-                    match upstream_sealed_orders.length > 0u64 {
-                        true -> upstream_sealed_orders[0u64].machine_id,
-                        false ->
-                            match upstream_entry_ranges.length > 0u64 {
-                                true -> upstream_entry_ranges[0u64].machine_id,
-                                false ->
-                                    match upstream_entry_orders.length > 0u64 {
-                                        true -> upstream_entry_orders[0u64].machine_id,
-                                        false ->
-                                            match upstream_sealed_sites.length > 0u64 {
-                                                true -> upstream_sealed_sites[0u64].machine_id,
-                                                false ->
-                                                    match upstream_carrier_entries.length > 0u64 {
-                                                        true -> upstream_carrier_entries[0u64].machine_id,
-                                                        false -> 0u64
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    transition {
+        upstream_ranges.count > 0u64 -> upstream_ranges.rows[0u64].machine_id,
+        upstream_param_orders.length > 0u64 -> upstream_param_orders[0u64].machine_id,
+        upstream_sealed_orders.length > 0u64 -> upstream_sealed_orders[0u64].machine_id,
+        upstream_entry_ranges.length > 0u64 -> upstream_entry_ranges[0u64].machine_id,
+        upstream_entry_orders.length > 0u64 -> upstream_entry_orders[0u64].machine_id,
+        upstream_sealed_sites.length > 0u64 -> upstream_sealed_sites[0u64].machine_id,
+        upstream_carrier_entries.length > 0u64 -> upstream_carrier_entries[0u64].machine_id,
+        _ -> 0u64
     }
 }

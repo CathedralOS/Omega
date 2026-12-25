@@ -417,8 +417,6 @@
 52 source/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit/graph/graph_queries.omg
 64 source/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit/graph/proof_and_graph.omg
 88 source/subsystems/compiler/psi-to-code/representations/abstract-operations/optimization-unit/graph/seed_construction.omg
-56 source/subsystems/compiler/psi-to-code/representations/abstract-operations/semantics/atomic_coherence.omg
-60 source/subsystems/compiler/psi-to-code/representations/abstract-operations/semantics/quotients.omg
 80 source/subsystems/compiler/psi-to-code/representations/abstract-operations/verified-optimization-input/private_entries.omg
 80 source/subsystems/compiler/psi-to-code/representations/abstract-operations/verified-optimization-input/verified_optimization_input.omg
 88 source/subsystems/compiler/psi-to-code/representations/admitted-native-inputs/provider-demand/provider_demand.omg
@@ -435,10 +433,6 @@
 88 source/subsystems/compiler/psi-to-code/representations/machine-code/placed/placed.omg
 64 source/subsystems/compiler/psi-to-code/representations/machine-code/stack-demand/model/hosted_frames_and_intern.omg
 72 source/subsystems/compiler/psi-to-code/representations/machine-code/stack-demand/stack_demand.omg
-56 source/subsystems/compiler/psi-to-code/representations/operation-evidence/boundary-applications/opaque_applications.omg
-56 source/subsystems/compiler/psi-to-code/representations/operation-evidence/fact_transport.omg
-52 source/subsystems/compiler/psi-to-code/representations/operation-evidence/value_ranges.omg
-52 source/subsystems/compiler/psi-to-code/representations/operation-operands/structural_stores.omg
 72 source/subsystems/compiler/psi-to-code/representations/post-allocation-machine/program.omg
 80 source/subsystems/compiler/psi-to-code/representations/program-entry-contracts/storage_binding.omg
 72 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/admission/allocation_legality.omg

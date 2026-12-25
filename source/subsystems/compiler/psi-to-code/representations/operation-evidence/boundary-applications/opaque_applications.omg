@@ -182,33 +182,15 @@ machine cmp_row(
 ) -> i8
     requires pool_len <= pool.length {
     let ca: i8 = cmp_abi(pool, pool_len, left, right);
-    match ca != 0i8 {
-        true -> ca,
-        false ->
-            match left.requirement_identity < right.requirement_identity {
-                true -> -1i8,
-                false ->
-                    match left.requirement_identity > right.requirement_identity {
-                        true -> 1i8,
-                        false ->
-                            match left.shape_root < right.shape_root {
-                                true -> -1i8,
-                                false ->
-                                    match left.shape_root > right.shape_root {
-                                        true -> 1i8,
-                                        false ->
-                                            match left.application_report_fingerprint < right.application_report_fingerprint {
-                                                true -> -1i8,
-                                                false ->
-                                                    match left.application_report_fingerprint > right.application_report_fingerprint {
-                                                        true -> 1i8,
-                                                        false -> cmp_digest32(@left.selected_application_commitment, @right.selected_application_commitment)
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    transition {
+        ca != 0i8 -> ca,
+        left.requirement_identity < right.requirement_identity -> -1i8,
+        left.requirement_identity > right.requirement_identity -> 1i8,
+        left.shape_root < right.shape_root -> -1i8,
+        left.shape_root > right.shape_root -> 1i8,
+        left.application_report_fingerprint < right.application_report_fingerprint -> -1i8,
+        left.application_report_fingerprint > right.application_report_fingerprint -> 1i8,
+        _ -> cmp_digest32(@left.selected_application_commitment, @right.selected_application_commitment)
     }
 }
 
@@ -615,34 +597,28 @@ public machine opaque_apps_canonicalize_slices(
                     false -> OPAQUE_OK,
                     true -> {
                         let chunk_len: u64 = chunk_end - chunk_start;
-                        match chunk_len <= 1u64 {
-                            true -> check_edge_conflicts(pool, pool_len, rows, count, scratch_roots, chunk_end),
-                            false ->
-                                match chunk_len <= 32u64 {
-                                    true ->
-                                        match chunk_has_dup_root_small(rows, chunk_end, chunk_start) {
-                                            true -> OPAQUE_ERR_CONFLICT,
-                                            false -> check_edge_conflicts(pool, pool_len, rows, count, scratch_roots, chunk_end)
-                                        },
-                                    false ->
-                                        match chunk_len <= scratch_roots.length && chunk_len <= rows.length - chunk_start {
-                                            false -> OPAQUE_ERR_CAPACITY,
-                                            true -> {
-                                                copy_chunk_roots(rows, chunk_start, chunk_len, scratch_roots, 0u64);
-                                                match u16_non_decreasing(@scratch_roots[..], chunk_len, 1u64) {
-                                                    true -> {},
-                                                    false -> {
-                                                        heap_build_u16(scratch_roots, chunk_len, chunk_len / 2u64);
-                                                        heap_extract_u16(scratch_roots, chunk_len);
-                                                    }
-                                                };
-                                                match has_adjacent_dup_u16(@scratch_roots[..], chunk_len, 1u64) {
-                                                    true -> OPAQUE_ERR_CONFLICT,
-                                                    false -> check_edge_conflicts(pool, pool_len, rows, count, scratch_roots, chunk_end)
-                                                }
-                                            }
-                                        }
+                        transition {
+                            chunk_len <= 1u64 -> check_edge_conflicts(pool, pool_len, rows, count, scratch_roots, chunk_end),
+                            chunk_len <= 32u64 ->
+                                match chunk_has_dup_root_small(rows, chunk_end, chunk_start) {
+                                    true -> OPAQUE_ERR_CONFLICT,
+                                    false -> check_edge_conflicts(pool, pool_len, rows, count, scratch_roots, chunk_end)
+                                },
+                            !(chunk_len <= scratch_roots.length && chunk_len <= rows.length - chunk_start) -> OPAQUE_ERR_CAPACITY,
+                            _ -> {
+                                copy_chunk_roots(rows, chunk_start, chunk_len, scratch_roots, 0u64);
+                                match u16_non_decreasing(@scratch_roots[..], chunk_len, 1u64) {
+                                    true -> {},
+                                    false -> {
+                                        heap_build_u16(scratch_roots, chunk_len, chunk_len / 2u64);
+                                        heap_extract_u16(scratch_roots, chunk_len);
+                                    }
+                                };
+                                match has_adjacent_dup_u16(@scratch_roots[..], chunk_len, 1u64) {
+                                    true -> OPAQUE_ERR_CONFLICT,
+                                    false -> check_edge_conflicts(pool, pool_len, rows, count, scratch_roots, chunk_end)
                                 }
+                            }
                         }
                     }
                 }

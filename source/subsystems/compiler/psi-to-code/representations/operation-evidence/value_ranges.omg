@@ -2858,26 +2858,19 @@ public machine verify_proved_ranges_transport_integrity(
                         },
                     false -> {
                         let dup_param: TransportIntegrityCheck = check_duplicate_params(@row.ranges, row.machine_id, row.ranges.param_count, 0u64);
-                        match dup_param.status != TRANSPORT_INTEGRITY_OK {
-                            true -> dup_param,
-                            false -> {
-                                let invalid_param: TransportIntegrityCheck = check_param_ranges(@row.ranges, row.machine_id, row.ranges.param_count, 0u64);
-                                match invalid_param.status != TRANSPORT_INTEGRITY_OK {
-                                    true -> invalid_param,
-                                    false ->
-                                        match row.ranges.has_return_range && i128_gt(row.ranges.return_range.min, row.ranges.return_range.max) {
-                                            true ->
-                                                TransportIntegrityCheck {
-                                                    status: TRANSPORT_INTEGRITY_INVALID_RETURN_RANGE,
-                                                    machine_id: row.machine_id,
-                                                    value_id: 0u64,
-                                                    operation_id: 0u64,
-                                                    obligation_id: 0u64
-                                                },
-                                            false -> check_machines(proved, machine_count, row_index + 1u64)
-                                        }
-                                }
-                            }
+                        let invalid_param: TransportIntegrityCheck = check_param_ranges(@row.ranges, row.machine_id, row.ranges.param_count, 0u64);
+                        transition {
+                            dup_param.status != TRANSPORT_INTEGRITY_OK -> dup_param,
+                            invalid_param.status != TRANSPORT_INTEGRITY_OK -> invalid_param,
+                            row.ranges.has_return_range && i128_gt(row.ranges.return_range.min, row.ranges.return_range.max) ->
+                                TransportIntegrityCheck {
+                                    status: TRANSPORT_INTEGRITY_INVALID_RETURN_RANGE,
+                                    machine_id: row.machine_id,
+                                    value_id: 0u64,
+                                    operation_id: 0u64,
+                                    obligation_id: 0u64
+                                },
+                            _ -> check_machines(proved, machine_count, row_index + 1u64)
                         }
                     }
                 }

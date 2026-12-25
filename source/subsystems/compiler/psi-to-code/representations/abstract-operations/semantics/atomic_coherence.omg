@@ -511,26 +511,23 @@ machine reaching_writes_loop_slices(
                                     )
                                 },
                                 false -> {
-                                    let after_entry: u64 = match block_index == entry_block {
-                                        true ->
+                                    let append_kind: u8 = match block_index == entry_block {
+                                        true -> WRITE_INITIAL,
+                                        false ->
+                                            match span.pred_count == 0u64 {
+                                                true -> WRITE_UNKNOWN,
+                                                false -> 255u8
+                                            }
+                                    };
+                                    let after_entry: u64 = match append_kind == 255u8 {
+                                        true -> reached_count,
+                                        false ->
                                             append_write_compacting_checked(
                                                 reached_out,
                                                 reached_count,
-                                                ReachingWrite { kind: WRITE_INITIAL, block_or_op: 0u32, position: 0u32 },
+                                                ReachingWrite { kind: append_kind, block_or_op: 0u32, position: 0u32 },
                                                 reached_overflow
-                                            ),
-                                        false -> {
-                                            match span.pred_count == 0u64 {
-                                                true ->
-                                                    append_write_compacting_checked(
-                                                        reached_out,
-                                                        reached_count,
-                                                        ReachingWrite { kind: WRITE_UNKNOWN, block_or_op: 0u32, position: 0u32 },
-                                                        reached_overflow
-                                                    ),
-                                                false -> reached_count
-                                            }
-                                        }
+                                            )
                                     };
                                     let pushed_tail: u64 = push_predecessors_slices(
                                         blocks.length,
