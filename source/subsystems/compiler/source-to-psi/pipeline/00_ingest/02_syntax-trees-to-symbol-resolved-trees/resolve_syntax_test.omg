@@ -6760,3 +6760,268 @@ public machine test_public_machine_interface_rejects_private_types_and_allows_pu
         }
     };
 }
+
+public machine test_sibling_nested_machines_preserve_work_stack_twins()
+    satisfies NestedGenericStateResolveTests::run
+    crashes? Trap {
+    // "outer first second u8 missing x y"
+    //  0..5  6..11 12..18 19..21 22..29 30..31 32..33
+    let source: @[u8] = "outer first second u8 missing x y";
+    match |trees|::syntax_tree_tables_create() {
+        |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |trees|::SyntaxTreeTablesCreateOutcome::Ok { tables as tables_init } -> {
+            mutable tables: |trees|::SyntaxTreeTables = move tables_init;
+            |trees|::clear(@mutable tables);
+            shrink_test_tables(@mutable tables);
+            tables.text.sources[0].generation = 1u32;
+
+            match |rside|::resolved_syntax_side_table_create() {
+                |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                    |trees|::syntax_tree_tables_release(move tables);
+                    crash Trap;
+                },
+                |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+                    mutable resolved: |rside|::ResolvedSyntaxSideTable = move resolved_init;
+                    |rside|::init_side_table(@mutable resolved);
+                    |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                    _ = |rside|::ensure_symbol_len(@mutable resolved, 256u64);
+                    _ = |rside|::ensure_file_len(@mutable resolved, 16u64);
+                    _ = |rside|::ensure_file_alias_len(@mutable resolved, 16u64);
+
+                    let outer_name: u32 = |rside|::intern_name(@mutable resolved.names, "outer");
+                    let first_name: u32 = |rside|::intern_name(@mutable resolved.names, "first");
+                    let second_name: u32 = |rside|::intern_name(@mutable resolved.names, "second");
+                    let u8_name: u32 = |rside|::intern_name(@mutable resolved.names, "u8");
+                    let outer_sym: u32 = |rside|::insert_symbol_raw(
+                        @mutable resolved,
+                        |rside|::KIND_MACHINE,
+                        |rside|::ROOT_SYMBOL,
+                        outer_name,
+                        true,
+                        0u32,
+                        0u64,
+                        5u64
+                    );
+                    let first_sym: u32 = |rside|::insert_symbol_raw(@mutable resolved, |rside|::KIND_MACHINE, outer_sym, first_name, false, 1u32, 6u64, 11u64);
+                    let second_sym: u32 = |rside|::insert_symbol_raw(
+                        @mutable resolved,
+                        |rside|::KIND_MACHINE,
+                        outer_sym,
+                        second_name,
+                        false,
+                        2u32,
+                        12u64,
+                        18u64
+                    );
+                    let u8_sym: u32 = |rside|::insert_symbol_raw(
+                        @mutable resolved,
+                        |rside|::KIND_BUILTIN_TYPE,
+                        |rside|::ROOT_SYMBOL,
+                        u8_name,
+                        true,
+                        3u32,
+                        19u64,
+                        21u64
+                    );
+                    require_ok(outer_sym != |rside|::SYMBOL_NONE && first_sym != |rside|::SYMBOL_NONE && second_sym != |rside|::SYMBOL_NONE && u8_sym != |rside|::SYMBOL_NONE);
+
+                    // Type refs: 0 -> `u8`, 1 -> `u8` (positive), 2 -> `missing` (negative).
+                    |types|::tref_names_set(@mutable tables.type_references, 0, make_ident(19u64, 21u64));
+                    |types|::tref_names_set(@mutable tables.type_references, 1, make_ident(22u64, 29u64));
+                    tables.type_references.used = 2u64;
+                    |types|::tref_nodes_set(
+                        @mutable tables.type_references,
+                        0,
+                        |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: make_span(0u64, 1u64),.. } }
+                    );
+                    |types|::tref_nodes_set(
+                        @mutable tables.type_references,
+                        1,
+                        |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: make_span(0u64, 1u64),.. } }
+                    );
+                    |types|::tref_nodes_set(
+                        @mutable tables.type_references,
+                        2,
+                        |types|::TypeReferenceNode::Named { name: |types|::StaticName { path: make_span(1u64, 1u64),.. } }
+                    );
+                    tables.type_references.count = 3u64;
+
+                    // Path members for nested machines: [0] = `first`, [1] = `second`.
+                    mutable members: [|ids|::Identifier; 2] = [make_ident(6u64, 11u64), make_ident(12u64, 18u64)];
+
+                    |machines|::mach_items_set(
+                        @mutable tables.nested_machines,
+                        0,
+                        |machines|::Machine {
+                            path: make_span(0u64, 1u64),
+                            parameters: make_span(0u64, 1u64),
+                            ..
+                        }
+                    );
+                    |machines|::mach_items_set(
+                        @mutable tables.nested_machines,
+                        1,
+                        |machines|::Machine {
+                            path: make_span(1u64, 1u64),
+                            parameters: make_span(1u64, 1u64),
+                            ..
+                        }
+                    );
+                    tables.nested_machines.used = 2u32;
+
+                    match |machines|::machine_page_create() {
+                        |machines|::MachinePageCreateOutcome::Failed -> {
+                            |rside|::resolved_syntax_side_table_release(move resolved);
+                            |trees|::syntax_tree_tables_release(move tables);
+                            crash Trap;
+                        },
+                        |machines|::MachinePageCreateOutcome::Ok { value as signatures_init } -> {
+                            mutable signatures: |machines|::MachinePage = move signatures_init;
+                            match |machines|::parameter_page_create() {
+                                |machines|::ParameterPageCreateOutcome::Failed -> {
+                                    |machines|::machine_page_release(move signatures);
+                                    |rside|::resolved_syntax_side_table_release(move resolved);
+                                    |trees|::syntax_tree_tables_release(move tables);
+                                    crash Trap;
+                                },
+                                |machines|::ParameterPageCreateOutcome::Ok { value as parameters_init } -> {
+                                    mutable parameters: |machines|::ParameterPage = move parameters_init;
+                                    shrink_test_parameters(@mutable parameters);
+                                    |machines|::param_items_set(
+                                        @mutable parameters,
+                                        0,
+                                        |machines|::StateParameterNode {
+                                            name: make_ident(30u64, 31u64),
+                                            type_reference: make_handle(0u64),
+                                            ..
+                                        }
+                                    );
+                                    |machines|::param_items_set(
+                                        @mutable parameters,
+                                        1,
+                                        |machines|::StateParameterNode {
+                                            name: make_ident(32u64, 33u64),
+                                            type_reference: make_handle(1u64),
+                                            ..
+                                        }
+                                    );
+                                    parameters.used = 2u32;
+
+                                    match |machines|::clause_page_create() {
+                                        |machines|::ClausePageCreateOutcome::Failed -> {
+                                            |machines|::parameter_page_release(move parameters);
+                                            |machines|::machine_page_release(move signatures);
+                                            |rside|::resolved_syntax_side_table_release(move resolved);
+                                            |trees|::syntax_tree_tables_release(move tables);
+                                            crash Trap;
+                                        },
+                                        |machines|::ClausePageCreateOutcome::Ok { value as clauses_init } -> {
+                                            mutable clauses: |machines|::ClausePage = move clauses_init;
+                                            shrink_test_clauses(@mutable clauses);
+
+                                            // Positive twin: both sibling nested machines (`first` and `second`) resolve their parameter types.
+                                            let outer_decl: |machines|::Machine = |machines|::Machine { nested_machines: make_span(0u64, 2u64), .. };
+                                            |resolver|::resolve_machine_body(
+                                                source,
+                                                @tables,
+                                                @signatures,
+                                                @parameters,
+                                                @clauses,
+                                                @members[..],
+                                                outer_decl,
+                                                outer_sym,
+                                                @mutable resolved
+                                            );
+                                            require_ok(|resolver|::is_ok(@resolved) && |rside|::type_syms_get(@resolved, 0) == u8_sym && |rside|::type_syms_get(
+                                                @resolved,
+                                                1
+                                            ) == u8_sym);
+
+                                            // Negative twin: when the second sibling nested machine references an undeclared type,
+                                            // resolution must fail closed with REFUSAL_UNDECLARED_TYPE instead of silently skipping it.
+                                            |rside|::init_side_table(@mutable resolved);
+                                            |rside|::begin_page(@mutable resolved, 256u64, |rside|::syntax_extent(64u64, 256u64, 256u64, 64u64));
+                                            let neg_outer_name: u32 = |rside|::intern_name(@mutable resolved.names, "outer");
+                                            let neg_first_name: u32 = |rside|::intern_name(@mutable resolved.names, "first");
+                                            let neg_second_name: u32 = |rside|::intern_name(@mutable resolved.names, "second");
+                                            let neg_u8_name: u32 = |rside|::intern_name(@mutable resolved.names, "u8");
+                                            let neg_outer_sym: u32 = |rside|::insert_symbol_raw(
+                                                @mutable resolved,
+                                                |rside|::KIND_MACHINE,
+                                                |rside|::ROOT_SYMBOL,
+                                                neg_outer_name,
+                                                true,
+                                                0u32,
+                                                0u64,
+                                                5u64
+                                            );
+                                            _ = |rside|::insert_symbol_raw(
+                                                @mutable resolved,
+                                                |rside|::KIND_MACHINE,
+                                                neg_outer_sym,
+                                                neg_first_name,
+                                                false,
+                                                1u32,
+                                                6u64,
+                                                11u64
+                                            );
+                                            _ = |rside|::insert_symbol_raw(
+                                                @mutable resolved,
+                                                |rside|::KIND_MACHINE,
+                                                neg_outer_sym,
+                                                neg_second_name,
+                                                false,
+                                                2u32,
+                                                12u64,
+                                                18u64
+                                            );
+                                            _ = |rside|::insert_symbol_raw(
+                                                @mutable resolved,
+                                                |rside|::KIND_BUILTIN_TYPE,
+                                                |rside|::ROOT_SYMBOL,
+                                                neg_u8_name,
+                                                true,
+                                                3u32,
+                                                19u64,
+                                                21u64
+                                            );
+                                            |machines|::param_items_set(
+                                                @mutable parameters,
+                                                1,
+                                                |machines|::StateParameterNode {
+                                                    name: make_ident(32u64, 33u64),
+                                                    type_reference: make_handle(2u64),
+                                                    ..
+                                                }
+                                            );
+                                            |resolver|::resolve_machine_body(
+                                                source,
+                                                @tables,
+                                                @signatures,
+                                                @parameters,
+                                                @clauses,
+                                                @members[..],
+                                                outer_decl,
+                                                neg_outer_sym,
+                                                @mutable resolved
+                                            );
+                                            require_ok(resolved.refusal.kind == |resolver|::REFUSAL_UNDECLARED_TYPE);
+
+                                            |rside|::resolved_syntax_side_table_release(move resolved);
+                                            |machines|::clause_page_release(move clauses);
+                                            |machines|::parameter_page_release(move parameters);
+                                            |machines|::machine_page_release(move signatures);
+                                            |trees|::syntax_tree_tables_release(move tables);
+                                        }
+                                    };
+                                }
+                            };
+                        }
+                    };
+                }
+            };
+        }
+    };
+}
