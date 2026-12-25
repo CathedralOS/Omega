@@ -160,8 +160,164 @@ public const TYPE_REFUSAL_UNSUPPORTED_MATHEMATICS: u8 = 27u8;
 
 public const TYPE_REFUSAL_INVALID_ARRAY_EXTENT: u8 = 28u8;
 public const TYPE_REFUSAL_INVALID_LIFETIME_ARGUMENT: u8 = 29u8;
-public const TYPE_REFUSAL_REFINED_BLOCKING: u8 = 30u8;
-public const TYPE_REFUSAL_REFINED_SUSPENSION: u8 = 31u8;
+public const TYPE_REFUSAL_VISITOR_PRECONDITION: u8 = 30u8;
+public const TYPE_REFUSAL_VISITOR_TYPE_REQUIREMENT: u8 = 31u8;
+public const TYPE_REFUSAL_INSPECTOR_PRECONDITION: u8 = 32u8;
+public const TYPE_REFUSAL_REFINED_BLOCKING: u8 = 33u8;
+public const TYPE_REFUSAL_REFINED_SUSPENSION: u8 = 34u8;
+
+// Stage 03 carried caller lifetime parameter rows per elided local binding.
+// Stored in caller-owned slices to avoid fixed-capacity MAX_* arrays on TypedSyntaxSideTable.
+public const CARRIED_LIFETIME_OK: u8 = 0u8;
+public const CARRIED_LIFETIME_CAPACITY: u8 = 1u8;
+
+public data LocalCarriedLifetimeEntry [copy] {
+    binding_symbol: u32;
+    lifetime_ordinal: u32;
+}
+
+public data LocalCarriedLifetimeTable [copy] {
+    count: u64;
+}
+
+public machine local_carried_lifetimes_reset(
+    table: @mutable LocalCarriedLifetimeTable
+) {
+    table.count = 0u64;
+}
+
+public machine local_carried_lifetimes_contains(
+    table: @LocalCarriedLifetimeTable,
+    entries: @[LocalCarriedLifetimeEntry],
+    binding_symbol: u32,
+    lifetime_ordinal: u32
+) -> bool8 {
+    scan(entries, table.count, binding_symbol, lifetime_ordinal, 0u64)
+
+    machine scan(
+        entries: @[LocalCarriedLifetimeEntry],
+        limit: u64,
+        binding_symbol: u32,
+        lifetime_ordinal: u32,
+        entry_index: u64
+    ) -> bool8
+        terminates by limit -| entry_index {
+        transition {
+            entry_index >= limit || entry_index >= entries.length -> false,
+            entries[entry_index].binding_symbol == binding_symbol && entries[entry_index].lifetime_ordinal == lifetime_ordinal -> true,
+            _ -> scan(entries, limit, binding_symbol, lifetime_ordinal, entry_index + 1u64)
+        }
+    }
+}
+
+public machine local_carried_lifetimes_record(
+    table: @mutable LocalCarriedLifetimeTable,
+    entries: @mutable [LocalCarriedLifetimeEntry],
+    binding_symbol: u32,
+    lifetime_ordinal: u32
+) -> u8 {
+    transition {
+        binding_symbol == 0u32 -> CARRIED_LIFETIME_OK,
+        local_carried_lifetimes_contains(table, @entries[..], binding_symbol, lifetime_ordinal) -> CARRIED_LIFETIME_OK,
+        table.count >= entries.length -> CARRIED_LIFETIME_CAPACITY,
+        _ -> {
+            entries[table.count] = LocalCarriedLifetimeEntry {
+                binding_symbol: binding_symbol,
+                lifetime_ordinal: lifetime_ordinal
+            };
+            table.count = table.count + 1u64;
+            CARRIED_LIFETIME_OK
+        }
+    }
+}
+
+public machine local_carried_lifetimes_has_unrelated(
+    table: @LocalCarriedLifetimeTable,
+    entries: @[LocalCarriedLifetimeEntry],
+    binding_symbol: u32,
+    allowed_ordinals: @[u32]
+) -> bool8 {
+    scan(entries, table.count, binding_symbol, allowed_ordinals, 0u64)
+
+    machine contains_ordinal(
+        allowed_ordinals: @[u32],
+        target_ordinal: u32,
+        allowed_index: u64
+    ) -> bool8
+        terminates by allowed_ordinals.length -| allowed_index {
+        transition {
+            allowed_index >= allowed_ordinals.length -> false,
+            allowed_ordinals[allowed_index] == target_ordinal -> true,
+            _ -> contains_ordinal(allowed_ordinals, target_ordinal, allowed_index + 1u64)
+        }
+    }
+
+    machine scan(
+        entries: @[LocalCarriedLifetimeEntry],
+        limit: u64,
+        binding_symbol: u32,
+        allowed_ordinals: @[u32],
+        entry_index: u64
+    ) -> bool8
+        terminates by limit -| entry_index {
+        transition {
+            entry_index >= limit || entry_index >= entries.length -> false,
+            entries[entry_index].binding_symbol == binding_symbol && !contains_ordinal(allowed_ordinals, entries[entry_index].lifetime_ordinal, 0u64) -> true,
+            _ -> scan(entries, limit, binding_symbol, allowed_ordinals, entry_index + 1u64)
+        }
+    }
+}
+
+public data CopyCarriedLifetimesResult [copy] {
+    status: u8;
+    count: u64;
+}
+
+public machine local_carried_lifetimes_copy_from_binding(
+    table: @LocalCarriedLifetimeTable,
+    entries: @[LocalCarriedLifetimeEntry],
+    binding_symbol: u32,
+    destination: @mutable [u32],
+    initial_count: u64
+) -> CopyCarriedLifetimesResult {
+    scan(entries, table.count, binding_symbol, destination, initial_count, 0u64)
+
+    machine already_present(
+        destination: @[u32],
+        count: u64,
+        ordinal: u32,
+        index: u64
+    ) -> bool8
+        terminates by count -| index {
+        transition {
+            index >= count || index >= destination.length -> false,
+            destination[index] == ordinal -> true,
+            _ -> already_present(destination, count, ordinal, index + 1u64)
+        }
+    }
+
+    machine scan(
+        entries: @[LocalCarriedLifetimeEntry],
+        limit: u64,
+        binding_symbol: u32,
+        destination: @mutable [u32],
+        count: u64,
+        entry_index: u64
+    ) -> CopyCarriedLifetimesResult
+        terminates by limit -| entry_index {
+        transition {
+            entry_index >= limit || entry_index >= entries.length -> CopyCarriedLifetimesResult { status: CARRIED_LIFETIME_OK, count: count },
+            entries[entry_index].binding_symbol != binding_symbol -> scan(entries, limit, binding_symbol, destination, count, entry_index + 1u64),
+            already_present(@destination[..], count, entries[entry_index].lifetime_ordinal, 0u64) ->
+                scan(entries, limit, binding_symbol, destination, count, entry_index + 1u64),
+            count >= destination.length -> CopyCarriedLifetimesResult { status: CARRIED_LIFETIME_CAPACITY, count: count },
+            _ -> {
+                destination[count] = entries[entry_index].lifetime_ordinal;
+                scan(entries, limit, binding_symbol, destination, count + 1u64, entry_index + 1u64)
+            }
+        }
+    }
+}
 
 // type_records/type_system/types.rs::FixedArrayLength. A constant's
 // symbol is global to the resolution batch. An expression belongs to

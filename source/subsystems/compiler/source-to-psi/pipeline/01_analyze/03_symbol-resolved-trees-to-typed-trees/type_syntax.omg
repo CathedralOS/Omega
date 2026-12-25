@@ -741,6 +741,8 @@ public machine type_machine_body_reusing(
         local_ctx.in_const_declaration = false;
         local_ctx.machine_result = expected_ret;
         local_ctx.machine_symbol = machine_sym;
+        local_ctx.machine_lifetime_parameters = declaration.generics.lifetime_parameters;
+        local_ctx.machine_parameters = declaration.parameters;
         local_ctx.return_type = declaration.return_type;
         mutable pending: [PendingConstant; 0];
         |driver|::drain_expr_worklist(source, tables, resolved, parameters, stack, local_ctx, @mutable pending[..], typed, |work|::EXPR_WORKLIST_FUEL);

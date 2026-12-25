@@ -366,3 +366,76 @@ public machine call_arguments_needs_type_owner_retention(
 ) -> bool8 {
     type_ref_count_after > type_ref_count_before
 }
+
+public const NO_LIFETIME_ORDINAL: u32 = 4294967295u32;
+
+public const LIFETIME_MATCH_OK: u8 = 0u8;
+public const LIFETIME_MATCH_PINNED_MISMATCH: u8 = 1u8;
+public const LIFETIME_MATCH_EXPLICIT_LOCAL_MISMATCH: u8 = 2u8;
+
+machine contains_lifetime_ordinal(
+    ordinals: @[u32],
+    target: u32,
+    entry_index: u64
+) -> bool8
+    terminates by ordinals.length -| entry_index {
+    transition {
+        entry_index >= ordinals.length -> false,
+        ordinals[entry_index] == target -> true,
+        _ -> contains_lifetime_ordinal(ordinals, target, entry_index + 1u64)
+    }
+}
+
+// Mirrors `check_shared_call_lifetimes` pinned-lifetime rejection rule:
+// when a callee lifetime is pinned behind a writable referent, contravariant
+// callback parameter, or explicit static lifetime argument, every caller
+// lifetime flowing into that callee lifetime must equal the first pinned lifetime.
+public machine check_pinned_lifetime_sets(
+    pinned_by_writable: bool8,
+    pinned_lifetimes: @[u32],
+    all_lifetimes: @[u32]
+) -> u8 {
+    match pinned_lifetimes.length > 0u64 && has_distinct_lifetime(all_lifetimes, pinned_lifetimes[0u64], 0u64) {
+        true -> LIFETIME_MATCH_PINNED_MISMATCH,
+        false -> LIFETIME_MATCH_OK
+    }
+
+    machine has_distinct_lifetime(
+        candidates: @[u32],
+        expected_ordinal: u32,
+        candidate_index: u64
+    ) -> bool8
+        terminates by candidates.length -| candidate_index {
+        transition {
+            candidate_index >= candidates.length -> false,
+            candidates[candidate_index] != expected_ordinal -> true,
+            _ -> has_distinct_lifetime(candidates, expected_ordinal, candidate_index + 1u64)
+        }
+    }
+}
+
+// Mirrors `check_explicit_binding_carried_lifetimes`:
+// storing a value carrying any caller lifetime parameter not named in an
+// explicit local lifetime annotation must fail closed.
+public machine check_explicit_lifetime_subset(
+    explicit_lifetimes: @[u32],
+    carried_lifetimes: @[u32]
+) -> u8 {
+    match explicit_lifetimes.length > 0u64 && carried_lifetimes.length > 0u64 && has_unrelated_carried(explicit_lifetimes, carried_lifetimes, 0u64) {
+        true -> LIFETIME_MATCH_EXPLICIT_LOCAL_MISMATCH,
+        false -> LIFETIME_MATCH_OK
+    }
+
+    machine has_unrelated_carried(
+        explicit_list: @[u32],
+        carried_list: @[u32],
+        carried_index: u64
+    ) -> bool8
+        terminates by carried_list.length -| carried_index {
+        transition {
+            carried_index >= carried_list.length -> false,
+            carried_list[carried_index] != NO_LIFETIME_ORDINAL && !contains_lifetime_ordinal(explicit_list, carried_list[carried_index], 0u64) -> true,
+            _ -> has_unrelated_carried(explicit_list, carried_list, carried_index + 1u64)
+        }
+    }
+}

@@ -1,4 +1,4 @@
-// Structured compiler refusal kinds (14 families, 360 machine-readable identities).
+// Structured compiler refusal kinds (14 families, 361 machine-readable identities).
 // Mirrors `source-rust/foundation/diagnostics/refusal_kind.rs` 1:1 with ZII
 // `RefusalKind` (`family == 0` = none) and a flat string-pool identity table.
 
@@ -133,6 +133,7 @@ public const REFUSAL_RESOLUTION_FOREIGN_OPERATOR_BINDING: u16 = 58u16;
 public const REFUSAL_RESOLUTION_INVALID_REQUIREMENT_REFERENCE: u16 = 59u16;
 public const REFUSAL_RESOLUTION_INVALID_SERVICE_REACH: u16 = 60u16;
 public const REFUSAL_RESOLUTION_RESOLUTION_STATE_DEFECT: u16 = 61u16;
+public const REFUSAL_RESOLUTION_INVALID_IMPORTED_INTERFACE: u16 = 62u16;
 public const REFUSAL_TYPING_PATTERN_FIELD_NOT_FOUND: u16 = 1u16;
 public const REFUSAL_TYPING_PATTERN_FIELD_AMBIGUOUS: u16 = 2u16;
 public const REFUSAL_TYPING_PATTERN_ARITY_MISMATCH: u16 = 3u16;

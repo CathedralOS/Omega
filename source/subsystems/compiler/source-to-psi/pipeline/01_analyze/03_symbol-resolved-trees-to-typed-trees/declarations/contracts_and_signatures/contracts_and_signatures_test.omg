@@ -981,3 +981,47 @@ public machine test_runtime_callable_inventory_above_4096_and_binary_search_dedu
     let conflict: |runtime_callable_inventory|::BindUseOutcome = |cs_ep|::cs_assign_call_use_contract(true, true, true, 42u32, 99u32);
     assert_equal_u32(conflict.status as u32, |runtime_callable_inventory|::BIND_USE_CONFLICT as u32);
 }
+
+public machine test_pinned_call_and_explicit_local_lifetime_matching_rules()
+    satisfies Stage03ContractsAndSignaturesTests::run
+    crashes? Trap {
+    let empty_ordinals: [u32; 0] = [];
+    let only_alpha: [u32; 1] = [0u32];
+    let alpha_and_beta: [u32; 2] = [0u32, 1u32];
+
+    // Positive 1: covariant unpinned call accepts distinct caller lifetimes.
+    assert_equal_u32(
+        |signatures_and_lifetimes|::check_pinned_lifetime_sets(false, @empty_ordinals[..], @alpha_and_beta[..]) as u32,
+        |signatures_and_lifetimes|::LIFETIME_MATCH_OK as u32
+    );
+
+    // Positive 2: same caller lifetime satisfies writable-pinned callee.
+    assert_equal_u32(
+        |signatures_and_lifetimes|::check_pinned_lifetime_sets(true, @only_alpha[..], @only_alpha[..]) as u32,
+        |signatures_and_lifetimes|::LIFETIME_MATCH_OK as u32
+    );
+
+    // Negative 1: writable-pinned callee rejects distinct unrelated caller lifetimes.
+    assert_equal_u32(
+        |signatures_and_lifetimes|::check_pinned_lifetime_sets(true, @only_alpha[..], @alpha_and_beta[..]) as u32,
+        |signatures_and_lifetimes|::LIFETIME_MATCH_PINNED_MISMATCH as u32
+    );
+
+    // Negative 2: explicit static lifetime argument rejects unrelated caller lifetime even when unpinned by writable referent.
+    assert_equal_u32(
+        |signatures_and_lifetimes|::check_pinned_lifetime_sets(false, @only_alpha[..], @alpha_and_beta[..]) as u32,
+        |signatures_and_lifetimes|::LIFETIME_MATCH_PINNED_MISMATCH as u32
+    );
+
+    // Positive 3: explicit local annotation covering all carried lifetimes passes.
+    assert_equal_u32(
+        |signatures_and_lifetimes|::check_explicit_lifetime_subset(@alpha_and_beta[..], @only_alpha[..]) as u32,
+        |signatures_and_lifetimes|::LIFETIME_MATCH_OK as u32
+    );
+
+    // Negative 3: explicit local annotation missing an unrelated carried lifetime fails closed.
+    assert_equal_u32(
+        |signatures_and_lifetimes|::check_explicit_lifetime_subset(@only_alpha[..], @alpha_and_beta[..]) as u32,
+        |signatures_and_lifetimes|::LIFETIME_MATCH_EXPLICIT_LOCAL_MISMATCH as u32
+    );
+}
