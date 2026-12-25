@@ -39,7 +39,7 @@ machine eval_scalar_ids_loop(
         true -> true,
         false -> {
             let vid: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
-            transition vid.status == |codec|::CODEC_OK && |st|::ensure_buffer_len::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, idx + 1u64) {
+            transition vid.status == |codec|::CODEC_OK && |dyn|::ensure_len_zeroed_in_place::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, idx + 1u64) {
                 false -> false,
                 true -> {
                     let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, vid.value);
@@ -475,16 +475,14 @@ machine eval_structural_arguments_loop(
             mutable peek: |wire|::WireReader = |wire|::WireReader { offset: reader.offset };
             let src_pid: |wire|::ReadU64Result = |wire|::read_id(@mutable peek, semantic);
             let got: StructArgRead = eval_structural_argument(reader, semantic, stypes, vm);
-            transition got.status == |codec|::CODEC_OK && |st|::ensure_buffer_len::<|st|::PlaceBinding>(@mutable vm.tmp_places, idx + 1u64) && |st|::ensure_buffer_len::<u64>(
-                    @mutable vm.tmp_ids,
+            transition got.status == |codec|::CODEC_OK && |dyn|::ensure_len_zeroed_in_place::<|st|::PlaceBinding>(@mutable vm.tmp_places, idx + 1u64)
+                    && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.tmp_ids, idx + 1u64) && |dyn|::ensure_len_zeroed_in_place::<u64>(
+                    @mutable vm.tmp_place_qual_start,
                     idx + 1u64
-                ) && |st|::ensure_buffer_len::<u64>(@mutable vm.tmp_place_qual_start, idx + 1u64) && |st|::ensure_buffer_len::<u64>(
-                    @mutable vm.tmp_place_qual_end,
+                ) && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.tmp_place_qual_end, idx + 1u64) && |dyn|::ensure_len_zeroed_in_place::<u64>(
+                    @mutable vm.tmp_place_proj_qual_start,
                     idx + 1u64
-                ) && |st|::ensure_buffer_len::<u64>(@mutable vm.tmp_place_proj_qual_start, idx + 1u64) && |st|::ensure_buffer_len::<u64>(
-                    @mutable vm.tmp_place_proj_qual_end,
-                    idx + 1u64
-                ) {
+                ) && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.tmp_place_proj_qual_end, idx + 1u64) {
                 false -> false,
                 true -> {
                     let carried: |st|::PlaceQualificationSpans = match src_pid.status == |codec|::CODEC_OK && got.binding.path.len == 0u8 {
@@ -921,7 +919,7 @@ machine resolve_field_layouts(
         |dyn|::CreateOutcome::Failed -> {},
         |dyn|::CreateOutcome::Ok { buffer as pending_buf } -> {
             mutable pending: |dyn|::DynamicBuffer<u64> = move pending_buf;
-            transition |st|::ensure_buffer_len::<u64>(@mutable pending, limit) {
+            transition |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable pending, limit) {
                 false -> {
                     |dyn|::release::<u64>(move pending);
                 },

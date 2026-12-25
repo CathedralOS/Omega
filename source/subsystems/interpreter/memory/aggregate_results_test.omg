@@ -263,10 +263,10 @@ public machine test_interpreter_lookup_fast_paths_and_scoped_field_scans(
     |fixtures|::require_ok(m1.found && m1.index == 0u64 && m2.found && m2.index == 1u64 && m15.found && m15.index == 2u64 && !m_miss.found);
 
     // Block offsets: sequential 1-based fast path, non-sequential fallback, and miss.
-    |fixtures|::require_ok(|storage|::ensure_buffer_len::<u64>(@mutable bufs.vm.machine_block_starts, 1u64));
-    |fixtures|::require_ok(|storage|::ensure_buffer_len::<u64>(@mutable bufs.vm.machine_block_counts, 1u64));
-    |fixtures|::require_ok(|storage|::ensure_buffer_len::<u64>(@mutable bufs.vm.block_ids, 7u64));
-    |fixtures|::require_ok(|storage|::ensure_buffer_len::<u64>(@mutable bufs.vm.block_offsets, 7u64));
+    |fixtures|::require_ok(|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable bufs.vm.machine_block_starts, 1u64));
+    |fixtures|::require_ok(|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable bufs.vm.machine_block_counts, 1u64));
+    |fixtures|::require_ok(|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable bufs.vm.block_ids, 7u64));
+    |fixtures|::require_ok(|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable bufs.vm.block_offsets, 7u64));
     let mbs: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.vm.machine_block_starts);
     |fixtures|::require_ok(mbs.length >= 1u64);
     mbs[0] = 4u64;
@@ -300,10 +300,10 @@ public machine test_interpreter_lookup_fast_paths_and_scoped_field_scans(
     // Scoped field scans: indexed sequential type narrows to [fields_start..all_fields_end];
     // unindexed or non-sequential types fall back to [0..field_map_count].
     bufs.vm.field_map_count = 4u64;
-    |fixtures|::require_ok(|storage|::ensure_buffer_len::<u64>(@mutable bufs.vm.field_owner_types, 4u64));
-    |fixtures|::require_ok(|storage|::ensure_buffer_len::<u64>(@mutable bufs.vm.field_case_ids, 4u64));
-    |fixtures|::require_ok(|storage|::ensure_buffer_len::<u32>(@mutable bufs.vm.field_identities, 4u64));
-    |fixtures|::require_ok(|storage|::ensure_buffer_len::<u64>(@mutable bufs.vm.field_target_types, 4u64));
+    |fixtures|::require_ok(|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable bufs.vm.field_owner_types, 4u64));
+    |fixtures|::require_ok(|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable bufs.vm.field_case_ids, 4u64));
+    |fixtures|::require_ok(|dyn|::ensure_len_zeroed_in_place::<u32>(@mutable bufs.vm.field_identities, 4u64));
+    |fixtures|::require_ok(|dyn|::ensure_len_zeroed_in_place::<u64>(@mutable bufs.vm.field_target_types, 4u64));
     let owners: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable bufs.vm.field_owner_types);
     |fixtures|::require_ok(owners.length >= 4u64);
     owners[0] = 1u64;

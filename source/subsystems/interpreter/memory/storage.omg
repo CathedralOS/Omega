@@ -2032,15 +2032,6 @@ public machine reset_interpreter_state(
     |dyn|::clear::<PathKey>(@mutable vm.decomposed_paths);
 }
 
-public machine ensure_buffer_len<T [copy]>(
-    slot: @mutable |dyn|::DynamicBuffer<T>,
-    needed: u64
-) -> bool8
-    reaches |vmem|::OsPageMemory
-    ensures !result || slot.length >= needed {
-    |dyn|::ensure_len_zeroed_in_place::<T>(slot, needed)
-}
-
 machine is_power_of_two(
     value: u64
 ) -> bool8
@@ -2569,7 +2560,7 @@ public machine frame_set_scalar(
                                         true -> {
                                             let next_end: u64 = end + 1u64;
                                             let next_cnt: u64 = cnt + 1u64;
-                                            transition ensure_buffer_len::<u64>(@mutable vm.scalar_ids, next_end) && ensure_buffer_len::<|vals|::ScalarVal>(
+                                            transition |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.scalar_ids, next_end) && |dyn|::ensure_len_zeroed_in_place::<|vals|::ScalarVal>(
                                                     @mutable vm.scalar_vals,
                                                     next_end
                                                 ) {
@@ -2796,13 +2787,13 @@ public machine frame_set_place(
                                         true -> {
                                             let next_end: u64 = end + 1u64;
                                             let next_cnt: u64 = cnt + 1u64;
-                                            transition ensure_buffer_len::<u64>(@mutable vm.place_ids, next_end) && ensure_buffer_len::<PlaceBinding>(
+                                            transition |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.place_ids, next_end) && |dyn|::ensure_len_zeroed_in_place::<PlaceBinding>(
                                                     @mutable vm.place_bindings,
                                                     next_end
-                                                ) && ensure_buffer_len::<u64>(@mutable vm.place_qual_start, next_end) && ensure_buffer_len::<u64>(
+                                                ) && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.place_qual_start, next_end) && |dyn|::ensure_len_zeroed_in_place::<u64>(
                                                     @mutable vm.place_qual_end,
                                                     next_end
-                                                ) && ensure_buffer_len::<u64>(@mutable vm.place_proj_qual_start, next_end) && ensure_buffer_len::<u64>(
+                                                ) && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.place_proj_qual_start, next_end) && |dyn|::ensure_len_zeroed_in_place::<u64>(
                                                     @mutable vm.place_proj_qual_end,
                                                     next_end
                                                 ) {
@@ -3180,7 +3171,7 @@ machine append_leaf(
         false -> false,
         true -> {
             let next_count: u64 = count + 1u64;
-            transition ensure_buffer_len::<LeafCell>(@mutable vm.cells, next_count) {
+            transition |dyn|::ensure_len_zeroed_in_place::<LeafCell>(@mutable vm.cells, next_count) {
                 false -> false,
                 true -> {
                     let cells_mut: @mutable [LeafCell] = |dyn|::as_mut_slice::<LeafCell>(@mutable vm.cells);
@@ -3490,7 +3481,7 @@ machine append_case(
         false -> false,
         true -> {
             let next_count: u64 = count + 1u64;
-            transition ensure_buffer_len::<CaseCell>(@mutable vm.cases, next_count) {
+            transition |dyn|::ensure_len_zeroed_in_place::<CaseCell>(@mutable vm.cases, next_count) {
                 false -> false,
                 true -> {
                     let cases_mut: @mutable [CaseCell] = |dyn|::as_mut_slice::<CaseCell>(@mutable vm.cases);
@@ -3534,7 +3525,7 @@ public machine arena_alloc(
         false -> ArenaAllocResult { ok: false, offset: 0u64 },
         true -> {
             let needed: u64 = used + size;
-            transition ensure_buffer_len::<u8>(@mutable vm.byte_arena, needed) {
+            transition |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable vm.byte_arena, needed) {
                 false -> ArenaAllocResult { ok: false, offset: 0u64 },
                 true -> {
                     vm.byte_arena_used = needed;
@@ -4334,7 +4325,7 @@ public machine stage_place_bytes_to_out(
         false -> false,
         true -> {
             let total: u64 = binding.len + extra;
-            transition ensure_buffer_len::<u8>(@mutable vm.out_buf, total) {
+            transition |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable vm.out_buf, total) {
                 false -> false,
                 true -> {
                     transition {
@@ -5108,13 +5099,19 @@ public machine register_field_map(
         false -> false,
         true -> {
             let next_count: u64 = cnt + 1u64;
-            transition ensure_buffer_len::<u64>(@mutable vm.field_owner_types, next_count) && ensure_buffer_len::<u64>(@mutable vm.field_case_ids, next_count)
-                    && ensure_buffer_len::<|vals|::ScalarVal>(@mutable vm.field_zeros, next_count) && ensure_buffer_len::<u64>(
+            transition |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.field_owner_types, next_count) && |dyn|::ensure_len_zeroed_in_place::<u64>(
+                    @mutable vm.field_case_ids,
+                    next_count
+                ) && |dyn|::ensure_len_zeroed_in_place::<|vals|::ScalarVal>(@mutable vm.field_zeros, next_count) && |dyn|::ensure_len_zeroed_in_place::<u64>(
                     @mutable vm.field_shared_byte_types,
                     next_count
-                ) && ensure_buffer_len::<u64>(@mutable vm.field_ids, next_count) && ensure_buffer_len::<u32>(@mutable vm.field_identities, next_count)
-                    && ensure_buffer_len::<u64>(@mutable vm.field_target_types, next_count) && ensure_buffer_len::<u64>(@mutable vm.field_widths, next_count)
-                    && ensure_buffer_len::<ScalarViewLayout>(@mutable vm.field_layouts, next_count) {
+                ) && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.field_ids, next_count) && |dyn|::ensure_len_zeroed_in_place::<u32>(
+                    @mutable vm.field_identities,
+                    next_count
+                ) && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.field_target_types, next_count) && |dyn|::ensure_len_zeroed_in_place::<u64>(
+                    @mutable vm.field_widths,
+                    next_count
+                ) && |dyn|::ensure_len_zeroed_in_place::<ScalarViewLayout>(@mutable vm.field_layouts, next_count) {
                 false -> false,
                 true -> {
                     let owners_mut: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.field_owner_types);
@@ -5493,7 +5490,10 @@ public machine register_array_shape(
         false -> false,
         true -> {
             let next_count: u64 = cnt + 1u64;
-            transition ensure_buffer_len::<u64>(@mutable vm.array_type_ids, next_count) && ensure_buffer_len::<ArrayShape>(@mutable vm.array_shapes, next_count) {
+            transition |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.array_type_ids, next_count) && |dyn|::ensure_len_zeroed_in_place::<ArrayShape>(
+                    @mutable vm.array_shapes,
+                    next_count
+                ) {
                 false -> false,
                 true -> {
                     let type_ids_mut: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.array_type_ids);
@@ -5987,7 +5987,7 @@ public machine eval_place_byte_predicate(
                             )
                     }
                 },
-                (binding.kind == PLACE_ELEM_VIEW || binding.kind == PLACE_HOME) && ensure_buffer_len::<u8>(@mutable vm.out_buf, byte_length) && stage_elem_view_loop(semantic, vm, binding, byte_length, 0u64) -> {
+                (binding.kind == PLACE_ELEM_VIEW || binding.kind == PLACE_HOME) && |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable vm.out_buf, byte_length) && stage_elem_view_loop(semantic, vm, binding, byte_length, 0u64) -> {
                     let out_ro: @[u8] = |dyn|::as_slice::<u8>(@vm.out_buf);
                     transition byte_length <= out_ro.length {
                         true -> |bs_pred|::execute_byte_sequence_predicate(result_is_boolean, predicate_kind, @out_ro[0u64..byte_length], byte_length),
@@ -6891,7 +6891,7 @@ machine append_view(
         false -> false,
         true -> {
             let next_count: u64 = count + 1u64;
-            transition ensure_buffer_len::<ByteFieldCell>(@mutable vm.byte_fields, next_count) {
+            transition |dyn|::ensure_len_zeroed_in_place::<ByteFieldCell>(@mutable vm.byte_fields, next_count) {
                 false -> false,
                 true -> {
                     let views_mut: @mutable [ByteFieldCell] = |dyn|::as_mut_slice::<ByteFieldCell>(@mutable vm.byte_fields);
@@ -7142,7 +7142,10 @@ public machine mark_projected_released(
         true -> false,
         false -> {
             let next_count: u64 = count + 1u64;
-            transition ensure_buffer_len::<u64>(@mutable vm.released_roots, next_count) && ensure_buffer_len::<PathKey>(@mutable vm.released_paths, next_count) {
+            transition |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.released_roots, next_count) && |dyn|::ensure_len_zeroed_in_place::<PathKey>(
+                    @mutable vm.released_paths,
+                    next_count
+                ) {
                 false -> false,
                 true -> {
                     let roots: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable vm.released_roots);
@@ -7187,7 +7190,7 @@ public machine mark_decomposed(
         true -> false,
         false -> {
             let next_count: u64 = count + 1u64;
-            transition ensure_buffer_len::<u64>(@mutable vm.decomposed_roots, next_count) && ensure_buffer_len::<PathKey>(
+            transition |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.decomposed_roots, next_count) && |dyn|::ensure_len_zeroed_in_place::<PathKey>(
                     @mutable vm.decomposed_paths,
                     next_count
                 ) {
@@ -7283,11 +7286,13 @@ machine ensure_host_adapter_slot(
     needed: u64
 ) -> bool8
     reaches |vmem|::OsPageMemory {
-    ensure_buffer_len::<u64>(@mutable vm.host_adapter_boundary_ids, needed) && ensure_buffer_len::<u8>(@mutable vm.host_adapter_kinds, needed)
-        && ensure_buffer_len::<|num_imp|::NumericRealization>(@mutable vm.host_adapter_numeric, needed) && ensure_buffer_len::<u8>(
+    |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.host_adapter_boundary_ids, needed) && |dyn|::ensure_len_zeroed_in_place::<u8>(
+        @mutable vm.host_adapter_kinds,
+        needed
+    ) && |dyn|::ensure_len_zeroed_in_place::<|num_imp|::NumericRealization>(@mutable vm.host_adapter_numeric, needed) && |dyn|::ensure_len_zeroed_in_place::<u8>(
         @mutable vm.host_adapter_c_kind,
         needed
-    ) && ensure_buffer_len::<bool8>(@mutable vm.host_adapter_contained_ok, needed)
+    ) && |dyn|::ensure_len_zeroed_in_place::<bool8>(@mutable vm.host_adapter_contained_ok, needed)
 }
 
 public machine install_host_boundary_slot(
@@ -7405,7 +7410,7 @@ public machine set_stdin_bytes(
     input: @[u8]
 ) -> bool8
     reaches |vmem|::OsPageMemory {
-    transition ensure_buffer_len::<u8>(@mutable vm.stdin_buf, input.length) {
+    transition |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable vm.stdin_buf, input.length) {
         false -> false,
         true -> {
             let dst: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable vm.stdin_buf);
@@ -7476,7 +7481,7 @@ public machine read_stdin_line_into_place(
                 true -> invalid,
                 false -> {
                     let next_arena: u64 = arena_pos + to_copy;
-                    transition ensure_buffer_len::<u8>(@mutable vm.byte_arena, next_arena) {
+                    transition |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable vm.byte_arena, next_arena) {
                         false -> invalid,
                         true -> {
                             let src: @[u8] = |dyn|::as_slice::<u8>(@vm.stdin_buf);
@@ -7532,10 +7537,13 @@ public machine ensure_tmp_place_slots(
     needed: u64
 ) -> bool8
     reaches |vmem|::OsPageMemory {
-    ensure_buffer_len::<PlaceBinding>(@mutable vm.tmp_places, needed) && ensure_buffer_len::<u64>(@mutable vm.tmp_place_qual_start, needed) && ensure_buffer_len::<u64>(
-        @mutable vm.tmp_place_qual_end,
+    |dyn|::ensure_len_zeroed_in_place::<PlaceBinding>(@mutable vm.tmp_places, needed) && |dyn|::ensure_len_zeroed_in_place::<u64>(
+        @mutable vm.tmp_place_qual_start,
         needed
-    ) && ensure_buffer_len::<u64>(@mutable vm.tmp_place_proj_qual_start, needed) && ensure_buffer_len::<u64>(@mutable vm.tmp_place_proj_qual_end, needed)
+    ) && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.tmp_place_qual_end, needed) && |dyn|::ensure_len_zeroed_in_place::<u64>(
+        @mutable vm.tmp_place_proj_qual_start,
+        needed
+    ) && |dyn|::ensure_len_zeroed_in_place::<u64>(@mutable vm.tmp_place_proj_qual_end, needed)
 }
 
 public machine set_tmp_place_plain(

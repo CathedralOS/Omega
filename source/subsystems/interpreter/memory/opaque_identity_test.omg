@@ -1,6 +1,7 @@
 use {psi_declaration_encoding}/tags.omg;
 use engine_test.omg as fixtures;
 use instructions/values.omg as vals;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
 use memory/storage.omg as st;
 
 public trait OpaqueIdentityTests {
@@ -15,7 +16,7 @@ machine marker(
     vm: @mutable |st|::InterpreterState
 ) -> |st|::PlaceBinding
     crashes? Trap {
-    |fixtures|::require_ok(|st|::ensure_buffer_len::<|st|::CallFrame>(@mutable vm.frames, 1u64));
+    |fixtures|::require_ok(|dyn|::ensure_len_zeroed_in_place::<|st|::CallFrame>(@mutable vm.frames, 1u64));
     vm.frame_depth = 1;
     |fixtures|::require_ok(|st|::bind_opaque_result(vm, 8, 40, 7001));
     let original: |st|::PlaceLookupResult = |st|::frame_get_place(vm, 8);
@@ -86,7 +87,7 @@ public machine test_refused_identity_does_not_bind_or_allocate(
     |fixtures|::require_ok(!|st|::bind_opaque_result(@mutable bufs.vm, 9, 0, 7002));
     |fixtures|::require_ok(bufs.vm.next_root_id == home.root_id && bufs.vm.cell_count == 1);
     |fixtures|::require_ok(|st|::opaque_identity(@bufs.vm, home) == 7001);
-    |fixtures|::require_ok(|st|::ensure_buffer_len::<|st|::LeafCell>(@mutable bufs.vm.cells, |st|::MAX_LEAF_CELLS));
+    |fixtures|::require_ok(|dyn|::ensure_len_zeroed_in_place::<|st|::LeafCell>(@mutable bufs.vm.cells, |st|::MAX_LEAF_CELLS));
     bufs.vm.cell_count = |st|::MAX_LEAF_CELLS;
     |fixtures|::require_ok(|st|::bind_opaque_result(@mutable bufs.vm, 9, 40, 7002));
     let grown: |st|::PlaceLookupResult = |st|::frame_get_place(@bufs.vm, 9);

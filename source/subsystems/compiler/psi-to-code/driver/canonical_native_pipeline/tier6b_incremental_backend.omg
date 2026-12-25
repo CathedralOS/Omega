@@ -832,25 +832,18 @@ machine dyn_read_u8(
     }
 }
 
-machine set_elem_at<T [copy]>(
-    rows: @mutable [T],
+machine dyn_write_u8(
+    buf: @mutable |dyn|::DynamicBuffer<u8>,
     idx: u64,
-    val: T
+    val: u8
 ) {
+    let rows: @mutable [u8] = |dyn|::as_mut_slice::<u8>(buf);
     transition idx < rows.length {
         true -> {
             rows[idx] = val;
         },
         false -> {}
     }
-}
-
-machine dyn_write_u8(
-    buf: @mutable |dyn|::DynamicBuffer<u8>,
-    idx: u64,
-    val: u8
-) {
-    set_elem_at::<u8>(|dyn|::as_mut_slice::<u8>(buf), idx, val);
 }
 
 machine dyn_read_row(
@@ -880,7 +873,13 @@ machine dyn_write_patch(
     idx: u64,
     val: Tier6bSavedCallPatch
 ) {
-    set_elem_at::<Tier6bSavedCallPatch>(|dyn|::as_mut_slice::<Tier6bSavedCallPatch>(buf), idx, val);
+    let rows: @mutable [Tier6bSavedCallPatch] = |dyn|::as_mut_slice::<Tier6bSavedCallPatch>(buf);
+    transition idx < rows.length {
+        true -> {
+            rows[idx] = val;
+        },
+        false -> {}
+    }
 }
 
 machine dyn_read_slot(
@@ -899,7 +898,13 @@ machine dyn_write_slot(
     idx: u64,
     val: Tier6bSavedSlotCall
 ) {
-    set_elem_at::<Tier6bSavedSlotCall>(|dyn|::as_mut_slice::<Tier6bSavedSlotCall>(buf), idx, val);
+    let rows: @mutable [Tier6bSavedSlotCall] = |dyn|::as_mut_slice::<Tier6bSavedSlotCall>(buf);
+    transition idx < rows.length {
+        true -> {
+            rows[idx] = val;
+        },
+        false -> {}
+    }
 }
 
 machine dyn_copy_bytes(
@@ -1055,7 +1060,13 @@ machine dyn_write_summary(
     idx: u64,
     val: |sec6|::MachineSummary
 ) {
-    set_elem_at::<|sec6|::MachineSummary>(|dyn|::as_mut_slice::<|sec6|::MachineSummary>(buf), idx, val);
+    let rows: @mutable [|sec6|::MachineSummary] = |dyn|::as_mut_slice::<|sec6|::MachineSummary>(buf);
+    transition idx < rows.length {
+        true -> {
+            rows[idx] = val;
+        },
+        false -> {}
+    }
 }
 
 machine dyn_write_digest32(
@@ -1063,7 +1074,13 @@ machine dyn_write_digest32(
     idx: u64,
     val: [u8; 32]
 ) {
-    set_elem_at::<[u8; 32]>(|dyn|::as_mut_slice::<[u8; 32]>(buf), idx, val);
+    let rows: @mutable [[u8; 32]] = |dyn|::as_mut_slice::<[u8; 32]>(buf);
+    transition idx < rows.length {
+        true -> {
+            rows[idx] = val;
+        },
+        false -> {}
+    }
 }
 
 machine dyn_write_bool8(
@@ -1071,7 +1088,13 @@ machine dyn_write_bool8(
     idx: u64,
     val: bool8
 ) {
-    set_elem_at::<bool8>(|dyn|::as_mut_slice::<bool8>(buf), idx, val);
+    let rows: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(buf);
+    transition idx < rows.length {
+        true -> {
+            rows[idx] = val;
+        },
+        false -> {}
+    }
 }
 
 machine dyn_read_summary(

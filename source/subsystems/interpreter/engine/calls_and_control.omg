@@ -284,7 +284,7 @@ machine eval_case_field_payloads_loop(
         true -> true,
         false -> {
             let fid: |wire|::ReadU64Result = |wire|::read_id(r, semantic);
-            transition fid.status == |codec|::CODEC_OK && |st|::ensure_buffer_len::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, idx + 1u64) {
+            transition fid.status == |codec|::CODEC_OK && |dyn|::ensure_len_zeroed_in_place::<|vals|::ScalarVal>(@mutable vm.tmp_scalars, idx + 1u64) {
                 false -> false,
                 true -> {
                     let ident: u64 = |struct_ops|::resolve_case_field_identity(vm, owner_type, active_case, fid.value);

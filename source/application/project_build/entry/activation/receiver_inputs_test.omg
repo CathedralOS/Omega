@@ -194,7 +194,7 @@ public machine set_tmp_place(
             crash Trap;
         },
         false -> {
-            check(|storage|::ensure_buffer_len::<|storage|::PlaceBinding>(@mutable vm.tmp_places, index + 1u64));
+            check(|dyn|::ensure_len_zeroed_in_place::<|storage|::PlaceBinding>(@mutable vm.tmp_places, index + 1u64));
             let slice: @mutable [|storage|::PlaceBinding] = |dyn|::as_mut_slice::<|storage|::PlaceBinding>(@mutable vm.tmp_places);
             transition index < slice.length {
                 true -> {
@@ -220,7 +220,7 @@ public machine set_tmp_scalar(
             crash Trap;
         },
         false -> {
-            check(|storage|::ensure_buffer_len::<|values|::ScalarVal>(@mutable vm.tmp_scalars, index + 1u64));
+            check(|dyn|::ensure_len_zeroed_in_place::<|values|::ScalarVal>(@mutable vm.tmp_scalars, index + 1u64));
             let slice: @mutable [|values|::ScalarVal] = |dyn|::as_mut_slice::<|values|::ScalarVal>(@mutable vm.tmp_scalars);
             transition index < slice.length {
                 true -> {
@@ -246,7 +246,7 @@ public machine set_byte(
             crash Trap;
         },
         false -> {
-            check(|storage|::ensure_buffer_len::<u8>(@mutable vm.byte_arena, index + 1u64));
+            check(|dyn|::ensure_len_zeroed_in_place::<u8>(@mutable vm.byte_arena, index + 1u64));
             let slice: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable vm.byte_arena);
             transition index < slice.length {
                 true -> {
@@ -272,7 +272,7 @@ public machine set_cell(
             crash Trap;
         },
         false -> {
-            check(|storage|::ensure_buffer_len::<|storage|::LeafCell>(@mutable vm.cells, index + 1u64));
+            check(|dyn|::ensure_len_zeroed_in_place::<|storage|::LeafCell>(@mutable vm.cells, index + 1u64));
             let slice: @mutable [|storage|::LeafCell] = |dyn|::as_mut_slice::<|storage|::LeafCell>(@mutable vm.cells);
             transition index < slice.length {
                 true -> {
@@ -299,7 +299,7 @@ public machine set_frame_places(
             crash Trap;
         },
         false -> {
-            check(|storage|::ensure_buffer_len::<|storage|::CallFrame>(@mutable vm.frames, index + 1u64));
+            check(|dyn|::ensure_len_zeroed_in_place::<|storage|::CallFrame>(@mutable vm.frames, index + 1u64));
             let slice: @mutable [|storage|::CallFrame] = |dyn|::as_mut_slice::<|storage|::CallFrame>(@mutable vm.frames);
             transition index < slice.length {
                 true -> {
@@ -326,7 +326,7 @@ public machine set_array_extent(
             crash Trap;
         },
         false -> {
-            check(|storage|::ensure_buffer_len::<|storage|::ArrayShape>(@mutable vm.array_shapes, index + 1u64));
+            check(|dyn|::ensure_len_zeroed_in_place::<|storage|::ArrayShape>(@mutable vm.array_shapes, index + 1u64));
             let slice: @mutable [|storage|::ArrayShape] = |dyn|::as_mut_slice::<|storage|::ArrayShape>(@mutable vm.array_shapes);
             transition index < slice.length {
                 true -> {
@@ -352,7 +352,7 @@ public machine set_array_element(
             crash Trap;
         },
         false -> {
-            check(|storage|::ensure_buffer_len::<|storage|::ArrayShape>(@mutable vm.array_shapes, index + 1u64));
+            check(|dyn|::ensure_len_zeroed_in_place::<|storage|::ArrayShape>(@mutable vm.array_shapes, index + 1u64));
             let slice: @mutable [|storage|::ArrayShape] = |dyn|::as_mut_slice::<|storage|::ArrayShape>(@mutable vm.array_shapes);
             transition index < slice.length {
                 true -> {
