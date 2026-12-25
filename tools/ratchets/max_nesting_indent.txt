@@ -1480,7 +1480,6 @@
 80 source/subsystems/package-manager/transaction/review-and-state/change_decisions_render.omg
 72 source/subsystems/package-manager/transaction/review-and-state/source_review_render.omg
 72 source/subsystems/source/analysis/access/access.omg
-112 source/subsystems/source/analysis/allocation/lifetime.omg
 56 source/subsystems/source/analysis/layout/ordering.omg
 96 source/subsystems/source/analysis/model.omg
 96 source/subsystems/source/analysis/wire/encode.omg
