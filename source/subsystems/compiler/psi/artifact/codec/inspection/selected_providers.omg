@@ -188,6 +188,129 @@ machine stream_contract(
     }
 }
 
+machine numeric_type_matches_wire(
+    intrinsic_type: @[u8],
+    wire_type: |types|::ScalarTypeWire
+) -> bool8
+    requires intrinsic_type.length == 10u64 {
+    let tag: u8 = intrinsic_type[0u64];
+    match {
+        tag == 1u8 -> wire_type.tag == |types|::SCALAR_IEEE_FLOAT && wire_type.sub_tag == |types|::FLOAT_BINARY32,
+        tag == 2u8 -> wire_type.tag == |types|::SCALAR_IEEE_FLOAT && wire_type.sub_tag == |types|::FLOAT_BINARY64,
+        tag == 0u8 -> {
+            let signed: bool8 = intrinsic_type[1u64] == 1u8;
+            let width: u64 = (intrinsic_type[2u64] as u64) | ((intrinsic_type[3u64] as u64) << 8u64);
+            let upper_zero: bool8 = intrinsic_type[4u64] == 0u8 && intrinsic_type[5u64] == 0u8 && intrinsic_type[6u64] == 0u8 && intrinsic_type[7u64] == 0u8
+                && intrinsic_type[8u64] == 0u8 && intrinsic_type[9u64] == 0u8;
+            let expected_sign: u8 = match signed {
+                true -> |types|::INT_WIRE_SIGNED,
+                false -> |types|::INT_WIRE_UNSIGNED
+            };
+            upper_zero && width > 0u64 && width <= 64u64 && wire_type.tag == |types|::SCALAR_INTEGER && wire_type.sub_tag == expected_sign && (wire_type.width_bits as u64) == width
+        },
+        _ -> false
+    }
+}
+
+machine conversion_float_sub_op(
+    domain: u8,
+    src: @[u8],
+    dst: @[u8]
+) -> u8
+    requires src.length == 10u64 && dst.length == 10u64 {
+    let src_tag: u8 = src[0u64];
+    let dst_tag: u8 = dst[0u64];
+    let src_i32: bool8 = src_tag == 0u8 && src[1u64] == 1u8 && src[2u64] == 32u8 && src[3u64] == 0u8;
+    let src_i64: bool8 = src_tag == 0u8 && src[1u64] == 1u8 && src[2u64] == 64u8 && src[3u64] == 0u8;
+    let dst_i32: bool8 = dst_tag == 0u8 && dst[1u64] == 1u8 && dst[2u64] == 32u8 && dst[3u64] == 0u8;
+    let dst_i64: bool8 = dst_tag == 0u8 && dst[1u64] == 1u8 && dst[2u64] == 64u8 && dst[3u64] == 0u8;
+    match {
+        domain == 0u8 && src_i32 && dst_tag == 1u8 -> 20u8,
+        domain == 0u8 && src_i32 && dst_tag == 2u8 -> 21u8,
+        domain == 0u8 && src_i64 && dst_tag == 1u8 -> 22u8,
+        domain == 0u8 && src_i64 && dst_tag == 2u8 -> 23u8,
+        domain == 2u8 && src_tag == 1u8 && dst_i32 -> 24u8,
+        domain == 2u8 && src_tag == 2u8 && dst_i32 -> 25u8,
+        domain == 2u8 && src_tag == 1u8 && dst_i64 -> 26u8,
+        domain == 2u8 && src_tag == 2u8 && dst_i64 -> 27u8,
+        domain == 0u8 && src_tag == 1u8 && dst_tag == 2u8 -> 28u8,
+        domain == 0u8 && src_tag == 2u8 && dst_tag == 1u8 -> 29u8,
+        _ -> 255u8
+    }
+}
+
+machine numeric_primitive_sub_op(
+    bytes: @[u8],
+    row: |calling|::BoundaryMachineRow
+) -> u8 {
+    let start: u64 = row.numeric_intrinsic_start;
+    transition {
+        !row.has_declaration || !row.has_numeric_intrinsic || row.has_attachment || row.has_owning_service -> 254u8,
+        row.role != |calling|::BOUNDARY_ROLE_CALLABLE || row.completion != |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN || row.declaration_suspends || row.declaration_blocks ->
+            254u8,
+        row.structural_parameter_count != 0 || row.fixed_reach_count != 0 || row.synchronous_count != 0 -> 254u8,
+        start > bytes.length || 24u64 > bytes.length - start -> 254u8,
+        _ -> {
+            let intrinsic: @[u8] = @bytes[start..start + 24u64];
+            let kind: u8 = intrinsic[0u64];
+            let first: u8 = intrinsic[1u64];
+            let second: u8 = intrinsic[2u64];
+            transition {
+                kind == 1u8 && first <= 9u8 && second <= 1u8 && !row.has_crash_routes && row.parameter_count == 2u64 && row.scalar_parameter_count == 2u64 && row.result_tag == |tags|::CALL_RESULT_SCALAR -> {
+                    let expected_fmt: u8 = match second == 0u8 {
+                        true -> |types|::FLOAT_BINARY32,
+                        false -> |types|::FLOAT_BINARY64
+                    };
+                    mutable p_pos: |encoding|::WireReader = |encoding|::WireReader { offset: row.scalar_parameters_start };
+                    let p_cnt: |encoding|::ReadU64Result = |encoding|::read_bounded_count(@mutable p_pos, bytes, 2u64);
+                    let p0: |types|::ReadScalarTypeResult = |types|::decode_scalar_type_wire(@mutable p_pos, bytes);
+                    let p1: |types|::ReadScalarTypeResult = |types|::decode_scalar_type_wire(@mutable p_pos, bytes);
+                    mutable r_pos: |encoding|::WireReader = |encoding|::WireReader { offset: row.result_start };
+                    let r_tag: |encoding|::ReadU8Result = |encoding|::read_u8(@mutable r_pos, bytes);
+                    let r_ty: |types|::ReadScalarTypeResult = |types|::decode_scalar_type_wire(@mutable r_pos, bytes);
+                    let params_ok: bool8 = p_cnt.status == |errors|::CODEC_OK && p_cnt.value == 2u64 && p0.status == |errors|::CODEC_OK && p1.status == |errors|::CODEC_OK
+                        && p0.value.tag == |types|::SCALAR_IEEE_FLOAT && p0.value.sub_tag == expected_fmt && p1.value.tag == |types|::SCALAR_IEEE_FLOAT
+                        && p1.value.sub_tag == expected_fmt;
+                    let result_ok: bool8 = r_tag.status == |errors|::CODEC_OK && r_tag.value == |tags|::CALL_RESULT_SCALAR && r_ty.status == |errors|::CODEC_OK
+                        && match first <= 3u8 {
+                        true -> r_ty.value.tag == |types|::SCALAR_IEEE_FLOAT && r_ty.value.sub_tag == expected_fmt,
+                        false -> |types|::boolean_width(r_ty.value) > 0u16
+                    };
+                    match params_ok && result_ok {
+                        true -> (first * 2u8) + second,
+                        false -> 254u8
+                    }
+                },
+                kind == 4u8 -> {
+                    let sub_op: u8 = conversion_float_sub_op(first, @intrinsic[4u64..14u64], @intrinsic[14u64..24u64]);
+                    transition sub_op == 255u8 {
+                        true -> 255u8,
+                        false -> {
+                            mutable p_pos: |encoding|::WireReader = |encoding|::WireReader { offset: row.scalar_parameters_start };
+                            let p_cnt: |encoding|::ReadU64Result = |encoding|::read_bounded_count(@mutable p_pos, bytes, 1u64);
+                            let p0: |types|::ReadScalarTypeResult = |types|::decode_scalar_type_wire(@mutable p_pos, bytes);
+                            mutable r_pos: |encoding|::WireReader = |encoding|::WireReader { offset: row.result_start };
+                            let r_tag: |encoding|::ReadU8Result = |encoding|::read_u8(@mutable r_pos, bytes);
+                            let r_ty: |types|::ReadScalarTypeResult = |types|::decode_scalar_type_wire(@mutable r_pos, bytes);
+                            let sig_ok: bool8 = !row.has_crash_routes && row.parameter_count == 1u64 && row.scalar_parameter_count == 1u64 && row.result_tag == |tags|::CALL_RESULT_SCALAR
+                                && p_cnt.status == |errors|::CODEC_OK && p_cnt.value == 1u64 && p0.status == |errors|::CODEC_OK && numeric_type_matches_wire(
+                                @intrinsic[4u64..14u64],
+                                p0.value
+                            ) && r_tag.status == |errors|::CODEC_OK && r_tag.value == |tags|::CALL_RESULT_SCALAR && r_ty.status == |errors|::CODEC_OK
+                                && numeric_type_matches_wire(@intrinsic[14u64..24u64], r_ty.value);
+                            match sig_ok {
+                                true -> sub_op,
+                                false -> 254u8
+                            }
+                        }
+                    }
+                },
+                _ -> 255u8
+            }
+        }
+    }
+}
+
 machine bind_external_boundaries(
     bytes: @[u8],
     alpha: bool8,
@@ -215,6 +338,16 @@ machine bind_external_boundaries(
                                         |execution|::ALPHA_CONSOLE_READ_BYTE -> |scalar|::ExternalCall::AlphaReadByte,
                                         _ -> |scalar|::ExternalCall::AlphaWriteByte
                                     };
+                                },
+                                false -> {}
+                            }
+                        },
+                        row.execution.tag == |execution|::NUMERIC_PRIMITIVE -> {
+                            let sub_op: u8 = numeric_primitive_sub_op(bytes, row);
+                            match ext_index == external_boundaries.length && sub_op != 254u8 {
+                                true -> {
+                                    bodies[entry_index].boundary = row.boundary_id;
+                                    bodies[entry_index].external = |scalar|::ExternalCall::NumericFloat { sub_op: sub_op };
                                 },
                                 false -> {}
                             }

@@ -1925,3 +1925,85 @@ public machine test_projected_fixed_array_length_twins()
     };
     |fixtures|::require_true(!|element_views|::read_collection(@wire[..], @mutable pos, @mutable op, @locals, @mutable rt_pool, @mutable rt_pool_rows[..]));
 }
+
+public machine test_byte_sequence_write_wire_twins()
+    satisfies ScalarElementViewsTests::run
+    crashes? Trap {
+    let u8_wire: |places|::ScalarTypeWire = |body|::scalar_type_to_wire(|body|::unsigned_type(8));
+    mutable locals: |homes|::Locals;
+    locals.count = 1;
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        byte_view: true,
+        view_mutable: true,
+        storage: 54u64,
+        element_storage: 1u64,
+        view_element: u8_wire,
+        count: 2u64,
+        multiplicity: |tags|::MULTIPLICITY_AFFINE,
+        ..
+    };
+
+    // OP_BYTE_SEQUENCE_WRITE (152) wire layout (45 bytes, no element_path):
+    //   dest.place=1(0..8), dest.access=MUTABLE(8), dest.path_len=0(9..13),
+    //   index=4(13..21), value=7(21..29), length=5(29..37), obligation=9(37..45).
+    mutable wire: [u8; 45];
+    wire[0] = 1u8;
+    wire[8] = |tags|::ACCESS_MUTABLE_BORROW;
+    wire[13] = 4u8;
+    wire[21] = 7u8;
+    wire[29] = 5u8;
+    wire[37] = 9u8;
+
+    mutable rt_pool: |body|::RuntimeIndexPool;
+    mutable rt_rows: [|body|::RuntimeIndex; 16];
+    mutable pos: |cursor|::Cursor;
+
+    // Positive twin: mutable u8 byte view accepts OP_BYTE_SEQUENCE_WRITE and normalizes to OP_ELEMENT_VIEW_WRITE.
+    mutable ok_op: |body|::ScalarOperation = |body|::ScalarOperation {
+        id: 12u64,
+        kind: |structural|::OP_BYTE_SEQUENCE_WRITE,
+        result: |body|::ScalarValue { scalar_type: |body|::unit_result_type(), .. },
+        ..
+    };
+    |fixtures|::require_true(|element_views|::write_element_view(@wire[..], @mutable pos, @mutable ok_op, @locals, @mutable rt_pool, @mutable rt_rows[..]));
+    |fixtures|::require_true(pos.offset == wire.length && ok_op.kind == |structural|::OP_ELEMENT_VIEW_WRITE);
+    |fixtures|::require_true(ok_op.left == 1u64 && ok_op.right == 7u64 && ok_op.constant == 1u64 && ok_op.constant_high == 0u64);
+    let rt: |body|::RuntimeIndex = |body|::get_runtime_index(@rt_pool, @rt_rows[..], ok_op.runtime_index_slot);
+    |fixtures|::require_true(rt.value == 4u64 && rt.measurement == 5u64 && rt.obligation == 9u64 && rt.field == 0u64);
+
+    // Negative twin 1: non-mutable byte view fails closed.
+    locals.slots[0].view_mutable = false;
+    pos.offset = 0;
+    mutable bad_mut: |body|::ScalarOperation = |body|::ScalarOperation {
+        id: 13u64,
+        kind: |structural|::OP_BYTE_SEQUENCE_WRITE,
+        result: |body|::ScalarValue { scalar_type: |body|::unit_result_type(), .. },
+        ..
+    };
+    |fixtures|::require_true(!|element_views|::write_element_view(@wire[..], @mutable pos, @mutable bad_mut, @locals, @mutable rt_pool, @mutable rt_rows[..]));
+    locals.slots[0].view_mutable = true;
+
+    // Negative twin 2: non-u8 element view (u32) fails closed for OP_BYTE_SEQUENCE_WRITE.
+    locals.slots[0].view_element = |body|::scalar_type_to_wire(|body|::unsigned_type(32));
+    pos.offset = 0;
+    mutable bad_elem: |body|::ScalarOperation = |body|::ScalarOperation {
+        id: 14u64,
+        kind: |structural|::OP_BYTE_SEQUENCE_WRITE,
+        result: |body|::ScalarValue { scalar_type: |body|::unit_result_type(), .. },
+        ..
+    };
+    |fixtures|::require_true(!|element_views|::write_element_view(@wire[..], @mutable pos, @mutable bad_elem, @locals, @mutable rt_pool, @mutable rt_rows[..]));
+    locals.slots[0].view_element = u8_wire;
+
+    // Negative twin 3: shared access tag on destination fails closed.
+    wire[8] = |tags|::ACCESS_SHARED_BORROW;
+    pos.offset = 0;
+    mutable bad_acc: |body|::ScalarOperation = |body|::ScalarOperation {
+        id: 15u64,
+        kind: |structural|::OP_BYTE_SEQUENCE_WRITE,
+        result: |body|::ScalarValue { scalar_type: |body|::unit_result_type(), .. },
+        ..
+    };
+    |fixtures|::require_true(!|element_views|::write_element_view(@wire[..], @mutable pos, @mutable bad_acc, @locals, @mutable rt_pool, @mutable rt_rows[..]));
+}

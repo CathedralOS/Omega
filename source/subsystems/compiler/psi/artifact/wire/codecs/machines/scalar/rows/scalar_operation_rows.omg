@@ -33,16 +33,18 @@ machine unit_operation(
 ) -> bool8 {
     kind == |structural|::OP_RELEASE_REFERENCE || kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT || kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE
         || kind == |scalar|::UNIT_CALL || kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE || kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE
-        || kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || kind == |structural|::OP_ELEMENT_VIEW_WRITE || kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL
+        || kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || kind == |structural|::OP_ELEMENT_VIEW_WRITE || kind == |structural|::OP_BYTE_SEQUENCE_WRITE
+        || kind == |structural|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL
 }
 
 machine storage_operation(
     kind: u8
 ) -> bool8 {
-    kind == |storage_ops|::OP_ESTABLISH_REFERENCE || kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW || kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW
-        || kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE || kind == |structural|::OP_ELEMENT_VIEW_SUBSLICE || |call_operands|::returns_record(kind)
-        || kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY || kind == |structural|::OP_STRUCTURAL_LEAF_COPY || kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL
-        || kind == |structural|::OP_MOVE_STRUCTURAL_VALUE || |scalar|::local_constructor(kind) || kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL
+    kind == |storage_ops|::OP_ESTABLISH_REFERENCE || kind == |storage_ops|::OP_ESTABLISH_REFERENCE_WITH_STORAGE || kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW
+        || kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW || kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE || kind == |structural|::OP_ELEMENT_VIEW_SUBSLICE
+        || |call_operands|::returns_record(kind) || kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY || kind == |structural|::OP_STRUCTURAL_LEAF_COPY
+        || kind == |structural|::OP_ESTABLISH_STRUCTURAL_LOCAL || kind == |structural|::OP_MOVE_STRUCTURAL_VALUE || |scalar|::local_constructor(kind)
+        || kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL
 }
 
 public machine read_operations(
@@ -257,7 +259,8 @@ public machine read_operands(
 ) -> bool8 {
     locals.retire = |sets|::PlaceSet { .. };
     match locals.vacant == 0 && locals.discard == 0 && ((operation.kind >= |scalar|::INTEGER_CONSTANT && operation.kind <= |scalar|::INTEGER_WIDEN)
-            || operation.kind == |structural|::OP_TRAPPING_INTEGER || |leaf_checks|::native_checked_integer(operation.kind)) {
+            || operation.kind == |structural|::OP_IEEE_FLOAT_CONSTANT || operation.kind == |structural|::OP_IEEE_FLOAT_COMPARE || operation.kind == |structural|::OP_TRAPPING_INTEGER
+            || |leaf_checks|::native_checked_integer(operation.kind)) {
         true -> operands(bytes, cursor_position, operation),
         false ->
             read_non_leaf_operands(
@@ -460,7 +463,7 @@ machine read_non_leaf_operands(
                 runtime_indices,
                 rt_rows
             ),
-        operation.kind == |structural|::OP_ELEMENT_VIEW_WRITE ->
+        operation.kind == |structural|::OP_ELEMENT_VIEW_WRITE || operation.kind == |structural|::OP_BYTE_SEQUENCE_WRITE ->
             locals.open_reference == 0 && |element_views|::write_element_view(bytes, cursor_position, operation, locals, runtime_indices, rt_rows)
                 && (!|local_records|::has_open_views(locals) || (|local_records|::is_open_view(locals, operation.left) && !|local_records|::has_child_view(
                 locals,
@@ -492,7 +495,7 @@ machine read_non_leaf_operands(
             false,
         produced.prefix.slot_id > 0 && produced.prefix.slot_id <= locals.slots.length && locals.slots[produced.prefix.slot_id - 1].byte_view && operation.kind != |structural|::OP_STRUCTURAL_LEAF_COPY ->
             false,
-        operation.kind == |storage_ops|::OP_ESTABLISH_REFERENCE ->
+        operation.kind == |storage_ops|::OP_ESTABLISH_REFERENCE || operation.kind == |storage_ops|::OP_ESTABLISH_REFERENCE_WITH_STORAGE ->
             |byte_views|::establish_reference(bytes, cursor_position, operation, locals, produced, layout, entry, records, record_rows),
         produced.prefix.slot_id > 0 && produced.prefix.slot_id <= locals.slots.length && locals.slots[produced.prefix.slot_id - 1].referent != 0 && !|call_operands|::returns_record(operation.kind) ->
             false,
@@ -917,6 +920,28 @@ machine operands(
             let literal: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
             operation.constant = literal.value as u64;
             literal.ok && literal.value <= 1
+        },
+        operation.kind == |structural|::OP_IEEE_FLOAT_CONSTANT -> {
+            let format: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
+            transition {
+                !format.ok -> false,
+                format.value == |places|::FLOAT_BINARY32 -> {
+                    let bits: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, cursor_position);
+                    operation.constant = bits.value as u64;
+                    bits.ok && |scalar|::same_type(operation.result.scalar_type, |scalar|::float_type(32u16))
+                },
+                format.value == |places|::FLOAT_BINARY64 -> {
+                    let bits: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
+                    operation.constant = bits.value;
+                    bits.ok && |scalar|::same_type(operation.result.scalar_type, |scalar|::float_type(64u16))
+                },
+                _ -> false
+            }
+        },
+        operation.kind == |structural|::OP_IEEE_FLOAT_COMPARE -> {
+            let cmp: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
+            operation.constant = cmp.value as u64;
+            cmp.ok && cmp.value <= |structural|::FLOAT_CMP_GREATER_OR_EQUAL && read_scalar_inputs(bytes, cursor_position, operation, false)
         },
         operation.kind == |structural|::OP_TRAPPING_INTEGER -> {
             let primitive: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);

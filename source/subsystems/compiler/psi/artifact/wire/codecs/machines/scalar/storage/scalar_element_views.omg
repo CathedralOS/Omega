@@ -24,6 +24,7 @@ public machine view_stride(
 ) -> u64 {
     transition {
         |scalar|::is_boolean(scalar) -> 1,
+        |scalar|::is_float(scalar) -> (scalar.width / 8u16) as u64,
         !|scalar|::fixed_integer(scalar) -> 0,
         scalar.width <= 8 -> 1,
         scalar.width <= 16 -> 2,
@@ -297,17 +298,19 @@ public machine write_element_view(
     runtime_indices: @mutable |scalar|::RuntimeIndexPool,
     rt_rows: @mutable [|scalar|::RuntimeIndex]
 ) -> bool8 {
+    let byte_write: bool8 = operation.kind == |structural|::OP_BYTE_SEQUENCE_WRITE;
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
     mutable destination: |operands|::StructuralArgument;
     let dest_status: u8 = |local_records|::read_argument(locals, @mutable reader, bytes, @mutable destination);
     mutable element_path: |places|::StructuralPathList;
-    let path_status: u8 = match dest_status == |err|::CODEC_OK {
-        true -> |places|::decode_structural_path(@mutable reader, bytes, @mutable element_path),
-        false -> dest_status
+    let path_status: u8 = match {
+        dest_status != |err|::CODEC_OK -> dest_status,
+        byte_write -> |err|::CODEC_OK,
+        _ -> |places|::decode_structural_path(@mutable reader, bytes, @mutable element_path)
     };
     let place: u64 = destination.place;
     transition {
-        operation.kind != |structural|::OP_ELEMENT_VIEW_WRITE || operation.result.id != 0 || !|scalar|::same_type(operation.result.scalar_type, |scalar|::unit_result_type()) ->
+        (operation.kind != |structural|::OP_ELEMENT_VIEW_WRITE && !byte_write) || operation.result.id != 0 || !|scalar|::same_type(operation.result.scalar_type, |scalar|::unit_result_type()) ->
             false,
         path_status != |err|::CODEC_OK || destination.access != |tags|::ACCESS_MUTABLE_BORROW || destination.path.len != 0 -> false,
         place == 0 || place > locals.count || place > locals.slots.length -> false,
@@ -319,6 +322,7 @@ public machine write_element_view(
             let obligation: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
             transition {
                 !home.live || !home.byte_view || !home.view_mutable || home.count != 2 -> false,
+                byte_write && (home.view_field_count != 0 || !|scalar|::same_type(view_scalar_type(home), |scalar|::unsigned_type(8))) -> false,
                 index.status != |err|::CODEC_OK || value.status != |err|::CODEC_OK || length.status != |err|::CODEC_OK || obligation.status != |err|::CODEC_OK || length.value == index.value ->
                     false,
                 home.view_field_count > 0 -> {
@@ -361,6 +365,7 @@ public machine write_element_view(
                         true -> false,
                         false -> {
                             cursor_position.offset = reader.offset;
+                            operation.kind = |structural|::OP_ELEMENT_VIEW_WRITE;
                             operation.left = place;
                             operation.right = value.value;
                             operation.constant = stride;

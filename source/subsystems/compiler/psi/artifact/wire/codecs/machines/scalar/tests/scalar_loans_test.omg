@@ -14,6 +14,7 @@ use codecs/layout/native_record_places.omg as homes;
 use {psi_wire_structural_place_wire}/structural_place_wire.omg as operands;
 use {psi_wire_structural_result_wire}/structural_result_wire.omg as results;
 use codecs/structural/structural_operation_encode.omg as structural;
+use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
 use codecs/machines/scalar/tests/scalar_machine_body_test.omg as fixtures;
 
 public trait ScalarLoansTests {
@@ -1113,4 +1114,209 @@ public machine test_establish_record_with_open_mutable_view_refuses_aliased_sour
         1
     ));
     |fixtures|::require_true(cursor_position.offset == wire.length && ok_op.record_arguments.count == 1 && records_rows[0].place == 2);
+}
+
+public machine test_establish_reference_with_scalar_storage_view_twins()
+    satisfies ScalarLoansTests::run
+    crashes? Trap {
+    let u8_ty: |body|::ScalarType = |body|::unsigned_type(8);
+    let i8_ty: |body|::ScalarType = |body|::signed_type(8);
+    let u8_wire: |places|::ScalarTypeWire = |body|::scalar_type_to_wire(u8_ty);
+    let i8_wire: |places|::ScalarTypeWire = |body|::scalar_type_to_wire(i8_ty);
+
+    mutable locals: |homes|::Locals;
+    locals.count = 2;
+    locals.total = 2;
+    locals.established = 1;
+    // Place 1: primitive u8 local (producer=1, Unrestricted).
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        primitive: true,
+        producer: 1u64,
+        storage: 1u64,
+        first: 0u64,
+        count: 1u64,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.copies = |sets|::single(1);
+    locals.scalars[0] = u8_wire;
+    // Place 2: @i8 shared reference type (copyable=true => Unrestricted type, Affine loan result).
+    locals.slots[1] = |homes|::Place {
+        live: false,
+        producer: 3u64,
+        storage: 56u64,
+        referent: 55u64,
+        access: |tags|::ACCESS_SHARED_BORROW,
+        first: 1u64,
+        count: 1u64,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.scalars[1] = i8_wire;
+
+    mutable layout: |body|::FieldLayout;
+    layout.place_count = 2u64;
+    layout.field_count = 2u64;
+    layout.first[0] = 0u16;
+    layout.fields[0] = u8_ty;
+    layout.first[1] = 1u16;
+    layout.fields[1] = i8_ty;
+
+    // Wire for OP_ESTABLISH_REFERENCE_WITH_STORAGE (111):
+    //   source.place=1 (0..8), source.access=SHARED(8), path_len=0 (9..13),
+    //   byte_offset=ValueId(2) (13..21), view_form=STORAGE_VIEW_SCALAR(1) (21),
+    //   stored_scalar=(SCALAR_INTEGER=2, INT_WIRE_UNSIGNED=2, width=8u16 LE) (22..26).
+    mutable wire: [u8; 26];
+    wire[0] = 1u8;
+    wire[8] = |tags|::ACCESS_SHARED_BORROW;
+    wire[13] = 2u8;
+    wire[21] = |storage_ops|::STORAGE_VIEW_SCALAR;
+    wire[22] = |places|::SCALAR_INTEGER;
+    wire[23] = |places|::INT_WIRE_UNSIGNED;
+    wire[24] = 8u8;
+
+    let produced: |results|::DecodeOperationResult = |results|::DecodeOperationResult {
+        code: |results|::OK,
+        prefix: |results|::OperationResultPrefix {
+            slot_id: 2u64,
+            structural_type: 56u64,
+            multiplicity: |tags|::MULTIPLICITY_AFFINE
+        },
+        ..
+    };
+
+    mutable routes: |crash_routes|::RoutePool;
+    mutable rt_pool: |body|::RuntimeIndexPool;
+    mutable rt_rows: [|body|::RuntimeIndex; 16];
+    mutable rr_pool: |body|::RecordResultPool;
+    mutable rr_rows: [|inputs|::RecordResult; 16];
+    mutable records: |inputs|::Table;
+    mutable record_rows: [|inputs|::Input; 16];
+    mutable args: [u64; 4];
+    mutable pos: |cursor|::Cursor;
+    let empty_site: |body|::CallSite = |body|::CallSite { .. };
+
+    // Negative twin 1: mismatched stored_scalar (u16 instead of u8) fails closed.
+    wire[24] = 16u8;
+    mutable bad_scalar_op: |body|::ScalarOperation = |body|::ScalarOperation {
+        id: 3u64,
+        kind: |storage_ops|::OP_ESTABLISH_REFERENCE_WITH_STORAGE,
+        ..
+    };
+    |fixtures|::require_true(!|body|::read_operands(
+        @wire[..],
+        @mutable pos,
+        @mutable routes,
+        @mutable rt_pool,
+        @mutable rt_rows[..],
+        @mutable rr_pool,
+        @mutable rr_rows[..],
+        @mutable bad_scalar_op,
+        empty_site,
+        @mutable records,
+        @mutable record_rows[..],
+        @mutable args[..],
+        @mutable locals,
+        @produced,
+        @mutable layout,
+        true
+    ));
+    wire[24] = 8u8;
+    locals.slots[1].live = false;
+    locals.slots[1].multiplicity = |tags|::MULTIPLICITY_UNRESTRICTED;
+    locals.established = 1;
+    locals.roots = |sets|::PlaceSet { .. };
+
+    // Negative twin 2: unsupported storage view form (0 = whole aggregate) fails closed.
+    wire[21] = 0u8;
+    pos.offset = 0;
+    mutable bad_form_op: |body|::ScalarOperation = |body|::ScalarOperation {
+        id: 3u64,
+        kind: |storage_ops|::OP_ESTABLISH_REFERENCE_WITH_STORAGE,
+        ..
+    };
+    |fixtures|::require_true(!|body|::read_operands(
+        @wire[..],
+        @mutable pos,
+        @mutable routes,
+        @mutable rt_pool,
+        @mutable rt_rows[..],
+        @mutable rr_pool,
+        @mutable rr_rows[..],
+        @mutable bad_form_op,
+        empty_site,
+        @mutable records,
+        @mutable record_rows[..],
+        @mutable args[..],
+        @mutable locals,
+        @produced,
+        @mutable layout,
+        true
+    ));
+    wire[21] = |storage_ops|::STORAGE_VIEW_SCALAR;
+
+    // Negative twin 3: widening target (i32 target over u8 source) fails closed.
+    layout.fields[1] = |body|::signed_type(32);
+    pos.offset = 0;
+    mutable bad_widen_op: |body|::ScalarOperation = |body|::ScalarOperation {
+        id: 3u64,
+        kind: |storage_ops|::OP_ESTABLISH_REFERENCE_WITH_STORAGE,
+        ..
+    };
+    |fixtures|::require_true(!|body|::read_operands(
+        @wire[..],
+        @mutable pos,
+        @mutable routes,
+        @mutable rt_pool,
+        @mutable rt_rows[..],
+        @mutable rr_pool,
+        @mutable rr_rows[..],
+        @mutable bad_widen_op,
+        empty_site,
+        @mutable records,
+        @mutable record_rows[..],
+        @mutable args[..],
+        @mutable locals,
+        @produced,
+        @mutable layout,
+        true
+    ));
+    layout.fields[1] = i8_ty;
+    locals.slots[1].live = false;
+    locals.slots[1].multiplicity = |tags|::MULTIPLICITY_UNRESTRICTED;
+    locals.established = 1;
+    locals.roots = |sets|::PlaceSet { .. };
+
+    // Positive twin: u8 -> @i8 storage view decodes, normalizes to OP_ESTABLISH_REFERENCE,
+    // tracks affine loan root, and closes cleanly via finish_reference.
+    pos.offset = 0;
+    records.count = 0;
+    mutable ok_op: |body|::ScalarOperation = |body|::ScalarOperation {
+        id: 3u64,
+        kind: |storage_ops|::OP_ESTABLISH_REFERENCE_WITH_STORAGE,
+        ..
+    };
+    |fixtures|::require_true(|body|::read_operands(
+        @wire[..],
+        @mutable pos,
+        @mutable routes,
+        @mutable rt_pool,
+        @mutable rt_rows[..],
+        @mutable rr_pool,
+        @mutable rr_rows[..],
+        @mutable ok_op,
+        empty_site,
+        @mutable records,
+        @mutable record_rows[..],
+        @mutable args[..],
+        @mutable locals,
+        @produced,
+        @mutable layout,
+        true
+    ));
+    |fixtures|::require_true(pos.offset == wire.length && ok_op.kind == |storage_ops|::OP_ESTABLISH_REFERENCE);
+    |fixtures|::require_true(ok_op.left == 2u64 && ok_op.right == 1u64 && ok_op.constant == 2u64 && ok_op.record_arguments.count == 1u16);
+    |fixtures|::require_true(record_rows[0].place == 1u64 && record_rows[0].storage == 1u64 && record_rows[0].count == 1u64);
+    |fixtures|::require_true(locals.open_reference == 2u64 && |homes|::finish_reference(@mutable locals, 2u64, false));
 }

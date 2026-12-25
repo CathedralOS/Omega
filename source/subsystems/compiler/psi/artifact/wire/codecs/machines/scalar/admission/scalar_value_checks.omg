@@ -3,6 +3,7 @@ use codecs/layout/record_inputs.omg as inputs;
 use codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
 use codecs/machines/structural_cases.omg as cases;
 use codecs/structural/structural_operation_encode.omg as structural;
+use {psi_wire_storage_operations}/storage_operations.omg as storage_ops;
 use codecs/layout/native_record_places.omg as local_records;
 use codecs/machines/scalar_machine_body.omg as scalar;
 use codecs/machines/scalar/rows/scalar_field_layout.omg as field_layout;
@@ -899,6 +900,8 @@ machine valid_ops(
                     false,
                 operation.kind == |structural|::OP_ELEMENT_VIEW_WRITE && !valid_element_view_write(locals, @operation, rt_idx.field, operand_type(definitions, block_rows, block_params, block_slot, params, body, ops, index, operation.right)) ->
                     false,
+                operation.kind == |storage_ops|::OP_ESTABLISH_REFERENCE && operation.constant != 0 && !dominating_zero_offset(definitions, block_rows, block_slot, body, ops, index, operation.constant) ->
+                    false,
                 |scalar|::local_constructor(operation.kind) && !valid_initializers(definitions, locals, table, block_rows, block_params, record_rows, body, params, ops, arguments, block_slot, index, operation, 0) ->
                     false,
                 !|scalar|::local_record_operation(operation.kind) && !|scalar|::direct_call(operation.kind) && !|leaf_checks|::valid_scalar_operation(@operation, operand_type(definitions, block_rows, block_params, block_slot, params, body, ops, index, operation.left), operand_type(definitions, block_rows, block_params, block_slot, params, body, ops, index, operation.right)) ->
@@ -934,6 +937,38 @@ machine valid_ops(
                         start,
                         definitions
                     )
+                }
+            }
+        }
+    }
+}
+
+machine dominating_zero_offset(
+    definitions: @BlockDefinitions,
+    block_rows: @[|scalar|::ScalarBlock],
+    block_slot: u64,
+    body: @|scalar|::ScalarBodyResult,
+    ops: @[|scalar|::ScalarOperation],
+    index: u64,
+    id: u64
+) -> bool8 {
+    transition id == 0 || id >= definitions.results.length {
+        true -> false,
+        false -> {
+            let encoded: u64 = definitions.results[id];
+            let high: u64 = encoded >> 32u64;
+            let low: u64 = encoded & 4294967295u64;
+            let is_block_param: bool8 = (high & 2147483648u64) != 0u64;
+            let def_slot: u64 = high -| 1u64;
+            let pos: u64 = low -| 1u64;
+            transition {
+                encoded == 0u64 || is_block_param || low == 0u64 || pos >= ops.length -> false,
+                def_slot == block_slot && pos >= index -> false,
+                def_slot != block_slot && !|flow_analysis|::dominates(block_rows, def_slot, block_slot, body.block_count) -> false,
+                _ -> {
+                    let def_op: |scalar|::ScalarOperation = ops[pos];
+                    def_op.result.id == id && def_op.kind == |scalar|::INTEGER_CONSTANT && def_op.constant == 0u64 && |scalar|::fixed_integer(def_op.result.scalar_type)
+                        && !def_op.result.scalar_type.signed
                 }
             }
         }

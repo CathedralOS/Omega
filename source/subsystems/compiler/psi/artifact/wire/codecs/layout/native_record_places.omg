@@ -47,22 +47,50 @@ machine plain_fixed_array(
         && plain_local(row)
 }
 
-// A byte sequence can own storage or describe a borrow. Only the latter
-// has this calling convention. The access belongs to the type as well
-// as the parameter, so check both before reserving native inputs.
+// A byte sequence can own storage or describe a borrowed view (`@[u8]` or
+// `@mutable [u8]`). Return 1 for shared borrowed views, 2 for mutable
+// borrowed views, and 0 otherwise.
+machine borrowed_bytes(
+    bytes: @[u8],
+    row: @|catalog|::StructuralRow
+) -> u8 {
+    let handle: |types|::DeclarationHeader = row.header;
+    let start: u64 = handle.shape.offset;
+    let declaration: bool8 = match handle.declaration_identity == 0 {
+        true -> true,
+        false -> handle.identity != 0 && handle.identity == handle.declaration_identity
+    };
+    transition {
+        !declaration || handle.shape.shape_tag != |types|::TAG_BYTE_SEQUENCE || !plain_local(row) || start >= row.payload_end || row.payload_end > bytes.length ->
+            0u8,
+        _ -> {
+            let carrier: |fields|::DecodeCarrier = |fields|::decode_byte_sequence_carrier(@bytes[..row.payload_end], start);
+            let valid_carrier: bool8 = carrier.code == |fields|::OK && carrier.offset == row.payload_end && carrier.value.tag == |fields|::TAG_CARRIER_BORROWED_VIEW;
+            let shared_ok: bool8 = valid_carrier && carrier.value.access == |fields|::TAG_ACCESS_SHARED_BORROW && handle.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED;
+            let mutable_ok: bool8 = valid_carrier && carrier.value.access == |fields|::TAG_ACCESS_MUTABLE_BORROW && (handle.multiplicity == |tags|::MULTIPLICITY_AFFINE
+                || handle.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED);
+            let unwrapped_ok: bool8 = valid_carrier && carrier.value.access == 0u8 && handle.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED;
+            match shared_ok {
+                true -> 1u8,
+                false ->
+                    match mutable_ok {
+                        true -> 2u8,
+                        false ->
+                            match unwrapped_ok {
+                                true -> 3u8,
+                                false -> 0u8
+                            }
+                    }
+            }
+        }
+    }
+}
+
 machine shared_bytes(
     bytes: @[u8],
     row: @|catalog|::StructuralRow
 ) -> bool8 {
-    let start: u64 = row.header.shape.offset;
-    transition {
-        !plain_storage(row, |types|::TAG_BYTE_SEQUENCE, row.header.declaration_identity == 0) || start >= row.payload_end || row.payload_end > bytes.length ->
-            false,
-        _ -> {
-            let carrier: |fields|::DecodeCarrier = |fields|::decode_byte_sequence_carrier(@bytes[..row.payload_end], start);
-            carrier.code == |fields|::OK && carrier.offset == row.payload_end && carrier.value.tag == |fields|::TAG_CARRIER_BORROWED_VIEW && carrier.value.access == |fields|::TAG_ACCESS_SHARED_BORROW
-        }
-    }
+    borrowed_bytes(bytes, row) == 1u8
 }
 
 machine shared_scalar_view(
@@ -128,6 +156,7 @@ machine local_scalar(
     transition {
         value.tag == |places|::SCALAR_BOOLEAN -> true,
         value.tag == |places|::SCALAR_BOOLEAN_BITS -> bits > 0 && bits <= 64 && bits != |places|::BOOLEAN_STORAGE_BITS,
+        value.tag == |places|::SCALAR_IEEE_FLOAT -> value.sub_tag == |places|::FLOAT_BINARY32 || value.sub_tag == |places|::FLOAT_BINARY64,
         value.tag != |places|::SCALAR_INTEGER -> false,
         value.sub_tag == |places|::INT_WIRE_UNSIGNED || value.sub_tag == |places|::INT_WIRE_SIGNED -> bits > 0 && bits <= 64,
         value.sub_tag == |places|::INT_WIRE_ADDRESS -> bits == 64,
@@ -227,7 +256,7 @@ machine inventory_rows(
             }
         },
         !selected && records[index].header.shape.shape_tag == |types|::TAG_BYTE_SEQUENCE -> {
-            transition shared_bytes(bytes, @records[index]) {
+            transition borrowed_bytes(bytes, @records[index]) != 0u8 {
                 true -> inventory_rows(bytes, records, layouts, selected, layout_index, index + 1),
                 false -> false
             }
@@ -1250,6 +1279,9 @@ machine read_parameter_layout(
     transition {
         row >= records.length -> false,
         records[row].header.shape.shape_tag == |types|::TAG_BYTE_SEQUENCE -> {
+            let byte_kind: u8 = borrowed_bytes(bytes, @records[row]);
+            let allow_shared: bool8 = parameter.access == |tags|::ACCESS_SHARED_BORROW && (byte_kind == 1u8 || byte_kind == 3u8);
+            let allow_mutable: bool8 = parameter.access == |tags|::ACCESS_MUTABLE_BORROW && (byte_kind == 2u8 || byte_kind == 3u8);
             home.element_storage = byte_storage(bytes, records, 0);
             home.view_element = |places|::ScalarTypeWire {
                 tag: |places|::SCALAR_INTEGER,
@@ -1257,7 +1289,8 @@ machine read_parameter_layout(
                 width_bits: 8,
                 ..
             };
-            parameter.access == |tags|::ACCESS_SHARED_BORROW && shared_bytes(bytes, @records[row]) && describe_view(locals, home)
+            home.view_mutable = allow_mutable;
+            (allow_shared || allow_mutable) && describe_view(locals, home)
         },
         records[row].header.shape.shape_tag == |types|::TAG_ELEMENT_VIEW -> {
             let element: |places|::ScalarTypeWire = shared_scalar_view(bytes, records, @records[row], records.length);
@@ -1628,9 +1661,11 @@ machine local_reference(
         true -> {
             let row: |catalog|::StructuralRow = records[index];
             let target: u64 = storage_index(records, row.target_type, 0);
-            row.header.shape.shape_tag == |types|::TAG_REFERENCE && row.header.multiplicity == |tags|::MULTIPLICITY_AFFINE && plain_local(@row)
-                && |inputs|::borrowed(row.target_access) && target < index && (records[target].header.shape.shape_tag == |types|::TAG_PRIMITIVE_SCALAR
-                || (allow_record && row.target_access == |tags|::ACCESS_WRITE_ONLY_BORROW && packed_record(@records[target])))
+            let multiplicity_ok: bool8 = row.header.multiplicity == |tags|::MULTIPLICITY_AFFINE || (row.target_access == |tags|::ACCESS_SHARED_BORROW
+                && row.header.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED);
+            row.header.shape.shape_tag == |types|::TAG_REFERENCE && multiplicity_ok && plain_local(@row) && |inputs|::borrowed(row.target_access)
+                && target < index && (records[target].header.shape.shape_tag == |types|::TAG_PRIMITIVE_SCALAR || (allow_record && row.target_access == |tags|::ACCESS_WRITE_ONLY_BORROW
+                && packed_record(@records[target])))
         }
     }
 }
@@ -1702,6 +1737,8 @@ machine read_storage(
             read_sum_body(bytes, @row, records, locals, true)
         },
         records[index].header.shape.shape_tag == |types|::TAG_BYTE_SEQUENCE -> {
+            let byte_kind: u8 = borrowed_bytes(bytes, @records[index]);
+            place.multiplicity = records[index].header.multiplicity;
             place.element_storage = byte_storage(bytes, records, 0);
             place.view_element = |places|::ScalarTypeWire {
                 tag: |places|::SCALAR_INTEGER,
@@ -1709,7 +1746,8 @@ machine read_storage(
                 width_bits: 8,
                 ..
             };
-            shared_bytes(bytes, @records[index]) && describe_view(locals, place)
+            place.view_mutable = byte_kind == 2u8;
+            (byte_kind == 1u8 || byte_kind == 2u8) && describe_view(locals, place)
         },
         records[index].header.shape.shape_tag == |types|::TAG_ELEMENT_VIEW -> {
             let element: |places|::ScalarTypeWire = shared_scalar_view(bytes, records, @records[index], records.length);
@@ -3061,11 +3099,20 @@ public machine establish(
         result.qualifications.count != 0 || result.projected_qualifications.count != 0 || result.additional_input_qualifications.count != 0 || result.qualification_establishments.count != 0 || result.claims.count != 0 ->
             invalid,
         _ -> {
-            let row: Place = locals.slots[id - 1];
+            mutable row: Place = locals.slots[id - 1];
+            let shared_ref_loan: bool8 = row.referent != 0 && row.access == |tags|::ACCESS_SHARED_BORROW && row.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED
+                && result.prefix.multiplicity == |tags|::MULTIPLICITY_AFFINE;
+            let multiplicity_ok: bool8 = result.prefix.multiplicity == row.multiplicity || shared_ref_loan;
             transition {
-                row.block != 0 || result.prefix.multiplicity != row.multiplicity || row.live || operation != row.producer || row.storage != result.prefix.structural_type ->
-                    invalid,
+                row.block != 0 || !multiplicity_ok || row.live || operation != row.producer || row.storage != result.prefix.structural_type -> invalid,
                 _ -> {
+                    match shared_ref_loan {
+                        true -> {
+                            row.multiplicity = result.prefix.multiplicity;
+                            locals.slots[id - 1].multiplicity = result.prefix.multiplicity;
+                        },
+                        false -> {}
+                    };
                     activate(locals, id, row);
                     locals.slots[id - 1]
                 }
