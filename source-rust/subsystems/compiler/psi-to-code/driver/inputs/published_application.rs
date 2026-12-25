@@ -474,12 +474,17 @@ fn close_program_demand(
                     identity,
                     carried_analyses,
                 );
-            let closed = provider_reach.close_roots_with_numeric_support(
-                target_name,
-                &roots,
-                &requested_boundaries,
-                Some(&numeric_support),
-            )?;
+            let closed = provider_reach
+                .close(
+                    psi_provider_selections::logical_reach::ProviderClosureRequest {
+                        target: target_name,
+                        entry_roots: &roots,
+                        selected_requirements: &requested_boundaries,
+                        numeric_support: Some(&numeric_support),
+                        analyses: None,
+                    },
+                )?
+                .closed;
             let reusable_analyses = provider_reach.into_reusable_analyses();
             (closed, reusable_analyses)
         }

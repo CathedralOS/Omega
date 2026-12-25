@@ -7,7 +7,7 @@
 // Two paths construct a demand: `from_publication` projects an in-memory `SourceProviderDemand`
 // directly from the source publisher, while `from_saved_program` and `from_saved_shared_library`
 // re-close a serialized `CanonicalTerminalArtifact` on the receiving host using
-// `ProviderReach::close_roots_with_numeric_support`. For non-UEFI programs whose entry slot
+// `ProviderReach::close`. For non-UEFI programs whose entry slot
 // defines a physical arrival requirement, we also add that arrival provider's boundary as an
 // independent root because the environment invokes it before the semantic program root.
 //
@@ -318,12 +318,16 @@ impl IssuedProviderDemand<()> {
             artifact.view().identity(),
         );
         let (logical, bodies) = provider_reach
-            .close_roots_with_numeric_support(
-                name,
-                entry_roots,
-                requested_boundaries,
-                Some(&numeric_support),
+            .close(
+                psi_provider_selections::logical_reach::ProviderClosureRequest {
+                    target: name,
+                    entry_roots,
+                    selected_requirements: requested_boundaries,
+                    numeric_support: Some(&numeric_support),
+                    analyses: None,
+                },
             )?
+            .closed
             .into_parts();
         let reusable_analyses = provider_reach.into_reusable_analyses();
         let requirements = logical.requirements();

@@ -164,13 +164,18 @@ pub(in super::super) fn close_and_check_target_dependency_reach(
         }
         normalized_demand_roots.dedup();
     }
-    let (closed, selected_covered_by_entries) = provider_reach
-        .close_roots_with_numeric_support_and_coverage(
+    let psi_provider_selections::logical_reach::ProviderClosureOutcome {
+        closed,
+        selected_covered_by_entries,
+    } = provider_reach.close(
+        psi_provider_selections::logical_reach::ProviderClosureRequest {
             target,
-            &demand_roots,
-            &selected,
+            entry_roots: &demand_roots,
+            selected_requirements: &selected,
             numeric_support,
-        )?;
+            analyses: None,
+        },
+    )?;
     let mut roots = demand_roots;
     if !selected.is_empty() {
         roots.extend(

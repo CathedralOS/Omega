@@ -174,9 +174,7 @@ mod tests {
         let target = "linux_x86_64";
         let closed = psi_provider_selections::logical_reach::close_providers(
             source.semantic_module(),
-            target,
-            None,
-            &[],
+            psi_provider_selections::logical_reach::ProviderClosureRequest::for_target(target),
         )
         .unwrap();
         let publish = || {

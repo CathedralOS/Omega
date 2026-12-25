@@ -7,7 +7,9 @@ mod fixture_repository;
 mod programs;
 
 use admitted_native_inputs_to_abstract_operations as provider_realization;
-use psi_provider_selections::logical_reach::{boundary_call_reach, close_providers};
+use psi_provider_selections::logical_reach::{
+    ProviderClosureRequest, boundary_call_reach, close_providers,
+};
 use std::sync::Arc;
 use terminal_codec::CanonicalTerminalArtifact;
 use terminal_psi::{TargetMachineCallable, TerminalModule};
@@ -66,8 +68,15 @@ fn execution(
     let entry = entry(module);
     let reached =
         boundary_call_reach(module, entry, &[], Some(TARGET)).map_err(|error| error.message)?;
-    let closed =
-        close_providers(module, TARGET, Some(entry), &reached.boundaries).map_err(first)?;
+    let closed = close_providers(
+        module,
+        ProviderClosureRequest {
+            entry_roots: &[entry],
+            selected_requirements: &reached.boundaries,
+            ..ProviderClosureRequest::for_target(TARGET)
+        },
+    )
+    .map_err(first)?;
     provider_realization::test_support::plan_target_execution(
         module,
         profile(),
@@ -160,7 +169,14 @@ fn a_reached_requirement_settles_to_its_one_declared_default() {
         .expect("the selected target has an actual provider proposal");
     assert_eq!(check_conditions(&artifact, &proposal), Ok(()));
     // Removing the selection changes the program even though its provider and boundary still exist.
-    let closed = close_providers(module, TARGET, Some(entry(module)), &[]).unwrap();
+    let closed = close_providers(
+        module,
+        ProviderClosureRequest {
+            entry_roots: &[entry(module)],
+            ..ProviderClosureRequest::for_target(TARGET)
+        },
+    )
+    .unwrap();
     assert_eq!(closed.selection().program(), artifact.view().identity());
     let mut changed = module.clone();
     changed.interfaces.provider_selections.clear();

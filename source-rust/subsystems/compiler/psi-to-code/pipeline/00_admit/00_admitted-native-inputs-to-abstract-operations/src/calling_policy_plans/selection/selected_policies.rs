@@ -112,30 +112,27 @@ fn admit_calling_policy_providers(
         let selected_entry = selected
             .entry(selected.terminal_psi(), module, entry)
             .map_err(|error| format!("calling policy canonical selection: {error}"))?;
-        let identity = artifact.view().identity();
-        let closure = match shared_analyses
+        let analyses = shared_analyses
             .and_then(|access| access.get().ok())
-            .filter(|analyses| std::ptr::eq(analyses.module(), module))
-        {
-            Some(analyses) => {
-                psi_provider_selections::logical_reach::close_providers_with_analyses(
-                    module,
-                    identity,
+            .filter(|analyses| std::ptr::eq(analyses.module(), module));
+        let closure = reach
+            .close(
+                psi_provider_selections::logical_reach::ProviderClosureRequest {
+                    entry_roots: &[selected_entry],
                     analyses,
-                    target,
-                    Some(selected_entry),
-                    &[],
-                )
-            }
-            None => reach.close(target, Some(selected_entry), &[]),
-        }
-        .map_err(|diagnostics| {
-            diagnostics
-                .into_iter()
-                .map(|diagnostic| diagnostic.message)
-                .collect::<Vec<_>>()
-                .join("; ")
-        })?;
+                    ..psi_provider_selections::logical_reach::ProviderClosureRequest::for_target(
+                        target,
+                    )
+                },
+            )
+            .map(|outcome| outcome.closed)
+            .map_err(|diagnostics| {
+                diagnostics
+                    .into_iter()
+                    .map(|diagnostic| diagnostic.message)
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            })?;
         for provider in closure.selection().providers() {
             let name = module
                 .identities
