@@ -1951,29 +1951,23 @@ machine pass3_succs_slice(
                     match e2.kind != INV_OK {
                         true -> e2,
                         false -> {
-                            let e3: SelectedInvariantError = match succ.case_source_kind == CASE_SRC_BORROWED {
-                                true ->
-                                    match !is_vreg_declared_slice(header, declared_state, declared_stamps, declared_overflow, succ.case_source_reg) {
-                                        true ->
-                                            SelectedInvariantError {
-                                                kind: INV_ERR_UNDECLARED_EDGE_VREG,
-                                                machine: header.machine,
-                                                inst_or_block: block_id,
-                                                slot_or_reg: succ.case_source_reg as u64
-                                            },
-                                        false ->
-                                            match !|sc|::stamp_set_contains_from(defined_state, defined_stamps, defined_overflow, succ.case_source_reg) {
-                                                true ->
-                                                    SelectedInvariantError {
-                                                        kind: INV_ERR_UNDEFINED_EDGE_VREG_USE,
-                                                        machine: header.machine,
-                                                        inst_or_block: block_id,
-                                                        slot_or_reg: succ.case_source_reg as u64
-                                                    },
-                                                false -> ok_inv()
-                                            }
+                            let e3: SelectedInvariantError = match {
+                                succ.case_source_kind != CASE_SRC_BORROWED -> ok_inv(),
+                                !is_vreg_declared_slice(header, declared_state, declared_stamps, declared_overflow, succ.case_source_reg) ->
+                                    SelectedInvariantError {
+                                        kind: INV_ERR_UNDECLARED_EDGE_VREG,
+                                        machine: header.machine,
+                                        inst_or_block: block_id,
+                                        slot_or_reg: succ.case_source_reg as u64
                                     },
-                                false -> ok_inv()
+                                !|sc|::stamp_set_contains_from(defined_state, defined_stamps, defined_overflow, succ.case_source_reg) ->
+                                    SelectedInvariantError {
+                                        kind: INV_ERR_UNDEFINED_EDGE_VREG_USE,
+                                        machine: header.machine,
+                                        inst_or_block: block_id,
+                                        slot_or_reg: succ.case_source_reg as u64
+                                    },
+                                _ -> ok_inv()
                             };
                             match e3.kind != INV_OK {
                                 true -> e3,

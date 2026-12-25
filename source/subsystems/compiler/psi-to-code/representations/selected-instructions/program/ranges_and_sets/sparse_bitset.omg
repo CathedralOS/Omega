@@ -109,42 +109,33 @@ public machine sparse_bitset_set_slice(
             match count > 0u64 {
                 true -> {
                     let last_w: u32 = words[count - 1u64].word;
-                    match last_w == word {
-                        true -> {
+                    transition {
+                        last_w == word -> {
                             words[count - 1u64].bits = words[count - 1u64].bits | mask;
                             true
                         },
-                        false ->
-                            match last_w < word {
-                                true ->
-                                    match count < words.length {
-                                        true -> {
-                                            words[count] = SparseWord { word: word, bits: mask };
-                                            header.len = count + 1u64;
-                                            true
-                                        },
-                                        false -> false
-                                    },
-                                false -> {
-                                    let outcome: WordAndRank = bsearch_word(@words[..], 0u64, count, count, word);
-                                    match outcome.present && outcome.word_index < count {
-                                        true -> {
-                                            words[outcome.word_index].bits = words[outcome.word_index].bits | mask;
-                                            true
-                                        },
-                                        false ->
-                                            match !outcome.present && count < words.length && outcome.word_index <= count {
-                                                true -> {
-                                                    shift_right_words(words, outcome.word_index, count);
-                                                    words[outcome.word_index] = SparseWord { word: word, bits: mask };
-                                                    header.len = count + 1u64;
-                                                    true
-                                                },
-                                                false -> false
-                                            }
-                                    }
-                                }
+                        last_w < word && count < words.length -> {
+                            words[count] = SparseWord { word: word, bits: mask };
+                            header.len = count + 1u64;
+                            true
+                        },
+                        last_w < word -> false,
+                        _ -> {
+                            let outcome: WordAndRank = bsearch_word(@words[..], 0u64, count, count, word);
+                            transition {
+                                outcome.present && outcome.word_index < count -> {
+                                    words[outcome.word_index].bits = words[outcome.word_index].bits | mask;
+                                    true
+                                },
+                                !outcome.present && count < words.length && outcome.word_index <= count -> {
+                                    shift_right_words(words, outcome.word_index, count);
+                                    words[outcome.word_index] = SparseWord { word: word, bits: mask };
+                                    header.len = count + 1u64;
+                                    true
+                                },
+                                _ -> false
                             }
+                        }
                     }
                 },
                 false ->

@@ -1258,6 +1258,7 @@ public machine compute_function_machine_effects(
                                     fcount,
                                     owner
                                 );
+                                let didx: u32 = lookup_exact_declaration(decl_index, decl_index_count, insn.semantic_kind, insn.constraint_key);
                                 transition {
                                     !call_ok ->
                                         MachineEffectOutcome {
@@ -1277,62 +1278,57 @@ public machine compute_function_machine_effects(
                                             offending_instruction: insn.id,
                                             emitted_count: index
                                         },
+                                    didx == DECL_NOT_FOUND ->
+                                        MachineEffectOutcome {
+                                            status: ME_ERR_MISSING_DECLARATION,
+                                            offending_instruction: insn.id,
+                                            emitted_count: index
+                                        },
+                                    didx == DECL_AMBIGUOUS ->
+                                        MachineEffectOutcome {
+                                            status: ME_ERR_AMBIGUOUS_DECLARATION,
+                                            offending_instruction: insn.id,
+                                            emitted_count: index
+                                        },
+                                    (didx as u64) >= decls.length ->
+                                        MachineEffectOutcome {
+                                            status: ME_ERR_MISSING_DECLARATION,
+                                            offending_instruction: insn.id,
+                                            emitted_count: index
+                                        },
                                     _ -> {
-                                        let didx: u32 = lookup_exact_declaration(decl_index, decl_index_count, insn.semantic_kind, insn.constraint_key);
-                                        transition {
-                                            didx == DECL_NOT_FOUND ->
-                                                MachineEffectOutcome {
-                                                    status: ME_ERR_MISSING_DECLARATION,
-                                                    offending_instruction: insn.id,
-                                                    emitted_count: index
-                                                },
-                                            didx == DECL_AMBIGUOUS ->
-                                                MachineEffectOutcome {
-                                                    status: ME_ERR_AMBIGUOUS_DECLARATION,
-                                                    offending_instruction: insn.id,
-                                                    emitted_count: index
-                                                },
-                                            (didx as u64) >= decls.length ->
-                                                MachineEffectOutcome {
-                                                    status: ME_ERR_MISSING_DECLARATION,
-                                                    offending_instruction: insn.id,
-                                                    emitted_count: index
-                                                },
-                                            _ -> {
-                                                let drow: MachineDeclRow = decls[didx as u64];
-                                                out_effects[index] = InsnEffectOut {
-                                                    instruction_id: insn.id,
-                                                    semantic_kind: insn.semantic_kind,
-                                                    constraint_key: insn.constraint_key,
-                                                    unit_uses_mask: insn.implicit_uses_mask,
-                                                    unit_defs_mask: insn.implicit_defs_mask,
-                                                    unit_clobbers_mask: insn.clobbers_mask,
-                                                    memory_effect: drow.memory_effect,
-                                                    trap_behavior: drow.trap_behavior,
-                                                    barrier_effect: drow.barrier_effect,
-                                                    call_effect: drow.call_effect,
-                                                    cleanup_effect: drow.cleanup_effect
-                                                };
-                                                walk_insns(
-                                                    insns,
-                                                    vregs,
-                                                    insn_ops,
-                                                    constraints,
-                                                    req_ops,
-                                                    decls,
-                                                    decl_index,
-                                                    decl_index_count,
-                                                    calls,
-                                                    call_count,
-                                                    fcalls,
-                                                    fcall_ids,
-                                                    fcount,
-                                                    owner,
-                                                    out_effects,
-                                                    index + 1u64
-                                                )
-                                            }
-                                        }
+                                        let drow: MachineDeclRow = decls[didx as u64];
+                                        out_effects[index] = InsnEffectOut {
+                                            instruction_id: insn.id,
+                                            semantic_kind: insn.semantic_kind,
+                                            constraint_key: insn.constraint_key,
+                                            unit_uses_mask: insn.implicit_uses_mask,
+                                            unit_defs_mask: insn.implicit_defs_mask,
+                                            unit_clobbers_mask: insn.clobbers_mask,
+                                            memory_effect: drow.memory_effect,
+                                            trap_behavior: drow.trap_behavior,
+                                            barrier_effect: drow.barrier_effect,
+                                            call_effect: drow.call_effect,
+                                            cleanup_effect: drow.cleanup_effect
+                                        };
+                                        walk_insns(
+                                            insns,
+                                            vregs,
+                                            insn_ops,
+                                            constraints,
+                                            req_ops,
+                                            decls,
+                                            decl_index,
+                                            decl_index_count,
+                                            calls,
+                                            call_count,
+                                            fcalls,
+                                            fcall_ids,
+                                            fcount,
+                                            owner,
+                                            out_effects,
+                                            index + 1u64
+                                        )
                                     }
                                 }
                             }

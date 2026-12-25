@@ -153,6 +153,102 @@ public machine inline_path_through_slices(
 
 // Unbounded slice-backed in-order flattening mirroring `InlineCallPath::iter`,
 // emitting nodes without a prefix directly so right-leaning chains use 0 stack slots.
+machine inline_path_flatten_walk(
+    nodes: @[ExpansionNode],
+    node_count: u64,
+    has_cur: bool8,
+    current: u32,
+    stack_pending: @mutable [u32],
+    stack_depth: u64,
+    out_entries: @mutable [InlinePathEntry],
+    out_count: u64,
+    fuel: u64
+) -> InlinePathFlattenResult
+    requires node_count <= nodes.length && stack_depth <= stack_pending.length && out_count <= out_entries.length
+    ensures result.count <= out_entries.length
+    terminates by fuel {
+    match fuel == 0u64 {
+        true -> InlinePathFlattenResult { count: out_count, overflowed: true },
+        false ->
+            match has_cur {
+                true -> {
+                    let index: u64 = current as u64;
+                    match index < node_count {
+                        false -> InlinePathFlattenResult { count: out_count, overflowed: true },
+                        true -> {
+                            let node: ExpansionNode = nodes[index];
+                            match node.has_prefix {
+                                true ->
+                                    match stack_depth < stack_pending.length {
+                                        false -> InlinePathFlattenResult { count: out_count, overflowed: true },
+                                        true -> {
+                                            stack_pending[stack_depth] = current;
+                                            inline_path_flatten_walk(
+                                                nodes,
+                                                node_count,
+                                                true,
+                                                node.prefix,
+                                                stack_pending,
+                                                stack_depth + 1u64,
+                                                out_entries,
+                                                out_count,
+                                                fuel - 1u64
+                                            )
+                                        }
+                                    },
+                                false ->
+                                    match out_count < out_entries.length {
+                                        false -> InlinePathFlattenResult { count: out_count, overflowed: true },
+                                        true -> {
+                                            out_entries[out_count] = InlinePathEntry { machine_id: node.machine_id, operation_id: node.operation_id };
+                                            inline_path_flatten_walk(
+                                                nodes,
+                                                node_count,
+                                                node.has_suffix,
+                                                node.suffix,
+                                                stack_pending,
+                                                stack_depth,
+                                                out_entries,
+                                                out_count + 1u64,
+                                                fuel - 1u64
+                                            )
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                },
+                false ->
+                    match stack_depth == 0u64 {
+                        true -> InlinePathFlattenResult { count: out_count, overflowed: false },
+                        false -> {
+                            let new_d: u64 = stack_depth - 1u64;
+                            let popped: u32 = stack_pending[new_d];
+                            let pidx: u64 = popped as u64;
+                            match pidx < node_count && out_count < out_entries.length {
+                                false -> InlinePathFlattenResult { count: out_count, overflowed: true },
+                                true -> {
+                                    let node: ExpansionNode = nodes[pidx];
+                                    out_entries[out_count] = InlinePathEntry { machine_id: node.machine_id, operation_id: node.operation_id };
+                                    inline_path_flatten_walk(
+                                        nodes,
+                                        node_count,
+                                        node.has_suffix,
+                                        node.suffix,
+                                        stack_pending,
+                                        new_d,
+                                        out_entries,
+                                        out_count + 1u64,
+                                        fuel - 1u64
+                                    )
+                                }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
 public machine inline_path_flatten_slices(
     nodes: @[ExpansionNode],
     node_count: u64,
@@ -167,93 +263,7 @@ public machine inline_path_flatten_slices(
         false -> InlinePathFlattenResult { count: 0u64, overflowed: false },
         true -> {
             let max_steps: u64 = out_entries.length * 2u64 + stack_pending.length + 1u64;
-            walk(nodes, node_count, true, path.root, stack_pending, 0u64, out_entries, 0u64, max_steps)
-        }
-    }
-
-    machine walk(
-        nodes: @[ExpansionNode],
-        node_count: u64,
-        has_cur: bool8,
-        current: u32,
-        stack_pending: @mutable [u32],
-        stack_depth: u64,
-        out_entries: @mutable [InlinePathEntry],
-        out_count: u64,
-        fuel: u64
-    ) -> InlinePathFlattenResult
-        requires node_count <= nodes.length && stack_depth <= stack_pending.length && out_count <= out_entries.length
-        ensures result.count <= out_entries.length
-        terminates by fuel {
-        match fuel == 0u64 {
-            true -> InlinePathFlattenResult { count: out_count, overflowed: true },
-            false ->
-                match has_cur {
-                    true -> {
-                        let index: u64 = current as u64;
-                        match index < node_count {
-                            false -> InlinePathFlattenResult { count: out_count, overflowed: true },
-                            true -> {
-                                let node: ExpansionNode = nodes[index];
-                                match node.has_prefix {
-                                    true ->
-                                        match stack_depth < stack_pending.length {
-                                            false -> InlinePathFlattenResult { count: out_count, overflowed: true },
-                                            true -> {
-                                                stack_pending[stack_depth] = current;
-                                                walk(
-                                                    nodes,
-                                                    node_count,
-                                                    true,
-                                                    node.prefix,
-                                                    stack_pending,
-                                                    stack_depth + 1u64,
-                                                    out_entries,
-                                                    out_count,
-                                                    fuel - 1u64
-                                                )
-                                            }
-                                        },
-                                    false ->
-                                        match out_count < out_entries.length {
-                                            false -> InlinePathFlattenResult { count: out_count, overflowed: true },
-                                            true -> {
-                                                out_entries[out_count] = InlinePathEntry { machine_id: node.machine_id, operation_id: node.operation_id };
-                                                walk(
-                                                    nodes,
-                                                    node_count,
-                                                    node.has_suffix,
-                                                    node.suffix,
-                                                    stack_pending,
-                                                    stack_depth,
-                                                    out_entries,
-                                                    out_count + 1u64,
-                                                    fuel - 1u64
-                                                )
-                                            }
-                                        }
-                                }
-                            }
-                        }
-                    },
-                    false ->
-                        match stack_depth == 0u64 {
-                            true -> InlinePathFlattenResult { count: out_count, overflowed: false },
-                            false -> {
-                                let new_d: u64 = stack_depth - 1u64;
-                                let popped: u32 = stack_pending[new_d];
-                                let pidx: u64 = popped as u64;
-                                match pidx < node_count && out_count < out_entries.length {
-                                    false -> InlinePathFlattenResult { count: out_count, overflowed: true },
-                                    true -> {
-                                        let node: ExpansionNode = nodes[pidx];
-                                        out_entries[out_count] = InlinePathEntry { machine_id: node.machine_id, operation_id: node.operation_id };
-                                        walk(nodes, node_count, node.has_suffix, node.suffix, stack_pending, new_d, out_entries, out_count + 1u64, fuel - 1u64)
-                                    }
-                                }
-                            }
-                        }
-                }
+            inline_path_flatten_walk(nodes, node_count, true, path.root, stack_pending, 0u64, out_entries, 0u64, max_steps)
         }
     }
 }

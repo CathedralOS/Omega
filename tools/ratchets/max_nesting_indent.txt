@@ -446,13 +446,11 @@
 72 source/subsystems/compiler/psi-to-code/representations/post-allocation-machine/program.omg
 80 source/subsystems/compiler/psi-to-code/representations/program-entry-contracts/storage_binding.omg
 72 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/admission/allocation_legality.omg
-56 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/admission/allocator_availability.omg
 64 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/auto_vectorize/idioms/abs_diff.omg
 64 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/auto_vectorize/idioms/reduction.omg
 64 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/auto_vectorize/idioms/widening.omg
 64 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/auto_vectorize/legality/disjointness.omg
 60 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/dataflow/liveness_flow.omg
-52 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/dataflow/machine_effects.omg
 68 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/dataflow/reachability.omg
 76 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/dataflow/register_writes.omg
 56 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/live-ranges/ranges/scalar_ranges.omg
@@ -462,13 +460,10 @@
 64 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/precolored/segment-placement/segment_placement.omg
 72 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/precolored/split-requirements/split_requirements.omg
 64 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/recovery/recovery_classification.omg
-56 source/subsystems/compiler/psi-to-code/representations/selected-instructions/compaction-analysis/analysis/invariants.omg
 80 source/subsystems/compiler/psi-to-code/representations/selected-instructions/foreign-calls/admit_foreign_call.omg
 84 source/subsystems/compiler/psi-to-code/representations/selected-instructions/foreign-calls/return_transport.omg
-52 source/subsystems/compiler/psi-to-code/representations/selected-instructions/operations/calls/call_helpers.omg
 96 source/subsystems/compiler/psi-to-code/representations/selected-instructions/operations/instructions/instruction_introspection.omg
 60 source/subsystems/compiler/psi-to-code/representations/selected-instructions/program/contracts/program_contracts.omg
-52 source/subsystems/compiler/psi-to-code/representations/selected-instructions/program/ranges_and_sets/sparse_bitset.omg
 56 source/subsystems/compiler/psi-to-code/representations/structural-storage/queries/address_joins.omg
 88 source/subsystems/compiler/psi-to-code/representations/structural-storage/queries/owner_loans.omg
 72 source/subsystems/compiler/psi-to-code/representations/structural-storage/queries/storage_projection.omg
