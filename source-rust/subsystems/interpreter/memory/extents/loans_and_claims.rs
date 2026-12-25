@@ -374,7 +374,7 @@ pub(crate) mod activation_claims {
 
         fn live_position(&self, id: ActivationClaimId) -> Result<usize, ExtentDiagnostic> {
             self.live_index(id).ok_or_else(|| {
-                ExtentDiagnostic(format!("claim {} is not live in this activation", id.0))
+                ExtentDiagnostic(format!("claim {} is not live in this activation", id.0).into())
             })
         }
 
@@ -413,14 +413,16 @@ pub(crate) mod activation_claims {
                 Some(newest) if newest.id == id => {
                     Ok(self.live.pop().expect("newest claim is live"))
                 }
-                Some(newest) => Err(ExtentDiagnostic(format!(
-                    "claim {} cannot release while later-established claim {} stays live",
-                    id.0, newest.id.0
-                ))),
-                None => Err(ExtentDiagnostic(format!(
-                    "claim {} is not live in this activation",
-                    id.0
-                ))),
+                Some(newest) => Err(ExtentDiagnostic(
+                    format!(
+                        "claim {} cannot release while later-established claim {} stays live",
+                        id.0, newest.id.0
+                    )
+                    .into(),
+                )),
+                None => Err(ExtentDiagnostic(
+                    format!("claim {} is not live in this activation", id.0).into(),
+                )),
             }
         }
 
@@ -433,10 +435,13 @@ pub(crate) mod activation_claims {
             let position = self.live_position(id)?;
             if position + 1 != self.live.len() {
                 let newest = self.live.last().expect("newest claim is live");
-                return Err(ExtentDiagnostic(format!(
-                    "claim {} cannot split while later-established claim {} stays live",
-                    id.0, newest.id.0
-                )));
+                return Err(ExtentDiagnostic(
+                    format!(
+                        "claim {} cannot split while later-established claim {} stays live",
+                        id.0, newest.id.0
+                    )
+                    .into(),
+                ));
             }
             let claim = &self.live[position];
             if committed_at == 0
@@ -536,10 +541,13 @@ pub(crate) mod activation_claims {
                 Ok(())
             } else {
                 Err(ClaimDrainError {
-                    diagnostic: ExtentDiagnostic(format!(
-                        "{} live activation claim(s) cannot outlive the activation",
-                        self.live.len()
-                    )),
+                    diagnostic: ExtentDiagnostic(
+                        format!(
+                            "{} live activation claim(s) cannot outlive the activation",
+                            self.live.len()
+                        )
+                        .into(),
+                    ),
                     live: self.live,
                 })
             }

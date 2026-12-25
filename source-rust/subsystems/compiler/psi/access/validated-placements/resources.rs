@@ -106,7 +106,7 @@ pub(crate) mod resource_compatibility {
         description: &str,
     ) -> Result<(), AccessPlanDiagnostic> {
         let end = byte_offset.checked_add(byte_length).ok_or_else(|| {
-            AccessPlanDiagnostic(format!("{description} resource interval overflows"))
+            AccessPlanDiagnostic(format!("{description} resource interval overflows").into())
         })?;
         if byte_length == 0 {
             return Ok(());
@@ -118,15 +118,17 @@ pub(crate) mod resource_compatibility {
                 break;
             }
             let region_end = region.offset.checked_add(region.length).ok_or_else(|| {
-                AccessPlanDiagnostic(format!("{description} resource region interval overflows"))
+                AccessPlanDiagnostic(
+                    format!("{description} resource region interval overflows").into(),
+                )
             })?;
             if region_end <= covered {
                 continue;
             }
             if region.offset > covered {
-                return Err(AccessPlanDiagnostic(format!(
-                    "{description} has no resource supply at byte {covered}"
-                )));
+                return Err(AccessPlanDiagnostic(
+                    format!("{description} has no resource supply at byte {covered}").into(),
+                ));
             }
             if !region.stable.permits(read, write) {
                 let operations = match (read, write) {
@@ -135,21 +137,22 @@ pub(crate) mod resource_compatibility {
                     (false, true) => "write",
                     (false, false) => "none",
                 };
-                return Err(AccessPlanDiagnostic(format!(
-                    "{description} requires Stable {operations} supply at byte {covered}"
-                )));
+                return Err(AccessPlanDiagnostic(
+                    format!("{description} requires Stable {operations} supply at byte {covered}")
+                        .into(),
+                ));
             }
             if !region.reach.contains_all(reach) {
                 return Err(AccessPlanDiagnostic(format!(
                     "{description} lacks the placement's complete boundary reach at byte {covered}"
-                )));
+                ).into()));
             }
             covered = region_end.min(end);
         }
         if covered != end {
-            return Err(AccessPlanDiagnostic(format!(
-                "{description} has no resource supply at byte {covered}"
-            )));
+            return Err(AccessPlanDiagnostic(
+                format!("{description} has no resource supply at byte {covered}").into(),
+            ));
         }
         Ok(())
     }
@@ -221,10 +224,13 @@ pub(crate) mod resource_compatibility {
         profile: &ValidatedResourceProfile,
     ) -> Result<AccessResourceCompatibility, AccessPlanDiagnostic> {
         if plan.access.layout_size_bytes > profile.length {
-            return Err(AccessPlanDiagnostic(format!(
-                "{}-byte placed layout exceeds {}-byte resource profile",
-                plan.access.layout_size_bytes, profile.length
-            )));
+            return Err(AccessPlanDiagnostic(
+                format!(
+                    "{}-byte placed layout exceeds {}-byte resource profile",
+                    plan.access.layout_size_bytes, profile.length
+                )
+                .into(),
+            ));
         }
         let mut congruence = CongruenceAccumulator {
             value: BaseCongruence {
@@ -242,10 +248,9 @@ pub(crate) mod resource_compatibility {
                 .container_byte_offset
                 .checked_add(width_bytes)
                 .ok_or_else(|| {
-                    AccessPlanDiagnostic(format!(
-                        "field `{}` resource interval overflows",
-                        descriptor.field
-                    ))
+                    AccessPlanDiagnostic(
+                        format!("field `{}` resource interval overflows", descriptor.field).into(),
+                    )
                 })?;
             let region_idx =
                 partition_point_regions(&profile.regions, descriptor.container_byte_offset);
@@ -263,13 +268,13 @@ pub(crate) mod resource_compatibility {
                     AccessPlanDiagnostic(format!(
                         "field `{}` transfer at {}..{end} is not covered by one resource region",
                         descriptor.field, descriptor.container_byte_offset
-                    ))
+                    ).into())
                 })?;
             if !region.reach.contains_all(&plan.reach) {
                 return Err(AccessPlanDiagnostic(format!(
                     "resource region covering field `{}` does not supply the placement's complete boundary reach",
                     descriptor.field
-                )));
+                ).into()));
             }
             let access = plan
                 .access
@@ -308,26 +313,35 @@ pub(crate) mod resource_compatibility {
             } else {
                 let width = u64::from(region.transfer_width_bits / 8);
                 if width == 0 {
-                    return Err(AccessPlanDiagnostic(format!(
-                        "structural field `{}` has invalid zero-byte transfer width",
-                        region.field
-                    )));
+                    return Err(AccessPlanDiagnostic(
+                        format!(
+                            "structural field `{}` has invalid zero-byte transfer width",
+                            region.field
+                        )
+                        .into(),
+                    ));
                 }
                 let access = region.scalar_access();
                 let mut offset = region.byte_offset;
                 let end = offset.checked_add(region.byte_length).ok_or_else(|| {
-                    AccessPlanDiagnostic(format!(
-                        "structural field `{}` resource interval overflows",
-                        region.field
-                    ))
+                    AccessPlanDiagnostic(
+                        format!(
+                            "structural field `{}` resource interval overflows",
+                            region.field
+                        )
+                        .into(),
+                    )
                 })?;
                 let mut supply_idx = 0usize;
                 while offset < end {
                     let transfer_end = offset.checked_add(width).ok_or_else(|| {
-                        AccessPlanDiagnostic(format!(
-                            "structural field `{}` transfer at {offset} overflows",
-                            region.field
-                        ))
+                        AccessPlanDiagnostic(
+                            format!(
+                                "structural field `{}` transfer at {offset} overflows",
+                                region.field
+                            )
+                            .into(),
+                        )
                     })?;
                     supply_idx += partition_point_regions(&profile.regions[supply_idx..], offset);
                     let supply = profile
@@ -344,34 +358,43 @@ pub(crate) mod resource_compatibility {
                             AccessPlanDiagnostic(format!(
                                 "structural field `{}` transfer at {offset} lacks one complete resource region",
                                 region.field
-                            ))
+                            ).into())
                         })?;
                     if !supply.reach.contains_all(&plan.reach) {
-                        return Err(AccessPlanDiagnostic(format!(
-                            "structural field `{}` lacks boundary reach",
-                            region.field
-                        )));
+                        return Err(AccessPlanDiagnostic(
+                            format!("structural field `{}` lacks boundary reach", region.field)
+                                .into(),
+                        ));
                     }
                     let (_, alignment) = select_effective_supply(&region.field, &access, supply)?;
                     require_base_congruence(&mut congruence, &region.field, offset, alignment)?;
                     let supply_end = supply.offset.checked_add(supply.length).ok_or_else(|| {
-                        AccessPlanDiagnostic(format!(
-                            "structural field `{}` supply region interval overflows",
-                            region.field
-                        ))
+                        AccessPlanDiagnostic(
+                            format!(
+                                "structural field `{}` supply region interval overflows",
+                                region.field
+                            )
+                            .into(),
+                        )
                     })?;
                     let covered_end = end.min(supply_end);
                     if !(covered_end - offset).is_multiple_of(width) {
-                        return Err(AccessPlanDiagnostic(format!(
-                            "structural field `{}` transfer straddles a resource boundary",
-                            region.field
-                        )));
+                        return Err(AccessPlanDiagnostic(
+                            format!(
+                                "structural field `{}` transfer straddles a resource boundary",
+                                region.field
+                            )
+                            .into(),
+                        ));
                     }
                     if covered_end - offset > width && !width.is_multiple_of(alignment) {
-                        return Err(AccessPlanDiagnostic(format!(
-                            "structural field `{}` transfer stride violates supplied alignment",
-                            region.field
-                        )));
+                        return Err(AccessPlanDiagnostic(
+                            format!(
+                                "structural field `{}` transfer stride violates supplied alignment",
+                                region.field
+                            )
+                            .into(),
+                        ));
                     }
                     offset = covered_end;
                     supply_idx += 1;
@@ -414,7 +437,7 @@ pub(crate) mod resource_compatibility {
                 if !region.stable.permits(read, write) {
                     return Err(AccessPlanDiagnostic(format!(
                         "field `{field}` requests Stable read={read} write={write}, but its resource region does not supply them"
-                    )));
+                    ).into()));
                 }
                 Ok((
                     EffectiveSupplyKind::Stable,
@@ -449,7 +472,7 @@ pub(crate) mod resource_compatibility {
                 }
                 Err(AccessPlanDiagnostic(format!(
                     "field `{field}` requests incompatible External {transfer_width_bits}-bit read={read:?} write={write}"
-                )))
+                ).into()))
             }
             FieldAccess::Atomic {
                 transfer_width_bits,
@@ -459,7 +482,7 @@ pub(crate) mod resource_compatibility {
                 let AtomicCapability::Access { transfers } = &region.atomic else {
                     return Err(AccessPlanDiagnostic(format!(
                         "field `{field}` requests Atomic access, but its resource region supplies none"
-                    )));
+                    ).into()));
                 };
                 let rule = transfers
                     .iter()
@@ -470,7 +493,7 @@ pub(crate) mod resource_compatibility {
                     .ok_or_else(|| {
                         AccessPlanDiagnostic(format!(
                             "field `{field}` requests unsupported Atomic {transfer_width_bits}-bit operation families"
-                        ))
+                        ).into())
                     })?;
                 Ok((EffectiveSupplyKind::Atomic, rule.transfer.alignment_bytes))
             }
@@ -510,9 +533,9 @@ pub(crate) mod resource_compatibility {
         alignment: u64,
     ) -> Result<(), AccessPlanDiagnostic> {
         if alignment == 0 || !alignment.is_power_of_two() {
-            return Err(AccessPlanDiagnostic(format!(
-                "field `{source}` requires invalid transfer alignment {alignment}"
-            )));
+            return Err(AccessPlanDiagnostic(
+                format!("field `{source}` requires invalid transfer alignment {alignment}").into(),
+            ));
         }
         let required = BaseCongruence {
             modulus: alignment,
@@ -529,7 +552,7 @@ pub(crate) mod resource_compatibility {
             return Err(AccessPlanDiagnostic(format!(
                 "field `{source}` at offset {offset} with {alignment}-byte transfer alignment conflicts with {prior} (base mod {} = {}, required base mod {alignment} = {})",
                 accumulated.value.modulus, accumulated.value.residue, required.residue
-            )));
+            ).into()));
         }
         if required.modulus > accumulated.value.modulus {
             accumulated.value = required;
@@ -582,10 +605,13 @@ pub(crate) mod resource_profile {
                 AccessPlanDiagnostic("resource-profile restriction range overflows".into())
             })?;
             if end > self.length {
-                return Err(AccessPlanDiagnostic(format!(
-                    "resource-profile restriction {offset}..{end} exceeds {}-byte parent",
-                    self.length
-                )));
+                return Err(AccessPlanDiagnostic(
+                    format!(
+                        "resource-profile restriction {offset}..{end} exceeds {}-byte parent",
+                        self.length
+                    )
+                    .into(),
+                ));
             }
             let start_idx =
                 super::resource_compatibility::partition_point_regions(&self.regions, offset);
@@ -644,10 +670,13 @@ pub(crate) mod resource_profile_validation {
                 AccessPlanDiagnostic("resource-profile region range overflows".into())
             })?;
             if end > length {
-                return Err(AccessPlanDiagnostic(format!(
-                    "resource-profile region {}..{end} exceeds {length}-byte profile",
-                    region.offset
-                )));
+                return Err(AccessPlanDiagnostic(
+                    format!(
+                        "resource-profile region {}..{end} exceeds {length}-byte profile",
+                        region.offset
+                    )
+                    .into(),
+                ));
             }
             normalize_external_capability(&mut region.external)?;
             normalize_atomic_capability(&mut region.atomic)?;
@@ -655,13 +684,16 @@ pub(crate) mod resource_profile_validation {
                 return Err(AccessPlanDiagnostic(format!(
                     "resource-profile region {}..{end} supplies stable access over hostile-shared memory",
                     region.offset
-                )));
+                ).into()));
             }
             if !region.stable.any() && !region.external.any() && !region.atomic.any() {
-                return Err(AccessPlanDiagnostic(format!(
-                    "resource-profile region {}..{end} supplies no operation",
-                    region.offset
-                )));
+                return Err(AccessPlanDiagnostic(
+                    format!(
+                        "resource-profile region {}..{end} supplies no operation",
+                        region.offset
+                    )
+                    .into(),
+                ));
             }
             if let Some(previous) = normalized.last_mut() {
                 let previous_end =
@@ -672,10 +704,13 @@ pub(crate) mod resource_profile_validation {
                             AccessPlanDiagnostic("resource-profile region range overflows".into())
                         })?;
                 if region.offset < previous_end {
-                    return Err(AccessPlanDiagnostic(format!(
-                        "resource-profile regions {}..{} and {}..{end} overlap",
-                        previous.offset, previous_end, region.offset
-                    )));
+                    return Err(AccessPlanDiagnostic(
+                        format!(
+                            "resource-profile regions {}..{} and {}..{end} overlap",
+                            previous.offset, previous_end, region.offset
+                        )
+                        .into(),
+                    ));
                 }
                 // Coalesce adjacent regions with identical capabilities and reach so profile
                 // fingerprints and lookups are invariant to how uniform ranges were split.
@@ -742,16 +777,22 @@ pub(crate) mod resource_profile_validation {
         for rule in transfers.iter() {
             validate_transfer_rule(rule.transfer)?;
             if !rule.operations.any() {
-                return Err(AccessPlanDiagnostic(format!(
-                    "atomic {}-bit transfer supplies no operation",
-                    rule.transfer.width_bits
-                )));
+                return Err(AccessPlanDiagnostic(
+                    format!(
+                        "atomic {}-bit transfer supplies no operation",
+                        rule.transfer.width_bits
+                    )
+                    .into(),
+                ));
             }
             if prior_width.replace(rule.transfer.width_bits) == Some(rule.transfer.width_bits) {
-                return Err(AccessPlanDiagnostic(format!(
-                    "atomic capability repeats {}-bit transfer width",
-                    rule.transfer.width_bits
-                )));
+                return Err(AccessPlanDiagnostic(
+                    format!(
+                        "atomic capability repeats {}-bit transfer width",
+                        rule.transfer.width_bits
+                    )
+                    .into(),
+                ));
             }
         }
         reject_when! {
@@ -770,10 +811,13 @@ pub(crate) mod resource_profile_validation {
         for rule in transfers.iter().copied() {
             validate_transfer_rule(rule)?;
             if prior_width.replace(rule.width_bits) == Some(rule.width_bits) {
-                return Err(AccessPlanDiagnostic(format!(
-                    "external capability repeats {}-bit transfer width",
-                    rule.width_bits
-                )));
+                return Err(AccessPlanDiagnostic(
+                    format!(
+                        "external capability repeats {}-bit transfer width",
+                        rule.width_bits
+                    )
+                    .into(),
+                ));
             }
         }
         Ok(())
@@ -781,16 +825,22 @@ pub(crate) mod resource_profile_validation {
 
     fn validate_transfer_rule(rule: TransferRule) -> Result<(), AccessPlanDiagnostic> {
         if rule.width_bits == 0 || rule.width_bits > 128 || !rule.width_bits.is_multiple_of(8) {
-            return Err(AccessPlanDiagnostic(format!(
-                "resource transfer width {} is not a supported whole-byte width in 8..=128",
-                rule.width_bits
-            )));
+            return Err(AccessPlanDiagnostic(
+                format!(
+                    "resource transfer width {} is not a supported whole-byte width in 8..=128",
+                    rule.width_bits
+                )
+                .into(),
+            ));
         }
         if rule.alignment_bytes == 0 || !rule.alignment_bytes.is_power_of_two() {
-            return Err(AccessPlanDiagnostic(format!(
-                "resource transfer alignment {} is not a positive power of two",
-                rule.alignment_bytes
-            )));
+            return Err(AccessPlanDiagnostic(
+                format!(
+                    "resource transfer alignment {} is not a positive power of two",
+                    rule.alignment_bytes
+                )
+                .into(),
+            ));
         }
         Ok(())
     }
@@ -911,9 +961,10 @@ pub(crate) mod run_relocation {
                 .base_congruence()
                 .admits(cell_address)
             {
-                return Err(AccessPlanDiagnostic(format!(
-                    "run relocation destination cell {cell} violates placement alignment",
-                )));
+                return Err(AccessPlanDiagnostic(
+                    format!("run relocation destination cell {cell} violates placement alignment",)
+                        .into(),
+                ));
             }
             if cell == 0 {
                 first = Some(compatibility);

@@ -175,11 +175,14 @@ impl ResourceProfileGrant {
             return Err(ResourceProfileAdmissionError {
                 grant: Box::new(self),
                 profile,
-                diagnostic: AccessPlanDiagnostic(format!(
-                    "resource region {}..{} claims reach outside the provider grant",
-                    region.offset,
-                    region.offset + region.length
-                )),
+                diagnostic: AccessPlanDiagnostic(
+                    format!(
+                        "resource region {}..{} claims reach outside the provider grant",
+                        region.offset,
+                        region.offset + region.length
+                    )
+                    .into(),
+                ),
             });
         }
         Ok(AdmittedResourceProfile {
@@ -236,12 +239,15 @@ impl AdmittedResourceProfile {
         let compatibility = access_admission::validate_initialization_resources(plan, &restricted)?;
         let base = compatibility.placement().base_congruence();
         if !base.admits(loan.base()) {
-            return Err(AccessPlanDiagnostic(format!(
-                "initialization base {} must satisfy base mod {} = {}",
-                loan.base(),
-                base.modulus(),
-                base.residue()
-            )));
+            return Err(AccessPlanDiagnostic(
+                format!(
+                    "initialization base {} must satisfy base mod {} = {}",
+                    loan.base(),
+                    base.modulus(),
+                    base.residue()
+                )
+                .into(),
+            ));
         }
         Ok(compatibility)
     }
@@ -281,7 +287,7 @@ impl AdmittedResourceProfile {
             return Err(AccessPlanDiagnostic(format!(
                 "extent loan relative range {offset}..{end} exceeds {}-byte admitted resource profile",
                 auth.length
-            )));
+            ).into()));
         }
         self.profile
             .restrict(offset, loan.length(), &auth.permitted_reach)

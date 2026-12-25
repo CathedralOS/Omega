@@ -199,7 +199,7 @@ pub fn normalize_access_plan(mut plan: AccessPlan) -> Result<AccessPlan, AccessP
     let fields = plan
         .schema
         .governed_fields()
-        .map_err(AccessPlanDiagnostic)?;
+        .map_err(|message| AccessPlanDiagnostic(message.into()))?;
 
     if let Some(issuers) = &mut plan.issuance {
         callers(issuers)?;

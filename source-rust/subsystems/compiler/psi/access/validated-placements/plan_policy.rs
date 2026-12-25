@@ -20,10 +20,13 @@ pub(crate) mod access_fields_validation {
             AccessPlanDiagnostic("placed access requires a fixed-size layout plan".into())
         })?;
         if !layout.align.is_power_of_two() {
-            return Err(AccessPlanDiagnostic(format!(
-                "placed access requires a nonzero power-of-two layout alignment, found {}",
-                layout.align
-            )));
+            return Err(AccessPlanDiagnostic(
+                format!(
+                    "placed access requires a nonzero power-of-two layout alignment, found {}",
+                    layout.align
+                )
+                .into(),
+            ));
         }
         let expected = AccessFields::inaccessible(layout)?;
         if plan.layout_report_fingerprint != expected.layout_report_fingerprint
@@ -76,7 +79,7 @@ pub(crate) mod access_fields_validation {
                     return Err(AccessPlanDiagnostic(format!(
                         "structural field `{}` requires nonempty Stable operations or External read/take/write permissions with at most one read behavior",
                         entry.field
-                    )));
+                    ).into()));
                 }
                 let transfer_bytes = u64::from(transfer_width_bits / 8);
                 if byte_length == 0
@@ -91,23 +94,29 @@ pub(crate) mod access_fields_validation {
                     return Err(AccessPlanDiagnostic(format!(
                         "structural field `{}` requires a nonempty extent tiled by exact power-of-two scalar transfers and compatible alignment",
                         entry.field
-                    )));
+                    ).into()));
                 }
                 let mut placements = layout
                     .entries
                     .iter()
                     .filter(|row| row.field.as_ref() == entry.field.as_ref());
                 let (Some(row), None) = (placements.next(), placements.next()) else {
-                    return Err(AccessPlanDiagnostic(format!(
-                        "structural field `{}` requires one complete At placement",
-                        entry.field
-                    )));
+                    return Err(AccessPlanDiagnostic(
+                        format!(
+                            "structural field `{}` requires one complete At placement",
+                            entry.field
+                        )
+                        .into(),
+                    ));
                 };
                 let LayoutPlacementReport::At { offset } = row.placement else {
-                    return Err(AccessPlanDiagnostic(format!(
-                        "structural field `{}` requires one complete At placement",
-                        entry.field
-                    )));
+                    return Err(AccessPlanDiagnostic(
+                        format!(
+                            "structural field `{}` requires one complete At placement",
+                            entry.field
+                        )
+                        .into(),
+                    ));
                 };
                 validate_transfer_range(&entry.field, offset, byte_length, layout_size)?;
                 has_destructive_region |= permissions.take;
@@ -176,7 +185,7 @@ pub(crate) mod access_fields_validation {
                         return Err(AccessPlanDiagnostic(format!(
                             "destructive field `{}` overlaps structural field `{}`; one destructive unit derives one whole-snapshot take",
                             descriptor.field, region.field,
-                        )));
+                        ).into()));
                     }
                 }
             }
@@ -202,10 +211,13 @@ pub(crate) mod access_fields_validation {
                             ))
                     })
                 {
-                    return Err(AccessPlanDiagnostic(format!(
-                        "destructive structural field `{}` overlaps another accessible field",
-                        destructive.field
-                    )));
+                    return Err(AccessPlanDiagnostic(
+                        format!(
+                            "destructive structural field `{}` overlaps another accessible field",
+                            destructive.field
+                        )
+                        .into(),
+                    ));
                 }
             }
         }
@@ -247,7 +259,7 @@ pub(crate) mod access_fields_validation {
                     left.effect_footprint.end(),
                     right.effect_footprint.byte_offset(),
                     right.effect_footprint.end(),
-                )));
+                ).into()));
             }
         }
         Ok(())
@@ -266,7 +278,7 @@ pub(crate) mod access_fields_validation {
                 return Err(AccessPlanDiagnostic(format!(
                     "external field `{}` names only part of its {}-byte transfer container; a generic External write must cover the complete admitted container",
                     descriptor.field, descriptor.effect_footprint.length_bytes
-                )));
+                ).into()));
             }
         }
         Ok(())
@@ -286,7 +298,7 @@ pub(crate) mod access_fields_validation {
                 return Err(AccessPlanDiagnostic(format!(
                     "destructive field `{}` names only part of its {}-byte transfer container; expose one whole-container snapshot and project fields from the owned result",
                     destructive.field, destructive.effect_footprint.length_bytes
-                )));
+                ).into()));
             }
             if let Some(overlapping) = descriptors.iter().find(|candidate| {
                 candidate.key != destructive.key
@@ -297,7 +309,7 @@ pub(crate) mod access_fields_validation {
                 return Err(AccessPlanDiagnostic(format!(
                     "destructive field `{}` and field `{}` expose overlapping transfer containers; one destructive unit derives one whole-snapshot take",
                     destructive.field, overlapping.field
-                )));
+                ).into()));
             }
         }
         Ok(())
@@ -414,10 +426,13 @@ pub(crate) mod access_fields_validation {
             } => {
                 let permissions = AccessPermissions::from(operations);
                 if !permissions.any() {
-                    return Err(AccessPlanDiagnostic(format!(
-                        "stable field `{}` exposes no operation; use Inaccessible",
-                        entry.field
-                    )));
+                    return Err(AccessPlanDiagnostic(
+                        format!(
+                            "stable field `{}` exposes no operation; use Inaccessible",
+                            entry.field
+                        )
+                        .into(),
+                    ));
                 }
                 ValidatedEntryPolicy {
                     transfer_width_bits,
@@ -433,10 +448,13 @@ pub(crate) mod access_fields_validation {
                 exposure,
             } => {
                 if read == ExternalRead::None && !write {
-                    return Err(AccessPlanDiagnostic(format!(
-                        "external field `{}` exposes no operation; use Inaccessible",
-                        entry.field
-                    )));
+                    return Err(AccessPlanDiagnostic(
+                        format!(
+                            "external field `{}` exposes no operation; use Inaccessible",
+                            entry.field
+                        )
+                        .into(),
+                    ));
                 }
                 ValidatedEntryPolicy {
                     transfer_width_bits,
@@ -456,10 +474,13 @@ pub(crate) mod access_fields_validation {
                 exposure,
             } => {
                 if !operations.any() {
-                    return Err(AccessPlanDiagnostic(format!(
-                        "atomic field `{}` exposes no operation; use Inaccessible",
-                        entry.field
-                    )));
+                    return Err(AccessPlanDiagnostic(
+                        format!(
+                            "atomic field `{}` exposes no operation; use Inaccessible",
+                            entry.field
+                        )
+                        .into(),
+                    ));
                 }
                 ValidatedEntryPolicy {
                     transfer_width_bits,
@@ -476,10 +497,13 @@ pub(crate) mod access_fields_validation {
             || policy.transfer_width_bits > 128
             || !policy.transfer_width_bits.is_multiple_of(8)
         {
-            return Err(AccessPlanDiagnostic(format!(
-                "field `{}` transfer width {} is not a supported whole-byte width in 8..=128",
-                entry.field, policy.transfer_width_bits
-            )));
+            return Err(AccessPlanDiagnostic(
+                format!(
+                    "field `{}` transfer width {} is not a supported whole-byte width in 8..=128",
+                    entry.field, policy.transfer_width_bits
+                )
+                .into(),
+            ));
         }
         Ok(Some(policy))
     }
@@ -496,18 +520,18 @@ pub(crate) mod access_fields_validation {
             .filter(|entry| entry.field.as_ref() == field)
             .map(|entry| entry.placement);
         let Some(first) = placements.next() else {
-            return Err(AccessPlanDiagnostic(format!(
-                "access field `{field}` does not exist in the layout plan"
-            )));
+            return Err(AccessPlanDiagnostic(
+                format!("access field `{field}` does not exist in the layout plan").into(),
+            ));
         };
         let second = placements.next();
 
         let fragment = |offset, destination_lsb, source_lsb, width| {
             LogicalFieldFragment::from_layout_placement(offset, destination_lsb, source_lsb, width)
                 .ok_or_else(|| {
-                    AccessPlanDiagnostic(format!(
-                        "access field `{field}` layout bit range overflows"
-                    ))
+                    AccessPlanDiagnostic(
+                        format!("access field `{field}` layout bit range overflows").into(),
+                    )
                 })
         };
         let transfer_bytes = u64::from(transfer_width_bits / 8);
@@ -535,15 +559,15 @@ pub(crate) mod access_fields_validation {
                 width,
             } = placement
             else {
-                return Err(AccessPlanDiagnostic(format!(
-                    "access field `{field}` mixes whole and fragmented placement"
-                )));
+                return Err(AccessPlanDiagnostic(
+                    format!("access field `{field}` mixes whole and fragmented placement").into(),
+                ));
             };
             if container_width != u64::from(transfer_width_bits) {
                 return Err(AccessPlanDiagnostic(format!(
                     "access field `{}` requests a {}-bit transfer over a {container_width}-bit container",
                     field, transfer_width_bits
-                )));
+                ).into()));
             }
             if container
                 .replace(candidate)
@@ -552,17 +576,17 @@ pub(crate) mod access_fields_validation {
                 return Err(AccessPlanDiagnostic(format!(
                     "fragmented field `{}` spans multiple containers and cannot be projected through one exact access",
                     field
-                )));
+                ).into()));
             }
             if width == 0 {
-                return Err(AccessPlanDiagnostic(format!(
-                    "access field `{field}` has a zero-width bit fragment"
-                )));
+                return Err(AccessPlanDiagnostic(
+                    format!("access field `{field}` has a zero-width bit fragment").into(),
+                ));
             }
             if source_lsb.checked_add(width).is_none() {
-                return Err(AccessPlanDiagnostic(format!(
-                    "access field `{field}` source bit range overflows"
-                )));
+                return Err(AccessPlanDiagnostic(
+                    format!("access field `{field}` source bit range overflows").into(),
+                ));
             }
             let next_fragment = fragment(candidate, destination_lsb, source_lsb, width)?;
             if destination_lsb
@@ -571,7 +595,7 @@ pub(crate) mod access_fields_validation {
             {
                 return Err(AccessPlanDiagnostic(format!(
                     "access field `{field}` bit fragment extends past its {container_width}-bit container"
-                )));
+                ).into()));
             }
             if fragments_sorted
                 && let Some(prior_fragment) = fragments.last()
@@ -605,9 +629,10 @@ pub(crate) mod access_fields_validation {
                 if u128::from(pair[0].source_bit_offset) + u128::from(pair[0].width_bits)
                     > u128::from(pair[1].source_bit_offset)
                 {
-                    return Err(AccessPlanDiagnostic(format!(
-                        "access field `{field}` fragments overlap in source bit positions"
-                    )));
+                    return Err(AccessPlanDiagnostic(
+                        format!("access field `{field}` fragments overlap in source bit positions")
+                            .into(),
+                    ));
                 }
             }
             let mut by_layout: Vec<(u64, u64)> = fragments
@@ -619,9 +644,12 @@ pub(crate) mod access_fields_validation {
             }
             for pair in by_layout.windows(2) {
                 if u128::from(pair[0].0) + u128::from(pair[0].1) > u128::from(pair[1].0) {
-                    return Err(AccessPlanDiagnostic(format!(
-                        "access field `{field}` fragments overlap in destination bit positions"
-                    )));
+                    return Err(AccessPlanDiagnostic(
+                        format!(
+                            "access field `{field}` fragments overlap in destination bit positions"
+                        )
+                        .into(),
+                    ));
                 }
             }
         }
@@ -639,15 +667,15 @@ pub(crate) mod access_fields_validation {
         layout_size: u64,
     ) -> Result<(), AccessPlanDiagnostic> {
         let end = offset.checked_add(transfer_bytes).ok_or_else(|| {
-            AccessPlanDiagnostic(format!(
-                "access field `{field}` transfer byte range overflows"
-            ))
+            AccessPlanDiagnostic(
+                format!("access field `{field}` transfer byte range overflows").into(),
+            )
         })?;
         if end > layout_size {
             return Err(AccessPlanDiagnostic(format!(
                 "access field `{}` transfer at {offset}..{end} exceeds {layout_size}-byte layout",
                 field
-            )));
+            ).into()));
         }
         Ok(())
     }

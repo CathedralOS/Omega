@@ -12,7 +12,7 @@
 
 #![forbid(unsafe_code)]
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ExtentDiagnostic(pub String);
+pub struct ExtentDiagnostic(pub Box<str>);
 
 impl std::fmt::Display for ExtentDiagnostic {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -121,9 +121,9 @@ normalized_extent_identity! { TranslationCompletionFactId, "translation-completi
 normalized_extent_identity! { PeerWriteRevocationFactId, "peer-write-revocation-fact" }
 fn nonzero_identity(identity: u64, name: &str) -> Result<(), ExtentDiagnostic> {
     if identity == 0 {
-        return Err(ExtentDiagnostic(format!(
-            "normalized {name} identity cannot be zero"
-        )));
+        return Err(ExtentDiagnostic(
+            format!("normalized {name} identity cannot be zero").into(),
+        ));
     }
     Ok(())
 }

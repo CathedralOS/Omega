@@ -151,9 +151,10 @@ pub fn compose_claim_bounds<'a>(
 
 pub fn validate_committed_within_bound(bound: u64, committed: u64) -> Result<(), ExtentDiagnostic> {
     if committed > bound {
-        return Err(ExtentDiagnostic(format!(
-            "committed extent {committed} exceeds the claim's authored bound {bound}"
-        )));
+        return Err(ExtentDiagnostic(
+            format!("committed extent {committed} exceeds the claim's authored bound {bound}")
+                .into(),
+        ));
     }
     Ok(())
 }

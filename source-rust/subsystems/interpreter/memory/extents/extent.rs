@@ -14,9 +14,9 @@ pub(crate) mod diagnostic {
 
     pub(crate) fn nonzero_identity(identity: u64, name: &str) -> Result<(), ExtentDiagnostic> {
         if identity == 0 {
-            return Err(ExtentDiagnostic(format!(
-                "normalized {name} identity cannot be zero"
-            )));
+            return Err(ExtentDiagnostic(
+                format!("normalized {name} identity cannot be zero").into(),
+            ));
         }
         Ok(())
     }
@@ -275,9 +275,10 @@ impl Extent {
             let parent_length = self.length;
             return Err(OwnedPartitionError {
                 extent: self,
-                diagnostic: ExtentDiagnostic(format!(
-                    "owned subextent {offset}..{end} exceeds {parent_length}-byte parent"
-                )),
+                diagnostic: ExtentDiagnostic(
+                    format!("owned subextent {offset}..{end} exceeds {parent_length}-byte parent")
+                        .into(),
+                ),
             });
         }
 

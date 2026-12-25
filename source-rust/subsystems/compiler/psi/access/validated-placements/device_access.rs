@@ -121,13 +121,13 @@ fn checked_interval_end(
     label: &str,
 ) -> Result<u64, AccessPlanDiagnostic> {
     if length == 0 {
-        return Err(AccessPlanDiagnostic(format!(
-            "{label} requires a non-zero byte length"
-        )));
+        return Err(AccessPlanDiagnostic(
+            format!("{label} requires a non-zero byte length").into(),
+        ));
     }
     offset
         .checked_add(length)
-        .ok_or_else(|| AccessPlanDiagnostic(format!("{label} byte interval overflows")))
+        .ok_or_else(|| AccessPlanDiagnostic(format!("{label} byte interval overflows").into()))
 }
 
 /// Validate that a DMA transfer's `ConfinementReceipt` confines `grant` to its
