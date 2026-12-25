@@ -95,94 +95,34 @@ public machine linux_fs_operation_from_syscall(
 ) -> u64 {
     match is_arm64 {
         false ->
-            match number == 5u32 || number == 262u32 || number == 267u32 {
-                true -> LINUX_FS_META_QUERY,
-                false ->
-                    match number == 91u32 || number == 268u32 || number == 93u32 || number == 260u32 || number == 280u32 {
-                        true -> LINUX_FS_SET_META,
-                        false ->
-                            match number == 265u32 || number == 264u32 || number == 266u32 || number == 263u32 {
-                                true -> LINUX_FS_NAMESPACE,
-                                false ->
-                                    match number == 217u32 {
-                                        true -> LINUX_FS_GETDENTS,
-                                        false ->
-                                            match number == 258u32 {
-                                                true -> LINUX_FS_MKDIRAT,
-                                                false ->
-                                                    match number == 77u32 {
-                                                        true -> LINUX_FS_FTRUNCATE,
-                                                        false ->
-                                                            match number == 32u32 || number == 74u32 || number == 75u32 || number == 8u32 || number == 73u32 {
-                                                                true -> LINUX_FS_SYNC_SEEK_DUP,
-                                                                false ->
-                                                                    match number == 257u32 {
-                                                                        true -> LINUX_FS_OPENAT,
-                                                                        false ->
-                                                                            match number == 3u32 {
-                                                                                true -> LINUX_FS_CLOSE,
-                                                                                false ->
-                                                                                    match number == 17u32 {
-                                                                                        true -> LINUX_FS_PREAD64,
-                                                                                        false ->
-                                                                                            match number == 18u32 {
-                                                                                                true -> LINUX_FS_PWRITE64,
-                                                                                                false -> LINUX_FS_UNKNOWN
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
+            match {
+                number == 5u32 || number == 262u32 || number == 267u32 -> LINUX_FS_META_QUERY,
+                number == 91u32 || number == 268u32 || number == 93u32 || number == 260u32 || number == 280u32 -> LINUX_FS_SET_META,
+                number == 265u32 || number == 264u32 || number == 266u32 || number == 263u32 -> LINUX_FS_NAMESPACE,
+                number == 217u32 -> LINUX_FS_GETDENTS,
+                number == 258u32 -> LINUX_FS_MKDIRAT,
+                number == 77u32 -> LINUX_FS_FTRUNCATE,
+                number == 32u32 || number == 74u32 || number == 75u32 || number == 8u32 || number == 73u32 -> LINUX_FS_SYNC_SEEK_DUP,
+                number == 257u32 -> LINUX_FS_OPENAT,
+                number == 3u32 -> LINUX_FS_CLOSE,
+                number == 17u32 -> LINUX_FS_PREAD64,
+                number == 18u32 -> LINUX_FS_PWRITE64,
+                _ -> LINUX_FS_UNKNOWN
             },
         true ->
-            match number == 80u32 || number == 79u32 || number == 78u32 {
-                true -> LINUX_FS_META_QUERY,
-                false ->
-                    match number == 52u32 || number == 53u32 || number == 55u32 || number == 54u32 || number == 88u32 {
-                        true -> LINUX_FS_SET_META,
-                        false ->
-                            match number == 37u32 || number == 38u32 || number == 36u32 || number == 35u32 {
-                                true -> LINUX_FS_NAMESPACE,
-                                false ->
-                                    match number == 61u32 {
-                                        true -> LINUX_FS_GETDENTS,
-                                        false ->
-                                            match number == 34u32 {
-                                                true -> LINUX_FS_MKDIRAT,
-                                                false ->
-                                                    match number == 46u32 {
-                                                        true -> LINUX_FS_FTRUNCATE,
-                                                        false ->
-                                                            match number == 23u32 || number == 82u32 || number == 83u32 || number == 62u32 || number == 32u32 {
-                                                                true -> LINUX_FS_SYNC_SEEK_DUP,
-                                                                false ->
-                                                                    match number == 56u32 {
-                                                                        true -> LINUX_FS_OPENAT,
-                                                                        false ->
-                                                                            match number == 57u32 {
-                                                                                true -> LINUX_FS_CLOSE,
-                                                                                false ->
-                                                                                    match number == 67u32 {
-                                                                                        true -> LINUX_FS_PREAD64,
-                                                                                        false ->
-                                                                                            match number == 68u32 {
-                                                                                                true -> LINUX_FS_PWRITE64,
-                                                                                                false -> LINUX_FS_UNKNOWN
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
+            match {
+                number == 80u32 || number == 79u32 || number == 78u32 -> LINUX_FS_META_QUERY,
+                number == 52u32 || number == 53u32 || number == 55u32 || number == 54u32 || number == 88u32 -> LINUX_FS_SET_META,
+                number == 37u32 || number == 38u32 || number == 36u32 || number == 35u32 -> LINUX_FS_NAMESPACE,
+                number == 61u32 -> LINUX_FS_GETDENTS,
+                number == 34u32 -> LINUX_FS_MKDIRAT,
+                number == 46u32 -> LINUX_FS_FTRUNCATE,
+                number == 23u32 || number == 82u32 || number == 83u32 || number == 62u32 || number == 32u32 -> LINUX_FS_SYNC_SEEK_DUP,
+                number == 56u32 -> LINUX_FS_OPENAT,
+                number == 57u32 -> LINUX_FS_CLOSE,
+                number == 67u32 -> LINUX_FS_PREAD64,
+                number == 68u32 -> LINUX_FS_PWRITE64,
+                _ -> LINUX_FS_UNKNOWN
             }
     }
 }
@@ -191,68 +131,28 @@ public machine classify_linux_fs_operation(
     op_kind: u64,
     private_namespace: bool8
 ) -> AuthorityLookup {
-    match op_kind == LINUX_FS_META_QUERY {
-        true -> AuthorityLookup { known: true, classes: CLASS_FS_META_QUERY },
-        false ->
-            match op_kind == LINUX_FS_SET_META {
-                true -> AuthorityLookup { known: true, classes: CLASS_FS_META_MUTATE },
-                false ->
-                    match op_kind == LINUX_FS_NAMESPACE {
-                        true -> AuthorityLookup { known: true, classes: CLASS_FS_NAMESPACE_MUTATE },
-                        false ->
-                            match op_kind == LINUX_FS_GETDENTS {
-                                true -> AuthorityLookup { known: true, classes: CLASS_FS_DIR_ENUM },
-                                false ->
-                                    match op_kind == LINUX_FS_MKDIRAT {
-                                        true -> AuthorityLookup {
-                                                known: true,
-                                                classes: CLASS_FS_NAMESPACE_MUTATE | CLASS_FS_META_MUTATE
-                                            },
-                                        false ->
-                                            match op_kind == LINUX_FS_FTRUNCATE {
-                                                true -> AuthorityLookup { known: true, classes: CLASS_FS_CONTENT_WRITE },
-                                                false ->
-                                                    match op_kind == LINUX_FS_SYNC_SEEK_DUP {
-                                                        true -> AuthorityLookup { known: true, classes: CLASS_NONE },
-                                                        false ->
-                                                            match op_kind == LINUX_FS_OPENAT {
-                                                                true ->
-                                                                    match private_namespace {
-                                                                        false -> AuthorityLookup { known: true, classes: CLASS_ALL_FS },
-                                                                        true ->
-                                                                            AuthorityLookup {
-                                                                                known: true,
-                                                                                classes: CLASS_FS_CONTENT_READ | CLASS_FS_CONTENT_WRITE | CLASS_FS_NAMESPACE_MUTATE | CLASS_FS_META_MUTATE
-                                                                            }
-                                                                    },
-                                                                false ->
-                                                                    match !private_namespace {
-                                                                        true -> AuthorityLookup { known: false, classes: 0u64 },
-                                                                        false ->
-                                                                            match op_kind == LINUX_FS_CLOSE {
-                                                                                true -> AuthorityLookup { known: true, classes: CLASS_NONE },
-                                                                                false ->
-                                                                                    match op_kind == LINUX_FS_PREAD64 {
-                                                                                        true -> AuthorityLookup { known: true, classes: CLASS_FS_CONTENT_READ },
-                                                                                        false ->
-                                                                                            match op_kind == LINUX_FS_PWRITE64 {
-                                                                                                true ->
-                                                                                                    AuthorityLookup {
-                                                                                                        known: true,
-                                                                                                        classes: CLASS_FS_CONTENT_WRITE
-                                                                                                    },
-                                                                                                false -> AuthorityLookup { known: false, classes: 0u64 }
-                                                                                            }
-                                                                                    }
-                                                                            }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    match {
+        op_kind == LINUX_FS_META_QUERY -> AuthorityLookup { known: true, classes: CLASS_FS_META_QUERY },
+        op_kind == LINUX_FS_SET_META -> AuthorityLookup { known: true, classes: CLASS_FS_META_MUTATE },
+        op_kind == LINUX_FS_NAMESPACE -> AuthorityLookup { known: true, classes: CLASS_FS_NAMESPACE_MUTATE },
+        op_kind == LINUX_FS_GETDENTS -> AuthorityLookup { known: true, classes: CLASS_FS_DIR_ENUM },
+        op_kind == LINUX_FS_MKDIRAT -> AuthorityLookup {
+                known: true,
+                classes: CLASS_FS_NAMESPACE_MUTATE | CLASS_FS_META_MUTATE
+            },
+        op_kind == LINUX_FS_FTRUNCATE -> AuthorityLookup { known: true, classes: CLASS_FS_CONTENT_WRITE },
+        op_kind == LINUX_FS_SYNC_SEEK_DUP -> AuthorityLookup { known: true, classes: CLASS_NONE },
+        op_kind == LINUX_FS_OPENAT && !private_namespace -> AuthorityLookup { known: true, classes: CLASS_ALL_FS },
+        op_kind == LINUX_FS_OPENAT ->
+            AuthorityLookup {
+                known: true,
+                classes: CLASS_FS_CONTENT_READ | CLASS_FS_CONTENT_WRITE | CLASS_FS_NAMESPACE_MUTATE | CLASS_FS_META_MUTATE
+            },
+        !private_namespace -> AuthorityLookup { known: false, classes: 0u64 },
+        op_kind == LINUX_FS_CLOSE -> AuthorityLookup { known: true, classes: CLASS_NONE },
+        op_kind == LINUX_FS_PREAD64 -> AuthorityLookup { known: true, classes: CLASS_FS_CONTENT_READ },
+        op_kind == LINUX_FS_PWRITE64 -> AuthorityLookup { known: true, classes: CLASS_FS_CONTENT_WRITE },
+        _ -> AuthorityLookup { known: false, classes: 0u64 }
     }
 }
 
@@ -316,51 +216,26 @@ public machine classify_windows_import(
     admitted_plan_contract: bool8,
     win_op: u64
 ) -> AuthorityLookup {
-    match imports_through_pe && impl_contract_nonzero && admitted_plan_contract {
-        false -> AuthorityLookup { known: false, classes: 0u64 },
-        true ->
-            match win_op == WIN_OP_HELPER {
-                true -> AuthorityLookup { known: true, classes: CLASS_NONE },
-                false ->
-                    match win_op == WIN_OP_EXIT_PROCESS {
-                        true -> AuthorityLookup { known: true, classes: CLASS_PROCESS_TERMINATION },
-                        false ->
-                            match win_op == WIN_OP_OPEN_FILE {
-                                true -> AuthorityLookup { known: true, classes: CLASS_ALL_FS },
-                                false ->
-                                    match win_op == WIN_OP_READ_FILE {
-                                        true -> AuthorityLookup {
-                                                known: true,
-                                                classes: CLASS_FS_CONTENT_READ | CLASS_PROCESS_INPUT | CLASS_PROCESS_OUTPUT
-                                            },
-                                        false ->
-                                            match win_op == WIN_OP_WRITE_FILE {
-                                                true -> AuthorityLookup {
-                                                        known: true,
-                                                        classes: CLASS_FS_CONTENT_WRITE | CLASS_PROCESS_OUTPUT
-                                                    },
-                                                false ->
-                                                    match win_op == WIN_OP_QUERY_META {
-                                                        true -> AuthorityLookup { known: true, classes: CLASS_FS_META_QUERY },
-                                                        false ->
-                                                            match win_op == WIN_OP_CREATE_DIR {
-                                                                true ->
-                                                                    AuthorityLookup {
-                                                                        known: true,
-                                                                        classes: CLASS_FS_NAMESPACE_MUTATE | CLASS_FS_META_MUTATE
-                                                                    },
-                                                                false ->
-                                                                    match win_op == WIN_OP_DELETE_OR_RMDIR {
-                                                                        true -> AuthorityLookup { known: true, classes: CLASS_FS_NAMESPACE_MUTATE },
-                                                                        false -> AuthorityLookup { known: false, classes: 0u64 }
-                                                                    }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+    match {
+        !(imports_through_pe && impl_contract_nonzero && admitted_plan_contract) -> AuthorityLookup { known: false, classes: 0u64 },
+        win_op == WIN_OP_HELPER -> AuthorityLookup { known: true, classes: CLASS_NONE },
+        win_op == WIN_OP_EXIT_PROCESS -> AuthorityLookup { known: true, classes: CLASS_PROCESS_TERMINATION },
+        win_op == WIN_OP_OPEN_FILE -> AuthorityLookup { known: true, classes: CLASS_ALL_FS },
+        win_op == WIN_OP_READ_FILE -> AuthorityLookup {
+                known: true,
+                classes: CLASS_FS_CONTENT_READ | CLASS_PROCESS_INPUT | CLASS_PROCESS_OUTPUT
+            },
+        win_op == WIN_OP_WRITE_FILE -> AuthorityLookup {
+                known: true,
+                classes: CLASS_FS_CONTENT_WRITE | CLASS_PROCESS_OUTPUT
+            },
+        win_op == WIN_OP_QUERY_META -> AuthorityLookup { known: true, classes: CLASS_FS_META_QUERY },
+        win_op == WIN_OP_CREATE_DIR -> AuthorityLookup {
+                known: true,
+                classes: CLASS_FS_NAMESPACE_MUTATE | CLASS_FS_META_MUTATE
+            },
+        win_op == WIN_OP_DELETE_OR_RMDIR -> AuthorityLookup { known: true, classes: CLASS_FS_NAMESPACE_MUTATE },
+        _ -> AuthorityLookup { known: false, classes: 0u64 }
     }
 }
 
