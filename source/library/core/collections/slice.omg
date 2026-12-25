@@ -133,6 +133,17 @@ public machine bytes_equal(
         reaches none
         terminates by left.length - offset {
         transition {
+            left.length >= 32u64 && offset <= left.length - 32u64 ->
+                match |byte_obs|::load_u64_le(left, offset) == |byte_obs|::load_u64_le(right, offset) && |byte_obs|::load_u64_le(left, offset + 8u64) == |byte_obs|::load_u64_le(
+                        right,
+                        offset + 8u64
+                    ) && |byte_obs|::load_u64_le(left, offset + 16u64) == |byte_obs|::load_u64_le(right, offset + 16u64) && |byte_obs|::load_u64_le(
+                        left,
+                        offset + 24u64
+                    ) == |byte_obs|::load_u64_le(right, offset + 24u64) {
+                    true -> equal_step(left, right, offset + 32u64),
+                    false -> false
+                },
             left.length - offset >= 8u64 ->
                 match |byte_obs|::load_u64_le(left, offset) == |byte_obs|::load_u64_le(right, offset) {
                     true -> equal_step(left, right, offset + 8u64),
@@ -210,12 +221,48 @@ public machine bytes_compare(
         reaches none
         terminates by left.length - offset {
         transition {
-            left.length - offset >= 8u64 && |byte_obs|::load_u64_le(left, offset) == |byte_obs|::load_u64_le(right, offset) ->
-                compare_prefix(left, right, offset + 8u64, left_total, right_total),
+            left.length - offset >= 8u64 -> {
+                let left_word: u64 = |byte_obs|::load_u64_le(left, offset);
+                let right_word: u64 = |byte_obs|::load_u64_le(right, offset);
+                transition left_word == right_word {
+                    true -> compare_prefix(left, right, offset + 8u64, left_total, right_total),
+                    false -> {
+                        let shift: u64 = (|int_ops|::trailing_zeros_u64(left_word ^ right_word) as u64) & 56u64;
+                        let left_byte: u64 = (left_word >> shift) & 255u64;
+                        let right_byte: u64 = (right_word >> shift) & 255u64;
+                        match left_byte < right_byte {
+                            true -> -1i8,
+                            false -> 1i8
+                        }
+                    }
+                }
+            },
             left.length - offset >= 4u64 && |byte_obs|::load_u32_le(left, offset) == |byte_obs|::load_u32_le(right, offset) ->
                 compare_prefix(left, right, offset + 4u64, left_total, right_total),
             _ -> compare_tail_bytes(left, right, offset, left_total, right_total)
         }
+    }
+}
+
+public machine bytes_starts_with(
+    haystack: @[u8],
+    prefix: @[u8]
+) -> bool8
+    reaches none {
+    transition haystack.length < prefix.length {
+        true -> false,
+        false -> bytes_equal(@haystack[0u64..prefix.length], prefix)
+    }
+}
+
+public machine bytes_ends_with(
+    haystack: @[u8],
+    suffix: @[u8]
+) -> bool8
+    reaches none {
+    transition haystack.length < suffix.length {
+        true -> false,
+        false -> bytes_equal(@haystack[haystack.length - suffix.length..haystack.length], suffix)
     }
 }
 

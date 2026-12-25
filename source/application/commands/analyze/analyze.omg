@@ -33,6 +33,7 @@ use {cli_inspection}/control_cycles.omg;
 use {cli_inspection}/metrics/metrics.omg as report_metrics;
 use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use {omega}/language/core/collections/slice.omg as slice_ops;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {omega}/language/core/process/process_exit.omg;
@@ -6706,15 +6707,8 @@ machine copy_bytes_into(
     destination: @mutable [u8],
     index: u64
 )
-    requires source.length <= destination.length && index <= source.length
-    terminates by source.length - index {
-    transition index == source.length {
-        true -> {},
-        false -> {
-            destination[index] = source[index];
-            copy_bytes_into(source, destination, index + 1u64)
-        }
-    }
+    requires source.length <= destination.length && index <= source.length {
+    _ = |slice_ops|::copy_bytes_range(source, destination, index, index, source.length - index);
 }
 
 machine run_source_with_workspaces(

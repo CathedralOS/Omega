@@ -1,5 +1,7 @@
 // Named options over caller-supplied arguments. Pass only the tokens intended
 // for this parser. No process service, allocation or command-line splitting.
+use collections/slice.omg as slice_ops;
+
 public data OptionValue<'input> {
     case Missing;
     case Flag;
@@ -26,27 +28,7 @@ machine same_bytes(
     left: @[u8],
     right: @[u8]
 ) -> bool8 {
-    transition left.length == right.length {
-        true -> compare(left, right, left.length),
-        false -> false
-    }
-
-    machine compare(
-        left: @[u8],
-        right: @[u8],
-        remaining: u64
-    ) -> bool8
-        requires remaining <= left.length && remaining <= right.length
-        terminates by remaining {
-        transition remaining > 0 {
-            true ->
-                match left[remaining - 1] == right[remaining - 1] {
-                    true -> compare(left, right, remaining - 1),
-                    false -> false
-                },
-            false -> true
-        }
-    }
+    |slice_ops|::bytes_equal(left, right)
 }
 
 machine option_prefix(
