@@ -4,6 +4,6 @@ machine expect_one(value: u32) crashes? Trap {
     machine done() {}
     machine failed() crashes Trap { crash Trap; }
 }
-machine echo(value: u32) -> u32 crashes? Trap { value }
+public machine echo(value: u32) -> u32 crashes? Trap { value }
 machine apply<const F: Check>(value: u32) crashes? Trap { F(value) }
 machine main() crashes? Trap { apply::<expect_one>(1); }

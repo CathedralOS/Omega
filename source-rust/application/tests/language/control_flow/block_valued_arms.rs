@@ -102,25 +102,25 @@ fn a_read_after_distinct_bounded_writes_preserves_their_common_range() {
         (
             "total: u32 = 4;",
             "total: u32 = 4294967295;",
-            "main.omg:6:11",
+            "main.omg:9:11",
         ),
         (
             "    total + 1",
             "    total = 4294967295; total + 1",
-            "main.omg:6:31",
+            "main.omg:9:31",
         ),
         (
             "stock.value = 7;",
             "stock.value = 4294967295;",
-            "main.omg:12:7",
+            "main.omg:15:7",
         ),
-        ("count = 8;", "count = 4294967295;", "main.omg:33:11"),
+        ("count = 8;", "count = 4294967295;", "main.omg:36:11"),
         (
             "cell.value = 5;",
             "cell.value = 4294967295;",
-            "main.omg:45:7",
+            "main.omg:48:7",
         ),
-        ("stored = 10;", "stored = 4294967295;", "main.omg:73:28"),
+        ("stored = 10;", "stored = 4294967295;", "main.omg:76:28"),
     ] {
         assert_eq!(source.matches(old).count(), 1, "{old}");
         let (output, report) = invoke(&source.replace(old, new), &["--check"]);
@@ -136,7 +136,7 @@ fn a_read_after_distinct_bounded_writes_preserves_their_common_range() {
     assert!(!output.status.success(), "{report}");
     assert!(
         report.contains("owned storage is used after its value was transferred or consumed")
-            && report.contains("main.omg:24:15"),
+            && report.contains("main.omg:27:15"),
         "{report}"
     );
 }
