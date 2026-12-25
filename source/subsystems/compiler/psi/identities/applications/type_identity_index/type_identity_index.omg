@@ -147,6 +147,66 @@ machine token_eq(
     slice_eq(text, start, end, pat, 0u64, pat.length)
 }
 
+machine malformed_raw_value(
+    start: u64,
+    index: u64
+) -> RawValueResult
+    requires start <= index
+    ensures result.start == start && result.end == index && result.next_pos == index {
+    RawValueResult {
+        status: ERR_MALFORMED,
+        start: start,
+        end: index,
+        next_pos: index
+    }
+}
+
+machine scan_raw_value_loop(
+    text: @[u8],
+    start: u64,
+    index: u64
+) -> RawValueResult
+    requires start <= index
+    requires index <= text.length
+    ensures result.start <= result.end
+    ensures result.end <= text.length
+    ensures result.next_pos <= text.length
+    terminates by text.length - index {
+    match index >= text.length {
+        true -> malformed_raw_value(start, index),
+        false -> {
+            let byte: u8 = text[index];
+            match byte == 41u8 {
+                true -> RawValueResult {
+                        status: ERR_OK,
+                        start: start,
+                        end: index,
+                        next_pos: index + 1u64
+                    },
+                false ->
+                    match byte == 92u8 {
+                        true ->
+                            match index + 1u64 >= text.length {
+                                true -> malformed_raw_value(start, index),
+                                false -> {
+                                    let esc: u8 = text[index + 1u64];
+                                    match esc == 92u8 || esc == 40u8 || esc == 41u8 || esc == 44u8 {
+                                        true -> scan_raw_value_loop(text, start, index + 2u64),
+                                        false -> malformed_raw_value(start, index)
+                                    }
+                                }
+                            },
+                        false ->
+                            match byte == 40u8 || byte == 44u8 {
+                                true -> malformed_raw_value(start, index),
+                                false -> scan_raw_value_loop(text, start, index + 1u64)
+                            }
+                    }
+            }
+        }
+    }
+}
+
 machine scan_raw_value(
     text: @[u8],
     position: u64
@@ -156,88 +216,12 @@ machine scan_raw_value(
     ensures result.end <= text.length
     ensures result.next_pos <= text.length {
     match position >= text.length {
-        true -> RawValueResult {
-                status: ERR_MALFORMED,
-                start: position,
-                end: position,
-                next_pos: position
-            },
+        true -> malformed_raw_value(position, position),
         false ->
             match text[position] != 40u8 {
-                true -> RawValueResult {
-                        status: ERR_MALFORMED,
-                        start: position,
-                        end: position,
-                        next_pos: position
-                    },
-                false -> scan(text, position + 1u64, position + 1u64)
+                true -> malformed_raw_value(position, position),
+                false -> scan_raw_value_loop(text, position + 1u64, position + 1u64)
             }
-    }
-
-    machine scan(
-        text: @[u8],
-        start: u64,
-        index: u64
-    ) -> RawValueResult
-        requires start <= index
-        requires index <= text.length
-        ensures result.start <= result.end
-        ensures result.end <= text.length
-        ensures result.next_pos <= text.length
-        terminates by text.length - index {
-        match index >= text.length {
-            true -> RawValueResult {
-                    status: ERR_MALFORMED,
-                    start: start,
-                    end: index,
-                    next_pos: index
-                },
-            false -> {
-                let byte: u8 = text[index];
-                match byte == 41u8 {
-                    true -> RawValueResult {
-                            status: ERR_OK,
-                            start: start,
-                            end: index,
-                            next_pos: index + 1u64
-                        },
-                    false ->
-                        match byte == 92u8 {
-                            true ->
-                                match index + 1u64 >= text.length {
-                                    true -> RawValueResult {
-                                            status: ERR_MALFORMED,
-                                            start: start,
-                                            end: index,
-                                            next_pos: index
-                                        },
-                                    false -> {
-                                        let esc: u8 = text[index + 1u64];
-                                        match esc == 92u8 || esc == 40u8 || esc == 41u8 || esc == 44u8 {
-                                            true -> scan(text, start, index + 2u64),
-                                            false -> RawValueResult {
-                                                    status: ERR_MALFORMED,
-                                                    start: start,
-                                                    end: index,
-                                                    next_pos: index
-                                                }
-                                        }
-                                    }
-                                },
-                            false ->
-                                match byte == 40u8 || byte == 44u8 {
-                                    true -> RawValueResult {
-                                            status: ERR_MALFORMED,
-                                            start: start,
-                                            end: index,
-                                            next_pos: index
-                                        },
-                                    false -> scan(text, start, index + 1u64)
-                                }
-                        }
-                }
-            }
-        }
     }
 }
 

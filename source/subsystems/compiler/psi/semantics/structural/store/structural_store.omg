@@ -895,6 +895,65 @@ machine validate_stores_with_slots(
         visit_marks
     )
 
+    machine validate_one_store(
+        types: @[StructuralTypeRow],
+        types_len: u64,
+        fields: @[StructuralFieldRow],
+        decls: @[PlaceDeclRow],
+        decls_len: u64,
+        decl_slots: @[u16],
+        decl_mask: u64,
+        entry_claimed_places: @[u32],
+        entry_claims_len: u64,
+        claim_slots: @[u16],
+        claim_mask: u64,
+        store_row: StoreOpRow,
+        frames: @mutable [WalkFrame],
+        visit_marks: @mutable [u8]
+    ) -> u8
+        requires types_len <= types.length && decls_len <= decls.length
+        requires decl_slots.length > 0u64 && decl_mask == decl_slots.length - 1u64
+        requires entry_claims_len <= entry_claimed_places.length
+        requires claim_slots.length > 0u64 && claim_mask == claim_slots.length - 1u64 {
+        transition store_row.disposition == DISP_VACANT {
+            true -> STORE_OK,
+            false ->
+                match store_row.disposition != DISP_REPLACE_DISCARDABLE {
+                    true -> STORE_ERR_CANNOT_DISCARD,
+                    false -> {
+                        let place_lookup: TypeLookup = ss_decl_probe_lookup(decls, decls_len, decl_slots, decl_mask, store_row.value_place_id);
+                        transition place_lookup.unique && place_lookup.index < decls_len {
+                            false -> STORE_ERR_SOURCE_DECLARATION,
+                            true -> {
+                                let place_decl: PlaceDeclRow = decls[place_lookup.index];
+                                let has_entry_claim: bool8 = ss_claim_probe_contains(
+                                    entry_claimed_places,
+                                    entry_claims_len,
+                                    claim_slots,
+                                    claim_mask,
+                                    store_row.value_place_id
+                                );
+                                let ok: bool8 = discardable_store_value_with_scratch(
+                                    types,
+                                    types_len,
+                                    fields,
+                                    place_decl.type_id,
+                                    place_decl.multiplicity,
+                                    place_decl.has_result_claims || has_entry_claim,
+                                    frames,
+                                    visit_marks
+                                );
+                                transition !ok {
+                                    true -> STORE_ERR_CANNOT_DISCARD,
+                                    false -> STORE_OK
+                                }
+                            }
+                        }
+                    }
+                }
+        }
+    }
+
     machine loop_step(
         types: @[StructuralTypeRow],
         types_len: u64,
@@ -922,9 +981,25 @@ machine validate_stores_with_slots(
         transition store_cursor == stores_len {
             true -> STORE_OK,
             false -> {
-                let store_row: StoreOpRow = stores[store_cursor];
-                transition store_row.disposition == DISP_VACANT {
-                    true ->
+                let status: u8 = validate_one_store(
+                    types,
+                    types_len,
+                    fields,
+                    decls,
+                    decls_len,
+                    decl_slots,
+                    decl_mask,
+                    entry_claimed_places,
+                    entry_claims_len,
+                    claim_slots,
+                    claim_mask,
+                    stores[store_cursor],
+                    frames,
+                    visit_marks
+                );
+                transition status != STORE_OK {
+                    true -> status,
+                    false ->
                         loop_step(
                             types,
                             types_len,
@@ -942,59 +1017,7 @@ machine validate_stores_with_slots(
                             stores_len,
                             frames,
                             visit_marks
-                        ),
-                    false ->
-                        match store_row.disposition != DISP_REPLACE_DISCARDABLE {
-                            true -> STORE_ERR_CANNOT_DISCARD,
-                            false -> {
-                                let place_lookup: TypeLookup = ss_decl_probe_lookup(decls, decls_len, decl_slots, decl_mask, store_row.value_place_id);
-                                transition place_lookup.unique && place_lookup.index < decls_len {
-                                    false -> STORE_ERR_SOURCE_DECLARATION,
-                                    true -> {
-                                        let place_decl: PlaceDeclRow = decls[place_lookup.index];
-                                        let has_entry_claim: bool8 = ss_claim_probe_contains(
-                                            entry_claimed_places,
-                                            entry_claims_len,
-                                            claim_slots,
-                                            claim_mask,
-                                            store_row.value_place_id
-                                        );
-                                        let ok: bool8 = discardable_store_value_with_scratch(
-                                            types,
-                                            types_len,
-                                            fields,
-                                            place_decl.type_id,
-                                            place_decl.multiplicity,
-                                            place_decl.has_result_claims || has_entry_claim,
-                                            frames,
-                                            visit_marks
-                                        );
-                                        transition !ok {
-                                            true -> STORE_ERR_CANNOT_DISCARD,
-                                            false ->
-                                                loop_step(
-                                                    types,
-                                                    types_len,
-                                                    fields,
-                                                    decls,
-                                                    decls_len,
-                                                    decl_slots,
-                                                    decl_mask,
-                                                    entry_claimed_places,
-                                                    entry_claims_len,
-                                                    claim_slots,
-                                                    claim_mask,
-                                                    stores,
-                                                    store_cursor + 1u64,
-                                                    stores_len,
-                                                    frames,
-                                                    visit_marks
-                                                )
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        )
                 }
             }
         }

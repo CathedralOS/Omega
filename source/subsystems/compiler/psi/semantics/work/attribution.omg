@@ -744,6 +744,49 @@ public machine attr_map_read_slices(
         false -> read_entries(hdr, operations, edges, sparse_ops, sparse_edges, reader, bytes, 0u64, seq.value)
     }
 
+    machine read_one_entry(
+        hdr: @mutable WorkAttributionHeader,
+        operations: @mutable [|sch|::WorkAttribution],
+        edges: @mutable [|sch|::WorkAttribution],
+        sparse_ops: @mutable [SparseAttributionEntry],
+        sparse_edges: @mutable [SparseAttributionEntry],
+        reader: @mutable |rr|::RecordReader,
+        bytes: @[u8]
+    ) -> u8 {
+        let kind_r: |rr|::ReadU32Res = |rr|::rr_read_u32(reader, bytes);
+        transition kind_r.status.code != |lim|::REC_OK {
+            true -> ATTR_ERR_RECORD,
+            false -> {
+                let id_r: |rr|::ReadU64Res = |rr|::rr_read_nonzero_u64(reader, bytes);
+                transition id_r.status.code != |lim|::REC_OK {
+                    true -> ATTR_ERR_RECORD,
+                    false -> {
+                        let exec_r: |rr|::ReadU64Res = |rr|::rr_read_u64(reader, bytes);
+                        transition exec_r.status.code != |lim|::REC_OK {
+                            true -> ATTR_ERR_RECORD,
+                            false -> {
+                                let units_r: |rr|::ReadU64Res = |rr|::rr_read_u64(reader, bytes);
+                                transition units_r.status.code != |lim|::REC_OK {
+                                    true -> ATTR_ERR_RECORD,
+                                    false ->
+                                        attr_map_insert_unique_slices(
+                                            hdr,
+                                            operations,
+                                            edges,
+                                            sparse_ops,
+                                            sparse_edges,
+                                            |sch|::WorkChargeSite { kind: kind_r.value, id: id_r.value },
+                                            |sch|::WorkAttribution { executions: exec_r.value, units: units_r.value }
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     machine read_entries(
         hdr: @mutable WorkAttributionHeader,
         operations: @mutable [|sch|::WorkAttribution],
@@ -758,47 +801,14 @@ public machine attr_map_read_slices(
         requires entry_index <= total
         terminates by total - entry_index {
         transition entry_index < total {
+            false -> ATTR_OK,
             true -> {
-                let kind_r: |rr|::ReadU32Res = |rr|::rr_read_u32(reader, bytes);
-                transition kind_r.status.code != |lim|::REC_OK {
-                    true -> ATTR_ERR_RECORD,
-                    false -> {
-                        let id_r: |rr|::ReadU64Res = |rr|::rr_read_nonzero_u64(reader, bytes);
-                        transition id_r.status.code != |lim|::REC_OK {
-                            true -> ATTR_ERR_RECORD,
-                            false -> {
-                                let exec_r: |rr|::ReadU64Res = |rr|::rr_read_u64(reader, bytes);
-                                transition exec_r.status.code != |lim|::REC_OK {
-                                    true -> ATTR_ERR_RECORD,
-                                    false -> {
-                                        let units_r: |rr|::ReadU64Res = |rr|::rr_read_u64(reader, bytes);
-                                        transition units_r.status.code != |lim|::REC_OK {
-                                            true -> ATTR_ERR_RECORD,
-                                            false -> {
-                                                let st: u8 = attr_map_insert_unique_slices(
-                                                    hdr,
-                                                    operations,
-                                                    edges,
-                                                    sparse_ops,
-                                                    sparse_edges,
-                                                    |sch|::WorkChargeSite { kind: kind_r.value, id: id_r.value },
-                                                    |sch|::WorkAttribution { executions: exec_r.value, units: units_r.value }
-                                                );
-                                                transition st != ATTR_OK {
-                                                    true -> st,
-                                                    false ->
-                                                        read_entries(hdr, operations, edges, sparse_ops, sparse_edges, reader, bytes, entry_index + 1u64, total)
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                let st: u8 = read_one_entry(hdr, operations, edges, sparse_ops, sparse_edges, reader, bytes);
+                transition st != ATTR_OK {
+                    true -> st,
+                    false -> read_entries(hdr, operations, edges, sparse_ops, sparse_edges, reader, bytes, entry_index + 1u64, total)
                 }
-            },
-            false -> ATTR_OK
+            }
         }
     }
 }

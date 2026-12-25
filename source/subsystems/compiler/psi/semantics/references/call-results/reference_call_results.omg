@@ -251,6 +251,17 @@ machine earlier_public_ref_has_path(
     }
 }
 
+machine public_region_reference_valid(
+    row: PublicRegionRow,
+    actual_accesses: @[u8]
+) -> bool8 {
+    match row.is_invocation {
+        true -> row.endpoint_resolved,
+        false ->
+            row.formal_exists && (row.argument_index as u64) < actual_accesses.length && row.endpoint_resolved && actual_accesses[row.argument_index as u64] <= ACCESS_WRITE_ONLY_BORROW
+    }
+}
+
 machine public_regions_valid_and_fit(
     regions: @[PublicRegionRow],
     actual_accesses: @[u8],
@@ -265,31 +276,21 @@ machine public_regions_valid_and_fit(
         false -> true,
         true -> {
             let row: PublicRegionRow = regions[index];
-            match row.leaf_kind <= LEAF_REFERENCE && row.region_access <= ACCESS_WRITE_ONLY_BORROW {
+            let ref_ok: bool8 = row.leaf_kind != LEAF_REFERENCE || public_region_reference_valid(row, actual_accesses);
+            match row.leaf_kind <= LEAF_REFERENCE && row.region_access <= ACCESS_WRITE_ONLY_BORROW && ref_ok {
                 false -> false,
                 true ->
-                    match row.leaf_kind == LEAF_REFERENCE {
-                        false -> public_regions_valid_and_fit(regions, actual_accesses, max_buckets, index + 1u64, distinct_buckets),
-                        true -> {
-                            let valid: bool8 = match row.is_invocation {
-                                true -> row.endpoint_resolved,
+                    match row.leaf_kind != LEAF_REFERENCE {
+                        true -> public_regions_valid_and_fit(regions, actual_accesses, max_buckets, index + 1u64, distinct_buckets),
+                        false ->
+                            match earlier_public_ref_has_path(regions, index, row.dest_path_id, 0u64) {
+                                true -> public_regions_valid_and_fit(regions, actual_accesses, max_buckets, index + 1u64, distinct_buckets),
                                 false ->
-                                    row.formal_exists && (row.argument_index as u64) < actual_accesses.length && row.endpoint_resolved && actual_accesses[row.argument_index as u64] <= ACCESS_WRITE_ONLY_BORROW
-                            };
-                            match valid {
-                                false -> false,
-                                true ->
-                                    match earlier_public_ref_has_path(regions, index, row.dest_path_id, 0u64) {
-                                        true -> public_regions_valid_and_fit(regions, actual_accesses, max_buckets, index + 1u64, distinct_buckets),
-                                        false ->
-                                            match distinct_buckets < max_buckets {
-                                                false -> false,
-                                                true ->
-                                                    public_regions_valid_and_fit(regions, actual_accesses, max_buckets, index + 1u64, distinct_buckets + 1u64)
-                                            }
+                                    match distinct_buckets < max_buckets {
+                                        false -> false,
+                                        true -> public_regions_valid_and_fit(regions, actual_accesses, max_buckets, index + 1u64, distinct_buckets + 1u64)
                                     }
                             }
-                        }
                     }
             }
         }
