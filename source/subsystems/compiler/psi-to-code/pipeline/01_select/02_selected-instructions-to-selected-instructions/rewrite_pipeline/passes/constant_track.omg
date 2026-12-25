@@ -76,6 +76,7 @@ public data VregTrack [copy] {
 data ConstantTrackTable {
     rules: RewriteRules;
     initialized: bool8;
+    init_limit: u64;
     flags: |available|::ConstantFlags;
     has_live_mat_bool: bool8;
     live_mat_bool_vreg: u64;
@@ -114,26 +115,39 @@ machine mark_dirty_vreg(
 
 machine init_constant_track(
     constants: @mutable ConstantTrackTable,
-    tracks: @mutable [VregTrack]
+    tracks: @mutable [VregTrack],
+    needed: u64
 )
     requires tracks.length == MAX_REWRITE_VREGS {
-    match constants.initialized {
-        true -> {},
-        false -> init_loop(tracks, 0u64)
+    let target: u64 = match needed <= MAX_REWRITE_VREGS {
+        true -> needed,
+        false -> MAX_REWRITE_VREGS
+    };
+    let start: u64 = match constants.initialized && constants.init_limit <= MAX_REWRITE_VREGS {
+        true -> constants.init_limit,
+        false -> 0u64
+    };
+    match start < target {
+        true -> {
+            init_loop(tracks, start, target);
+            constants.init_limit = target;
+        },
+        false -> {}
     };
     constants.initialized = true;
 
     machine init_loop(
         rows: @mutable [VregTrack],
-        vreg_index: u64
+        vreg_index: u64,
+        limit: u64
     )
-        requires rows.length == MAX_REWRITE_VREGS && vreg_index <= MAX_REWRITE_VREGS
-        terminates by MAX_REWRITE_VREGS - vreg_index {
-        transition vreg_index < MAX_REWRITE_VREGS {
+        requires rows.length == MAX_REWRITE_VREGS && vreg_index <= limit && limit <= MAX_REWRITE_VREGS
+        terminates by limit - vreg_index {
+        transition vreg_index < limit {
             true -> {
                 rows[vreg_index].clean_bits = 64u8;
                 rows[vreg_index].signed_bits = 64u8;
-                init_loop(rows, vreg_index + 1u64)
+                init_loop(rows, vreg_index + 1u64, limit)
             },
             false -> {}
         }
