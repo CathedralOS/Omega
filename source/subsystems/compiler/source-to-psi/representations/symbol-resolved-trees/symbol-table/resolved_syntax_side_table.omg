@@ -1053,6 +1053,17 @@ machine bump_name_epoch(
     };
 }
 
+public machine reset_name_pool(
+    pool: @mutable NamePool
+) {
+    pool.count = 0u32;
+    pool.byte_len = 0u32;
+    pool.indexed_count = 0u32;
+    pool.indexed_byte_len = 0u32;
+    pool.index_wide = false;
+    bump_name_epoch(pool);
+}
+
 machine probe_name_text(
     pool: @NamePool,
     text: @[u8],
@@ -4265,12 +4276,7 @@ public machine init_side_table(
     resolved.selection_module = SYMBOL_NONE;
     resolved.selection_target = SYMBOL_NONE;
     resolved.primitives = |primitives|::Bindings { .. };
-    resolved.names.count = 0u32;
-    resolved.names.byte_len = 0u32;
-    resolved.names.indexed_count = 0u32;
-    resolved.names.indexed_byte_len = 0u32;
-    resolved.names.index_wide = false;
-    bump_name_epoch(@mutable resolved.names);
+    reset_name_pool(@mutable resolved.names);
     match resolved.cold_dirty != 0u64 {
         true -> {
             let dirty_end: u64 = match (resolved.cold_dirty_end as u64) <= MAX_SYMBOLS {

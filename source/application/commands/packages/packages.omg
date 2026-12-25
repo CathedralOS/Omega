@@ -721,7 +721,7 @@ machine account_opened_file_valid(
                         false -> false,
                         true -> {
                             let length: u64 = meta.length as u64;
-                            transition length <= MAX_TREE_BYTES && scratch.byte_count <= MAX_TREE_BYTES - length && scratch.file_count < MAX_TREE_ENTRIES {
+                            match length <= MAX_TREE_BYTES && scratch.byte_count <= MAX_TREE_BYTES - length && scratch.file_count < MAX_TREE_ENTRIES {
                                 false -> false,
                                 true -> {
                                     scratch.file_count = scratch.file_count + 1u64;

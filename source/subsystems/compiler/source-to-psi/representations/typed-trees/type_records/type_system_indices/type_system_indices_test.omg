@@ -1210,3 +1210,31 @@ public machine test_typed_reset_clears_the_active_page()
         planted == 0
     }
 }
+
+// Repeated init_for_symbols resets must invalidate selection_names hash buckets
+// by bumping the NamePool epoch (including u16 wraparound) and resetting index_wide,
+// so cumulative Build selections across reused Stage 03 workspaces never exhaust
+// or collide with stale entries in the 4,096-slot small bucket table.
+public machine test_selection_names_reset_bumps_epoch_across_reuses()
+    satisfies TypeSystemIndicesTests::run
+    crashes? Trap {
+    mutable typed: |side|::TypedSyntaxSideTable;
+    |side|::init_for_symbols(@mutable typed, 8u64);
+    require_true(typed.selection_names.epoch == 1u16 && !typed.selection_names.index_wide);
+    require_true(|symbols|::intern_name(@mutable typed.selection_names, "alpha") == 1u32);
+    require_true(|symbols|::intern_name(@mutable typed.selection_names, "beta") == 2u32);
+
+    typed.selection_names.index_wide = true;
+    |side|::init_for_symbols(@mutable typed, 8u64);
+    require_true(typed.selection_names.epoch == 2u16 && !typed.selection_names.index_wide);
+    require_true(typed.selection_names.count == 0u32 && typed.selection_names.byte_len == 0u32);
+    require_true(|symbols|::intern_name(@mutable typed.selection_names, "gamma") == 1u32);
+    require_true(|symbols|::intern_name(@mutable typed.selection_names, "alpha") == 2u32);
+    require_true(|symbols|::intern_name(@mutable typed.selection_names, "gamma") == 1u32);
+
+    typed.selection_names.epoch = 65535u16;
+    |side|::init_for_symbols(@mutable typed, 8u64);
+    require_true(typed.selection_names.epoch == 1u16 && typed.selection_names.count == 0u32);
+    require_true(|symbols|::intern_name(@mutable typed.selection_names, "fresh") == 1u32);
+    require_true(|symbols|::intern_name(@mutable typed.selection_names, "gamma") == 2u32);
+}
