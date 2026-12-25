@@ -111,18 +111,38 @@ machine eval_path_segments_loop(
                                     let base_ty: u64 = |idx|::unwrap_ref_type_loop(stypes, cur_type, 8u64);
                                     let next_ty: u64 = |st|::lookup_field_target_type(vm, base_ty, accumulator, dec.value.field_index);
                                     let next_p: |st|::PathKey = |st|::path_append(accumulator, |st|::SEG_KIND_FIELD, dec.value.field_index as u64);
-                                    eval_path_segments_loop(reader, semantic, stypes, vm, next_p, next_ty, remaining - 1u64)
+                                    match |st|::path_is_valid(@next_p) {
+                                        true -> eval_path_segments_loop(reader, semantic, stypes, vm, next_p, next_ty, remaining - 1u64),
+                                        false -> PathRead {
+                                                status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                                                path: |st|::invalid_path(),
+                                                type_id: cur_type
+                                            }
+                                    }
                                 },
                                 2u8 -> {
                                     let next_ty: u64 = |idx|::lookup_elem_target_type(stypes, cur_type);
                                     let next_p: |st|::PathKey = |st|::path_append(accumulator, |st|::SEG_KIND_INDEX, dec.value.u64_a);
-                                    eval_path_segments_loop(reader, semantic, stypes, vm, next_p, next_ty, remaining - 1u64)
+                                    match |st|::path_is_valid(@next_p) {
+                                        true -> eval_path_segments_loop(reader, semantic, stypes, vm, next_p, next_ty, remaining - 1u64),
+                                        false -> PathRead {
+                                                status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                                                path: |st|::invalid_path(),
+                                                type_id: cur_type
+                                            }
+                                    }
                                 },
                                 3u8 -> {
                                     let next_ty: u64 = |idx|::unwrap_ref_type_loop(stypes, cur_type, 1u64);
                                     eval_path_segments_loop(reader, semantic, stypes, vm, accumulator, next_ty, remaining - 1u64)
                                 },
-                                4u8 -> eval_path_segments_loop(reader, semantic, stypes, vm, accumulator, cur_type, remaining - 1u64),
+                                // Concrete storage path evaluation cannot ignore FixedByteRange (4),
+                                // RepresentationView (8), or AllElements (10) without aliasing an ancestor.
+                                4u8 -> PathRead {
+                                        status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                                        path: |st|::invalid_path(),
+                                        type_id: cur_type
+                                    },
                                 6u8 -> {
                                     let got: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, dec.value.u64_a);
                                     match got.found {
@@ -134,16 +154,39 @@ machine eval_path_segments_loop(
                                         true -> {
                                             let next_ty: u64 = |idx|::lookup_elem_target_type(stypes, cur_type);
                                             let next_p: |st|::PathKey = |st|::path_append(accumulator, |st|::SEG_KIND_INDEX, got.val.lo);
-                                            eval_path_segments_loop(reader, semantic, stypes, vm, next_p, next_ty, remaining - 1u64)
+                                            match |st|::path_is_valid(@next_p) {
+                                                true -> eval_path_segments_loop(reader, semantic, stypes, vm, next_p, next_ty, remaining - 1u64),
+                                                false ->
+                                                    PathRead {
+                                                        status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                                                        path: |st|::invalid_path(),
+                                                        type_id: cur_type
+                                                    }
+                                            }
                                         }
                                     }
                                 },
                                 7u8 -> {
                                     let next_p: |st|::PathKey = |st|::path_append(accumulator, |st|::SEG_KIND_CASE, dec.value.u64_a);
-                                    eval_path_segments_loop(reader, semantic, stypes, vm, next_p, cur_type, remaining - 1u64)
+                                    match |st|::path_is_valid(@next_p) {
+                                        true -> eval_path_segments_loop(reader, semantic, stypes, vm, next_p, cur_type, remaining - 1u64),
+                                        false -> PathRead {
+                                                status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                                                path: |st|::invalid_path(),
+                                                type_id: cur_type
+                                            }
+                                    }
                                 },
-                                8u8 -> eval_path_segments_loop(reader, semantic, stypes, vm, accumulator, cur_type, remaining - 1u64),
-                                10u8 -> eval_path_segments_loop(reader, semantic, stypes, vm, accumulator, cur_type, remaining - 1u64),
+                                8u8 -> PathRead {
+                                        status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                                        path: |st|::invalid_path(),
+                                        type_id: cur_type
+                                    },
+                                10u8 -> PathRead {
+                                        status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                                        path: |st|::invalid_path(),
+                                        type_id: cur_type
+                                    },
                                 _ -> PathRead {
                                         status: |codec|::CODEC_ERR_INVALID_TAG,
                                         path: accumulator,
@@ -186,7 +229,7 @@ machine eval_operand_path(
                     true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                     false -> count.status
                 },
-                path: |st|::empty_path(),
+                path: |st|::invalid_path(),
                 type_id: start_type
             },
         count.value == 0u32 -> PathRead {

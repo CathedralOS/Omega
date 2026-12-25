@@ -515,6 +515,7 @@ machine charge_exit(
                 2u8 -> |schedule|::TERM_RETURN,
                 4u8 -> |schedule|::TERM_CRASH,
                 13u8 -> |schedule|::TERM_RETURN_UNIT,
+                17u8 -> |schedule|::TERM_EXTERNAL_COMPLETION,
                 18u8 -> |schedule|::TERM_RETURN_STRUCTURAL,
                 19u8 -> |schedule|::TERM_INVOKE_NO_NORMAL,
                 20u8 -> |schedule|::TERM_ELIMINATE_EMPTY,

@@ -71,6 +71,7 @@ public data RunEvent [copy] {
     case CompleteUnit;
     case CompleteNonUnit;
     case ExternalExit(code: i32);
+    case ExternalCompletion(boundary_id: u64, kind: u8, code: i32);
     case Crashed(cause: u8);
     case WorkExhausted(site: |schedule|::WorkChargeSite, work_used: u64, remaining_units: u64, required_units: u64, schedule_marker: u64);
     case Unavailable;
@@ -1493,8 +1494,7 @@ machine exec_with_requests_mode(
                     ),
                 site.tag == 35u8 && ((vm.provider_count == 0u64 && vm.host_adapter_count == 0u64) || site.crossing || (vm.host_adapter_count == 0u64 && site.place != 0u64)) ->
                     yield_op(RunEvent::SynchronizationRefused),
-                site.tag != 35u8 && (!use_indexed || site.tag == 93u8 || site.tag == 131u8) && !|idx|::admitted_operation(site, semantic, machines) ->
-                    yield_op(RunEvent::SynchronizationRefused),
+                site.tag != 35u8 && !use_indexed && !|idx|::admitted_operation(site, semantic, machines) -> yield_op(RunEvent::SynchronizationRefused),
                 _ -> {
                     let charged_fast: bool8 = charge_unit_fast(vm, site.identity);
                     transition charged_fast {
@@ -1677,6 +1677,156 @@ machine validate_boundary_outcome(
     }
 }
 
+machine copy_out_buf_slice_left(
+    buffer: @mutable [u8],
+    source_offset: u64,
+    byte_count: u64,
+    cursor: u64
+)
+    requires cursor <= byte_count && source_offset <= buffer.length && byte_count <= buffer.length - source_offset
+    terminates by byte_count - cursor {
+    transition cursor >= byte_count {
+        true -> {},
+        false -> {
+            buffer[cursor] = buffer[source_offset + cursor];
+            copy_out_buf_slice_left(buffer, source_offset, byte_count, cursor + 1u64)
+        }
+    }
+}
+
+machine prepare_posix_write_slice(
+    vm: @mutable |st|::InterpreterState,
+    staged_len: u64,
+    is_slice_op: bool8,
+    scalar_count: u64
+) -> bool8 {
+    transition is_slice_op && scalar_count == 3u64 {
+        false -> true,
+        true -> {
+            let tmp_sc_after: @[|vals|::ScalarVal] = |st|::opt_as_slice::<|vals|::ScalarVal>(@vm.tmp_scalars);
+            transition tmp_sc_after.length >= 3u64 {
+                false -> false,
+                true -> {
+                    let off_val: |vals|::ScalarVal = tmp_sc_after[1u64];
+                    let len_val: |vals|::ScalarVal = tmp_sc_after[2u64];
+                    let range_int_ok: bool8 = off_val.tag == |vals|::VAL_INT && off_val.hi == 0u64 && !|vals|::is_negative_val(off_val) && len_val.tag == |vals|::VAL_INT
+                        && len_val.hi == 0u64 && !|vals|::is_negative_val(len_val);
+                    let off: u64 = off_val.lo;
+                    let sub_len: u64 = len_val.lo;
+                    transition @mutable vm.out_buf.inner {
+                        |st|::OptionalBufferInner::Empty ->
+                            match range_int_ok && staged_len == 0u64 && off == 0u64 && sub_len == 0u64 {
+                                true -> {
+                                    vm.out_len = 0u64;
+                                    true
+                                },
+                                false -> false
+                            },
+                        |st|::OptionalBufferInner::Live { buffer } -> {
+                            let out_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable buffer);
+                            transition range_int_ok && off <= staged_len && sub_len <= staged_len - off && staged_len <= out_mut.length && off <= out_mut.length
+                                    && sub_len <= out_mut.length - off {
+                                false -> false,
+                                true -> {
+                                    match off > 0u64 {
+                                        true -> copy_out_buf_slice_left(out_mut, off, sub_len, 0u64),
+                                        false -> {}
+                                    };
+                                    vm.out_len = sub_len;
+                                    true
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine publish_posix_write_count(
+    vm: @mutable |st|::InterpreterState,
+    has_sres: bool8,
+    sres_id: u64,
+    sres_ty: |places|::ScalarTypeWire,
+    write_len: u64
+) -> bool8 {
+    transition has_sres {
+        false -> true,
+        true -> {
+            transition sres_ty.tag == |places|::SCALAR_INTEGER && |vals|::is_supported_int_carrier(sres_ty.sub_tag, sres_ty.width_bits) {
+                false -> false,
+                true -> {
+                    let count_val: |vals|::ScalarVal = |vals|::int_val_from_type(sres_ty, write_len, 0u64);
+                    count_val.tag == |vals|::VAL_INT && |vals|::int_fits_in(|vals|::u64_val(write_len), sres_ty.sub_tag, sres_ty.width_bits) && |st|::frame_set_scalar(
+                        vm,
+                        sres_id,
+                        count_val
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine exec_posix_write_fd(
+    semantic: @[u8],
+    vm: @mutable |st|::InterpreterState,
+    is_slice_op: bool8,
+    scalar_count: u64,
+    structural_count: u64,
+    has_sres: bool8,
+    sres_id: u64,
+    sres_ty: |places|::ScalarTypeWire
+) -> OpOutcome {
+    let arity_ok: bool8 = structural_count == 1u64 && ((scalar_count == 1u64) || (is_slice_op && scalar_count == 3u64));
+    let tmp_pl_ro: @[|st|::PlaceBinding] = |st|::opt_as_slice::<|st|::PlaceBinding>(@vm.tmp_places);
+    let tmp_sc_ro: @[|vals|::ScalarVal] = |st|::opt_as_slice::<|vals|::ScalarVal>(@vm.tmp_scalars);
+    transition arity_ok && tmp_pl_ro.length >= 1u64 && tmp_sc_ro.length >= scalar_count {
+        false -> yield_op(RunEvent::Malformed { code: 102u8 }),
+        true -> {
+            let fd_val: |vals|::ScalarVal = tmp_sc_ro[0u64];
+            let fd_int_ok: bool8 = fd_val.tag == |vals|::VAL_INT && fd_val.hi == 0u64 && !|vals|::is_negative_val(fd_val);
+            transition fd_int_ok {
+                false -> yield_op(RunEvent::Malformed { code: 102u8 }),
+                true -> {
+                    let fd: u64 = fd_val.lo;
+                    transition fd == 1u64 || fd == 2u64 {
+                        false -> yield_op(RunEvent::Unavailable),
+                        true -> {
+                            let place_arg: |st|::PlaceBinding = tmp_pl_ro[0u64];
+                            transition |st|::stage_place_bytes_to_out(semantic, vm, place_arg, false) {
+                                false -> yield_op(RunEvent::Malformed { code: 102u8 }),
+                                true -> {
+                                    let staged_len: u64 = vm.out_len;
+                                    transition prepare_posix_write_slice(vm, staged_len, is_slice_op, scalar_count) {
+                                        false -> {
+                                            vm.out_len = 0u64;
+                                            yield_op(RunEvent::Malformed { code: 102u8 })
+                                        },
+                                        true -> {
+                                            let write_len: u64 = vm.out_len;
+                                            let result_ok: bool8 = publish_posix_write_count(vm, has_sres, sres_id, sres_ty, write_len);
+                                            transition result_ok && |st|::record_stream_output(vm, fd as i64, write_len) {
+                                                false -> yield_op(RunEvent::Malformed { code: 102u8 }),
+                                                true ->
+                                                    match fd == 1u64 {
+                                                        true -> yield_op(RunEvent::WriteStdout { length: write_len }),
+                                                        false -> yield_op(RunEvent::WriteStderr { length: write_len })
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Exact BoundaryCall dispatch:
 // 1. Installed checked provider machine (`vm.provider_machines`), if present.
 // 2. Host-installed boundary adapter slot (`vm.host_adapter_*`), keyed strictly
@@ -1839,6 +1989,17 @@ machine exec_boundary_call_op(
                                                 }
                                             }
                                         },
+                                        host_kind == |bounds|::HOST_BOUNDARY_POSIX_WRITE_FD || host_kind == |bounds|::HOST_BOUNDARY_POSIX_WRITE_SLICE_FD ->
+                                            exec_posix_write_fd(
+                                                semantic,
+                                                vm,
+                                                host_kind == |bounds|::HOST_BOUNDARY_POSIX_WRITE_SLICE_FD,
+                                                counts.scalars,
+                                                counts.structural,
+                                                has_sres,
+                                                sres_id,
+                                                sres_ty
+                                            ),
                                         host_kind == |bounds|::HOST_BOUNDARY_STDIN_READ_LINE -> {
                                             transition counts.structural >= 1u64 && arg0_place_id != 0u64 {
                                                 false -> yield_op(RunEvent::Malformed { code: 103u8 }),
@@ -2709,6 +2870,90 @@ machine continue_cleanup_actions(
     }
 }
 
+machine decode_i32_bits(
+    raw_lo: u64
+) -> i32 {
+    let masked: u64 = raw_lo & 4294967295u64;
+    match masked <= 2147483647u64 {
+        true -> masked as i32,
+        false -> 0i32 - ((4294967295u64 - masked) as i32) - 1i32
+    }
+}
+
+machine exec_external_completion(
+    reader: @mutable |wire|::WireReader,
+    semantic: @[u8],
+    summary: @|mi|::ModuleSummary,
+    catalog_bufs: @|st|::CatalogBuffers,
+    vm: @mutable |st|::InterpreterState,
+    fidx: u64
+) -> OpOutcome
+    requires fidx < |dyn|::len::<|st|::CallFrame>(@vm.frames) {
+    let edge_id: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
+    let boundary_id: |wire|::ReadU64Result = match edge_id.status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(reader, semantic),
+        false -> |wire|::ReadU64Result { status: edge_id.status, value: 0u64 }
+    };
+    let kind_tag: |wire|::ReadU8Result = match boundary_id.status == |codec|::CODEC_OK {
+        true -> |wire|::read_u8(reader, semantic),
+        false -> |wire|::ReadU8Result { status: boundary_id.status, value: 0u8 }
+    };
+    let arg_count: |wire|::ReadU32Result = match kind_tag.status == |codec|::CODEC_OK && kind_tag.value == |st|::EXTERNAL_COMPLETION_PROCESS_EXIT {
+        true -> |wire|::read_u32(reader, semantic),
+        false -> |wire|::ReadU32Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u32 }
+    };
+    let arg_id: |wire|::ReadU64Result = match arg_count.status == |codec|::CODEC_OK && arg_count.value == 1u32 {
+        true -> |wire|::read_id(reader, semantic),
+        false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u64 }
+    };
+    let struct_count: |wire|::ReadU32Result = match arg_id.status == |codec|::CODEC_OK {
+        true -> |wire|::read_u32(reader, semantic),
+        false -> |wire|::ReadU32Result { status: arg_id.status, value: 0u32 }
+    };
+    let frontier_status: u8 = match struct_count.status == |codec|::CODEC_OK && struct_count.value == 0u32 {
+        true -> |machine_body|::skip_counted_ids(reader, semantic),
+        false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL
+    };
+    let obligations_status: u8 = match frontier_status == |codec|::CODEC_OK {
+        true -> |machine_body|::skip_counted_ids(reader, semantic),
+        false -> frontier_status
+    };
+    let bcount: u64 = summary.counts.boundary_machine_count;
+    let boundary_rows: @[|st|::CatalogBoundaryRow] = |st|::catalog_boundary_machines(catalog_bufs);
+    transition obligations_status == |codec|::CODEC_OK && bcount <= boundary_rows.length {
+        false -> yield_op(RunEvent::Malformed { code: 134u8 }),
+        true -> {
+            let bl: |bounds|::BoundaryLookup = |bounds|::find_boundary_row(|st|::catalog_boundary_machines_prefix(catalog_bufs, bcount), boundary_id.value);
+            let actual: |st|::ScalarLookupResult = |st|::frame_get_scalar(vm, arg_id.value);
+            let is_i32: bool8 = actual.found && actual.val.tag == |vals|::VAL_INT && actual.val.sign == |places|::INT_WIRE_SIGNED && actual.val.width_bits == 32u16;
+            transition bl.found && bl.index < bcount && bl.index < boundary_rows.length && boundary_rows[bl.index].completion == |access_calling|::BOUNDARY_COMPLETION_PROCESS_EXIT
+                    && is_i32 {
+                false -> yield_op(RunEvent::Malformed { code: 134u8 }),
+                true -> {
+                    let providers_ro: @[u64] = |st|::opt_as_slice::<u64>(@vm.provider_machines);
+                    let provider_bound: bool8 = vm.provider_count == bcount && bl.index < providers_ro.length && providers_ro[bl.index] != 0u64;
+                    transition provider_bound {
+                        true -> yield_op(RunEvent::Unavailable),
+                        false -> {
+                            transition |st|::admits_external_completion_vm(vm, boundary_id.value, kind_tag.value) {
+                                false -> yield_op(RunEvent::SynchronizationRefused),
+                                true -> {
+                                    let frames_ro: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
+                                    let machine_id: u64 = frames_ro[fidx].machine_id;
+                                    let block_id: u64 = frames_ro[fidx].block_id;
+                                    let return_code: i32 = decode_i32_bits(actual.val.lo);
+                                    |st|::record_external_completion(vm, machine_id, block_id, edge_id.value, boundary_id.value, kind_tag.value, return_code);
+                                    yield_op(RunEvent::ExternalCompletion { boundary_id: boundary_id.value, kind: kind_tag.value, code: return_code })
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // ============================================================================
 // Terminator execution
 // ============================================================================
@@ -3000,6 +3245,29 @@ machine exec_terminator_mode(
                                                 false -> yield_op(RunEvent::Malformed { code: 136u8 })
                                             }
                                     }
+                                },
+                                // 17: ExternalCompletion
+                                17u8 -> exec_external_completion(@mutable reader, semantic, summary, catalog_bufs, vm, fidx),
+                                // 20: EliminateEmpty — checked storage path has no admitted value;
+                                // reaching it signals invalid input or an engine invariant violation.
+                                20u8 -> {
+                                    let edge_s: u8 = |wire|::read_id(@mutable reader, semantic).status;
+                                    let place_id: |wire|::ReadU64Result = match edge_s == |codec|::CODEC_OK {
+                                        true -> |wire|::read_id(@mutable reader, semantic),
+                                        false -> |wire|::ReadU64Result { status: edge_s, value: 0u64 }
+                                    };
+                                    let pl: |st|::PlaceLookupResult = |st|::frame_get_place(vm, place_id.value);
+                                    let pr: |paths|::PathRead = match place_id.status == |codec|::CODEC_OK && pl.found {
+                                        true -> |paths|::eval_structural_path(@mutable reader, semantic, stypes, vm, pl.binding.type_id),
+                                        false ->
+                                            |paths|::PathRead {
+                                                status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                                                path: |st|::invalid_path(),
+                                                type_id: 0u64
+                                            }
+                                    };
+                                    let _ignored: u8 = pr.status;
+                                    yield_op(RunEvent::Malformed { code: 134u8 })
                                 },
                                 // 21: PrivilegeExit
                                 21u8 -> yield_op(RunEvent::Unavailable),

@@ -60,4 +60,6 @@ machine build(
     _ = builder.tests.group::<|owned_provider_tests|::OwnedProviderEngineTests::run, |etest|::with_engine_bufs>();
     let dispatch_tests: TestGroup = builder.tests.group::<|etest|::EngineTests::dispatch, |etest|::with_engine_bufs>();
     TestGroup::tag(dispatch_tests, "psisync");
+    let ops_safety_tests: TestGroup = builder.tests.group::<|etest|::EngineTests::ops_safety, |etest|::with_engine_bufs>();
+    TestGroup::tag(ops_safety_tests, "ops_safety");
 }
