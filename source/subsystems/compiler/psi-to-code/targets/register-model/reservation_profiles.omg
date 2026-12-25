@@ -210,48 +210,74 @@ public machine validate_register_reservation_profile(
         requires out_len <= reserved_out.length && overlay_index <= active_overlays.length
         terminates by active_overlays.length - overlay_index {
         transition overlay_index < active_overlays.length {
+            false -> finalize(enc, scratch, reserved_out, out_len, profile_name, active_overlays, active_name_pool, target, physical_identity),
             true -> {
-                let nr: |rv|::SliceRange = active_overlays[overlay_index];
-                transition nr.start <= nr.end && nr.end <= active_name_pool.length {
-                    true -> {
-                        let nm: @[u8] = active_name_pool[nr.start..nr.end];
-                        let found: u64 = find_reservation_by_name(nm, model_reservations, model_name_pool, 0u64);
-                        transition found >= model_reservations.length {
-                            true -> fail_res(RES_PROF_ERR_UNKNOWN_OVERLAY, overlay_index),
-                            false -> {
-                                let ur: |rv|::SliceRange = model_reservations[found].units;
-                                transition ur.start <= ur.end && ur.end <= model_unit_pool.length {
-                                    true -> {
-                                        let app: AppendU16Result = append_u16_slice(reserved_out, out_len, model_unit_pool[ur.start..ur.end], 0u64);
-                                        transition !app.ok {
-                                            true -> fail_res(RES_PROF_ERR_BUFFER_TOO_SMALL, overlay_index),
-                                            false ->
-                                                collect_units(
-                                                    enc,
-                                                    scratch,
-                                                    reserved_out,
-                                                    app.next_len,
-                                                    profile_name,
-                                                    active_overlays,
-                                                    active_name_pool,
-                                                    target,
-                                                    physical_identity,
-                                                    model_reservations,
-                                                    model_name_pool,
-                                                    model_unit_pool,
-                                                    overlay_index + 1u64
-                                                )
-                                        }
-                                    },
-                                    false -> fail_res(RES_PROF_ERR_BUFFER_TOO_SMALL, overlay_index)
+                let step: AppendU16Result = append_overlay_units(
+                    reserved_out,
+                    out_len,
+                    active_overlays[overlay_index],
+                    active_name_pool,
+                    model_reservations,
+                    model_name_pool,
+                    model_unit_pool
+                );
+                transition {
+                    step.ok ->
+                        collect_units(
+                            enc,
+                            scratch,
+                            reserved_out,
+                            step.next_len,
+                            profile_name,
+                            active_overlays,
+                            active_name_pool,
+                            target,
+                            physical_identity,
+                            model_reservations,
+                            model_name_pool,
+                            model_unit_pool,
+                            overlay_index + 1u64
+                        ),
+                    step.next_len == 0u64 -> fail_res(RES_PROF_ERR_UNKNOWN_OVERLAY, overlay_index),
+                    _ -> fail_res(RES_PROF_ERR_BUFFER_TOO_SMALL, overlay_index)
+                }
+            }
+        }
+    }
+
+    machine append_overlay_units(
+        reserved_out: @mutable [u16],
+        out_len: u64,
+        nr: |rv|::SliceRange,
+        active_name_pool: @[u8],
+        model_reservations: @[|rm|::RegisterReservationOverlay],
+        model_name_pool: @[u8],
+        model_unit_pool: @[u16]
+    ) -> AppendU16Result
+        requires out_len <= reserved_out.length
+        ensures !result.ok || result.next_len <= reserved_out.length {
+        transition {
+            nr.start > nr.end || nr.end > active_name_pool.length -> AppendU16Result { ok: false, next_len: 0u64 },
+            _ -> {
+                let nm: @[u8] = active_name_pool[nr.start..nr.end];
+                let found: u64 = find_reservation_by_name(nm, model_reservations, model_name_pool, 0u64);
+                transition {
+                    found >= model_reservations.length -> AppendU16Result { ok: false, next_len: 0u64 },
+                    _ -> {
+                        let ur: |rv|::SliceRange = model_reservations[found].units;
+                        transition {
+                            ur.start > ur.end || ur.end > model_unit_pool.length -> AppendU16Result { ok: false, next_len: 1u64 },
+                            _ -> {
+                                let app: AppendU16Result = append_u16_slice(reserved_out, out_len, model_unit_pool[ur.start..ur.end], 0u64);
+                                match app.ok {
+                                    true -> app,
+                                    false -> AppendU16Result { ok: false, next_len: 1u64 }
                                 }
                             }
                         }
-                    },
-                    false -> fail_res(RES_PROF_ERR_UNKNOWN_OVERLAY, overlay_index)
+                    }
                 }
-            },
-            false -> finalize(enc, scratch, reserved_out, out_len, profile_name, active_overlays, active_name_pool, target, physical_identity)
+            }
         }
     }
 
@@ -269,41 +295,33 @@ public machine validate_register_reservation_profile(
         requires raw_len <= reserved_out.length {
         let dedup_len: u64 = |rv|::sort_dedup_u16(reserved_out, raw_len);
         let w0: |cb|::WriteResult = |id|::encode_native_target(scratch, 0u64, target);
-        transition !w0.ok {
+        let w1: |cb|::WriteResult = match w0.ok {
+            true -> |cb|::write_bytes(scratch, w0.next_pos, @physical_identity[..]),
+            false -> w0
+        };
+        let w2: |cb|::WriteResult = match w1.ok {
+            true -> |id|::encode_string(scratch, w1.next_pos, profile_name),
+            false -> w1
+        };
+        let w3: |cb|::WriteResult = match w2.ok {
+            true -> |cb|::write_u64(scratch, w2.next_pos, active_overlays.length),
+            false -> w2
+        };
+        let w4: |cb|::WriteResult = encode_overlay_names(scratch, w3, active_overlays, active_name_pool, 0u64);
+        let w5: |cb|::WriteResult = match w4.ok {
+            true -> |id|::encode_u16_list(scratch, w4.next_pos, @reserved_out[0u64..dedup_len]),
+            false -> w4
+        };
+        transition !w5.ok || w5.next_pos > scratch.length {
             true -> fail_res(RES_PROF_ERR_BUFFER_TOO_SMALL, 0u64),
             false -> {
-                let w1: |cb|::WriteResult = |cb|::write_bytes(scratch, w0.next_pos, @physical_identity[..]);
-                transition !w1.ok {
-                    true -> fail_res(RES_PROF_ERR_BUFFER_TOO_SMALL, 0u64),
-                    false -> {
-                        let w2: |cb|::WriteResult = |id|::encode_string(scratch, w1.next_pos, profile_name);
-                        transition !w2.ok {
-                            true -> fail_res(RES_PROF_ERR_BUFFER_TOO_SMALL, 0u64),
-                            false -> {
-                                let w3: |cb|::WriteResult = |cb|::write_u64(scratch, w2.next_pos, active_overlays.length);
-                                let w4: |cb|::WriteResult = encode_overlay_names(scratch, w3, active_overlays, active_name_pool, 0u64);
-                                transition !w4.ok {
-                                    true -> fail_res(RES_PROF_ERR_BUFFER_TOO_SMALL, 0u64),
-                                    false -> {
-                                        let w5: |cb|::WriteResult = |id|::encode_u16_list(scratch, w4.next_pos, @reserved_out[0u64..dedup_len]);
-                                        transition !w5.ok || w5.next_pos > scratch.length {
-                                            true -> fail_res(RES_PROF_ERR_BUFFER_TOO_SMALL, 0u64),
-                                            false -> {
-                                                let domain: [u8; 47] = "omega.register-reservation-profile-identity.v1\0";
-                                                let dig: [u8; 32] = |id|::domain_digest(enc, @domain[..], @scratch[0u64..w5.next_pos]);
-                                                ReservationProfileResult {
-                                                    error: RES_PROF_OK,
-                                                    bad_overlay_index: 0u64,
-                                                    reserved_count: dedup_len,
-                                                    identity: dig
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                let domain: [u8; 47] = "omega.register-reservation-profile-identity.v1\0";
+                let dig: [u8; 32] = |id|::domain_digest(enc, @domain[..], @scratch[0u64..w5.next_pos]);
+                ReservationProfileResult {
+                    error: RES_PROF_OK,
+                    bad_overlay_index: 0u64,
+                    reserved_count: dedup_len,
+                    identity: dig
                 }
             }
         }

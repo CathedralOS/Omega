@@ -489,7 +489,6 @@
 60 source/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/calling/fixed_activation.omg
 52 source/subsystems/compiler/psi-to-code/representations/target-operations/target-vocabulary/publication.omg
 60 source/subsystems/compiler/psi-to-code/targets/calling-conventions/host_operations.omg
-56 source/subsystems/compiler/psi-to-code/targets/calling-conventions/layout/aggregate_layout.omg
 72 source/subsystems/compiler/psi-to-code/targets/calling-conventions/layout/terminal_layout.omg
 64 source/subsystems/compiler/psi-to-code/targets/calling-conventions/plans.omg
 64 source/subsystems/compiler/psi-to-code/targets/calling-conventions/plans/boundary_application.omg
@@ -508,16 +507,11 @@
 64 source/subsystems/compiler/psi-to-code/targets/register-environment/register_environment.omg
 84 source/subsystems/compiler/psi-to-code/targets/register-model/constraint_catalog.omg
 76 source/subsystems/compiler/psi-to-code/targets/register-model/derived_rows.omg
-52 source/subsystems/compiler/psi-to-code/targets/register-model/reservation_profiles.omg
-52 source/subsystems/compiler/psi-to-code/targets/runtime-abi/host/host_numeric.omg
 68 source/subsystems/compiler/psi-to-code/targets/runtime-abi/host/windows_provider.omg
-52 source/subsystems/compiler/psi-to-code/targets/target-aarch64/entry/callback_geometry.omg
 56 source/subsystems/compiler/psi-to-code/targets/target-aarch64/entry/generated_entry.omg
 60 source/subsystems/compiler/psi-to-code/targets/target-aarch64/inspection/inspection.omg
-52 source/subsystems/compiler/psi-to-code/targets/target-aarch64/model/form_effects.omg
 80 source/subsystems/compiler/psi-to-code/targets/target-aarch64/model/saturating_forms.omg
 84 source/subsystems/compiler/psi-to-code/targets/target-x86_64/entry/generated_entry.omg
-56 source/subsystems/compiler/psi-to-code/targets/target-x86_64/entry/write_line.omg
 76 source/subsystems/compiler/psi-to-code/targets/target-x86_64/inspection/instruction_bytes.omg
 60 source/subsystems/compiler/psi-to-code/targets/target-x86_64/model/catalog_and_effects.omg
 64 source/subsystems/compiler/psi-to-code/targets/target-x86_64/model/physical_model.omg

@@ -198,40 +198,32 @@ public machine evaluate_conventional_sum_layout(
                 true -> fail_sum(map_geom_error(gres.error)),
                 false -> {
                     let hdr: |geom|::ConventionalSumHeader = gres.header;
-                    transition hdr.storage.byte_size > 4294967295u64 || hdr.storage.byte_alignment > 65535u64 || hdr.tag_byte_offset > 4294967295u64
-                            || hdr.tag.byte_size > 4294967295u64 || hdr.tag.byte_alignment > 65535u64 || hdr.payload_byte_offset > 4294967295u64 {
-                        true -> fail_sum(AGG_LAYOUT_ERR_SIZE_OVERFLOW),
-                        false -> {
-                            transition hdr.common_offset_count != common_shapes.length || gres.total_case_offsets != all_case_shapes.length {
-                                true -> fail_sum(AGG_LAYOUT_ERR_INCONSISTENT_GEOMETRY),
+                    transition {
+                        hdr.storage.byte_size > 4294967295u64 || hdr.storage.byte_alignment > 65535u64 || hdr.tag_byte_offset > 4294967295u64 || hdr.tag.byte_size > 4294967295u64 || hdr.tag.byte_alignment > 65535u64 || hdr.payload_byte_offset > 4294967295u64 ->
+                            fail_sum(AGG_LAYOUT_ERR_SIZE_OVERFLOW),
+                        hdr.common_offset_count != common_shapes.length || gres.total_case_offsets != all_case_shapes.length ->
+                            fail_sum(AGG_LAYOUT_ERR_INCONSISTENT_GEOMETRY),
+                        _ -> {
+                            let e1: u8 = pack_native_fields(common_shapes, @scratch_common_offs[0u64..common_shapes.length], out_common_fields, 0u64);
+                            transition e1 != AGG_LAYOUT_OK {
+                                true -> fail_sum(e1),
                                 false -> {
-                                    let e1: u8 = pack_native_fields(common_shapes, @scratch_common_offs[0u64..common_shapes.length], out_common_fields, 0u64);
-                                    transition e1 != AGG_LAYOUT_OK {
-                                        true -> fail_sum(e1),
-                                        false -> {
-                                            let e2: u8 = pack_native_fields(
-                                                all_case_shapes,
-                                                @scratch_case_offs[0u64..all_case_shapes.length],
-                                                out_case_fields,
-                                                0u64
-                                            );
-                                            transition e2 != AGG_LAYOUT_OK {
-                                                true -> fail_sum(e2),
-                                                false ->
-                                                    ConventionalSumLayoutHeader {
-                                                        error: AGG_LAYOUT_OK,
-                                                        shape: |voc|::shape_integer(hdr.storage.byte_size as u32, hdr.storage.byte_alignment as u16),
-                                                        tag_byte_offset: hdr.tag_byte_offset as u32,
-                                                        tag_shape: |voc|::shape_integer(hdr.tag.byte_size as u32, hdr.tag.byte_alignment as u16),
-                                                        payload_byte_offset: hdr.payload_byte_offset as u32,
-                                                        common_count: hdr.common_offset_count,
-                                                        case_count: hdr.case_count,
-                                                        total_case_fields: gres.total_case_offsets,
-                                                        discriminant: hdr.discriminant,
-                                                        has_case_tag_values: hdr.has_case_tag_values == true
-                                                    }
+                                    let e2: u8 = pack_native_fields(all_case_shapes, @scratch_case_offs[0u64..all_case_shapes.length], out_case_fields, 0u64);
+                                    transition e2 != AGG_LAYOUT_OK {
+                                        true -> fail_sum(e2),
+                                        false ->
+                                            ConventionalSumLayoutHeader {
+                                                error: AGG_LAYOUT_OK,
+                                                shape: |voc|::shape_integer(hdr.storage.byte_size as u32, hdr.storage.byte_alignment as u16),
+                                                tag_byte_offset: hdr.tag_byte_offset as u32,
+                                                tag_shape: |voc|::shape_integer(hdr.tag.byte_size as u32, hdr.tag.byte_alignment as u16),
+                                                payload_byte_offset: hdr.payload_byte_offset as u32,
+                                                common_count: hdr.common_offset_count,
+                                                case_count: hdr.case_count,
+                                                total_case_fields: gres.total_case_offsets,
+                                                discriminant: hdr.discriminant,
+                                                has_case_tag_values: hdr.has_case_tag_values == true
                                             }
-                                        }
                                     }
                                 }
                             }

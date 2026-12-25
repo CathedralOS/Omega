@@ -968,45 +968,27 @@ public machine trapping_byte_size(
                         }
                     },
                     false -> {
-                        transition operation == TRAP_OP_MULTIPLY {
-                            true -> {
-                                transition {
-                                    narrow -> 4u16,
-                                    signed -> 5u16,
-                                    _ -> 4u16
-                                }
-                            },
-                            false -> {
-                                transition operation == TRAP_OP_DIVIDE || operation == TRAP_OP_REMAINDER {
-                                    true -> {
-                                        let ovf: u16 = match carrier == |sat|::SAT_CARRIER_I64 {
-                                            true -> 4u16,
-                                            false -> {
-                                                match signed && narrow {
-                                                    true -> 3u16,
-                                                    false -> 0u16
-                                                }
-                                            }
-                                        };
-                                        let remaining: u16 = match operation == TRAP_OP_REMAINDER {
-                                            true -> 1u16,
+                        transition {
+                            operation == TRAP_OP_MULTIPLY && !narrow && signed -> 5u16,
+                            operation == TRAP_OP_MULTIPLY -> 4u16,
+                            operation == TRAP_OP_DIVIDE || operation == TRAP_OP_REMAINDER -> {
+                                let ovf: u16 = match carrier == |sat|::SAT_CARRIER_I64 {
+                                    true -> 4u16,
+                                    false ->
+                                        match signed && narrow {
+                                            true -> 3u16,
                                             false -> 0u16
-                                        };
-                                        3u16 + ovf + remaining
-                                    },
-                                    false -> {
-                                        transition operation == TRAP_OP_SHIFT_RIGHT {
-                                            true -> 4u16,
-                                            false -> {
-                                                match narrow {
-                                                    true -> 7u16,
-                                                    false -> 8u16
-                                                }
-                                            }
                                         }
-                                    }
-                                }
-                            }
+                                };
+                                let remaining: u16 = match operation == TRAP_OP_REMAINDER {
+                                    true -> 1u16,
+                                    false -> 0u16
+                                };
+                                3u16 + ovf + remaining
+                            },
+                            operation == TRAP_OP_SHIFT_RIGHT -> 4u16,
+                            narrow -> 7u16,
+                            _ -> 8u16
                         }
                     }
                 }

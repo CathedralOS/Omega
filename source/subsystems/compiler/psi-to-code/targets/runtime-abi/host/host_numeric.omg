@@ -320,21 +320,17 @@ public machine parse_host_long(
                                 true -> accumulator.end_pos,
                                 false -> 0u64
                             };
-                            match end_offset >= bytes.length {
-                                true -> HostLongParseResult { valid: false, value: 0i64, end_offset: 0u64 },
-                                false ->
-                                    match (!negative && accumulator.mag <= I64_MAX_U64) || (negative && accumulator.mag <= I64_MIN_MAG_U64) {
-                                        false -> HostLongParseResult { valid: false, value: 0i64, end_offset: 0u64 },
-                                        true ->
-                                            HostLongParseResult {
-                                                valid: true,
-                                                value: match accumulator.consumed_any {
-                                                    true -> signed_from_mag(accumulator.mag, negative),
-                                                    false -> 0i64
-                                                },
-                                                end_offset: end_offset
-                                            }
-                                    }
+                            transition {
+                                end_offset >= bytes.length -> HostLongParseResult { valid: false, value: 0i64, end_offset: 0u64 },
+                                !((!negative && accumulator.mag <= I64_MAX_U64) || (negative && accumulator.mag <= I64_MIN_MAG_U64)) ->
+                                    HostLongParseResult { valid: false, value: 0i64, end_offset: 0u64 },
+                                _ -> {
+                                    let val: i64 = match accumulator.consumed_any {
+                                        true -> signed_from_mag(accumulator.mag, negative),
+                                        false -> 0i64
+                                    };
+                                    HostLongParseResult { valid: true, value: val, end_offset: end_offset }
+                                }
                             }
                         }
                     }
