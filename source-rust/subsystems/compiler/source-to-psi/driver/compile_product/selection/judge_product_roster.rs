@@ -160,8 +160,8 @@ mod tests {
 
     fn binding(slot: &str, symbol: SymbolId) -> SideTableRootBinding {
         SideTableRootBinding {
-            slot: slot.to_owned(),
-            implementation: slot.to_owned(),
+            slot: Box::from(slot),
+            implementation: Box::from(slot),
             implementation_symbol: symbol,
             source_span: None,
         }

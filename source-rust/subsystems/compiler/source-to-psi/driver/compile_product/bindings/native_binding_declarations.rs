@@ -32,7 +32,7 @@ pub(in super::super) enum NativeBindingOrigin {
     },
     Captured {
         source: crate::declaration_selection::NativeBindingSource,
-        requirement_identity: String,
+        requirement_identity: Box<str>,
         service_declaration: [u8; 32],
     },
 }
@@ -325,11 +325,8 @@ impl<'syntax> BoundaryServices<'syntax> {
                 None => qualified,
             });
         }
-        resolved.applied_identity = Some(format!(
-            "{}<{}>",
-            resolved.identity(),
-            identities.join(", ")
-        ));
+        resolved.applied_identity =
+            Some(format!("{}<{}>", resolved.identity(), identities.join(", ")).into_boxed_str());
         Ok(())
     }
 
@@ -642,7 +639,7 @@ pub enum AppliedRequirementOperand {
 pub struct ResolvedRequirement {
     arguments: Vec<SourceSpan>, // Canonical callback declaration spans; compared on duplicate-binding checks regardless of import alias.
     pub applied_operands: Vec<AppliedRequirementOperand>, // Ordered static arguments applied to a generic native requirement.
-    applied_identity: Option<String>, // Populated only when static callback arguments were applied.
+    applied_identity: Option<Box<str>>, // Populated only when static callback arguments were applied.
     pub requirement: BoundaryRequirement,
     pub member: symbol_resolved_trees::side_table::SymbolId,
     pub is_generic: bool,
@@ -817,7 +814,7 @@ pub(in super::super) fn collect_captured_from_side_tables(
             source_span: source_text::SourceSpan::default(),
             origin: NativeBindingOrigin::Captured {
                 source: captured.source.clone(),
-                requirement_identity: captured.requirement_identity.clone(),
+                requirement_identity: Box::from(captured.requirement_identity.as_str()),
                 service_declaration: captured.service_declaration,
             },
         });

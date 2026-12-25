@@ -516,7 +516,7 @@ pub(in super::super) fn compile_product_for_extent_target(
         && let Some(binding) = prepared_product.root_bindings.iter().find(|binding| {
             selected_binding
                 .as_ref()
-                .is_none_or(|selected| binding.slot == selected.slot)
+                .is_none_or(|selected| binding.slot.as_ref() == selected.slot.as_str())
         }) {
         Some(
             crate::driver::side_table_pipeline::entry_specialization_for_symbol(
@@ -1773,7 +1773,7 @@ pub(in super::super) fn compile_product_for_extent_target(
             ]);
         };
         exports.push(LoweredExport {
-            declaration_path: export.declaration_path.to_string(),
+            declaration_path: export.declaration_path.clone(),
             target: export.target,
             machine,
         });
@@ -2070,7 +2070,7 @@ pub(in super::super) fn compile_product_for_extent_target(
                 span.span,
                 symbols::SymbolKind::Machine,
             );
-            Some((binding.slot.clone(), machine_id, retained))
+            Some((binding.slot.to_string(), machine_id, retained))
         })
         .collect();
     let entry_arrivals =
@@ -2318,7 +2318,7 @@ pub(in super::super) fn compile_product_for_extent_target(
     let Ok(unsafe_services) = unsafe_services;
     let started_admission = Instant::now();
     let mut settled_reaches: Vec<super::super::SettledTargetReach> = Vec::new();
-    let settled_admissions: Vec<(String, Result<(), Vec<Diagnostic>>)> = match &unsafe_services {
+    let settled_admissions: Vec<(Box<str>, Result<(), Vec<Diagnostic>>)> = match &unsafe_services {
         Ok(unsafe_services) => {
             let inputs = DependencyAdmissionInputs {
                 summary: &summary,
@@ -2334,9 +2334,9 @@ pub(in super::super) fn compile_product_for_extent_target(
                 .map(|&target| match inputs.admit_with_reaches(&[target]) {
                     Ok(reaches) => {
                         settled_reaches.extend(reaches);
-                        (target.to_owned(), Ok(()))
+                        (Box::from(target), Ok(()))
                     }
-                    Err(diagnostics) => (target.to_owned(), Err(diagnostics)),
+                    Err(diagnostics) => (Box::from(target), Err(diagnostics)),
                 })
                 .collect()
         }

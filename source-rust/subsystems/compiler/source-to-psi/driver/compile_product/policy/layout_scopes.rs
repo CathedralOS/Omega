@@ -235,7 +235,7 @@ mod tests {
                 manifest_identity,
                 relative_source,
                 package_owner: None,
-                installed_root,
+                installed_root: installed_root.into_boxed_path(),
                 source_digest: digest,
             }),
             layout: None,
@@ -258,8 +258,8 @@ mod tests {
             &sources,
             LayoutRoots {
                 entries: &[SideTableRootBinding {
-                    slot: "linux_x86_64::ProgramEntry".to_owned(),
-                    implementation: "app::main".to_owned(),
+                    slot: Box::from("linux_x86_64::ProgramEntry"),
+                    implementation: Box::from("app::main"),
                     implementation_symbol: entry_sym,
                     source_span: None,
                 }],
@@ -291,8 +291,8 @@ mod tests {
             &sources,
             LayoutRoots {
                 entries: &[SideTableRootBinding {
-                    slot: "unqualified_slot".to_owned(),
-                    implementation: "app::main".to_owned(),
+                    slot: Box::from("unqualified_slot"),
+                    implementation: Box::from("app::main"),
                     implementation_symbol: entry_sym,
                     source_span: None,
                 }],

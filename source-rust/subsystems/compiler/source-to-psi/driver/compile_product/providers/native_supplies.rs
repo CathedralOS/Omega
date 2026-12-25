@@ -12,7 +12,7 @@ pub(in super::super) fn validate_foreign_crash_routes(
 ) -> Result<(), Vec<Diagnostic>> {
     let functions = exports
         .iter()
-        .map(|export| (export.machine, export.declaration_path.as_str()));
+        .map(|export| (export.machine, export.declaration_path.as_ref()));
     let callbacks = data.iter().flat_map(|object| {
         object
             .relocations
@@ -142,7 +142,7 @@ pub(in super::super) fn seal_function_field_services(
                     return Err(invalid("captured native service commitment changed"));
                 }
                 *service_declaration = sealed.commitment();
-                *requirement_identity = selection.resolved.identity().to_owned();
+                *requirement_identity = Box::from(selection.resolved.identity());
             }
         }
     }
@@ -345,7 +345,7 @@ pub(in super::super) fn native_supply_selection(
             if *commitment != service_declaration {
                 return Err("captured native service commitment changed".into());
             }
-            (source.clone(), requirement_identity.clone())
+            (source.clone(), requirement_identity.to_string())
         }
         NativeBindingOrigin::Local { request, author } => {
             let mut matching = formations

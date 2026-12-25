@@ -9,19 +9,19 @@ use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableParameterOccurrence {
     pub ordinal: usize, // Zero-based index into the arrival requirement's formal parameter list.
-    pub name: String,   // Declared formal name from frozen `SyntaxTrees`.
+    pub name: Box<str>, // Declared formal name from frozen `SyntaxTrees`.
 }
 
 /// Source-free bound entry shape projected from frozen `SyntaxTrees`,
 /// `ResolvedSideTable`, and `SourceMap`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SideTableBoundCallableShape {
-    pub slot: String, // Target-qualified entry slot `<owner>::<slot_name>`.
+    pub slot: Box<str>, // Target-qualified entry slot `<owner>::<slot_name>`.
     pub arrival_description: &'static str, // Human-readable arrival contract summary for errors.
     pub source_span: Option<source_text::SourceSpan>, // Build binding site, if any.
     pub implementation_symbol: SymbolId, // Stage 02 symbol of the bound entry machine.
     pub semantic_schema_symbol: SymbolId, // Stage 02 symbol of the owning arrival boundary trait.
-    pub requirement_name: String, // Method name on the arrival trait (e.g. `run`, `start`).
+    pub requirement_name: Box<str>, // Method name on the arrival trait (e.g. `run`, `start`).
     pub visible_parameters: Vec<SideTableParameterOccurrence>, // Host-supplied parameters in slot order.
     pub address_model: Option<semantic_vocabulary::ScalarAddressModel>, // Target address width carrier.
 }
@@ -142,7 +142,7 @@ pub fn bound_program_entry_shapes_from_side_tables(
                 let parameter = syntax.tables.items.state_parameter(parameter_handle);
                 visible_parameters.push(SideTableParameterOccurrence {
                     ordinal,
-                    name: parameter.name.as_str(syntax).to_owned(),
+                    name: Box::from(parameter.name.as_str(syntax)),
                 });
             }
             let arrival_description = if slot.visible_parameters.is_empty() {
@@ -191,7 +191,7 @@ pub fn bound_program_entry_shapes_from_side_tables(
                 source_span: binding.source_span,
                 implementation_symbol: binding.implementation_symbol,
                 semantic_schema_symbol,
-                requirement_name: requirement_signature.name.as_str(syntax).to_owned(),
+                requirement_name: Box::from(requirement_signature.name.as_str(syntax)),
                 visible_parameters,
                 address_model: profile.address_model.clone(),
             })
@@ -476,7 +476,7 @@ mod tests {
                     manifest_identity,
                     relative_source,
                     package_owner: None,
-                    installed_root,
+                    installed_root: installed_root.into_boxed_path(),
                     source_digest: digest,
                 }),
                 layout: None,
@@ -492,14 +492,14 @@ mod tests {
         let impl_symbol = SymbolId::new(42).expect("non-zero symbol id");
         let bindings = vec![
             SideTableRootBinding {
-                slot: "macos_arm64::ProgramEntry".to_owned(),
-                implementation: "app::main".to_owned(),
+                slot: Box::from("macos_arm64::ProgramEntry"),
+                implementation: Box::from("app::main"),
                 implementation_symbol: impl_symbol,
                 source_span: None,
             },
             SideTableRootBinding {
-                slot: "linux_x86_64::CliEntry".to_owned(),
-                implementation: "app::cli_main".to_owned(),
+                slot: Box::from("linux_x86_64::CliEntry"),
+                implementation: Box::from("app::cli_main"),
                 implementation_symbol: impl_symbol,
                 source_span: None,
             },
@@ -515,12 +515,12 @@ mod tests {
         )
         .expect("both core and physical arrivals should project cleanly");
         assert_eq!(shapes.len(), 2);
-        assert_eq!(shapes[0].requirement_name, "run");
+        assert_eq!(shapes[0].requirement_name.as_ref(), "run");
         assert!(shapes[0].visible_parameters.is_empty());
-        assert_eq!(shapes[1].requirement_name, "start");
+        assert_eq!(shapes[1].requirement_name.as_ref(), "start");
         assert_eq!(shapes[1].visible_parameters.len(), 1);
         assert_eq!(shapes[1].visible_parameters[0].ordinal, 0);
-        assert_eq!(shapes[1].visible_parameters[0].name, "argc");
+        assert_eq!(shapes[1].visible_parameters[0].name.as_ref(), "argc");
 
         let mut erased = bindings[0].clone();
         erased.implementation_symbol = resolved
@@ -544,8 +544,8 @@ mod tests {
         );
 
         let bad_binding = vec![SideTableRootBinding {
-            slot: "unknown::ProgramEntry".to_owned(),
-            implementation: "app::main".to_owned(),
+            slot: Box::from("unknown::ProgramEntry"),
+            implementation: Box::from("app::main"),
             implementation_symbol: impl_symbol,
             source_span: None,
         }];

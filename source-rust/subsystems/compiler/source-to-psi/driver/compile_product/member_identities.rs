@@ -174,8 +174,8 @@ pub(super) fn applied_owner_application(
     files: &SourceMap,
     owner_span: SourceSpan,
     owner_name: &str,
-    applied_lifetimes: &[String],
-    applied_types: &[String],
+    applied_lifetimes: &[Box<str>],
+    applied_types: &[Box<str>],
 ) -> Result<Vec<u8>, String> {
     let nominal = nominal_name(files, owner_span, owner_name, false)?;
     if applied_lifetimes.is_empty() && applied_types.is_empty() {
@@ -202,8 +202,8 @@ pub(super) fn case_identities(
     files: &SourceMap,
     owner: &DataDefinition,
     variant: &DataVariant,
-    applied_lifetimes: &[String],
-    applied_types: &[String],
+    applied_lifetimes: &[Box<str>],
+    applied_types: &[Box<str>],
 ) -> Result<CaseIdentities, String> {
     let name = owner.name.as_str(&program.ast);
     let span = owner.name.source_span();
@@ -228,9 +228,9 @@ pub(super) fn field_identities(
     owner: &DataDefinition,
     variant: Option<&DataVariant>,
     field: &DataField,
-    applied_lifetimes: &[String],
-    applied_types: &[String],
-    substituted_type: Option<String>,
+    applied_lifetimes: &[Box<str>],
+    applied_types: &[Box<str>],
+    substituted_type: Option<Box<str>>,
 ) -> Result<FieldIdentities, String> {
     let name = owner.name.as_str(&program.ast);
     let span = owner.name.source_span();
@@ -244,7 +244,7 @@ pub(super) fn field_identities(
         None => format!("{path}::{}", field.name.as_str(&program.ast)),
     };
     let mut qualified_type = match substituted_type {
-        Some(encoded) => encoded,
+        Some(encoded) => encoded.into_string(),
         None => member_type(
             program,
             files,
@@ -343,7 +343,7 @@ fn canonical_opaque_type_identity(
         Type(TypeReferenceHandle),
         Finish,
         Text(&'static str),
-        Length(String),
+        Length(Box<str>),
     }
     let syntax = &program.ast;
     let types = &syntax.type_references;
@@ -416,7 +416,7 @@ fn canonical_opaque_type_identity(
                 length,
             } => {
                 result.push('[');
-                pending.push(Part::Length(length.display_name(syntax)));
+                pending.push(Part::Length(length.display_name(syntax).into_boxed_str()));
                 pending.push(Part::Type(*element_type));
             }
             TypeReferenceNode::Constrained { base_type, .. } => {

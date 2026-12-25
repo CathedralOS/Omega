@@ -60,12 +60,19 @@ fn a_claimed_native_binding_is_a_layout_root_on_its_own_target() {
     )
     .unwrap();
     for scope in &scopes {
-        assert_eq!(scope.checks_subject, scope.target == "windows_x86_64");
+        assert_eq!(
+            scope.checks_subject,
+            scope.target.as_ref() == "windows_x86_64"
+        );
         let roots = scope.entry_declarations.contains(&subject)
             && scope.entry_declarations.contains(&requirement);
-        assert_eq!(roots, scope.target == "macos_arm64", "{scopes:?}");
+        assert_eq!(roots, scope.target.as_ref() == "macos_arm64", "{scopes:?}");
     }
-    assert!(scopes.iter().any(|scope| scope.target == "macos_arm64"));
+    assert!(
+        scopes
+            .iter()
+            .any(|scope| scope.target.as_ref() == "macos_arm64")
+    );
 }
 
 #[test]
@@ -100,7 +107,7 @@ fn a_target_override_only_shadows_the_matching_provider_application() {
         |symbol, path: &str, application: Option<&str>| SideTableProviderSelectionIdentity {
             symbol: SymbolId::new(symbol).unwrap(),
             path: path.into(),
-            application: application.map(str::to_owned),
+            application: application.map(Box::from),
             application_graph: None,
         };
     let output = |application, provider, target| SideTableProviderSelection {
@@ -141,13 +148,13 @@ fn a_target_override_only_shadows_the_matching_provider_application() {
     .unwrap();
     let linux = scopes
         .iter()
-        .find(|scope| scope.target == "linux_x86_64")
+        .find(|scope| scope.target.as_ref() == "linux_x86_64")
         .unwrap();
     assert!(!linux.checks_subject);
     assert_eq!(linux.providers, [replacement, defaults[1].clone()]);
     let mac = scopes
         .iter()
-        .find(|scope| scope.target == "macos_arm64")
+        .find(|scope| scope.target.as_ref() == "macos_arm64")
         .unwrap();
     assert!(mac.checks_subject);
     assert_eq!(mac.providers, defaults);
@@ -181,5 +188,5 @@ fn a_target_override_only_shadows_the_matching_provider_application() {
     )
     .unwrap();
     assert_eq!(scopes.len(), 1);
-    assert_eq!(scopes[0].target, "macos_arm64");
+    assert_eq!(scopes[0].target.as_ref(), "macos_arm64");
 }

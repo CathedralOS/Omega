@@ -92,7 +92,7 @@ impl DependencyAdmissionInputs<'_> {
             )?;
             reaches.push(super::super::SettledTargetReach {
                 identity,
-                target: target.to_owned(),
+                target: Box::from(target),
                 demand_roots: outcome.demand_roots,
                 selected_requirements: outcome.selected_requirements,
                 selected_covered_by_entries: outcome.selected_covered_by_entries,
@@ -118,7 +118,7 @@ impl SideTableCompiledProduct {
             && let Some((_, verdict)) = self
                 .settled_admissions
                 .iter()
-                .find(|(settled, _)| settled == target)
+                .find(|(settled, _)| settled.as_ref() == *target)
         {
             return verdict.clone();
         }
@@ -144,7 +144,7 @@ impl SideTableCompiledProduct {
         if let Some((_, verdict)) = self
             .settled_admissions
             .iter()
-            .find(|(settled, _)| settled == target)
+            .find(|(settled, _)| settled.as_ref() == target)
         {
             return verdict.clone();
         }
@@ -161,12 +161,12 @@ impl SideTableCompiledProduct {
         match result {
             Ok(reaches) => {
                 self.settled_reaches.extend(reaches);
-                self.settled_admissions.push((target.to_owned(), Ok(())));
+                self.settled_admissions.push((Box::from(target), Ok(())));
                 Ok(())
             }
             Err(diagnostics) => {
                 self.settled_admissions
-                    .push((target.to_owned(), Err(diagnostics.clone())));
+                    .push((Box::from(target), Err(diagnostics.clone())));
                 Err(diagnostics)
             }
         }
@@ -176,7 +176,7 @@ impl SideTableCompiledProduct {
     pub fn settled_target_reach(&self, target: &str) -> Option<&super::super::SettledTargetReach> {
         self.settled_reaches
             .iter()
-            .find(|reach| reach.target == target)
+            .find(|reach| reach.target.as_ref() == target)
     }
 
     /// Returns `true` when any lowered machine in `self.psi` contains an
@@ -344,18 +344,18 @@ impl CompletedProductSource {
         inputs: &ProductSourceInputs<'_>,
         review_package: bool,
     ) -> Self {
-        let deployments: Vec<String> = if !inputs.calling_targets.is_empty() {
+        let deployments: Vec<Box<str>> = if !inputs.calling_targets.is_empty() {
             inputs
                 .calling_targets
                 .iter()
                 .copied()
-                .map(str::to_owned)
+                .map(Box::from)
                 .collect()
         } else {
             inputs
                 .targets
                 .iter()
-                .map(|target| target.name.to_owned())
+                .map(|target| Box::from(target.name))
                 .collect()
         };
         let numeric_supports: Vec<language_core::float_operations::NumericTargetCapabilities> =
@@ -470,7 +470,7 @@ impl CompletedProductSource {
         if !self
             .deployments
             .iter()
-            .any(|deployment| deployment == target)
+            .any(|deployment| deployment.as_ref() == target)
         {
             return Err(vec![
                 Diagnostic::error(format!(

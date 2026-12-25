@@ -62,7 +62,7 @@ pub struct SourceEntryContract {
     pub manifest_identity: &'static str, // Target manifest identity folded into `source_digest`.
     pub relative_source: &'static str,   // Expected path relative to `installed_root`.
     pub package_owner: Option<semantic_vocabulary::PackageKeyIdentity>, // `None` for toolchain contracts.
-    pub installed_root: std::path::PathBuf, // Installed package root that must contain the file.
+    pub installed_root: Box<std::path::Path>, // Installed package root that must contain the file.
     pub source_digest: [u8; 32], // Exact content + manifest digest authenticating the file.
 }
 
@@ -72,7 +72,7 @@ impl SourceEntryContract {
     // Build-scoped copy or impostor file can never spoof a physical entry trait.
     pub(crate) fn owns(&self, file: &source_admission::SourceFile) -> bool {
         file.package_identity == self.package_owner
-            && file.package_root == self.installed_root
+            && file.package_root.as_path() == self.installed_root.as_ref()
             && file.path.strip_prefix(&file.package_root).ok()
                 == Some(std::path::Path::new(self.relative_source))
             && file.resolution_stratum == source_admission::SourceResolutionStratum::Base
@@ -95,7 +95,7 @@ impl SourceEntryContract {
         relative: &str,
     ) -> bool {
         file.package_identity == self.package_owner
-            && file.package_root == self.installed_root
+            && file.package_root.as_path() == self.installed_root.as_ref()
             && file.path.strip_prefix(&file.package_root).ok()
                 == Some(std::path::Path::new(relative))
             && file.resolution_stratum == source_admission::SourceResolutionStratum::Base
@@ -144,7 +144,7 @@ mod tests {
     fn entry_custody_requires_the_designated_package_file_and_product_occurrence() {
         let mut contract = SourceEntryContract {
             package_owner: None,
-            installed_root: "/installed/system".into(),
+            installed_root: Box::from(std::path::Path::new("/installed/system")),
             manifest_identity: "target::entry",
             relative_source: "target/entry.omg",
             source_digest: source_provenance::entry_contract_digest(
@@ -156,7 +156,7 @@ mod tests {
         let mut file = SourceFile {
             source_id: source_text::SourceId(0),
             path: contract.installed_root.join(contract.relative_source),
-            package_root: contract.installed_root.clone(),
+            package_root: contract.installed_root.to_path_buf(),
             package_identity: None,
             dependency_scope: DependencyScope::Product,
             origin: SourceOrigin::ToolchainContract,
@@ -177,7 +177,7 @@ mod tests {
         file.package_root = "/dependency".into();
         file.path = file.package_root.join(contract.relative_source);
         assert!(!contract.owns(&file));
-        file.package_root = contract.installed_root.clone();
+        file.package_root = contract.installed_root.to_path_buf();
         file.path = file
             .package_root
             .join("impostor")

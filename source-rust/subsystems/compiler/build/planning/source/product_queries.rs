@@ -59,7 +59,7 @@ impl PlanningSource {
                         .into(),
                 ));
             }
-            dependency_aliases.push((dependency.alias.clone(), package));
+            dependency_aliases.push((Box::from(dependency.alias.as_str()), package));
             selections.push(BuildDependencySelection {
                 purpose: DependencyPurpose::Product,
                 request_ordinal,
@@ -268,7 +268,7 @@ fn describe_member_with_mount(
     mount: &mut source_compiler::compile_product::RetainedProductMemberMount,
     authors: &SourceMap,
     query: &BuildProductQuery,
-    dependency_aliases: &[(String, semantic_vocabulary::PackageKeyIdentity)],
+    dependency_aliases: &[(Box<str>, semantic_vocabulary::PackageKeyIdentity)],
 ) -> Result<BuildProductDescription, CompileFailure> {
     use source_compiler::compile_product::CheckedProductMember;
 

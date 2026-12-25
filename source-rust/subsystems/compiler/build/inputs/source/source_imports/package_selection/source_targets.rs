@@ -40,7 +40,7 @@ fn source_target(
                 manifest_identity: contract.manifest_identity(),
                 relative_source: contract.package_relative_source(),
                 package_owner,
-                installed_root,
+                installed_root: installed_root.into_boxed_path(),
                 source_digest:
                     *target::entry_contract::exact_physical_contract_package_source_digest(contract)
                         .as_bytes(),

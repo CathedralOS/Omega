@@ -17,7 +17,7 @@ pub struct SideTableEntryContractSchema {
     pub schema_item: ItemHandle,
     pub schema_symbol: SymbolId,
     pub source_id: source_text::SourceId,
-    pub schema_name: String,
+    pub schema_name: Box<str>,
 }
 
 #[derive(Default)]
@@ -290,7 +290,7 @@ pub fn select_program_entry_contract_from_side_tables(
         schema_item,
         schema_symbol,
         source_id: file.source_id,
-        schema_name: definition.name.as_str(syntax).to_owned(),
+        schema_name: Box::from(definition.name.as_str(syntax)),
     })
 }
 
@@ -678,7 +678,7 @@ mod tests {
             manifest_identity,
             relative_source,
             package_owner: None,
-            installed_root,
+            installed_root: installed_root.into_boxed_path(),
             source_digest: digest,
         });
 
@@ -691,7 +691,7 @@ mod tests {
             None,
         )
         .expect("unique boundary trait should be admitted");
-        assert_eq!(selected.schema_name, "EntryBoundary");
+        assert_eq!(selected.schema_name.as_ref(), "EntryBoundary");
         assert_eq!(selected.source_id, source_id);
         assert_eq!(
             selected_program_entry_schema_symbol_from_side_tables(
@@ -750,7 +750,7 @@ mod tests {
                 manifest_identity: "test_target",
                 relative_source: "main.omg",
                 package_owner: None,
-                installed_root: std::path::PathBuf::from("product"),
+                installed_root: Box::from(std::path::Path::new("product")),
                 source_digest: [0u8; 32],
             },
         );
