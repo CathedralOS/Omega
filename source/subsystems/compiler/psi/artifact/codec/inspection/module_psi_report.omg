@@ -54,6 +54,18 @@ public machine inspect_non_scalar_selected(
     selected: @[u8],
     out: @mutable [u8]
 ) -> ReportWriteResult {
+    transition bytes.length < 8u64 || out.length == 0u64 {
+        true -> ReportWriteResult { ok: false, written: 0u64 },
+        false -> inspect_non_scalar_selected_checked(bytes, limits, selected, out)
+    }
+}
+
+machine inspect_non_scalar_selected_checked(
+    bytes: @[u8],
+    limits: |closed|::PsiLoadLimits,
+    selected: @[u8],
+    out: @mutable [u8]
+) -> ReportWriteResult {
     mutable identities: [|prefix|::IdentitySlot; |prefix|::MAX_DECODE_IDENTITIES];
     mutable metadata: |publication|::PublishedEntryMetadata;
     mutable tables: |catalog|::ModuleCatalogTables;
@@ -832,8 +844,13 @@ public machine reopen_publication(
     services: u64,
     requirements: u64
 ) -> ReopenedPublication {
-    mutable scratch: ReopenWorkspace;
-    reopen_publication_in(bytes, expected, entry, machines, services, requirements, 0, 0, @mutable scratch)
+    transition bytes.length < 8u64 || entry == 0u64 {
+        true -> ReopenedPublication::Refused,
+        false -> {
+            mutable scratch: ReopenWorkspace;
+            reopen_publication_in(bytes, expected, entry, machines, services, requirements, 0, 0, @mutable scratch)
+        }
+    }
 }
 
 // Publication owns the catalog until the just-written prefix is checked.
@@ -879,6 +896,16 @@ public machine verify_publication(
     bytes: @[u8],
     scratch: @mutable ReopenWorkspace
 ) -> u64 {
+    transition bytes.length < 8u64 {
+        true -> 0u64,
+        false -> verify_publication_checked(bytes, scratch)
+    }
+}
+
+machine verify_publication_checked(
+    bytes: @[u8],
+    scratch: @mutable ReopenWorkspace
+) -> u64 {
     mutable boundary_machines: [|access_calling|::BoundaryMachineRow; |catalog|::MAX_MACHINES];
     mutable callable_descriptors: [|callable_contract|::MachineDescriptorRow; |catalog|::MAX_MACHINES];
     mutable boundary_envelopes: [|callable_contract|::OptionalEnvelopeRow; |catalog|::MAX_MACHINES];
@@ -911,6 +938,23 @@ public machine verify_publication(
 }
 
 public machine reopen_publication_in(
+    bytes: @[u8],
+    expected: @|closed|::TerminalPsiIdentity,
+    entry: u64,
+    machines: u64,
+    services: u64,
+    requirements: u64,
+    candidates: u64,
+    selections: u64,
+    scratch: @mutable ReopenWorkspace
+) -> ReopenedPublication {
+    transition bytes.length < 8u64 || entry == 0u64 {
+        true -> ReopenedPublication::Refused,
+        false -> reopen_publication_in_checked(bytes, expected, entry, machines, services, requirements, candidates, selections, scratch)
+    }
+}
+
+machine reopen_publication_in_checked(
     bytes: @[u8],
     expected: @|closed|::TerminalPsiIdentity,
     entry: u64,

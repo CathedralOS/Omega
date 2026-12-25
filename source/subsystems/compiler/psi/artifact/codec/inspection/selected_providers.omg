@@ -59,6 +59,53 @@ public machine install(
     install_with_externals(bytes, target, names, counts, tables, boundary_machines, machines, @empty_externals[..], bodies)
 }
 
+const SMALL_SYNCHRONOUS_CHOICES: u64 = 64u64;
+
+machine install_active_with_choices(
+    bytes: @[u8],
+    target: @[u8],
+    names: @[|prefix|::IdentitySlot],
+    counts: @|catalog|::ModuleSectionCounts,
+    tables: @|catalog|::ModuleCatalogTables,
+    boundary_machines: @[|calling|::BoundaryMachineRow],
+    machines: @[|catalog|::MachineEntryRow],
+    external_boundaries: @[u64],
+    bodies: @mutable [|scope|::ProviderBody],
+    synchronous: @mutable [SynchronousChoice]
+) -> bool8
+    requires counts.boundary_machine_count <= boundary_machines.length
+    requires counts.provider_selection_count <= tables.provider_selections.length
+    requires counts.service_schema_count <= tables.service_schemas.length
+    requires counts.provider_candidate_count <= tables.provider_candidates.length
+    requires counts.machine_count <= machines.length
+    requires counts.service_count <= tables.services.length {
+    mutable surface: Surface;
+    let candidates: u64 = counts.provider_candidate_count;
+    let choices: u64 = counts.provider_selection_count;
+    transition {
+        candidates > surface.methods.length || bodies.length > synchronous.length -> false,
+        _ -> {
+            clear(bodies, 0);
+            let boundaries: @[|calling|::BoundaryMachineRow] = @boundary_machines[..counts.boundary_machine_count];
+            synchronous_entries(bytes, tables, counts.service_count, boundaries, @mutable surface, synchronous, 0) && choices_for_target(
+                bytes,
+                target,
+                names,
+                counts,
+                tables,
+                boundary_machines,
+                machines,
+                @tables.provider_selections[..choices],
+                external_boundaries,
+                @mutable surface,
+                synchronous,
+                bodies,
+                0
+            )
+        }
+    }
+}
+
 public machine install_with_externals(
     bytes: @[u8],
     target: @[u8],
@@ -73,41 +120,46 @@ public machine install_with_externals(
     let candidates: u64 = counts.provider_candidate_count;
     let choices: u64 = counts.provider_selection_count;
     let schemas: u64 = counts.service_schema_count;
-    mutable surface: Surface;
-    mutable synchronous: [SynchronousChoice; |catalog|::MAX_MACHINES];
     transition {
         target.length == 0 || bodies.length == 0 || bodies.length != counts.boundary_machine_count || bodies.length > boundary_machines.length -> false,
         choices > tables.provider_selections.length || schemas > tables.service_schemas.length -> false,
-        candidates > tables.provider_candidates.length || candidates > surface.methods.length -> false,
+        candidates > tables.provider_candidates.length -> false,
         counts.machine_count > machines.length || counts.service_count > tables.services.length -> false,
         counts.provider_export_count != 0 || counts.external_provider_count != 0 || counts.provider_instance_requirements_count != 0 -> false,
         !checked_bodies(@tables.provider_candidates[..candidates], @machines[..counts.machine_count], 0) -> false,
         _ -> {
-            clear(bodies, 0);
-            let boundaries: @[|calling|::BoundaryMachineRow] = @boundary_machines[..counts.boundary_machine_count];
-            bodies.length <= synchronous.length && synchronous_entries(
-                bytes,
-                tables,
-                counts.service_count,
-                boundaries,
-                @mutable surface,
-                @mutable synchronous[..],
-                0
-            ) && choices_for_target(
-                bytes,
-                target,
-                names,
-                counts,
-                tables,
-                boundary_machines,
-                machines,
-                @tables.provider_selections[..choices],
-                external_boundaries,
-                @mutable surface,
-                @mutable synchronous[..],
-                bodies,
-                0
-            )
+            transition bodies.length <= SMALL_SYNCHRONOUS_CHOICES {
+                true -> {
+                    mutable synchronous: [SynchronousChoice; SMALL_SYNCHRONOUS_CHOICES];
+                    install_active_with_choices(
+                        bytes,
+                        target,
+                        names,
+                        counts,
+                        tables,
+                        boundary_machines,
+                        machines,
+                        external_boundaries,
+                        bodies,
+                        @mutable synchronous[..]
+                    )
+                },
+                false -> {
+                    mutable synchronous: [SynchronousChoice; |catalog|::MAX_MACHINES];
+                    install_active_with_choices(
+                        bytes,
+                        target,
+                        names,
+                        counts,
+                        tables,
+                        boundary_machines,
+                        machines,
+                        external_boundaries,
+                        bodies,
+                        @mutable synchronous[..]
+                    )
+                }
+            }
         }
     }
 }
@@ -1085,6 +1137,19 @@ machine synchronous_entries(
     }
 }
 
+machine has_synchronous_entries(
+    boundaries: @[|calling|::BoundaryMachineRow],
+    index: u64
+) -> bool8
+    requires index <= boundaries.length
+    terminates by boundaries.length - index {
+    transition {
+        index == boundaries.length -> false,
+        boundaries[index].synchronous_count != 0 -> true,
+        _ -> has_synchronous_entries(boundaries, index + 1)
+    }
+}
+
 public machine verify_synchronous_entries(
     bytes: @[u8],
     tables: @|catalog|::ModuleCatalogTables,
@@ -1094,11 +1159,33 @@ public machine verify_synchronous_entries(
 ) -> bool8 {
     transition {
         service_count > tables.services.length || boundary_count > boundary_machines.length -> false,
+        service_count == 0 || boundary_count == 0 -> true,
         _ -> {
-            mutable surface: Surface;
-            mutable synchronous: [SynchronousChoice; |catalog|::MAX_MACHINES];
             let boundaries: @[|calling|::BoundaryMachineRow] = @boundary_machines[..boundary_count];
-            boundary_count <= synchronous.length && synchronous_entries(bytes, tables, service_count, boundaries, @mutable surface, @mutable synchronous[..], 0)
+            transition !has_synchronous_entries(boundaries, 0) {
+                true -> true,
+                false -> {
+                    mutable surface: Surface;
+                    transition boundary_count <= SMALL_SYNCHRONOUS_CHOICES {
+                        true -> {
+                            mutable synchronous: [SynchronousChoice; SMALL_SYNCHRONOUS_CHOICES];
+                            synchronous_entries(bytes, tables, service_count, boundaries, @mutable surface, @mutable synchronous[..], 0)
+                        },
+                        false -> {
+                            mutable synchronous: [SynchronousChoice; |catalog|::MAX_MACHINES];
+                            boundary_count <= synchronous.length && synchronous_entries(
+                                bytes,
+                                tables,
+                                service_count,
+                                boundaries,
+                                @mutable surface,
+                                @mutable synchronous[..],
+                                0
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }
