@@ -1464,6 +1464,15 @@ machine guarded_index_below_length(
                         index,
                         index_op,
                         width
+                    ) || branch_conjunct_base_le_len_sub_const(
+                        program,
+                        facts,
+                        workspace,
+                        verdict,
+                        block,
+                        index_op,
+                        width,
+                        shard2_unwrap_full_window_receiver(program, facts, collection, receiver)
                     ),
                 below_limit(program, facts, workspace, verdict, machine_idx, block, sum, index_op, field_index, receiver, true) -> true,
                 width == 1 && |order_proof|::below(program, machine_idx, |lowered_types|::TYPE_U64, index_op, |order_proof|::Limit::Parameter { local: receiver, length: true }, @workspace.branches[..], @workspace.dominators[block].positive, @workspace.dominators[block].negative) ->
@@ -3914,7 +3923,17 @@ machine guarded_param_equal_length_slice_access(
                         peer_op,
                         width,
                         peer
-                    )) {
+                    ) || (owner < 4294967295u64 && |embed|::proves_index_width_le_length(
+                        program,
+                        facts,
+                        verdict,
+                        workspace,
+                        (owner + 1u64) as u32,
+                        block,
+                        index,
+                        width,
+                        peer
+                    ))) {
                     true -> true,
                     false -> scan_equal_col_peers(program, facts, workspace, verdict, owner, block, index, width, receiver, slot + 1u64, limit)
                 }
@@ -5485,11 +5504,8 @@ machine branch_conjunct_base_le_len_sub_const(
                         let row: |lpir|::LoweredInst = program.insts[pid - 1u64];
                         let k: ConstU64 = read_const_u64(program, verdict, row.arg_b);
                         let delta_ok: bool8 = k.known && match is_strict {
-                            true -> {
-                                let need: i128 = (width as i128) - 1i128;
-                                (k.value as i128) >= need && index_op.delta <= (k.value as i128) - need
-                            },
-                            false -> (k.value as i128) >= (width as i128) && index_op.delta <= (k.value as i128) - (width as i128)
+                            true -> index_op.delta <= (k.value as i128),
+                            false -> (k.value as i128) >= 1i128 && index_op.delta <= (k.value as i128) - 1i128
                         };
                         let exact_ok: bool8 = (pid - 1u64) < verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[pid - 1u64];
                         row.op == |lpir|::OP_SUB && row.type_id == |lowered_types|::TYPE_U64 && row.imm_u64 == 0u64 && delta_ok && is_receiver_length_val(
@@ -7323,6 +7339,33 @@ machine shard2_entry_lt_add_one_below_len(
                 transition hit {
                     true -> true,
                     false -> scan_lt_peer(program, facts, workspace, block, owner, base_loc, receiver, slot + 1u64, limit)
+                }
+            }
+        }
+    }
+}
+
+// Peel an unclipped full-collection window `@buf[..]` (`arg_b == 0 && imm_u64 == 0`)
+// back to its underlying stable collection local so `pos <= buf.length - K`
+// guards apply to `@buf[..]` accesses (e.g. `copy_self_bytes` `load_u64_le`).
+machine shard2_unwrap_full_window_receiver(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    collection: u32,
+    receiver: u32
+) -> u32 {
+    transition receiver != 0u32 {
+        true -> receiver,
+        false -> {
+            let cid: u64 = |branch_bounds|::unique_immutable_init(program, collection) as u64;
+            transition cid == 0u64 || cid > program.insts.length {
+                true -> 0u32,
+                false -> {
+                    let row: |lpir|::LoweredInst = program.insts[cid - 1u64];
+                    match row.op == |lpir|::OP_COLLECTION_WINDOW && row.arg_b == 0u32 && row.imm_u64 == 0u64 {
+                        true -> |branch_bounds|::stable_collection_local(program, facts, row.arg_a),
+                        false -> 0u32
+                    }
                 }
             }
         }

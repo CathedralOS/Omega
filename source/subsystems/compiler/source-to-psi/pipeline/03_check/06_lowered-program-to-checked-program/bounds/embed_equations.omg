@@ -4225,6 +4225,89 @@ public machine proves_record_init(
         }
     }
 
+    // Preserve an immutable parameter record's `self.<guard> == 0 || body == 0`
+    // invariant when a reconstructed record carries matching guard and body terms.
+    machine proves_guard_via_param_record(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        machine_idx: u32,
+        row: |ir|::EmbedEquation,
+        guard_poly: ValPoly,
+        body_poly: ValPoly,
+        active: @mutable ActivePolySet
+    ) -> bool8 {
+        let owner: u64 = (machine_idx as u64) -| 1u64;
+        transition machine_idx == 0u32 || owner >= program.machines.length || !guard_poly.valid || !body_poly.valid {
+            true -> false,
+            false -> {
+                let mrow: |ir|::LoweredMachine = program.machines[owner];
+                scan_guard_params(
+                    program,
+                    facts,
+                    verdict,
+                    machine_idx,
+                    mrow.param_start as u64,
+                    mrow.param_count as u64,
+                    0u64,
+                    row,
+                    guard_poly,
+                    body_poly,
+                    active
+                )
+            }
+        }
+    }
+
+    machine scan_guard_params(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        machine_idx: u32,
+        param_start: u64,
+        param_count: u64,
+        offset: u64,
+        row: |ir|::EmbedEquation,
+        guard_poly: ValPoly,
+        body_poly: ValPoly,
+        active: @mutable ActivePolySet
+    ) -> bool8
+        requires offset <= param_count
+        terminates by param_count - offset {
+        transition offset >= param_count || param_start > 1048576u64 || offset > 1048576u64 || param_start + offset >= program.locals.length {
+            true -> false,
+            false -> {
+                let loc: |ir|::LoweredLocal = program.locals[param_start + offset];
+                let rec_ty: u32 = match !loc.is_mutable {
+                    true -> param_record_type(facts, loc.type_id as u32),
+                    false -> |types|::TYPE_NONE
+                };
+                let hit: bool8 = match rec_ty != |types|::TYPE_NONE && |types|::type_data_a(@facts.pool, rec_ty) == row.record_sym {
+                    false -> false,
+                    true -> {
+                        let p_loc: u32 = (param_start + offset + 1u64) as u32;
+                        let p_guard: ValPoly = val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_LOCAL, id: p_loc, field: row.guard_field });
+                        let guard_ok: bool8 = proves_poly_zero(val_poly_combine(guard_poly, p_guard, -1i128), active) || proves_poly_zero(
+                            val_poly_combine(guard_poly, p_guard, 1i128),
+                            active
+                        );
+                        let empty_inst: |ir|::LoweredInst = |ir|::LoweredInst { .. };
+                        let p_body: ValPoly = instantiate_equation(program, facts, verdict, machine_idx, 3u8, p_loc, rec_ty, 0u32, empty_inst, row);
+                        guard_ok && p_body.valid && (proves_poly_zero(val_poly_combine(body_poly, p_body, -1i128), active) || proves_poly_zero(
+                            val_poly_combine(body_poly, p_body, 1i128),
+                            active
+                        ))
+                    }
+                };
+                transition hit {
+                    true -> true,
+                    false ->
+                        scan_guard_params(program, facts, verdict, machine_idx, param_start, param_count, offset + 1u64, row, guard_poly, body_poly, active)
+                }
+            }
+        }
+    }
+
     machine check_one_record_eq(
         program: @|ir|::LoweredProgram,
         facts: @|types|::LoweredTypes,
@@ -4257,7 +4340,7 @@ public machine proves_record_init(
                     machine_idx,
                     guard_poly,
                     body_poly
-                )
+                ) || proves_guard_via_param_record(program, facts, verdict, machine_idx, row, guard_poly, body_poly, active)
             },
             row.guard_kind == |ir|::EMBED_GUARD_NONE && row.relation == |ir|::EMBED_REL_EQ -> {
                 let poly: ValPoly = instantiate_equation(program, facts, verdict, machine_idx, 2u8, 0u32, 0u32, 0u32, init_inst, row);
