@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/slice.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg as canonical;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 // A default Build selects main in the named file. Use its checked publication
@@ -297,18 +298,10 @@ public machine verify_portable_application(
 
 machine copy_artifact(
     destination: @mutable [u8],
-    source: @[u8],
-    index: u64
+    source: @[u8]
 )
-    requires destination.length == source.length, index <= source.length
-    terminates by source.length - index {
-    transition index < source.length {
-        true -> {
-            destination[index] = source[index];
-            copy_artifact(destination, source, index + 1)
-        },
-        false -> {}
-    }
+    requires destination.length == source.length {
+    _ = |slice|::copy_bytes_range(source, destination, 0u64, 0u64, source.length);
 }
 
 // A saved program crosses a host trust boundary. Bind both the manifest
@@ -617,7 +610,7 @@ public machine retain_portable(
         retained.length == 0 -> {
             retained.length = length;
             retained.manifest = manifest;
-            copy_artifact(@mutable retained_bytes[..length], @artifact_buf[..length], 0);
+            copy_artifact(@mutable retained_bytes[..length], @artifact_buf[..length]);
             true
         },
         _ -> {

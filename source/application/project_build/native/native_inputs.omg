@@ -47,8 +47,14 @@ public data Page [copy] {
     generation: u32;
     ordinal: u64;
     first: u64;
+    last: u64;
     author: |member|::Entry;
     target: |member|::Entry;
+}
+
+data FormationSlot [copy] {
+    page: u64;
+    next: u64;
 }
 
 // Page offsets are valid only against this acquired member. Formation
@@ -69,13 +75,13 @@ public data Queue {
 
 data QueueSlices<'q> {
     pages: @'q mutable [Page];
-    by_formation: @'q mutable [u64];
+    formations: @'q mutable [FormationSlot];
     anchors: @'q mutable [|declarations|::Anchor];
 }
 
 data QueueBuffers [linear] {
     pages: |db|::DynamicBuffer<Page>;
-    by_formation: |db|::DynamicBuffer<u64>;
+    formations: |db|::DynamicBuffer<FormationSlot>;
     anchors: |db|::DynamicBuffer<|declarations|::Anchor>;
 }
 
@@ -88,9 +94,9 @@ machine release_queue_buffers(
     buffers: QueueBuffers
 )
     reaches |vm|::OsPageMemory {
-    let { pages, by_formation, anchors } = move buffers;
+    let { pages, formations, anchors } = move buffers;
     |db|::release::<|declarations|::Anchor>(move anchors);
-    |db|::release::<u64>(move by_formation);
+    |db|::release::<FormationSlot>(move formations);
     |db|::release::<Page>(move pages);
 }
 
@@ -107,19 +113,19 @@ machine allocate_queue_buffers(
                     QueueBuffersOutcome::Failed
                 },
                 |db|::GrowOutcome::Ok { buffer as pages } ->
-                    match |db|::allocate::<u64>(count) {
+                    match |db|::allocate::<FormationSlot>(count) {
                         |db|::CreateOutcome::Failed -> {
                             |db|::release::<Page>(move pages);
                             QueueBuffersOutcome::Failed
                         },
                         |db|::CreateOutcome::Ok { buffer as raw_bf } ->
-                            match |db|::resize_zeroed::<u64>(move raw_bf, count) {
+                            match |db|::resize_zeroed::<FormationSlot>(move raw_bf, count) {
                                 |db|::GrowOutcome::Failed { buffer as unchanged_b } -> {
-                                    |db|::release::<u64>(move unchanged_b);
+                                    |db|::release::<FormationSlot>(move unchanged_b);
                                     |db|::release::<Page>(move pages);
                                     QueueBuffersOutcome::Failed
                                 },
-                                |db|::GrowOutcome::Ok { buffer as by_formation } -> allocate_queue_anchors(count, move pages, move by_formation)
+                                |db|::GrowOutcome::Ok { buffer as formations } -> allocate_queue_anchors(count, move pages, move formations)
                             }
                     }
             }
@@ -129,12 +135,12 @@ machine allocate_queue_buffers(
 machine allocate_queue_anchors(
     count: u64,
     pages: |db|::DynamicBuffer<Page>,
-    by_formation: |db|::DynamicBuffer<u64>
+    formations: |db|::DynamicBuffer<FormationSlot>
 ) -> QueueBuffersOutcome
     reaches |vm|::OsPageMemory {
     transition |db|::allocate::<|declarations|::Anchor>(count) {
         |db|::CreateOutcome::Failed -> {
-            |db|::release::<u64>(move by_formation);
+            |db|::release::<FormationSlot>(move formations);
             |db|::release::<Page>(move pages);
             QueueBuffersOutcome::Failed
         },
@@ -142,7 +148,7 @@ machine allocate_queue_anchors(
             match |db|::resize_zeroed::<|declarations|::Anchor>(move raw_a, count) {
                 |db|::GrowOutcome::Failed { buffer as unchanged_a } -> {
                     |db|::release::<|declarations|::Anchor>(move unchanged_a);
-                    |db|::release::<u64>(move by_formation);
+                    |db|::release::<FormationSlot>(move formations);
                     |db|::release::<Page>(move pages);
                     QueueBuffersOutcome::Failed
                 },
@@ -150,7 +156,7 @@ machine allocate_queue_anchors(
                     QueueBuffersOutcome::Ok {
                         buffers: QueueBuffers {
                             pages: move pages,
-                            by_formation: move by_formation,
+                            formations: move formations,
                             anchors: move anchors
                         }
                     }
@@ -229,7 +235,7 @@ public machine capture_in_workspace(
                     mutable qbufs: QueueBuffers = move owned_qbufs;
                     mutable qslices: QueueSlices = QueueSlices {
                         pages: |db|::as_mut_slice::<Page>(@mutable qbufs.pages),
-                        by_formation: |db|::as_mut_slice::<u64>(@mutable qbufs.by_formation),
+                        formations: |db|::as_mut_slice::<FormationSlot>(@mutable qbufs.formations),
                         anchors: |db|::as_mut_slice::<|declarations|::Anchor>(@mutable qbufs.anchors)
                     };
                     let ok: bool8 = capture_in_workspace_with_slices(
@@ -415,7 +421,7 @@ public machine capture(
                     mutable qbufs: QueueBuffers = move owned_qbufs;
                     mutable qslices: QueueSlices = QueueSlices {
                         pages: |db|::as_mut_slice::<Page>(@mutable qbufs.pages),
-                        by_formation: |db|::as_mut_slice::<u64>(@mutable qbufs.by_formation),
+                        formations: |db|::as_mut_slice::<FormationSlot>(@mutable qbufs.formations),
                         anchors: |db|::as_mut_slice::<|declarations|::Anchor>(@mutable qbufs.anchors)
                     };
                     let ok: bool8 = capture_with_slices(
@@ -567,7 +573,22 @@ machine visit<'q>(
     requires cursor <= count {
     let typed_pages: @[|typing|::TypedPage] = @input_slabs.typed_pages[..];
     let additional: @[|batch|::ParsedSource] = @input_slabs.additional[..];
-    visit_loop(execution, build, inputs, @input_slabs.product_pool[..], typed_pages, additional, restored, scratch, queue, qslices, cursor, count)
+    mutable loaded_source_id: u64 = 0u64;
+    visit_loop(
+        execution,
+        build,
+        inputs,
+        @input_slabs.product_pool[..],
+        typed_pages,
+        additional,
+        restored,
+        @mutable loaded_source_id,
+        scratch,
+        queue,
+        qslices,
+        cursor,
+        count
+    )
 }
 
 machine visit_loop<'q>(
@@ -578,6 +599,7 @@ machine visit_loop<'q>(
     typed_pages: @[|typing|::TypedPage],
     additional: @[|batch|::ParsedSource],
     restored: @mutable |syntax|::ParsedText,
+    loaded_source_id: @mutable u64,
     scratch: @mutable |standalone_query|::Workspace,
     queue: @mutable Queue,
     qslices: @mutable QueueSlices<'q>,
@@ -588,7 +610,7 @@ machine visit_loop<'q>(
     terminates by count - cursor {
     transition {
         cursor == count -> true,
-        cursor >= execution.dependencies.native.formations.length || cursor >= qslices.by_formation.length -> false,
+        cursor >= execution.dependencies.native.formations.length || cursor >= qslices.formations.length -> false,
         _ -> {
             let row: |sites|::Selection = execution.dependencies.native.formations[cursor];
             let id: u64 = row.declaration.selecting_machine.source_id as u64;
@@ -609,6 +631,7 @@ machine visit_loop<'q>(
                         inputs_pool,
                         additional,
                         restored,
+                        loaded_source_id,
                         row,
                         id,
                         generation,
@@ -620,34 +643,52 @@ machine visit_loop<'q>(
                             transition {
                                 page >= qslices.pages.length || page > queue.count -> false,
                                 _ -> {
-                                    match page == queue.count {
+                                    let linked: bool8 = match page == queue.count {
                                         true -> {
                                             qslices.pages[page] = Page {
                                                 source_id: id,
                                                 generation: generation,
                                                 ordinal: ordinal,
                                                 first: cursor,
+                                                last: cursor,
                                                 ..
                                             };
                                             queue.count = page + 1;
+                                            true
                                         },
-                                        false -> {}
+                                        false -> {
+                                            let prev: u64 = qslices.pages[page].last;
+                                            match prev < cursor && prev < qslices.formations.length {
+                                                true -> {
+                                                    qslices.formations[prev].next = cursor;
+                                                    qslices.pages[page].last = cursor;
+                                                    true
+                                                },
+                                                false -> false
+                                            }
+                                        }
                                     };
-                                    qslices.by_formation[cursor] = page;
-                                    visit_loop(
-                                        execution,
-                                        build,
-                                        inputs,
-                                        inputs_pool,
-                                        typed_pages,
-                                        additional,
-                                        restored,
-                                        scratch,
-                                        queue,
-                                        qslices,
-                                        cursor + 1,
-                                        count
-                                    )
+                                    transition linked {
+                                        false -> false,
+                                        true -> {
+                                            qslices.formations[cursor] = FormationSlot { page: page, next: count };
+                                            visit_loop(
+                                                execution,
+                                                build,
+                                                inputs,
+                                                inputs_pool,
+                                                typed_pages,
+                                                additional,
+                                                restored,
+                                                loaded_source_id,
+                                                scratch,
+                                                queue,
+                                                qslices,
+                                                cursor + 1,
+                                                count
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         },
@@ -666,15 +707,29 @@ machine select_page(
     inputs_pool: @[u8],
     additional: @[|batch|::ParsedSource],
     restored: @mutable |syntax|::ParsedText,
+    loaded_source_id: @mutable u64,
     row: |sites|::Selection,
     id: u64,
     generation: u32,
     output: @mutable |authored|::EntryImports
 ) -> |imports|::Selection {
-    match {
-        id == 0 -> from_page(@build.parsed.roots, row, @execution.dependencies.native.names, inputs, inputs_pool, id, generation, output),
-        !|packed|::read(additional, id - 1, restored) -> |imports|::Selection::Refused,
-        _ -> from_page(@restored.roots, row, @execution.dependencies.native.names, inputs, inputs_pool, id, generation, output)
+    transition id == 0 {
+        true -> from_page(@build.parsed.roots, row, @execution.dependencies.native.names, inputs, inputs_pool, id, generation, output),
+        false ->
+            match $loaded_source_id == id {
+                true -> from_page(@restored.roots, row, @execution.dependencies.native.names, inputs, inputs_pool, id, generation, output),
+                false ->
+                    match |packed|::read(additional, id - 1, restored) {
+                        false -> {
+                            $loaded_source_id = 0u64;
+                            |imports|::Selection::Refused
+                        },
+                        true -> {
+                            $loaded_source_id = id;
+                            from_page(@restored.roots, row, @execution.dependencies.native.names, inputs, inputs_pool, id, generation, output)
+                        }
+                    }
+            }
     }
 }
 
@@ -1028,6 +1083,7 @@ machine run_batched_native_verification<'q>(
                 true -> false,
                 false -> {
                     mutable unique_count: u64 = 0u64;
+                    mutable collect_loaded_id: u64 = 0u64;
                     let collected: bool8 = collect_batch_targets(
                         directory.bytes,
                         directory.files,
@@ -1038,6 +1094,7 @@ machine run_batched_native_verification<'q>(
                         input_slabs,
                         scratch,
                         scratch_slabs,
+                        @mutable collect_loaded_id,
                         qslices,
                         unique_targets,
                         page_source_ids,
@@ -1199,6 +1256,7 @@ machine collect_batch_targets<'q>(
     input_slabs: @|page_slabs|::PageSlabs,
     scratch: @mutable |standalone_query|::Workspace,
     scratch_slabs: @mutable |page_slabs|::PageSlabs,
+    loaded_source_id: @mutable u64,
     qslices: @mutable QueueSlices<'q>,
     unique_targets: @mutable [|member|::Entry],
     page_source_ids: @mutable [u64],
@@ -1217,7 +1275,7 @@ machine collect_batch_targets<'q>(
             let used: u64 = inputs.prepared.byte_count;
             transition {
                 id >= inputs.files.length || used > input_slabs.product_pool.length || cursor >= execution.dependencies.native.formations.length -> false,
-                cursor >= qslices.by_formation.length || qslices.by_formation[cursor] != index || scratch_slabs.scratch.length == 0 -> false,
+                cursor >= qslices.formations.length || qslices.formations[cursor].page != index || scratch_slabs.scratch.length == 0 -> false,
                 _ -> {
                     let row: |sites|::Selection = execution.dependencies.native.formations[cursor];
                     match select_page(
@@ -1227,6 +1285,7 @@ machine collect_batch_targets<'q>(
                             @input_slabs.product_pool[..],
                             @input_slabs.additional[..],
                             @mutable scratch_slabs.scratch[0].parsed,
+                            loaded_source_id,
                             row,
                             id,
                             page.generation as u32,
@@ -1266,6 +1325,7 @@ machine collect_batch_targets<'q>(
                                         input_slabs,
                                         scratch,
                                         scratch_slabs,
+                                        loaded_source_id,
                                         qslices,
                                         unique_targets,
                                         page_source_ids,
@@ -1313,9 +1373,10 @@ machine verify_all_batched<'q>(
             let target_source_id: u64 = page_source_ids[index];
             transition {
                 id >= inputs.files.length || used > input_slabs.product_pool.length || cursor >= execution.dependencies.native.formations.length -> false,
-                cursor >= qslices.by_formation.length || qslices.by_formation[cursor] != index || active_slabs.scratch.length == 0 -> false,
+                cursor >= qslices.formations.length || qslices.formations[cursor].page != index || active_slabs.scratch.length == 0 -> false,
                 _ -> {
                     let row: |sites|::Selection = execution.dependencies.native.formations[cursor];
+                    mutable unused_loaded_id: u64 = 0u64;
                     match select_page(
                             build,
                             execution,
@@ -1323,6 +1384,7 @@ machine verify_all_batched<'q>(
                             @input_slabs.product_pool[..],
                             @input_slabs.additional[..],
                             @mutable active_slabs.scratch[0].parsed,
+                            @mutable unused_loaded_id,
                             row,
                             id,
                             page.generation as u32,
@@ -1335,6 +1397,7 @@ machine verify_all_batched<'q>(
                                     let page_ok: bool8 = verify_batched_page_entry(
                                         package,
                                         index,
+                                        cursor,
                                         target_source_id,
                                         inputs.files[id],
                                         @input_slabs.product_pool[..used],
@@ -1384,6 +1447,7 @@ machine verify_all_batched<'q>(
 machine verify_batched_page_entry<'q>(
     package: [u8; 32],
     index: u64,
+    first_cursor: u64,
     target_source_id: u64,
     build_file: |custody|::SourceFile,
     build_pool: @[u8],
@@ -1401,29 +1465,32 @@ machine verify_batched_page_entry<'q>(
 ) -> bool8
     crashes? Trap {
     let total: u64 = execution.dependencies.native.formation_count;
-    transition target_source_id == 0u64 {
-        true ->
+    transition {
+        first_cursor > total -> false,
+        target_source_id == 0u64 ->
             match typed_pages.length == 0 {
                 true -> false,
                 false ->
-                    verify_group_batched_entry0(
-                        package,
-                        index,
-                        build_file,
-                        build_pool,
-                        execution,
-                        scratch,
-                        product_pool,
-                        @typed_pages[0],
-                        product,
-                        queue,
-                        qslices,
-                        contract_bytes,
-                        0u64,
-                        total
-                    )
+                    match |declarations|::prepare_batch_page_entry0(package, @typed_pages[0], scratch, product_pool, product) {
+                        false -> false,
+                        true ->
+                            verify_group_batched_entry0(
+                                index,
+                                build_file,
+                                build_pool,
+                                execution,
+                                scratch,
+                                product_pool,
+                                product,
+                                queue,
+                                qslices,
+                                contract_bytes,
+                                first_cursor,
+                                total
+                            )
+                    }
             },
-        false -> {
+        _ -> {
             let rel_index: u64 = target_source_id - 1u64;
             let block_index: u64 = rel_index / |batch|::RANGES_PER_BLOCK;
             let slot_index: u64 = rel_index % |batch|::RANGES_PER_BLOCK;
@@ -1441,25 +1508,36 @@ machine verify_batched_page_entry<'q>(
                             transition !|typing|::unpack(@typed_pages[1u64..], rel_index, range_start, range_len, @mutable scratch_slot.types) {
                                 true -> false,
                                 false ->
-                                    verify_group_batched_additional(
-                                        package,
-                                        index,
-                                        target_source_id,
-                                        build_file,
-                                        build_pool,
-                                        execution,
-                                        scratch,
-                                        product_pool,
-                                        @scratch_slot.parsed.roots,
-                                        @additional_bindings[rel_index],
-                                        @scratch_slot.types,
-                                        product,
-                                        queue,
-                                        qslices,
-                                        contract_bytes,
-                                        0u64,
-                                        total
-                                    )
+                                    match |declarations|::prepare_batch_page(
+                                            package,
+                                            target_source_id,
+                                            @scratch_slot.parsed.roots,
+                                            @additional_bindings[rel_index],
+                                            @scratch_slot.types,
+                                            scratch,
+                                            product_pool,
+                                            product
+                                        ) {
+                                        false -> false,
+                                        true ->
+                                            verify_group_batched_additional(
+                                                index,
+                                                target_source_id,
+                                                build_file,
+                                                build_pool,
+                                                execution,
+                                                scratch,
+                                                product_pool,
+                                                @scratch_slot.parsed.roots,
+                                                @additional_bindings[rel_index],
+                                                product,
+                                                queue,
+                                                qslices,
+                                                contract_bytes,
+                                                first_cursor,
+                                                total
+                                            )
+                                    }
                             }
                         }
                     }
@@ -1470,15 +1548,13 @@ machine verify_batched_page_entry<'q>(
 }
 
 machine verify_group_batched_entry0<'q>(
-    package: [u8; 32],
     index: u64,
     build_file: |custody|::SourceFile,
     build_pool: @[u8],
     execution: @|activation|::InterpreterWorkspace,
     scratch: @mutable |standalone_query|::Workspace,
     product_pool: @[u8],
-    typed_page: @|typing|::TypedPage,
-    product: @mutable |frontend|::Stage03Workspace,
+    product: @|frontend|::Stage03Workspace,
     queue: @mutable Queue,
     qslices: @mutable QueueSlices<'q>,
     contract_bytes: @mutable [u8],
@@ -1490,66 +1566,52 @@ machine verify_group_batched_entry0<'q>(
     crashes? Trap {
     transition {
         cursor == count -> true,
-        cursor >= qslices.by_formation.length || cursor >= qslices.anchors.length || cursor >= execution.dependencies.native.formations.length -> false,
-        qslices.by_formation[cursor] != index ->
-            verify_group_batched_entry0(
-                package,
-                index,
-                build_file,
-                build_pool,
-                execution,
-                scratch,
-                product_pool,
-                typed_page,
-                product,
-                queue,
-                qslices,
-                contract_bytes,
-                cursor + 1u64,
-                count
-            ),
+        cursor >= qslices.formations.length || cursor >= qslices.anchors.length || cursor >= execution.dependencies.native.formations.length -> false,
         queue.checked >= count -> false,
         _ -> {
-            let anchor: |declarations|::Anchor = |declarations|::resolve_in_batch_entry0(
-                package,
-                execution.dependencies.native.formations[cursor],
-                @execution.dependencies.native.names,
-                build_file,
-                build_pool,
-                typed_page,
-                scratch,
-                product_pool,
-                product,
-                @mutable queue.contracts,
-                contract_bytes
-            );
-            transition {
-                !anchor.valid || queue.committed > queue.checked -> false,
-                _ -> {
-                    match anchor.evidence in |contracts|::Evidence::Committed {
-                        true -> {
-                            queue.committed = queue.committed + 1;
-                        },
-                        false -> {}
-                    };
-                    qslices.anchors[cursor] = anchor;
-                    queue.checked = queue.checked + 1;
-                    verify_group_batched_entry0(
-                        package,
-                        index,
+            let slot_row: FormationSlot = qslices.formations[cursor];
+            let next_cursor: u64 = slot_row.next;
+            transition slot_row.page != index || next_cursor <= cursor || next_cursor > count {
+                true -> false,
+                false -> {
+                    let anchor: |declarations|::Anchor = |declarations|::resolve_prepared_batch_entry0(
+                        execution.dependencies.native.formations[cursor],
+                        @execution.dependencies.native.names,
                         build_file,
                         build_pool,
-                        execution,
                         scratch,
                         product_pool,
-                        typed_page,
                         product,
-                        queue,
-                        qslices,
-                        contract_bytes,
-                        cursor + 1u64,
-                        count
-                    )
+                        @mutable queue.contracts,
+                        contract_bytes
+                    );
+                    transition {
+                        !anchor.valid || queue.committed > queue.checked -> false,
+                        _ -> {
+                            match anchor.evidence in |contracts|::Evidence::Committed {
+                                true -> {
+                                    queue.committed = queue.committed + 1;
+                                },
+                                false -> {}
+                            };
+                            qslices.anchors[cursor] = anchor;
+                            queue.checked = queue.checked + 1;
+                            verify_group_batched_entry0(
+                                index,
+                                build_file,
+                                build_pool,
+                                execution,
+                                scratch,
+                                product_pool,
+                                product,
+                                queue,
+                                qslices,
+                                contract_bytes,
+                                next_cursor,
+                                count
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1557,7 +1619,6 @@ machine verify_group_batched_entry0<'q>(
 }
 
 machine verify_group_batched_additional<'q>(
-    package: [u8; 32],
     index: u64,
     target_source_id: u64,
     build_file: |custody|::SourceFile,
@@ -1567,8 +1628,7 @@ machine verify_group_batched_additional<'q>(
     product_pool: @[u8],
     roots: @|parser|::ParsedRootItems,
     binding: @|resolution|::ResolvedPage,
-    typed_page: @|typing|::TypedPage,
-    product: @mutable |frontend|::Stage03Workspace,
+    product: @|frontend|::Stage03Workspace,
     queue: @mutable Queue,
     qslices: @mutable QueueSlices<'q>,
     contract_bytes: @mutable [u8],
@@ -1580,75 +1640,58 @@ machine verify_group_batched_additional<'q>(
     crashes? Trap {
     transition {
         cursor == count -> true,
-        cursor >= qslices.by_formation.length || cursor >= qslices.anchors.length || cursor >= execution.dependencies.native.formations.length -> false,
-        qslices.by_formation[cursor] != index ->
-            verify_group_batched_additional(
-                package,
-                index,
-                target_source_id,
-                build_file,
-                build_pool,
-                execution,
-                scratch,
-                product_pool,
-                roots,
-                binding,
-                typed_page,
-                product,
-                queue,
-                qslices,
-                contract_bytes,
-                cursor + 1u64,
-                count
-            ),
+        cursor >= qslices.formations.length || cursor >= qslices.anchors.length || cursor >= execution.dependencies.native.formations.length -> false,
         queue.checked >= count -> false,
         _ -> {
-            let anchor: |declarations|::Anchor = |declarations|::resolve_in_batch(
-                package,
-                execution.dependencies.native.formations[cursor],
-                @execution.dependencies.native.names,
-                target_source_id,
-                build_file,
-                build_pool,
-                roots,
-                binding,
-                typed_page,
-                scratch,
-                product_pool,
-                product,
-                @mutable queue.contracts,
-                contract_bytes
-            );
-            transition {
-                !anchor.valid || queue.committed > queue.checked -> false,
-                _ -> {
-                    match anchor.evidence in |contracts|::Evidence::Committed {
-                        true -> {
-                            queue.committed = queue.committed + 1;
-                        },
-                        false -> {}
-                    };
-                    qslices.anchors[cursor] = anchor;
-                    queue.checked = queue.checked + 1;
-                    verify_group_batched_additional(
-                        package,
-                        index,
+            let slot_row: FormationSlot = qslices.formations[cursor];
+            let next_cursor: u64 = slot_row.next;
+            transition slot_row.page != index || next_cursor <= cursor || next_cursor > count {
+                true -> false,
+                false -> {
+                    let anchor: |declarations|::Anchor = |declarations|::resolve_prepared_batch(
+                        execution.dependencies.native.formations[cursor],
+                        @execution.dependencies.native.names,
                         target_source_id,
                         build_file,
                         build_pool,
-                        execution,
-                        scratch,
-                        product_pool,
                         roots,
                         binding,
-                        typed_page,
+                        scratch,
+                        product_pool,
                         product,
-                        queue,
-                        qslices,
-                        contract_bytes,
-                        cursor + 1u64,
-                        count
-                    )
+                        @mutable queue.contracts,
+                        contract_bytes
+                    );
+                    transition {
+                        !anchor.valid || queue.committed > queue.checked -> false,
+                        _ -> {
+                            match anchor.evidence in |contracts|::Evidence::Committed {
+                                true -> {
+                                    queue.committed = queue.committed + 1;
+                                },
+                                false -> {}
+                            };
+                            qslices.anchors[cursor] = anchor;
+                            queue.checked = queue.checked + 1;
+                            verify_group_batched_additional(
+                                index,
+                                target_source_id,
+                                build_file,
+                                build_pool,
+                                execution,
+                                scratch,
+                                product_pool,
+                                roots,
+                                binding,
+                                product,
+                                queue,
+                                qslices,
+                                contract_bytes,
+                                next_cursor,
+                                count
+                            )
+                        }
+                    }
                 }
             }
         }

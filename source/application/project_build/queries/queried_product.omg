@@ -35,6 +35,7 @@ machine prepare_with_roots(
     member_roots: @|parser|::ParsedRootItems,
     binding: @|resolution|::ResolvedPage,
     page: @|typing|::TypedPage,
+    page_loaded: bool8,
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
     typed: @mutable |typed_table|::TypedSyntaxSideTable,
     rows: @mutable [|answers|::Declaration],
@@ -62,8 +63,13 @@ machine prepare_with_roots(
                 owner <= |symbols|::ROOT_SYMBOL || binding.root_syms[root] != owner -> Prepared { count: 0, detail: 9u8 },
                 _ -> {
                     let declaration: |parser|::Root = member_roots.items[root];
-                    |typing|::load_binding(binding, resolved);
-                    |typing|::load_page(page, typed);
+                    match page_loaded {
+                        true -> {},
+                        false -> {
+                            |typing|::load_binding(binding, resolved);
+                            |typing|::load_page(page, typed);
+                        }
+                    };
                     prepare_declaration(declaration, member, pool, member_roots, resolved, typed, symbol, rows, encoded)
                 }
             }
@@ -155,6 +161,47 @@ public machine resume(
     resume_checked(source, artifact, entry, publication, build, author, member, pool, binding, page, product, encoded, payload, execution, vm).step
 }
 
+public machine resume_checked_loaded(
+    source: @|named|::NamedSource,
+    artifact: @[u8],
+    entry: u64,
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    build: @|custody|::SourceFile,
+    author: @|parser|::ParsedRootItems,
+    member: @|custody|::SourceFile,
+    pool: @[u8],
+    binding: @|resolution|::ResolvedPage,
+    page: @|typing|::TypedPage,
+    page_loaded: bool8,
+    product: @mutable |frontend|::Stage03Workspace,
+    encoded: @mutable [u8],
+    payload: @mutable [u8],
+    execution: @mutable |activation|::InterpreterWorkspace,
+    vm: @mutable |storage|::InterpreterState
+) -> Outcome
+    terminates? {
+    resume_checked_with_roots(
+        source,
+        artifact,
+        entry,
+        publication,
+        build,
+        author,
+        member,
+        pool,
+        @product.parsed.roots,
+        binding,
+        page,
+        page_loaded,
+        @mutable product.resolved,
+        @mutable product.typed,
+        encoded,
+        payload,
+        execution,
+        vm
+    )
+}
+
 public machine resume_checked(
     source: @|named|::NamedSource,
     artifact: @[u8],
@@ -185,6 +232,49 @@ public machine resume_checked(
         @product.parsed.roots,
         binding,
         page,
+        false,
+        @mutable product.resolved,
+        @mutable product.typed,
+        encoded,
+        payload,
+        execution,
+        vm
+    )
+}
+
+public machine resume_checked_page_loaded(
+    source: @|named|::NamedSource,
+    artifact: @[u8],
+    entry: u64,
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    build: @|custody|::SourceFile,
+    author: @|parser|::ParsedRootItems,
+    member: @|custody|::SourceFile,
+    pool: @[u8],
+    member_roots: @|parser|::ParsedRootItems,
+    binding: @|resolution|::ResolvedPage,
+    page: @|typing|::TypedPage,
+    page_loaded: bool8,
+    product: @mutable |frontend|::Stage03Workspace,
+    encoded: @mutable [u8],
+    payload: @mutable [u8],
+    execution: @mutable |activation|::InterpreterWorkspace,
+    vm: @mutable |storage|::InterpreterState
+) -> Outcome
+    terminates? {
+    resume_checked_with_roots(
+        source,
+        artifact,
+        entry,
+        publication,
+        build,
+        author,
+        member,
+        pool,
+        member_roots,
+        binding,
+        page,
+        page_loaded,
         @mutable product.resolved,
         @mutable product.typed,
         encoded,
@@ -225,6 +315,7 @@ public machine resume_checked_page(
         member_roots,
         binding,
         page,
+        false,
         @mutable product.resolved,
         @mutable product.typed,
         encoded,
@@ -246,6 +337,7 @@ machine resume_checked_with_roots(
     member_roots: @|parser|::ParsedRootItems,
     binding: @|resolution|::ResolvedPage,
     page: @|typing|::TypedPage,
+    page_loaded: bool8,
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
     typed: @mutable |typed_table|::TypedSyntaxSideTable,
     encoded: @mutable [u8],
@@ -280,7 +372,19 @@ machine resume_checked_with_roots(
                 pool
             );
             mutable rows: [|answers|::Declaration; 3];
-            let prepared: Prepared = prepare_with_roots(selection, member, pool, member_roots, binding, page, resolved, typed, @mutable rows[..], encoded);
+            let prepared: Prepared = prepare_with_roots(
+                selection,
+                member,
+                pool,
+                member_roots,
+                binding,
+                page,
+                page_loaded,
+                resolved,
+                typed,
+                @mutable rows[..],
+                encoded
+            );
             let size: u64 = prepared.count;
             transition {
                 size == 0 || size > rows.length -> refuse_with(vm, 10u8 +| prepared.detail),

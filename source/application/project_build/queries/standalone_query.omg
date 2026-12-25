@@ -66,6 +66,12 @@ public data Workspace {
     retained_query_owner: [u8; 32];
     retained_query_path_len: u64;
     retained_query_path: [u8; 256];
+    retained_query_absorbed: bool8;
+    loaded_page_valid: bool8;
+    loaded_page_source_id: u64;
+    loaded_page_generation: u32;
+    unpacked_member_valid: bool8;
+    unpacked_member_index: u64;
 }
 
 public machine stop(
@@ -208,6 +214,7 @@ public machine drive(
                     let next: |receiver|::Invocation = reply_checked(
                         paused,
                         query,
+                        true,
                         entry,
                         artifact,
                         publication,
@@ -307,6 +314,7 @@ public machine drive(
                                     let next: |receiver|::Invocation = reply_checked(
                                         paused,
                                         query,
+                                        false,
                                         entry,
                                         artifact,
                                         publication,
@@ -380,6 +388,15 @@ machine copy_retained_path(
     }
 }
 
+machine clear_retained_state(
+    work: @mutable Workspace
+) {
+    work.retained_query_valid = false;
+    work.retained_query_absorbed = false;
+    work.loaded_page_valid = false;
+    work.unpacked_member_valid = false;
+}
+
 machine record_retained_query(
     directory: |pages|::Directory,
     directory_bytes: @[u8],
@@ -388,7 +405,7 @@ machine record_retained_query(
     work: @mutable Workspace,
     work_pool: @[u8]
 ) {
-    work.retained_query_valid = false;
+    clear_retained_state(work);
     let path: |custody|::TextSpan = query.member.path;
     match path.len > 0u64 && path.len <= work.retained_query_path.length && path.start <= work_pool.length && path.len <= work_pool.length - path.start {
         false -> {},
@@ -401,7 +418,10 @@ machine record_retained_query(
                     work.retained_query_build_id = query.id;
                     work.retained_query_build = query.build;
                     work.retained_query_member = query.member;
-                    work.retained_query_used = query.used;
+                    work.retained_query_used = match work.inputs.prepared.byte_count >= query.used {
+                        true -> work.inputs.prepared.byte_count,
+                        false -> query.used
+                    };
                     work.retained_query_body = file.body;
                     work.retained_query_limit = file.limit;
                     work.retained_query_owner = directory.owner.digest;
@@ -464,7 +484,6 @@ machine find_retained_query(
     directory: |pages|::Directory,
     directory_bytes: @[u8],
     directory_files: @[|members|::Entry],
-    id: u64,
     work: @Workspace,
     work_pool: @[u8],
     scratch_count: u64
@@ -472,7 +491,7 @@ machine find_retained_query(
     let limit: u64 = work.inputs.prepared.file_count;
     let local_path: |custody|::TextSpan = work.selected.local_paths[0];
     transition {
-        !work.retained_query_valid || work.retained_query_build_id != id || work.inputs.entry_binding.member_owner != 0 -> limit,
+        !work.retained_query_valid || work.inputs.entry_binding.member_owner != 0 -> limit,
         limit == 0 || limit > work.inputs.files.length || work.inputs.prepared.byte_count > work_pool.length -> limit,
         work.selected.local_count != 1 || work.selected.used > work.selected.paths.length -> limit,
         local_path.start > work.selected.used || local_path.len > work.selected.used - local_path.start -> limit,
@@ -504,6 +523,75 @@ machine find_retained_query(
     }
 }
 
+data ReboundBuild [copy] {
+    case Unavailable;
+    case Ready(build: |custody|::SourceFile, used: u64);
+}
+
+machine rebind_retained_build(
+    directory: |pages|::Directory,
+    directory_bytes: @[u8],
+    directory_files: @[|members|::Entry],
+    author: |custody|::SourceFile,
+    input_product_pool: @[u8],
+    work: @mutable Workspace,
+    work_product_pool: @mutable [u8]
+) -> ReboundBuild {
+    let base: u64 = work.inputs.prepared.byte_count;
+    let path: |custody|::TextSpan = author.path;
+    let text: |custody|::TextSpan = author.source;
+    let local_path: |custody|::TextSpan = work.selected.local_paths[0];
+    let owner: |provenance|::PackageKeyIdentity = directory.owner;
+    transition {
+        !|provenance|::package_key_is_valid(owner) || work.selected.local_count != 1 || work.selected.used > work.selected.paths.length ->
+            ReboundBuild::Unavailable,
+        local_path.start > work.selected.used || local_path.len > work.selected.used - local_path.start -> ReboundBuild::Unavailable,
+        author.origin != |custody|::SOURCE_ORIGIN_USER || author.dependency_scope != |provenance|::DEP_SCOPE_BUILD -> ReboundBuild::Unavailable,
+        author.resolution_stratum != |custody|::STRATUM_BASE || author.package_root.len != 0 -> ReboundBuild::Unavailable,
+        author.has_package_identity && !|provenance|::package_key_eq(author.package_identity, owner) -> ReboundBuild::Unavailable,
+        !author.has_package_identity && |provenance|::package_key_is_valid(author.package_identity) -> ReboundBuild::Unavailable,
+        path.start > input_product_pool.length || path.len > input_product_pool.length - path.start -> ReboundBuild::Unavailable,
+        text.len == 0 || text.start > input_product_pool.length || text.len > input_product_pool.length - text.start -> ReboundBuild::Unavailable,
+        path.start < text.start + text.len && text.start < path.start + path.len -> ReboundBuild::Unavailable,
+        base > work_product_pool.length || text.len > work_product_pool.length - base || path.len > work_product_pool.length - base - text.len ->
+            ReboundBuild::Unavailable,
+        _ -> {
+            let issuer: @[u8] = @input_product_pool[path.start..path.start + path.len];
+            let target: @[u8] = @work.selected.paths[local_path.start..local_path.start + local_path.len];
+            let original: @[u8] = @input_product_pool[text.start..text.start + text.len];
+            transition |members|::file(directory_bytes, directory_files, issuer) {
+                |members|::FileLookup::Found { file } -> {
+                    transition {
+                        file.body > file.limit || file.limit > directory_bytes.length -> ReboundBuild::Unavailable,
+                        |views|::view_bytes_equal(issuer, |views|::FieldSpan { offset: 0, length: issuer.length }, target) -> ReboundBuild::Unavailable,
+                        !|views|::view_bytes_equal(directory_bytes, |views|::FieldSpan { offset: file.body, length: file.limit - file.body }, original) ->
+                            ReboundBuild::Unavailable,
+                        _ -> {
+                            let body_end: u64 = |src|::append_bytes(work_product_pool, base, original);
+                            let full_end: u64 = |src|::append_bytes(work_product_pool, body_end, issuer);
+                            let expected_body_end: u64 = base +| text.len;
+                            let expected_full_end: u64 = expected_body_end +| path.len;
+                            transition body_end != expected_body_end || full_end != expected_full_end {
+                                true -> ReboundBuild::Unavailable,
+                                false -> {
+                                    mutable copied: |custody|::SourceFile = author;
+                                    copied.package_root = work.retained_query_member.package_root;
+                                    copied.source = |custody|::TextSpan { start: base, len: text.len };
+                                    copied.path = |custody|::TextSpan { start: body_end, len: path.len };
+                                    copied.has_package_identity = true;
+                                    copied.package_identity = owner;
+                                    ReboundBuild::Ready { build: copied, used: full_end }
+                                }
+                            }
+                        }
+                    }
+                },
+                _ -> ReboundBuild::Unavailable
+            }
+        }
+    }
+}
+
 machine select_query_local(
     id: u64,
     owner_name: |custody|::TextSpan,
@@ -520,35 +608,90 @@ machine select_query_local(
     work_product_pool: @mutable [u8]
 ) -> Selection
     requires id < inputs.files.length && length <= execution.dependencies.query_name.length {
-    let reused_index: u64 = find_retained_query(directory, directory_bytes, directory_files, id, work, @work_product_pool[..], work_scratch.length);
+    let reused_index: u64 = find_retained_query(directory, directory_bytes, directory_files, work, @work_product_pool[..], work_scratch.length);
     transition reused_index < work.inputs.prepared.file_count && reused_index < work.inputs.files.length {
         true ->
-            match reused_index == 0u64 {
+            match id == work.retained_query_build_id {
                 true ->
-                    Selection::Reused {
-                        query: Query {
-                            id: id,
-                            build: work.retained_query_build,
-                            member: work.retained_query_member,
-                            used: work.retained_query_used,
-                            name: owner_name,
-                            file_index: 0u64
-                        }
+                    match reused_index == 0u64 {
+                        true ->
+                            Selection::Reused {
+                                query: Query {
+                                    id: id,
+                                    build: work.retained_query_build,
+                                    member: work.retained_query_member,
+                                    used: work.retained_query_used,
+                                    name: owner_name,
+                                    file_index: 0u64
+                                }
+                            },
+                        false ->
+                            Selection::Reused {
+                                query: Query {
+                                    id: id,
+                                    build: work.retained_query_build,
+                                    member: work.inputs.files[reused_index],
+                                    used: work.retained_query_used,
+                                    name: owner_name,
+                                    file_index: reused_index
+                                }
+                            }
                     },
                 false ->
-                    Selection::Reused {
-                        query: Query {
-                            id: id,
-                            build: work.retained_query_build,
-                            member: work.inputs.files[reused_index],
-                            used: work.inputs.prepared.byte_count,
-                            name: owner_name,
-                            file_index: reused_index
+                    match rebind_retained_build(directory, directory_bytes, directory_files, inputs.files[id], input_product_pool, work, work_product_pool) {
+                        ReboundBuild::Ready { build, used } -> {
+                            work.retained_query_build_id = id;
+                            work.retained_query_build = build;
+                            work.retained_query_used = used;
+                            let member_file: |custody|::SourceFile = match reused_index == 0u64 {
+                                true -> work.retained_query_member,
+                                false -> work.inputs.files[reused_index]
+                            };
+                            Selection::Reused {
+                                query: Query {
+                                    id: id,
+                                    build: build,
+                                    member: member_file,
+                                    used: used,
+                                    name: owner_name,
+                                    file_index: reused_index
+                                }
+                            }
+                        },
+                        ReboundBuild::Unavailable -> {
+                            clear_retained_state(work);
+                            let joined: |pages|::Pages = |pages|::join_pages(
+                                directory,
+                                directory_bytes,
+                                directory_files,
+                                variant,
+                                @execution.dependencies.query_name[..length],
+                                @work.selected,
+                                inputs.files[id],
+                                @input_product_pool[..],
+                                @mutable work_product_pool[..],
+                                @mutable work.captured
+                            );
+                            match joined {
+                                |pages|::Pages::Capacity -> Selection::Failed { reason: |receiver|::Invocation::Capacity },
+                                |pages|::Pages::Refused -> Selection::Failed { reason: |receiver|::Invocation::MissingQueryProduct },
+                                |pages|::Pages::Joined { build, member, used } ->
+                                    Selection::Selected {
+                                        query: Query {
+                                            id: id,
+                                            build: build,
+                                            member: member,
+                                            used: used,
+                                            name: owner_name,
+                                            file_index: 0u64
+                                        }
+                                    }
+                            }
                         }
                     }
             },
         false -> {
-            work.retained_query_valid = false;
+            clear_retained_state(work);
             let joined: |pages|::Pages = |pages|::join_pages(
                 directory,
                 directory_bytes,
@@ -651,6 +794,7 @@ machine select_query(
 machine reply_checked(
     paused: |receiver|::Invocation,
     query: Query,
+    reused: bool8,
     entry: u64,
     artifact: @[u8],
     publication: @|frontend|::ApplicationPublicationWorkspace,
@@ -677,7 +821,10 @@ machine reply_checked(
     let next: |receiver|::Invocation = match id == 0 {
         true -> {
             |tracked|::observe(entry, publication, execution, vm, @mutable work.trace);
-            retain_pages(work, work_additional, work_additional_bindings, work_typed_pages, work_scratch, work_product_pool, product);
+            match reused && work.retained_query_absorbed {
+                true -> {},
+                false -> retain_pages(work, work_additional, work_additional_bindings, work_typed_pages, work_scratch, work_product_pool, product)
+            };
             match file_index == 0u64 {
                 true ->
                     reply(
@@ -723,6 +870,7 @@ machine reply_checked(
             reply_from_additional(
                 id,
                 file_index,
+                reused,
                 entry,
                 artifact,
                 publication,
@@ -759,6 +907,7 @@ machine reply_checked(
 machine reply_from_additional(
     id: u64,
     file_index: u64,
+    author_already_loaded: bool8,
     entry: u64,
     artifact: @[u8],
     publication: @|frontend|::ApplicationPublicationWorkspace,
@@ -780,7 +929,12 @@ machine reply_from_additional(
     reaches |os_vm|::OsPageMemory
     terminates? {
     let invalid: |receiver|::Invocation = |receiver|::Invocation::InvalidPublication { reason: 49u8 };
-    transition work_scratch.length == 0 || id == 0 || !|packed|::read(input_additional, id - 1, @mutable work_scratch[0].parsed) {
+    let author_ready: bool8 = work_scratch.length != 0 && id != 0 && (author_already_loaded || |packed|::read(
+        input_additional,
+        id - 1,
+        @mutable work_scratch[0].parsed
+    ));
+    transition !author_ready {
         true -> stop(execution, vm, session_buffers, invalid),
         false ->
             match file_index == 0u64 {
@@ -827,6 +981,7 @@ machine reply_from_additional(
 
 machine unpack_discovered_member(
     file_index: u64,
+    work: @mutable Workspace,
     work_additional: @[|batch|::ParsedSource],
     work_additional_bindings: @[|resolver|::ResolvedPage],
     work_typed_pages: @[|typing|::TypedPage],
@@ -839,15 +994,25 @@ machine unpack_discovered_member(
     transition {
         file_index == 0u64 || work_scratch.length < 2u64 -> false,
         rel_index >= work_additional_bindings.length || work_typed_pages.length <= 1u64 || page_index >= work_typed_pages.length -> false,
-        !|packed|::read(@work_additional[..], rel_index, @mutable work_scratch[1].parsed) -> false,
+        work.unpacked_member_valid && work.unpacked_member_index == file_index -> true,
+        !|packed|::read(@work_additional[..], rel_index, @mutable work_scratch[1].parsed) -> {
+            work.unpacked_member_valid = false;
+            false
+        },
         _ -> {
             let block_page: @|typing|::TypedPage = @work_typed_pages[page_index];
             transition slot_index >= block_page.ranges.length {
-                true -> false,
+                true -> {
+                    work.unpacked_member_valid = false;
+                    false
+                },
                 false -> {
                     let range_start: u64 = block_page.ranges[slot_index].start;
                     let range_len: u64 = block_page.ranges[slot_index].len;
-                    |typing|::unpack(@work_typed_pages[1u64..], rel_index, range_start, range_len, @mutable work_scratch[1].types)
+                    let ok: bool8 = |typing|::unpack(@work_typed_pages[1u64..], rel_index, range_start, range_len, @mutable work_scratch[1].types);
+                    work.unpacked_member_valid = ok;
+                    work.unpacked_member_index = file_index;
+                    ok
                 }
             }
         }
@@ -880,7 +1045,7 @@ machine reply_discovered(
     transition {
         file_index == 0u64 || work_scratch.length < 2u64 -> stop(execution, vm, session_buffers, invalid),
         file_index - 1u64 >= work_additional_bindings.length -> stop(execution, vm, session_buffers, invalid),
-        !unpack_discovered_member(file_index, work_additional, work_additional_bindings, work_typed_pages, work_scratch) ->
+        !unpack_discovered_member(file_index, work, work_additional, work_additional_bindings, work_typed_pages, work_scratch) ->
             stop(execution, vm, session_buffers, invalid),
         _ ->
             reply_with_discovered_page(
@@ -929,7 +1094,7 @@ machine reply_discovered_with_author_in_scratch0(
     transition {
         file_index == 0u64 || work_scratch.length < 2u64 -> stop(execution, vm, session_buffers, invalid),
         file_index - 1u64 >= work_additional_bindings.length -> stop(execution, vm, session_buffers, invalid),
-        !unpack_discovered_member(file_index, work_additional, work_additional_bindings, work_typed_pages, work_scratch) ->
+        !unpack_discovered_member(file_index, work, work_additional, work_additional_bindings, work_typed_pages, work_scratch) ->
             stop(execution, vm, session_buffers, invalid),
         _ ->
             reply_with_discovered_page(
@@ -984,7 +1149,8 @@ machine reply_with_discovered_page(
             source.length = execution.dependencies.query_length;
             source.name = execution.dependencies.query_name;
             let serial: u64 = execution.dependencies.query_serial;
-            let outcome: |queried|::Outcome = |queried|::resume_checked_page(
+            let page_loaded: bool8 = work.loaded_page_valid && work.loaded_page_source_id == binding.source_id && work.loaded_page_generation == binding.generation;
+            let outcome: |queried|::Outcome = |queried|::resume_checked_page_loaded(
                 @source,
                 artifact,
                 entry,
@@ -996,6 +1162,7 @@ machine reply_with_discovered_page(
                 member_roots,
                 binding,
                 typed_page,
+                page_loaded,
                 product,
                 @mutable work.encoded[..],
                 @mutable work.payload[..],
@@ -1003,8 +1170,14 @@ machine reply_with_discovered_page(
                 vm
             );
             transition outcome.reason != 0u8 {
-                true -> stop(execution, vm, session_buffers, |receiver|::Invocation::InvalidPublication { reason: 50u8 +| outcome.reason }),
-                false ->
+                true -> {
+                    work.loaded_page_valid = false;
+                    stop(execution, vm, session_buffers, |receiver|::Invocation::InvalidPublication { reason: 50u8 +| outcome.reason })
+                },
+                false -> {
+                    work.loaded_page_valid = true;
+                    work.loaded_page_source_id = binding.source_id;
+                    work.loaded_page_generation = binding.generation;
                     |receiver|::after_query(
                         artifact,
                         |build_publication|::sites(publication),
@@ -1018,6 +1191,7 @@ machine reply_with_discovered_page(
                         vm,
                         @mutable execution.product_text[..]
                     )
+                }
             }
         }
     }
@@ -1055,7 +1229,9 @@ machine retain_pages(
             // The leaf receipt covers the base prelude and Product queries only.
             work.capture = |consumed|::Start::Pending;
         },
-        _ -> {}
+        _ -> {
+            work.retained_query_absorbed = work.retained_query_valid;
+        }
     }
 }
 
@@ -1103,6 +1279,9 @@ public machine check_once(
     let start: u64 = file.source.start;
     let size: u64 = file.source.len;
     let path: |custody|::TextSpan = file.path;
+    work.retained_query_absorbed = false;
+    work.loaded_page_valid = false;
+    work.unpacked_member_valid = false;
     // Keep any bundled dependency closure prepared by `bundled_query`.
     // Standalone Alpha callers never populate `dep_packages`, so this stays 0.
     let use_deps: bool8 = work.dep_packages.count > 1 && |packages|::readable(@work.dep_packages);
@@ -1369,7 +1548,7 @@ public machine check_batch(
     product: @mutable |frontend|::Stage03Workspace
 ) -> Attempt
     crashes? Trap {
-    work.retained_query_valid = false;
+    clear_retained_state(work);
     let use_deps: bool8 = work.dep_packages.count > 1 && |packages|::readable(@work.dep_packages);
     transition {
         target_count == 0 || target_count > target_members.length || target_count > work.inputs.files.length -> Attempt::Refused,
@@ -1811,7 +1990,10 @@ machine reply_with_typed_pages(
             source.length = execution.dependencies.query_length;
             source.name = execution.dependencies.query_name;
             let serial: u64 = execution.dependencies.query_serial;
-            let outcome: |queried|::Outcome = |queried|::resume_checked(
+            let binding_source_id: u64 = work.inputs.entry_binding.source_id;
+            let binding_generation: u32 = work.inputs.entry_binding.generation;
+            let page_loaded: bool8 = work.loaded_page_valid && work.loaded_page_source_id == binding_source_id && work.loaded_page_generation == binding_generation;
+            let outcome: |queried|::Outcome = |queried|::resume_checked_loaded(
                 @source,
                 artifact,
                 entry,
@@ -1822,6 +2004,7 @@ machine reply_with_typed_pages(
                 @work_pool[..used],
                 @work.inputs.entry_binding,
                 @typed_pages[0],
+                page_loaded,
                 product,
                 @mutable work.encoded[..],
                 @mutable work.payload[..],
@@ -1829,8 +2012,14 @@ machine reply_with_typed_pages(
                 vm
             );
             transition outcome.reason != 0u8 {
-                true -> stop(execution, vm, session_buffers, |receiver|::Invocation::InvalidPublication { reason: 50u8 +| outcome.reason }),
-                false ->
+                true -> {
+                    work.loaded_page_valid = false;
+                    stop(execution, vm, session_buffers, |receiver|::Invocation::InvalidPublication { reason: 50u8 +| outcome.reason })
+                },
+                false -> {
+                    work.loaded_page_valid = true;
+                    work.loaded_page_source_id = binding_source_id;
+                    work.loaded_page_generation = binding_generation;
                     |receiver|::after_query(
                         artifact,
                         |build_publication|::sites(publication),
@@ -1844,6 +2033,7 @@ machine reply_with_typed_pages(
                         vm,
                         @mutable execution.product_text[..]
                     )
+                }
             }
         }
     }

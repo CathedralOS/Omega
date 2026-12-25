@@ -98,8 +98,9 @@ machine compute_with_buffers(
 ) -> Result
     requires members.length <= entries.length {
     |tree|::begin(@mutable work.member_tree, row.count);
+    mutable last_parent: u64 = members.length;
     transition {
-        !collect(snapshot, members, entries, @mutable work.member_tree, 0) -> Result::Invalid,
+        !collect(snapshot, members, entries, @mutable work.member_tree, @mutable last_parent, 0) -> Result::Invalid,
         !same_entry(snapshot, members, row.entry) || !same_content(@work.member_tree, @row.content, @mutable work.encoder) -> Result::Invalid,
         _ -> {
             let sealed: |capture|::RetainedInputResult = |capture|::build_retained_entries_input(
@@ -198,6 +199,7 @@ machine same_content(
 machine has_parent(
     snapshot: @[u8],
     prior: @[|capture|::CapturedMetadataRow],
+    last_parent: @mutable u64,
     start: u64,
     end: u64
 ) -> bool8
@@ -205,11 +207,24 @@ machine has_parent(
     terminates by end - start {
     transition {
         start == end -> true,
-        snapshot[end - 1] != 47 -> has_parent(snapshot, prior, start, end - 1),
+        snapshot[end - 1] != 47 -> has_parent(snapshot, prior, last_parent, start, end - 1),
         _ -> {
             let name: |capture|::NameSpan = |capture|::NameSpan { offset: start, len: end - start - 1 };
-            let parent: |capture|::LookupResult = |capture|::lookup_sorted_row(snapshot, prior, prior.length, name);
-            parent.found && parent.index < prior.length && prior[parent.index].kind == |capture|::ROW_KIND_DIRECTORY
+            let prev: u64 = $last_parent;
+            transition prev < prior.length && prior[prev].kind == |capture|::ROW_KIND_DIRECTORY && |capture|::compare_spans(snapshot, prior[prev].name, name) == 0i8 {
+                true -> true,
+                false -> {
+                    let parent: |capture|::LookupResult = |capture|::lookup_sorted_row(snapshot, prior, prior.length, name);
+                    let ok: bool8 = parent.found && parent.index < prior.length && prior[parent.index].kind == |capture|::ROW_KIND_DIRECTORY;
+                    match ok {
+                        true -> {
+                            $last_parent = parent.index;
+                        },
+                        false -> {}
+                    };
+                    ok
+                }
+            }
         }
     }
 }
@@ -219,6 +234,7 @@ machine collect(
     members: @[|member|::Entry],
     entries: @mutable [|capture|::CapturedMetadataRow],
     state: @mutable |tree|::TreeIdentity,
+    last_parent: @mutable u64,
     index: u64
 ) -> bool8
     requires index <= members.length
@@ -237,7 +253,7 @@ machine collect(
                     transition {
                         !|paths|::valid_source_relative_path(path) -> false,
                         index != 0 && |capture|::compare_spans(snapshot, entries[index - 1].name, name) != -1i8 -> false,
-                        !has_parent(snapshot, @entries[..index], file.start, file.end) -> false,
+                        !has_parent(snapshot, @entries[..index], last_parent, file.start, file.end) -> false,
                         _ -> {
                             mutable metadata: |capture|::CapturedMetadataRow;
                             metadata.name = name;
@@ -257,7 +273,7 @@ machine collect(
                                 }
                             };
                             entries[index] = metadata;
-                            collect(snapshot, members, entries, state, index + 1)
+                            collect(snapshot, members, entries, state, last_parent, index + 1)
                         }
                     }
                 }
