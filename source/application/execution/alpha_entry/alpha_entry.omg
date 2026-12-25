@@ -1440,74 +1440,142 @@ public machine dispatch(
                     malformed_request(response_output, |standalone|::OCREQ_HEADER_BYTES),
                 (structure.package_count as u64) > ALPHA_MAX_OWNERS -> Dispatch::Respond { outcome: unsupported_request(response_output) },
                 _ -> {
-                    // Check canonical keys before interpreting any edge ordinal.
-                    mutable hasher: |blake3|::Hasher;
-                    mutable identities: [[u8; 32]; ALPHA_MAX_OWNERS];
-                    let keys: |identity|::Phase3Outcome = |identity|::validate_ocreq_package_identities_phase3(
-                        @mutable hasher,
-                        request_bytes,
-                        |standalone|::OCREQ_HEADER_BYTES,
-                        structure.subject_end,
-                        @mutable identities[..]
-                    );
-                    transition keys.complete && keys.package_count == structure.package_count as u64 {
-                        false -> malformed_request(response_output, keys.malformed_offset),
-                        true -> {
-                            let extracted: SubjectExtraction = extract_ocreq_subject(
-                                request_bytes,
-                                structure,
-                                @mutable identities[..],
-                                @mutable workspace.catalog_files[..],
-                                @mutable workspace.builds,
-                                @mutable workspace.activation_order[..]
-                            );
-                            transition {
-                                extracted.status == EXTRACT_OK ->
-                                    Dispatch::Respond {
-                                        outcome: compile_extracted_subject_to_alpha(
-                                            request_bytes,
-                                            @identities[..structure.package_count as u64],
-                                            extracted.file_count,
-                                            extracted.edge_count,
-                                            extracted.entry_file_index,
-                                            workspace,
-                                            response_output
-                                        )
-                                    },
-                                extracted.status == EXTRACT_NEEDS_ACTIVATION ->
-                                    Dispatch::Activate {
-                                        subject: BuildSubject {
-                                            package_count: structure.package_count as u64,
-                                            root: structure.root_package,
-                                            member_count: extracted.member_count,
-                                            file_count: extracted.file_count,
-                                            product_edge_count: extracted.edge_count,
-                                            build_edge_count: extracted.build_edge_count
-                                        }
-                                    },
-                                extracted.status == EXTRACT_MALFORMED || extracted.status == EXTRACT_REJECT_SUBJECT ->
-                                    malformed_request(response_output, extracted.error_offset),
-                                extracted.status == EXTRACT_EMPTY_SUBJECT -> {
-                                    let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
-                                        response_output,
-                                        |standalone|::HALT_INCOMPLETE,
-                                        |standalone|::SPACE_NONE,
-                                        CODE_COVERAGE_EMPTY_SUBJECT,
-                                        0u64,
-                                        0u32,
-                                        0u32,
-                                        0u64,
-                                        0u64
-                                    );
-                                    Dispatch::Respond {
-                                        outcome: dispatch_result(encoded, ALPHA_EXIT_INCOMPLETE, response_output.length)
-                                    }
-                                },
-                                _ -> Dispatch::Respond { outcome: unsupported_request(response_output) }
-                            }
-                        }
+                    let count: u64 = structure.package_count as u64;
+                    transition {
+                        count <= OWNERS_SMALL -> dispatch_identities_small(request_bytes, structure, workspace, response_output),
+                        count <= OWNERS_MEDIUM -> dispatch_identities_medium(request_bytes, structure, workspace, response_output),
+                        _ -> dispatch_identities_large(request_bytes, structure, workspace, response_output)
                     }
                 }
+            }
+        }
+    }
+}
+
+machine dispatch_identities_small(
+    request_bytes: @[u8],
+    structure: |standalone|::RequestStructureResult,
+    workspace: @mutable AlphaCompileWorkspace,
+    response_output: @mutable [u8]
+) -> Dispatch
+    requires response_output.length >= ALPHA_RESPONSE_CAPACITY
+        && structure.subject_end >= |standalone|::OCREQ_HEADER_BYTES
+        && structure.subject_end <= request_bytes.length
+        && (structure.package_count as u64) <= OWNERS_SMALL
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable identities: [[u8; 32]; OWNERS_SMALL];
+    dispatch_with_identities(request_bytes, structure, workspace, response_output, @mutable identities[..])
+}
+
+machine dispatch_identities_medium(
+    request_bytes: @[u8],
+    structure: |standalone|::RequestStructureResult,
+    workspace: @mutable AlphaCompileWorkspace,
+    response_output: @mutable [u8]
+) -> Dispatch
+    requires response_output.length >= ALPHA_RESPONSE_CAPACITY
+        && structure.subject_end >= |standalone|::OCREQ_HEADER_BYTES
+        && structure.subject_end <= request_bytes.length
+        && (structure.package_count as u64) <= OWNERS_MEDIUM
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable identities: [[u8; 32]; OWNERS_MEDIUM];
+    dispatch_with_identities(request_bytes, structure, workspace, response_output, @mutable identities[..])
+}
+
+machine dispatch_identities_large(
+    request_bytes: @[u8],
+    structure: |standalone|::RequestStructureResult,
+    workspace: @mutable AlphaCompileWorkspace,
+    response_output: @mutable [u8]
+) -> Dispatch
+    requires response_output.length >= ALPHA_RESPONSE_CAPACITY
+        && structure.subject_end >= |standalone|::OCREQ_HEADER_BYTES
+        && structure.subject_end <= request_bytes.length
+        && (structure.package_count as u64) <= ALPHA_MAX_OWNERS
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    mutable identities: [[u8; 32]; ALPHA_MAX_OWNERS];
+    dispatch_with_identities(request_bytes, structure, workspace, response_output, @mutable identities[..])
+}
+
+machine dispatch_with_identities(
+    request_bytes: @[u8],
+    structure: |standalone|::RequestStructureResult,
+    workspace: @mutable AlphaCompileWorkspace,
+    response_output: @mutable [u8],
+    identities: @mutable [[u8; 32]]
+) -> Dispatch
+    requires response_output.length >= ALPHA_RESPONSE_CAPACITY
+        && structure.subject_end >= |standalone|::OCREQ_HEADER_BYTES
+        && structure.subject_end <= request_bytes.length
+        && (structure.package_count as u64) <= identities.length
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    // Check canonical keys before interpreting any edge ordinal.
+    mutable hasher: |blake3|::Hasher;
+    let keys: |identity|::Phase3Outcome = |identity|::validate_ocreq_package_identities_phase3(
+        @mutable hasher,
+        request_bytes,
+        |standalone|::OCREQ_HEADER_BYTES,
+        structure.subject_end,
+        identities
+    );
+    transition keys.complete && keys.package_count == structure.package_count as u64 {
+        false -> malformed_request(response_output, keys.malformed_offset),
+        true -> {
+            let extracted: SubjectExtraction = extract_ocreq_subject(
+                request_bytes,
+                structure,
+                identities,
+                @mutable workspace.catalog_files[..],
+                @mutable workspace.builds,
+                @mutable workspace.activation_order[..]
+            );
+            transition {
+                extracted.status == EXTRACT_OK ->
+                    Dispatch::Respond {
+                        outcome: compile_extracted_subject_to_alpha(
+                            request_bytes,
+                            @identities[..structure.package_count as u64],
+                            extracted.file_count,
+                            extracted.edge_count,
+                            extracted.entry_file_index,
+                            workspace,
+                            response_output
+                        )
+                    },
+                extracted.status == EXTRACT_NEEDS_ACTIVATION ->
+                    Dispatch::Activate {
+                        subject: BuildSubject {
+                            package_count: structure.package_count as u64,
+                            root: structure.root_package,
+                            member_count: extracted.member_count,
+                            file_count: extracted.file_count,
+                            product_edge_count: extracted.edge_count,
+                            build_edge_count: extracted.build_edge_count
+                        }
+                    },
+                extracted.status == EXTRACT_MALFORMED || extracted.status == EXTRACT_REJECT_SUBJECT ->
+                    malformed_request(response_output, extracted.error_offset),
+                extracted.status == EXTRACT_EMPTY_SUBJECT -> {
+                    let encoded: |standalone|::OcoutEncodeResult = |standalone|::encode_ocout_frame(
+                        response_output,
+                        |standalone|::HALT_INCOMPLETE,
+                        |standalone|::SPACE_NONE,
+                        CODE_COVERAGE_EMPTY_SUBJECT,
+                        0u64,
+                        0u32,
+                        0u32,
+                        0u64,
+                        0u64
+                    );
+                    Dispatch::Respond {
+                        outcome: dispatch_result(encoded, ALPHA_EXIT_INCOMPLETE, response_output.length)
+                    }
+                },
+                _ -> Dispatch::Respond { outcome: unsupported_request(response_output) }
             }
         }
     }
