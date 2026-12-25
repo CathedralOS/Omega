@@ -181,7 +181,7 @@ public machine value_binding(
 public machine index_place(
     position: u64
 ) -> u64 {
-    match position <= 1000000u64 {
+    match position <= 18446744073709551613u64 {
         true -> position + 2u64,
         false -> 0u64
     }
@@ -215,6 +215,78 @@ machine find_sub_loop(
     }
 }
 
+machine map_one_family_node(
+    node: FamilyTermNode,
+    index: u64,
+    dst_nodes: @mutable [FamilyTermNode],
+    dst_count: @mutable u64,
+    mapped: @mutable [u64],
+    subs: @[NameSubstitution],
+    sub_count: u64
+) -> u64
+    requires index < mapped.length {
+    match node.kind == 3u64 {
+        true -> {
+            let hit: SubLookup = find_sub_loop(subs, sub_count, node.payload, 0u64);
+            match hit.found {
+                false -> 1u64,
+                true -> {
+                    mapped[index] = hit.replacement_node;
+                    0u64
+                }
+            }
+        },
+        false ->
+            match node.kind == 4u64 {
+                true -> map_binary_family_node(node, index, dst_nodes, dst_count, mapped),
+                false -> append_family_node(node, index, dst_nodes, dst_count, mapped)
+            }
+    }
+}
+
+machine map_binary_family_node(
+    node: FamilyTermNode,
+    index: u64,
+    dst_nodes: @mutable [FamilyTermNode],
+    dst_count: @mutable u64,
+    mapped: @mutable [u64]
+) -> u64
+    requires index < mapped.length {
+    match (node.left < index) && (node.right < index) {
+        false -> 2u64,
+        true -> {
+            let rewritten: FamilyTermNode = FamilyTermNode {
+                kind: 4u64,
+                payload: 0u64,
+                op: node.op,
+                left: mapped[node.left],
+                right: mapped[node.right]
+            };
+            append_family_node(rewritten, index, dst_nodes, dst_count, mapped)
+        }
+    }
+}
+
+machine append_family_node(
+    node: FamilyTermNode,
+    index: u64,
+    dst_nodes: @mutable [FamilyTermNode],
+    dst_count: @mutable u64,
+    mapped: @mutable [u64]
+) -> u64
+    requires index < mapped.length {
+    let current: u64 = $dst_count;
+    match current < dst_nodes.length {
+        false -> 3u64,
+        true -> {
+            dst_nodes[current] = node;
+            $dst_count = current + 1u64;
+            mapped[index] = current;
+            0u64
+        }
+    }
+}
+
 machine map_names_slices_pass(
     src_nodes: @[FamilyTermNode],
     src_count: u64,
@@ -232,57 +304,10 @@ machine map_names_slices_pass(
     match index < src_count {
         false -> 0u64,
         true -> {
-            let node: FamilyTermNode = src_nodes[index];
-            match node.kind == 3u64 {
-                true -> {
-                    let hit: SubLookup = find_sub_loop(subs, sub_count, node.payload, 0u64);
-                    match hit.found {
-                        false -> 1u64,
-                        true -> {
-                            mapped[index] = hit.replacement_node;
-                            map_names_slices_pass(src_nodes, src_count, dst_nodes, dst_count, mapped, subs, sub_count, index + 1u64)
-                        }
-                    }
-                },
-                false ->
-                    match node.kind == 4u64 {
-                        true ->
-                            match (node.left < index) && (node.right < index) {
-                                false -> 2u64,
-                                true -> {
-                                    let new_l: u64 = mapped[node.left];
-                                    let new_r: u64 = mapped[node.right];
-                                    let current: u64 = $dst_count;
-                                    match current < dst_nodes.length {
-                                        false -> 3u64,
-                                        true -> {
-                                            dst_nodes[current] = FamilyTermNode {
-                                                kind: 4u64,
-                                                payload: 0u64,
-                                                op: node.op,
-                                                left: new_l,
-                                                right: new_r
-                                            };
-                                            $dst_count = current + 1u64;
-                                            mapped[index] = current;
-                                            map_names_slices_pass(src_nodes, src_count, dst_nodes, dst_count, mapped, subs, sub_count, index + 1u64)
-                                        }
-                                    }
-                                }
-                            },
-                        false -> {
-                            let current_index: u64 = $dst_count;
-                            match current_index < dst_nodes.length {
-                                false -> 3u64,
-                                true -> {
-                                    dst_nodes[current_index] = node;
-                                    $dst_count = current_index + 1u64;
-                                    mapped[index] = current_index;
-                                    map_names_slices_pass(src_nodes, src_count, dst_nodes, dst_count, mapped, subs, sub_count, index + 1u64)
-                                }
-                            }
-                        }
-                    }
+            let st: u64 = map_one_family_node(src_nodes[index], index, dst_nodes, dst_count, mapped, subs, sub_count);
+            match st != 0u64 {
+                true -> st,
+                false -> map_names_slices_pass(src_nodes, src_count, dst_nodes, dst_count, mapped, subs, sub_count, index + 1u64)
             }
         }
     }
@@ -310,6 +335,128 @@ public machine map_names_slices(
     }
 }
 
+data EvidenceLeafResult [copy] {
+    status: u64;
+    node: EvidenceTermNode;
+}
+
+machine empty_evidence_node(
+) -> EvidenceTermNode {
+    EvidenceTermNode { kind: 0u64, payload: 0u64, op: 0u64, left: 0u64, right: 0u64 }
+}
+
+machine lower_leaf_to_evidence(
+    node: FamilyTermNode
+) -> EvidenceLeafResult {
+    match node.kind == 0u64 {
+        true ->
+            match node.payload < 18446744073709551615u64 {
+                false -> EvidenceLeafResult { status: 2u64, node: empty_evidence_node() },
+                true ->
+                    EvidenceLeafResult {
+                        status: 0u64,
+                        node: EvidenceTermNode {
+                            kind: 0u64,
+                            payload: node.payload + 1u64,
+                            op: 0u64,
+                            left: 0u64,
+                            right: 0u64
+                        }
+                    }
+            },
+        false ->
+            match node.kind == 1u64 {
+                true ->
+                    match node.payload <= 18446744073709551515u64 {
+                        false -> EvidenceLeafResult { status: 2u64, node: empty_evidence_node() },
+                        true ->
+                            EvidenceLeafResult {
+                                status: 0u64,
+                                node: EvidenceTermNode {
+                                    kind: 0u64,
+                                    payload: node.payload + 100u64,
+                                    op: 0u64,
+                                    left: 0u64,
+                                    right: 0u64
+                                }
+                            }
+                    },
+                false ->
+                    match node.kind == 2u64 {
+                        true ->
+                            EvidenceLeafResult {
+                                status: 0u64,
+                                node: EvidenceTermNode {
+                                    kind: 1u64,
+                                    payload: node.payload,
+                                    op: 0u64,
+                                    left: 0u64,
+                                    right: 0u64
+                                }
+                            },
+                        false -> EvidenceLeafResult { status: 2u64, node: empty_evidence_node() }
+                    }
+            }
+    }
+}
+
+machine append_evidence_node(
+    ev_node: EvidenceTermNode,
+    index: u64,
+    dst_nodes: @mutable [EvidenceTermNode],
+    dst_count: @mutable u64,
+    mapped: @mutable [u64]
+) -> u64
+    requires index < mapped.length {
+    let current: u64 = $dst_count;
+    match current < dst_nodes.length {
+        false -> 3u64,
+        true -> {
+            dst_nodes[current] = ev_node;
+            $dst_count = current + 1u64;
+            mapped[index] = current;
+            0u64
+        }
+    }
+}
+
+machine lower_one_evidence_node(
+    node: FamilyTermNode,
+    index: u64,
+    dst_nodes: @mutable [EvidenceTermNode],
+    dst_count: @mutable u64,
+    mapped: @mutable [u64]
+) -> u64
+    requires index < mapped.length {
+    match node.kind == 4u64 {
+        true ->
+            match (node.left < index) && (node.right < index) {
+                false -> 2u64,
+                true -> {
+                    let ev_bin: EvidenceTermNode = EvidenceTermNode {
+                        kind: 2u64,
+                        payload: 0u64,
+                        op: node.op,
+                        left: mapped[node.left],
+                        right: mapped[node.right]
+                    };
+                    append_evidence_node(ev_bin, index, dst_nodes, dst_count, mapped)
+                }
+            },
+        false ->
+            match node.kind == 3u64 {
+                true -> 4u64,
+                false -> {
+                    let leaf: EvidenceLeafResult = lower_leaf_to_evidence(node);
+                    match leaf.status != 0u64 {
+                        true -> leaf.status,
+                        false -> append_evidence_node(leaf.node, index, dst_nodes, dst_count, mapped)
+                    }
+                }
+            }
+    }
+}
+
 // Lowers a topological FamilyTerm slice to an EvidenceTermNode slice:
 // Index(i) -> Scalar(i + 1), Payload(p) -> Scalar(100 + p), Literal(v) -> Literal(v), Name -> error 4.
 machine try_to_evidence_slices_pass(
@@ -327,80 +474,10 @@ machine try_to_evidence_slices_pass(
     match index < src_count {
         false -> 0u64,
         true -> {
-            let node: FamilyTermNode = src_nodes[index];
-            match node.kind == 4u64 {
-                true ->
-                    match (node.left < index) && (node.right < index) {
-                        false -> 2u64,
-                        true -> {
-                            let current: u64 = $dst_count;
-                            match current < dst_nodes.length {
-                                false -> 3u64,
-                                true -> {
-                                    dst_nodes[current] = EvidenceTermNode {
-                                        kind: 2u64,
-                                        payload: 0u64,
-                                        op: node.op,
-                                        left: mapped[node.left],
-                                        right: mapped[node.right]
-                                    };
-                                    $dst_count = current + 1u64;
-                                    mapped[index] = current;
-                                    try_to_evidence_slices_pass(src_nodes, src_count, dst_nodes, dst_count, mapped, index + 1u64)
-                                }
-                            }
-                        }
-                    },
-                false ->
-                    match node.kind == 3u64 {
-                        true -> 4u64,
-                        false -> {
-                            let ev_node: EvidenceTermNode = match node.kind == 0u64 {
-                                true ->
-                                    EvidenceTermNode {
-                                        kind: 0u64,
-                                        payload: match node.payload < 1000u64 {
-                                            true -> node.payload + 1u64,
-                                            false -> 1000u64
-                                        },
-                                        op: 0u64,
-                                        left: 0u64,
-                                        right: 0u64
-                                    },
-                                false ->
-                                    match node.kind == 1u64 {
-                                        true ->
-                                            EvidenceTermNode {
-                                                kind: 0u64,
-                                                payload: match node.payload < 1000u64 {
-                                                    true -> node.payload + 100u64,
-                                                    false -> 1000u64
-                                                },
-                                                op: 0u64,
-                                                left: 0u64,
-                                                right: 0u64
-                                            },
-                                        false -> EvidenceTermNode {
-                                                kind: 1u64,
-                                                payload: node.payload,
-                                                op: 0u64,
-                                                left: 0u64,
-                                                right: 0u64
-                                            }
-                                    }
-                            };
-                            let current_index: u64 = $dst_count;
-                            match current_index < dst_nodes.length {
-                                false -> 3u64,
-                                true -> {
-                                    dst_nodes[current_index] = ev_node;
-                                    $dst_count = current_index + 1u64;
-                                    mapped[index] = current_index;
-                                    try_to_evidence_slices_pass(src_nodes, src_count, dst_nodes, dst_count, mapped, index + 1u64)
-                                }
-                            }
-                        }
-                    }
+            let st: u64 = lower_one_evidence_node(src_nodes[index], index, dst_nodes, dst_count, mapped);
+            match st != 0u64 {
+                true -> st,
+                false -> try_to_evidence_slices_pass(src_nodes, src_count, dst_nodes, dst_count, mapped, index + 1u64)
             }
         }
     }
