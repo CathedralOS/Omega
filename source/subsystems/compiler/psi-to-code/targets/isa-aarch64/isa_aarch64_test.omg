@@ -3016,3 +3016,299 @@ public machine test_neon_batch4_indexed64_stnp_binary_reg_and_widening_mem(
     assert_true(!|pnmo|::encode_packed_mul_add_words_to_i32x4_mem(1u8, 2u8, 31u8, @mutable bufs.buf_a[..]).ok);
     assert_true(!|pnmo|::encode_packed_mul_add_bytes_u8_i8_sat_to_i16x8_mem(31u8, 2u8, 3u8, @mutable bufs.buf_a[..]).ok);
 }
+
+public machine test_bulk_byte_loops_and_fixed_length_specialization(
+    bufs: @mutable IsaAarch64Bufs
+)
+    satisfies IsaAarch64Tests::run
+    crashes? Trap {
+    // 1. StreamingCopy (9-word ldp+stnp prefix + 17-word CopyBytes = 104B) + fail-closed.
+    let sc: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_streaming_copy_bytes(0u8, 1u8, 2u8, 3u8, 4u8, @mutable bufs.buf_a[..]);
+    assert_true(sc.ok && sc.next_len == 104u64);
+    assert_true(word_at(@bufs.buf_a[0u64..104u64], 0u64) == |sfe|::word_rri12(0xf100_0000u32, 31u8, 2u8, 16u16));
+    assert_true(word_at(@bufs.buf_a[0u64..104u64], 4u64) == |sfe|::word_b_cond(|sfe|::COND_EQ, 5i64));
+    assert_true(word_at(@bufs.buf_a[0u64..104u64], 8u64) == |sfe|::word_rri12(0xf100_0000u32, 31u8, 2u8, 32u16));
+    assert_true(word_at(@bufs.buf_a[0u64..104u64], 12u64) == |sfe|::word_b_cond(|sfe|::COND_NE, 6i64));
+    assert_true(word_at(@bufs.buf_a[0u64..104u64], 16u64) == (0xa940_0000u32 | (2u32 << 15u32) | (3u32 << 10u32) | (0u32 << 5u32) | 4u32));
+    assert_true(word_at(@bufs.buf_a[0u64..104u64], 20u64) == (0xa800_0000u32 | (2u32 << 15u32) | (3u32 << 10u32) | (1u32 << 5u32) | 4u32));
+    assert_true(word_at(@bufs.buf_a[0u64..104u64], 24u64) == (0xa940_0000u32 | (3u32 << 10u32) | (0u32 << 5u32) | 4u32));
+    assert_true(word_at(@bufs.buf_a[0u64..104u64], 28u64) == (0xa800_0000u32 | (3u32 << 10u32) | (1u32 << 5u32) | 4u32));
+    assert_true(word_at(@bufs.buf_a[0u64..104u64], 32u64) == 0x1400_0012u32);
+    assert_true(word_at(@bufs.buf_a[0u64..104u64], 36u64) == |sfe|::word_movz(3u8, 8u16, 0u8));
+    assert_true(word_at(@bufs.buf_a[0u64..104u64], 100u64) == |sfe|::word_b_cond(|sfe|::COND_NE, -4i64));
+    assert_true(!|aarch64_entry|::aarch64_encode_streaming_copy_bytes(0u8, 1u8, 2u8, 2u8, 4u8, @mutable bufs.buf_a[..]).ok);
+    assert_true(!|aarch64_entry|::aarch64_encode_streaming_copy_bytes(31u8, 1u8, 2u8, 3u8, 4u8, @mutable bufs.buf_a[..]).ok);
+
+    // 2. Runtime VectorCopyBytes: exact verification of all 44 words (176B).
+    let vc: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_vector_copy_bytes(2u8, 0u8, 1u8, 3u8, 4u8, @mutable bufs.buf_a[..]);
+    assert_true(vc.ok && vc.next_len == 176u64);
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 0u64) == |sfe|::word_movz(3u8, 64u16, 0u8));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 4u64) == |sfe|::word_cmp_reg(3u8, 1u8));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 8u64) == |sfe|::word_b_cond(|sfe|::COND_HI, 11i64));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 12u64) == |sfe|::word_rrr(0x8b00_0000u32, 4u8, 2u8, 3u8));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 16u64) == |blf|::word_ldp_q_imm(0u8, 1u8, 4u8, 0x7cu32));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 20u64) == |blf|::word_ldp_q_imm(2u8, 3u8, 4u8, 0x7eu32));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 24u64) == |sfe|::word_rrr(0x8b00_0000u32, 4u8, 0u8, 3u8));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 28u64) == |blf|::word_stp_q_imm(0u8, 1u8, 4u8, 0x7cu32));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 32u64) == |blf|::word_stp_q_imm(2u8, 3u8, 4u8, 0x7eu32));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 36u64) == |sfe|::word_rri12(0xb100_0000u32, 3u8, 3u8, 64u16));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 40u64) == |sfe|::word_b_cond(|sfe|::COND_HS, 3i64));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 44u64) == |sfe|::word_cmp_reg(3u8, 1u8));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 48u64) == |sfe|::word_b_cond(|sfe|::COND_LS, -9i64));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 52u64) == |sfe|::word_rri12(0xd100_0000u32, 3u8, 3u8, 32u16));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 56u64) == |sfe|::word_cmp_reg(3u8, 1u8));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 60u64) == |sfe|::word_b_cond(|sfe|::COND_HI, 6i64));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 64u64) == |sfe|::word_rrr(0x8b00_0000u32, 4u8, 2u8, 3u8));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 68u64) == |blf|::word_ldp_q_imm(0u8, 1u8, 4u8, 0x7eu32));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 72u64) == |sfe|::word_rrr(0x8b00_0000u32, 4u8, 0u8, 3u8));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 76u64) == |blf|::word_stp_q_imm(0u8, 1u8, 4u8, 0x7eu32));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 80u64) == |sfe|::word_rri12(0x9100_0000u32, 3u8, 3u8, 32u16));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 84u64) == |sfe|::word_rri12(0xd100_0000u32, 3u8, 3u8, 16u16));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 88u64) == |sfe|::word_cmp_reg(3u8, 1u8));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 92u64) == |sfe|::word_b_cond(|sfe|::COND_HI, 6i64));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 96u64) == |sfe|::word_rrr(0x8b00_0000u32, 4u8, 2u8, 3u8));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 100u64) == (0x3cc0_0000u32 | (0x1f0u32 << 12u32) | (4u32 << 5u32)));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 104u64) == |sfe|::word_rrr(0x8b00_0000u32, 4u8, 0u8, 3u8));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 108u64) == (0x3c80_0000u32 | (0x1f0u32 << 12u32) | (4u32 << 5u32)));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 112u64) == |sfe|::word_rri12(0x9100_0000u32, 3u8, 3u8, 16u16));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 116u64) == |sfe|::word_rri12(0xd100_0000u32, 3u8, 3u8, 8u16));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 120u64) == |sfe|::word_cmp_reg(3u8, 1u8));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 124u64) == |sfe|::word_b_cond(|sfe|::COND_HI, 5i64));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 128u64) == |sfe|::word_rri12(0xd100_0000u32, 3u8, 3u8, 8u16));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 132u64) == |sfe|::word_rrr(0xf860_6800u32, 4u8, 2u8, 3u8));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 136u64) == |sfe|::word_rrr(0xf820_6800u32, 4u8, 0u8, 3u8));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 140u64) == |sfe|::word_rri12(0x9100_0000u32, 3u8, 3u8, 16u16));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 144u64) == |sfe|::word_rri12(0xd100_0000u32, 3u8, 3u8, 8u16));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 148u64) == |sfe|::word_cmp_reg(3u8, 1u8));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 152u64) == |sfe|::word_b_cond(|sfe|::COND_EQ, 6i64));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 156u64) == |sfe|::word_rrr(0x3860_6800u32, 4u8, 2u8, 3u8));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 160u64) == |sfe|::word_rrr(0x3820_6800u32, 4u8, 0u8, 3u8));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 164u64) == |sfe|::word_rri12(0x9100_0000u32, 3u8, 3u8, 1u16));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 168u64) == |sfe|::word_cmp_reg(3u8, 1u8));
+    assert_true(word_at(@bufs.buf_a[0u64..176u64], 172u64) == |sfe|::word_b_cond(|sfe|::COND_NE, -4i64));
+    assert_true(!|aarch64_entry|::aarch64_encode_vector_copy_bytes(2u8, 0u8, 1u8, 3u8, 3u8, @mutable bufs.buf_a[..]).ok);
+
+    // 3. Straight-line tail specialization for non-multiples of 8: 1, 3, 5, 7, 9, 15, 23 bytes.
+    let c1: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_const_vector_copy_bytes_exact(2u8, 0u8, 1u8, 3u8, 4u8, 1u64, @mutable bufs.buf_b[..]);
+    assert_true(c1.ok && c1.next_len == 8u64);
+    assert_true(word_at(@bufs.buf_b[0u64..8u64], 0u64) == (0x3940_0000u32 | (2u32 << 5u32) | 4u32));
+    assert_true(word_at(@bufs.buf_b[0u64..8u64], 4u64) == (0x3900_0000u32 | (0u32 << 5u32) | 4u32));
+
+    let c3: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_const_vector_copy_bytes_exact(2u8, 0u8, 1u8, 3u8, 4u8, 3u64, @mutable bufs.buf_b[..]);
+    assert_true(c3.ok && c3.next_len == 16u64);
+    assert_true(word_at(@bufs.buf_b[0u64..16u64], 0u64) == (0x7940_0000u32 | (2u32 << 5u32) | 4u32));
+    assert_true(word_at(@bufs.buf_b[0u64..16u64], 4u64) == (0x3840_0000u32 | (2u32 << 12u32) | (2u32 << 5u32) | 3u32));
+    assert_true(word_at(@bufs.buf_b[0u64..16u64], 8u64) == (0x7900_0000u32 | (0u32 << 5u32) | 4u32));
+    assert_true(word_at(@bufs.buf_b[0u64..16u64], 12u64) == (0x3800_0000u32 | (2u32 << 12u32) | (0u32 << 5u32) | 3u32));
+
+    let c5: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_const_vector_copy_bytes_exact(2u8, 0u8, 1u8, 3u8, 4u8, 5u64, @mutable bufs.buf_b[..]);
+    assert_true(c5.ok && c5.next_len == 16u64);
+    assert_true(word_at(@bufs.buf_b[0u64..16u64], 0u64) == (0xb940_0000u32 | (2u32 << 5u32) | 4u32));
+    assert_true(word_at(@bufs.buf_b[0u64..16u64], 4u64) == (0xb840_0000u32 | (1u32 << 12u32) | (2u32 << 5u32) | 3u32));
+    assert_true(word_at(@bufs.buf_b[0u64..16u64], 8u64) == (0xb900_0000u32 | (0u32 << 5u32) | 4u32));
+    assert_true(word_at(@bufs.buf_b[0u64..16u64], 12u64) == (0xb800_0000u32 | (1u32 << 12u32) | (0u32 << 5u32) | 3u32));
+
+    let c7: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_const_vector_copy_bytes_exact(2u8, 0u8, 1u8, 3u8, 4u8, 7u64, @mutable bufs.buf_b[..]);
+    assert_true(c7.ok && c7.next_len == 16u64);
+    assert_true(word_at(@bufs.buf_b[0u64..16u64], 4u64) == (0xb840_0000u32 | (3u32 << 12u32) | (2u32 << 5u32) | 3u32));
+    assert_true(word_at(@bufs.buf_b[0u64..16u64], 12u64) == (0xb800_0000u32 | (3u32 << 12u32) | (0u32 << 5u32) | 3u32));
+
+    let c9: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_const_vector_copy_bytes_exact(2u8, 0u8, 1u8, 3u8, 4u8, 9u64, @mutable bufs.buf_b[..]);
+    assert_true(c9.ok && c9.next_len == 16u64);
+    assert_true(word_at(@bufs.buf_b[0u64..16u64], 0u64) == (0xf940_0000u32 | (2u32 << 5u32) | 4u32));
+    assert_true(word_at(@bufs.buf_b[0u64..16u64], 4u64) == (0xf840_0000u32 | (1u32 << 12u32) | (2u32 << 5u32) | 3u32));
+    assert_true(word_at(@bufs.buf_b[0u64..16u64], 8u64) == (0xf900_0000u32 | (0u32 << 5u32) | 4u32));
+    assert_true(word_at(@bufs.buf_b[0u64..16u64], 12u64) == (0xf800_0000u32 | (1u32 << 12u32) | (0u32 << 5u32) | 3u32));
+
+    let c15: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_const_vector_copy_bytes_exact(2u8, 0u8, 1u8, 3u8, 4u8, 15u64, @mutable bufs.buf_b[..]);
+    assert_true(c15.ok && c15.next_len == 16u64);
+    assert_true(word_at(@bufs.buf_b[0u64..16u64], 4u64) == (0xf840_0000u32 | (7u32 << 12u32) | (2u32 << 5u32) | 3u32));
+    assert_true(word_at(@bufs.buf_b[0u64..16u64], 12u64) == (0xf800_0000u32 | (7u32 << 12u32) | (0u32 << 5u32) | 3u32));
+
+    // 23B = 16B (ldr q0) + 7B (ldr w4 [src,#16], ldur w3 [src,#19]) then stores in exact order (6 insns = 24B).
+    let c23: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_const_vector_copy_bytes_exact(2u8, 0u8, 1u8, 3u8, 4u8, 23u64, @mutable bufs.buf_b[..]);
+    assert_true(c23.ok && c23.next_len == 24u64);
+    assert_true(word_at(@bufs.buf_b[0u64..24u64], 0u64) == (0x3dc0_0000u32 | (2u32 << 5u32)));
+    assert_true(word_at(@bufs.buf_b[0u64..24u64], 4u64) == (0xb940_0000u32 | (4u32 << 10u32) | (2u32 << 5u32) | 4u32));
+    assert_true(word_at(@bufs.buf_b[0u64..24u64], 8u64) == (0xb840_0000u32 | (19u32 << 12u32) | (2u32 << 5u32) | 3u32));
+    assert_true(word_at(@bufs.buf_b[0u64..24u64], 12u64) == (0x3d80_0000u32 | (0u32 << 5u32)));
+    assert_true(word_at(@bufs.buf_b[0u64..24u64], 16u64) == (0xb900_0000u32 | (4u32 << 10u32) | (0u32 << 5u32) | 4u32));
+    assert_true(word_at(@bufs.buf_b[0u64..24u64], 20u64) == (0xb800_0000u32 | (19u32 << 12u32) | (0u32 << 5u32) | 3u32));
+
+    // 4. >256B exact-tail copy loops: 260B (10-word tight loop + 4B tail = 12 words = 48B) and 513B (10-word loop + 1B tail = 48B) + >4095B wrap-safe loop.
+    let c260: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_const_vector_copy_bytes_exact(2u8, 0u8, 1u8, 3u8, 4u8, 260u64, @mutable bufs.buf_b[..]);
+    assert_true(c260.ok && c260.next_len == 48u64);
+    assert_true(word_at(@bufs.buf_b[0u64..48u64], 0u64) == |sfe|::word_movz(3u8, 0u16, 0u8));
+    assert_true(word_at(@bufs.buf_b[0u64..48u64], 32u64) == |sfe|::word_cmp_imm(true, 3u8, 256u16));
+    assert_true(word_at(@bufs.buf_b[0u64..48u64], 36u64) == |sfe|::word_b_cond(|sfe|::COND_LO, -8i64));
+    assert_true(word_at(@bufs.buf_b[0u64..48u64], 40u64) == |sfe|::word_rrr(0xb860_6800u32, 4u8, 2u8, 3u8));
+    assert_true(word_at(@bufs.buf_b[0u64..48u64], 44u64) == |sfe|::word_rrr(0xb820_6800u32, 4u8, 0u8, 3u8));
+
+    let c513: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_const_vector_copy_bytes_exact(2u8, 0u8, 1u8, 3u8, 4u8, 513u64, @mutable bufs.buf_b[..]);
+    assert_true(c513.ok && c513.next_len == 48u64);
+    assert_true(word_at(@bufs.buf_b[0u64..48u64], 32u64) == |sfe|::word_cmp_imm(true, 3u8, 512u16));
+    assert_true(word_at(@bufs.buf_b[0u64..48u64], 40u64) == |sfe|::word_rrr(0x3860_6800u32, 4u8, 2u8, 3u8));
+    assert_true(word_at(@bufs.buf_b[0u64..48u64], 44u64) == |sfe|::word_rrr(0x3820_6800u32, 4u8, 0u8, 3u8));
+
+    let c4100: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_const_vector_copy_bytes_exact(
+        2u8,
+        0u8,
+        1u8,
+        3u8,
+        4u8,
+        4100u64,
+        @mutable bufs.buf_b[..]
+    );
+    assert_true(c4100.ok && c4100.next_len == 56u64);
+    assert_true(word_at(@bufs.buf_b[0u64..56u64], 0u64) == |sfe|::word_movz(3u8, 64u16, 0u8));
+    assert_true(word_at(@bufs.buf_b[0u64..56u64], 44u64) == |sfe|::word_rri12(0xd100_0000u32, 3u8, 3u8, 64u16));
+    assert_true(word_at(@bufs.buf_b[0u64..56u64], 48u64) == |sfe|::word_rrr(0xb860_6800u32, 4u8, 2u8, 3u8));
+    assert_true(word_at(@bufs.buf_b[0u64..56u64], 52u64) == |sfe|::word_rrr(0xb820_6800u32, 4u8, 0u8, 3u8));
+
+    // 5. >256B exact-tail zero loops: 260B (8-word loop + add + str wzr = 40B) and 513B (8-word loop + add + strb wzr = 40B) + >4095B wrap-safe loop.
+    let z260: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_const_zero_bytes_exact(1u8, 2u8, 3u8, 260u64, @mutable bufs.buf_b[..]);
+    assert_true(z260.ok && z260.next_len == 40u64);
+    assert_true(word_at(@bufs.buf_b[0u64..40u64], 0u64) == |sfe|::word_movz(3u8, 0u16, 0u8));
+    assert_true(word_at(@bufs.buf_b[0u64..40u64], 24u64) == |sfe|::word_cmp_imm(true, 3u8, 256u16));
+    assert_true(word_at(@bufs.buf_b[0u64..40u64], 28u64) == |sfe|::word_b_cond(|sfe|::COND_LO, -6i64));
+    assert_true(word_at(@bufs.buf_b[0u64..40u64], 32u64) == |sfe|::word_rrr(0x8b00_0000u32, 3u8, 3u8, 1u8));
+    assert_true(word_at(@bufs.buf_b[0u64..40u64], 36u64) == (0xb900_0000u32 | (3u32 << 5u32) | 31u32));
+
+    let z513: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_const_zero_bytes_exact(1u8, 2u8, 3u8, 513u64, @mutable bufs.buf_b[..]);
+    assert_true(z513.ok && z513.next_len == 40u64);
+    assert_true(word_at(@bufs.buf_b[0u64..40u64], 24u64) == |sfe|::word_cmp_imm(true, 3u8, 512u16));
+    assert_true(word_at(@bufs.buf_b[0u64..40u64], 36u64) == (0x3900_0000u32 | (3u32 << 5u32) | 31u32));
+
+    let z4097: |io|::AppendBytesResult = |aarch64_entry|::aarch64_encode_const_zero_bytes_exact(1u8, 2u8, 3u8, 4097u64, @mutable bufs.buf_b[..]);
+    assert_true(z4097.ok && z4097.next_len == 48u64);
+    assert_true(word_at(@bufs.buf_b[0u64..48u64], 0u64) == |sfe|::word_movz(3u8, 32u16, 0u8));
+    assert_true(word_at(@bufs.buf_b[0u64..48u64], 36u64) == |sfe|::word_rri12(0xd100_0000u32, 3u8, 3u8, 32u16));
+    assert_true(word_at(@bufs.buf_b[0u64..48u64], 44u64) == (0x3900_0000u32 | (3u32 << 5u32) | 31u32));
+
+    // 6. specialize_aarch64_vector_byte_loop: canonical 176B & 124B verification, clobber masks, dynamic count, and fail-closed mutation checks.
+    mutable const_valid: [bool8; 31];
+    mutable const_values: [u64; 31];
+
+    // Dynamic VectorCopyBytes -> matched=true, changed=false, clobbered=(1<<3)|(1<<4).
+    let dyn_vc: |blf|::Aarch64ByteLoopSpecResult = |aarch64_entry|::aarch64_specialize_vector_byte_loop(
+        |blf|::BYTE_LOOP_FAMILY_VECTOR_COPY_BYTES,
+        0u16,
+        @bufs.buf_a[0u64..176u64],
+        @const_valid[..],
+        @const_values[..],
+        @mutable bufs.buf_b[..]
+    );
+    assert_true(dyn_vc.matched && !dyn_vc.changed && dyn_vc.next_len == 176u64 && dyn_vc.clobbered_gpr_mask == ((1u32 << 3u32) | (1u32 << 4u32)));
+
+    // Constant 64B VectorCopyBytes -> matched=true, changed=true, next_len=16, clobbered=0.
+    const_valid[1u64] = true;
+    const_values[1u64] = 64u64;
+    let spec_vc64: |blf|::Aarch64ByteLoopSpecResult = |aarch64_entry|::aarch64_specialize_vector_byte_loop(
+        |blf|::BYTE_LOOP_FAMILY_VECTOR_COPY_BYTES,
+        0u16,
+        @bufs.buf_a[0u64..176u64],
+        @const_valid[..],
+        @const_values[..],
+        @mutable bufs.buf_b[..]
+    );
+    assert_true(spec_vc64.matched && spec_vc64.changed && spec_vc64.next_len == 16u64 && spec_vc64.clobbered_gpr_mask == 0u32);
+
+    // Constant 23B VectorCopyBytes -> matched=true, changed=true, next_len=24, clobbered=(1<<3)|(1<<4).
+    const_values[1u64] = 23u64;
+    let spec_vc23: |blf|::Aarch64ByteLoopSpecResult = |aarch64_entry|::aarch64_specialize_vector_byte_loop(
+        |blf|::BYTE_LOOP_FAMILY_VECTOR_COPY_BYTES,
+        0u16,
+        @bufs.buf_a[0u64..176u64],
+        @const_valid[..],
+        @const_values[..],
+        @mutable bufs.buf_b[..]
+    );
+    assert_true(spec_vc23.matched && spec_vc23.changed && spec_vc23.next_len == 24u64 && spec_vc23.clobbered_gpr_mask == ((1u32 << 3u32) | (1u32 << 4u32)));
+
+    // Constant 0B VectorCopyBytes -> matched=true, changed=true, next_len=0, clobbered=0.
+    const_values[1u64] = 0u64;
+    let spec_vc0: |blf|::Aarch64ByteLoopSpecResult = |aarch64_entry|::aarch64_specialize_vector_byte_loop(
+        |blf|::BYTE_LOOP_FAMILY_VECTOR_COPY_BYTES,
+        0u16,
+        @bufs.buf_a[0u64..176u64],
+        @const_valid[..],
+        @const_values[..],
+        @mutable bufs.buf_b[..]
+    );
+    assert_true(spec_vc0.matched && spec_vc0.changed && spec_vc0.next_len == 0u64 && spec_vc0.clobbered_gpr_mask == 0u32);
+
+    // Fail-closed: non-zero variant, unknown family, mutated canonical byte.
+    assert_true(!|aarch64_entry|::aarch64_specialize_vector_byte_loop(
+        |blf|::BYTE_LOOP_FAMILY_VECTOR_COPY_BYTES,
+        1u16,
+        @bufs.buf_a[0u64..176u64],
+        @const_valid[..],
+        @const_values[..],
+        @mutable bufs.buf_b[..]
+    ).matched);
+    assert_true(!|aarch64_entry|::aarch64_specialize_vector_byte_loop(
+        99u8,
+        0u16,
+        @bufs.buf_a[0u64..176u64],
+        @const_valid[..],
+        @const_values[..],
+        @mutable bufs.buf_b[..]
+    ).matched);
+    bufs.buf_a[8u64] = bufs.buf_a[8u64] ^ 1u8;
+    assert_true(!|aarch64_entry|::aarch64_specialize_vector_byte_loop(
+        |blf|::BYTE_LOOP_FAMILY_VECTOR_COPY_BYTES,
+        0u16,
+        @bufs.buf_a[0u64..176u64],
+        @const_valid[..],
+        @const_values[..],
+        @mutable bufs.buf_b[..]
+    ).matched);
+
+    // Canonical 124B ZeroBytes specialization (dynamic, 64B straight-line, 260B loop, mutated fail-closed).
+    let zb_can: |io|::AppendBytesResult = |blf|::encode_zero_bytes_a64(1u8, 2u8, 3u8, @mutable bufs.buf_a[..]);
+    assert_true(zb_can.ok && zb_can.next_len == 124u64);
+    const_valid[1u64] = false;
+    const_valid[2u64] = false;
+    let dyn_zb: |blf|::Aarch64ByteLoopSpecResult = |aarch64_entry|::aarch64_specialize_vector_byte_loop(
+        |blf|::BYTE_LOOP_FAMILY_ZERO_BYTES,
+        0u16,
+        @bufs.buf_a[0u64..124u64],
+        @const_valid[..],
+        @const_values[..],
+        @mutable bufs.buf_b[..]
+    );
+    assert_true(dyn_zb.matched && !dyn_zb.changed && dyn_zb.next_len == 124u64 && dyn_zb.clobbered_gpr_mask == (1u32 << 3u32));
+
+    const_valid[2u64] = true;
+    const_values[2u64] = 64u64;
+    let spec_zb64: |blf|::Aarch64ByteLoopSpecResult = |aarch64_entry|::aarch64_specialize_vector_byte_loop(
+        |blf|::BYTE_LOOP_FAMILY_ZERO_BYTES,
+        0u16,
+        @bufs.buf_a[0u64..124u64],
+        @const_valid[..],
+        @const_values[..],
+        @mutable bufs.buf_b[..]
+    );
+    assert_true(spec_zb64.matched && spec_zb64.changed && spec_zb64.next_len == 16u64 && spec_zb64.clobbered_gpr_mask == 0u32);
+
+    const_values[2u64] = 260u64;
+    let spec_zb260: |blf|::Aarch64ByteLoopSpecResult = |aarch64_entry|::aarch64_specialize_vector_byte_loop(
+        |blf|::BYTE_LOOP_FAMILY_ZERO_BYTES,
+        0u16,
+        @bufs.buf_a[0u64..124u64],
+        @const_valid[..],
+        @const_values[..],
+        @mutable bufs.buf_b[..]
+    );
+    assert_true(spec_zb260.matched && spec_zb260.changed && spec_zb260.next_len == 40u64 && spec_zb260.clobbered_gpr_mask == (1u32 << 3u32));
+
+    bufs.buf_a[4u64] = bufs.buf_a[4u64] ^ 1u8;
+    assert_true(!|aarch64_entry|::aarch64_specialize_vector_byte_loop(
+        |blf|::BYTE_LOOP_FAMILY_ZERO_BYTES,
+        0u16,
+        @bufs.buf_a[0u64..124u64],
+        @const_valid[..],
+        @const_values[..],
+        @mutable bufs.buf_b[..]
+    ).matched);
+}

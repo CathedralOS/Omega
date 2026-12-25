@@ -231,3 +231,63 @@ public machine aarch64_encode_wide_compare_exchange(
     ensures result.next_len <= output.length {
     |sfs|::encode_wide_compare_exchange_form(address, expected_low, expected_high, replacement_low, replacement_high, observed_low, observed_high, output)
 }
+
+public machine aarch64_encode_streaming_copy_bytes(
+    source: u8,
+    destination: u8,
+    count: u8,
+    current: u8,
+    byte: u8,
+    output: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= output.length {
+    |blf|::encode_streaming_copy_bytes_a64(source, destination, count, current, byte, output)
+}
+
+public machine aarch64_encode_vector_copy_bytes(
+    source: u8,
+    destination: u8,
+    count: u8,
+    cursor: u8,
+    scratch: u8,
+    output: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= output.length {
+    |blf|::encode_vector_copy_bytes_a64(source, destination, count, cursor, scratch, output)
+}
+
+public machine aarch64_encode_const_vector_copy_bytes_exact(
+    source: u8,
+    destination: u8,
+    count: u8,
+    cursor: u8,
+    scratch: u8,
+    byte_count: u64,
+    output: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= output.length {
+    |blf|::encode_const_vector_copy_bytes_exact_a64(source, destination, count, cursor, scratch, byte_count, output)
+}
+
+public machine aarch64_encode_const_zero_bytes_exact(
+    destination: u8,
+    count: u8,
+    cursor: u8,
+    byte_count: u64,
+    output: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= output.length {
+    |blf|::encode_const_zero_bytes_exact_a64(destination, count, cursor, byte_count, output)
+}
+
+public machine aarch64_specialize_vector_byte_loop(
+    family: u8,
+    variant: u16,
+    input_bytes: @[u8],
+    const_valid: @[bool8],
+    const_values: @[u64],
+    output: @mutable [u8]
+) -> |blf|::Aarch64ByteLoopSpecResult
+    ensures result.changed == false || result.next_len <= output.length {
+    |blf|::specialize_aarch64_vector_byte_loop(family, variant, input_bytes, const_valid, const_values, output)
+}

@@ -87,9 +87,28 @@ const SL_CONT3_ANY: u8 = 9u8;
 const SL_F0: u8 = 10u8;
 const SL_F4: u8 = 11u8;
 
+public const BYTE_LOOP_FAMILY_ZERO_BYTES: u8 = 0u8;
+public const BYTE_LOOP_FAMILY_VECTOR_COPY_BYTES: u8 = 1u8;
+
 public data CodecWordResult [copy] {
     ok: bool8;
     word: u32;
+}
+
+public data Aarch64ByteLoopSpecResult [copy] {
+    matched: bool8;
+    changed: bool8;
+    next_len: u64;
+    clobbered_gpr_mask: u32;
+}
+
+data TailGprOps [copy] {
+    has_first: bool8;
+    has_second: bool8;
+    load_first: u32;
+    store_first: u32;
+    load_second: u32;
+    store_second: u32;
 }
 
 machine fail_at(
@@ -165,6 +184,52 @@ machine push_w4(
         true -> push_w2(out, first_value.next_len, w2, w3),
         _ -> fail_at(position)
     }
+}
+
+machine push_w_if(
+    out: @mutable [u8],
+    state: |io|::AppendBytesResult,
+    emit: bool8,
+    word: u32
+) -> |io|::AppendBytesResult
+    requires state.next_len <= out.length
+    ensures result.next_len <= out.length {
+    transition state.ok {
+        true ->
+            match emit {
+                true -> push_w(out, state.next_len, word),
+                false -> state
+            },
+        false -> state
+    }
+}
+
+machine read_u32_le_at(
+    bytes: @[u8],
+    offset: u64
+) -> u32
+    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64 {
+    |cb|::u32_from_le_bytes(bytes[offset], bytes[offset + 1u64], bytes[offset + 2u64], bytes[offset + 3u64])
+}
+
+public machine word_ldp_q_imm(
+    rt1: u8,
+    rt2: u8,
+    rn: u8,
+    imm7: u32
+) -> u32
+    requires rt1 < 32u8 && rt2 < 32u8 && rn < 32u8 {
+    0xad40_0000u32 | ((imm7 & 0x7fu32) << 15u32) | ((rt2 as u32) << 10u32) | ((rn as u32) << 5u32) | (rt1 as u32)
+}
+
+public machine word_stp_q_imm(
+    rt1: u8,
+    rt2: u8,
+    rn: u8,
+    imm7: u32
+) -> u32
+    requires rt1 < 32u8 && rt2 < 32u8 && rn < 32u8 {
+    0xad00_0000u32 | ((imm7 & 0x7fu32) << 15u32) | ((rt2 as u32) << 10u32) | ((rn as u32) << 5u32) | (rt1 as u32)
 }
 
 // ---------------------------------------------------------------------------
@@ -336,6 +401,193 @@ public machine encode_copy_bytes_a64(
             }
         },
         _ -> fail_at(0u64)
+    }
+}
+
+public machine encode_streaming_copy_bytes_a64(
+    source: u8,
+    destination: u8,
+    count: u8,
+    current: u8,
+    byte: u8,
+    out: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= out.length {
+    let regs_ok: bool8 = source <= 30u8 && destination <= 30u8 && count <= 30u8 && current <= 30u8 && byte <= 30u8 && current != source && current != destination
+        && current != count && byte != source && byte != destination && byte != count && byte != current;
+    transition regs_ok && out.length >= 104u64 {
+        true -> {
+            let ldp_src_16: u32 = 0xa940_0000u32 | (2u32 << 15u32) | ((current as u32) << 10u32) | ((source as u32) << 5u32) | (byte as u32);
+            let stnp_dst_16: u32 = 0xa800_0000u32 | (2u32 << 15u32) | ((current as u32) << 10u32) | ((destination as u32) << 5u32) | (byte as u32);
+            let ldp_src_0: u32 = 0xa940_0000u32 | ((current as u32) << 10u32) | ((source as u32) << 5u32) | (byte as u32);
+            let stnp_dst_0: u32 = 0xa800_0000u32 | ((current as u32) << 10u32) | ((destination as u32) << 5u32) | (byte as u32);
+            let s0: |io|::AppendBytesResult = push_w4(
+                out,
+                0u64,
+                |sfe|::word_rri12(0xf100_0000u32, 31u8, count, 16u16),
+                |sfe|::word_b_cond(|sfe|::COND_EQ, 5i64),
+                |sfe|::word_rri12(0xf100_0000u32, 31u8, count, 32u16),
+                |sfe|::word_b_cond(|sfe|::COND_NE, 6i64)
+            );
+            let s1: |io|::AppendBytesResult = push_w_if(out, s0, true, ldp_src_16);
+            let s2: |io|::AppendBytesResult = push_w_if(out, s1, true, stnp_dst_16);
+            let s3: |io|::AppendBytesResult = push_w_if(out, s2, true, ldp_src_0);
+            let s4: |io|::AppendBytesResult = push_w_if(out, s3, true, stnp_dst_0);
+            let s5: |io|::AppendBytesResult = push_w_if(out, s4, true, 0x1400_0012u32);
+            transition s5.ok && s5.next_len == 36u64 {
+                true -> {
+                    let body: |io|::AppendBytesResult = encode_copy_bytes_a64(source, destination, count, current, byte, @mutable out[36u64..]);
+                    transition body.ok && body.next_len == 68u64 {
+                        true -> |io|::AppendBytesResult { ok: true, next_len: 104u64 },
+                        false -> fail_at(0u64)
+                    }
+                },
+                false -> fail_at(0u64)
+            }
+        },
+        false -> fail_at(0u64)
+    }
+}
+
+machine vector_copy_word_at(
+    word_index: u64,
+    source: u8,
+    destination: u8,
+    count: u8,
+    cursor: u8,
+    scratch: u8
+) -> u32
+    requires source <= 30u8 && destination <= 30u8 && count <= 30u8 && cursor <= 30u8 && scratch <= 30u8 && word_index < 44u64 {
+    let ldur_q0_neg16: u32 = 0x3cc0_0000u32 | (0x1f0u32 << 12u32) | ((scratch as u32) << 5u32);
+    let stur_q0_neg16: u32 = 0x3c80_0000u32 | (0x1f0u32 << 12u32) | ((scratch as u32) << 5u32);
+    match word_index {
+        0u64 -> |sfe|::word_movz(cursor, 64u16, 0u8),
+        1u64 -> |sfe|::word_cmp_reg(cursor, count),
+        2u64 -> |sfe|::word_b_cond(|sfe|::COND_HI, 11i64),
+        3u64 -> |sfe|::word_rrr(0x8b00_0000u32, scratch, source, cursor),
+        4u64 -> word_ldp_q_imm(0u8, 1u8, scratch, 0x7cu32),
+        5u64 -> word_ldp_q_imm(2u8, 3u8, scratch, 0x7eu32),
+        6u64 -> |sfe|::word_rrr(0x8b00_0000u32, scratch, destination, cursor),
+        7u64 -> word_stp_q_imm(0u8, 1u8, scratch, 0x7cu32),
+        8u64 -> word_stp_q_imm(2u8, 3u8, scratch, 0x7eu32),
+        9u64 -> |sfe|::word_rri12(0xb100_0000u32, cursor, cursor, 64u16),
+        10u64 -> |sfe|::word_b_cond(|sfe|::COND_HS, 3i64),
+        11u64 -> |sfe|::word_cmp_reg(cursor, count),
+        12u64 -> |sfe|::word_b_cond(|sfe|::COND_LS, -9i64),
+        13u64 -> |sfe|::word_rri12(0xd100_0000u32, cursor, cursor, 32u16),
+        14u64 -> |sfe|::word_cmp_reg(cursor, count),
+        15u64 -> |sfe|::word_b_cond(|sfe|::COND_HI, 6i64),
+        16u64 -> |sfe|::word_rrr(0x8b00_0000u32, scratch, source, cursor),
+        17u64 -> word_ldp_q_imm(0u8, 1u8, scratch, 0x7eu32),
+        18u64 -> |sfe|::word_rrr(0x8b00_0000u32, scratch, destination, cursor),
+        19u64 -> word_stp_q_imm(0u8, 1u8, scratch, 0x7eu32),
+        20u64 -> |sfe|::word_rri12(0x9100_0000u32, cursor, cursor, 32u16),
+        21u64 -> |sfe|::word_rri12(0xd100_0000u32, cursor, cursor, 16u16),
+        22u64 -> |sfe|::word_cmp_reg(cursor, count),
+        23u64 -> |sfe|::word_b_cond(|sfe|::COND_HI, 6i64),
+        24u64 -> |sfe|::word_rrr(0x8b00_0000u32, scratch, source, cursor),
+        25u64 -> ldur_q0_neg16,
+        26u64 -> |sfe|::word_rrr(0x8b00_0000u32, scratch, destination, cursor),
+        27u64 -> stur_q0_neg16,
+        28u64 -> |sfe|::word_rri12(0x9100_0000u32, cursor, cursor, 16u16),
+        29u64 -> |sfe|::word_rri12(0xd100_0000u32, cursor, cursor, 8u16),
+        30u64 -> |sfe|::word_cmp_reg(cursor, count),
+        31u64 -> |sfe|::word_b_cond(|sfe|::COND_HI, 5i64),
+        32u64 -> |sfe|::word_rri12(0xd100_0000u32, cursor, cursor, 8u16),
+        33u64 -> |sfe|::word_rrr(0xf860_6800u32, scratch, source, cursor),
+        34u64 -> |sfe|::word_rrr(0xf820_6800u32, scratch, destination, cursor),
+        35u64 -> |sfe|::word_rri12(0x9100_0000u32, cursor, cursor, 16u16),
+        36u64 -> |sfe|::word_rri12(0xd100_0000u32, cursor, cursor, 8u16),
+        37u64 -> |sfe|::word_cmp_reg(cursor, count),
+        38u64 -> |sfe|::word_b_cond(|sfe|::COND_EQ, 6i64),
+        39u64 -> |sfe|::word_rrr(0x3860_6800u32, scratch, source, cursor),
+        40u64 -> |sfe|::word_rrr(0x3820_6800u32, scratch, destination, cursor),
+        41u64 -> |sfe|::word_rri12(0x9100_0000u32, cursor, cursor, 1u16),
+        42u64 -> |sfe|::word_cmp_reg(cursor, count),
+        _ -> |sfe|::word_b_cond(|sfe|::COND_NE, -4i64)
+    }
+}
+
+machine emit_vector_copy_words_loop(
+    word_index: u64,
+    source: u8,
+    destination: u8,
+    count: u8,
+    cursor: u8,
+    scratch: u8,
+    state: |io|::AppendBytesResult,
+    out: @mutable [u8]
+) -> |io|::AppendBytesResult
+    requires source <= 30u8 && destination <= 30u8 && count <= 30u8 && cursor <= 30u8 && scratch <= 30u8 && word_index <= 44u64 && state.next_len <= out.length
+    ensures result.next_len <= out.length
+    terminates by 44u64 - word_index {
+    transition word_index < 44u64 && state.ok {
+        true -> {
+            let next_state: |io|::AppendBytesResult = push_w(out, state.next_len, vector_copy_word_at(word_index, source, destination, count, cursor, scratch));
+            emit_vector_copy_words_loop(word_index + 1u64, source, destination, count, cursor, scratch, next_state, out)
+        },
+        false -> state
+    }
+}
+
+public machine encode_vector_copy_bytes_a64(
+    source: u8,
+    destination: u8,
+    count: u8,
+    cursor: u8,
+    scratch: u8,
+    out: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= out.length {
+    let regs_ok: bool8 = source <= 30u8 && destination <= 30u8 && count <= 30u8 && cursor <= 30u8 && scratch <= 30u8 && cursor != source && cursor != destination
+        && cursor != count && scratch != source && scratch != destination && scratch != count && scratch != cursor;
+    transition regs_ok && out.length >= 176u64 {
+        true -> emit_vector_copy_words_loop(0u64, source, destination, count, cursor, scratch, |io|::AppendBytesResult { ok: true, next_len: 0u64 }, out),
+        false -> fail_at(0u64)
+    }
+}
+
+machine zero_bytes_word_at(
+    word_index: u64,
+    destination: u8,
+    count: u8,
+    cursor: u8
+) -> u32
+    requires destination <= 30u8 && count <= 30u8 && cursor <= 30u8 && word_index < 31u64 {
+    let stp_neg32: u32 = 0xa900_0000u32 | (0x7cu32 << 15u32) | (31u32 << 10u32) | ((cursor as u32) << 5u32) | 31u32;
+    let stp_neg16: u32 = 0xa900_0000u32 | (0x7eu32 << 15u32) | (31u32 << 10u32) | ((cursor as u32) << 5u32) | 31u32;
+    match word_index {
+        0u64 -> |sfe|::word_movz(cursor, 32u16, 0u8),
+        1u64 -> |sfe|::word_cmp_reg(cursor, count),
+        2u64 -> |sfe|::word_b_cond(|sfe|::COND_HI, 9i64),
+        3u64 -> |sfe|::word_rrr(0x8b00_0000u32, cursor, cursor, destination),
+        4u64 -> stp_neg32,
+        5u64 -> stp_neg16,
+        6u64 -> |sfe|::word_rrr(0xcb00_0000u32, cursor, cursor, destination),
+        7u64 -> |sfe|::word_rri12(0xb100_0000u32, cursor, cursor, 32u16),
+        8u64 -> |sfe|::word_b_cond(|sfe|::COND_HS, 3i64),
+        9u64 -> |sfe|::word_cmp_reg(cursor, count),
+        10u64 -> |sfe|::word_b_cond(|sfe|::COND_LS, -7i64),
+        11u64 -> |sfe|::word_rri12(0xd100_0000u32, cursor, cursor, 16u16),
+        12u64 -> |sfe|::word_cmp_reg(cursor, count),
+        13u64 -> |sfe|::word_b_cond(|sfe|::COND_HI, 5i64),
+        14u64 -> |sfe|::word_rrr(0x8b00_0000u32, cursor, cursor, destination),
+        15u64 -> stp_neg16,
+        16u64 -> |sfe|::word_rrr(0xcb00_0000u32, cursor, cursor, destination),
+        17u64 -> |sfe|::word_rri12(0x9100_0000u32, cursor, cursor, 16u16),
+        18u64 -> |sfe|::word_rri12(0xd100_0000u32, cursor, cursor, 8u16),
+        19u64 -> |sfe|::word_cmp_reg(cursor, count),
+        20u64 -> |sfe|::word_b_cond(|sfe|::COND_HI, 4i64),
+        21u64 -> |sfe|::word_rri12(0xd100_0000u32, cursor, cursor, 8u16),
+        22u64 -> |sfe|::word_rrr(0xf820_6800u32, 31u8, destination, cursor),
+        23u64 -> |sfe|::word_rri12(0x9100_0000u32, cursor, cursor, 16u16),
+        24u64 -> |sfe|::word_rri12(0xd100_0000u32, cursor, cursor, 8u16),
+        25u64 -> |sfe|::word_cmp_reg(cursor, count),
+        26u64 -> |sfe|::word_b_cond(|sfe|::COND_EQ, 5i64),
+        27u64 -> |sfe|::word_rrr(0x3820_6800u32, 31u8, destination, cursor),
+        28u64 -> |sfe|::word_rri12(0x9100_0000u32, cursor, cursor, 1u16),
+        29u64 -> |sfe|::word_cmp_reg(cursor, count),
+        _ -> |sfe|::word_b_cond(|sfe|::COND_NE, -3i64)
     }
 }
 
@@ -2003,6 +2255,514 @@ public machine encode_ieee_float_arithmetic(
     }
 }
 
+// ---------------------------------------------------------------------------
+// Constant-count byte-loop specialization (`operations/fixed_length.rs`)
+// ---------------------------------------------------------------------------
+
+machine word_ldr_q_uoff(
+    vt: u8,
+    rn: u8,
+    byte_offset: u32
+) -> u32
+    requires vt < 32u8 && rn < 32u8 {
+    0x3dc0_0000u32 | (((byte_offset / 16u32) & 0xfffu32) << 10u32) | ((rn as u32) << 5u32) | (vt as u32)
+}
+
+machine word_str_q_uoff(
+    vt: u8,
+    rn: u8,
+    byte_offset: u32
+) -> u32
+    requires vt < 32u8 && rn < 32u8 {
+    0x3d80_0000u32 | (((byte_offset / 16u32) & 0xfffu32) << 10u32) | ((rn as u32) << 5u32) | (vt as u32)
+}
+
+machine word_ldur_q_off(
+    vt: u8,
+    rn: u8,
+    offset: u32
+) -> u32
+    requires vt < 32u8 && rn < 32u8 {
+    0x3cc0_0000u32 | ((offset & 0x1ffu32) << 12u32) | ((rn as u32) << 5u32) | (vt as u32)
+}
+
+machine word_stur_q_off(
+    vt: u8,
+    rn: u8,
+    offset: u32
+) -> u32
+    requires vt < 32u8 && rn < 32u8 {
+    0x3c80_0000u32 | ((offset & 0x1ffu32) << 12u32) | ((rn as u32) << 5u32) | (vt as u32)
+}
+
+machine word_ldst_q_load(
+    vt: u8,
+    rn: u8,
+    byte_offset: u32
+) -> u32
+    requires vt < 32u8 && rn < 32u8 {
+    match byte_offset % 16u32 == 0u32 {
+        true -> word_ldr_q_uoff(vt, rn, byte_offset),
+        false -> word_ldur_q_off(vt, rn, byte_offset)
+    }
+}
+
+machine word_ldst_q_store(
+    vt: u8,
+    rn: u8,
+    byte_offset: u32
+) -> u32
+    requires vt < 32u8 && rn < 32u8 {
+    match byte_offset % 16u32 == 0u32 {
+        true -> word_str_q_uoff(vt, rn, byte_offset),
+        false -> word_stur_q_off(vt, rn, byte_offset)
+    }
+}
+
+machine word_ldr_x_off(
+    rt: u8,
+    rn: u8,
+    byte_offset: u32
+) -> u32
+    requires rt < 32u8 && rn < 32u8 {
+    match byte_offset % 8u32 == 0u32 {
+        true -> 0xf940_0000u32 | (((byte_offset / 8u32) & 0xfffu32) << 10u32) | ((rn as u32) << 5u32) | (rt as u32),
+        false -> 0xf840_0000u32 | ((byte_offset & 0x1ffu32) << 12u32) | ((rn as u32) << 5u32) | (rt as u32)
+    }
+}
+
+machine word_str_x_off(
+    rt: u8,
+    rn: u8,
+    byte_offset: u32
+) -> u32
+    requires rt < 32u8 && rn < 32u8 {
+    match byte_offset % 8u32 == 0u32 {
+        true -> 0xf900_0000u32 | (((byte_offset / 8u32) & 0xfffu32) << 10u32) | ((rn as u32) << 5u32) | (rt as u32),
+        false -> 0xf800_0000u32 | ((byte_offset & 0x1ffu32) << 12u32) | ((rn as u32) << 5u32) | (rt as u32)
+    }
+}
+
+machine word_ldr_w_off(
+    rt: u8,
+    rn: u8,
+    byte_offset: u32
+) -> u32
+    requires rt < 32u8 && rn < 32u8 {
+    match byte_offset % 4u32 == 0u32 {
+        true -> 0xb940_0000u32 | (((byte_offset / 4u32) & 0xfffu32) << 10u32) | ((rn as u32) << 5u32) | (rt as u32),
+        false -> 0xb840_0000u32 | ((byte_offset & 0x1ffu32) << 12u32) | ((rn as u32) << 5u32) | (rt as u32)
+    }
+}
+
+machine word_str_w_off(
+    rt: u8,
+    rn: u8,
+    byte_offset: u32
+) -> u32
+    requires rt < 32u8 && rn < 32u8 {
+    match byte_offset % 4u32 == 0u32 {
+        true -> 0xb900_0000u32 | (((byte_offset / 4u32) & 0xfffu32) << 10u32) | ((rn as u32) << 5u32) | (rt as u32),
+        false -> 0xb800_0000u32 | ((byte_offset & 0x1ffu32) << 12u32) | ((rn as u32) << 5u32) | (rt as u32)
+    }
+}
+
+machine word_ldrh_off(
+    rt: u8,
+    rn: u8,
+    byte_offset: u32
+) -> u32
+    requires rt < 32u8 && rn < 32u8 {
+    match byte_offset % 2u32 == 0u32 {
+        true -> 0x7940_0000u32 | (((byte_offset / 2u32) & 0xfffu32) << 10u32) | ((rn as u32) << 5u32) | (rt as u32),
+        false -> 0x7840_0000u32 | ((byte_offset & 0x1ffu32) << 12u32) | ((rn as u32) << 5u32) | (rt as u32)
+    }
+}
+
+machine word_strh_off(
+    rt: u8,
+    rn: u8,
+    byte_offset: u32
+) -> u32
+    requires rt < 32u8 && rn < 32u8 {
+    match byte_offset % 2u32 == 0u32 {
+        true -> 0x7900_0000u32 | (((byte_offset / 2u32) & 0xfffu32) << 10u32) | ((rn as u32) << 5u32) | (rt as u32),
+        false -> 0x7800_0000u32 | ((byte_offset & 0x1ffu32) << 12u32) | ((rn as u32) << 5u32) | (rt as u32)
+    }
+}
+
+machine word_ldrb_uoff(
+    rt: u8,
+    rn: u8,
+    byte_offset: u32
+) -> u32
+    requires rt < 32u8 && rn < 32u8 {
+    0x3940_0000u32 | ((byte_offset & 0xfffu32) << 10u32) | ((rn as u32) << 5u32) | (rt as u32)
+}
+
+machine word_strb_uoff(
+    rt: u8,
+    rn: u8,
+    byte_offset: u32
+) -> u32
+    requires rt < 32u8 && rn < 32u8 {
+    0x3900_0000u32 | ((byte_offset & 0xfffu32) << 10u32) | ((rn as u32) << 5u32) | (rt as u32)
+}
+
+machine word_ldurb_off(
+    rt: u8,
+    rn: u8,
+    offset: u32
+) -> u32
+    requires rt < 32u8 && rn < 32u8 {
+    0x3840_0000u32 | ((offset & 0x1ffu32) << 12u32) | ((rn as u32) << 5u32) | (rt as u32)
+}
+
+machine word_sturb_off(
+    rt: u8,
+    rn: u8,
+    offset: u32
+) -> u32
+    requires rt < 32u8 && rn < 32u8 {
+    0x3800_0000u32 | ((offset & 0x1ffu32) << 12u32) | ((rn as u32) << 5u32) | (rt as u32)
+}
+
+machine word_stp_xzr_neg(
+    rn: u8,
+    imm7: u32
+) -> u32
+    requires rn < 32u8 {
+    0xa900_0000u32 | ((imm7 & 0x7fu32) << 15u32) | (31u32 << 10u32) | ((rn as u32) << 5u32) | 31u32
+}
+
+machine build_straight_line_tail_gpr_ops(
+    source: u8,
+    destination: u8,
+    cursor: u8,
+    scratch: u8,
+    offset: u32,
+    left: u32
+) -> TailGprOps
+    requires source <= 30u8 && destination <= 30u8 && cursor <= 30u8 && scratch <= 30u8 && offset <= 303u32 && left <= 15u32 {
+    transition {
+        left == 0u32 -> TailGprOps {
+                has_first: false,
+                has_second: false,
+                load_first: 0u32,
+                store_first: 0u32,
+                load_second: 0u32,
+                store_second: 0u32
+            },
+        left == 1u32 ->
+            TailGprOps {
+                has_first: true,
+                has_second: false,
+                load_first: word_ldrb_uoff(scratch, source, offset),
+                store_first: word_strb_uoff(scratch, destination, offset),
+                load_second: 0u32,
+                store_second: 0u32
+            },
+        left == 2u32 ->
+            TailGprOps {
+                has_first: true,
+                has_second: false,
+                load_first: word_ldrh_off(scratch, source, offset),
+                store_first: word_strh_off(scratch, destination, offset),
+                load_second: 0u32,
+                store_second: 0u32
+            },
+        left == 3u32 ->
+            TailGprOps {
+                has_first: true,
+                has_second: true,
+                load_first: word_ldrh_off(scratch, source, offset),
+                store_first: word_strh_off(scratch, destination, offset),
+                load_second: word_ldurb_off(cursor, source, offset + 2u32),
+                store_second: word_sturb_off(cursor, destination, offset + 2u32)
+            },
+        left == 4u32 ->
+            TailGprOps {
+                has_first: true,
+                has_second: false,
+                load_first: word_ldr_w_off(scratch, source, offset),
+                store_first: word_str_w_off(scratch, destination, offset),
+                load_second: 0u32,
+                store_second: 0u32
+            },
+        left <= 7u32 -> {
+            let tail: u32 = offset + left - 4u32;
+            TailGprOps {
+                has_first: true,
+                has_second: true,
+                load_first: word_ldr_w_off(scratch, source, offset),
+                store_first: word_str_w_off(scratch, destination, offset),
+                load_second: word_ldr_w_off(cursor, source, tail),
+                store_second: word_str_w_off(cursor, destination, tail)
+            }
+        },
+        left == 8u32 ->
+            TailGprOps {
+                has_first: true,
+                has_second: false,
+                load_first: word_ldr_x_off(scratch, source, offset),
+                store_first: word_str_x_off(scratch, destination, offset),
+                load_second: 0u32,
+                store_second: 0u32
+            },
+        _ -> {
+            let tail: u32 = offset + left - 8u32;
+            TailGprOps {
+                has_first: true,
+                has_second: true,
+                load_first: word_ldr_x_off(scratch, source, offset),
+                store_first: word_str_x_off(scratch, destination, offset),
+                load_second: word_ldr_x_off(cursor, source, tail),
+                store_second: word_str_x_off(cursor, destination, tail)
+            }
+        }
+    }
+}
+
+machine emit_straight_line_tail(
+    out: @mutable [u8],
+    position: u64,
+    source: u8,
+    destination: u8,
+    cursor: u8,
+    scratch: u8,
+    base_offset: u32,
+    remaining: u32
+) -> |io|::AppendBytesResult
+    requires position <= out.length
+        && source <= 30u8
+        && destination <= 30u8
+        && cursor <= 30u8
+        && scratch <= 30u8
+        && base_offset <= 255u32
+        && remaining >= 1u32
+        && remaining <= 63u32
+    ensures result.next_len <= out.length {
+    let has_32: bool8 = remaining >= 32u32;
+    let offset_after_32: u32 = match has_32 {
+        true -> base_offset + 32u32,
+        false -> base_offset
+    };
+    let left_after_32: u32 = match has_32 {
+        true -> remaining - 32u32,
+        false -> remaining
+    };
+    let has_16: bool8 = left_after_32 >= 16u32;
+    let q_16: u8 = match has_32 {
+        true -> 2u8,
+        false -> 0u8
+    };
+    let offset_gpr: u32 = match has_16 {
+        true -> offset_after_32 + 16u32,
+        false -> offset_after_32
+    };
+    let left_gpr: u32 = match has_16 {
+        true -> left_after_32 - 16u32,
+        false -> left_after_32
+    };
+    let gpr_ops: TailGprOps = build_straight_line_tail_gpr_ops(source, destination, cursor, scratch, offset_gpr, left_gpr);
+    let s0: |io|::AppendBytesResult = |io|::AppendBytesResult { ok: true, next_len: position };
+    let s1: |io|::AppendBytesResult = push_w_if(out, s0, has_32, word_ldp_q_imm(0u8, 1u8, source, base_offset / 16u32));
+    let s2: |io|::AppendBytesResult = push_w_if(out, s1, has_16, word_ldst_q_load(q_16, source, offset_after_32));
+    let s3: |io|::AppendBytesResult = push_w_if(out, s2, gpr_ops.has_first, gpr_ops.load_first);
+    let s4: |io|::AppendBytesResult = push_w_if(out, s3, gpr_ops.has_second, gpr_ops.load_second);
+    let s5: |io|::AppendBytesResult = push_w_if(out, s4, has_32, word_stp_q_imm(0u8, 1u8, destination, base_offset / 16u32));
+    let s6: |io|::AppendBytesResult = push_w_if(out, s5, has_16, word_ldst_q_store(q_16, destination, offset_after_32));
+    let s7: |io|::AppendBytesResult = push_w_if(out, s6, gpr_ops.has_first, gpr_ops.store_first);
+    push_w_if(out, s7, gpr_ops.has_second, gpr_ops.store_second)
+}
+
+machine emit_copy_chunks_64_exact(
+    source: u8,
+    destination: u8,
+    cursor: u8,
+    scratch: u8,
+    offset: u64,
+    total: u64,
+    position: u64,
+    out: @mutable [u8]
+) -> |io|::AppendBytesResult
+    requires source <= 30u8
+        && destination <= 30u8
+        && cursor <= 30u8
+        && scratch <= 30u8
+        && offset <= total
+        && total <= 256u64
+        && offset % 64u64 == 0u64
+        && position <= out.length
+    ensures result.next_len <= out.length
+    terminates by total - offset {
+    transition total - offset >= 64u64 {
+        true -> {
+            let imm7: u32 = (offset / 16u64) as u32;
+            let step: |io|::AppendBytesResult = push_w4(
+                out,
+                position,
+                word_ldp_q_imm(0u8, 1u8, source, imm7),
+                word_ldp_q_imm(2u8, 3u8, source, imm7 + 2u32),
+                word_stp_q_imm(0u8, 1u8, destination, imm7),
+                word_stp_q_imm(2u8, 3u8, destination, imm7 + 2u32)
+            );
+            transition step.ok && step.next_len <= out.length {
+                true -> emit_copy_chunks_64_exact(source, destination, cursor, scratch, offset + 64u64, total, step.next_len, out),
+                false -> fail_at(0u64)
+            }
+        },
+        false -> {
+            transition offset == total {
+                true -> |io|::AppendBytesResult { ok: true, next_len: position },
+                false -> emit_straight_line_tail(out, position, source, destination, cursor, scratch, offset as u32, (total - offset) as u32)
+            }
+        }
+    }
+}
+
+machine emit_copy_loop_header(
+    out: @mutable [u8],
+    source: u8,
+    destination: u8,
+    count: u8,
+    cursor: u8,
+    scratch: u8,
+    full_bytes: u64
+) -> |io|::AppendBytesResult
+    requires source <= 30u8 && destination <= 30u8 && count <= 30u8 && cursor <= 30u8 && scratch <= 30u8
+    ensures result.next_len <= out.length {
+    transition full_bytes <= 4095u64 {
+        true -> {
+            let s0: |io|::AppendBytesResult = push_w4(
+                out,
+                0u64,
+                |sfe|::word_movz(cursor, 0u16, 0u8),
+                |sfe|::word_rrr(0x8b00_0000u32, scratch, source, cursor),
+                word_ldp_q_imm(0u8, 1u8, scratch, 0u32),
+                word_ldp_q_imm(2u8, 3u8, scratch, 2u32)
+            );
+            let s1: |io|::AppendBytesResult = push_w_if(out, s0, true, |sfe|::word_rrr(0x8b00_0000u32, scratch, destination, cursor));
+            let s2: |io|::AppendBytesResult = push_w_if(out, s1, true, word_stp_q_imm(0u8, 1u8, scratch, 0u32));
+            let s3: |io|::AppendBytesResult = push_w_if(out, s2, true, word_stp_q_imm(2u8, 3u8, scratch, 2u32));
+            let s4: |io|::AppendBytesResult = push_w_if(out, s3, true, |sfe|::word_rri12(0x9100_0000u32, cursor, cursor, 64u16));
+            let s5: |io|::AppendBytesResult = push_w_if(out, s4, true, |sfe|::word_cmp_imm(true, cursor, full_bytes as u16));
+            push_w_if(out, s5, true, |sfe|::word_b_cond(|sfe|::COND_LO, -8i64))
+        },
+        false -> {
+            let s0: |io|::AppendBytesResult = push_w4(
+                out,
+                0u64,
+                |sfe|::word_movz(cursor, 64u16, 0u8),
+                |sfe|::word_rrr(0x8b00_0000u32, scratch, source, cursor),
+                word_ldp_q_imm(0u8, 1u8, scratch, 0x7cu32),
+                word_ldp_q_imm(2u8, 3u8, scratch, 0x7eu32)
+            );
+            let s1: |io|::AppendBytesResult = push_w_if(out, s0, true, |sfe|::word_rrr(0x8b00_0000u32, scratch, destination, cursor));
+            let s2: |io|::AppendBytesResult = push_w_if(out, s1, true, word_stp_q_imm(0u8, 1u8, scratch, 0x7cu32));
+            let s3: |io|::AppendBytesResult = push_w_if(out, s2, true, word_stp_q_imm(2u8, 3u8, scratch, 0x7eu32));
+            let s4: |io|::AppendBytesResult = push_w_if(out, s3, true, |sfe|::word_rri12(0xb100_0000u32, cursor, cursor, 64u16));
+            let s5: |io|::AppendBytesResult = push_w_if(out, s4, true, |sfe|::word_b_cond(|sfe|::COND_HS, 3i64));
+            let s6: |io|::AppendBytesResult = push_w_if(out, s5, true, |sfe|::word_cmp_reg(cursor, count));
+            let s7: |io|::AppendBytesResult = push_w_if(out, s6, true, |sfe|::word_b_cond(|sfe|::COND_LS, -9i64));
+            push_w_if(out, s7, true, |sfe|::word_rri12(0xd100_0000u32, cursor, cursor, 64u16))
+        }
+    }
+}
+
+machine emit_loop_with_exact_tail(
+    out: @mutable [u8],
+    source: u8,
+    destination: u8,
+    count: u8,
+    cursor: u8,
+    scratch: u8,
+    byte_count: u64
+) -> |io|::AppendBytesResult
+    requires source <= 30u8 && destination <= 30u8 && count <= 30u8 && cursor <= 30u8 && scratch <= 30u8 && byte_count > 256u64
+    ensures result.next_len <= out.length {
+    let full_bytes: u64 = (byte_count / 64u64) * 64u64;
+    let remaining: u32 = (byte_count % 64u64) as u32;
+    let h0: |io|::AppendBytesResult = emit_copy_loop_header(out, source, destination, count, cursor, scratch, full_bytes);
+    let has_32: bool8 = remaining >= 32u32;
+    let rem_after_32: u32 = match has_32 {
+        true -> remaining - 32u32,
+        false -> remaining
+    };
+    let has_16: bool8 = rem_after_32 >= 16u32;
+    let rem_after_16: u32 = match has_16 {
+        true -> rem_after_32 - 16u32,
+        false -> rem_after_32
+    };
+    let has_8: bool8 = rem_after_16 >= 8u32;
+    let rem_after_8: u32 = match has_8 {
+        true -> rem_after_16 - 8u32,
+        false -> rem_after_16
+    };
+    let has_4: bool8 = rem_after_8 >= 4u32;
+    let rem_after_4: u32 = match has_4 {
+        true -> rem_after_8 - 4u32,
+        false -> rem_after_8
+    };
+    let has_2: bool8 = rem_after_4 >= 2u32;
+    let rem_after_2: u32 = match has_2 {
+        true -> rem_after_4 - 2u32,
+        false -> rem_after_4
+    };
+    let has_1: bool8 = rem_after_2 == 1u32;
+
+    let t0: |io|::AppendBytesResult = push_w_if(out, h0, has_32, |sfe|::word_rrr(0x8b00_0000u32, scratch, source, cursor));
+    let t1: |io|::AppendBytesResult = push_w_if(out, t0, has_32, word_ldp_q_imm(0u8, 1u8, scratch, 0u32));
+    let t2: |io|::AppendBytesResult = push_w_if(out, t1, has_32, |sfe|::word_rrr(0x8b00_0000u32, scratch, destination, cursor));
+    let t3: |io|::AppendBytesResult = push_w_if(out, t2, has_32, word_stp_q_imm(0u8, 1u8, scratch, 0u32));
+    let t4: |io|::AppendBytesResult = push_w_if(out, t3, has_32, |sfe|::word_rri12(0x9100_0000u32, cursor, cursor, 32u16));
+
+    let t5: |io|::AppendBytesResult = push_w_if(out, t4, has_16, |sfe|::word_rrr(0x8b00_0000u32, scratch, source, cursor));
+    let t6: |io|::AppendBytesResult = push_w_if(out, t5, has_16, word_ldr_q_uoff(0u8, scratch, 0u32));
+    let t7: |io|::AppendBytesResult = push_w_if(out, t6, has_16, |sfe|::word_rrr(0x8b00_0000u32, scratch, destination, cursor));
+    let t8: |io|::AppendBytesResult = push_w_if(out, t7, has_16, word_str_q_uoff(0u8, scratch, 0u32));
+    let t9: |io|::AppendBytesResult = push_w_if(out, t8, has_16, |sfe|::word_rri12(0x9100_0000u32, cursor, cursor, 16u16));
+
+    let t10: |io|::AppendBytesResult = push_w_if(out, t9, has_8, |sfe|::word_rrr(0xf860_6800u32, scratch, source, cursor));
+    let t11: |io|::AppendBytesResult = push_w_if(out, t10, has_8, |sfe|::word_rrr(0xf820_6800u32, scratch, destination, cursor));
+    let t12: |io|::AppendBytesResult = push_w_if(out, t11, has_8 && rem_after_8 != 0u32, |sfe|::word_rri12(0x9100_0000u32, cursor, cursor, 8u16));
+
+    let t13: |io|::AppendBytesResult = push_w_if(out, t12, has_4, |sfe|::word_rrr(0xb860_6800u32, scratch, source, cursor));
+    let t14: |io|::AppendBytesResult = push_w_if(out, t13, has_4, |sfe|::word_rrr(0xb820_6800u32, scratch, destination, cursor));
+    let t15: |io|::AppendBytesResult = push_w_if(out, t14, has_4 && rem_after_4 != 0u32, |sfe|::word_rri12(0x9100_0000u32, cursor, cursor, 4u16));
+
+    let t16: |io|::AppendBytesResult = push_w_if(out, t15, has_2, |sfe|::word_rrr(0x7860_6800u32, scratch, source, cursor));
+    let t17: |io|::AppendBytesResult = push_w_if(out, t16, has_2, |sfe|::word_rrr(0x7820_6800u32, scratch, destination, cursor));
+    let t18: |io|::AppendBytesResult = push_w_if(out, t17, has_2 && rem_after_2 != 0u32, |sfe|::word_rri12(0x9100_0000u32, cursor, cursor, 2u16));
+
+    let t19: |io|::AppendBytesResult = push_w_if(out, t18, has_1, |sfe|::word_rrr(0x3860_6800u32, scratch, source, cursor));
+    push_w_if(out, t19, has_1, |sfe|::word_rrr(0x3820_6800u32, scratch, destination, cursor))
+}
+
+public machine encode_const_vector_copy_bytes_exact_a64(
+    source: u8,
+    destination: u8,
+    count: u8,
+    cursor: u8,
+    scratch: u8,
+    byte_count: u64,
+    out: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= out.length {
+    let regs_ok: bool8 = source <= 30u8 && destination <= 30u8 && count <= 30u8 && cursor <= 30u8 && scratch <= 30u8 && cursor != source && cursor != destination
+        && cursor != count && scratch != source && scratch != destination && scratch != count && scratch != cursor;
+    transition regs_ok {
+        true -> {
+            transition {
+                byte_count == 0u64 -> |io|::AppendBytesResult { ok: true, next_len: 0u64 },
+                byte_count <= 256u64 -> emit_copy_chunks_64_exact(source, destination, cursor, scratch, 0u64, byte_count, 0u64, out),
+                _ -> emit_loop_with_exact_tail(out, source, destination, count, cursor, scratch, byte_count)
+            }
+        },
+        false -> fail_at(0u64)
+    }
+}
+
 // Constant-size straight-line AArch64 NEON `VectorCopyBytes` emitter (mirrors
 // `operations/fixed_length.rs` for sizes 0..=256 bytes, multiples of 8 bytes).
 // Emits 4 insns (16 B) for 64 B, 6 insns (24 B) for 72/80 B, and 10 insns
@@ -2250,5 +3010,336 @@ public machine encode_const_zero_bytes_a64(
             remaining >= 1u64 -> push_w(out, position, 0x3900_0000u32 | (((offset as u32) & 0xfffu32) << 10u32) | ((destination as u32) << 5u32) | 31u32),
             _ -> |io|::AppendBytesResult { ok: true, next_len: position }
         }
+    }
+}
+
+machine emit_zero_loop_header(
+    out: @mutable [u8],
+    destination: u8,
+    count: u8,
+    cursor: u8,
+    full_bytes: u64
+) -> |io|::AppendBytesResult
+    requires destination <= 30u8 && count <= 30u8 && cursor <= 30u8
+    ensures result.next_len <= out.length {
+    transition full_bytes <= 4095u64 {
+        true -> {
+            let s0: |io|::AppendBytesResult = push_w4(
+                out,
+                0u64,
+                |sfe|::word_movz(cursor, 0u16, 0u8),
+                |sfe|::word_rrr(0x8b00_0000u32, cursor, cursor, destination),
+                word_stp_xzr_neg(cursor, 0u32),
+                word_stp_xzr_neg(cursor, 2u32)
+            );
+            let s1: |io|::AppendBytesResult = push_w_if(out, s0, true, |sfe|::word_rrr(0xcb00_0000u32, cursor, cursor, destination));
+            let s2: |io|::AppendBytesResult = push_w_if(out, s1, true, |sfe|::word_rri12(0x9100_0000u32, cursor, cursor, 32u16));
+            let s3: |io|::AppendBytesResult = push_w_if(out, s2, true, |sfe|::word_cmp_imm(true, cursor, full_bytes as u16));
+            push_w_if(out, s3, true, |sfe|::word_b_cond(|sfe|::COND_LO, -6i64))
+        },
+        false -> {
+            let s0: |io|::AppendBytesResult = push_w4(
+                out,
+                0u64,
+                |sfe|::word_movz(cursor, 32u16, 0u8),
+                |sfe|::word_rrr(0x8b00_0000u32, cursor, cursor, destination),
+                word_stp_xzr_neg(cursor, 0x7cu32),
+                word_stp_xzr_neg(cursor, 0x7eu32)
+            );
+            let s1: |io|::AppendBytesResult = push_w_if(out, s0, true, |sfe|::word_rrr(0xcb00_0000u32, cursor, cursor, destination));
+            let s2: |io|::AppendBytesResult = push_w_if(out, s1, true, |sfe|::word_rri12(0xb100_0000u32, cursor, cursor, 32u16));
+            let s3: |io|::AppendBytesResult = push_w_if(out, s2, true, |sfe|::word_b_cond(|sfe|::COND_HS, 3i64));
+            let s4: |io|::AppendBytesResult = push_w_if(out, s3, true, |sfe|::word_cmp_reg(cursor, count));
+            let s5: |io|::AppendBytesResult = push_w_if(out, s4, true, |sfe|::word_b_cond(|sfe|::COND_LS, -7i64));
+            push_w_if(out, s5, true, |sfe|::word_rri12(0xd100_0000u32, cursor, cursor, 32u16))
+        }
+    }
+}
+
+public machine encode_const_zero_bytes_exact_a64(
+    destination: u8,
+    count: u8,
+    cursor: u8,
+    byte_count: u64,
+    out: @mutable [u8]
+) -> |io|::AppendBytesResult
+    ensures result.next_len <= out.length {
+    let regs_ok: bool8 = destination <= 30u8 && count <= 30u8 && cursor <= 30u8 && cursor != destination && cursor != count;
+    transition regs_ok {
+        true -> {
+            transition {
+                byte_count <= 256u64 -> encode_const_zero_bytes_a64(destination, byte_count, out),
+                _ -> {
+                    let full_bytes: u64 = (byte_count / 32u64) * 32u64;
+                    let remaining: u64 = byte_count % 32u64;
+                    let h0: |io|::AppendBytesResult = emit_zero_loop_header(out, destination, count, cursor, full_bytes);
+                    transition h0.ok {
+                        true -> {
+                            transition remaining == 0u64 {
+                                true -> h0,
+                                false -> {
+                                    let h1: |io|::AppendBytesResult = push_w(out, h0.next_len, |sfe|::word_rrr(0x8b00_0000u32, cursor, cursor, destination));
+                                    transition h1.ok && h1.next_len <= out.length {
+                                        true -> {
+                                            let tail: |io|::AppendBytesResult = encode_const_zero_bytes_a64(cursor, remaining, @mutable out[h1.next_len..]);
+                                            transition tail.ok && tail.next_len <= out.length - h1.next_len {
+                                                true -> |io|::AppendBytesResult { ok: true, next_len: h1.next_len + tail.next_len },
+                                                false -> fail_at(0u64)
+                                            }
+                                        },
+                                        false -> fail_at(0u64)
+                                    }
+                                }
+                            }
+                        },
+                        false -> fail_at(0u64)
+                    }
+                }
+            }
+        },
+        false -> fail_at(0u64)
+    }
+}
+
+machine spec_unmatched(
+) -> Aarch64ByteLoopSpecResult
+    ensures result.matched == false && result.changed == false {
+    Aarch64ByteLoopSpecResult {
+        matched: false,
+        changed: false,
+        next_len: 0u64,
+        clobbered_gpr_mask: 0u32
+    }
+}
+
+machine verify_canonical_zero_bytes_loop(
+    word_index: u64,
+    destination: u8,
+    count: u8,
+    cursor: u8,
+    input_bytes: @[u8]
+) -> bool8
+    requires destination <= 30u8 && count <= 30u8 && cursor <= 30u8 && word_index <= 31u64 && input_bytes.length == 124u64
+    terminates by 31u64 - word_index {
+    transition word_index < 31u64 {
+        true -> {
+            let observed: u32 = read_u32_le_at(input_bytes, word_index * 4u64);
+            let expected: u32 = zero_bytes_word_at(word_index, destination, count, cursor);
+            transition observed == expected {
+                true -> verify_canonical_zero_bytes_loop(word_index + 1u64, destination, count, cursor, input_bytes),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+machine verify_canonical_vector_copy_loop(
+    word_index: u64,
+    source: u8,
+    destination: u8,
+    count: u8,
+    cursor: u8,
+    scratch: u8,
+    input_bytes: @[u8]
+) -> bool8
+    requires source <= 30u8 && destination <= 30u8 && count <= 30u8 && cursor <= 30u8 && scratch <= 30u8 && word_index <= 44u64 && input_bytes.length == 176u64
+    terminates by 44u64 - word_index {
+    transition word_index < 44u64 {
+        true -> {
+            let observed: u32 = read_u32_le_at(input_bytes, word_index * 4u64);
+            let expected: u32 = vector_copy_word_at(word_index, source, destination, count, cursor, scratch);
+            transition observed == expected {
+                true -> verify_canonical_vector_copy_loop(word_index + 1u64, source, destination, count, cursor, scratch, input_bytes),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+machine specialize_zero_bytes_a64(
+    input_bytes: @[u8],
+    const_valid: @[bool8],
+    const_values: @[u64],
+    out: @mutable [u8]
+) -> Aarch64ByteLoopSpecResult
+    requires const_valid.length >= 31u64 && const_values.length >= 31u64
+    ensures result.changed == false || result.next_len <= out.length {
+    transition input_bytes.length == 124u64 {
+        true -> {
+            let w0: u32 = read_u32_le_at(input_bytes, 0u64);
+            let w1: u32 = read_u32_le_at(input_bytes, 4u64);
+            let w3: u32 = read_u32_le_at(input_bytes, 12u64);
+            let cursor: u8 = (w0 & 0x1fu32) as u8;
+            let count: u8 = ((w1 >> 16u32) & 0x1fu32) as u8;
+            let destination: u8 = ((w3 >> 16u32) & 0x1fu32) as u8;
+            let regs_ok: bool8 = destination < 31u8 && count < 31u8 && cursor < 31u8 && destination != count && destination != cursor && count != cursor;
+            transition regs_ok && verify_canonical_zero_bytes_loop(0u64, destination, count, cursor, input_bytes) {
+                true -> {
+                    let canonical_clobber: u32 = 1u32 << (cursor as u32);
+                    transition const_valid[count as u64] {
+                        false -> Aarch64ByteLoopSpecResult {
+                                matched: true,
+                                changed: false,
+                                next_len: 124u64,
+                                clobbered_gpr_mask: canonical_clobber
+                            },
+                        true -> {
+                            let length: u64 = const_values[count as u64];
+                            transition length == 0u64 {
+                                true -> Aarch64ByteLoopSpecResult {
+                                        matched: true,
+                                        changed: true,
+                                        next_len: 0u64,
+                                        clobbered_gpr_mask: 0u32
+                                    },
+                                false -> {
+                                    let encoded: |io|::AppendBytesResult = encode_const_zero_bytes_exact_a64(destination, count, cursor, length, out);
+                                    transition encoded.ok {
+                                        false -> spec_unmatched(),
+                                        true -> {
+                                            transition encoded.next_len >= 124u64 {
+                                                true ->
+                                                    Aarch64ByteLoopSpecResult {
+                                                        matched: true,
+                                                        changed: false,
+                                                        next_len: 124u64,
+                                                        clobbered_gpr_mask: canonical_clobber
+                                                    },
+                                                false -> {
+                                                    let mask: u32 = match length <= 256u64 {
+                                                        true -> 0u32,
+                                                        false -> canonical_clobber
+                                                    };
+                                                    Aarch64ByteLoopSpecResult {
+                                                        matched: true,
+                                                        changed: true,
+                                                        next_len: encoded.next_len,
+                                                        clobbered_gpr_mask: mask
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> spec_unmatched()
+            }
+        },
+        false -> spec_unmatched()
+    }
+}
+
+machine specialize_vector_copy_bytes_a64(
+    input_bytes: @[u8],
+    const_valid: @[bool8],
+    const_values: @[u64],
+    out: @mutable [u8]
+) -> Aarch64ByteLoopSpecResult
+    requires const_valid.length >= 31u64 && const_values.length >= 31u64
+    ensures result.changed == false || result.next_len <= out.length {
+    transition input_bytes.length == 176u64 {
+        true -> {
+            let w0: u32 = read_u32_le_at(input_bytes, 0u64);
+            let w1: u32 = read_u32_le_at(input_bytes, 4u64);
+            let w3: u32 = read_u32_le_at(input_bytes, 12u64);
+            let w6: u32 = read_u32_le_at(input_bytes, 24u64);
+            let cursor: u8 = (w0 & 0x1fu32) as u8;
+            let count: u8 = ((w1 >> 16u32) & 0x1fu32) as u8;
+            let scratch: u8 = (w3 & 0x1fu32) as u8;
+            let source: u8 = ((w3 >> 5u32) & 0x1fu32) as u8;
+            let destination: u8 = ((w6 >> 5u32) & 0x1fu32) as u8;
+            let regs_ok: bool8 = source < 31u8 && destination < 31u8 && count < 31u8 && cursor < 31u8 && scratch < 31u8 && source != destination
+                && source != count && source != cursor && source != scratch && destination != count && destination != cursor && destination != scratch
+                && count != cursor && count != scratch && cursor != scratch;
+            transition regs_ok && verify_canonical_vector_copy_loop(0u64, source, destination, count, cursor, scratch, input_bytes) {
+                true -> {
+                    let canonical_clobber: u32 = (1u32 << (cursor as u32)) | (1u32 << (scratch as u32));
+                    transition const_valid[count as u64] {
+                        false -> Aarch64ByteLoopSpecResult {
+                                matched: true,
+                                changed: false,
+                                next_len: 176u64,
+                                clobbered_gpr_mask: canonical_clobber
+                            },
+                        true -> {
+                            let length: u64 = const_values[count as u64];
+                            transition length == 0u64 {
+                                true -> Aarch64ByteLoopSpecResult {
+                                        matched: true,
+                                        changed: true,
+                                        next_len: 0u64,
+                                        clobbered_gpr_mask: 0u32
+                                    },
+                                false -> {
+                                    let encoded: |io|::AppendBytesResult = encode_const_vector_copy_bytes_exact_a64(
+                                        source,
+                                        destination,
+                                        count,
+                                        cursor,
+                                        scratch,
+                                        length,
+                                        out
+                                    );
+                                    transition encoded.ok {
+                                        false -> spec_unmatched(),
+                                        true -> {
+                                            transition encoded.next_len >= 176u64 {
+                                                true ->
+                                                    Aarch64ByteLoopSpecResult {
+                                                        matched: true,
+                                                        changed: false,
+                                                        next_len: 176u64,
+                                                        clobbered_gpr_mask: canonical_clobber
+                                                    },
+                                                false -> {
+                                                    let mask: u32 = match length <= 256u64 && length % 16u64 == 0u64 {
+                                                        true -> 0u32,
+                                                        false -> canonical_clobber
+                                                    };
+                                                    Aarch64ByteLoopSpecResult {
+                                                        matched: true,
+                                                        changed: true,
+                                                        next_len: encoded.next_len,
+                                                        clobbered_gpr_mask: mask
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> spec_unmatched()
+            }
+        },
+        false -> spec_unmatched()
+    }
+}
+
+public machine specialize_aarch64_vector_byte_loop(
+    family: u8,
+    variant: u16,
+    input_bytes: @[u8],
+    const_valid: @[bool8],
+    const_values: @[u64],
+    out: @mutable [u8]
+) -> Aarch64ByteLoopSpecResult
+    ensures result.changed == false || result.next_len <= out.length {
+    transition variant == 0u16 && const_valid.length >= 31u64 && const_values.length >= 31u64 {
+        true -> {
+            transition {
+                family == BYTE_LOOP_FAMILY_ZERO_BYTES -> specialize_zero_bytes_a64(input_bytes, const_valid, const_values, out),
+                family == BYTE_LOOP_FAMILY_VECTOR_COPY_BYTES -> specialize_vector_copy_bytes_a64(input_bytes, const_valid, const_values, out),
+                _ -> spec_unmatched()
+            }
+        },
+        false -> spec_unmatched()
     }
 }
