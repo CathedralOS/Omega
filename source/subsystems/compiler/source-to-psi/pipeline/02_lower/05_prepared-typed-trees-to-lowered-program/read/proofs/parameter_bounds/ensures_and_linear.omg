@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as vm;
 // Parameter/field path subjects, ensures-clause field/element predicates, and linear relation retention.
 
 use read/binary_operators.omg as binary;
@@ -93,7 +94,7 @@ public machine subject(
                     transition postcondition || machine_index >= program.machines.length || machine_index >= (program.machine_count as u64) {
                         true -> |ir|::GuardSubject { .. },
                         false -> {
-                            let row: |ir|::LoweredMachine = program.machines[machine_index];
+                            let row: |ir|::LoweredMachine = |ir|::machines_at(program, machine_index);
                             mutable path: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound { .. };
                             let node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(@tables.expressions, slot);
                             transition node {
@@ -102,8 +103,10 @@ public machine subject(
                                     let local: u32 = |ir|::find_local_by_sym(program, row.param_start, row.param_count, |rside|::expr_syms_get(resolved, slot));
                                     let id: u64 = local as u64;
                                     match members.count == 1 && !|exprs|::has_application(application) && application.member.arena_index == 0
-                                            && id > 0 && id <= program.locals.length && program.locals[id - 1].is_param && program.locals[id - 1].type_id != |tside|::TYPE_NONE
-                                            && program.locals[id - 1].type_id == |policies|::lower_type(
+                                            && id > 0 && id <= program.locals.length && |ir|::locals_at(program, id - 1).is_param && |ir|::locals_at(
+                                            program,
+                                            id - 1
+                                        ).type_id != |tside|::TYPE_NONE && |ir|::locals_at(program, id - 1).type_id == |policies|::lower_type(
                                             typed,
                                             |integer_carrier|::substitute(resolved, typed, @prepared.specs, row, |tside|::expr_types_get(typed, slot))
                                         ).carrier {
@@ -173,11 +176,11 @@ machine deref_param_subject(
                     let local: u32 = |ir|::find_local_by_sym(program, row.param_start, row.param_count, |rside|::expr_syms_get(resolved, op_idx - 1u64));
                     let id: u64 = local as u64;
                     let valid_loc: bool8 = members.count == 1u32 && !|exprs|::has_application(app) && app.member.arena_index == 0u32 && id > 0u64
-                        && id <= program.locals.length && program.locals[id - 1u64].is_param;
+                        && id <= program.locals.length && |ir|::locals_at(program, id - 1u64).is_param;
                     transition !valid_loc {
                         true -> |ir|::GuardSubject { .. },
                         false -> {
-                            let param_ty: u32 = program.locals[id - 1u64].type_id as u32;
+                            let param_ty: u32 = |ir|::locals_at(program, id - 1u64).type_id as u32;
                             let inner_ty: u32 = |tside|::reference_carrier(@typed.pool, param_ty);
                             let expr_ty: u32 = |policies|::lower_type(
                                 typed,
@@ -249,7 +252,7 @@ machine dyn_len_target_subject(
                     transition postcondition || machine_index >= program.machines.length || machine_index >= (program.machine_count as u64) {
                         true -> |ir|::GuardSubject { .. },
                         false -> {
-                            let row: |ir|::LoweredMachine = program.machines[machine_index];
+                            let row: |ir|::LoweredMachine = |ir|::machines_at(program, machine_index);
                             mutable path: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound { .. };
                             match |exprs|::expr_nodes_get(@tables.expressions, slot) {
                                 |exprs|::ExpressionNode::Name { members, extra } -> {
@@ -257,7 +260,7 @@ machine dyn_len_target_subject(
                                     let local: u32 = |ir|::find_local_by_sym(program, row.param_start, row.param_count, |rside|::expr_syms_get(resolved, slot));
                                     let id: u64 = local as u64;
                                     match members.count == 1 && !|exprs|::has_application(app) && app.member.arena_index == 0 && id > 0 && id <= program.locals.length
-                                            && program.locals[id - 1].is_param {
+                                            && |ir|::locals_at(program, id - 1).is_param {
                                         true -> |ir|::GuardSubject { local: local, .. },
                                         false -> |ir|::GuardSubject { .. }
                                     }
@@ -457,7 +460,8 @@ machine retain_sub_one_length_bound(
     collection: |ir|::GuardSubject,
     target: |pb_root|::Target,
     program: @mutable |ir|::LoweredProgram
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     transition target {
         |pb_root|::Target::Machine { machine_index, postcondition } if !postcondition && machine_index < program.machines.length -> {
             mutable ge_one: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound {
@@ -475,7 +479,7 @@ machine retain_sub_one_length_bound(
                 typed,
                 prepared,
                 left_expr,
-                program.machines[machine_index],
+                |ir|::machines_at(program, machine_index),
                 program,
                 @mutable ge_one
             );
@@ -501,7 +505,8 @@ public machine retain_embedded_window(
     lhs_slot: u64,
     rhs_slot: u64,
     program: @mutable |ir|::LoweredProgram
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let is_le: bool8 = operator in |exprs|::BinaryOperator::LessOrEqual;
     let is_lt: bool8 = operator in |exprs|::BinaryOperator::Less;
     transition (!is_le && !is_lt) || !(target in |pb_root|::Target::Machine) {
@@ -540,8 +545,10 @@ public machine retain_embedded_window(
                             let start_subj: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, off_inner - 1u64);
                             let buf_subj: |ir|::GuardSubject = scalar_or_length_subject(tables, resolved, typed, prepared, program, target, rhs_inner - 1u64);
                             start_subj.local != 0u32 && start_subj.field == 0u32 && !start_subj.is_length && buf_subj.local != 0u32 && buf_subj.field == 0u32
-                                && buf_subj.is_length && (start_subj.local as u64) <= program.locals.length && program.locals[(start_subj.local as u64) - 1u64].type_id == |tside|::TYPE_U64
-                                && retain_guard(
+                                && buf_subj.is_length && (start_subj.local as u64) <= program.locals.length && |ir|::locals_at(
+                                program,
+                                (start_subj.local as u64) - 1u64
+                            ).type_id == |tside|::TYPE_U64 && retain_guard(
                                 program,
                                 target,
                                 |tside|::TYPE_U64,
@@ -603,12 +610,13 @@ public machine retain_not_equal_guard(
     target: |pb_root|::Target,
     expr_slot: u64,
     endpoint: i128
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let guard_subj: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, expr_slot);
     let local_id: u64 = guard_subj.local as u64;
     match guard_subj.local != 0 && guard_subj.field == 0 && local_id <= program.locals.length {
         true -> {
-            let raw_ty: u32 = program.locals[local_id - 1].type_id as u32;
+            let raw_ty: u32 = |ir|::locals_at(program, local_id - 1).type_id as u32;
             let carrier: u32 = |tside|::runtime_carrier(typed, raw_ty);
             let width: u32 = |tside|::type_data_b(@typed.pool, carrier);
             match |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_INT && (width <= 64 || (width <= 128 && endpoint == 0i128)) {
@@ -625,7 +633,8 @@ public machine retain_guard(
     target: |pb_root|::Target,
     carrier: u32,
     predicate: |ir|::ScalarGuard
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let slot: u64 = program.guard_count;
     let owner: u32 = match target {
         |pb_root|::Target::Machine { machine_index, postcondition } ->
@@ -662,7 +671,8 @@ public machine alternative(
     target: |pb_root|::Target,
     slot: u64,
     program: @mutable |ir|::LoweredProgram
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let pair: Pair = binary_pair(tables, typed, slot);
     let first: Pair = binary_pair(tables, typed, pair.left);
     let second: Pair = binary_pair(tables, typed, pair.right);
@@ -743,7 +753,8 @@ public machine embedded_sum(
     sum: Pair,
     endpoint: i128,
     program: @mutable |ir|::LoweredProgram
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let product: Pair = binary_pair(tables, typed, sum.right);
     let scale: i128 = natural(prepared, product.right);
     transition {
@@ -795,7 +806,7 @@ machine record_parameter(
     transition {
         id == 0 || id >(program.local_count as u64) || id > program.locals.length || value.field == 0 || value.is_length -> false,
         _ -> {
-            let row: |ir|::LoweredLocal = program.locals[id - 1];
+            let row: |ir|::LoweredLocal = |ir|::locals_at(program, id - 1);
             let kind: u8 = |tside|::type_kind(@typed.pool, row.type_id as u32);
             row.is_param && !row.is_mutable && (kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_GENERIC_INSTANCE)
         }
@@ -819,7 +830,7 @@ machine record_parameter_or_ref_allow_len(
     transition {
         id == 0 || id >(program.local_count as u64) || id > program.locals.length || value.field == 0 -> false,
         _ -> {
-            let row: |ir|::LoweredLocal = program.locals[id - 1];
+            let row: |ir|::LoweredLocal = |ir|::locals_at(program, id - 1);
             let kind: u8 = |tside|::type_kind(@typed.pool, row.type_id as u32);
             let inner: u8 = |tside|::type_kind(@typed.pool, |tside|::reference_carrier(@typed.pool, row.type_id as u32));
             row.is_param && (kind == |tside|::TY_KIND_REFERENCE || !row.is_mutable) && (inner == |tside|::TY_KIND_DATA || inner == |tside|::TY_KIND_GENERIC_INSTANCE)
@@ -838,7 +849,8 @@ machine try_strict_field_or_dyn_len_bound(
     left_slot: u64,
     right_slot: u64,
     program: @mutable |ir|::LoweredProgram
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let lo_slot: u64 = match comparison == |ir|::OP_GT {
         true -> right_slot,
         false -> left_slot
@@ -863,7 +875,8 @@ public machine compound(
     target: |pb_root|::Target,
     slot: u64,
     program: @mutable |ir|::LoweredProgram
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let test: Pair = binary_pair(tables, typed, slot);
     let comparison: u8 = match test.operator {
         |exprs|::BinaryOperator::Less -> |ir|::OP_LT,
@@ -901,8 +914,10 @@ public machine compound(
                 _ -> {
                     let lower: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, lower_slot);
                     let upper: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, upper_slot);
-                    record_parameter(program, typed, lower) && upper.local > 0 && (upper.local as u64) <= program.locals.length && !program.locals[(upper.local - 1) as u64].is_mutable
-                        && retain_guard(program, target, |tside|::TYPE_U64, |ir|::ScalarGuard::Ordered { lower: lower, upper: upper, upper_prefix: 0 })
+                    record_parameter(program, typed, lower) && upper.local > 0 && (upper.local as u64) <= program.locals.length && !|ir|::locals_at(
+                        program,
+                        (upper.local - 1) as u64
+                    ).is_mutable && retain_guard(program, target, |tside|::TYPE_U64, |ir|::ScalarGuard::Ordered { lower: lower, upper: upper, upper_prefix: 0 })
                 }
             }
         },
@@ -922,7 +937,7 @@ public machine compound(
                     retain_ensures_field_bound_param(tables, resolved, typed, prepared, target, upper_slot, lower_slot, true, false, false, program),
                 |pb_root|::Target::Machine { machine_index, postcondition } if !postcondition && machine_index < program.machines.length && machine_index < (program.machine_count as u64) && lower_slot < tables.expressions.nodes.length && |exprs|::expr_nodes_get(@tables.expressions, lower_slot) in |exprs|::ExpressionNode::Name -> {
                     let lower: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, lower_slot);
-                    let row: |ir|::LoweredMachine = program.machines[machine_index];
+                    let row: |ir|::LoweredMachine = |ir|::machines_at(program, machine_index);
                     let endpoint: |pb_root|::ParameterPath = |pb_root|::parameter_path(tables, resolved, typed, prepared, program, row, upper_slot);
                     lower.local != 0 && endpoint.local != 0 && endpoint.path.field != 0 && retain_guard(
                         program,
@@ -959,13 +974,14 @@ public machine compound(
                 false -> test.right
             };
             let receiver: u64 = match |exprs|::expr_nodes_get(@tables.expressions, len_slot) {
-                |exprs|::ExpressionNode::Member { slot as member_slot } -> {
-                    let member_expr: |exprs|::TableMemberExpression = |exprs|::member_at(@tables.expressions, member_slot);
-                    match (member_slot as u64) < tables.expressions.member_expressions.length && member_expr.receiver.generation == tables.text.sources[0].generation {
-                        true -> member_expr.receiver.arena_index as u64,
+                |exprs|::ExpressionNode::Member { slot as member_slot } ->
+                    match (member_slot as u64) < tables.expressions.member_expressions.length && |exprs|::expr_member_expressions_get(
+                            @tables.expressions,
+                            member_slot as u64
+                        ).receiver.generation == tables.text.sources[0].generation {
+                        true -> |exprs|::member_at(@tables.expressions, member_slot).receiver.arena_index as u64,
                         false -> 0
-                    }
-                },
+                    },
                 _ -> 0
             };
             let recv_k: u8 = match receiver > 0 && receiver <= len_slot && receiver <= typed.expr_types.length {
@@ -1209,7 +1225,8 @@ public machine case_equality(
     plain: u64,
     guarded: u64,
     program: @mutable |ir|::LoweredProgram
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let other: u32 = |data_bounds|::case_symbol(tables, resolved, typed, plain, owner, self_symbol, program);
     let pair: Pair = binary_pair(tables, typed, guarded);
     transition {
@@ -1297,7 +1314,8 @@ public machine retain_case_type_equations(
     self_symbol: u32,
     expr: |rel|::PageHandle,
     program: @mutable |ir|::LoweredProgram
-) {
+)
+    reaches |vm|::OsPageMemory {
     let idx: u64 = expr.arena_index as u64;
     transition {
         idx == 0 || idx > tables.expressions.nodes.length -> {},
@@ -1410,7 +1428,8 @@ public machine retain_case_type_equations(
         left_slot: u64,
         right_slot: u64,
         program: @mutable |ir|::LoweredProgram
-    ) {
+    )
+        reaches |vm|::OsPageMemory {
         transition left_slot >= typed.expr_types.length || right_slot >= typed.expr_types.length {
             true -> {},
             false -> {
@@ -1437,7 +1456,8 @@ public machine retain_case_type_equations(
         param_sym: u32,
         required_type: u32,
         program: @mutable |ir|::LoweredProgram
-    ) {
+    )
+        reaches |vm|::OsPageMemory {
         let slot: u64 = (param_sym as u64) -| 1u64;
         match param_sym > 0u32 && slot < resolved.symbol_parent.length && slot < resolved.symbol_decl_index.length && |rside|::symbol_parent_get(resolved, slot) == owner {
             true -> |ir|::record_case_type_equation(program, owner, case_symbol, |rside|::symbol_decl_index_get(resolved, slot), required_type),
@@ -1457,7 +1477,8 @@ public machine retain_element_predicate(
     arg_slot: u64,
     summary: |ir|::PredicateSummary,
     program: @mutable |ir|::LoweredProgram
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let generation: u32 = tables.text.sources[0].generation;
     transition {
         arg_slot >= tables.expressions.nodes.length || arg_slot >= resolved.expr_syms.length -> false,
@@ -1502,7 +1523,7 @@ public machine retain_element_predicate(
                 },
             _ -> arg_slot
         };
-        let machine_row: |ir|::LoweredMachine = program.machines[machine_index];
+        let machine_row: |ir|::LoweredMachine = |ir|::machines_at(program, machine_index);
         match postcondition {
             false -> {
                 mutable prefix: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound { owner: machine_index, .. };
@@ -1541,9 +1562,9 @@ public machine retain_element_predicate(
                     summary.conjunct_start as u64,
                     summary.conjunct_count as u64
                 );
-                match emitted && machine_index < program.guarantees.length {
+                match emitted && machine_index < |ir|::MAX_LOWERED_MACHINES {
                     true -> {
-                        program.guarantees[machine_index] = |ir|::ScalarGuarantee::Other;
+                        _ = |ir|::set_guarantee(program, machine_index, |ir|::ScalarGuarantee::Other);
                     },
                     false -> {}
                 };
@@ -1602,7 +1623,7 @@ public machine retain_element_predicate(
             remaining == 0u64 -> true,
             index >= program.predicate_conjunct_count || index >= |ir|::MAX_PREDICATE_CONJUNCTS -> false,
             _ -> {
-                let conjunct: |ir|::PredicateElementConjunct = program.predicate_conjuncts[index];
+                let conjunct: |ir|::PredicateElementConjunct = |ir|::predicate_conjuncts_at(program, index);
                 let ok: bool8 = |ir|::append_domain_element_bound(
                     program,
                     |ir|::DomainElementBound {
@@ -1633,7 +1654,7 @@ public machine retain_element_predicate(
             remaining == 0u64 -> true,
             index >= program.predicate_conjunct_count || index >= |ir|::MAX_PREDICATE_CONJUNCTS -> false,
             _ -> {
-                let conjunct: |ir|::PredicateElementConjunct = program.predicate_conjuncts[index];
+                let conjunct: |ir|::PredicateElementConjunct = |ir|::predicate_conjuncts_at(program, index);
                 mutable row: |ir|::ParameterFieldBound = prefix;
                 row.has_index = true;
                 row.index_param = 0u32;
@@ -1660,7 +1681,7 @@ public machine retain_element_predicate(
             remaining == 0u64 -> true,
             index >= program.predicate_conjunct_count || index >= |ir|::MAX_PREDICATE_CONJUNCTS -> false,
             _ -> {
-                let conjunct: |ir|::PredicateElementConjunct = program.predicate_conjuncts[index];
+                let conjunct: |ir|::PredicateElementConjunct = |ir|::predicate_conjuncts_at(program, index);
                 mutable row: |ir|::EnsuresFieldBound = template;
                 row.has_index = true;
                 row.index_const = conjunct.element_index;
@@ -1692,7 +1713,8 @@ public machine retain_ensures_parameters(
     lhs: |rel|::PageHandle,
     rhs: |rel|::PageHandle,
     program: @mutable |ir|::LoweredProgram
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let width: u32 = |tside|::type_data_b(@typed.pool, carrier);
     let left: u32 = immutable_param(tables, resolved, typed, target, carrier, generation, lhs, program);
     let right: u32 = immutable_param(tables, resolved, typed, target, carrier, generation, rhs, program);
@@ -1728,9 +1750,9 @@ public machine retain_ensures_parameters(
                 },
                 target.sym_id
             );
-            match appended && owner < program.guarantees.length {
+            match appended && owner < |ir|::MAX_LOWERED_MACHINES {
                 true -> {
-                    program.guarantees[owner] = |ir|::ScalarGuarantee::Other;
+                    _ = |ir|::set_guarantee(program, owner, |ir|::ScalarGuarantee::Other);
                 },
                 false -> {}
             };
@@ -1759,8 +1781,8 @@ public machine retain_ensures_parameters(
                 };
                 let local: u32 = |ir|::find_local_by_sym(program, target.param_start, target.param_count, |rside|::expr_syms_get(resolved, index - 1u64));
                 let id: u64 = local as u64;
-                transition plain && id > 0u64 && id <= (program.local_count as u64) && id <= program.locals.length && program.locals[id - 1u64].is_param
-                        && !program.locals[id - 1u64].is_mutable && program.locals[id - 1u64].type_id == carrier {
+                transition plain && id > 0u64 && id <= (program.local_count as u64) && id <= program.locals.length && |ir|::locals_at(program, id - 1u64).is_param
+                        && !|ir|::locals_at(program, id - 1u64).is_mutable && |ir|::locals_at(program, id - 1u64).type_id == carrier {
                     true -> local,
                     false -> |ir|::LOCAL_NONE
                 }
@@ -1850,10 +1872,10 @@ machine extract_ensures_field_path(
                                     |rside|::expr_syms_get(resolved, slot)
                                 );
                                 let lid: u64 = local_id as u64;
-                                match lid > 0u64 && lid <= program.locals.length && program.locals[lid - 1u64].is_param && |tside|::type_kind(
+                                match lid > 0u64 && lid <= program.locals.length && |ir|::locals_at(program, lid - 1u64).is_param && |tside|::type_kind(
                                         @typed.pool,
-                                        program.locals[lid - 1u64].type_id as u32
-                                    ) == |tside|::TY_KIND_REFERENCE && |tside|::type_data_b(@typed.pool, program.locals[lid - 1u64].type_id as u32) == |tside|::REF_ACCESS_MUTABLE {
+                                        |ir|::locals_at(program, lid - 1u64).type_id as u32
+                                    ) == |tside|::TY_KIND_REFERENCE && |tside|::type_data_b(@typed.pool, |ir|::locals_at(program, lid - 1u64).type_id as u32) == |tside|::REF_ACCESS_MUTABLE {
                                     true -> {
                                         out.param_local = local_id;
                                         out.prefix_depth = depth;
@@ -1914,7 +1936,8 @@ public machine retain_ensures_field_bound_const(
     strict: bool8,
     endpoint: u64,
     program: @mutable |ir|::LoweredProgram
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     mutable bound: |ir|::EnsuresFieldBound = |ir|::EnsuresFieldBound {
         owner: machine_index,
         lower: lower,
@@ -1941,7 +1964,8 @@ public machine retain_ensures_field_bound_param(
     upper: bool8,
     strict: bool8,
     program: @mutable |ir|::LoweredProgram
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     retain_ensures_field_bound_param_mode(tables, resolved, typed, prepared, target, variable, input, lower, upper, strict, false, program)
 }
 
@@ -1958,7 +1982,8 @@ machine retain_ensures_field_bound_param_mode(
     strict: bool8,
     allow_param_field: bool8,
     program: @mutable |ir|::LoweredProgram
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     transition target {
         |pb_root|::Target::Machine { machine_index, postcondition } -> {
             transition !postcondition || machine_index >= (program.machine_count as u64) || machine_index >= program.machines.length || variable >= typed.expr_types.length
@@ -1966,7 +1991,7 @@ machine retain_ensures_field_bound_param_mode(
                     || |rside|::result_owner_get(resolved, input) != 0u32 {
                 true -> false,
                 false -> {
-                    let row: |ir|::LoweredMachine = program.machines[machine_index];
+                    let row: |ir|::LoweredMachine = |ir|::machines_at(program, machine_index);
                     let is_name: bool8 = |exprs|::expr_nodes_get(@tables.expressions, input) in |exprs|::ExpressionNode::Name;
                     let recv: u64 = match !is_name && upper && !lower && |tside|::expr_types_get(typed, variable) == |tside|::TYPE_U64 {
                         true -> |pb_bool|::length_receiver(tables, typed, input, false),
@@ -1979,10 +2004,12 @@ machine retain_ensures_field_bound_param_mode(
                         _ -> |ir|::LOCAL_NONE
                     };
                     let pid: u64 = param_local as u64;
-                    let valid_param: bool8 = pid > 0u64 && pid <= program.locals.length && pid <= (program.local_count as u64) && program.locals[pid - 1u64].is_param
-                        && match is_length {
+                    let valid_param: bool8 = pid > 0u64 && pid <= program.locals.length && pid <= (program.local_count as u64) && |ir|::locals_at(
+                        program,
+                        pid - 1u64
+                    ).is_param && match is_length {
                         true ->
-                            recv > 0u64 && program.locals[pid - 1u64].type_id == |pb_root|::substituted_expr_type(
+                            recv > 0u64 && |ir|::locals_at(program, pid - 1u64).type_id == |pb_root|::substituted_expr_type(
                                 resolved,
                                 typed,
                                 prepared,
@@ -1990,7 +2017,7 @@ machine retain_ensures_field_bound_param_mode(
                                 |tside|::expr_types_get(typed, recv - 1u64)
                             ),
                         false ->
-                            !program.locals[pid - 1u64].is_mutable && program.locals[pid - 1u64].type_id == |pb_root|::substituted_expr_type(
+                            !|ir|::locals_at(program, pid - 1u64).is_mutable && |ir|::locals_at(program, pid - 1u64).type_id == |pb_root|::substituted_expr_type(
                                 resolved,
                                 typed,
                                 prepared,
@@ -2040,9 +2067,9 @@ machine retain_ensures_field_bound_param_mode(
                                         && bound.prefix_depth >= 1u64 && bound.prefix_depth <= 2u64))
                             };
                             let appended: bool8 = found && |ir|::append_ensures_field_bound(program, bound, row.sym_id);
-                            match appended && machine_index < program.guarantees.length {
+                            match appended && machine_index < |ir|::MAX_LOWERED_MACHINES {
                                 true -> {
-                                    program.guarantees[machine_index] = |ir|::ScalarGuarantee::Other;
+                                    _ = |ir|::set_guarantee(program, machine_index, |ir|::ScalarGuarantee::Other);
                                 },
                                 false -> {}
                             };
@@ -2070,7 +2097,8 @@ public machine retain_result_field_guard_disjunction(
     left_slot: u64,
     right_slot: u64,
     program: @mutable |ir|::LoweredProgram
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let left_guard: u32 = negated_bool_field(tables, resolved, typed, prepared, target_row, generation, left_slot, program);
     let right_guard: u32 = match left_guard == 0u32 {
         true -> negated_bool_field(tables, resolved, typed, prepared, target_row, generation, right_slot, program),
@@ -2113,9 +2141,9 @@ public machine retain_result_field_guard_disjunction(
                 )) {
                 true -> {
                     stamp_guard(program, saved, after, guard_field);
-                    match owner < program.guarantees.length {
+                    match owner < |ir|::MAX_LOWERED_MACHINES {
                         true -> {
-                            program.guarantees[owner] = |ir|::ScalarGuarantee::Other;
+                            _ = |ir|::set_guarantee(program, owner, |ir|::ScalarGuarantee::Other);
                         },
                         false -> {}
                     };
@@ -2191,12 +2219,14 @@ public machine retain_result_field_guard_disjunction(
         limit: u64,
         guard_field: u32
     )
-        requires index <= limit && limit <= program.ensures_field_bounds.length
+        requires index <= limit
         terminates by limit - index {
         transition index >= limit {
             true -> {},
             false -> {
-                program.ensures_field_bounds[index].guard_field = guard_field;
+                mutable efb_row: |ir|::EnsuresFieldBound = |ir|::ensures_field_bounds_at(program, index);
+                efb_row.guard_field = guard_field;
+                _ = |ir|::set_ensures_field_bounds_at(program, index, efb_row);
                 stamp_guard(program, index + 1u64, limit, guard_field)
             }
         }
@@ -2212,7 +2242,7 @@ public machine retain_result_field_guard_disjunction(
         transition index >= limit {
             true -> true,
             false -> {
-                let row: |ir|::EnsuresFieldBound = program.ensures_field_bounds[index];
+                let row: |ir|::EnsuresFieldBound = |ir|::ensures_field_bounds_at(program, index);
                 let ok: bool8 = row.param_local != 0u32 && row.value_param != 0u32 && !row.value_param_is_length && !row.has_index && row.suffix_depth == 0u64
                     && row.prefix_depth >= 1u64 && row.prefix_depth <= 2u64 && row.result_peer == 0u32;
                 match ok {
@@ -2305,7 +2335,8 @@ public machine retain_result_field_guard_disjunction(
         slot: u64,
         allow_param_field: bool8,
         program: @mutable |ir|::LoweredProgram
-    ) -> bool8 {
+    ) -> bool8
+        reaches |vm|::OsPageMemory {
         let pair: Pair = binary_pair(tables, typed, slot);
         transition !pair.valid || pair.left >= typed.expr_types.length || pair.right >= typed.expr_types.length {
             true -> false,
@@ -2449,12 +2480,13 @@ public machine retain_embedded_arithmetic(
     result: u64,
     expression: u64,
     program: @mutable |ir|::LoweredProgram
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let pair: Pair = binary_pair(tables, typed, expression);
     let op: u8 = |binary|::opcode(pair.operator);
     transition {
         !pair.valid || (op != |ir|::OP_ADD && op != |ir|::OP_SUB) || owner >= program.machines.length || owner >= program.machine_count -> false,
-        program.result_binary[owner].left != 0 -> false,
+        |ir|::result_binary_at(program, owner).left != 0 -> false,
         _ -> {
             let symbol: u32 = |rside|::find_direct_child_in_namespace(
                 resolved,
@@ -2465,7 +2497,7 @@ public machine retain_embedded_arithmetic(
             let output: u64 = |pb_bool|::embedded_name(tables, resolved, typed, generation, symbol, result);
             let first: u64 = |pb_bool|::embedded_name(tables, resolved, typed, generation, symbol, pair.left);
             let second: u64 = |pb_bool|::embedded_name(tables, resolved, typed, generation, symbol, pair.right);
-            let row: |ir|::LoweredMachine = program.machines[owner];
+            let row: |ir|::LoweredMachine = |ir|::machines_at(program, owner);
             transition {
                 output == 0 || output > resolved.result_owner.length || row.sym_id == 0 || |rside|::result_owner_get(resolved, output - 1) != row.sym_id ->
                     false,
@@ -2476,13 +2508,13 @@ public machine retain_embedded_arithmetic(
                     transition left > 0 && right > 0 && (left as u64) <= program.locals.length && (right as u64) <= program.locals.length {
                         false -> false,
                         true -> {
-                            let lhs: |ir|::LoweredLocal = program.locals[(left as u64) - 1];
-                            let rhs: |ir|::LoweredLocal = program.locals[(right as u64) - 1];
+                            let lhs: |ir|::LoweredLocal = |ir|::locals_at(program, (left as u64) - 1);
+                            let rhs: |ir|::LoweredLocal = |ir|::locals_at(program, (right as u64) - 1);
                             transition lhs.is_param && rhs.is_param && !lhs.is_mutable && !rhs.is_mutable && lhs.type_id == row.return_type && rhs.type_id == row.return_type {
                                 false -> false,
                                 true -> {
-                                    program.result_binary[owner] = |ir|::ResultBinary { left: left, right: right, op: op, suffix: 3 };
-                                    program.guarantees[owner] = |ir|::ScalarGuarantee::Other;
+                                    _ = |ir|::set_result_binary(program, owner, |ir|::ResultBinary { left: left, right: right, op: op, suffix: 3 });
+                                    _ = |ir|::set_guarantee(program, owner, |ir|::ScalarGuarantee::Other);
                                     true
                                 }
                             }
@@ -2502,7 +2534,8 @@ public machine retain_byte_predicate_requires(
     callee: u32,
     argument_slot: u64,
     program: @mutable |ir|::LoweredProgram
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let intrinsic: |sealed|::SealedIntrinsicResult = |rside|::installed_intrinsic(resolved, callee);
     let bit: u8 = match intrinsic.found && intrinsic.intrinsic.tag == |sealed|::SI_COMPILER_PRIMITIVE && intrinsic.intrinsic.sub == |sealed|::CP_BYTE_OBSERVATION {
         true -> |byte_pred|::pred_mask_bit(intrinsic.intrinsic.aux),
@@ -2532,19 +2565,21 @@ public machine retain_byte_predicate_requires(
             false -> false,
             true -> {
                 let param_sym: u32 = |rside|::expr_syms_get(resolved, argument_slot);
-                let owner: |ir|::LoweredMachine = program.machines[machine_index];
+                let owner: |ir|::LoweredMachine = |ir|::machines_at(program, machine_index);
                 let local_id: u64 = |ir|::find_local_by_sym(program, owner.param_start, owner.param_count, param_sym) as u64;
                 transition {
                     local_id == 0u64 || local_id > program.locals.length -> false,
-                    !program.locals[local_id - 1u64].is_param -> false,
+                    !|ir|::locals_at(program, local_id - 1u64).is_param -> false,
                     _ -> {
                         let local_slot: u64 = local_id - 1u64;
-                        let inner: u32 = |tside|::reference_carrier(@typed.pool, program.locals[local_slot].type_id as u32);
+                        let inner: u32 = |tside|::reference_carrier(@typed.pool, |ir|::locals_at(program, local_slot).type_id as u32);
                         let inner_kind: u8 = |tside|::type_kind(@typed.pool, inner);
                         match (inner_kind == |tside|::TY_KIND_SLICE || inner_kind == |tside|::TY_KIND_ARRAY) && |tside|::type_data_a(@typed.pool, inner) == |tside|::TYPE_U8 {
                             false -> false,
                             true -> {
-                                program.locals[local_slot].entry_byte_mask = program.locals[local_slot].entry_byte_mask | bit;
+                                mutable loc_row: |ir|::LoweredLocal = |ir|::locals_at(program, local_slot);
+                                loc_row.entry_byte_mask = loc_row.entry_byte_mask | bit;
+                                _ = |ir|::set_locals_at(program, local_slot, loc_row);
                                 true
                             }
                         }
@@ -2619,13 +2654,13 @@ public machine retain_shifted_param_field_bound(
         prepared: @|pside|::PreparedSyntaxSideTable,
         slot: u64
     ) -> u64 {
-        match slot < prepared.expr_const.length {
+        transition slot < prepared.expr_const.length {
             false -> 0u64,
             true -> {
-                let entry: |pside|::ConstValue = |pside|::expr_const_get(prepared, slot);
-                match entry.kind == |pside|::CONST_INT && entry.i64_val >= 0i64 {
-                    true -> entry.i64_val as u64,
-                    false -> entry.u64_val
+                let row: |pside|::ConstValue = |pside|::expr_const_get(prepared, slot);
+                transition row.kind == |pside|::CONST_INT && row.i64_val >= 0i64 {
+                    true -> row.i64_val as u64,
+                    false -> row.u64_val
                 }
             }
         }
@@ -2730,7 +2765,7 @@ public machine retain_shifted_param_field_bound(
                     true -> endpoint +| delta,
                     false -> endpoint -| delta
                 };
-                let machine_row: |ir|::LoweredMachine = program.machines[machine_index];
+                let machine_row: |ir|::LoweredMachine = |ir|::machines_at(program, machine_index);
                 mutable main_bound: |ir|::ParameterFieldBound = |ir|::ParameterFieldBound {
                     is_length: false,
                     owner: machine_index,
@@ -2787,7 +2822,8 @@ public machine retain_linear_relation(
     target: |pb_root|::Target,
     slot: u64,
     program: @mutable |ir|::LoweredProgram
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let is_requires: bool8 = match target {
         |pb_root|::Target::Machine { postcondition,.. } -> !postcondition,
         _ -> false
@@ -2874,10 +2910,10 @@ public machine retain_linear_relation(
     ) -> |ir|::GuardSubject {
         let subj: |ir|::GuardSubject = unsigned_widening_subject(tables, resolved, typed, prepared, program, target, expr_slot);
         let local_id: u64 = subj.local as u64;
-        transition subj.local != 0u32 && subj.field == 0u32 && local_id <= program.locals.length && program.locals[local_id - 1u64].is_param {
+        transition subj.local != 0u32 && subj.field == 0u32 && local_id <= program.locals.length && |ir|::locals_at(program, local_id - 1u64).is_param {
             false -> |ir|::GuardSubject { .. },
             true -> {
-                let loc: |ir|::LoweredLocal = program.locals[local_id - 1u64];
+                let loc: |ir|::LoweredLocal = |ir|::locals_at(program, local_id - 1u64);
                 let loc_ty: u32 = loc.type_id as u32;
                 let loc_uint_widens: bool8 = carrier == |tside|::TYPE_U64 && |tside|::type_kind(@typed.pool, loc_ty) == |tside|::TY_KIND_INT && |tside|::type_data_a(
                     @typed.pool,
@@ -3000,9 +3036,9 @@ public machine retain_linear_relation(
                 let limit: |ir|::GuardSubject = scalar_or_length_subject(tables, resolved, typed, prepared, program, target, lhs);
                 let local: u64 = limit.local as u64;
                 let lp: |ir|::GuardSubject = match carrier == |tside|::TYPE_U64 && limit.is_length && limit.field == 0 && local > 0 && local <= program.locals.length
-                        && program.locals[local - 1].is_param && (!program.locals[local - 1].is_mutable || |tside|::type_kind(
+                        && |ir|::locals_at(program, local - 1).is_param && (!|ir|::locals_at(program, local - 1).is_mutable || |tside|::type_kind(
                         @typed.pool,
-                        program.locals[local - 1].type_id as u32
+                        |ir|::locals_at(program, local - 1).type_id as u32
                     ) == |tside|::TY_KIND_REFERENCE) {
                     true -> limit,
                     false -> plain_param_subject(tables, resolved, typed, prepared, program, target, carrier, lhs)
@@ -3107,7 +3143,7 @@ public machine retain_linear_relation(
                                 };
                                 row.terms[2] = |ir|::EmbedMonomial { coeff: 1i64, first: empty, second: empty };
                                 fill_sub_terms(@mutable row, @subs[..], 0u64, count);
-                                |ir|::append_embed_equation(program, row, program.machines[machine_index].sym_id)
+                                |ir|::append_embed_equation(program, row, |ir|::machines_at(program, machine_index).sym_id)
                             }
                         }
                     }
@@ -3248,7 +3284,7 @@ public machine retain_linear_relation(
                     }
                 };
                 row.terms[3] = |ir|::EmbedMonomial { coeff: 1i64, first: empty, second: empty };
-                |ir|::append_embed_equation(program, row, program.machines[machine_index].sym_id)
+                |ir|::append_embed_equation(program, row, |ir|::machines_at(program, machine_index).sym_id)
             },
             _ -> false
         }
@@ -3266,7 +3302,8 @@ public machine retain_linear_relation(
         is_eq: bool8,
         strict: bool8,
         program: @mutable |ir|::LoweredProgram
-    ) -> bool8 {
+    ) -> bool8
+        reaches |vm|::OsPageMemory {
         let lt: LinearTerm = parse_term(tables, resolved, typed, prepared, program, target, carrier, lhs_slot);
         let rt: LinearTerm = parse_term(tables, resolved, typed, prepared, program, target, carrier, rhs_slot);
         transition !lt.valid || !rt.valid {
@@ -3530,7 +3567,8 @@ public machine retain_result_case_disjunction(
     left_slot: u64,
     right_slot: u64,
     program: @mutable |ir|::LoweredProgram
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     mutable branches: [u64; |ir|::MAX_CASE_DISJUNCTION_VARIANTS];
     mutable work: [u64; 16];
     work[0] = right_slot;
@@ -3557,9 +3595,9 @@ public machine retain_result_case_disjunction(
             );
             transition ok && disj.variant_count > 0u8 && |ir|::append_result_case_disjunction(program, disj, target_row.sym_id) {
                 true -> {
-                    match owner < program.guarantees.length {
+                    match owner < |ir|::MAX_LOWERED_MACHINES {
                         true -> {
-                            program.guarantees[owner] = |ir|::ScalarGuarantee::Other;
+                            _ = |ir|::set_guarantee(program, owner, |ir|::ScalarGuarantee::Other);
                         },
                         false -> {}
                     };
@@ -3786,7 +3824,8 @@ public machine retain_result_case_disjunction(
         owner: u64,
         slot: u64,
         program: @mutable |ir|::LoweredProgram
-    ) -> bool8 {
+    ) -> bool8
+        reaches |vm|::OsPageMemory {
         let pair: Pair = binary_pair(tables, typed, slot);
         transition !pair.valid || pair.left >= typed.expr_types.length || pair.right >= typed.expr_types.length {
             true -> false,
@@ -3900,12 +3939,14 @@ public machine retain_result_case_disjunction(
         limit: u64,
         variant_sym: u32
     )
-        requires index <= limit && limit <= program.ensures_field_bounds.length
+        requires index <= limit
         terminates by limit - index {
         transition index >= limit {
             true -> {},
             false -> {
-                program.ensures_field_bounds[index].guard_variant = variant_sym;
+                mutable efb_row: |ir|::EnsuresFieldBound = |ir|::ensures_field_bounds_at(program, index);
+                efb_row.guard_variant = variant_sym;
+                _ = |ir|::set_ensures_field_bounds_at(program, index, efb_row);
                 stamp_variant_guard(program, index + 1u64, limit, variant_sym)
             }
         }
@@ -3999,7 +4040,8 @@ public machine retain_sub_upper_disjunction(
     left_slot: u64,
     right_slot: u64,
     program: @mutable |ir|::LoweredProgram
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     match target {
         |pb_root|::Target::Machine { machine_index, postcondition } if !postcondition && machine_index < program.machines.length ->
             try_ordered(tables, resolved, typed, prepared, target, left_slot, right_slot, program) || try_ordered(
@@ -4024,7 +4066,8 @@ public machine retain_sub_upper_disjunction(
         low_arm: u64,
         high_arm: u64,
         program: @mutable |ir|::LoweredProgram
-    ) -> bool8 {
+    ) -> bool8
+        reaches |vm|::OsPageMemory {
         let lp: Pair = binary_pair(tables, typed, low_arm);
         let hp: Pair = binary_pair(tables, typed, high_arm);
         let low_lt: bool8 = lp.valid && lp.suffix == 0u64 && lp.operator in |exprs|::BinaryOperator::Less;
@@ -4106,9 +4149,10 @@ machine tighten_param_entry_max(
     program: @mutable |ir|::LoweredProgram,
     local_id: u32,
     best_max: i128
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let slot: u64 = (local_id as u64) -| 1u64;
-    transition slot >= program.locals.length || !program.locals[slot].is_param {
+    transition slot >= program.locals.length || !|ir|::locals_at(program, slot).is_param {
         true -> false,
         false -> {
             let prior: |ir|::EntryRange = |ir|::local_entry_range_at(program, slot);
@@ -4137,7 +4181,8 @@ public machine retain_entry_cond_order_disjunction(
     left_slot: u64,
     right_slot: u64,
     program: @mutable |ir|::LoweredProgram
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     match target {
         |pb_root|::Target::Machine { machine_index, postcondition } if !postcondition && machine_index < program.machines.length ->
             try_arm(tables, resolved, typed, prepared, target, machine_index, left_slot, right_slot, program) || try_arm(
@@ -4174,8 +4219,13 @@ public machine retain_entry_cond_order_disjunction(
                             false -> {
                                 let subj: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, inner - 1u64);
                                 let lslot: u64 = (subj.local as u64) -| 1u64;
-                                match subj.local != 0u32 && subj.field == 0u32 && !subj.is_length && lslot < program.locals.length && program.locals[lslot].is_param
-                                        && !program.locals[lslot].is_mutable && |tside|::is_boolean_type(@typed.pool, program.locals[lslot].type_id as u32) {
+                                match subj.local != 0u32 && subj.field == 0u32 && !subj.is_length && lslot < program.locals.length && |ir|::locals_at(
+                                        program,
+                                        lslot
+                                    ).is_param && !|ir|::locals_at(program, lslot).is_mutable && |tside|::is_boolean_type(
+                                        @typed.pool,
+                                        |ir|::locals_at(program, lslot).type_id as u32
+                                    ) {
                                     true -> BoolFlagMatch { local: subj.local, flag_value: false },
                                     false -> BoolFlagMatch { .. }
                                 }
@@ -4185,8 +4235,11 @@ public machine retain_entry_cond_order_disjunction(
                     _ -> {
                         let subj: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, slot);
                         let lslot: u64 = (subj.local as u64) -| 1u64;
-                        match subj.local != 0u32 && subj.field == 0u32 && !subj.is_length && lslot < program.locals.length && program.locals[lslot].is_param
-                                && !program.locals[lslot].is_mutable && |tside|::is_boolean_type(@typed.pool, program.locals[lslot].type_id as u32) {
+                        match subj.local != 0u32 && subj.field == 0u32 && !subj.is_length && lslot < program.locals.length && |ir|::locals_at(program, lslot).is_param
+                                && !|ir|::locals_at(program, lslot).is_mutable && |tside|::is_boolean_type(
+                                @typed.pool,
+                                |ir|::locals_at(program, lslot).type_id as u32
+                            ) {
                             true -> BoolFlagMatch { local: subj.local, flag_value: true },
                             false -> BoolFlagMatch { .. }
                         }
@@ -4205,7 +4258,8 @@ public machine retain_entry_cond_order_disjunction(
         flag_slot: u64,
         ord_slot: u64,
         program: @mutable |ir|::LoweredProgram
-    ) -> bool8 {
+    ) -> bool8
+        reaches |vm|::OsPageMemory {
         let bm: BoolFlagMatch = match_bool_flag(tables, resolved, typed, prepared, target, flag_slot, program);
         let flag_local: u32 = bm.local;
         let flag_val: bool8 = bm.flag_value;
@@ -4351,13 +4405,14 @@ machine retain_policy_length_bound(
                 true -> false,
                 false -> {
                     let receiver: u64 = match |exprs|::expr_nodes_get(@tables.expressions, len_slot) {
-                        |exprs|::ExpressionNode::Member { slot as member_slot } -> {
-                            let member_expr: |exprs|::TableMemberExpression = |exprs|::member_at(@tables.expressions, member_slot);
-                            match (member_slot as u64) < tables.expressions.member_expressions.length && member_expr.receiver.generation == tables.text.sources[0].generation {
-                                true -> member_expr.receiver.arena_index as u64,
+                        |exprs|::ExpressionNode::Member { slot as member_slot } ->
+                            match (member_slot as u64) < tables.expressions.member_expressions.length && |exprs|::expr_member_expressions_get(
+                                    @tables.expressions,
+                                    member_slot as u64
+                                ).receiver.generation == tables.text.sources[0].generation {
+                                true -> |exprs|::member_at(@tables.expressions, member_slot).receiver.arena_index as u64,
                                 false -> 0u64
-                            }
-                        },
+                            },
                         _ -> 0u64
                     };
                     let recv_k: u8 = match receiver > 0u64 && receiver <= len_slot && receiver <= typed.expr_types.length {

@@ -22,7 +22,7 @@ use {lowered_program_names}/lowered_program_ir.omg as ir;
 data ParsedPoly [copy] {
     valid: bool8;
     term_count: u8;
-    terms: [|ir|::EmbedMonomial; |ir|::MAX_EMBED_TERMS];
+    terms: [|ir|::EmbedMonomial; 6];
 }
 
 data LayoutQueryInfo [copy] {
@@ -363,7 +363,7 @@ machine detect_layout_query(
                     true -> LayoutQueryInfo { .. },
                     false -> {
                         let resolved_ty: u32 = match owner_is_machine && machine_index < program.machines.length && machine_index < (program.machine_count as u64) {
-                            true -> |integer_carrier|::substitute(resolved, typed, @prepared.specs, program.machines[machine_index], raw_ty),
+                            true -> |integer_carrier|::substitute(resolved, typed, @prepared.specs, |ir|::machines_at(program, machine_index), raw_ty),
                             false -> raw_ty
                         };
                         match resolved_ty == |tside|::TYPE_NONE {
@@ -454,9 +454,11 @@ machine parse_embed_arg_atom(
         transition machine_index >= program.machines.length || machine_index >= (program.machine_count as u64) {
             true -> empty,
             false -> {
-                let row: |ir|::LoweredMachine = program.machines[machine_index];
-                let is_result_name: bool8 = is_postcondition && row.sym_id != 0u32 && arg_slot < resolved.result_owner.length && |rside|::result_owner_get(resolved, arg_slot) == row.sym_id
-                    && (|exprs|::expr_nodes_get(@tables.expressions, arg_slot) in |exprs|::ExpressionNode::Name);
+                let row: |ir|::LoweredMachine = |ir|::machines_at(program, machine_index);
+                let is_result_name: bool8 = is_postcondition && row.sym_id != 0u32 && arg_slot < resolved.result_owner.length && |rside|::result_owner_get(
+                    resolved,
+                    arg_slot
+                ) == row.sym_id && (|exprs|::expr_nodes_get(@tables.expressions, arg_slot) in |exprs|::ExpressionNode::Name);
                 transition is_result_name {
                     true -> |ir|::EmbedAtom { kind: |ir|::EMBED_ATOM_RESULT, field: 0u32, .. },
                     false -> {
@@ -493,7 +495,7 @@ machine parse_embed_arg_atom(
                         let local: u32 = |ir|::find_local_by_sym(program, row.param_start, row.param_count, |rside|::expr_syms_get(resolved, arg_slot));
                         let id: u64 = local as u64;
                         match members.count == 1 && !|exprs|::has_application(application) && application.member.arena_index == 0 && id > 0u64
-                                && id <= program.locals.length && program.locals[id - 1u64].is_param && !program.locals[id - 1u64].is_mutable {
+                                && id <= program.locals.length && |ir|::locals_at(program, id - 1u64).is_param && !|ir|::locals_at(program, id - 1u64).is_mutable {
                             true -> |ir|::EmbedAtom { kind: |ir|::EMBED_ATOM_PARAM, local: local, field: 0u32, .. },
                             false -> empty
                         }
@@ -501,9 +503,9 @@ machine parse_embed_arg_atom(
                     |exprs|::ExpressionNode::Member { slot as member_slot } if (member_slot as u64) < tables.expressions.member_expressions.length -> {
                         let member_expr: |exprs|::TableMemberExpression = |exprs|::expr_member_expressions_get(@tables.expressions, member_slot as u64);
                         let recv_idx: u64 = member_expr.receiver.arena_index as u64;
-                        let is_slice_len: bool8 = arg_slot < typed.member_fields.length && |tside|::member_fields_get(typed, arg_slot) == 0u32 && arg_slot < typed.expr_types.length
-                            && |tside|::expr_types_get(typed, arg_slot) == |tside|::TYPE_U64 && recv_idx > 0u64 && recv_idx <= arg_slot && recv_idx <= tables.expressions.nodes.length
-                            && recv_idx <= resolved.expr_syms.length && recv_idx <= typed.expr_types.length;
+                        let is_slice_len: bool8 = arg_slot < typed.member_fields.length && |tside|::member_fields_get(typed, arg_slot) == 0u32
+                            && arg_slot < typed.expr_types.length && |tside|::expr_types_get(typed, arg_slot) == |tside|::TYPE_U64 && recv_idx > 0u64
+                            && recv_idx <= arg_slot && recv_idx <= tables.expressions.nodes.length && recv_idx <= resolved.expr_syms.length && recv_idx <= typed.expr_types.length;
                         let len_atom: |ir|::EmbedAtom = match is_slice_len {
                             false -> empty,
                             true -> {
@@ -523,7 +525,8 @@ machine parse_embed_arg_atom(
                                                 );
                                                 let id: u64 = local as u64;
                                                 match members.count == 1 && !|exprs|::has_application(application) && application.member.arena_index == 0
-                                                        && id > 0u64 && id <= program.locals.length && program.locals[id - 1u64].is_param && !program.locals[id - 1u64].is_mutable {
+                                                        && id > 0u64 && id <= program.locals.length && |ir|::locals_at(program, id - 1u64).is_param
+                                                        && !|ir|::locals_at(program, id - 1u64).is_mutable {
                                                     true -> |ir|::EmbedAtom {
                                                             kind: |ir|::EMBED_ATOM_PARAM_LENGTH,
                                                             local: local,
@@ -627,7 +630,8 @@ machine parse_embed_call_atom(
     transition {
         embed_symbol == 0u32 || slot >= tables.expressions.nodes.length || slot >= resolved.expr_syms.length || slot >= typed.call_targets.length || slot >= typed.expr_types.length ->
             empty,
-        |rside|::expr_syms_get(resolved, slot) != embed_symbol || (|tside|::call_targets_get(typed, slot) != 0u32 && |tside|::call_targets_get(typed, slot) != embed_symbol) -> empty,
+        |rside|::expr_syms_get(resolved, slot) != embed_symbol || (|tside|::call_targets_get(typed, slot) != 0u32 && |tside|::call_targets_get(typed, slot) != embed_symbol) ->
+            empty,
         |tside|::type_kind(@typed.pool, |tside|::expr_types_get(typed, slot)) != |tside|::TY_KIND_MATHEMATICAL_INTEGER -> empty,
         _ ->
             match |exprs|::expr_nodes_get(@tables.expressions, slot) {
@@ -1212,7 +1216,10 @@ machine negated_result_bool_field(
                 |exprs|::ExpressionNode::Unary { expression } -> {
                     let op_idx: u64 = expression.operand.arena_index as u64;
                     transition expression.operator in |exprs|::UnaryOperator::LogicalNot && expression.operand.generation == generation && op_idx > 0u64
-                            && op_idx <= slot && op_idx <= typed.expr_types.length && |tside|::type_kind(@typed.pool, |tside|::expr_types_get(typed, op_idx - 1u64)) == |tside|::TY_KIND_BOOL {
+                            && op_idx <= slot && op_idx <= typed.expr_types.length && |tside|::type_kind(
+                            @typed.pool,
+                            |tside|::expr_types_get(typed, op_idx - 1u64)
+                        ) == |tside|::TY_KIND_BOOL {
                         true -> result_member_field_one_based(tables, resolved, typed, prepared, machine_sym, generation, op_idx - 1u64),
                         false -> 0u32
                     }
@@ -1289,11 +1296,14 @@ machine try_guarded_disjunction(
     };
     let guard_field: u32 = match {
         guard_kind == |ir|::EMBED_GUARD_RESULT_BOOL_TRUE && machine_index < program.machines.length && machine_index < (program.machine_count as u64) ->
-            negated_result_bool_field(tables, resolved, typed, prepared, program.machines[machine_index].sym_id, generation, guard_slot),
+            negated_result_bool_field(tables, resolved, typed, prepared, |ir|::machines_at(program, machine_index).sym_id, generation, guard_slot),
         guard_kind == |ir|::EMBED_GUARD_SELF_ZERO -> self_field_eq_zero(tables, resolved, typed, prepared, record_sym, record_subject, generation, guard_slot),
         _ -> 0u32
     };
-    transition guard_field == 0u32 || eq_slot >= tables.expressions.nodes.length || eq_slot >= typed.call_targets.length || |tside|::call_targets_get(typed, eq_slot) != 0u32 {
+    transition guard_field == 0u32 || eq_slot >= tables.expressions.nodes.length || eq_slot >= typed.call_targets.length || |tside|::call_targets_get(
+            typed,
+            eq_slot
+        ) != 0u32 {
         true -> false,
         false ->
             match |exprs|::expr_nodes_get(@tables.expressions, eq_slot) {

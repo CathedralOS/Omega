@@ -11,7 +11,7 @@ machine inst_at(
 ) -> |ir|::LoweredInst {
     let idx: u64 = value as u64;
     match idx > 0u64 && idx <= (program.inst_count as u64) && idx <= program.insts.length {
-        true -> program.insts[idx - 1u64],
+        true -> |ir|::insts_at(program, idx - 1u64),
         false -> |ir|::LoweredInst { .. }
     }
 }
@@ -44,7 +44,7 @@ machine root_local_is_immutable_shared(
     transition loc == 0u32 || slot >= program.locals.length {
         true -> false,
         false -> {
-            let row: |ir|::LoweredLocal = program.locals[slot];
+            let row: |ir|::LoweredLocal = |ir|::locals_at(program, slot);
             let ty: u32 = row.type_id as u32;
             let ty_ok: bool8 = |types|::type_kind(@facts.pool, ty) != |types|::TY_KIND_REFERENCE || |types|::type_data_b(@facts.pool, ty) == |types|::REF_ACCESS_SHARED;
             !row.is_mutable && ty_ok
@@ -136,7 +136,7 @@ machine eg_caller_not_equal_holds(
         transition idx == lim {
             true -> false,
             false -> {
-                let g: |ir|::EntryGuard = program.guards[idx];
+                let g: |ir|::EntryGuard = |ir|::guards_at(program, idx);
                 let hit: bool8 = g.machine_id == caller_mid && match g.predicate {
                     |ir|::ScalarGuard::NotEqual { subject, value as gv } ->
                         subject.field == 0u32 && !subject.is_length && subject.local == loc && gv == want_val,
@@ -288,14 +288,14 @@ machine atom_matches_arg(
     transition atom.kind != |ir|::EMBED_ATOM_PARAM || atom.local == 0u32 || src_mid == 0u32 || midx >= program.machines.length {
         true -> false,
         false -> {
-            let m: |ir|::LoweredMachine = program.machines[midx];
+            let m: |ir|::LoweredMachine = |ir|::machines_at(program, midx);
             let pstart: u64 = m.param_start as u64;
             let pslot: u64 = (atom.local as u64) -| 1u64;
             let pos: u64 = pslot -| pstart;
             let aidx: u64 = (src_call.arg_b as u64) +| pos;
             transition pslot >= pstart && pos < (m.param_count as u64) && aidx < program.arg_count && aidx < program.args.length {
                 false -> false,
-                true -> eg_ext_same_scalar(program, facts, program.args[aidx], atom.field, want_val, want_field, 4u8)
+                true -> eg_ext_same_scalar(program, facts, |ir|::args_at(program, aidx), atom.field, want_val, want_field, 4u8)
             }
         }
     }
@@ -462,7 +462,7 @@ machine eg_lr_call_ensures_eq_holds(
         transition idx == lim {
             true -> false,
             false ->
-                match eq_row_matches_3(program, facts, src_call, src_mid, res_f, o1_v, o1_f, o2_v, o2_f, res_is_lhs, program.embed_equations[idx]) {
+                match eq_row_matches_3(program, facts, src_call, src_mid, res_f, o1_v, o1_f, o2_v, o2_f, res_is_lhs, |ir|::embed_equations_at(program, idx)) {
                     true -> true,
                     false -> scan_eqs(program, facts, src_call, src_mid, res_f, o1_v, o1_f, o2_v, o2_f, res_is_lhs, idx + 1u64, lim)
                 }

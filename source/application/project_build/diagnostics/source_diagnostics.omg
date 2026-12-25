@@ -188,7 +188,15 @@ public machine report_resolution(
                 |symbols|::KIND_TYPE_ALIAS -> "",
                 _ -> "signature"
             };
-            render(@table.names, refusal.missing_name, |symbols|::symbol_name_get(table, owner), context, path, package_name, @location.bytes[..location.length])
+            render(
+                @table.names,
+                refusal.missing_name,
+                |symbols|::symbol_name_get(table, owner),
+                context,
+                path,
+                package_name,
+                @location.bytes[..location.length]
+            )
         },
         refusal.kind == |symbols|::REFUSAL_UNDECLARED_IDENTIFIER -> {
             let owner_name: u32 = match owner < |symbols|::MAX_SYMBOLS {
@@ -281,7 +289,7 @@ public machine machine_name(
 ) -> @[u8] {
     let id: u64 = machine_id as u64;
     let sym_id: u32 = match id > 0 && id <= workspace.lowered.machine_count as u64 && id <= workspace.lowered.machines.length {
-        true -> workspace.lowered.machines[id - 1].sym_id,
+        true -> |ir|::machines_at(@workspace.lowered, id - 1).sym_id,
         false -> 0u32
     };
     symbol_text(@workspace.resolved, sym_id)
@@ -511,13 +519,13 @@ machine bound_detail(
     let owner: u64 = refusal.machine_index as u64;
     let actual: u64 = refusal.related_id as u64;
     transition {
-        owner == 0 || owner > program.machines.length || program.machines[owner - 1].entry_block != refusal.block_index -> 0,
+        owner == 0 || owner > program.machines.length || |ir|::machines_at(program, owner - 1).entry_block != refusal.block_index -> 0,
         formal == 0 || formal > program.local_count as u64 || formal > program.locals.length -> 0,
         actual == 0 || actual > program.inst_count as u64 || actual > program.insts.length || actual > |verdict|::MAX_CHECKED_VALUES -> 0,
         _ -> {
-            let local: |ir|::LoweredLocal = program.locals[formal - 1];
+            let local: |ir|::LoweredLocal = |ir|::locals_at(program, formal - 1);
             let argument: |verdict|::Interval = |verdict|::value_range_at(@workspace.verdict, actual - 1);
-            let operation: u8 = program.insts[actual - 1].op;
+            let operation: u8 = |ir|::insts_at(program, actual - 1).op;
             transition {
                 !local.is_param || !argument.known || argument.minimum != argument.maximum -> 0,
                 operation != |ir|::OP_CONST_UINT && operation != |ir|::OP_CONST_INT -> 0,
@@ -649,7 +657,7 @@ public machine report_exit(
         refusal.kind != |verdict|::CHECK_REFUSAL_POSTCONDITION || location.length == 0 || location.length > location.bytes.length -> false,
         owner.length == 0 || block == 0 || block > workspace.lowered.block_count as u64 || block > workspace.lowered.blocks.length -> false,
         _ -> {
-            let site: |ir|::ExitOrigin = workspace.lowered.blocks[block - 1].exit_origin;
+            let site: |ir|::ExitOrigin = |ir|::blocks_at(@workspace.lowered, block - 1).exit_origin;
             mutable message: [u8; 10240];
             mutable digits: [u8; 20];
             let count: u64 = match site.statement > 0 {
@@ -685,10 +693,10 @@ public machine report_operation(
         id == 0 || id > program.inst_count as u64 || id > program.insts.length || id > program.origins.length -> false,
         block == 0 || block > program.block_count as u64 || block > program.blocks.length -> false,
         _ -> {
-            let inst: |ir|::LoweredInst = program.insts[id - 1];
+            let inst: |ir|::LoweredInst = |ir|::insts_at(program, id - 1);
             let owner: @[u8] = machine_name(workspace, refusal.machine_index);
             let local: u64 = |ir|::origin_initializer_at(program, id - 1) as u64;
-            let body: |ir|::LoweredBlock = program.blocks[block - 1];
+            let body: |ir|::LoweredBlock = |ir|::blocks_at(program, block - 1);
             let arithmetic: bool8 = refusal.kind == |verdict|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW;
             let prefix: @[u8] = match arithmetic {
                 true -> "exact arithmetic in machine `",
@@ -698,7 +706,7 @@ public machine report_operation(
             let count: u64 = match {
                 owner.length == 0 || local > program.local_count as u64 || local > program.locals.length -> 0,
                 local > 0 -> {
-                    let binding: @[u8] = symbol_text(@workspace.resolved, program.locals[local - 1].sym_id);
+                    let binding: @[u8] = symbol_text(@workspace.resolved, |ir|::locals_at(program, local - 1).sym_id);
                     match binding.length > 0 {
                         true -> join_message(@mutable message[..], prefix, owner, "` state `entry` local `", binding, "`"),
                         false -> 0

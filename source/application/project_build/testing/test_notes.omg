@@ -5,6 +5,7 @@ use {application_test_groups}/planning/preflight.omg;
 // groups are recorded by the runners even when other groups did run tests.
 use {build_entry}/activation/group_catalog.omg;
 use {build_entry}/activation/returned_groups.omg as returned;
+use {build_entry}/publication_inputs.omg as retained_inputs;
 use {compiler_foundation}/test-selection/selection.omg;
 use {omega}/language/core/authority/process_authority.omg as process;
 use {system}/console/stderr.omg as err;
@@ -20,7 +21,7 @@ public machine failure_context(
     output: @mutable [u8]
 ) -> u64 {
     let name: |selection|::Text = group_name(groups, ordinal);
-    let bytes: @[u8] = @groups.names.bytes[..];
+    let bytes: @[u8] = |retained_inputs|::bytes_slice(@groups.names);
     transition {
         name.start >= name.end || name.end > bytes.length -> 0,
         _ -> {
@@ -108,7 +109,7 @@ machine write_group(
 )
     reaches |process|::StandardError {
     let name: |selection|::Text = group_name(groups, index);
-    let bytes: @[u8] = @groups.names.bytes[..];
+    let bytes: @[u8] = |retained_inputs|::bytes_slice(@groups.names);
     transition name.start < name.end && name.end <= bytes.length {
         false -> {},
         true -> {
@@ -182,7 +183,7 @@ machine write_label(
     |err|::ErrorConsole::write(prefix);
     |err|::ErrorConsole::write(test_name);
     |err|::ErrorConsole::write("` in group `");
-    let bytes: @[u8] = @groups.names.bytes[..];
+    let bytes: @[u8] = |retained_inputs|::bytes_slice(@groups.names);
     match name.start < name.end && name.end <= bytes.length {
         true -> |err|::ErrorConsole::write(@bytes[name.start..name.end]),
         false -> |err|::ErrorConsole::write("<unknown>")

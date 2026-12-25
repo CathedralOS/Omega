@@ -41,19 +41,20 @@ public machine retain_case(
             let node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(@tables.expressions, slot);
             let variant: u32 = |rside|::expr_syms_get(resolved, slot);
             transition node {
-                |exprs|::ExpressionNode::Membership { slot as mem_slot } -> {
-                    let mem_expr: |exprs|::TableMembershipExpression = |exprs|::expr_membership_expressions_get(@tables.expressions, mem_slot as u64);
-                    (mem_slot as u64) < tables.expressions.membership_expressions.length && (mem_expr.value.arena_index as u64) <= slot && retain_membership(
+                |exprs|::ExpressionNode::Membership { slot as mem_slot } ->
+                    (mem_slot as u64) < tables.expressions.membership_expressions.length && (|exprs|::expr_membership_expressions_get(
+                        @tables.expressions,
+                        mem_slot as u64
+                    ).value.arena_index as u64) <= slot && retain_membership(
                         tables,
                         resolved,
                         typed,
-                        mem_expr,
+                        |exprs|::expr_membership_expressions_get(@tables.expressions, mem_slot as u64),
                         variant,
                         owner,
                         subject,
                         program
-                    )
-                },
+                    ),
                 _ -> false
             }
         }
@@ -244,7 +245,7 @@ public machine param_projection(
                     let sym: u32 = |rside|::expr_syms_get(resolved, slot);
                     let start: u64 = machine_row.param_start as u64;
                     let count: u64 = machine_row.param_count as u64;
-                    let local_id: u32 = match start <= |ir|::MAX_LOWERED_LOCALS && count <= |ir|::MAX_LOWERED_LOCALS - start {
+                    let local_id: u32 = match start <= program.locals.length && count <= program.locals.length - start && start + count <= 4294967295u64 {
                         true -> find_param_local(program, start, start + count, sym),
                         false -> 0u32
                     };
@@ -311,7 +312,7 @@ public machine param_projection(
                             true -> {
                                 let start: u64 = machine_row.param_start as u64;
                                 let count: u64 = machine_row.param_count as u64;
-                                let idx_local: u32 = match start <= |ir|::MAX_LOWERED_LOCALS && count <= |ir|::MAX_LOWERED_LOCALS - start {
+                                let idx_local: u32 = match start <= program.locals.length && count <= program.locals.length - start && start + count <= 4294967295u64 {
                                     true -> find_param_local(program, start, start + count, |rside|::expr_syms_get(resolved, idx_slot)),
                                     false -> 0u32
                                 };
@@ -357,13 +358,14 @@ public machine param_projection(
         limit: u64,
         sym: u32
     ) -> u32
-        requires index <= limit && limit <= |ir|::MAX_LOWERED_LOCALS
+        requires index <= limit && limit <= program.locals.length && limit <= 4294967295u64
         terminates by limit - index {
         transition sym == 0u32 || index >= limit {
             true -> 0u32,
             false -> {
                 let id: u32 = (index + 1u64) as u32;
-                transition program.locals[index].is_param && program.locals[index].sym_id == sym {
+                let locals: @[|ir|::LoweredLocal] = |ir|::locals_slice(program);
+                transition locals[index].is_param && locals[index].sym_id == sym {
                     true -> id,
                     false -> find_param_local(program, index + 1u64, limit, sym)
                 }

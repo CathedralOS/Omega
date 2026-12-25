@@ -1,9 +1,9 @@
+use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
 // Project one returned Build activation into the selector's immutable text
 // pool. Slot i is always execution ordinal i, even for disabled groups.
 use activation/returned_groups.omg as returned;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {compiler_foundation}/test-selection/selection.omg;
-use {lowered_program_names}/publication_facts.omg as facts;
 use {wire}/record_views.omg as views;
 
 public data Catalog {
@@ -30,7 +30,7 @@ public machine prepare(
     let bytes: u64 = registrations.tags.used;
     transition {
         operands.length > 196607 || operands.length > output.text.length || count > registrations.rows.length || count > output.groups.length -> false,
-        names > registrations.names.bytes.length || names > output.text.length - operands.length || (registrations.names.count as u64) > |facts|::MAX_NAMES ->
+        names > registrations.names.bytes.length || names > output.text.length - operands.length || (registrations.names.count as u64) > |companion_names|::COMPANION_NAME_CAPACITY ->
             false,
         tags > registrations.tags.rows.length || tags > output.tags.length || bytes > registrations.tags.bytes.length || bytes > output.text.length - (operands.length + names) ->
             false,
@@ -100,7 +100,7 @@ machine index_groups(
         _ -> {
             let row: |returned|::Registration = registrations.rows[index];
             let name: |selection|::Text = requirement(@registrations.names, row.request.subject.name);
-            transition row.request.subject.applied || name.start >= name.end || name.end > |facts|::MAX_NAME_BYTES {
+            transition row.request.subject.applied || name.start >= name.end || name.end > |companion_names|::COMPANION_NAME_BYTES {
                 true -> false,
                 false -> {
                     groups[index] = |selection|::Group {
@@ -117,7 +117,7 @@ machine index_groups(
 
 // Build retains the import path, but the CLI names the final Trait::method.
 public machine requirement(
-    names: @|facts|::NamePool,
+    names: @|companion_names|::CompanionNames,
     id: u32
 ) -> |selection|::Text {
     let slot: u64 = (id as u64) -| 1;

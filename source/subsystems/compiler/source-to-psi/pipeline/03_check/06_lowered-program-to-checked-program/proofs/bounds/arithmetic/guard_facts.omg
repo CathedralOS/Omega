@@ -82,7 +82,7 @@ machine walk(
             transition id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
                 true -> walk(program, positive, pending, slot, output, used, false, remaining - 1u64),
                 false -> {
-                    let row: |ir|::LoweredInst = program.insts[id - 1u64];
+                    let row: |ir|::LoweredInst = |ir|::insts_at(program, id - 1u64);
                     let split: bool8 = splits(row.op, positive, !positive);
                     let expand: bool8 = split && slot + 2u64 <= PENDING;
                     output[used] = Fact {

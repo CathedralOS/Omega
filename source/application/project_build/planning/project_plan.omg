@@ -1181,7 +1181,7 @@ public machine selected_compilation_result(
         transition id > 0 && id <= workspace.lowered.machine_count && (id as u64) <= workspace.lowered.machines.length {
             false -> BuildLocation::Unknown,
             true -> {
-                let symbol: u32 = workspace.lowered.machines[(id - 1) as u64].sym_id;
+                let symbol: u32 = |ir|::machines_at(@workspace.lowered, (id - 1) as u64).sym_id;
                 let slot: u64 = match symbol > 0 {
                     true -> (symbol - 1) as u64,
                     false -> workspace.resolved.machine_name_spans.length
@@ -1697,12 +1697,7 @@ machine prepare_snapshot(
                         !(lower_resolved(pages, additional, @additional_bindings[..], typed_pages, prepared_pages, scratch, @product_pool[..], checked) in ProductStep::Ready) ->
                             |bound|::Preparation::InvalidSources,
                         _ -> {
-                            let loaded: SourceCheck = load_entry_from_slabs(
-                                @pages.entry_binding,
-                                @typed_pages[..],
-                                @prepared_pages[..],
-                                checked
-                            );
+                            let loaded: SourceCheck = load_entry_from_slabs(@pages.entry_binding, @typed_pages[..], @prepared_pages[..], checked);
                             check_bound_member(
                                 loaded,
                                 inputs,

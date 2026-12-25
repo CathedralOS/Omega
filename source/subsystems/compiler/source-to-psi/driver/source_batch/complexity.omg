@@ -113,10 +113,10 @@ machine extract_block_ops_loop(
         true -> op_cursor,
         false -> {
             let source_index: u64 = inst_start +| inst_offset;
-            transition source_index >= program.insts.length {
+            transition source_index >= program.insts.length || source_index >= 18446744073709551615u64 {
                 true -> op_cursor,
                 false -> {
-                    operations[op_cursor] = lower_inst_to_path_op(source_index, program.insts[source_index]);
+                    operations[op_cursor] = lower_inst_to_path_op(source_index, |lowered_ir|::insts_at(program, source_index));
                     extract_block_ops_loop(program, inst_start, inst_offset + 1u64, inst_count, operations, op_cursor + 1u64)
                 }
             }
@@ -141,7 +141,7 @@ machine extract_machine_blocks_loop(
             transition source_block_index >= program.blocks.length {
                 true -> cursor,
                 false -> {
-                    let block_row: |lowered_ir|::LoweredBlock = program.blocks[source_block_index];
+                    let block_row: |lowered_ir|::LoweredBlock = |lowered_ir|::blocks_at(program, source_block_index);
                     let block_identity: u64 = source_block_index + 1u64;
                     let ops_start: u64 = cursor.op_count;
                     let next_op_count: u64 = match ops_start <= ws.operations.length {
@@ -269,7 +269,7 @@ machine extract_all_machines_loop(
     transition machine_index == total_machines {
         true -> {},
         false -> {
-            let row: |lowered_ir|::LoweredMachine = program.machines[machine_index];
+            let row: |lowered_ir|::LoweredMachine = |lowered_ir|::machines_at(program, machine_index);
             let machine_id: u64 = machine_index + 1u64;
             ws.machine_ids[machine_index] = machine_id;
             let blocks_start: u64 = cursor.block_count;

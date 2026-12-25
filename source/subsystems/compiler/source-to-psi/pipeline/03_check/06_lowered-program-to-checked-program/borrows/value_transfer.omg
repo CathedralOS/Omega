@@ -25,16 +25,18 @@ machine inherit_reference_loans(
     transition {
         edge == end || !|cverdict|::is_ok(verdict) -> {},
         _ -> {
-            let predecessor: u64 = workspace.pred_sources[edge];
+            let predecessor: u64 = |check_workspace|::pred_sources_at(workspace, edge);
             let block: u64 = first +| predecessor;
-            match predecessor < |check_workspace|::MAX_MACHINE_BLOCKS && block < program.blocks.length && workspace.block_checked[predecessor]
-                    && workspace.normal_exit[predecessor] {
+            match predecessor < |check_workspace|::MAX_MACHINE_BLOCKS && block < program.blocks.length && |check_workspace|::block_checked_at(
+                    workspace,
+                    predecessor
+                ) && |check_workspace|::normal_exit_at(workspace, predecessor) {
                 true -> {
-                    let jump: |lpir|::LoweredBlock = program.blocks[block];
+                    let jump: |lpir|::LoweredBlock = |lpir|::blocks_at(program, block);
                     let value: u64 = jump.term_val_a as u64;
                     match jump.terminator_kind == |lpir|::TERM_JUMP && jump.term_target_true == block_id && value > 0 && value <= program.insts.length {
                         true -> {
-                            let incoming: |lpir|::LoweredInst = program.insts[value - 1];
+                            let incoming: |lpir|::LoweredInst = |lpir|::insts_at(program, value - 1);
                             match incoming.op == |lpir|::OP_BORROW && !|borrow_checks|::already_inherited(program, workspace, incoming.arg_a, incoming.arg_b) {
                                 true ->
                                     |borrow_checks|::register_and_check_borrow(
@@ -105,9 +107,9 @@ machine check_arg_list(
                 let callee_slot: u64 = (callee_id as u64) -| 1u64;
                 match callee_id != |lpir|::MACHINE_NONE && callee_slot < program.machines.length {
                     true -> {
-                        let param_slot: u64 = (program.machines[callee_slot].param_start as u64) +| offset;
-                        match param_slot < (program.local_count as u64) && param_slot < program.locals.length && program.locals[param_slot].is_param {
-                            true -> program.locals[param_slot].type_id as u32,
+                        let param_slot: u64 = (|lpir|::machines_at(program, callee_slot).param_start as u64) +| offset;
+                        match param_slot < (program.local_count as u64) && param_slot < program.locals.length && |lpir|::locals_at(program, param_slot).is_param {
+                            true -> |lpir|::locals_at(program, param_slot).type_id as u32,
                             false -> |lowered_types|::TYPE_NONE
                         }
                     },
@@ -119,7 +121,7 @@ machine check_arg_list(
                 let p_idx: u64 = (|lowered_types|::type_data_a(@facts.pool, sig) as u64) +| offset;
                 match sig != |lowered_types|::TYPE_NONE && offset < (|lowered_types|::type_data_b(@facts.pool, sig) as u64) && p_idx < (facts.pool.args_count as u64)
                         && p_idx < facts.pool.args.length {
-                    true -> facts.pool.args[p_idx],
+                    true -> |lowered_types|::pool_arg_at(@facts.pool, p_idx),
                     false -> |lowered_types|::TYPE_NONE
                 }
             },
@@ -127,11 +129,11 @@ machine check_arg_list(
                 let callee_slot: u64 = (inst.arg_a as u64) -| 1u64;
                 match inst.arg_a != 0u32 && callee_slot < program.insts.length {
                     true -> {
-                        let sig: u32 = |instruction_shapes|::resolve_indirect_signature(facts, program.insts[callee_slot].type_id as u32);
+                        let sig: u32 = |instruction_shapes|::resolve_indirect_signature(facts, |lpir|::insts_at(program, callee_slot).type_id as u32);
                         let p_idx: u64 = (|lowered_types|::type_data_a(@facts.pool, sig) as u64) +| offset;
                         match sig != |lowered_types|::TYPE_NONE && offset < (|lowered_types|::type_data_b(@facts.pool, sig) as u64) && p_idx < (facts.pool.args_count as u64)
                                 && p_idx < facts.pool.args.length {
-                            true -> facts.pool.args[p_idx],
+                            true -> |lowered_types|::pool_arg_at(@facts.pool, p_idx),
                             false -> |lowered_types|::TYPE_NONE
                         }
                     },
@@ -164,7 +166,7 @@ machine check_arg_list(
         terminates by remaining {
         transition remaining > 0 && at < |lpir|::MAX_LOWERED_ARGS && |cverdict|::is_ok(verdict) {
             true -> {
-                let value: u32 = program.args[at];
+                let value: u32 = |lpir|::args_at(program, at);
                 |ssa|::check_ssa_use(value, inst_id, block, machine_idx, block_idx, false, workspace, verdict);
                 let slot: u64 = (value as u64) -| 1;
                 match consumes && |cverdict|::is_ok(verdict) && slot < |lpir|::MAX_LOWERED_INSTS && slot < |cverdict|::MAX_CHECKED_VALUES {
@@ -172,7 +174,7 @@ machine check_arg_list(
                         let shared: bool8 = formal_is_shared_reference(program, facts, inst, offset);
                         // A shared parameter may read through an exclusive reference
                         // beside other readers, but never beside an exclusive reborrow.
-                        let argument: |lpir|::LoweredInst = program.insts[slot];
+                        let argument: |lpir|::LoweredInst = |lpir|::insts_at(program, slot);
                         match (argument.op == |lpir|::OP_LOAD_LOCAL || argument.op == |lpir|::OP_PARAM) && |lowered_types|::type_kind(
                                 @facts.pool,
                                 argument.type_id as u32
@@ -223,7 +225,7 @@ machine transfer_value(
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
     requires slot < |lpir|::MAX_LOWERED_INSTS && slot < |cverdict|::MAX_CHECKED_VALUES && block_local < |check_workspace|::MAX_MACHINE_BLOCKS {
-    let source: |lpir|::LoweredInst = program.insts[slot];
+    let source: |lpir|::LoweredInst = |lpir|::insts_at(program, slot);
     let kind: u8 = |lowered_types|::type_kind(@facts.pool, source.type_id as u32);
     let owner: u64 = |lowered_types|::type_data_a(@facts.pool, source.type_id as u32) as u64;
     let operation: u8 = source.op;
@@ -346,16 +348,19 @@ machine transfer_value(
     ) -> bool8 {
         let at: u64 = (inst_id as u64) -| 1;
         let block: u64 = block_id as u64;
-        transition block != 0 && block <= program.blocks.length && source >= (program.blocks[block - 1].inst_start as u64) && at < program.insts.length
+        transition block != 0 && block <= program.blocks.length && source >= (|lpir|::blocks_at(program, block - 1).inst_start as u64) && at < program.insts.length
                 && resident < program.locals.length && at > 0 && source == at - 1 {
             false -> false,
             true -> {
-                let store: |lpir|::LoweredInst = program.insts[at];
+                let store: |lpir|::LoweredInst = |lpir|::insts_at(program, at);
                 let target: u64 = store.arg_a as u64;
-                transition store.op == |lpir|::OP_STORE_LOCAL && target > 0 && target <= program.locals.length && store.type_id == ty && program.locals[resident].type_id == ty {
+                transition store.op == |lpir|::OP_STORE_LOCAL && target > 0 && target <= program.locals.length && store.type_id == ty && |lpir|::locals_at(
+                        program,
+                        resident
+                    ).type_id == ty {
                     false -> false,
                     true -> {
-                        let local_ty: u32 = program.locals[target -1].type_id as u32;
+                        let local_ty: u32 = |lpir|::locals_at(program, target -1).type_id as u32;
                         let is_deref_ref_write: bool8 = |check_workspace|::state_init_at(states, target -1) && |lowered_types|::type_kind(@facts.pool, local_ty) == |lowered_types|::TY_KIND_REFERENCE
                             && |instruction_shapes|::reference_allows_write(facts, local_ty) && ty == |lowered_types|::type_data_a(@facts.pool, local_ty);
                         local_ty == ty || is_deref_ref_write
@@ -395,7 +400,7 @@ machine transfer_value(
                     transition fslot >= program.field_count || fslot >= program.fields.length {
                         true -> false,
                         false -> {
-                            let fty: u32 = program.fields[fslot].type_id as u32;
+                            let fty: u32 = |lpir|::fields_at(program, fslot).type_id as u32;
                             let fkind: u8 = |lowered_types|::type_kind(@facts.pool, fty);
                             let fowner: u64 = |lowered_types|::type_data_a(@facts.pool, fty) as u64;
                             let is_safe_copy: bool8 = fkind == |lowered_types|::TY_KIND_UNIT || fkind == |lowered_types|::TY_KIND_BOOL || fkind == |lowered_types|::TY_KIND_INT
@@ -427,14 +432,16 @@ machine transfer_value(
         let block: u64 = (block_id as u64) -| 1;
         transition {
             block_id == 0 || block >= program.blocks.length -> false,
-            slot < (program.blocks[block].inst_start as u64) -> false,
+            slot < (|lpir|::blocks_at(program, block).inst_start as u64) -> false,
             field.arg_a == 0 || parent >= program.insts.length || local >= program.locals.length -> false,
             _ -> {
-                let load: |lpir|::LoweredInst = program.insts[parent];
+                let load: |lpir|::LoweredInst = |lpir|::insts_at(program, parent);
                 let kind: u8 = |lowered_types|::type_kind(@facts.pool, load.type_id as u32);
-                let base_ok: bool8 = (load.op == |lpir|::OP_PARAM || load.op == |lpir|::OP_LOAD_LOCAL) && load.arg_a == root && load.type_id == program.locals[local].type_id
-                    && (kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE);
-                let term_ok: bool8 = program.blocks[block].terminator_kind == |lpir|::TERM_RETURN || (field.imm_u64 == 0u64 && other_fields_non_affine(
+                let base_ok: bool8 = (load.op == |lpir|::OP_PARAM || load.op == |lpir|::OP_LOAD_LOCAL) && load.arg_a == root && load.type_id == |lpir|::locals_at(
+                    program,
+                    local
+                ).type_id && (kind == |lowered_types|::TY_KIND_DATA || kind == |lowered_types|::TY_KIND_GENERIC_INSTANCE);
+                let term_ok: bool8 = |lpir|::blocks_at(program, block).terminator_kind == |lpir|::TERM_RETURN || (field.imm_u64 == 0u64 && other_fields_non_affine(
                     program,
                     facts,
                     |lowered_types|::type_data_a(@facts.pool, load.type_id as u32),
@@ -464,15 +471,15 @@ machine transfer_value(
                 || call_inst_id == 0u32 || call_slot >= program.insts.length {
             true -> false,
             false -> {
-                let load: |lpir|::LoweredInst = program.insts[parent];
-                let loc_ty: u32 = program.locals[local].type_id as u32;
+                let load: |lpir|::LoweredInst = |lpir|::insts_at(program, parent);
+                let loc_ty: u32 = |lpir|::locals_at(program, local).type_id as u32;
                 let ref_ok: bool8 = (load.op == |lpir|::OP_PARAM || load.op == |lpir|::OP_LOAD_LOCAL) && load.arg_a == root && load.type_id == loc_ty
                     && |lowered_types|::type_kind(@facts.pool, loc_ty) == |lowered_types|::TY_KIND_REFERENCE && |lowered_types|::type_data_b(
                     @facts.pool,
                     loc_ty
                 ) == |lowered_types|::REF_ACCESS_MUTABLE;
-                let call_op: u8 = program.insts[call_slot].op;
-                let b_row: |lpir|::LoweredBlock = program.blocks[block];
+                let call_op: u8 = |lpir|::insts_at(program, call_slot).op;
+                let b_row: |lpir|::LoweredBlock = |lpir|::blocks_at(program, block);
                 let b_end: u64 = (b_row.inst_start as u64) +| (b_row.inst_count as u64);
                 transition !ref_ok || (call_op != |lpir|::OP_CALL && call_op != |lpir|::OP_BOUNDARY_CALL) || call_slot + 1u64 > b_end || b_end > program.insts.length {
                     true -> false,
@@ -494,13 +501,16 @@ machine transfer_value(
             transition cursor == b_end {
                 true -> false,
                 false -> {
-                    let row: |lpir|::LoweredInst = program.insts[cursor];
+                    let row: |lpir|::LoweredInst = |lpir|::insts_at(program, cursor);
                     let op: u8 = row.op;
                     let recv_slot: u64 = (row.arg_a as u64) -| 1u64;
                     let val_slot: u64 = (row.arg_b as u64) -| 1u64;
                     let is_restore: bool8 = op == |lpir|::OP_FIELD_WRITE && row.imm_u64 == field_off && row.arg_a > 0u32 && recv_slot < program.insts.length
-                        && (program.insts[recv_slot].op == |lpir|::OP_PARAM || program.insts[recv_slot].op == |lpir|::OP_LOAD_LOCAL) && program.insts[recv_slot].arg_a == root
-                        && row.arg_b > 0u32 && val_slot < program.insts.length && program.insts[val_slot].type_id == field_ty;
+                        && (|lpir|::insts_at(program, recv_slot).op == |lpir|::OP_PARAM || |lpir|::insts_at(program, recv_slot).op == |lpir|::OP_LOAD_LOCAL)
+                        && |lpir|::insts_at(program, recv_slot).arg_a == root && row.arg_b > 0u32 && val_slot < program.insts.length && |lpir|::insts_at(
+                        program,
+                        val_slot
+                    ).type_id == field_ty;
                     let allowed_step: bool8 = (op == |lpir|::OP_LOAD_LOCAL && row.arg_a == root) || op == |lpir|::OP_CONST_INT || op == |lpir|::OP_CONST_UINT
                         || op == |lpir|::OP_CONST_FLOAT || op == |lpir|::OP_CONST_BOOL;
                     transition {
@@ -526,7 +536,7 @@ machine transfer_value(
             false -> {},
             true -> {
                 let index: u64 = remaining - 1;
-                let load: |lpir|::LoweredInst = program.insts[index];
+                let load: |lpir|::LoweredInst = |lpir|::insts_at(program, index);
                 match (load.op == |lpir|::OP_PARAM || load.op == |lpir|::OP_LOAD_LOCAL) && load.arg_a == root {
                     true -> {
                         |check_workspace|::mark_val_dirty(workspace, index);
@@ -534,7 +544,7 @@ machine transfer_value(
                         // On a terminal arm, a sibling can still see the incoming
                         // definition. A continuing transfer must retire preloads
                         // before a successor can reuse the old storage.
-                        match block != 0 && block <= program.blocks.length && program.blocks[block - 1].terminator_kind == |lpir|::TERM_RETURN {
+                        match block != 0 && block <= program.blocks.length && |lpir|::blocks_at(program, block - 1).terminator_kind == |lpir|::TERM_RETURN {
                             true -> {
                                 |check_workspace|::set_val_retired_in(workspace, index, block_id);
                                 workspace.val_retired_dirty = true;

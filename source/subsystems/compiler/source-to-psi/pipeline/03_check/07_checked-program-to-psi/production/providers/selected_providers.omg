@@ -23,21 +23,21 @@ machine name(
     resolved: @|symbols|::Publication,
     symbol: u32
 ) -> @[u8] {
+    let bytes: @[u8] = |syntax|::name_bytes_slice(@resolved.names);
     let slot: u64 = (symbol as u64) -| 1;
     transition {
-        symbol == 0 || symbol > resolved.symbol_count || slot >= resolved.symbol_name.length -> @resolved.names.bytes[..0],
+        symbol == 0 || symbol > resolved.symbol_count || slot >= resolved.symbol_name.length -> @bytes[..0],
         _ -> {
-            let id: u32 = resolved.symbol_name[slot];
+            let id: u32 = |syntax|::symbol_name_at(resolved, slot);
             let index: u64 = (id as u64) -| 1;
             transition {
-                id == 0 || id > resolved.names.count || index >= resolved.names.starts.length || index >= resolved.names.lengths.length ->
-                    @resolved.names.bytes[..0],
+                id == 0 || id > resolved.names.count || index >= resolved.names.starts.length || index >= resolved.names.lengths.length -> @bytes[..0],
                 _ -> {
-                    let start: u64 = resolved.names.starts[index] as u64;
-                    let end: u64 = start + (resolved.names.lengths[index] as u64);
-                    transition end <= (resolved.names.byte_len as u64) && end <= resolved.names.bytes.length {
-                        true -> @resolved.names.bytes[start..end],
-                        false -> @resolved.names.bytes[..0]
+                    let start: u64 = |syntax|::name_start_at(@resolved.names, index) as u64;
+                    let end: u64 = start + (|syntax|::name_length_at(@resolved.names, index) as u64);
+                    transition end <= (resolved.names.byte_len as u64) && end <= bytes.length {
+                        true -> @bytes[start..end],
+                        false -> @bytes[..0]
                     }
                 }
             }
@@ -140,7 +140,7 @@ machine push_fmt_args_rev(
                 true -> actions.length +| 1u64,
                 false -> {
                     actions[top] = FMT_ACTION_TYPE;
-                    tys[top] = pool.args[arg_slot];
+                    tys[top] = |types|::pool_arg_at(pool, arg_slot);
                     let after_ty: u64 = top + 1u64;
                     let next_top: u64 = match offset > 0u64 {
                         false -> after_ty,
@@ -294,9 +294,10 @@ machine declared(
     pool: @|types|::BoundaryTypes,
     span: |syntax|::Range
 ) -> @[u8] {
-    transition span.start < span.end && span.end <= pool.used && span.end <= pool.bytes.length {
-        true -> @pool.bytes[span.start..span.end],
-        false -> @pool.bytes[..0]
+    let bytes: @[u8] = |types|::boundary_bytes_slice(pool);
+    transition span.start < span.end && span.end <= pool.used && span.end <= bytes.length {
+        true -> @bytes[span.start..span.end],
+        false -> @bytes[..0]
     }
 }
 
@@ -358,6 +359,8 @@ machine method(
             transition row {
                 |types|::DeclaredBoundary::Unsupported -> false,
                 |types|::DeclaredBoundary::Absent -> {
+                    let pool_args_s: @[u32] = |types|::pool_args_slice(@typed.pool);
+                    let bt_params_s: @[|syntax|::Range] = |types|::boundary_parameters_slice(@typed.boundary_types);
                     let text: @[u8] = spelling(result);
                     (result == |types|::TYPE_UNIT || text.length > 0) && |surface|::begin_method(
                         @mutable work.declaration,
@@ -369,8 +372,8 @@ machine method(
                         text
                     ) && arguments(
                         @typed.boundary_types,
-                        @typed.pool.args[offset..offset + count],
-                        @typed.boundary_types.parameters[..0],
+                        @pool_args_s[offset..offset + count],
+                        @bt_params_s[..0],
                         @mutable work.declaration,
                         decl_text,
                         decl_methods,
@@ -388,17 +391,20 @@ machine method(
                             false,
                         !|surface|::begin_method(@mutable work.declaration, decl_text, decl_methods, service_name, name(resolved, member), contract, text) ->
                             false,
-                        _ ->
+                        _ -> {
+                            let pool_args_s: @[u32] = |types|::pool_args_slice(@typed.pool);
+                            let bt_params_s: @[|syntax|::Range] = |types|::boundary_parameters_slice(@typed.boundary_types);
                             arguments(
                                 @typed.boundary_types,
-                                @typed.pool.args[offset..offset + count],
-                                @typed.boundary_types.parameters[start..start + count],
+                                @pool_args_s[offset..offset + count],
+                                @bt_params_s[start..start + count],
                                 @mutable work.declaration,
                                 decl_text,
                                 decl_methods,
                                 decl_params,
                                 0
                             )
+                        }
                     }
                 }
             }
@@ -418,17 +424,17 @@ machine provider_of(
     let index: u64 = (machine_id as u64) -| 1;
     let slot: u64 = (member as u64) -| 1;
     transition {
-        machine_id == 0 || machine_id > program.machine_count || index >= program.machines.length || index >= program.machine_requirement.length -> 0,
-        member == 0 || slot >= resolved.symbol_name.length || slot >= typed.sym_types.length || program.machine_requirement[index] != member -> 0,
+        machine_id == 0 || machine_id > program.machine_count || index >= program.machines.length || index >= program.machine_meta.length -> 0,
+        member == 0 || slot >= resolved.symbol_name.length || slot >= typed.sym_types.length || |ir|::machine_requirement_at(program, index) != member -> 0,
         _ -> {
-            let implementation: u32 = program.machines[index].sym_id;
+            let implementation: u32 = |ir|::machines_at(program, index).sym_id;
             let body: u64 = (implementation as u64) -| 1;
             transition {
                 implementation == 0 || implementation > resolved.symbol_count || body >= resolved.symbol_parent.length || body >= typed.sym_types.length -> 0,
-                body >= resolved.symbol_name.length || resolved.symbol_name[body] != resolved.symbol_name[slot] -> 0,
-                receiver == 0u32 && typed.sym_types[body] != typed.sym_types[slot] -> 0,
-                receiver != 0u32 && expected_signature != |types|::TYPE_NONE && typed.sym_types[body] != expected_signature -> 0,
-                _ -> resolved.symbol_parent[body]
+                body >= resolved.symbol_name.length || |syntax|::symbol_name_at(resolved, body) != |syntax|::symbol_name_at(resolved, slot) -> 0,
+                receiver == 0u32 && |types|::sym_type_at(typed, body) != |types|::sym_type_at(typed, slot) -> 0,
+                receiver != 0u32 && expected_signature != |types|::TYPE_NONE && |types|::sym_type_at(typed, body) != expected_signature -> 0,
+                _ -> |syntax|::symbol_parent_at(resolved, body)
             }
         }
     }
@@ -497,7 +503,7 @@ machine members(
     transition {
         member == 0 -> true,
         remaining == 0 || member > resolved.symbol_count || slot >= resolved.symbol_kind.length -> false,
-        resolved.symbol_kind[slot] != |symbols|::KIND_STATE ->
+        |syntax|::symbol_kind_at(resolved, slot) != |symbols|::KIND_STATE ->
             members(
                 program,
                 resolved,
@@ -596,7 +602,7 @@ machine publish_one(
     |surface|::reset(@mutable work.declaration);
     transition {
         !has_called_selection(rows, typed, @work.boundaries[..], owner, receiver, 0u64) -> true,
-        provider == 0 || slot >= resolved.symbol_kind.length || resolved.symbol_kind[slot] != |symbols|::KIND_CONFORMANCE -> false,
+        provider == 0 || slot >= resolved.symbol_kind.length || |syntax|::symbol_kind_at(resolved, slot) != |symbols|::KIND_CONFORMANCE -> false,
         _ -> {
             mutable name_buf: [u8; 512];
             let name_len: u64 = format_receiver_name(resolved, typed, owner, receiver, @mutable name_buf[..]);
@@ -629,7 +635,7 @@ machine publish_one(
                         false -> {
                             // The conformance's source file owns the selection, including
                             // when the selecting Build imported it from another package.
-                            let scope: u32 = resolved.symbol_parent[slot];
+                            let scope: u32 = |syntax|::symbol_parent_at(resolved, slot);
                             let file: |symbols|::ModuleFile = |symbols|::declaration_file(resolved, scope);
                             let package: [u8; 32] = match file.owner {
                                 |symbols|::FileOwner::Package { key as identity } ->
@@ -700,19 +706,10 @@ public machine publish(
             let platform: @[u8] = |product|::profile_target_name(target as u8);
             transition {
                 platform.length == 0 -> false,
-                _ ->
-                    visit(
-                        @program.boundary_provider_selections[..program.boundary_provider_selection_count],
-                        program,
-                        resolved,
-                        typed,
-                        applications,
-                        platform,
-                        key,
-                        work,
-                        input,
-                        0
-                    )
+                _ -> {
+                    let bps_s: @[|ir|::BoundaryProviderSelection] = |ir|::boundary_provider_selections_slice(program);
+                    visit(@bps_s[..program.boundary_provider_selection_count], program, resolved, typed, applications, platform, key, work, input, 0)
+                }
             }
         }
     }
@@ -742,7 +739,7 @@ public machine publish(
                         let owner: u32 = |types|::boundary_owner_at(typed, member);
                         let slot: u64 = (owner as u64) -| 1;
                         transition {
-                            member >= resolved.symbol_parent.length || resolved.symbol_parent[member] != owner || member >= resolved.symbol_kind.length || resolved.symbol_kind[member] != |symbols|::KIND_STATE ->
+                            member >= resolved.symbol_parent.length || |syntax|::symbol_parent_at(resolved, member) != owner || member >= resolved.symbol_kind.length || |syntax|::symbol_kind_at(resolved, member) != |symbols|::KIND_STATE ->
                                 false,
                             owner == 0 || slot >= resolved.symbol_flags.length || !|symbols|::symbol_flag_at(resolved, slot, |symbols|::PUB_FLAG_IS_BOUNDARY_TRAIT) ->
                                 false,

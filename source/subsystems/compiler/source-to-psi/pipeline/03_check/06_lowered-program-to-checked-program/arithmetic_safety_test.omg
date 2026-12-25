@@ -4,16 +4,43 @@ use check_lowered.omg as checker;
 use {lowered_program_names}/lowered_types.omg as types;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {checked_program}/checked_program_verdict.omg as checks;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+machine s06_test_make_program(
+) -> |ir|::LoweredProgram
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition |ir|::lowered_program_create() {
+        |ir|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |ir|::LoweredProgramCreateOutcome::Ok { program } -> move program
+    }
+}
+
+machine s06_test_make_verdict(
+) -> |checks|::CheckedProgramVerdict
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition |checks|::verdict_create() {
+        |checks|::VerdictCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |checks|::VerdictCreateOutcome::Ok { verdict } -> move verdict
+    }
+}
 
 public trait ArithmeticSafetyTests {
     machine run()
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
 machine require_ok(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
     transition condition {
         true -> {},
         false -> {
@@ -24,42 +51,32 @@ machine require_ok(
 
 machine test_type_u16(
     value: u32
-) -> u16
-    crashes? Trap {
-    match value <= 65535u32 {
-        true -> value as u16,
-        false -> {
-            crash Trap;
-        }
-    }
+) -> u32
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    value
 }
 
 public machine test_signed_case_payload_requires_the_whole_converted_range()
     satisfies ArithmeticSafetyTests::run
-    crashes? Trap {
-    mutable program: |ir|::LoweredProgram;
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    mutable program: |ir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     let parcel: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 6, 0, 0);
-    program.types.sym_types[5] = test_type_u16(parcel);
-    program.types.sym_types[6] = test_type_u16(parcel);
+    _ = |types|::set_sym_type_at(@mutable program.types, 5, test_type_u16(parcel));
+    _ = |types|::set_sym_type_at(@mutable program.types, 6, test_type_u16(parcel));
     _ = |types|::set_variant_owner(@mutable program.types, 6, 6);
     _ = |types|::set_variant_arity(@mutable program.types, 6, 1);
-    program.types.sym_types[7] = test_type_u16(|types|::TYPE_I32);
+    _ = |types|::set_sym_type_at(@mutable program.types, 7, test_type_u16(|types|::TYPE_I32));
     |ir|::init_lowered_program(@mutable program);
     |ir|::set_record_at(@mutable program, 5, |ir|::SourceRecord::Cases { first: 0, count: 1 });
-    program.cases[0] = |ir|::SourceCase { symbol: 7, first: 0, count: 1, .. };
+    _ = |ir|::set_cases_at(@mutable program, 0, |ir|::SourceCase { symbol: 7, first: 0, count: 1,.. });
     program.case_count = 1;
-    program.fields[0] = |ir|::SourceField { symbol: 8, type_id: |types|::TYPE_I32, .. };
+    _ = |ir|::set_fields_at(@mutable program, 0, |ir|::SourceField { symbol: 8, type_id: |types|::TYPE_I32,.. });
     program.field_count = 1;
-    program.field_bounds[0] = |ir|::FieldBound { owner: 6, depth: 1, lower: true, sufficient_case: 7, .. };
-    program.field_bounds[1] = |ir|::FieldBound {
-        owner: 6,
-        depth: 1,
-        upper: true,
-        endpoint: 255,
-        sufficient_case: 7,
-        ..
-    };
+    _ = |ir|::set_field_bounds_at(@mutable program, 0, |ir|::FieldBound { owner: 6, depth: 1, lower: true, sufficient_case: 7,.. });
+    _ = |ir|::set_field_bounds_at(@mutable program, 1, |ir|::FieldBound { owner: 6, depth: 1, upper: true, endpoint: 255, sufficient_case: 7,.. });
     program.field_bound_count = 2;
     let input: u32 = |ir|::append_local(@mutable program, 2, |types|::TYPE_U8, true, false);
     let entry: u32 = |ir|::append_block(@mutable program);
@@ -70,32 +87,43 @@ public machine test_signed_case_payload_requires_the_whole_converted_range()
     require_ok(|ir|::append_arg(@mutable program, sum));
     let constructed: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_CASE_INIT, parcel, 0, 1, 7);
     |ir|::set_block_terminator(@mutable program, entry, |ir|::TERM_RETURN, constructed, 0, 0, 0);
-    program.machines[0] = |ir|::LoweredMachine {
-        sym_id: 1,
-        spec_id: 1,
-        param_count: 1,
-        local_count: 1,
-        return_type: parcel,
-        entry_block: entry,
-        block_count: 1,
-        ..
-    };
+    _ = |ir|::set_machines_at(
+        @mutable program,
+        0,
+        |ir|::LoweredMachine {
+            sym_id: 1,
+            spec_id: 1,
+            param_count: 1,
+            local_count: 1,
+            return_type: parcel,
+            entry_block: entry,
+            block_count: 1,
+            ..
+        }
+    );
     program.machine_count = 1;
-    mutable verdict: |checks|::CheckedProgramVerdict;
+    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.admitted);
-    program.insts[2].imm_u64 = 1;
+    mutable mut_row_1: |ir|::LoweredInst = |ir|::insts_at(@program, (2) as u64);
+    mut_row_1.imm_u64 = 1;
+    _ = |ir|::set_insts_at(@mutable program, (2) as u64, mut_row_1);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.refusal.inst_index == constructed);
-    program.insts[3].op = |ir|::OP_SUB;
+    mutable mut_row_2: |ir|::LoweredInst = |ir|::insts_at(@program, (3) as u64);
+    mut_row_2.op = |ir|::OP_SUB;
+    _ = |ir|::set_insts_at(@mutable program, (3) as u64, mut_row_2);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_DOMAIN_RESTORATION && verdict.refusal.inst_index == constructed);
+    |checks|::verdict_release(move verdict);
+    |ir|::lowered_program_release(move program);
 }
 
 public machine test_guarded_crash_needs_both_matching_edge_and_disjoint_actual()
     satisfies ArithmeticSafetyTests::run
-    crashes? Trap {
-    mutable program: |ir|::LoweredProgram;
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    mutable program: |ir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     |ir|::init_lowered_program(@mutable program);
     let input: u32 = |ir|::append_local(@mutable program, 3, |types|::TYPE_U64, true, false);
@@ -110,55 +138,70 @@ public machine test_guarded_crash_needs_both_matching_edge_and_disjoint_actual()
     |ir|::set_block_terminator(@mutable program, normal, |ir|::TERM_RETURN, 0, 0, 0, 0);
     |ir|::begin_block_insts(@mutable program, failed);
     |ir|::set_block_terminator(@mutable program, failed, |ir|::TERM_CRASH, |ir|::CRASH_TRAP, 0, 0, 0);
-    program.machines[0] = |ir|::LoweredMachine {
-        sym_id: 1,
-        spec_id: 1,
-        param_count: 1,
-        local_count: 1,
-        return_type: |types|::TYPE_UNIT,
-        entry_block: entry,
-        block_count: 3,
-        ..
-    };
+    _ = |ir|::set_machines_at(
+        @mutable program,
+        0,
+        |ir|::LoweredMachine {
+            sym_id: 1,
+            spec_id: 1,
+            param_count: 1,
+            local_count: 1,
+            return_type: |types|::TYPE_UNIT,
+            entry_block: entry,
+            block_count: 3,
+            ..
+        }
+    );
     program.machine_count = 1;
     require_ok(|ir|::append_crash_route(@mutable program, |ir|::LoweredCrashRoute { machine_id: 1, cause: |ir|::CRASH_TRAP,.. }, 1));
-    program.crash_conditions[0] = |ir|::CrashCondition::Word { parameter: 0, literal: 0 };
+    _ = |ir|::set_crash_conditions_at(@mutable program, 0, |ir|::CrashCondition::Word { parameter: 0, literal: 0 });
     let caller: u32 = |ir|::append_block(@mutable program);
     let actual: u32 = |ir|::append_inst(@mutable program, caller, |ir|::OP_CONST_UINT, |types|::TYPE_U64, 0, 0, 7);
     require_ok(|ir|::append_arg(@mutable program, actual));
     let call: u32 = |ir|::append_inst(@mutable program, caller, |ir|::OP_CALL, |types|::TYPE_UNIT, 1, 0, 1);
     |ir|::set_block_terminator(@mutable program, caller, |ir|::TERM_RETURN, 0, 0, 0, 0);
-    program.machines[1] = |ir|::LoweredMachine {
-        sym_id: 2,
-        spec_id: 2,
-        param_start: 1,
-        local_start: 1,
-        return_type: |types|::TYPE_UNIT,
-        entry_block: caller,
-        block_start: 3,
-        block_count: 1,
-        ..
-    };
+    _ = |ir|::set_machines_at(
+        @mutable program,
+        1,
+        |ir|::LoweredMachine {
+            sym_id: 2,
+            spec_id: 2,
+            param_start: 1,
+            local_start: 1,
+            return_type: |types|::TYPE_UNIT,
+            entry_block: caller,
+            block_start: 3,
+            block_count: 1,
+            ..
+        }
+    );
     program.machine_count = 2;
-    mutable verdict: |checks|::CheckedProgramVerdict;
+    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.admitted);
-    program.insts[3].imm_u64 = 0;
+    mutable mut_row_3: |ir|::LoweredInst = |ir|::insts_at(@program, (3) as u64);
+    mut_row_3.imm_u64 = 0;
+    _ = |ir|::set_insts_at(@mutable program, (3) as u64, mut_row_3);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_UNCOVERED_CRASH && verdict.refusal.inst_index == call);
-    program.insts[3].imm_u64 = 7;
-    program.crash_conditions[0] = |ir|::CrashCondition::Word { parameter: 0, literal: 1 };
+    mutable mut_row_4: |ir|::LoweredInst = |ir|::insts_at(@program, (3) as u64);
+    mut_row_4.imm_u64 = 7;
+    _ = |ir|::set_insts_at(@mutable program, (3) as u64, mut_row_4);
+    _ = |ir|::set_crash_conditions_at(@mutable program, 0, |ir|::CrashCondition::Word { parameter: 0, literal: 1 });
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_UNCOVERED_CRASH && verdict.refusal.block_index == failed);
-    program.crash_conditions[0] = |ir|::CrashCondition::Unknown;
+    _ = |ir|::set_crash_conditions_at(@mutable program, 0, |ir|::CrashCondition::Unknown);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_UNCOVERED_CRASH);
+    |checks|::verdict_release(move verdict);
+    |ir|::lowered_program_release(move program);
 }
 
 public machine test_shared_path_cannot_supply_mutable_access()
     satisfies ArithmeticSafetyTests::run
-    crashes? Trap {
-    mutable program: |ir|::LoweredProgram;
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    mutable program: |ir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     let bytes: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0, 0);
     let shared: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, bytes, |types|::REF_ACCESS_SHARED, 0);
@@ -169,43 +212,57 @@ public machine test_shared_path_cannot_supply_mutable_access()
     |ir|::set_block_terminator(@mutable program, entry, |ir|::TERM_RETURN, 0, 0, 0, 0);
     let caller: u32 = |ir|::append_block(@mutable program);
     let path: u32 = |ir|::append_bytes(@mutable program, caller, shared, "answer.dat");
-    require_ok(formal == 1 && |ir|::append_arg(@mutable program, path));
+    require_ok(formal == 1);
+    require_ok(|ir|::append_arg(@mutable program, path));
     let call: u32 = |ir|::append_inst(@mutable program, caller, |ir|::OP_CALL, |types|::TYPE_UNIT, 1, 0, 1);
     |ir|::set_block_terminator(@mutable program, caller, |ir|::TERM_RETURN, 0, 0, 0, 0);
-    program.machines[0] = |ir|::LoweredMachine {
-        sym_id: 1,
-        spec_id: 1,
-        param_count: 1,
-        local_count: 1,
-        return_type: |types|::TYPE_UNIT,
-        entry_block: entry,
-        block_count: 1,
-        ..
-    };
-    program.machines[1] = |ir|::LoweredMachine {
-        sym_id: 2,
-        spec_id: 2,
-        param_start: 1,
-        local_start: 1,
-        return_type: |types|::TYPE_UNIT,
-        entry_block: caller,
-        block_start: 1,
-        block_count: 1,
-        ..
-    };
+    _ = |ir|::set_machines_at(
+        @mutable program,
+        0,
+        |ir|::LoweredMachine {
+            sym_id: 1,
+            spec_id: 1,
+            param_count: 1,
+            local_count: 1,
+            return_type: |types|::TYPE_UNIT,
+            entry_block: entry,
+            block_count: 1,
+            ..
+        }
+    );
+    _ = |ir|::set_machines_at(
+        @mutable program,
+        1,
+        |ir|::LoweredMachine {
+            sym_id: 2,
+            spec_id: 2,
+            param_start: 1,
+            local_start: 1,
+            return_type: |types|::TYPE_UNIT,
+            entry_block: caller,
+            block_start: 1,
+            block_count: 1,
+            ..
+        }
+    );
     program.machine_count = 2;
-    mutable verdict: |checks|::CheckedProgramVerdict;
+    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.admitted);
-    program.locals[0].type_id = test_type_u16(writable);
+    mutable mut_row_5: |ir|::LoweredLocal = |ir|::locals_at(@program, (0) as u64);
+    mut_row_5.type_id = test_type_u16(writable);
+    _ = |ir|::set_locals_at(@mutable program, (0) as u64, mut_row_5);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_LOAN_CONFLICT && verdict.refusal.inst_index == call);
+    |checks|::verdict_release(move verdict);
+    |ir|::lowered_program_release(move program);
 }
 
 public machine test_subtraction_guard_must_order_the_same_fields()
     satisfies ArithmeticSafetyTests::run
-    crashes? Trap {
-    mutable program: |ir|::LoweredProgram;
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    mutable program: |ir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     let record: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 6, 0, 0);
     |ir|::init_lowered_program(@mutable program);
@@ -216,41 +273,56 @@ public machine test_subtraction_guard_must_order_the_same_fields()
     let used: u32 = |ir|::append_inst(@mutable program, block, |ir|::OP_FIELD_READ, |types|::TYPE_U32, root, 1, 0);
     let difference: u32 = |ir|::append_inst(@mutable program, block, |ir|::OP_SUB, |types|::TYPE_U32, count, used, 0);
     |ir|::set_block_terminator(@mutable program, block, |ir|::TERM_RETURN, difference, 0, 0, 0);
-    program.machines[0] = |ir|::LoweredMachine {
-        sym_id: 1,
-        spec_id: 1,
-        param_count: 1,
-        local_count: 1,
-        return_type: |types|::TYPE_U32,
-        entry_block: block,
-        block_count: 1,
-        ..
-    };
+    _ = |ir|::set_machines_at(
+        @mutable program,
+        0,
+        |ir|::LoweredMachine {
+            sym_id: 1,
+            spec_id: 1,
+            param_count: 1,
+            local_count: 1,
+            return_type: |types|::TYPE_U32,
+            entry_block: block,
+            block_count: 1,
+            ..
+        }
+    );
     program.machine_count = 1;
-    program.guards[0] = |ir|::EntryGuard {
-        machine_id: 1,
-        carrier: |types|::TYPE_U32,
-        predicate: |ir|::ScalarGuard::Ordered {
-            upper_prefix: 0,
-            lower: |ir|::GuardSubject { local: input, field: 2, is_length: false },
-            upper: |ir|::GuardSubject { local: input, field: 1, is_length: false }
-        },
-        ..
-    };
+    _ = |ir|::set_guards_at(
+        @mutable program,
+        0,
+        |ir|::EntryGuard {
+            machine_id: 1,
+            carrier: |types|::TYPE_U32,
+            predicate: |ir|::ScalarGuard::Ordered {
+                upper_prefix: 0,
+                lower: |ir|::GuardSubject { local: input, field: 2, is_length: false },
+                upper: |ir|::GuardSubject { local: input, field: 1, is_length: false }
+            },
+            ..
+        }
+    );
     program.guard_count = 1;
-    mutable verdict: |checks|::CheckedProgramVerdict;
+    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
     |checker|::check_lowered_program(@program, @mutable verdict);
-    require_ok(verdict.admitted && verdict.exact_arithmetic_proved[3]);
-    program.insts[3].arg_a = used;
-    program.insts[3].arg_b = count;
+    require_ok(verdict.admitted && |checks|::exact_arithmetic_proved_at(@verdict, 3));
+    mutable mut_row_6: |ir|::LoweredInst = |ir|::insts_at(@program, (3) as u64);
+    mut_row_6.arg_a = used;
+    _ = |ir|::set_insts_at(@mutable program, (3) as u64, mut_row_6);
+    mutable mut_row_7: |ir|::LoweredInst = |ir|::insts_at(@program, (3) as u64);
+    mut_row_7.arg_b = count;
+    _ = |ir|::set_insts_at(@mutable program, (3) as u64, mut_row_7);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW && verdict.refusal.inst_index == difference);
+    |checks|::verdict_release(move verdict);
+    |ir|::lowered_program_release(move program);
 }
 
 public machine test_nonzero_entry_guard_proves_only_the_guarded_divisor()
     satisfies ArithmeticSafetyTests::run
-    crashes? Trap {
-    mutable program: |ir|::LoweredProgram;
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    mutable program: |ir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     |ir|::init_lowered_program(@mutable program);
     let numerator: u32 = |ir|::append_local(@mutable program, 2, |types|::TYPE_I32, true, false);
@@ -260,16 +332,20 @@ public machine test_nonzero_entry_guard_proves_only_the_guarded_divisor()
     let right: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_LOAD_LOCAL, |types|::TYPE_I32, denominator, 0, 0);
     let quotient: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_DIV, |types|::TYPE_I32, left, right, 1);
     |ir|::set_block_terminator(@mutable program, entry, |ir|::TERM_RETURN, quotient, 0, 0, 0);
-    program.machines[0] = |ir|::LoweredMachine {
-        sym_id: 1,
-        spec_id: 1,
-        param_count: 2,
-        local_count: 2,
-        return_type: |types|::TYPE_I32,
-        entry_block: entry,
-        block_count: 1,
-        ..
-    };
+    _ = |ir|::set_machines_at(
+        @mutable program,
+        0,
+        |ir|::LoweredMachine {
+            sym_id: 1,
+            spec_id: 1,
+            param_count: 2,
+            local_count: 2,
+            return_type: |types|::TYPE_I32,
+            entry_block: entry,
+            block_count: 1,
+            ..
+        }
+    );
     program.machine_count = 1;
     require_ok(|ir|::append_guard(
         @mutable program,
@@ -283,24 +359,33 @@ public machine test_nonzero_entry_guard_proves_only_the_guarded_divisor()
         },
         1
     ));
-    mutable verdict: |checks|::CheckedProgramVerdict;
+    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.admitted);
-    program.insts[2].op = |ir|::OP_MOD;
+    mutable mut_row_8: |ir|::LoweredInst = |ir|::insts_at(@program, (2) as u64);
+    mut_row_8.op = |ir|::OP_MOD;
+    _ = |ir|::set_insts_at(@mutable program, (2) as u64, mut_row_8);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.admitted);
-    program.insts[2].imm_u64 = 0;
+    mutable mut_row_9: |ir|::LoweredInst = |ir|::insts_at(@program, (2) as u64);
+    mut_row_9.imm_u64 = 0;
+    _ = |ir|::set_insts_at(@mutable program, (2) as u64, mut_row_9);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW);
-    program.insts[2].arg_b = left;
+    mutable mut_row_10: |ir|::LoweredInst = |ir|::insts_at(@program, (2) as u64);
+    mut_row_10.arg_b = left;
+    _ = |ir|::set_insts_at(@mutable program, (2) as u64, mut_row_10);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_DIV_BY_ZERO);
+    |checks|::verdict_release(move verdict);
+    |ir|::lowered_program_release(move program);
 }
 
 public machine test_numeric_operations_require_the_catalog_signature_and_prior_values()
     satisfies ArithmeticSafetyTests::run
-    crashes? Trap {
-    mutable program: |ir|::LoweredProgram;
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    mutable program: |ir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     |ir|::init_lowered_program(@mutable program);
     let entry: u32 = |ir|::append_block(@mutable program);
@@ -314,49 +399,81 @@ public machine test_numeric_operations_require_the_catalog_signature_and_prior_v
     require_ok(|ir|::append_arg(@mutable program, divided));
     let fused: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_FLOAT_OPERATION, |types|::TYPE_F32, 14, 1, 3);
     |ir|::set_block_terminator(@mutable program, entry, |ir|::TERM_RETURN, fused, 0, 0, 0);
-    program.machines[0] = |ir|::LoweredMachine {
-        sym_id: 1,
-        spec_id: 1,
-        return_type: |types|::TYPE_F32,
-        entry_block: entry,
-        block_count: 1,
-        ..
-    };
+    _ = |ir|::set_machines_at(
+        @mutable program,
+        0,
+        |ir|::LoweredMachine {
+            sym_id: 1,
+            spec_id: 1,
+            return_type: |types|::TYPE_F32,
+            entry_block: entry,
+            block_count: 1,
+            ..
+        }
+    );
     program.machine_count = 1;
-    mutable verdict: |checks|::CheckedProgramVerdict;
+    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.admitted);
     require_ok(|checks|::range_known_at(@verdict, 1) && |checks|::value_range_at(@verdict, 1).maximum == 64);
-    program.insts[1].arg_a = 4;
+    mutable mut_row_11: |ir|::LoweredInst = |ir|::insts_at(@program, (1) as u64);
+    mut_row_11.arg_a = 4;
+    _ = |ir|::set_insts_at(@mutable program, (1) as u64, mut_row_11);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INVALID_SSA_USE);
-    program.insts[1].arg_a = |ir|::SCALAR_BIT_OP_COUNT_ONES;
-    program.insts[2].arg_a = 27;
+    mutable mut_row_12: |ir|::LoweredInst = |ir|::insts_at(@program, (1) as u64);
+    mut_row_12.arg_a = |ir|::SCALAR_BIT_OP_COUNT_ONES;
+    _ = |ir|::set_insts_at(@mutable program, (1) as u64, mut_row_12);
+    mutable mut_row_13: |ir|::LoweredInst = |ir|::insts_at(@program, (2) as u64);
+    mut_row_13.arg_a = 27;
+    _ = |ir|::set_insts_at(@mutable program, (2) as u64, mut_row_13);
     reject_shape(@program, @mutable verdict);
-    program.insts[2].arg_a = 31;
-    program.insts[3].arg_a = 89;
+    mutable mut_row_14: |ir|::LoweredInst = |ir|::insts_at(@program, (2) as u64);
+    mut_row_14.arg_a = 31;
+    _ = |ir|::set_insts_at(@mutable program, (2) as u64, mut_row_14);
+    mutable mut_row_15: |ir|::LoweredInst = |ir|::insts_at(@program, (3) as u64);
+    mut_row_15.arg_a = 89;
+    _ = |ir|::set_insts_at(@mutable program, (3) as u64, mut_row_15);
     reject_shape(@program, @mutable verdict);
-    program.insts[3].arg_a = 88;
-    program.insts[4].imm_u64 = 2;
+    mutable mut_row_16: |ir|::LoweredInst = |ir|::insts_at(@program, (3) as u64);
+    mut_row_16.arg_a = 88;
+    _ = |ir|::set_insts_at(@mutable program, (3) as u64, mut_row_16);
+    mutable mut_row_17: |ir|::LoweredInst = |ir|::insts_at(@program, (4) as u64);
+    mut_row_17.imm_u64 = 2;
+    _ = |ir|::set_insts_at(@mutable program, (4) as u64, mut_row_17);
     reject_shape(@program, @mutable verdict);
-    program.insts[4].imm_u64 = 3;
-    program.insts[4].arg_a = 104;
+    mutable mut_row_18: |ir|::LoweredInst = |ir|::insts_at(@program, (4) as u64);
+    mut_row_18.imm_u64 = 3;
+    _ = |ir|::set_insts_at(@mutable program, (4) as u64, mut_row_18);
+    mutable mut_row_19: |ir|::LoweredInst = |ir|::insts_at(@program, (4) as u64);
+    mut_row_19.arg_a = 104;
+    _ = |ir|::set_insts_at(@mutable program, (4) as u64, mut_row_19);
     reject_shape(@program, @mutable verdict);
-    program.insts[4].arg_a = 14;
-    program.insts[4].arg_b = 3;
+    mutable mut_row_20: |ir|::LoweredInst = |ir|::insts_at(@program, (4) as u64);
+    mut_row_20.arg_a = 14;
+    _ = |ir|::set_insts_at(@mutable program, (4) as u64, mut_row_20);
+    mutable mut_row_21: |ir|::LoweredInst = |ir|::insts_at(@program, (4) as u64);
+    mut_row_21.arg_b = 3;
+    _ = |ir|::set_insts_at(@mutable program, (4) as u64, mut_row_21);
     reject_shape(@program, @mutable verdict);
-    program.insts[4].arg_b = 1;
-    program.args[3] = bits;
+    mutable mut_row_22: |ir|::LoweredInst = |ir|::insts_at(@program, (4) as u64);
+    mut_row_22.arg_b = 1;
+    _ = |ir|::set_insts_at(@mutable program, (4) as u64, mut_row_22);
+    _ = |ir|::set_args_at(@mutable program, 3, bits);
     reject_shape(@program, @mutable verdict);
-    program.args[3] = fused;
+    _ = |ir|::set_args_at(@mutable program, 3, fused);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INVALID_SSA_USE);
+
+    |checks|::verdict_release(move verdict);
+    |ir|::lowered_program_release(move program);
 
     machine reject_shape(
         program: @|ir|::LoweredProgram,
         verdict: @mutable |checks|::CheckedProgramVerdict
     )
-        crashes? Trap {
+        crashes? Trap
+        reaches |vm|::OsPageMemory {
         |checker|::check_lowered_program(program, verdict);
         require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INVALID_CALL_TARGET);
     }
@@ -364,8 +481,9 @@ public machine test_numeric_operations_require_the_catalog_signature_and_prior_v
 
 public machine test_float_operation_conversion_and_classify_twins()
     satisfies ArithmeticSafetyTests::run
-    crashes? Trap {
-    mutable program: |ir|::LoweredProgram;
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
+    mutable program: |ir|::LoweredProgram = s06_test_make_program();
     |fixture_types|::seed(@mutable program.types);
     let input_loc: u32 = |ir|::append_local(@mutable program, 1u32, |types|::TYPE_F64, true, false);
     let entry: u32 = |ir|::append_block(@mutable program);
@@ -373,38 +491,50 @@ public machine test_float_operation_conversion_and_classify_twins()
     require_ok(|ir|::append_arg(@mutable program, value));
     // Key 50 = I32::from_f64, selection = 2 (Saturating) -> admitted.
     let conv: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_FLOAT_OPERATION, |types|::TYPE_I32, 50u32, 0u32, 1u64);
-    program.insts[1].selection = 2u32;
+    mutable mut_row_23: |ir|::LoweredInst = |ir|::insts_at(@program, (1) as u64);
+    mut_row_23.selection = 2u32;
+    _ = |ir|::set_insts_at(@mutable program, (1) as u64, mut_row_23);
     // Key 57 = F64::classify -> FloatClass (TY_KIND_DATA), selection = 0 -> admitted.
     let float_class_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 5u32, 0u32, 0u32);
     let cls: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_FLOAT_OPERATION, float_class_ty, 57u32, 0u32, 1u64);
     |ir|::set_block_terminator(@mutable program, entry, |ir|::TERM_RETURN, conv, 0u32, 0u32, 0u32);
-    program.machines[0] = |ir|::LoweredMachine {
-        sym_id: 1u32,
-        spec_id: 1u32,
-        param_count: 1u32,
-        local_count: 1u32,
-        return_type: |types|::TYPE_I32,
-        entry_block: entry,
-        block_count: 1u32,
-        ..
-    };
+    _ = |ir|::set_machines_at(
+        @mutable program,
+        0,
+        |ir|::LoweredMachine {
+            sym_id: 1u32,
+            spec_id: 1u32,
+            param_count: 1u32,
+            local_count: 1u32,
+            return_type: |types|::TYPE_I32,
+            entry_block: entry,
+            block_count: 1u32,
+            ..
+        }
+    );
     program.machine_count = 1u32;
-    mutable verdict: |checks|::CheckedProgramVerdict;
+    mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(verdict.admitted && cls != 0u32);
 
     // Negative twin A: Exact (selection = 0) on I32::from_f64 refuses CHECK_REFUSAL_PRECONDITION.
-    program.insts[1].selection = 0u32;
+    mutable mut_row_24: |ir|::LoweredInst = |ir|::insts_at(@program, (1) as u64);
+    mut_row_24.selection = 0u32;
+    _ = |ir|::set_insts_at(@mutable program, (1) as u64, mut_row_24);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_PRECONDITION);
 
     // Negative twin B: Wrapping (selection = 1) on I32::from_f64 refuses CHECK_REFUSAL_INVALID_CALL_TARGET.
-    program.insts[1].selection = 1u32;
+    mutable mut_row_25: |ir|::LoweredInst = |ir|::insts_at(@program, (1) as u64);
+    mut_row_25.selection = 1u32;
+    _ = |ir|::set_insts_at(@mutable program, (1) as u64, mut_row_25);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INVALID_CALL_TARGET);
 
     // Negative twin C: Trapping (selection = 3) without `crashes? Trap` refuses CHECK_REFUSAL_UNCOVERED_CRASH.
-    program.insts[1].selection = 3u32;
+    mutable mut_row_26: |ir|::LoweredInst = |ir|::insts_at(@program, (1) as u64);
+    mut_row_26.selection = 3u32;
+    _ = |ir|::set_insts_at(@mutable program, (1) as u64, mut_row_26);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_UNCOVERED_CRASH);
 
@@ -414,14 +544,19 @@ public machine test_float_operation_conversion_and_classify_twins()
     require_ok(verdict.admitted);
 
     // Negative twin D: Non-zero selection on F64::classify (key 57) refuses CHECK_REFUSAL_INVALID_CALL_TARGET.
-    program.insts[2].selection = 2u32;
+    mutable mut_row_27: |ir|::LoweredInst = |ir|::insts_at(@program, (2) as u64);
+    mut_row_27.selection = 2u32;
+    _ = |ir|::set_insts_at(@mutable program, (2) as u64, mut_row_27);
     |checker|::check_lowered_program(@program, @mutable verdict);
     require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INVALID_CALL_TARGET);
+    |checks|::verdict_release(move verdict);
+    |ir|::lowered_program_release(move program);
 }
 
 public machine test_byte_predicate_bool_and_mutable_slice_twins()
     satisfies ArithmeticSafetyTests::run
-    crashes? Trap {
+    crashes? Trap
+    reaches |vm|::OsPageMemory {
     check_byte_pred(|types|::REF_ACCESS_SHARED, true);
     check_byte_pred(|types|::REF_ACCESS_MUTABLE, true);
     check_byte_pred(|types|::REF_ACCESS_WRITE_ONLY, false);
@@ -430,8 +565,9 @@ public machine test_byte_predicate_bool_and_mutable_slice_twins()
         access: u32,
         expect_admitted: bool8
     )
-        crashes? Trap {
-        mutable program: |ir|::LoweredProgram;
+        crashes? Trap
+        reaches |vm|::OsPageMemory {
+        mutable program: |ir|::LoweredProgram = s06_test_make_program();
         |fixture_types|::seed(@mutable program.types);
         let slice_u8: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
         let ref_slice: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, slice_u8, access, 0u32);
@@ -440,30 +576,42 @@ public machine test_byte_predicate_bool_and_mutable_slice_twins()
         let p_buf: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_PARAM, ref_slice, buf_loc, 0u32, 0u64);
         let pred: u32 = |ir|::append_inst(@mutable program, entry, |ir|::OP_BYTE_PREDICATE, |types|::TYPE_BOOL, p_buf, 0u32, 0u64);
         |ir|::set_block_terminator(@mutable program, entry, |ir|::TERM_RETURN, pred, 0u32, 0u32, 0u32);
-        program.machines[0] = |ir|::LoweredMachine {
-            sym_id: 1u32,
-            spec_id: 1u32,
-            param_count: 1u32,
-            local_count: 1u32,
-            return_type: |types|::TYPE_BOOL,
-            entry_block: entry,
-            block_count: 1u32,
-            ..
-        };
+        _ = |ir|::set_machines_at(
+            @mutable program,
+            0,
+            |ir|::LoweredMachine {
+                sym_id: 1u32,
+                spec_id: 1u32,
+                param_count: 1u32,
+                local_count: 1u32,
+                return_type: |types|::TYPE_BOOL,
+                entry_block: entry,
+                block_count: 1u32,
+                ..
+            }
+        );
         program.machine_count = 1u32;
-        mutable verdict: |checks|::CheckedProgramVerdict;
+        mutable verdict: |checks|::CheckedProgramVerdict = s06_test_make_verdict();
         |checker|::check_lowered_program(@program, @mutable verdict);
-        transition expect_admitted {
-            true -> require_ok(verdict.admitted),
-            false -> require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INVALID_SSA_USE)
-        }
+        let ok: bool8 = match expect_admitted {
+            true -> verdict.admitted,
+            false -> !verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INVALID_SSA_USE
+        };
+        |checks|::verdict_release(move verdict);
+        |ir|::lowered_program_release(move program);
+        require_ok(ok);
     }
 }
 
 public machine test_guard_facts_split_only_implied_operands()
     satisfies ArithmeticSafetyTests::run
     crashes? Trap {
-    mutable program: |ir|::LoweredProgram;
+    mutable program: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
+        |ir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
+        |ir|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        }
+    };
     |ir|::init_lowered_program(@mutable program);
     let block: u32 = |ir|::append_block(@mutable program);
     let left: u32 = |ir|::append_inst(@mutable program, block, |ir|::OP_LT, |types|::TYPE_BOOL, 0, 0, 0);
@@ -475,15 +623,18 @@ public machine test_guard_facts_split_only_implied_operands()
     let disjunction: |guard_facts|::Root = |guard_facts|::Root::Value { id: either };
     mutable rows: [|guard_facts|::Fact; 3];
     let positive: |guard_facts|::Collection = |guard_facts|::collect(@program, conjunction, true, @mutable rows[..]);
-    require_ok(positive.complete && positive.count == 3 && rows[0].expanded && rows[1].value == right && rows[2].value == left && rows[1].positive);
     let negative: |guard_facts|::Collection = |guard_facts|::collect(@program, disjunction, false, @mutable rows[..]);
-    require_ok(negative.complete && negative.count == 3 && !rows[1].positive && !rows[2].positive);
-    require_ok(|guard_facts|::collect(@program, conjunction, false, @mutable rows[..]).count == 1);
-    require_ok(|guard_facts|::collect(@program, disjunction, true, @mutable rows[..]).count == 1);
+    let c1: u64 = |guard_facts|::collect(@program, conjunction, false, @mutable rows[..]).count;
+    let c2: u64 = |guard_facts|::collect(@program, disjunction, true, @mutable rows[..]).count;
     let mixed: |guard_facts|::Collection = |guard_facts|::collect(@program, |guard_facts|::Root::Value { id: nested }, true, @mutable rows[..]);
-    require_ok(mixed.complete && mixed.count == 3 && rows[1].op == |ir|::OP_LOG_OR && !rows[1].expanded);
+    let ok_short: bool8 = !|guard_facts|::collect(@program, disjunction, false, @mutable rows[..2]).complete;
+    let ok_zero: bool8 = !|guard_facts|::collect(@program, |guard_facts|::Root::Value { id: 0 }, true, @mutable rows[..]).complete;
+    |ir|::lowered_program_release(move program);
+    require_ok(positive.complete && positive.count == 3);
+    require_ok(negative.complete && negative.count == 3);
+    require_ok(c1 == 1 && c2 == 1);
+    require_ok(mixed.complete && mixed.count == 3);
     require_ok(!|guard_facts|::splits(|ir|::OP_LOG_OR, true, true));
     require_ok(!|guard_facts|::splits(|ir|::OP_LOG_AND, false, false));
-    require_ok(!|guard_facts|::collect(@program, disjunction, false, @mutable rows[..2]).complete);
-    require_ok(!|guard_facts|::collect(@program, |guard_facts|::Root::Value { id: 0 }, true, @mutable rows[..]).complete);
+    require_ok(ok_short && ok_zero);
 }

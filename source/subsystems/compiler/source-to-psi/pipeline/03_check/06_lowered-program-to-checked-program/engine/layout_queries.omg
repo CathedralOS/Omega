@@ -58,9 +58,9 @@ machine resolve_window_length(
         false -> {
             let win_id: u64 = |branch_bounds|::unique_immutable_init(program, value) as u64;
             transition {
-                win_id == 0u64 || win_id > program.insts.length || program.insts[win_id - 1u64].op != |lpir|::OP_COLLECTION_WINDOW -> unchanged,
+                win_id == 0u64 || win_id > program.insts.length || |lpir|::insts_at(program, win_id - 1u64).op != |lpir|::OP_COLLECTION_WINDOW -> unchanged,
                 _ -> {
-                    let win: |lpir|::LoweredInst = program.insts[win_id - 1u64];
+                    let win: |lpir|::LoweredInst = |lpir|::insts_at(program, win_id - 1u64);
                     let start: u32 = win.arg_b;
                     let end: u64 = win.imm_u64;
                     let start_zero: bool8 = start == 0u32 || ((start as u64) <= |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(
@@ -73,11 +73,11 @@ machine resolve_window_length(
                     transition {
                         // Full view `@col[..]` or `@col[0..]` preserves the source collection's length.
                         end == 0u64 && start_zero && win.arg_a != |lpir|::VALUE_NONE -> SymbolicLength { value: win.arg_a, is_length: true },
-                        !allow_scalar || end == 0u64 || end > program.insts.length || (win_id - 1u64) >= |cverdict|::MAX_CHECKED_VALUES || (|cverdict|::window_end_at(verdict, win_id - 1u64) as u64) != end ->
+                        !allow_scalar || end == 0u64 || end > program.insts.length || end > 4294967295u64 || (win_id - 1u64) >= |cverdict|::MAX_CHECKED_VALUES || (|cverdict|::window_end_at(verdict, win_id - 1u64) as u64) != end ->
                             unchanged,
                         // Prefix `@col[..end]` or `@col[0..end]` has exact u64 length `end`.
                         start_zero ->
-                            match program.insts[end - 1u64].type_id == |lowered_types|::TYPE_U64 {
+                            match |lpir|::insts_at(program, end - 1u64).type_id == |lowered_types|::TYPE_U64 {
                                 true -> SymbolicLength { value: end as u32, is_length: false },
                                 false -> unchanged
                             },
@@ -86,20 +86,29 @@ machine resolve_window_length(
                             // is a proved exact u64 `OP_ADD` has exact u64 length `delta`.
                             let end_init: u64 = |branch_bounds|::unique_immutable_init(program, end as u32) as u64;
                             transition {
-                                end_init == 0u64 || end_init > program.insts.length || (end_init - 1u64) >= verdict.exact_arithmetic_proved.length -> unchanged,
-                                !verdict.exact_arithmetic_proved[end_init - 1u64] || program.insts[end_init - 1u64].op != |lpir|::OP_ADD || program.insts[end_init - 1u64].imm_u64 != 0u64 || program.insts[end_init - 1u64].type_id != |lowered_types|::TYPE_U64 ->
+                                end_init == 0u64 || end_init > program.insts.length || (end_init - 1u64) >= |cverdict|::exact_arithmetic_proved_len(verdict) ->
+                                    unchanged,
+                                !|cverdict|::exact_arithmetic_proved_at(verdict, end_init - 1u64) || |lpir|::insts_at(program, end_init - 1u64).op != |lpir|::OP_ADD || |lpir|::insts_at(program, end_init - 1u64).imm_u64 != 0u64 || |lpir|::insts_at(program, end_init - 1u64).type_id != |lowered_types|::TYPE_U64 ->
                                     unchanged,
                                 _ -> {
-                                    let lhs: u32 = program.insts[end_init - 1u64].arg_a;
-                                    let rhs: u32 = program.insts[end_init - 1u64].arg_b;
+                                    let lhs: u32 = |lpir|::insts_at(program, end_init - 1u64).arg_a;
+                                    let rhs: u32 = |lpir|::insts_at(program, end_init - 1u64).arg_b;
                                     let start_local: u32 = |branch_bounds|::stable_local(program, start);
                                     let start_idx: u64 = start as u64;
                                     let lhs_idx: u64 = lhs as u64;
                                     let rhs_idx: u64 = rhs as u64;
                                     let lhs_fixed: bool8 = start_idx > 0u64 && start_idx <= program.insts.length && lhs_idx > 0u64 && lhs_idx <= program.insts.length
-                                        && |branch_bounds|::fixed_field(program, program.insts[start_idx - 1u64], program.insts[lhs_idx - 1u64]);
+                                        && |branch_bounds|::fixed_field(
+                                        program,
+                                        |lpir|::insts_at(program, start_idx - 1u64),
+                                        |lpir|::insts_at(program, lhs_idx - 1u64)
+                                    );
                                     let rhs_fixed: bool8 = start_idx > 0u64 && start_idx <= program.insts.length && rhs_idx > 0u64 && rhs_idx <= program.insts.length
-                                        && |branch_bounds|::fixed_field(program, program.insts[start_idx - 1u64], program.insts[rhs_idx - 1u64]);
+                                        && |branch_bounds|::fixed_field(
+                                        program,
+                                        |lpir|::insts_at(program, start_idx - 1u64),
+                                        |lpir|::insts_at(program, rhs_idx - 1u64)
+                                    );
                                     let lhs_matches: bool8 = lhs == start || lhs_fixed || (start_local != |lpir|::LOCAL_NONE && |branch_bounds|::stable_local(
                                         program,
                                         lhs
@@ -109,9 +118,9 @@ machine resolve_window_length(
                                         rhs
                                     ) == start_local);
                                     match {
-                                        lhs_matches && rhs != |lpir|::VALUE_NONE && (rhs as u64) <= program.insts.length && program.insts[(rhs as u64) - 1u64].type_id == |lowered_types|::TYPE_U64 ->
+                                        lhs_matches && rhs != |lpir|::VALUE_NONE && (rhs as u64) <= program.insts.length && |lpir|::insts_at(program, (rhs as u64) - 1u64).type_id == |lowered_types|::TYPE_U64 ->
                                             SymbolicLength { value: rhs, is_length: false },
-                                        rhs_matches && lhs != |lpir|::VALUE_NONE && (lhs as u64) <= program.insts.length && program.insts[(lhs as u64) - 1u64].type_id == |lowered_types|::TYPE_U64 ->
+                                        rhs_matches && lhs != |lpir|::VALUE_NONE && (lhs as u64) <= program.insts.length && |lpir|::insts_at(program, (lhs as u64) - 1u64).type_id == |lowered_types|::TYPE_U64 ->
                                             SymbolicLength { value: lhs, is_length: false },
                                         _ -> unchanged
                                     }
@@ -256,7 +265,7 @@ machine composite_geometry(
                                 transition frame.field_index < program.fields.length && frame.field_index < program.field_count {
                                     false -> |lowered_types|::PrimitiveGeometry::Unknown,
                                     true -> {
-                                        let entry: |lpir|::SourceField = program.fields[frame.field_index];
+                                        let entry: |lpir|::SourceField = |lpir|::fields_at(program, frame.field_index);
                                         transition entry.erased {
                                             true -> {
                                                 frames[frame_idx].field_index = frame.field_index + 1u64;
@@ -276,7 +285,7 @@ machine composite_geometry(
                                 transition frame.field_index < program.fields.length && frame.field_index < program.field_count {
                                     false -> |lowered_types|::PrimitiveGeometry::Unknown,
                                     true -> {
-                                        let entry: |lpir|::SourceField = program.fields[frame.field_index];
+                                        let entry: |lpir|::SourceField = |lpir|::fields_at(program, frame.field_index);
                                         transition entry.erased {
                                             true -> {
                                                 frames[frame_idx].field_index = frame.field_index + 1u64;
@@ -295,7 +304,7 @@ machine composite_geometry(
                                         transition case_idx < program.cases.length && case_idx < program.case_count {
                                             false -> |lowered_types|::PrimitiveGeometry::Unknown,
                                             true -> {
-                                                let variant: |lpir|::SourceCase = program.cases[case_idx];
+                                                let variant: |lpir|::SourceCase = |lpir|::cases_at(program, case_idx);
                                                 frames[frame_idx].in_case = true;
                                                 frames[frame_idx].field_index = variant.first as u64;
                                                 frames[frame_idx].field_rem = variant.count as u64;
@@ -335,7 +344,7 @@ machine composite_geometry(
                                 transition frame.field_index < program.fields.length && frame.field_index < program.field_count {
                                     false -> |lowered_types|::PrimitiveGeometry::Unknown,
                                     true -> {
-                                        let entry: |lpir|::SourceField = program.fields[frame.field_index];
+                                        let entry: |lpir|::SourceField = |lpir|::fields_at(program, frame.field_index);
                                         transition entry.erased {
                                             true -> {
                                                 frames[frame_idx].field_index = frame.field_index + 1u64;
@@ -358,7 +367,7 @@ machine composite_geometry(
                                         transition case_idx < program.cases.length && case_idx < program.case_count {
                                             false -> |lowered_types|::PrimitiveGeometry::Unknown,
                                             true -> {
-                                                let variant: |lpir|::SourceCase = program.cases[case_idx];
+                                                let variant: |lpir|::SourceCase = |lpir|::cases_at(program, case_idx);
                                                 frames[frame_idx].max_end = updated_max_end;
                                                 frames[frame_idx].offset = frame.payload_offset;
                                                 frames[frame_idx].in_case = true;

@@ -18,8 +18,146 @@ public data Binding [copy] {
     request: |types|::RootBindingRequest;
 }
 
+public const COMPANION_NAME_CAPACITY: u64 = 512;
+public const COMPANION_NAME_BYTES: u64 = 65536;
+
+public data CompanionNames {
+    bytes: [u8; COMPANION_NAME_BYTES];
+    starts: [u32; COMPANION_NAME_CAPACITY];
+    lengths: [u16; COMPANION_NAME_CAPACITY];
+    count: u32;
+    byte_len: u32;
+}
+
+public machine bounded(
+    names: @CompanionNames
+) -> bool8
+    reaches none {
+    (names.count as u64) <= names.starts.length && (names.count as u64) <= names.lengths.length && (names.byte_len as u64) <= names.bytes.length
+}
+
+public machine path(
+    names: @CompanionNames,
+    name: u32
+) -> @[u8]
+    reaches none {
+    let slot: u64 = (name as u64) -| 1;
+    transition {
+        name == 0 || name > names.count || slot >= names.starts.length || slot >= names.lengths.length -> "",
+        _ -> {
+            let start: u64 = names.starts[slot] as u64;
+            let end: u64 = start + (names.lengths[slot] as u64);
+            transition start < end && end <= (names.byte_len as u64) && end <= names.bytes.length {
+                true -> @names.bytes[start..end],
+                false -> ""
+            }
+        }
+    }
+}
+
+public machine matches_text(
+    names: @CompanionNames,
+    name: u32,
+    expected: @[u8]
+) -> bool8
+    reaches none {
+    let actual: @[u8] = path(names, name);
+    actual.length == expected.length && bytes_equal(actual, expected, 0)
+
+    machine bytes_equal(
+        left: @[u8],
+        right: @[u8],
+        index: u64
+    ) -> bool8
+        requires left.length == right.length && index <= left.length
+        terminates by left.length - index {
+        transition {
+            index == left.length -> true,
+            left[index] != right[index] -> false,
+            _ -> bytes_equal(left, right, index + 1)
+        }
+    }
+}
+
+public machine intern_name(
+    pool: @mutable CompanionNames,
+    spelling: @[u8]
+) -> u32
+    reaches none {
+    let existing: u32 = lookup(pool, spelling, 0, pool.count as u64);
+    transition {
+        existing != 0 -> existing,
+        spelling.length == 0 || spelling.length > 65535 -> 0,
+        (pool.count as u64) >= pool.starts.length || (pool.count as u64) >= pool.lengths.length -> 0,
+        (pool.byte_len as u64) > pool.bytes.length || spelling.length > pool.bytes.length - (pool.byte_len as u64) -> 0,
+        _ -> {
+            let slot: u64 = pool.count as u64;
+            let start: u64 = pool.byte_len as u64;
+            copy_bytes(@mutable pool.bytes[..], start, spelling, 0);
+            pool.starts[slot] = start as u32;
+            pool.lengths[slot] = spelling.length as u16;
+            pool.byte_len = (start + spelling.length) as u32;
+            pool.count = pool.count + 1;
+            pool.count
+        }
+    }
+
+    machine lookup(
+        pool: @CompanionNames,
+        spelling: @[u8],
+        index: u64,
+        limit: u64
+    ) -> u32
+        requires index <= limit
+        terminates by limit - index {
+        transition {
+            index == limit || index >= pool.starts.length || index >= pool.lengths.length -> 0,
+            _ -> {
+                let start: u64 = pool.starts[index] as u64;
+                let len: u64 = pool.lengths[index] as u64;
+                let end: u64 = start + len;
+                transition len == spelling.length && end <= pool.bytes.length && bytes_eq(@pool.bytes[start..end], spelling, 0) {
+                    true -> (index + 1) as u32,
+                    false -> lookup(pool, spelling, index + 1, limit)
+                }
+            }
+        }
+    }
+
+    machine bytes_eq(
+        left: @[u8],
+        right: @[u8],
+        index: u64
+    ) -> bool8
+        requires left.length == right.length && index <= left.length
+        terminates by left.length - index {
+        transition {
+            index == left.length -> true,
+            left[index] != right[index] -> false,
+            _ -> bytes_eq(left, right, index + 1)
+        }
+    }
+
+    machine copy_bytes(
+        destination: @mutable [u8],
+        offset: u64,
+        source: @[u8],
+        index: u64
+    )
+        requires index <= source.length && offset <= destination.length && source.length <= destination.length - offset
+        terminates by source.length - index {
+        transition index < source.length {
+            false -> {},
+            true -> {
+                destination[offset + index] = source[index];
+                copy_bytes(destination, offset, source, index + 1)
+            }
+        }
+    }
+}
+
 public data Bindings {
-    names: |symbols|::NamePool;
+    names: CompanionNames;
     rows: [Binding; |codec|::CANONICAL_MAX_STRUCT_OPS];
     count: u64;
 }
@@ -62,16 +200,17 @@ public machine reset(
 public machine keep(
     source: @|symbols|::NamePool,
     name: u32,
-    destination: @mutable |symbols|::NamePool
+    destination: @mutable CompanionNames
 ) -> u32 {
     let slot: u64 = (name as u64) -| 1;
     transition {
         name == 0 || name > source.count || slot >= source.starts.length || slot >= source.lengths.length -> 0,
         _ -> {
-            let start: u64 = source.starts[slot] as u64;
-            let end: u64 = start + (source.lengths[slot] as u64);
-            transition start < end && end <= (source.byte_len as u64) && end <= source.bytes.length {
-                true -> |symbols|::intern_name(destination, @source.bytes[start..end]),
+            let start: u64 = |symbols|::name_start_at(source, slot) as u64;
+            let end: u64 = start + (|symbols|::name_length_at(source, slot) as u64);
+            let bytes: @[u8] = |symbols|::name_bytes_slice(source);
+            transition start < end && end <= (source.byte_len as u64) && end <= bytes.length {
+                true -> intern_name(destination, @bytes[start..end]),
                 false -> 0
             }
         }
@@ -91,18 +230,18 @@ public machine retain(
         site.machine_id == 0 || site.operation_id == 0 || site.boundary_id == 0 -> false,
         slot >= program.insts.length || slot >= (program.inst_count as u64) || slot >= pending.by_instruction.length -> false,
         _ -> {
-            let inst: |ir|::LoweredInst = program.insts[slot];
+            let inst: |ir|::LoweredInst = |ir|::insts_at(program, slot);
             let id: u64 = inst.selection as u64;
             let input: u64 = inst.arg_b as u64;
             transition {
                 inst.op != |ir|::OP_BOUNDARY_CALL || inst.imm_u64 != 1 || input >= program.args.length || input >= (program.arg_count as u64) -> false,
                 id == 0 || id > typed.selection_count || id > typed.selections.length -> false,
                 _ -> {
-                    let row: |types|::BuildSelection = typed.selections[id - 1];
+                    let row: |types|::BuildSelection = |types|::selection_at(typed, id - 1);
                     transition {
                         row.root.source_span.span.start >= row.root.source_span.span.end -> false,
                         inst.arg_a == row.prepare -> prepare(@typed.selection_names, row.root, slot, site, pending, bindings),
-                        inst.arg_a == row.commit -> commit(program, program.args[input] as u64, inst.selection, row.prepare, site, pending, bindings),
+                        inst.arg_a == row.commit -> commit(program, |ir|::args_at(program, input) as u64, inst.selection, row.prepare, site, pending, bindings),
                         _ -> false
                     }
                 }
@@ -180,7 +319,7 @@ public machine lookup(
     transition {
         value == 0 || value > program.insts.length || value >(program.inst_count as u64) || value > pending.by_instruction.length || pending.count == 0 -> 0,
         _ -> {
-            let source: |ir|::LoweredInst = program.insts[value - 1];
+            let source: |ir|::LoweredInst = |ir|::insts_at(program, value - 1);
             match source.op == |ir|::OP_BOUNDARY_CALL && source.selection == selection && source.arg_a == application {
                 true -> pending.by_instruction[value - 1],
                 false -> 0

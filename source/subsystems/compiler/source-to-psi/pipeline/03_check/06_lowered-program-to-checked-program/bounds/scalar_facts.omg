@@ -423,32 +423,32 @@ machine difference_order(
         first == 0 || second == 0 || first > program.locals.length || second > program.locals.length -> prior,
         (left_is_length || right_is_length) && carrier != |lowered_types|::TYPE_U64 -> prior,
         _ -> {
-            let target: |lpir|::LoweredMachine = program.machines[machine_slot - 1];
+            let target: |lpir|::LoweredMachine = |lpir|::machines_at(program, machine_slot - 1);
             let start: u64 = target.param_start as u64;
             let limit: u64 = start + (target.param_count as u64);
             let a_ok: bool8 = match left_is_length {
-                false -> program.locals[first - 1].type_id == carrier,
+                false -> |lpir|::locals_at(program, first - 1).type_id == carrier,
                 true -> {
                     let key: u8 = |lowered_types|::type_kind(
                         @facts.pool,
-                        |lowered_types|::reference_carrier(@facts.pool, program.locals[first - 1].type_id as u32)
+                        |lowered_types|::reference_carrier(@facts.pool, |lpir|::locals_at(program, first - 1).type_id as u32)
                     );
                     key == |lowered_types|::TY_KIND_SLICE || key == |lowered_types|::TY_KIND_ARRAY
                 }
             };
             let b_ok: bool8 = match right_is_length {
-                false -> program.locals[second - 1].type_id == carrier,
+                false -> |lpir|::locals_at(program, second - 1).type_id == carrier,
                 true -> {
                     let kind: u8 = |lowered_types|::type_kind(
                         @facts.pool,
-                        |lowered_types|::reference_carrier(@facts.pool, program.locals[second - 1].type_id as u32)
+                        |lowered_types|::reference_carrier(@facts.pool, |lpir|::locals_at(program, second - 1).type_id as u32)
                     );
                     kind == |lowered_types|::TY_KIND_SLICE || kind == |lowered_types|::TY_KIND_ARRAY
                 }
             };
             transition {
                 first <= start || second <= start || first > limit || second > limit || limit > program.local_count as u64 -> prior,
-                !program.locals[first - 1].is_param || !program.locals[second - 1].is_param -> prior,
+                !|lpir|::locals_at(program, first - 1).is_param || !|lpir|::locals_at(program, second - 1).is_param -> prior,
                 !a_ok || !b_ok -> prior,
                 _ -> {
                     transition |lpir|::comparison_index_ready(program) {
@@ -486,7 +486,7 @@ machine difference_order(
         transition slot_one_based == 0u64 || fuel == 0u64 || slot_one_based > program.comparisons.length {
             true -> prior,
             false -> {
-                let pair: |lpir|::ParameterComparison = program.comparisons[slot_one_based - 1u64];
+                let pair: |lpir|::ParameterComparison = |lpir|::comparisons_at(program, slot_one_based - 1u64);
                 let equal: bool8 = pair.relation in |lpir|::ParameterRelation::Equal;
                 let direct_match: bool8 = pair.left == right && pair.right == left && pair.left_length == right_is_length && pair.right_length == left_is_length;
                 let sym_eq: bool8 = equal && pair.left == left && pair.right == right && pair.left_length == left_is_length && pair.right_length == right_is_length;
@@ -536,7 +536,7 @@ machine difference_order(
         transition remaining > 0 {
             false -> prior,
             true -> {
-                let pair: |lpir|::ParameterComparison = program.comparisons[remaining - 1];
+                let pair: |lpir|::ParameterComparison = |lpir|::comparisons_at(program, remaining - 1);
                 let equal: bool8 = pair.relation in |lpir|::ParameterRelation::Equal;
                 let direct_match: bool8 = pair.left == right && pair.right == left && pair.left_length == right_is_length && pair.right_length == left_is_length;
                 let sym_eq: bool8 = equal && pair.left == left && pair.right == right && pair.left_length == left_is_length && pair.right_length == right_is_length;
@@ -575,15 +575,16 @@ machine fits_distance(
     let id: u64 = |call_progress|::immutable_producer(graph, program, value);
     let start: u64 = base as u64;
     transition {
-        start == 0 || start > program.insts.length || program.insts[start - 1].type_id != ty -> false,
-        id == 0 || id > value || id > program.insts.length || id > verdict.exact_arithmetic_proved.length || !verdict.exact_arithmetic_proved[id - 1] -> false,
+        start == 0 || start > program.insts.length || |lpir|::insts_at(program, start - 1).type_id != ty -> false,
+        id == 0 || id > value || id > program.insts.length || id > |cverdict|::exact_arithmetic_proved_len(verdict) || !|cverdict|::exact_arithmetic_proved_at(verdict, id - 1) ->
+            false,
         _ -> {
-            let step: |lpir|::LoweredInst = program.insts[id - 1];
+            let step: |lpir|::LoweredInst = |lpir|::insts_at(program, id - 1);
             let left: u64 = step.arg_a as u64;
             let right: u64 = step.arg_b as u64;
             transition {
                 step.type_id != ty || step.imm_u64 != 0 || left == 0 || right == 0 || left >= id || right >= id -> false,
-                program.insts[left - 1].type_id != ty || program.insts[right - 1].type_id != ty -> false,
+                |lpir|::insts_at(program, left - 1).type_id != ty || |lpir|::insts_at(program, right - 1).type_id != ty -> false,
                 step.op == |lpir|::OP_SUB -> {
                     let local: u32 = |branch_bounds|::stable_local(program, base);
                     base == step.arg_b || (local != 0 && local == |branch_bounds|::stable_local(program, step.arg_b))
@@ -608,9 +609,10 @@ machine strictly_fits_distance(
 ) -> bool8 {
     let id: u64 = |call_progress|::immutable_producer(graph, program, value);
     transition {
-        id == 0 || id > value || id > program.insts.length || id > verdict.exact_arithmetic_proved.length || !verdict.exact_arithmetic_proved[id - 1] -> false,
+        id == 0 || id > value || id > program.insts.length || id > |cverdict|::exact_arithmetic_proved_len(verdict) || !|cverdict|::exact_arithmetic_proved_at(verdict, id - 1) ->
+            false,
         _ -> {
-            let step: |lpir|::LoweredInst = program.insts[id - 1];
+            let step: |lpir|::LoweredInst = |lpir|::insts_at(program, id - 1);
             let left: u64 = step.arg_a as u64;
             let right: u64 = step.arg_b as u64;
             transition {

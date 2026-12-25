@@ -21,7 +21,7 @@ machine collect_contracts(
     transition slot < limit && |cverdict|::is_ok(verdict) {
         false -> {},
         true -> {
-            workspace.contracts[slot] = summarize(program, (slot + 1) as u32, verdict);
+            |check_workspace|::set_contracts(workspace, slot, summarize(program, (slot + 1) as u32, verdict));
             collect_contracts(program, workspace, slot + 1, limit, verdict)
         }
     }
@@ -116,7 +116,7 @@ machine collect_contracts(
                     guaranteed: guaranteed
                 },
             false -> {
-                let row: |lpir|::LoweredCrashRoute = program.crash_routes[slot_one_based - 1u64];
+                let row: |lpir|::LoweredCrashRoute = |lpir|::crash_routes_at(program, slot_one_based - 1u64);
                 rows[count] = |s6_crash|::CrashRouteRow {
                     cause: row.cause as u64,
                     is_unconditional: row.unconditional,
@@ -149,7 +149,7 @@ machine collect_contracts(
                     guaranteed: guaranteed
                 },
             true -> {
-                let row: |lpir|::LoweredCrashRoute = program.crash_routes[index];
+                let row: |lpir|::LoweredCrashRoute = |lpir|::crash_routes_at(program, index);
                 transition {
                     row.machine_id == 0 || row.machine_id > program.machine_count || (row.cause != |lpir|::CRASH_TRAP && row.cause != |lpir|::CRASH_ABORT) -> {
                         |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH, row.machine_id, 0, 0, row.cause);
@@ -176,7 +176,7 @@ machine contract_for(
 ) -> |check_workspace|::CrashContract {
     let index: u64 = machine_id as u64;
     match index > 0 && index <= |lpir|::MAX_LOWERED_MACHINES {
-        true -> workspace.contracts[index - 1],
+        true -> |check_workspace|::contracts_at(workspace, index - 1),
         false -> |check_workspace|::CrashContract { .. }
     }
 }

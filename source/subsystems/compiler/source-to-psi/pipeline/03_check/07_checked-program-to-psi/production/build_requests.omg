@@ -70,8 +70,8 @@ public data Companions {
     roots: |roots|::Bindings;
     providers: |providers|::Bindings;
     groups: |groups|::Bindings;
-    service_names: |symbols|::NamePool;
-    native_names: |symbols|::NamePool;
+    service_names: |roots|::CompanionNames;
+    native_names: |roots|::CompanionNames;
     count: u64;
     // Each call consumes a published operation. Only registrations
     // also need a descriptor in the host's dependency table.
@@ -93,8 +93,10 @@ machine has_build_role(
         kind == |types|::TY_KIND_GENERIC_INSTANCE && (!|types|::valid_data_application(typed, ty) || |types|::type_data_c(@typed.pool, ty) != 0) -> false,
         symbol == 0 || symbol > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> false,
         _ ->
-            |symbols|::build_prelude_data_at(resolved, slot) && resolved.symbol_kind[slot] == |symbols|::KIND_DATA && resolved.symbol_parent[slot] == |symbols|::ROOT_SYMBOL
-                && |symbols|::build_role_at(resolved, slot) == role
+            |symbols|::build_prelude_data_at(resolved, slot) && |symbols|::symbol_kind_at(resolved, slot) == |symbols|::KIND_DATA && |symbols|::symbol_parent_at(
+                resolved,
+                slot
+            ) == |symbols|::ROOT_SYMBOL && |symbols|::build_role_at(resolved, slot) == role
     }
 }
 
@@ -134,7 +136,7 @@ public machine selected_requirement(
         occurrence == 0 || at >= typed.selection_count || at >= typed.selections.length -> Requirement::Invalid,
         resolved.selection_protocol == 0 || resolved.selection_receiver == 0 -> Requirement::Invalid,
         _ -> {
-            let row: |types|::BuildSelection = typed.selections[at];
+            let row: |types|::BuildSelection = |lowered|::selection_at(typed, at);
             let owner: u32 = row.requirement_symbol;
             let index: u64 = (owner as u64) -| 1;
             let installed: bool8 = match row.receiver {
@@ -157,9 +159,9 @@ public machine selected_requirement(
                     Requirement::ServiceExclusion,
                 owner == 0 && representation -> Requirement::RepresentationSelection,
                 owner == 0 || owner > resolved.symbol_count || index >= |symbols|::MAX_SYMBOLS -> Requirement::Invalid,
-                resolved.symbol_kind[index] != |symbols|::KIND_TRAIT || !|symbols|::symbol_flag_at(resolved, index, |symbols|::PUB_FLAG_IS_BOUNDARY_TRAIT) ->
+                |symbols|::symbol_kind_at(resolved, index) != |symbols|::KIND_TRAIT || !|symbols|::symbol_flag_at(resolved, index, |symbols|::PUB_FLAG_IS_BOUNDARY_TRAIT) ->
                     Requirement::Invalid,
-                resolved.parameter_count[index] != 0 || |symbols|::lifetime_count_at(resolved, index) != 0 -> Requirement::Invalid,
+                |symbols|::parameter_count_at(resolved, index) != 0 || |symbols|::lifetime_count_at(resolved, index) != 0 -> Requirement::Invalid,
                 row.route.operation == |ops|::BUILD_OP_SERVICE_DESCRIPTION && row.protocol == |ops|::SEL_PROTO_DESCRIBE_SERVICE ->
                     Requirement::Service { symbol: owner },
                 row.route.operation == |ops|::BUILD_OP_SERVICE_AUDIT && row.protocol == |ops|::SEL_PROTO_SELECT -> Requirement::ServiceAudit,
@@ -185,13 +187,13 @@ public machine product_service(
     typed: @|types|::LoweredTypes,
     occurrence: u32,
     prepare: bool8,
-    names: @mutable |symbols|::NamePool
+    names: @mutable |roots|::CompanionNames
 ) -> Request {
     let at: u64 = occurrence as u64;
     transition {
         at == 0 || at > typed.selection_count || at > typed.selections.length -> Request::Unsupported,
         _ -> {
-            mutable saved: |types|::ProductOperands = typed.selections[at - 1].operands;
+            mutable saved: |types|::ProductOperands = |lowered|::selection_at(typed, at - 1).operands;
             transition {
                 saved.source_span.span.start >= saved.source_span.span.end || saved.source_span.span.end >= saved.subject.written.start -> Request::Unsupported,
                 saved.subject.written.start >= saved.subject.written.end || saved.provider.name != 0 -> Request::Unsupported,
@@ -212,13 +214,13 @@ public machine boundary_acceptance(
     typed: @|types|::LoweredTypes,
     occurrence: u32,
     prepare: bool8,
-    names: @mutable |symbols|::NamePool
+    names: @mutable |roots|::CompanionNames
 ) -> Request {
     let at: u64 = occurrence as u64;
     transition {
         at == 0 || at > typed.selection_count || at > typed.selections.length -> Request::Unsupported,
         _ -> {
-            mutable saved: |types|::ProductOperands = typed.selections[at - 1].operands;
+            mutable saved: |types|::ProductOperands = |lowered|::selection_at(typed, at - 1).operands;
             transition {
                 saved.source_span.span.start >= saved.source_span.span.end || saved.source_span.span.end >= saved.subject.written.start -> Request::Unsupported,
                 saved.subject.written.start >= saved.subject.written.end || saved.provider.name != 0 -> Request::Unsupported,
@@ -239,13 +241,13 @@ public machine service_audit(
     typed: @|types|::LoweredTypes,
     occurrence: u32,
     prepare: bool8,
-    names: @mutable |symbols|::NamePool
+    names: @mutable |roots|::CompanionNames
 ) -> Request {
     let at: u64 = occurrence as u64;
     transition {
         at == 0 || at > typed.selection_count || at > typed.selections.length -> Request::Unsupported,
         _ -> {
-            mutable saved: |types|::ProductOperands = typed.selections[at - 1].operands;
+            mutable saved: |types|::ProductOperands = |lowered|::selection_at(typed, at - 1).operands;
             transition {
                 saved.source_span.span.start >= saved.source_span.span.end || saved.source_span.span.end >= saved.subject.written.start -> Request::Unsupported,
                 saved.subject.written.start >= saved.subject.written.end || saved.provider.name != 0 -> Request::Unsupported,
@@ -266,13 +268,13 @@ public machine service_exclusion(
     typed: @|types|::LoweredTypes,
     occurrence: u32,
     prepare: bool8,
-    names: @mutable |symbols|::NamePool
+    names: @mutable |roots|::CompanionNames
 ) -> Request {
     let at: u64 = occurrence as u64;
     transition {
         at == 0 || at > typed.selection_count || at > typed.selections.length -> Request::Unsupported,
         _ -> {
-            mutable saved: |types|::ProductOperands = typed.selections[at - 1].operands;
+            mutable saved: |types|::ProductOperands = |lowered|::selection_at(typed, at - 1).operands;
             transition {
                 saved.source_span.span.start >= saved.source_span.span.end || saved.source_span.span.end >= saved.subject.written.start -> Request::Unsupported,
                 saved.subject.written.start >= saved.subject.written.end || saved.provider.name != 0 -> Request::Unsupported,
@@ -293,13 +295,13 @@ public machine representation_selection(
     typed: @|types|::LoweredTypes,
     occurrence: u32,
     prepare: bool8,
-    names: @mutable |symbols|::NamePool
+    names: @mutable |roots|::CompanionNames
 ) -> Request {
     let at: u64 = occurrence as u64;
     transition {
         at == 0 || at > typed.selection_count || at > typed.selections.length -> Request::Unsupported,
         _ -> {
-            mutable saved: |types|::ProductOperands = typed.selections[at - 1].operands;
+            mutable saved: |types|::ProductOperands = |lowered|::selection_at(typed, at - 1).operands;
             transition {
                 saved.source_span.span.start >= saved.source_span.span.end || saved.source_span.span.end >= saved.subject.written.start -> Request::Unsupported,
                 saved.subject.written.start >= saved.subject.written.end || saved.subject.written.end >= saved.provider.written.start -> Request::Unsupported,
@@ -328,7 +330,7 @@ public machine path_binding(
     transition {
         id == 0 || id > typed.selection_count || id > typed.selections.length || resolved.selection_protocol == 0 || resolved.selection_receiver == 0 -> false,
         _ -> {
-            let row: |types|::BuildSelection = typed.selections[id - 1];
+            let row: |types|::BuildSelection = |lowered|::selection_at(typed, id - 1);
             let installed: bool8 = match row.receiver {
                 |types|::SelectionReceiver::Helper { symbol } -> symbol == resolved.selection_receiver,
                 _ -> false
@@ -358,7 +360,7 @@ public machine provider_action(
         id == 0 || id > typed.selection_count || id > typed.selections.length || resolved.selection_protocol == 0 || resolved.selection_receiver == 0 ->
             |providers|::Action::Absent,
         _ -> {
-            let row: |types|::BuildSelection = typed.selections[id - 1];
+            let row: |types|::BuildSelection = |lowered|::selection_at(typed, id - 1);
             let installed: bool8 = match row.receiver {
                 |types|::SelectionReceiver::Helper { symbol } -> symbol == resolved.selection_receiver,
                 _ -> false
@@ -401,7 +403,7 @@ public machine native_action(
     transition {
         id == 0 || id > typed.selection_count || id > typed.selections.length || resolved.selection_protocol == 0 || resolved.selection_receiver == 0 -> absent,
         _ -> {
-            let row: |types|::BuildSelection = typed.selections[id - 1];
+            let row: |types|::BuildSelection = |lowered|::selection_at(typed, id - 1);
             let exporting: bool8 = row.route.operation == |ops|::BUILD_OP_NATIVE_EXPORT;
             let installed: bool8 = match row.receiver {
                 |types|::SelectionReceiver::Helper { symbol } -> symbol == resolved.selection_receiver,
@@ -496,24 +498,24 @@ machine applied_operand(
         row.commit == 0 || id >= typed.boundary_applications.length || |types|::type_kind(@typed.pool, signature) != |types|::TY_KIND_MACHINE -> 0,
         |types|::type_data_c(@typed.pool, signature) != |types|::TYPE_UNIT || (targeted && count != 3) || (!targeted && count != 2) -> 0,
         argument_at >= (typed.pool.args_count as u64) || argument_at >= typed.pool.args.length -> 0,
-        typed.pool.args[first] != |types|::TYPE_U64 || (targeted && typed.pool.args[next] != |types|::TYPE_U64) -> 0,
+        |lowered|::pool_arg_at(@typed.pool, first) != |types|::TYPE_U64 || (targeted && |lowered|::pool_arg_at(@typed.pool, next) != |types|::TYPE_U64) -> 0,
         _ -> {
-            let app: |types|::BoundaryApplication = typed.boundary_applications[id];
+            let app: |types|::BoundaryApplication = |lowered|::boundary_application_at(typed, id);
             let args: u32 = app.member_arguments;
             let at: u64 = |types|::type_data_b(@typed.pool, args) as u64;
             let member: u64 = app.symbol as u64;
             let slot: u64 = member -| 1;
-            let argument: u32 = typed.pool.args[argument_at];
+            let argument: u32 = |lowered|::pool_arg_at(@typed.pool, argument_at);
             transition {
                 member == 0 || member >(resolved.symbol_count as u64) || slot >= |symbols|::MAX_SYMBOLS || slot >= |lowered|::MAX_SYMBOLS -> 0,
-                resolved.symbol_kind[slot] != |symbols|::KIND_STATE || resolved.symbol_parent[slot] != resolved.selection_protocol || |lowered|::boundary_owner_at(typed, slot) != resolved.selection_protocol ->
+                |symbols|::symbol_kind_at(resolved, slot) != |symbols|::KIND_STATE || |symbols|::symbol_parent_at(resolved, slot) != resolved.selection_protocol || |lowered|::boundary_owner_at(typed, slot) != resolved.selection_protocol ->
                     0,
                 !|symbols|::matches_protocol(resolved, slot, row.protocol) -> 0,
-                resolved.parameter_count[slot] != 1 || |symbols|::lifetime_count_at(resolved, slot) != 0 -> 0,
+                |symbols|::parameter_count_at(resolved, slot) != 1 || |symbols|::lifetime_count_at(resolved, slot) != 0 -> 0,
                 app.receiver != 0 || |types|::type_kind(@typed.pool, args) != |types|::TY_KIND_GENERIC_INSTANCE || |types|::type_data_a(@typed.pool, args) != app.symbol ->
                     0,
                 args == 0 || |types|::type_data_c(@typed.pool, args) != 1 || at >= typed.pool.args.length || at >= (typed.pool.args_count as u64) -> 0,
-                typed.pool.args[at] != argument -> 0,
+                |lowered|::pool_arg_at(@typed.pool, at) != argument -> 0,
                 _ -> argument
             }
         }
@@ -533,7 +535,7 @@ public machine test_group(
     transition {
         id == 0 || id > typed.selection_count || id > typed.selections.length || resolved.selection_protocol == 0 -> false,
         _ -> {
-            let row: |types|::BuildSelection = typed.selections[id - 1];
+            let row: |types|::BuildSelection = |lowered|::selection_at(typed, id - 1);
             transition {
                 row.route.kind != |symbols|::CALL_PRODUCT || row.route.operation != |ops|::BUILD_OP_TEST_GROUP_REGISTRATION -> false,
                 row.protocol != |ops|::SEL_PROTO_REGISTER_TEST_GROUP || !row.test_operands_valid -> false,
@@ -567,12 +569,12 @@ machine selection_member(
         |types|::type_kind(@typed.pool, signature) != |types|::TY_KIND_MACHINE || |types|::type_data_b(@typed.pool, signature) != 1 -> false,
         first >= typed.pool.args.length || first >= (typed.pool.args_count as u64) -> false,
         _ -> {
-            let member: u32 = typed.boundary_applications[id - 1].symbol;
+            let member: u32 = |lowered|::boundary_application_at(typed, id - 1).symbol;
             let slot: u64 = (member as u64) -| 1;
-            let argument: u32 = typed.pool.args[first];
+            let argument: u32 = |lowered|::pool_arg_at(@typed.pool, first);
             transition {
                 member == 0 || member > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= |lowered|::MAX_SYMBOLS -> false,
-                resolved.symbol_kind[slot] != |symbols|::KIND_STATE || resolved.symbol_parent[slot] != resolved.selection_protocol || |lowered|::boundary_owner_at(typed, slot) != resolved.selection_protocol ->
+                |symbols|::symbol_kind_at(resolved, slot) != |symbols|::KIND_STATE || |symbols|::symbol_parent_at(resolved, slot) != resolved.selection_protocol || |lowered|::boundary_owner_at(typed, slot) != resolved.selection_protocol ->
                     false,
                 !|symbols|::matches_protocol(resolved, slot, protocol) -> false,
                 protocol == |ops|::SEL_PROTO_PREPARE_TESTS ->
@@ -611,14 +613,15 @@ public machine classify(
     let limit: u64 = typed.pool.args_count as u64;
     transition {
         member == 0 || member > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= |lowered|::MAX_SYMBOLS -> Request::Unsupported,
-        resolved.symbol_kind[slot] != |symbols|::KIND_STATE -> Request::Unsupported,
+        |symbols|::symbol_kind_at(resolved, slot) != |symbols|::KIND_STATE -> Request::Unsupported,
         |types|::type_kind(@typed.pool, signature) != |types|::TY_KIND_MACHINE -> Request::Unsupported,
-        filesystem_owner != 0 && resolved.symbol_parent[slot] == filesystem_owner && |lowered|::boundary_owner_at(typed, slot) == filesystem_owner -> {
+        filesystem_owner != 0 && |symbols|::symbol_parent_at(resolved, slot) == filesystem_owner && |lowered|::boundary_owner_at(typed, slot) == filesystem_owner -> {
             transition {
                 count == 0 || first > limit || count > limit - first || first > typed.pool.args.length || count > typed.pool.args.length - first ->
                     Request::Unsupported,
                 _ -> {
-                    let formals: @[u32] = @typed.pool.args[first..first + count];
+                    let pool_args_s: @[u32] = |lowered|::pool_args_slice(@typed.pool);
+                    let formals: @[u32] = @pool_args_s[first..first + count];
                     let plan: u32 = shared(@typed.pool, formals[0]);
                     transition {
                         !has_build_role(resolved, typed, plan, |types|::ROLE_BUILD_PLAN) || |types|::type_data_a(@typed.pool, plan) != resolved.build_plan ->
@@ -634,7 +637,7 @@ public machine classify(
                 }
             }
         },
-        request_owner == 0 || resolved.symbol_parent[slot] != request_owner || |lowered|::boundary_owner_at(typed, slot) != request_owner ->
+        request_owner == 0 || |symbols|::symbol_parent_at(resolved, slot) != request_owner || |lowered|::boundary_owner_at(typed, slot) != request_owner ->
             Request::Unsupported,
         count == 0 ->
             match role in |lowered|::RequestMember::InheritNetwork && has_build_role(resolved, typed, result, |types|::ROLE_DEPENDENCY_OPTIONS) {
@@ -643,7 +646,8 @@ public machine classify(
             },
         first > limit || count > limit - first || first > typed.pool.args.length || count > typed.pool.args.length - first -> Request::Unsupported,
         _ -> {
-            let formals: @[u32] = @typed.pool.args[first..first + count];
+            let pool_args_s: @[u32] = |lowered|::pool_args_slice(@typed.pool);
+            let formals: @[u32] = @pool_args_s[first..first + count];
             let plan: u32 = shared(@typed.pool, formals[0]);
             transition {
                 result == |types|::TYPE_UNIT && settings_loan(resolved, typed, formals[0]) -> group_setting(typed, role, @formals[1..]),

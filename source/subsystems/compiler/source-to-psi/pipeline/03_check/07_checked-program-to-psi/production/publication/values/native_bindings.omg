@@ -17,12 +17,14 @@ public machine collect_published_native_bindings(
     $used = 0;
     let length: u64 = program.native_binding_bytes_used;
     mutable count: u64 = 0;
+    let nb_s: @[|lowered_ir|::NativeBinding] = |lowered_ir|::native_bindings_slice(program);
+    let nb_bytes_s: @[u8] = |lowered_ir|::native_binding_bytes_slice(program);
     transition {
-        program.native_binding_count > program.native_bindings.length || length > program.native_binding_bytes.length || length > bytes.length -> false,
-        !collect(@program.native_bindings[..program.native_binding_count], typed, applications, output_rows, @mutable count, length, 0) -> false,
+        program.native_binding_count > nb_s.length || length > nb_bytes_s.length || length > bytes.length -> false,
+        !collect(@nb_s[..program.native_binding_count], typed, applications, output_rows, @mutable count, length, 0) -> false,
         count == 0 -> true,
         _ -> {
-            copy_names(@program.native_binding_bytes[..length], bytes, 0);
+            copy_names(@nb_bytes_s[..length], bytes, 0);
             $used = length;
             $output_count = count;
             true
@@ -64,7 +66,7 @@ public machine collect_published_native_bindings(
                 transition {
                     application_id == 0 || application_id > typed.boundary_count || slot >= typed.boundary_applications.length -> false,
                     _ -> {
-                        let application: |typed_table|::BoundaryApplication = typed.boundary_applications[slot];
+                        let application: |typed_table|::BoundaryApplication = |typed_table|::boundary_application_at(typed, slot);
                         let position: u64 = find_member(rows, application.symbol, 0);
                         transition {
                             position < rows.length && ($count >= output.length || !publish_binding(rows[position], length, typed, application.signature, index + 1, @mutable output[$count])) ->
@@ -154,7 +156,10 @@ machine parameter_kinds(
         |typed_table|::type_kind(@typed.pool, signature) != |typed_table|::TY_KIND_MACHINE -> 9u64,
         end < start || end > typed.pool.args.length || end > available || available > typed.pool.args.length || end - start != count || end - start > kinds.length ->
             9u64,
-        _ -> fill(@typed.pool, @typed.pool.args[start..end], kinds, 0)
+        _ -> {
+            let pool_args_s: @[u32] = |typed_table|::pool_args_slice(@typed.pool);
+            fill(@typed.pool, @pool_args_s[start..end], kinds, 0)
+        }
     }
 
     machine fill(

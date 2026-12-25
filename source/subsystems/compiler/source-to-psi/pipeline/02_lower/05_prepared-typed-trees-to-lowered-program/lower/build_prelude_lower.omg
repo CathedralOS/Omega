@@ -14,7 +14,8 @@ public machine is_synthetic_build_prelude_constant(
     transition {
         !|rside|::module_in_build_scope_get(resolved, 0) || resolved.build_plan == |rside|::SYMBOL_NONE -> false,
         sym == |rside|::SYMBOL_NONE || slot >= |rside|::MAX_SYMBOLS -> false,
-        |rside|::symbol_kind_get(resolved, slot) != |rside|::KIND_CONSTANT || |rside|::symbol_decl_index_get(resolved, slot) != |rside|::NO_ROOT_DECLARATION -> false,
+        |rside|::symbol_kind_get(resolved, slot) != |rside|::KIND_CONSTANT || |rside|::symbol_decl_index_get(resolved, slot) != |rside|::NO_ROOT_DECLARATION ->
+            false,
         |tside|::type_kind(@typed.pool, expr_ty) != |tside|::TY_KIND_DATA -> false,
         _ -> {
             let data_sym: u32 = |tside|::type_data_a(@typed.pool, expr_ty);
@@ -68,7 +69,8 @@ machine is_synthetic_build_prelude_machine(
     transition {
         !|rside|::module_in_build_scope_get(resolved, 0) || resolved.build_plan == |rside|::SYMBOL_NONE -> false,
         sym == |rside|::SYMBOL_NONE || slot >= |rside|::MAX_SYMBOLS || slot >= prepared.sym_flags.length -> false,
-        |rside|::symbol_kind_get(resolved, slot) != |rside|::KIND_MACHINE || |rside|::symbol_decl_index_get(resolved, slot) != |rside|::NO_ROOT_DECLARATION -> false,
+        |rside|::symbol_kind_get(resolved, slot) != |rside|::KIND_MACHINE || |rside|::symbol_decl_index_get(resolved, slot) != |rside|::NO_ROOT_DECLARATION ->
+            false,
         _ -> (|pside|::sym_flags_get(prepared, slot) & |pside|::SYM_FLAG_BODYLESS) != 0u8
     }
 }
@@ -186,18 +188,19 @@ public machine ensure_called_prelude_machines(
                         let field_first: u64 = program.field_count;
                         append_fields(resolved, typed, child, |rside|::next_child_symbol(resolved, child, |rside|::SYMBOL_NONE), resolved.symbol_count, program);
                         let field_count: u64 = program.field_count -| field_first;
-                        let case_slot: u64 = program.case_count;
-                        match case_slot < program.cases.length && field_first <= 4294967295u64 && field_count <= 4294967295u64 {
+                        match field_first <= 4294967295u64 && field_count <= 4294967295u64 {
                             true -> {
-                                program.cases[case_slot] = |lpir|::SourceCase {
-                                    symbol: child,
-                                    first: field_first as u32,
-                                    count: field_count as u32,
-                                    explicit_identity: false,
-                                    identity: 0u64,
-                                    has_retired: false
-                                };
-                                program.case_count = case_slot + 1u64;
+                                _ = |lpir|::append_case(
+                                    program,
+                                    |lpir|::SourceCase {
+                                        symbol: child,
+                                        first: field_first as u32,
+                                        count: field_count as u32,
+                                        explicit_identity: false,
+                                        identity: 0u64,
+                                        has_retired: false
+                                    }
+                                );
                             },
                             false -> {}
                         };
@@ -225,21 +228,17 @@ public machine ensure_called_prelude_machines(
                 match |rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_FIELD {
                     true -> {
                         let field_ty: u32 = |tside|::sym_types_get(typed, slot);
-                        let fslot: u64 = program.field_count;
-                        match fslot < program.fields.length {
-                            true -> {
-                                program.fields[fslot] = |lpir|::SourceField {
-                                    symbol: child,
-                                    type_id: field_ty,
-                                    erased: false,
-                                    permits_payload_default: false,
-                                    explicit_identity: false,
-                                    identity: 0u64
-                                };
-                                program.field_count = fslot + 1u64;
-                            },
-                            false -> {}
-                        };
+                        _ = |lpir|::append_field(
+                            program,
+                            |lpir|::SourceField {
+                                symbol: child,
+                                type_id: field_ty,
+                                erased: false,
+                                permits_payload_default: false,
+                                explicit_identity: false,
+                                identity: 0u64
+                            }
+                        );
                     },
                     false -> {}
                 };
@@ -256,12 +255,12 @@ public machine ensure_called_prelude_machines(
         limit: u64,
         program: @mutable |lpir|::LoweredProgram
     )
-        requires index <= limit && limit <= program.insts.length
+        requires index <= limit
         terminates by limit - index {
         transition index == limit || !|lpir|::is_ok(program) {
             true -> {},
             false -> {
-                let inst: |lpir|::LoweredInst = program.insts[index];
+                let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, index);
                 match inst.op == |lpir|::OP_CALL && inst.arg_a != |pside|::SPEC_NONE {
                     true -> ensure_prelude_stub(resolved, typed, prepared, inst.arg_a, program),
                     false -> {}
@@ -375,7 +374,10 @@ public machine ensure_called_prelude_machines(
         program: @mutable |lpir|::LoweredProgram
     ) -> u32 {
         let kind: u8 = |tside|::type_kind(@typed.pool, ret_ty);
-        let first_param_matches: bool8 = param_count > 0u32 && first_param_val != |lpir|::VALUE_NONE && param_base < typed.pool.args.length && |tside|::pool_args_get(@typed.pool, param_base) == ret_ty;
+        let first_param_matches: bool8 = param_count > 0u32 && first_param_val != |lpir|::VALUE_NONE && param_base < typed.pool.args.length && |tside|::pool_args_get(
+            @typed.pool,
+            param_base
+        ) == ret_ty;
         match {
             ret_ty == |tside|::TYPE_NONE || ret_ty == |tside|::TYPE_UNIT -> |lpir|::VALUE_NONE,
             first_param_matches -> first_param_val,

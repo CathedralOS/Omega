@@ -52,13 +52,13 @@ machine emit_selected_element(
         _ -> {
             let destination: |projection|::Place = workspace.value_places[root];
             let place: u64 = |projection|::projected_root(@workspace.input, destination, @mutable path);
-            let base: |lowered_ir|::LoweredInst = program.insts[root];
+            let base: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, root);
             let borrowed: bool8 = (destination.access == |declaration|::ACCESS_MUTABLE_BORROW || destination.access == |declaration|::ACCESS_WRITE_ONLY_BORROW)
                 && |typed_table|::type_kind(@typed.pool, base.type_id as u32) == |typed_table|::TY_KIND_REFERENCE && (|typed_table|::type_data_b(
                 @typed.pool,
                 base.type_id as u32
             ) == |typed_table|::REF_ACCESS_MUTABLE || |typed_table|::type_data_b(@typed.pool, base.type_id as u32) == |typed_table|::REF_ACCESS_WRITE_ONLY);
-            let inst: |lowered_ir|::LoweredInst = program.insts[slot];
+            let inst: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, slot);
             let segment: u64 = workspace.input.path_seg_count;
             transition {
                 place == 0 -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
@@ -144,19 +144,19 @@ machine emit_array_access(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
 ) -> |block_state|::MachineBlockState
     requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
-    let inst: |lowered_ir|::LoweredInst = program.insts[slot];
+    let inst: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, slot);
     let left: u64 = inst.arg_a as u64;
     let right: u64 = inst.arg_b as u64;
     let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
     transition {
         left == 0 || left > slot || right == 0 || right > slot -> invalid,
         _ -> {
-            let collection: u32 = |typed_table|::reference_carrier(@typed.pool, program.insts[left - 1].type_id as u32);
+            let collection: u32 = |typed_table|::reference_carrier(@typed.pool, |lowered_ir|::insts_at(program, left - 1).type_id as u32);
             let structural_element: bool8 = |projection|::nominal(@typed.pool, inst.type_id as u32) || |typed_table|::type_kind(
                 @typed.pool,
                 inst.type_id as u32
             ) == |typed_table|::TY_KIND_ARRAY;
-            let index: |lowered_ir|::LoweredInst = program.insts[right - 1];
+            let index: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, right - 1);
             let extent: u64 = match |typed_table|::array_length(@typed.pool, collection) {
                 |typed_table|::FixedArrayLength::Literal { value } -> value,
                 _ -> 0

@@ -55,7 +55,7 @@ machine translate_machine_blocks(
             transition workspace.input.blocks.count >= |scalar_body|::MAX_BLOCKS || source_offset >= block_count || source_offset >= |scalar_body|::MAX_BLOCKS {
                 true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
                 false -> {
-                    let lowered_block: |lowered_ir|::LoweredBlock = program.blocks[block_start + source_offset];
+                    let lowered_block: |lowered_ir|::LoweredBlock = |lowered_ir|::blocks_at(program, block_start + source_offset);
                     let source_first_op: u64 = workspace.input.op_count;
                     mutable roots: |cleanup|::BlockRoots = |cleanup|::enter(
                         @mutable workspace.ownership,
@@ -104,7 +104,10 @@ machine translate_machine_blocks(
                     };
                     let ops_state: |block_state|::MachineBlockState = start;
                     let output_block_slot: u64 = workspace.input.blocks.count;
-                    match inst_count != 0 && inst_base < program.insts.length && inst_base < workspace.value_places.length && program.insts[inst_base].op == |lowered_ir|::OP_BLOCK_PARAM {
+                    match inst_count != 0 && inst_base < program.insts.length && inst_base < workspace.value_places.length && |lowered_ir|::insts_at(
+                            program,
+                            inst_base
+                        ).op == |lowered_ir|::OP_BLOCK_PARAM {
                         true -> {
                             let dirty_joins: u64 = match workspace.dirty_join_place_count <= workspace.join_moved.length {
                                 true -> workspace.dirty_join_place_count,
@@ -121,7 +124,7 @@ machine translate_machine_blocks(
                     transition {
                         ops_state.error_code != |publisher|::CANONICAL_PUB_OK -> ops_state,
                         output_block_slot >= |scalar_body|::MAX_BLOCKS -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
-                        inst_count != 0 && inst_base < program.insts.length && inst_base < workspace.value_places.length && program.insts[inst_base].op == |lowered_ir|::OP_BLOCK_PARAM && !|joins|::receive(@mutable workspace.input, state.first_block, output_block_slot, workspace.value_places[inst_base], @mutable roots, @mutable workspace.join_moved) ->
+                        inst_count != 0 && inst_base < program.insts.length && inst_base < workspace.value_places.length && |lowered_ir|::insts_at(program, inst_base).op == |lowered_ir|::OP_BLOCK_PARAM && !|joins|::receive(@mutable workspace.input, state.first_block, output_block_slot, workspace.value_places[inst_base], @mutable roots, @mutable workspace.join_moved) ->
                             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
                         _ -> {
                             let first_op: u64 = ops_state.segment_op;
@@ -204,7 +207,10 @@ machine translate_machine_blocks(
                                             ),
                                         unit ->
                                             source == |lowered_ir|::VALUE_NONE || |value_bindings|::is_unit_scalar(ty) || ((source as u64) <= program.insts.length
-                                                && |typed_table|::is_erased_data_type(typed, program.insts[(source as u64) -| 1].type_id as u32)),
+                                                && |typed_table|::is_erased_data_type(
+                                                typed,
+                                                |lowered_ir|::insts_at(program, (source as u64) -| 1).type_id as u32
+                                            )),
                                         _ -> value != 0 && |scalar_body|::same_type(ty, shape.carrier)
                                     };
                                     transition valid && |cleanup|::return_discards(

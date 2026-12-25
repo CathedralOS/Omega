@@ -1,3 +1,4 @@
+use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
 // Each native operand is a deferred Product declaration. Its local alias
 // belongs to the Build page that executed bind_native. Project only one
 // request here. Checking the selected requirement is a later Product step.
@@ -13,7 +14,6 @@ use {compiler_foundation}/language-core/core_vocabulary.omg as vocabulary;
 use {source_admission}/custody.omg;
 use {compiler_facade}/source/source_imports.omg as imports;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {lowered_program_names}/publication_facts.omg as facts;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
 
@@ -61,7 +61,7 @@ machine current(
                         actual.operand.source_span,
                         expected.operand.source_span
                     ) && actual.operand.subject.written.start == expected.operand.subject.written.start && actual.operand.subject.written.end == expected.operand.subject.written.end
-                        && |facts|::matches_text(@session.host.native_bindings.names, expected.operand.subject.name, path)
+                        && |companion_names|::matches_text(@session.host.native_bindings.names, expected.operand.subject.name, path)
                 }
             }
         }

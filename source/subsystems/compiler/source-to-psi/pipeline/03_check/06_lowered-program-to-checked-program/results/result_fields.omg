@@ -18,9 +18,10 @@ public machine proves(
     block: |ir|::LoweredBlock
 ) -> bool8 {
     transition {
-        owner >= program.machines.length || owner >= program.result_binary.length -> false,
+        owner >= program.machines.length || owner >= program.machine_meta.length -> false,
         !proves_embedding(program, facts, owner, block) -> false,
-        program.result_binary[owner].left != 0 && !proves_binary(program, facts, program.machines[owner], block, program.result_binary[owner]) -> false,
+        |ir|::result_binary_at(program, owner).left != 0 && !proves_binary(program, facts, |ir|::machines_at(program, owner), block, |ir|::result_binary_at(program, owner)) ->
+            false,
         _ -> proves_all_field_identities(program, facts, verdict, workspace, machine_idx, block_local_slot, owner, block, 0u64)
     }
 
@@ -35,13 +36,13 @@ public machine proves(
         block: |ir|::LoweredBlock,
         index: u64
     ) -> bool8
-        requires index <= |ir|::MAX_RESULT_FIELD_IDENTITIES
-        terminates by |ir|::MAX_RESULT_FIELD_IDENTITIES - index {
+        requires index <= program.result_field_identities.length
+        terminates by program.result_field_identities.length - index {
         transition {
             index >= program.result_field_identity_count || index >= program.result_field_identities.length -> true,
-            program.result_field_identities[index].owner != owner ->
+            |ir|::result_field_identities_at(program, index).owner != owner ->
                 proves_all_field_identities(program, facts, verdict, workspace, machine_idx, block_local_slot, owner, block, index + 1u64),
-            proves_one_field_identity(program, facts, owner, block, program.result_field_identities[index]) || |embed_equations|::proves_result_field_identity(program, facts, verdict, workspace, machine_idx, block_local_slot, block.term_val_a, program.result_field_identities[index]) ->
+            proves_one_field_identity(program, facts, owner, block, |ir|::result_field_identities_at(program, index)) || |embed_equations|::proves_result_field_identity(program, facts, verdict, workspace, machine_idx, block_local_slot, block.term_val_a, |ir|::result_field_identities_at(program, index)) ->
                 proves_all_field_identities(program, facts, verdict, workspace, machine_idx, block_local_slot, owner, block, index + 1u64),
             _ -> false
         }
@@ -61,18 +62,18 @@ public machine proves(
             end == 0 || end > program.insts.length || end >(program.inst_count as u64) || end <= start || start + (block.inst_count as u64) != end -> false,
             _ -> {
                 let parameter: u64 = goal.parameter as u64;
-                let row: |ir|::LoweredMachine = program.machines[owner];
+                let row: |ir|::LoweredMachine = |ir|::machines_at(program, owner);
                 let first: u64 = row.param_start as u64;
                 let return_kind: u8 = |types|::type_kind(@facts.pool, row.return_type);
                 transition {
                     parameter == 0 || parameter <= first || parameter > first + (row.param_count as u64) || parameter > program.locals.length || parameter >(program.local_count as u64) ->
                         false,
-                    !program.locals[parameter - 1].is_param -> false,
+                    !|ir|::locals_at(program, parameter - 1).is_param -> false,
                     goal.result_is_length -> proves_slice_length_identity(program, facts, row, start, end, goal),
-                    program.locals[parameter - 1].is_mutable -> false,
+                    |ir|::locals_at(program, parameter - 1).is_mutable -> false,
                     return_kind != |types|::TY_KIND_DATA && return_kind != |types|::TY_KIND_GENERIC_INSTANCE -> false,
                     _ -> {
-                        let last: |ir|::LoweredInst = program.insts[end - 1];
+                        let last: |ir|::LoweredInst = |ir|::insts_at(program, end - 1);
                         transition {
                             !|types|::types_compatible(@facts.pool, row.return_type, last.type_id as u32) -> false,
                             last.op == |ir|::OP_STRUCT_INIT ->
@@ -116,7 +117,7 @@ machine definition(
     transition value == 0 || value <= start || value > program.insts.length || value >(program.inst_count as u64) {
         true -> 0,
         false -> {
-            let inst: |ir|::LoweredInst = program.insts[value - 1];
+            let inst: |ir|::LoweredInst = |ir|::insts_at(program, value - 1);
             let previous: u64 = inst.arg_a as u64;
             transition {
                 inst.type_id != carrier -> 0,
@@ -124,8 +125,8 @@ machine definition(
                     let local: u64 = inst.arg_a as u64;
                     transition {
                         local == 0 || local > program.locals.length || local > program.local_count -> 0,
-                        program.locals[local - 1].is_param -> value,
-                        program.locals[local - 1].is_mutable || program.locals[local - 1].type_id != carrier -> 0,
+                        |ir|::locals_at(program, local - 1).is_param -> value,
+                        |ir|::locals_at(program, local - 1).is_mutable || |ir|::locals_at(program, local - 1).type_id != carrier -> 0,
                         _ -> {
                             let source: u64 = scalar_initializer(program, start, value - 1, inst.arg_a, carrier);
                             transition source > start && source < value {
@@ -156,7 +157,7 @@ machine scalar_initializer(
     transition {
         before <= start || before > program.insts.length -> 0,
         _ -> {
-            let store: |ir|::LoweredInst = program.insts[before - 1];
+            let store: |ir|::LoweredInst = |ir|::insts_at(program, before - 1);
             transition {
                 store.op != |ir|::OP_STORE_LOCAL || store.arg_a != local -> scalar_initializer(program, start, before - 1, local, carrier),
                 store.type_id != carrier || (store.arg_b as u64) >= before -> 0,
@@ -180,10 +181,11 @@ machine reads_input(
     let at: u64 = definition(program, start, value as u64, carrier);
     transition {
         id == 0 || id <= first || id > first + (row.param_count as u64) || id > program.locals.length || id >(program.local_count as u64) -> false,
-        !program.locals[id - 1].is_param || program.locals[id - 1].is_mutable || program.locals[id - 1].type_id != carrier -> false,
+        !|ir|::locals_at(program, id - 1).is_param || |ir|::locals_at(program, id - 1).is_mutable || |ir|::locals_at(program, id - 1).type_id != carrier ->
+            false,
         (value as u64) >= before || at == 0 || at > program.insts.length -> false,
         _ -> {
-            let inst: |ir|::LoweredInst = program.insts[at - 1];
+            let inst: |ir|::LoweredInst = |ir|::insts_at(program, at - 1);
             (inst.op == |ir|::OP_PARAM || inst.op == |ir|::OP_LOAD_LOCAL) && inst.arg_a == parameter
         }
     }
@@ -204,8 +206,8 @@ machine proves_binary(
         at == 0 || at > program.insts.length || end > start + (block.inst_count as u64) || left == 0 || left > program.locals.length -> false,
         goal.op < |ir|::OP_ADD || goal.op > |ir|::OP_GE || goal.suffix > 3 -> false,
         _ -> {
-            let carrier: u32 = program.locals[left - 1].type_id as u32;
-            let inst: |ir|::LoweredInst = program.insts[at - 1];
+            let carrier: u32 = |ir|::locals_at(program, left - 1).type_id as u32;
+            let inst: |ir|::LoweredInst = |ir|::insts_at(program, at - 1);
             let result_ok: bool8 = match goal.op >= |ir|::OP_EQ {
                 true -> |types|::is_boolean_type(@facts.pool, row.return_type),
                 false -> carrier == row.return_type
@@ -218,13 +220,13 @@ machine proves_binary(
                         false -> false,
                         true -> {
                             let callee: u64 = target -1;
-                            let equation: |ir|::ResultBinary = program.result_binary[callee];
+                            let equation: |ir|::ResultBinary = |ir|::result_binary_at(program, callee);
                             // The callee must prove this same equation at every normal exit.
                             // Substitute the ordered argument snapshots, including repeated inputs.
-                            transition program.residual_ensures[callee] || equation.op != goal.op || equation.suffix != goal.suffix {
+                            transition |ir|::residual_ensures_at(program, callee) || equation.op != goal.op || equation.suffix != goal.suffix {
                                 true -> false,
                                 false -> {
-                                    let selected: |ir|::LoweredMachine = program.machines[callee];
+                                    let selected: |ir|::LoweredMachine = |ir|::machines_at(program, callee);
                                     let first: u32 = parameter_argument(program, selected, inst, at, equation.left);
                                     let second: u32 = parameter_argument(program, selected, inst, at, equation.right);
                                     reads_input(program, row, start, at, first, goal.left, carrier) && reads_input(
@@ -258,18 +260,18 @@ machine proves_embedding(
     let start: u64 = block.inst_start as u64;
     let end: u64 = block.term_val_a as u64;
     transition {
-        owner >= program.result_embeddings.length || owner >= program.machines.length -> false,
-        program.result_embeddings[owner] == 0 -> true,
+        owner >= program.machine_meta.length || owner >= program.machines.length -> false,
+        |ir|::result_embedding_at(program, owner) == 0 -> true,
         end == 0 || end > program.insts.length || end >(program.inst_count as u64) || end <= start || start + (block.inst_count as u64) != end -> false,
         _ -> {
-            let row: |ir|::LoweredMachine = program.machines[owner];
+            let row: |ir|::LoweredMachine = |ir|::machines_at(program, owner);
             let first: u64 = row.param_start as u64;
-            let parameter: u64 = program.result_embeddings[owner] as u64;
-            let last: |ir|::LoweredInst = program.insts[end - 1];
+            let parameter: u64 = |ir|::result_embedding_at(program, owner) as u64;
+            let last: |ir|::LoweredInst = |ir|::insts_at(program, end - 1);
             transition {
                 parameter == 0 || parameter <= first || parameter > first + (row.param_count as u64) || parameter > program.locals.length || parameter >(program.local_count as u64) ->
                     false,
-                !program.locals[parameter - 1].is_param || program.locals[parameter - 1].is_mutable -> false,
+                !|ir|::locals_at(program, parameter - 1).is_param || |ir|::locals_at(program, parameter - 1).is_mutable -> false,
                 _ -> last.type_id == row.return_type && returns_parameter(program, facts, start, end, parameter)
             }
         }
@@ -286,8 +288,8 @@ public machine embedded_argument(
     before: u64
 ) -> u32 {
     transition {
-        callee >= program.machines.length || callee >= (program.machine_count as u64) || program.residual_ensures[callee] -> 0,
-        _ -> parameter_argument(program, program.machines[callee], call, before, program.result_embeddings[callee])
+        callee >= program.machines.length || callee >= (program.machine_count as u64) || |ir|::residual_ensures_at(program, callee) -> 0,
+        _ -> parameter_argument(program, |ir|::machines_at(program, callee), call, before, |ir|::result_embedding_at(program, callee))
     }
 }
 
@@ -303,10 +305,10 @@ public machine parameter_argument(
     transition {
         call.op != |ir|::OP_CALL || call.arg_a != row.spec_id || call.type_id != row.return_type || call.imm_u64 != (row.param_count as u64) -> 0,
         parameter <= first || parameter > first + (row.param_count as u64) || parameter > program.locals.length || parameter >(program.local_count as u64) -> 0,
-        !program.locals[parameter - 1].is_param || program.locals[parameter - 1].is_mutable -> 0,
+        !|ir|::locals_at(program, parameter - 1).is_param || |ir|::locals_at(program, parameter - 1).is_mutable -> 0,
         _ -> {
             let position: u64 = (call.arg_b as u64) +| ((parameter - 1) - first);
-            actual_argument(program, position, before, program.locals[parameter - 1].type_id as u32)
+            actual_argument(program, position, before, |ir|::locals_at(program, parameter - 1).type_id as u32)
         }
     }
 }
@@ -320,11 +322,11 @@ machine actual_argument(
     transition position < (program.arg_count as u64) && position < program.args.length {
         false -> 0,
         true -> {
-            let actual: u32 = program.args[position];
+            let actual: u32 = |ir|::args_at(program, position);
             transition actual > 0 && ((actual - 1) as u64) < |ir|::MAX_LOWERED_INSTS && (actual as u64) < before {
                 false -> 0,
                 true ->
-                    match program.insts[(actual - 1) as u64].type_id == expected {
+                    match |ir|::insts_at(program, (actual - 1) as u64).type_id == expected {
                         true -> actual,
                         false -> 0
                     }
@@ -346,11 +348,11 @@ machine returns_parameter(
     transition {
         value <= start || value == 0 || value > program.insts.length || parameter == 0 || parameter > program.locals.length -> false,
         _ -> {
-            let inst: |ir|::LoweredInst = program.insts[value - 1];
+            let inst: |ir|::LoweredInst = |ir|::insts_at(program, value - 1);
             transition {
                 !integer(facts, inst.type_id as u32) -> false,
                 inst.op == |ir|::OP_PARAM || inst.op == |ir|::OP_LOAD_LOCAL ->
-                    (inst.arg_a as u64) == parameter && inst.type_id == program.locals[parameter - 1].type_id,
+                    (inst.arg_a as u64) == parameter && inst.type_id == |ir|::locals_at(program, parameter - 1).type_id,
                 inst.op == |ir|::OP_CAST && inst.imm_u64 == 0 && (inst.arg_a as u64) < value ->
                     returns_parameter(program, facts, start, inst.arg_a as u64, parameter),
                 inst.op == |ir|::OP_CALL -> {
@@ -387,8 +389,8 @@ machine load(
     value: u32
 ) -> u32 {
     let id: u64 = value as u64;
-    transition id > 0 && id > start && id <= before && id <= program.insts.length && program.insts[id - 1].op == |ir|::OP_LOAD_LOCAL {
-        true -> program.insts[id - 1].arg_a,
+    transition id > 0 && id > start && id <= before && id <= program.insts.length && |ir|::insts_at(program, id - 1).op == |ir|::OP_LOAD_LOCAL {
+        true -> |ir|::insts_at(program, id - 1).arg_a,
         false -> 0
     }
 }
@@ -403,7 +405,7 @@ machine local_store_source(
     transition {
         before <= start || before > program.insts.length -> 0u64,
         _ -> {
-            let store: |ir|::LoweredInst = program.insts[before - 1];
+            let store: |ir|::LoweredInst = |ir|::insts_at(program, before - 1);
             transition {
                 store.op != |ir|::OP_STORE_LOCAL || store.arg_a != local -> local_store_source(program, start, before - 1, local),
                 (store.arg_b as u64) >= before -> 0u64,
@@ -425,7 +427,7 @@ machine matches_parameter(
     transition id > 0 && id > start && id <= before && id <= program.insts.length {
         false -> false,
         true -> {
-            let inst: |ir|::LoweredInst = program.insts[id - 1];
+            let inst: |ir|::LoweredInst = |ir|::insts_at(program, id - 1);
             transition {
                 inst.op == |ir|::OP_PARAM -> inst.arg_a == parameter,
                 inst.op == |ir|::OP_LOAD_LOCAL -> {
@@ -433,7 +435,7 @@ machine matches_parameter(
                     transition {
                         inst.arg_a == parameter -> true,
                         local == 0 || local > program.locals.length || local >(program.local_count as u64) -> false,
-                        program.locals[local - 1].is_param || program.locals[local - 1].is_mutable -> false,
+                        |ir|::locals_at(program, local - 1).is_param || |ir|::locals_at(program, local - 1).is_mutable -> false,
                         _ -> {
                             let init: u64 = local_store_source(program, start, id - 1, inst.arg_a);
                             transition init > start && init < id {
@@ -464,7 +466,7 @@ machine matches_parameter_field(
     transition id > 0 && id > start && id <= before && id <= program.insts.length {
         false -> false,
         true -> {
-            let inst: |ir|::LoweredInst = program.insts[id - 1];
+            let inst: |ir|::LoweredInst = |ir|::insts_at(program, id - 1);
             transition {
                 inst.op == |ir|::OP_FIELD_READ && inst.imm_u64 == 0u64 && inst.arg_b == source_position ->
                     matches_parameter(program, start, id - 1, inst.arg_a, parameter),
@@ -472,7 +474,7 @@ machine matches_parameter_field(
                     let local: u64 = inst.arg_a as u64;
                     transition {
                         local == 0 || local > program.locals.length || local >(program.local_count as u64) -> false,
-                        program.locals[local - 1].is_param || program.locals[local - 1].is_mutable -> false,
+                        |ir|::locals_at(program, local - 1).is_param || |ir|::locals_at(program, local - 1).is_mutable -> false,
                         _ -> {
                             let init: u64 = local_store_source(program, start, id - 1, inst.arg_a);
                             transition init > start && init < id {
@@ -512,7 +514,7 @@ machine constructor(
 ) -> bool8 {
     let index: u64 = (inst.arg_a as u64) + (goal.position as u64);
     transition goal.position < inst.arg_b && index < (program.arg_count as u64) && index < program.args.length {
-        true -> matches_goal_value(program, start, before, program.args[index], goal),
+        true -> matches_goal_value(program, start, before, |ir|::args_at(program, index), goal),
         false -> false
     }
 }
@@ -530,12 +532,12 @@ machine alias_of(
     transition cursor > 0 && cursor > start && cursor <= program.insts.length {
         false -> false,
         true -> {
-            let inst: |ir|::LoweredInst = program.insts[cursor - 1];
+            let inst: |ir|::LoweredInst = |ir|::insts_at(program, cursor - 1);
             let id: u64 = inst.arg_b as u64;
             transition {
                 inst.op != |ir|::OP_STORE_LOCAL || inst.arg_a != alias -> alias_of(program, start, cursor - 1, alias, target),
                 id == 0 || id <= start || id >= cursor || id > program.insts.length -> false,
-                _ -> program.insts[id - 1].op == |ir|::OP_BORROW && load(program, start, id - 1, program.insts[id - 1].arg_a) == target
+                _ -> |ir|::insts_at(program, id - 1).op == |ir|::OP_BORROW && load(program, start, id - 1, |ir|::insts_at(program, id - 1).arg_a) == target
             }
         }
     }
@@ -553,7 +555,7 @@ machine reaching_write(
     transition cursor > 0 && cursor > start && cursor <= program.insts.length {
         false -> false,
         true -> {
-            let inst: |ir|::LoweredInst = program.insts[cursor - 1];
+            let inst: |ir|::LoweredInst = |ir|::insts_at(program, cursor - 1);
             let source: u64 = inst.arg_b as u64;
             transition {
                 inst.op == |ir|::OP_LOAD_LOCAL -> reaching_write(program, start, cursor - 1, local, record_type, goal),
@@ -572,7 +574,7 @@ machine reaching_write(
                 inst.op != |ir|::OP_STORE_LOCAL || inst.arg_a != local || source == 0 || source <= start || source >= cursor || source > program.insts.length ->
                     false,
                 _ -> {
-                    let value: |ir|::LoweredInst = program.insts[source - 1];
+                    let value: |ir|::LoweredInst = |ir|::insts_at(program, source - 1);
                     transition {
                         value.type_id != record_type -> false,
                         value.op == |ir|::OP_STRUCT_INIT -> constructor(program, start, source - 1, value, goal),
@@ -600,11 +602,11 @@ public machine normal_binary(
         true -> {
             let target: u64 = |ir|::find_machine_by_spec(program, original.arg_a) as u64;
             transition {
-                target == 0 || target > program.machine_count || target > program.machines.length || target > program.result_binary.length -> original,
-                program.residual_ensures[target -1] -> original,
+                target == 0 || target > program.machine_count || target > program.machines.length || target > program.machine_meta.length -> original,
+                |ir|::residual_ensures_at(program, target -1) -> original,
                 _ -> {
-                    let equation: |ir|::ResultBinary = program.result_binary[target -1];
-                    let row: |ir|::LoweredMachine = program.machines[target -1];
+                    let equation: |ir|::ResultBinary = |ir|::result_binary_at(program, target -1);
+                    let row: |ir|::LoweredMachine = |ir|::machines_at(program, target -1);
                     let left: u32 = parameter_argument(program, row, original, value, equation.left);
                     let right: u32 = parameter_argument(program, row, original, value, equation.right);
                     transition left != 0 && right != 0 && equation.op >= |ir|::OP_ADD && equation.op <= |ir|::OP_GE && equation.suffix <= 3 {
@@ -643,12 +645,12 @@ machine proves_slice_length_identity(
         true -> goal.position - 1u32,
         false -> goal.source_position
     };
-    let last: |ir|::LoweredInst = program.insts[end - 1u64];
+    let last: |ir|::LoweredInst = |ir|::insts_at(program, end - 1u64);
     let param_is_ref: bool8 = goal.parameter > 0u32 && param_slot < program.locals.length && |types|::type_kind(
         @facts.pool,
-        program.locals[param_slot].type_id as u32
+        |ir|::locals_at(program, param_slot).type_id as u32
     ) == |types|::TY_KIND_REFERENCE;
-    let param_ok: bool8 = goal.parameter > 0u32 && param_slot < program.locals.length && (!program.locals[param_slot].is_mutable || (goal.source_has_field
+    let param_ok: bool8 = goal.parameter > 0u32 && param_slot < program.locals.length && (!|ir|::locals_at(program, param_slot).is_mutable || (goal.source_has_field
         && param_is_ref && (param_field_unmodified(program, start, start, end, goal.parameter, check_field_pos) || ((last.op == |ir|::OP_CALL
         || last.op == |ir|::OP_BOUNDARY_CALL) && param_field_unmodified_before_call(program, start, start, end - 1u64, goal.parameter, check_field_pos, last)))));
     transition !return_ok || !param_ok || !|types|::types_compatible(@facts.pool, row.return_type, last.type_id as u32) {
@@ -675,15 +677,14 @@ machine proves_boundary_slice_length(
     transition call.arg_a == 0u32 || app_slot >= facts.boundary_applications.length {
         true -> false,
         false -> {
-            let member: u32 = facts.boundary_applications[app_slot].symbol;
+            let member: u32 = |types|::boundary_application_at(facts, app_slot).symbol;
             let promise: |ir|::BoundaryResultRange = |ir|::lookup_boundary_result_range(program, member);
-            let position: u64 = promise.parameter as u64;
-            let arg_slot: u64 = (call.arg_b as u64) +| (position -| 1u64);
-            let valid: bool8 = promise.result_is_length && position > 0u64 && position <= call.imm_u64 && arg_slot < (program.arg_count as u64)
-                && arg_slot < program.args.length;
+            let pos: u64 = promise.parameter as u64;
+            let arg_slot: u64 = (call.arg_b as u64) +| (pos -| 1u64);
+            let valid: bool8 = promise.result_is_length && pos > 0u64 && pos <= call.imm_u64 && arg_slot < (program.arg_count as u64) && arg_slot < program.args.length;
             transition valid {
                 false -> false,
-                true -> matches_goal_value(program, start, before, program.args[arg_slot], goal)
+                true -> matches_goal_value(program, start, before, |ir|::args_at(program, arg_slot), goal)
             }
         }
     }
@@ -698,8 +699,8 @@ machine proves_call_slice_length(
     goal: |ir|::ResultFieldIdentity
 ) -> bool8 {
     let callee_id: u64 = |ir|::find_machine_by_spec(program, call.arg_a) as u64;
-    let valid: bool8 = callee_id > 0u64 && callee_id <= (program.machine_count as u64) && callee_id <= program.machines.length && callee_id <= program.residual_ensures.length
-        && !program.residual_ensures[callee_id - 1u64];
+    let valid: bool8 = callee_id > 0u64 && callee_id <= (program.machine_count as u64) && callee_id <= program.machines.length && callee_id <= program.machine_meta.length
+        && !|ir|::residual_ensures_at(program, callee_id - 1u64);
     transition valid {
         false -> false,
         true -> scan_callee_length_identities(program, facts, callee_id - 1u64, start, before, call, goal, 0u64)
@@ -716,7 +717,7 @@ machine call_uses_value_directly(
         false -> {
             let cid: u64 = |ir|::find_machine_by_spec(program, call.arg_a) as u64;
             match cid > 0u64 && cid <= (program.machine_count as u64) && cid <= program.machines.length {
-                true -> program.machines[cid - 1u64].param_count as u64,
+                true -> |ir|::machines_at(program, cid - 1u64).param_count as u64,
                 false -> 0u64
             }
         }
@@ -736,7 +737,7 @@ machine call_uses_value_directly(
             true -> false,
             false -> {
                 let slot: u64 = arg_base +| offset;
-                match slot < (program.arg_count as u64) && slot < program.args.length && program.args[slot] == target_id {
+                match slot < (program.arg_count as u64) && slot < program.args.length && |ir|::args_at(program, slot) == target_id {
                     true -> true,
                     false -> scan_call_args(program, arg_base, arg_count, target_id, offset + 1u64)
                 }
@@ -759,7 +760,7 @@ machine param_field_unmodified_before_call(
     transition cursor == before_call {
         true -> true,
         false -> {
-            let inst: |ir|::LoweredInst = program.insts[cursor];
+            let inst: |ir|::LoweredInst = |ir|::insts_at(program, cursor);
             let direct_call_borrow: bool8 = inst.op == |ir|::OP_BORROW && cursor + 1u64 <= 4294967295u64 && call_uses_value_directly(
                 program,
                 final_call,
@@ -782,8 +783,8 @@ machine proves_window_slice_length(
     goal: |ir|::ResultFieldIdentity
 ) -> bool8 {
     let start_id: u64 = win.arg_b as u64;
-    let start_zero: bool8 = win.arg_b == 0u32 || (start_id <= program.insts.length && (program.insts[start_id - 1u64].op == |ir|::OP_CONST_UINT
-        || program.insts[start_id - 1u64].op == |ir|::OP_CONST_INT) && program.insts[start_id - 1u64].imm_u64 == 0u64);
+    let start_zero: bool8 = win.arg_b == 0u32 || (start_id <= program.insts.length && (|ir|::insts_at(program, start_id - 1u64).op == |ir|::OP_CONST_UINT
+        || |ir|::insts_at(program, start_id - 1u64).op == |ir|::OP_CONST_INT) && |ir|::insts_at(program, start_id - 1u64).imm_u64 == 0u64);
     start_zero && goal.position == 0u32 && win.imm_u64 > 0u64 && win.imm_u64 <= 4294967295u64 && matches_goal_value(
         program,
         start,
@@ -807,12 +808,12 @@ machine slice_length_call_argument(
         call.op != |ir|::OP_CALL || call.arg_a != row.spec_id || call.type_id != row.return_type || call.imm_u64 != (row.param_count as u64) -> 0u32,
         parameter <= first || parameter > first + (row.param_count as u64) || parameter > program.locals.length || parameter >(program.local_count as u64) ->
             0u32,
-        !program.locals[parameter - 1u64].is_param -> 0u32,
-        program.locals[parameter - 1u64].is_mutable && |types|::type_kind(@facts.pool, program.locals[parameter - 1u64].type_id as u32) != |types|::TY_KIND_REFERENCE ->
+        !|ir|::locals_at(program, parameter - 1u64).is_param -> 0u32,
+        |ir|::locals_at(program, parameter - 1u64).is_mutable && |types|::type_kind(@facts.pool, |ir|::locals_at(program, parameter - 1u64).type_id as u32) != |types|::TY_KIND_REFERENCE ->
             0u32,
         _ -> {
             let position: u64 = (call.arg_b as u64) +| ((parameter - 1u64) - first);
-            actual_argument(program, position, before, program.locals[parameter - 1u64].type_id as u32)
+            actual_argument(program, position, before, |ir|::locals_at(program, parameter - 1u64).type_id as u32)
         }
     }
 }
@@ -827,27 +828,27 @@ machine scan_callee_length_identities(
     goal: |ir|::ResultFieldIdentity,
     index: u64
 ) -> bool8
-    requires callee < program.machines.length && index <= |ir|::MAX_RESULT_FIELD_IDENTITIES
-    terminates by |ir|::MAX_RESULT_FIELD_IDENTITIES - index {
+    requires callee < program.machines.length && index <= program.result_field_identities.length
+    terminates by program.result_field_identities.length - index {
     transition index >= program.result_field_identity_count || index >= program.result_field_identities.length {
         true -> false,
         false -> {
-            let entry: |ir|::ResultFieldIdentity = program.result_field_identities[index];
+            let entry: |ir|::ResultFieldIdentity = |ir|::result_field_identities_at(program, index);
             let goal_has_outer: bool8 = goal.position > 0u32;
             let direct_scalar: bool8 = entry.owner == callee && entry.result_is_length && !entry.source_has_field && !goal_has_outer;
             let field_match: bool8 = entry.owner == callee && entry.result_is_length && entry.source_has_field && entry.position == 0u32 && goal.source_has_field
                 && entry.source_position == goal.source_position;
             let matched: bool8 = match {
                 direct_scalar -> {
-                    let actual: u32 = parameter_argument(program, program.machines[callee], call, before +| 1u64, entry.parameter);
+                    let actual: u32 = parameter_argument(program, |ir|::machines_at(program, callee), call, before +| 1u64, entry.parameter);
                     actual != 0u32 && matches_goal_value(program, start, before, actual, goal)
                 },
                 field_match && goal_has_outer -> {
-                    let actual: u32 = slice_length_call_argument(program, facts, program.machines[callee], call, before +| 1u64, entry.parameter);
+                    let actual: u32 = slice_length_call_argument(program, facts, |ir|::machines_at(program, callee), call, before +| 1u64, entry.parameter);
                     actual != 0u32 && matches_parameter_field(program, start, before, actual, goal.parameter, goal.position - 1u32)
                 },
                 field_match && !goal_has_outer -> {
-                    let actual: u32 = slice_length_call_argument(program, facts, program.machines[callee], call, before +| 1u64, entry.parameter);
+                    let actual: u32 = slice_length_call_argument(program, facts, |ir|::machines_at(program, callee), call, before +| 1u64, entry.parameter);
                     actual != 0u32 && matches_parameter(program, start, before, actual, goal.parameter)
                 },
                 _ -> false
@@ -873,7 +874,7 @@ machine param_field_unmodified(
     transition cursor == end {
         true -> true,
         false -> {
-            let inst: |ir|::LoweredInst = program.insts[cursor];
+            let inst: |ir|::LoweredInst = |ir|::insts_at(program, cursor);
             let safe: bool8 = inst_preserves_param_field(program, start, cursor, inst, parameter, source_position);
             transition safe {
                 false -> false,
@@ -884,16 +885,15 @@ machine param_field_unmodified(
 }
 
 machine is_pure_param_preserving_op(
-    operation: u8
+    op: u8
 ) -> bool8 {
-    operation == |ir|::OP_CONST_UINT || operation == |ir|::OP_CONST_INT || operation == |ir|::OP_CONST_BOOL || operation == |ir|::OP_PARAM || operation == |ir|::OP_LOAD_LOCAL
-        || (operation >= |ir|::OP_ADD && operation <= |ir|::OP_BIT_NOT) || operation == |ir|::OP_DEREF || operation == |ir|::OP_CAST || operation == |ir|::OP_FIELD_READ
-        || operation == |ir|::OP_STRUCT_INIT || operation == |ir|::OP_INDEX_READ || operation == |ir|::OP_BLOCK_PARAM || operation == |ir|::OP_ARRAY_INIT
-        || operation == |ir|::OP_CASE_INIT || operation == |ir|::OP_CASE_TEST || operation == |ir|::OP_CONST_BYTES || operation == |ir|::OP_CONST_INTEGER128
-        || operation == |ir|::OP_COLLECTION_LENGTH || operation == |ir|::OP_COLLECTION_WINDOW || operation == |ir|::OP_ESTABLISH_ZEROED_STRUCTURAL
-        || operation == |ir|::OP_MACHINE_VALUE || operation == |ir|::OP_CONST_FLOAT || operation == |ir|::OP_SIZE_OF || operation == |ir|::OP_ALIGN_OF
-        || operation == |ir|::OP_STORAGE_ALIGNMENT || operation == |ir|::OP_STORAGE_ADDRESS || operation == |ir|::OP_BYTE_PREDICATE || operation == |ir|::OP_BYTE_WORD_READ
-        || operation == |ir|::OP_CPU_SUPPORTS || operation == |ir|::OP_SCALAR_BIT || operation == |ir|::OP_FLOAT_OPERATION
+    op == |ir|::OP_CONST_UINT || op == |ir|::OP_CONST_INT || op == |ir|::OP_CONST_BOOL || op == |ir|::OP_PARAM || op == |ir|::OP_LOAD_LOCAL || (op >= |ir|::OP_ADD
+        && op <= |ir|::OP_BIT_NOT) || op == |ir|::OP_DEREF || op == |ir|::OP_CAST || op == |ir|::OP_FIELD_READ || op == |ir|::OP_STRUCT_INIT || op == |ir|::OP_INDEX_READ
+        || op == |ir|::OP_BLOCK_PARAM || op == |ir|::OP_ARRAY_INIT || op == |ir|::OP_CASE_INIT || op == |ir|::OP_CASE_TEST || op == |ir|::OP_CONST_BYTES
+        || op == |ir|::OP_CONST_INTEGER128 || op == |ir|::OP_COLLECTION_LENGTH || op == |ir|::OP_COLLECTION_WINDOW || op == |ir|::OP_ESTABLISH_ZEROED_STRUCTURAL
+        || op == |ir|::OP_MACHINE_VALUE || op == |ir|::OP_CONST_FLOAT || op == |ir|::OP_SIZE_OF || op == |ir|::OP_ALIGN_OF || op == |ir|::OP_STORAGE_ALIGNMENT
+        || op == |ir|::OP_STORAGE_ADDRESS || op == |ir|::OP_BYTE_PREDICATE || op == |ir|::OP_BYTE_WORD_READ || op == |ir|::OP_CPU_SUPPORTS || op == |ir|::OP_SCALAR_BIT
+        || op == |ir|::OP_FLOAT_OPERATION
 }
 
 machine inst_preserves_param_field(
@@ -941,7 +941,7 @@ machine call_args_preserve_param(
             transition slot >= (program.arg_count as u64) || slot >= program.args.length {
                 true -> false,
                 false -> {
-                    let arg: u32 = program.args[slot];
+                    let arg: u32 = |ir|::args_at(program, slot);
                     transition matches_parameter(program, start, cursor, arg, parameter) {
                         true -> false,
                         false -> call_args_preserve_param(program, start, cursor, base, count, offset + 1u64, parameter)
@@ -960,8 +960,8 @@ machine callee_record_field_identity(
     goal: |ir|::ResultFieldIdentity
 ) -> bool8 {
     let callee_id: u64 = |ir|::find_machine_by_spec(program, call.arg_a) as u64;
-    let valid: bool8 = callee_id > 0u64 && callee_id <= (program.machine_count as u64) && callee_id <= program.machines.length && callee_id <= program.residual_ensures.length
-        && !program.residual_ensures[callee_id - 1u64];
+    let valid: bool8 = callee_id > 0u64 && callee_id <= (program.machine_count as u64) && callee_id <= program.machines.length && callee_id <= program.machine_meta.length
+        && !|ir|::residual_ensures_at(program, callee_id - 1u64);
     transition valid {
         false -> false,
         true -> scan_callee_rec_ident(program, callee_id - 1u64, start, before, call, goal, 0u64)
@@ -976,17 +976,17 @@ machine callee_record_field_identity(
         goal: |ir|::ResultFieldIdentity,
         index: u64
     ) -> bool8
-        requires callee < program.machines.length && index <= |ir|::MAX_RESULT_FIELD_IDENTITIES
-        terminates by |ir|::MAX_RESULT_FIELD_IDENTITIES - index {
+        requires callee < program.machines.length && index <= program.result_field_identities.length
+        terminates by program.result_field_identities.length - index {
         transition index >= program.result_field_identity_count || index >= program.result_field_identities.length {
             true -> false,
             false -> {
-                let entry: |ir|::ResultFieldIdentity = program.result_field_identities[index];
+                let entry: |ir|::ResultFieldIdentity = |ir|::result_field_identities_at(program, index);
                 let hit: bool8 = entry.owner == callee && !entry.result_is_length && entry.position == goal.position;
                 transition hit {
                     false -> scan_callee_rec_ident(program, callee, start, before, call, goal, index + 1u64),
                     true -> {
-                        let actual: u32 = parameter_argument(program, program.machines[callee], call, before +| 1u64, entry.parameter);
+                        let actual: u32 = parameter_argument(program, |ir|::machines_at(program, callee), call, before +| 1u64, entry.parameter);
                         let same_param_rec: bool8 = actual != 0u32 && entry.source_has_field && goal.source_has_field && entry.source_position == goal.source_position
                             && load(program, start, before, actual) == goal.parameter;
                         let same_val: bool8 = actual != 0u32 && !entry.source_has_field && matches_goal_value(program, start, before, actual, goal);
@@ -1032,9 +1032,9 @@ machine block_param_record_field_identity(
         transition offset >= b_count || b_start +| offset >= program.blocks.length {
             true -> 0u64,
             false -> {
-                let block: |ir|::LoweredBlock = program.blocks[b_start +| offset];
-                let lo: u64 = block.inst_start as u64;
-                let hi: u64 = lo +| (block.inst_count as u64);
+                let blk: |ir|::LoweredBlock = |ir|::blocks_at(program, b_start +| offset);
+                let lo: u64 = blk.inst_start as u64;
+                let hi: u64 = lo +| (blk.inst_count as u64);
                 let id: u64 = inst_id as u64;
                 transition id > lo && id <= hi {
                     true -> (b_start +| offset) +| 1u64,
@@ -1050,18 +1050,19 @@ machine block_param_record_field_identity(
         local_id: u32
     ) -> u32 {
         let lid: u64 = local_id as u64;
-        transition lid == 0u64 || lid > program.locals.length || lid >(program.local_count as u64) || program.locals[lid - 1u64].is_param || program.locals[lid - 1u64].is_mutable {
+        transition lid == 0u64 || lid > program.locals.length || lid >(program.local_count as u64) || |ir|::locals_at(program, lid - 1u64).is_param
+                || |ir|::locals_at(program, lid - 1u64).is_mutable {
             true -> 0u32,
             false -> scan_blocks(program, row.block_start as u64, row.block_count as u64, local_id, 0u64, 0u32)
         }
 
         machine loaded_local_id(
             program: @|ir|::LoweredProgram,
-            value: u32
+            val: u32
         ) -> u32 {
-            let vid: u64 = value as u64;
-            transition vid > 0u64 && vid <= program.insts.length && vid <= (program.inst_count as u64) && program.insts[vid - 1u64].op == |ir|::OP_LOAD_LOCAL {
-                true -> program.insts[vid - 1u64].arg_a,
+            let vid: u64 = val as u64;
+            transition vid > 0u64 && vid <= program.insts.length && vid <= (program.inst_count as u64) && |ir|::insts_at(program, vid - 1u64).op == |ir|::OP_LOAD_LOCAL {
+                true -> |ir|::insts_at(program, vid - 1u64).arg_a,
                 false -> 0u32
             }
         }
@@ -1069,25 +1070,25 @@ machine block_param_record_field_identity(
         machine scan_block_insts(
             program: @|ir|::LoweredProgram,
             local_id: u32,
-            index: u64,
+            idx: u64,
             end: u64,
             found: u32
         ) -> u64
-            requires index <= end && end <= program.insts.length
-            terminates by end - index {
-            transition index == end {
+            requires idx <= end && end <= program.insts.length
+            terminates by end - idx {
+            transition idx == end {
                 true -> found as u64,
                 false -> {
-                    let inst: |ir|::LoweredInst = program.insts[index];
+                    let inst: |ir|::LoweredInst = |ir|::insts_at(program, idx);
                     transition {
                         inst.op == |ir|::OP_STORE_LOCAL && inst.arg_a == local_id ->
-                            match found == 0u32 && inst.arg_b != 0u32 && (inst.arg_b as u64) <= index {
-                                true -> scan_block_insts(program, local_id, index + 1u64, end, inst.arg_b),
+                            match found == 0u32 && inst.arg_b != 0u32 && (inst.arg_b as u64) <= idx {
+                                true -> scan_block_insts(program, local_id, idx + 1u64, end, inst.arg_b),
                                 false -> 4294967296u64
                             },
                         inst.op == |ir|::OP_FIELD_WRITE && loaded_local_id(program, inst.arg_a) == local_id -> 4294967296u64,
                         inst.op == |ir|::OP_BORROW && inst.arg_b != 0u32 && loaded_local_id(program, inst.arg_a) == local_id -> 4294967296u64,
-                        _ -> scan_block_insts(program, local_id, index + 1u64, end, found)
+                        _ -> scan_block_insts(program, local_id, idx + 1u64, end, found)
                     }
                 }
             }
@@ -1105,16 +1106,16 @@ machine block_param_record_field_identity(
             transition offset >= b_count || b_start +| offset >= program.blocks.length {
                 true -> found,
                 false -> {
-                    let block: |ir|::LoweredBlock = program.blocks[b_start +| offset];
-                    let lo: u64 = block.inst_start as u64;
-                    let hi: u64 = lo +| (block.inst_count as u64);
+                    let blk: |ir|::LoweredBlock = |ir|::blocks_at(program, b_start +| offset);
+                    let lo: u64 = blk.inst_start as u64;
+                    let hi: u64 = lo +| (blk.inst_count as u64);
                     transition hi > program.insts.length || hi >(program.inst_count as u64) || lo > hi {
                         true -> 0u32,
                         false -> {
-                            let outcome: u64 = scan_block_insts(program, local_id, lo, hi, found);
-                            transition outcome > 4294967295u64 {
+                            let res: u64 = scan_block_insts(program, local_id, lo, hi, found);
+                            transition res > 4294967295u64 {
                                 true -> 0u32,
-                                false -> scan_blocks(program, b_start, b_count, local_id, offset + 1u64, outcome as u32)
+                                false -> scan_blocks(program, b_start, b_count, local_id, offset + 1u64, res as u32)
                             }
                         }
                     }
@@ -1126,26 +1127,26 @@ machine block_param_record_field_identity(
     machine resolve_immutable_scalar(
         program: @|ir|::LoweredProgram,
         row: |ir|::LoweredMachine,
-        value: u32,
+        val: u32,
         depth: u64
     ) -> u32
         terminates by depth {
-        let vid: u64 = value as u64;
+        let vid: u64 = val as u64;
         transition depth == 0u64 || vid == 0u64 || vid > program.insts.length || vid >(program.inst_count as u64) {
-            true -> value,
+            true -> val,
             false -> {
-                let inst: |ir|::LoweredInst = program.insts[vid - 1u64];
+                let inst: |ir|::LoweredInst = |ir|::insts_at(program, vid - 1u64);
                 transition {
                     inst.op == |ir|::OP_LOAD_LOCAL -> {
                         let init: u32 = unique_immutable_store(program, row, inst.arg_a);
-                        match init != 0u32 && init != value {
+                        match init != 0u32 && init != val {
                             true -> resolve_immutable_scalar(program, row, init, depth - 1u64),
-                            false -> value
+                            false -> val
                         }
                     },
-                    inst.op == |ir|::OP_CAST && inst.imm_u64 == 0u64 && inst.arg_a != 0u32 && inst.arg_a != value ->
+                    inst.op == |ir|::OP_CAST && inst.imm_u64 == 0u64 && inst.arg_a != 0u32 && inst.arg_a != val ->
                         resolve_immutable_scalar(program, row, inst.arg_a, depth - 1u64),
-                    _ -> value
+                    _ -> val
                 }
             }
         }
@@ -1160,8 +1161,8 @@ machine block_param_record_field_identity(
         cur_pos: u32
     ) -> ForwardedSource {
         let callee_id: u64 = |ir|::find_machine_by_spec(program, call.arg_a) as u64;
-        let valid: bool8 = callee_id > 0u64 && callee_id <= (program.machine_count as u64) && callee_id <= program.machines.length && callee_id <= program.residual_ensures.length
-            && !program.residual_ensures[callee_id - 1u64];
+        let valid: bool8 = callee_id > 0u64 && callee_id <= (program.machine_count as u64) && callee_id <= program.machines.length && callee_id <= program.machine_meta.length
+            && !|ir|::residual_ensures_at(program, callee_id - 1u64);
         transition valid {
             false -> ForwardedSource { .. },
             true -> scan_forward(program, facts, row, callee_id - 1u64, before, call, cur_pos, 0u64)
@@ -1177,21 +1178,21 @@ machine block_param_record_field_identity(
             cur_pos: u32,
             index: u64
         ) -> ForwardedSource
-            requires callee < program.machines.length && index <= |ir|::MAX_RESULT_FIELD_IDENTITIES
-            terminates by |ir|::MAX_RESULT_FIELD_IDENTITIES - index {
+            requires callee < program.machines.length && index <= program.result_field_identities.length
+            terminates by program.result_field_identities.length - index {
             transition index >= program.result_field_identity_count || index >= program.result_field_identities.length {
                 true -> ForwardedSource { .. },
                 false -> {
-                    let entry: |ir|::ResultFieldIdentity = program.result_field_identities[index];
+                    let entry: |ir|::ResultFieldIdentity = |ir|::result_field_identities_at(program, index);
                     let hit: bool8 = entry.owner == callee && !entry.result_is_length && entry.position == cur_pos;
                     let actual: u32 = match hit {
-                        true -> parameter_argument(program, program.machines[callee], call, before +| 1u64, entry.parameter),
+                        true -> parameter_argument(program, |ir|::machines_at(program, callee), call, before +| 1u64, entry.parameter),
                         false -> 0u32
                     };
                     let resolved: ForwardedSource = match {
                         actual == 0u32 || (actual as u64) > program.insts.length -> ForwardedSource { .. },
                         entry.source_has_field -> {
-                            let kind: u8 = |types|::type_kind(@facts.pool, program.insts[(actual as u64) - 1u64].type_id as u32);
+                            let kind: u8 = |types|::type_kind(@facts.pool, |ir|::insts_at(program, (actual as u64) - 1u64).type_id as u32);
                             match kind == |types|::TY_KIND_DATA || kind == |types|::TY_KIND_GENERIC_INSTANCE {
                                 true -> ForwardedSource { val: actual, pos: entry.source_position },
                                 false -> ForwardedSource { .. }
@@ -1203,11 +1204,11 @@ machine block_param_record_field_identity(
                             match sid > 0u64 && sid <= program.insts.length && sid <= (program.inst_count as u64) {
                                 false -> ForwardedSource { .. },
                                 true -> {
-                                    let sinst: |ir|::LoweredInst = program.insts[sid - 1u64];
+                                    let sinst: |ir|::LoweredInst = |ir|::insts_at(program, sid - 1u64);
                                     match sinst.op == |ir|::OP_FIELD_READ && sinst.imm_u64 == 0u64 && sinst.arg_a != 0u32 && (sinst.arg_a as u64) <= program.insts.length {
                                         false -> ForwardedSource { .. },
                                         true -> {
-                                            let bkind: u8 = |types|::type_kind(@facts.pool, program.insts[(sinst.arg_a as u64) - 1u64].type_id as u32);
+                                            let bkind: u8 = |types|::type_kind(@facts.pool, |ir|::insts_at(program, (sinst.arg_a as u64) - 1u64).type_id as u32);
                                             match bkind == |types|::TY_KIND_DATA || bkind == |types|::TY_KIND_GENERIC_INSTANCE {
                                                 true -> ForwardedSource { val: sinst.arg_a, pos: sinst.arg_b },
                                                 false -> ForwardedSource { .. }
@@ -1250,16 +1251,16 @@ machine block_param_record_field_identity(
                     false -> 0u64
                 },
             false -> {
-                let block: |ir|::LoweredBlock = program.blocks[b_start +| offset];
+                let blk: |ir|::LoweredBlock = |ir|::blocks_at(program, b_start +| offset);
                 transition {
-                    block.terminator_kind == |ir|::TERM_BRANCH && (block.term_target_true == join_block_id || block.term_target_false == join_block_id) -> 0u64,
-                    block.terminator_kind == |ir|::TERM_JUMP && block.term_target_true == join_block_id -> {
-                        let value: u64 = block.term_val_a as u64;
-                        transition value == 0u64 || value >= phi_id || value > program.insts.length || count >= 32u64 {
+                    blk.terminator_kind == |ir|::TERM_BRANCH && (blk.term_target_true == join_block_id || blk.term_target_false == join_block_id) -> 0u64,
+                    blk.terminator_kind == |ir|::TERM_JUMP && blk.term_target_true == join_block_id -> {
+                        let v: u64 = blk.term_val_a as u64;
+                        transition v == 0u64 || v >= phi_id || v > program.insts.length || count >= 32u64 {
                             true -> 0u64,
                             false -> {
-                                stack[count] = block.term_val_a;
-                                starts[count] = block.inst_start as u64;
+                                stack[count] = blk.term_val_a;
+                                starts[count] = blk.inst_start as u64;
                                 positions[count] = cur_pos;
                                 push_jump_arms(
                                     program,
@@ -1302,19 +1303,19 @@ machine block_param_record_field_identity(
             fuel == 0u64 -> false,
             _ -> {
                 let top: u64 = count - 1u64;
-                let current: u32 = stack[top];
+                let cur: u32 = stack[top];
                 let cur_pos: u32 = positions[top];
-                let cid: u64 = current as u64;
+                let cid: u64 = cur as u64;
                 transition cid == 0u64 || cid > program.insts.length || cid >(program.inst_count as u64) {
                     true -> false,
                     false -> {
-                        let inst: |ir|::LoweredInst = program.insts[cid - 1u64];
+                        let inst: |ir|::LoweredInst = |ir|::insts_at(program, cid - 1u64);
                         let inst_kind: u8 = |types|::type_kind(@facts.pool, inst.type_id as u32);
                         let bstart: u64 = starts[top];
                         let before: u64 = cid - 1u64;
-                        let blk_id_plus: u64 = find_def_block_start(program, row.block_start as u64, row.block_count as u64, current, 0u64);
+                        let blk_id_plus: u64 = find_def_block_start(program, row.block_start as u64, row.block_count as u64, cur, 0u64);
                         let eff_start: u64 = match blk_id_plus > 0u64 && (blk_id_plus - 1u64) < program.blocks.length {
-                            true -> program.blocks[blk_id_plus - 1u64].inst_start as u64,
+                            true -> |ir|::blocks_at(program, blk_id_plus - 1u64).inst_start as u64,
                             false -> bstart
                         };
                         mutable item_goal: |ir|::ResultFieldIdentity = goal;
@@ -1329,12 +1330,12 @@ machine block_param_record_field_identity(
                                         transition cur_pos < inst.arg_b && arg_idx < (program.arg_count as u64) && arg_idx < program.args.length {
                                             false -> false,
                                             true -> {
-                                                let resolved_arg: u32 = resolve_immutable_scalar(program, row, program.args[arg_idx], 8u64);
+                                                let resolved_arg: u32 = resolve_immutable_scalar(program, row, |ir|::args_at(program, arg_idx), 8u64);
                                                 let rid: u64 = resolved_arg as u64;
                                                 transition rid > 0u64 && rid <= program.insts.length && rid <= (program.inst_count as u64) {
                                                     false -> false,
                                                     true -> {
-                                                        let rinst: |ir|::LoweredInst = program.insts[rid - 1u64];
+                                                        let rinst: |ir|::LoweredInst = |ir|::insts_at(program, rid - 1u64);
                                                         transition rinst.op == |ir|::OP_FIELD_READ && rinst.imm_u64 == 0u64 && rinst.arg_a != 0u32 {
                                                             false -> false,
                                                             true -> {
@@ -1376,7 +1377,7 @@ machine block_param_record_field_identity(
                                             true -> unique_immutable_store(program, row, inst.arg_a),
                                             false -> 0u32
                                         };
-                                        transition init != 0u32 && init != current {
+                                        transition init != 0u32 && init != cur {
                                             false -> false,
                                             true -> {
                                                 stack[top] = init;

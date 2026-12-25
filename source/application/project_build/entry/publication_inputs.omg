@@ -1,3 +1,4 @@
+use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
 // Retained Build results outlive the checked program. Copy only the
 // selected spelling into the receiving pool and preserve its source range.
 use {lowered_program_names}/publication_facts.omg as facts;
@@ -6,14 +7,14 @@ use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 
 public machine keep(
-    original: @|facts|::NamePool,
+    original: @|companion_names|::CompanionNames,
     name: u32,
-    output: @mutable |facts|::NamePool
+    output: @mutable |companion_names|::CompanionNames
 ) -> u32 {
-    let text: @[u8] = |facts|::path(original, name);
+    let text: @[u8] = |companion_names|::path(original, name);
     transition text.length == 0 {
         true -> 0,
-        false -> |facts|::intern_name(output, text)
+        false -> |companion_names|::intern_name(output, text)
     }
 }
 
@@ -56,4 +57,21 @@ public machine operands(
         subject: operand(row.subject),
         provider: operand(row.provider)
     }
+}
+
+public data CompanionNames = |companion_names|::CompanionNames;
+
+public machine path(
+    names: @CompanionNames,
+    name: u32
+) -> @[u8]
+    reaches none {
+    |companion_names|::path(names, name)
+}
+
+public machine bytes_slice(
+    names: @CompanionNames
+) -> @[u8]
+    reaches none {
+    @names.bytes[..]
 }

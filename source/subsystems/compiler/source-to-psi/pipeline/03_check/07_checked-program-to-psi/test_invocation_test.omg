@@ -1,8 +1,10 @@
 use {lowered_program_names}/lowered_program_ir.omg as ir;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use test_invocation.omg as invocation;
 
 public trait InvocationTests {
     machine run()
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -18,111 +20,163 @@ machine check(
     }
 }
 
+machine set_block_term_kind(
+    program: @mutable |ir|::LoweredProgram,
+    slot: u64,
+    kind: u8
+)
+    reaches |vm|::OsPageMemory {
+    mutable b: |ir|::LoweredBlock = |ir|::blocks_at(program, slot);
+    b.terminator_kind = kind;
+    _ = |ir|::set_blocks_at(program, slot, b);
+}
+
+machine set_block_target_true(
+    program: @mutable |ir|::LoweredProgram,
+    slot: u64,
+    target: u32
+)
+    reaches |vm|::OsPageMemory {
+    mutable b: |ir|::LoweredBlock = |ir|::blocks_at(program, slot);
+    b.term_target_true = target;
+    _ = |ir|::set_blocks_at(program, slot, b);
+}
+
+machine set_block_target_false(
+    program: @mutable |ir|::LoweredProgram,
+    slot: u64,
+    target: u32
+)
+    reaches |vm|::OsPageMemory {
+    mutable b: |ir|::LoweredBlock = |ir|::blocks_at(program, slot);
+    b.term_target_false = target;
+    _ = |ir|::set_blocks_at(program, slot, b);
+}
+
+machine set_block_inst_count(
+    program: @mutable |ir|::LoweredProgram,
+    slot: u64,
+    count: u32
+)
+    reaches |vm|::OsPageMemory {
+    mutable b: |ir|::LoweredBlock = |ir|::blocks_at(program, slot);
+    b.inst_count = count;
+    _ = |ir|::set_blocks_at(program, slot, b);
+}
+
+machine set_block_inst_start(
+    program: @mutable |ir|::LoweredProgram,
+    slot: u64,
+    start: u32
+)
+    reaches |vm|::OsPageMemory {
+    mutable b: |ir|::LoweredBlock = |ir|::blocks_at(program, slot);
+    b.inst_start = start;
+    _ = |ir|::set_blocks_at(program, slot, b);
+}
+
+machine set_inst_arg_a(
+    program: @mutable |ir|::LoweredProgram,
+    slot: u64,
+    arg_a: u32
+)
+    reaches |vm|::OsPageMemory {
+    mutable row: |ir|::LoweredInst = |ir|::insts_at(program, slot);
+    row.arg_a = arg_a;
+    _ = |ir|::set_insts_at(program, slot, row);
+}
+
+machine set_inst_op(
+    program: @mutable |ir|::LoweredProgram,
+    slot: u64,
+    op: u8
+)
+    reaches |vm|::OsPageMemory {
+    mutable row: |ir|::LoweredInst = |ir|::insts_at(program, slot);
+    row.op = op;
+    _ = |ir|::set_insts_at(program, slot, row);
+}
+
 public machine run()
     satisfies InvocationTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable program: |ir|::LoweredProgram;
-    |ir|::init_lowered_program(@mutable program);
-    // Machine 1 is selected. Machine 4 has the same declaration, with a
-    // different specialization. The adapter starts at its second block.
-    program.machine_count = 4;
-    program.machines[0] = |ir|::LoweredMachine {
-        sym_id: 9,
-        spec_id: 51,
-        block_start: 0,
-        block_count: 1,
-        entry_block: 1,
-        ..
-    };
-    program.machines[1] = |ir|::LoweredMachine {
-        sym_id: 10,
-        spec_id: 52,
-        block_start: 1,
-        block_count: 3,
-        entry_block: 3,
-        ..
-    };
-    program.machines[2] = |ir|::LoweredMachine {
-        sym_id: 11,
-        spec_id: 53,
-        block_start: 4,
-        block_count: 1,
-        entry_block: 5,
-        ..
-    };
-    program.machines[3] = |ir|::LoweredMachine {
-        sym_id: 9,
-        spec_id: 54,
-        block_start: 5,
-        block_count: 1,
-        entry_block: 6,
-        ..
-    };
-    program.block_count = 6;
-    program.blocks[0] = |ir|::LoweredBlock { terminator_kind: |ir|::TERM_RETURN, .. };
-    program.blocks[1] = |ir|::LoweredBlock {
-        inst_start: 0,
-        inst_count: 1,
-        terminator_kind: |ir|::TERM_RETURN,
-        ..
-    };
-    program.blocks[2] = |ir|::LoweredBlock {
-        terminator_kind: |ir|::TERM_BRANCH,
-        term_target_true: 2,
-        term_target_false: 4,
-        ..
-    };
-    program.blocks[3] = |ir|::LoweredBlock { terminator_kind: |ir|::TERM_RETURN, .. };
-    program.blocks[4] = |ir|::LoweredBlock {
-        inst_start: 1,
-        inst_count: 1,
-        terminator_kind: |ir|::TERM_RETURN,
-        ..
-    };
-    program.blocks[5] = |ir|::LoweredBlock { terminator_kind: |ir|::TERM_RETURN, .. };
-    program.inst_count = 2;
-    program.insts[0] = |ir|::LoweredInst { op: |ir|::OP_CALL, arg_a: 53, .. };
-    program.insts[1] = |ir|::LoweredInst { op: |ir|::OP_CALL, arg_a: 51, .. };
+    transition |ir|::lowered_program_create() {
+        |ir|::LoweredProgramCreateOutcome::Failed -> {
+            crash Trap;
+        },
+        |ir|::LoweredProgramCreateOutcome::Ok { program as owned_program } -> {
+            mutable program: |ir|::LoweredProgram = move owned_program;
+            |ir|::init_lowered_program(@mutable program);
+            // Machine 1 is selected. Machine 4 has the same declaration, with a
+            // different specialization. The adapter starts at its second block.
+            program.machine_count = 4;
+            _ = |ir|::set_machines_at(@mutable program, 0, |ir|::LoweredMachine { sym_id: 9, spec_id: 51, block_start: 0, block_count: 1, entry_block: 1,.. });
+            _ = |ir|::set_machines_at(@mutable program, 1, |ir|::LoweredMachine { sym_id: 10, spec_id: 52, block_start: 1, block_count: 3, entry_block: 3,.. });
+            _ = |ir|::set_machines_at(@mutable program, 2, |ir|::LoweredMachine { sym_id: 11, spec_id: 53, block_start: 4, block_count: 1, entry_block: 5,.. });
+            _ = |ir|::set_machines_at(@mutable program, 3, |ir|::LoweredMachine { sym_id: 9, spec_id: 54, block_start: 5, block_count: 1, entry_block: 6,.. });
+            program.block_count = 6;
+            _ = |ir|::set_blocks_at(@mutable program, 0, |ir|::LoweredBlock { terminator_kind: |ir|::TERM_RETURN,.. });
+            _ = |ir|::set_blocks_at(@mutable program, 1, |ir|::LoweredBlock { inst_start: 0, inst_count: 1, terminator_kind: |ir|::TERM_RETURN,.. });
+            _ = |ir|::set_blocks_at(
+                @mutable program,
+                2,
+                |ir|::LoweredBlock {
+                    terminator_kind: |ir|::TERM_BRANCH,
+                    term_target_true: 2,
+                    term_target_false: 4,
+                    ..
+                }
+            );
+            _ = |ir|::set_blocks_at(@mutable program, 3, |ir|::LoweredBlock { terminator_kind: |ir|::TERM_RETURN,.. });
+            _ = |ir|::set_blocks_at(@mutable program, 4, |ir|::LoweredBlock { inst_start: 1, inst_count: 1, terminator_kind: |ir|::TERM_RETURN,.. });
+            _ = |ir|::set_blocks_at(@mutable program, 5, |ir|::LoweredBlock { terminator_kind: |ir|::TERM_RETURN,.. });
+            program.inst_count = 2;
+            _ = |ir|::set_insts_at(@mutable program, 0, |ir|::LoweredInst { op: |ir|::OP_CALL, arg_a: 53,.. });
+            _ = |ir|::set_insts_at(@mutable program, 1, |ir|::LoweredInst { op: |ir|::OP_CALL, arg_a: 51,.. });
 
-    // A helper invokes the test, but the other branch returns without it.
-    check(!|invocation|::required(@program, 2, 1));
-    program.blocks[3].terminator_kind = |ir|::TERM_CRASH;
-    check(|invocation|::required(@program, 2, 1));
-    program.blocks[3].terminator_kind = |ir|::TERM_JUMP;
-    program.blocks[3].term_target_true = 2;
-    check(|invocation|::required(@program, 2, 1));
-    program.insts[1].arg_a = 54;
-    check(!|invocation|::required(@program, 2, 1));
-    check(|invocation|::required(@program, 2, 4));
+            // A helper invokes the test, but the other branch returns without it.
+            check(!|invocation|::required(@program, 2, 1));
+            set_block_term_kind(@mutable program, 3, |ir|::TERM_CRASH);
+            check(|invocation|::required(@program, 2, 1));
+            set_block_term_kind(@mutable program, 3, |ir|::TERM_JUMP);
+            set_block_target_true(@mutable program, 3, 2);
+            check(|invocation|::required(@program, 2, 1));
+            set_inst_arg_a(@mutable program, 1, 54);
+            check(!|invocation|::required(@program, 2, 1));
+            check(|invocation|::required(@program, 2, 4));
 
-    // A recursive helper has no finite return to the following test call.
-    program.blocks[1].inst_count = 2;
-    program.inst_count = 3;
-    program.insts[2] = |ir|::LoweredInst { op: |ir|::OP_CALL, arg_a: 53, .. };
-    program.blocks[4].inst_start = 2;
-    program.insts[1].arg_a = 51;
-    check(!|invocation|::required(@program, 2, 1));
-    program.insts[0].arg_a = 51;
-    check(|invocation|::required(@program, 2, 1));
+            // A recursive helper has no finite return to the following test call.
+            set_block_inst_count(@mutable program, 1, 2);
+            program.inst_count = 3;
+            _ = |ir|::set_insts_at(@mutable program, 2, |ir|::LoweredInst { op: |ir|::OP_CALL, arg_a: 53,.. });
+            set_block_inst_start(@mutable program, 4, 2);
+            set_inst_arg_a(@mutable program, 1, 51);
+            check(!|invocation|::required(@program, 2, 1));
+            set_inst_arg_a(@mutable program, 0, 51);
+            check(|invocation|::required(@program, 2, 1));
 
-    // No inference from an unknown specialization, malformed span, or
-    // successor outside the adapter. An indirect operand earns no credit.
-    program.insts[0].arg_a = 1;
-    check(!|invocation|::required(@program, 2, 1));
-    program.insts[0].arg_a = 51;
-    program.insts[0].op = |ir|::OP_INDIRECT_CALL;
-    check(!|invocation|::required(@program, 2, 1));
-    program.insts[0].op = |ir|::OP_CALL;
-    program.blocks[1].inst_count = 4;
-    check(!|invocation|::required(@program, 2, 1));
-    program.blocks[1].inst_count = 1;
-    program.blocks[2].term_target_false = 2;
-    check(!|invocation|::required(@program, 2, 1)); // Block 4 is unreachable.
-    program.blocks[2].term_target_false = 5;
-    check(!|invocation|::required(@program, 2, 1));
-    program.blocks[2].term_target_false = 4;
-    check(|invocation|::required(@program, 2, 1));
-    check(!|invocation|::required(@program, 0, 1));
-    check(!|invocation|::required(@program, 2, 2));
-    check(!|invocation|::required(@program, 2, 5));
+            // No inference from an unknown specialization, malformed span, or
+            // successor outside the adapter. An indirect operand earns no credit.
+            set_inst_arg_a(@mutable program, 0, 1);
+            check(!|invocation|::required(@program, 2, 1));
+            set_inst_arg_a(@mutable program, 0, 51);
+            set_inst_op(@mutable program, 0, |ir|::OP_INDIRECT_CALL);
+            check(!|invocation|::required(@program, 2, 1));
+            set_inst_op(@mutable program, 0, |ir|::OP_CALL);
+            set_block_inst_count(@mutable program, 1, 4);
+            check(!|invocation|::required(@program, 2, 1));
+            set_block_inst_count(@mutable program, 1, 1);
+            set_block_target_false(@mutable program, 2, 2);
+            check(!|invocation|::required(@program, 2, 1)); // Block 4 is unreachable.
+            set_block_target_false(@mutable program, 2, 5);
+            check(!|invocation|::required(@program, 2, 1));
+            set_block_target_false(@mutable program, 2, 4);
+            check(|invocation|::required(@program, 2, 1));
+            check(!|invocation|::required(@program, 0, 1));
+            check(!|invocation|::required(@program, 2, 2));
+            check(!|invocation|::required(@program, 2, 5));
+            |ir|::lowered_program_release(move program);
+        }
+    }
 }

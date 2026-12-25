@@ -1,3 +1,4 @@
+use {build_entry}/publication_inputs.omg as retained_inputs;
 use {build_entry}/host/bindings/installed_requests.omg as installed;
 use {compiler_facade}/publication/build_publication.omg;
 // The returned Build can contain many native sites for one imported
@@ -37,7 +38,7 @@ use {pm_bundled_build_store}/member.omg;
 use {source_admission}/custody.omg;
 use {symbol_table}/source_selection.omg as selected;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
-use {lowered_program_names}/publication_facts.omg as facts;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use project_build/inputs/slab_views.omg;
 use project_build/queries/query_pages.omg;
@@ -741,7 +742,7 @@ machine author(
     transition {
         id == 0 || id >(build.lowered.machine_count as u64) || id > build.lowered.machines.length -> false,
         _ -> {
-            let symbol: u64 = build.lowered.machines[id - 1].sym_id as u64;
+            let symbol: u64 = |ir|::machines_at(@build.lowered, id - 1).sym_id as u64;
             transition {
                 symbol == 0 || symbol > build.resolved.symbol_count as u64 || symbol > |symbols|::MAX_SYMBOLS -> false,
                 _ -> {
@@ -750,7 +751,8 @@ machine author(
                         at >= build.resolved.symbol_kind.length || at >= build.resolved.machine_name_spans.length -> false,
                         _ ->
                             |symbols|::symbol_kind_get(@build.resolved, at) == |symbols|::KIND_MACHINE && |symbols|::machine_name_spans_get(@build.resolved, at).source_id == row.declaration.selecting_machine.source_id
-                                && |symbols|::machine_name_spans_get(@build.resolved, at).span.start == row.declaration.selecting_machine.span.start && |symbols|::machine_name_spans_get(@build.resolved, at).span.end == row.declaration.selecting_machine.span.end
+                                && |symbols|::machine_name_spans_get(@build.resolved, at).span.start == row.declaration.selecting_machine.span.start
+                                && |symbols|::machine_name_spans_get(@build.resolved, at).span.end == row.declaration.selecting_machine.span.end
                     }
                 }
             }
@@ -761,7 +763,7 @@ machine author(
 machine from_page(
     roots: @|parser|::ParsedRootItems,
     row: |sites|::Selection,
-    names: @|facts|::NamePool,
+    names: @|retained_inputs|::CompanionNames,
     inputs: @|sources|::Workspace,
     inputs_pool: @[u8],
     id: u64,

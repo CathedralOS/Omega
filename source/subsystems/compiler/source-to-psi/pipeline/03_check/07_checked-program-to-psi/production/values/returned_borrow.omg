@@ -19,18 +19,18 @@ public machine establish(
     carrier: u64,
     referent: u64,
     expected_access: u8,
-    operation: u64,
+    op: u64,
     input: @mutable |codec|::CanonicalPublishInput
 ) -> u64 {
     let param: u64 = input.structural_param_count;
     let index: u64 = (value as u64) -| 1;
     transition {
         index >= program.insts.length || param == 0 || param > input.structural_params.length -> 0,
-        program.insts[index].op != |ir|::OP_LOAD_LOCAL && program.insts[index].op != |ir|::OP_PARAM -> 0,
+        |ir|::insts_at(program, index).op != |ir|::OP_LOAD_LOCAL && |ir|::insts_at(program, index).op != |ir|::OP_PARAM -> 0,
         (!writable(expected_access) && expected_access != |tags|::ACCESS_SHARED_BORROW) || source.access != expected_access || source.storage != referent || |projection|::whole(source) == 0 ->
             0,
         !matches_parameter(input, source.id, source.access, param) -> 0,
-        _ -> |codec|::establish_reference(input, operation, carrier, |codec|::PublishedStructArg { place_id: source.id, access: source.access,.. })
+        _ -> |codec|::establish_reference(input, op, carrier, |codec|::PublishedStructArg { place_id: source.id, access: source.access,.. })
     }
 
     machine matches_parameter(
@@ -52,14 +52,14 @@ public machine establish(
 // The consuming call, read or store retires the returned loan. Boundary
 // registrations have block scope and keep their original resident source.
 public machine temporary(
-    operation: u8,
+    op: u8,
     place: |projection|::Place,
     input: @|codec|::CanonicalPublishInput
 ) -> bool8 {
     let first: u64 = place.first_seg as u64;
     transition {
         place.resident_source != 0 -> false,
-        (operation != |ir|::OP_CALL && operation != |ir|::OP_LOAD_LOCAL) || place.seg_count != 1 -> false,
+        (op != |ir|::OP_CALL && op != |ir|::OP_LOAD_LOCAL) || place.seg_count != 1 -> false,
         !writable(place.access) && place.access != |tags|::ACCESS_SHARED_BORROW -> false,
         first >= input.path_seg_count || first >= input.path_segs.length -> false,
         _ -> input.path_segs[first].tag == |tags|::SEG_REFERENT
@@ -96,29 +96,29 @@ public machine consumer_slot(
         transition {
             remaining == 0 || slot >= program.insts.length || slot >= program.inst_count as u64 -> 0,
             _ -> {
-                let inst: |ir|::LoweredInst = program.insts[slot];
-                let left: u64 = inst.arg_a as u64;
-                let right: u64 = inst.arg_b as u64;
+                let inst: |ir|::LoweredInst = |ir|::insts_at(program, slot);
+                let a: u64 = inst.arg_a as u64;
+                let b: u64 = inst.arg_b as u64;
                 let referent: u32 = |types|::type_data_a(@typed.pool, reference);
                 transition {
                     inst.op == |ir|::OP_CONST_INT || inst.op == |ir|::OP_CONST_UINT || inst.op == |ir|::OP_CONST_BOOL || inst.op == |ir|::OP_CONST_INTEGER128 ->
                         follow(typed, program, reference, access, value, local, slot + 1, remaining - 1),
                     inst.op == |ir|::OP_CALL || inst.op == |ir|::OP_BOUNDARY_CALL ->
-                        match value != 0 && !structural(typed, inst.type_id as u32) && consumes_once(typed, program, value, slot, right, inst.imm_u64, false) {
+                        match value != 0 && !structural(typed, inst.type_id as u32) && consumes_once(typed, program, value, slot, b, inst.imm_u64, false) {
                             true -> slot,
                             false -> 0
                         },
-                    inst.op == |ir|::OP_DEREF && access != |tags|::ACCESS_WRITE_ONLY_BORROW && value != 0 && left == value && inst.type_id == referent -> slot,
+                    inst.op == |ir|::OP_DEREF && access != |tags|::ACCESS_WRITE_ONLY_BORROW && value != 0 && a == value && inst.type_id == referent -> slot,
                     inst.op != |ir|::OP_STORE_LOCAL && inst.op != |ir|::OP_LOAD_LOCAL -> 0,
-                    left == 0 || left > program.locals.length || left > program.local_count as u64 || program.locals[left - 1].is_param || program.locals[left - 1].type_id != reference || inst.imm_u64 != 0 ->
+                    a == 0 || a > program.locals.length || a > program.local_count as u64 || |ir|::locals_at(program, a - 1).is_param || |ir|::locals_at(program, a - 1).type_id != reference || inst.imm_u64 != 0 ->
                         0,
                     inst.op == |ir|::OP_LOAD_LOCAL ->
-                        match left == local && value == 0 && right == 0 && inst.type_id == reference {
+                        match a == local && value == 0 && b == 0 && inst.type_id == reference {
                             true -> follow(typed, program, reference, access, slot + 1, local, slot + 1, remaining - 1),
                             false -> 0
                         },
-                    inst.type_id == reference && value != 0 && right == value -> follow(typed, program, reference, access, 0, left, slot + 1, remaining - 1),
-                    left == local && !program.locals[left - 1].is_mutable && writable(access) && inst.type_id == referent && right > 0 && right <= slot -> slot,
+                    inst.type_id == reference && value != 0 && b == value -> follow(typed, program, reference, access, 0, a, slot + 1, remaining - 1),
+                    a == local && !|ir|::locals_at(program, a - 1).is_mutable && writable(access) && inst.type_id == referent && b > 0 && b <= slot -> slot,
                     _ -> 0
                 }
             }
@@ -148,11 +148,11 @@ public machine consumer_slot(
             count == 0 -> seen,
             start >= program.args.length || start >= program.arg_count as u64 -> false,
             _ -> {
-                let argument: u64 = program.args[start] as u64;
+                let argument: u64 = |ir|::args_at(program, start) as u64;
                 transition {
                     argument == 0 || argument > slot || argument > program.insts.length -> false,
                     argument == value && seen -> false,
-                    argument != value && structural(typed, program.insts[argument - 1].type_id as u32) -> false,
+                    argument != value && structural(typed, |ir|::insts_at(program, argument - 1).type_id as u32) -> false,
                     _ -> consumes_once(typed, program, value, slot, start + 1, count - 1, seen || argument == value)
                 }
             }
@@ -189,7 +189,7 @@ public machine invalidate_sources(
             index >= call.imm_u64 -> true,
             argument >= program.args.length || argument >= program.arg_count as u64 -> false,
             _ -> {
-                let value: u64 = program.args[argument] as u64;
+                let value: u64 = |ir|::args_at(program, argument) as u64;
                 let slot: u64 = value -| 1;
                 transition {
                     value == 0 || slot >= places.length -> false,
@@ -229,7 +229,7 @@ machine parameter(
     let source: u64 = value as u64;
     transition {
         source == 0 || source > program.insts.length || source > program.inst_count as u64 -> 0,
-        _ -> parameter_read(program, owner, program.insts[source - 1])
+        _ -> parameter_read(program, owner, |ir|::insts_at(program, source - 1))
     }
 }
 
@@ -243,10 +243,10 @@ machine parameter_read(
     transition {
         read.op != |ir|::OP_PARAM && read.op != |ir|::OP_LOAD_LOCAL -> 0,
         local == 0 || local > program.locals.length || ordinal == 0 || ordinal > owner.param_count as u64 -> 0,
-        !program.locals[local - 1].is_param || program.locals[local - 1].type_id != read.type_id -> 0,
+        !|ir|::locals_at(program, local - 1).is_param || |ir|::locals_at(program, local - 1).type_id != read.type_id -> 0,
         // Lowering marks a mutable reference parameter writable because
         // of its referent. A scalar selector must itself be immutable.
-        program.locals[local - 1].is_mutable && read.type_id != owner.return_type -> 0,
+        |ir|::locals_at(program, local - 1).is_mutable && read.type_id != owner.return_type -> 0,
         _ -> ordinal
     }
 }
@@ -263,12 +263,12 @@ machine origin(
     transition {
         id == 0 || id > program.machines.length || fuel == 0 -> 0,
         _ -> {
-            let owner: |ir|::LoweredMachine = program.machines[id - 1];
+            let owner: |ir|::LoweredMachine = |ir|::machines_at(program, id - 1);
             let entry: u64 = owner.entry_block as u64;
             transition {
                 entry == 0 || entry > program.blocks.length || call.imm_u64 != owner.param_count as u64 -> 0,
                 _ -> {
-                    let block: |ir|::LoweredBlock = program.blocks[entry - 1];
+                    let block: |ir|::LoweredBlock = |ir|::blocks_at(program, entry - 1);
                     let edge: u64 = match {
                         block.terminator_kind == |ir|::TERM_RETURN -> entry,
                         block.terminator_kind == |ir|::TERM_BRANCH -> selected_edge(pool, program, call, block, parameter(program, owner, block.term_val_a)),
@@ -295,13 +295,13 @@ machine origin(
         transition {
             edge == 0 || block_slot >= program.blocks.length || edge <= owner.block_start as u64 || edge -| (owner.block_start as u64) > owner.block_count as u64 ->
                 invalid,
-            program.blocks[block_slot].terminator_kind != |ir|::TERM_RETURN -> invalid,
+            |ir|::blocks_at(program, block_slot).terminator_kind != |ir|::TERM_RETURN -> invalid,
             _ -> {
-                let result: u64 = program.blocks[block_slot].term_val_a as u64;
+                let result: u64 = |ir|::blocks_at(program, block_slot).term_val_a as u64;
                 let slot: u64 = result -| 1;
                 transition {
                     result == 0 || slot >= program.insts.length || slot >= program.inst_count as u64 -> invalid,
-                    _ -> program.insts[slot]
+                    _ -> |ir|::insts_at(program, slot)
                 }
             }
         }
@@ -319,7 +319,7 @@ machine origin(
         transition {
             call.imm_u64 != owner.param_count as u64 -> false,
             index >= call.imm_u64 -> true,
-            argument >= program.args.length || parameter(program, owner, program.args[argument]) != index + 1 -> false,
+            argument >= program.args.length || parameter(program, owner, |ir|::args_at(program, argument)) != index + 1 -> false,
             _ -> forwarded(program, owner, call, index + 1)
         }
     }
@@ -335,13 +335,14 @@ machine origin(
         transition {
             ordinal == 0 || ordinal > call.imm_u64 || argument >= program.args.length -> 0,
             _ -> {
-                let value: u64 = program.args[argument] as u64;
+                let value: u64 = |ir|::args_at(program, argument) as u64;
                 let slot: u64 = value -| 1;
                 transition {
                     value == 0 || slot >= program.insts.length -> 0,
-                    program.insts[slot].op != |ir|::OP_CONST_BOOL || !|types|::is_boolean_type(pool, program.insts[slot].type_id as u32) -> 0,
-                    program.insts[slot].imm_u64 == 1 -> block.term_target_true as u64,
-                    program.insts[slot].imm_u64 == 0 -> block.term_target_false as u64,
+                    |ir|::insts_at(program, slot).op != |ir|::OP_CONST_BOOL || !|types|::is_boolean_type(pool, |ir|::insts_at(program, slot).type_id as u32) ->
+                        0,
+                    |ir|::insts_at(program, slot).imm_u64 == 1 -> block.term_target_true as u64,
+                    |ir|::insts_at(program, slot).imm_u64 == 0 -> block.term_target_false as u64,
                     _ -> 0
                 }
             }

@@ -673,15 +673,7 @@ public machine stage05_workspace_create(
                                     Stage05WorkspaceCreateOutcome::Failed
                                 },
                                 |pside|::PreparedCreateOutcome::Ok { prepared } ->
-                                    Stage05WorkspaceCreateOutcome::Ok {
-                                        workspace: Stage05Workspace {
-                                            parsed: move parsed,
-                                            resolved: move resolved,
-                                            typed: move typed,
-                                            prepared: move prepared,
-                                            ..
-                                        }
-                                    }
+                                    finish_stage05_workspace_create(move parsed, move resolved, move typed, move prepared)
                             }
                         }
                     }
@@ -691,11 +683,40 @@ public machine stage05_workspace_create(
     }
 }
 
+machine finish_stage05_workspace_create(
+    parsed: |syntax|::ParsedText,
+    resolved: |rside|::ResolvedSyntaxSideTable,
+    typed: |tside|::TypedSyntaxSideTable,
+    prepared: |pside|::PreparedSyntaxSideTable
+) -> Stage05WorkspaceCreateOutcome
+    reaches |vmem|::OsPageMemory {
+    transition |lpir|::lowered_program_create() {
+        |lpir|::LoweredProgramCreateOutcome::Failed -> {
+            |pside|::prepared_syntax_side_table_release(move prepared);
+            |tside|::typed_syntax_side_table_release(move typed);
+            |rside|::resolved_syntax_side_table_release(move resolved);
+            |syntax|::parsed_text_release(move parsed);
+            Stage05WorkspaceCreateOutcome::Failed
+        },
+        |lpir|::LoweredProgramCreateOutcome::Ok { program as lowered } ->
+            Stage05WorkspaceCreateOutcome::Ok {
+                workspace: Stage05Workspace {
+                    parsed: move parsed,
+                    resolved: move resolved,
+                    typed: move typed,
+                    prepared: move prepared,
+                    lowered: move lowered
+                }
+            }
+    }
+}
+
 public machine stage05_workspace_release(
     workspace: Stage05Workspace
 )
     reaches |vmem|::OsPageMemory {
-    let { parsed, resolved, typed, prepared, lowered as _ } = move workspace;
+    let { parsed, resolved, typed, prepared, lowered } = move workspace;
+    |lpir|::lowered_program_release(move lowered);
     |pside|::prepared_syntax_side_table_release(move prepared);
     |tside|::typed_syntax_side_table_release(move typed);
     |rside|::resolved_syntax_side_table_release(move resolved);
@@ -807,15 +828,7 @@ public machine stage06_workspace_create(
                                     Stage06WorkspaceCreateOutcome::Failed
                                 },
                                 |pside|::PreparedCreateOutcome::Ok { prepared } ->
-                                    Stage06WorkspaceCreateOutcome::Ok {
-                                        workspace: Stage06Workspace {
-                                            parsed: move parsed,
-                                            resolved: move resolved,
-                                            typed: move typed,
-                                            prepared: move prepared,
-                                            ..
-                                        }
-                                    }
+                                    finish_stage06_workspace_create(move parsed, move resolved, move typed, move prepared)
                             }
                         }
                     }
@@ -825,18 +838,54 @@ public machine stage06_workspace_create(
     }
 }
 
+machine finish_stage06_workspace_create(
+    parsed: |syntax|::ParsedText,
+    resolved: |rside|::ResolvedSyntaxSideTable,
+    typed: |tside|::TypedSyntaxSideTable,
+    prepared: |pside|::PreparedSyntaxSideTable
+) -> Stage06WorkspaceCreateOutcome
+    reaches |vmem|::OsPageMemory {
+    transition |lpir|::lowered_program_create() {
+        |lpir|::LoweredProgramCreateOutcome::Failed -> {
+            |pside|::prepared_syntax_side_table_release(move prepared);
+            |tside|::typed_syntax_side_table_release(move typed);
+            |rside|::resolved_syntax_side_table_release(move resolved);
+            |syntax|::parsed_text_release(move parsed);
+            Stage06WorkspaceCreateOutcome::Failed
+        },
+        |lpir|::LoweredProgramCreateOutcome::Ok { program as lowered } -> {
+            transition |cverdict|::verdict_create() {
+                |cverdict|::VerdictCreateOutcome::Failed -> {
+                    |lpir|::lowered_program_release(move lowered);
+                    |pside|::prepared_syntax_side_table_release(move prepared);
+                    |tside|::typed_syntax_side_table_release(move typed);
+                    |rside|::resolved_syntax_side_table_release(move resolved);
+                    |syntax|::parsed_text_release(move parsed);
+                    Stage06WorkspaceCreateOutcome::Failed
+                },
+                |cverdict|::VerdictCreateOutcome::Ok { verdict } ->
+                    Stage06WorkspaceCreateOutcome::Ok {
+                        workspace: Stage06Workspace {
+                            parsed: move parsed,
+                            resolved: move resolved,
+                            typed: move typed,
+                            prepared: move prepared,
+                            lowered: move lowered,
+                            verdict: move verdict
+                        }
+                    }
+            }
+        }
+    }
+}
+
 public machine stage06_workspace_release(
     workspace: Stage06Workspace
 )
     reaches |vmem|::OsPageMemory {
-    let {
-        parsed,
-        resolved,
-        typed,
-        prepared,
-        lowered as _,
-        verdict as _
-    } = move workspace;
+    let { parsed, resolved, typed, prepared, lowered, verdict } = move workspace;
+    |cverdict|::verdict_release(move verdict);
+    |lpir|::lowered_program_release(move lowered);
     |pside|::prepared_syntax_side_table_release(move prepared);
     |tside|::typed_syntax_side_table_release(move typed);
     |rside|::resolved_syntax_side_table_release(move resolved);
@@ -858,8 +907,31 @@ public machine check_lowered(
 // Stage 06 check state for `check_lowered_in`. Hosts place it in fresh
 // zero-filled pages, one scratch per check, so the checker's tables are
 // faulted in only where the program touches them.
-public data Stage06Scratch {
+public data Stage06Scratch [linear] {
     machine: |stage06_check|::MachineCheckScratch;
+}
+
+public data Stage06ScratchCreateOutcome {
+    case Ready(scratch: Stage06Scratch);
+    case Failed;
+}
+
+public machine stage06_scratch_create(
+) -> Stage06ScratchCreateOutcome
+    reaches |vmem|::OsPageMemory {
+    transition |stage06_check|::machine_check_scratch_create() {
+        |stage06_check|::MachineCheckScratchCreateOutcome::Failed -> Stage06ScratchCreateOutcome::Failed,
+        |stage06_check|::MachineCheckScratchCreateOutcome::Ok { scratch } ->
+            Stage06ScratchCreateOutcome::Ready { scratch: Stage06Scratch { machine: move scratch } }
+    }
+}
+
+public machine stage06_scratch_release(
+    scratch: Stage06Scratch
+)
+    reaches |vmem|::OsPageMemory {
+    let { machine } = move scratch;
+    |stage06_check|::machine_check_scratch_release(move machine);
 }
 
 public const DEFAULT_PROOF_INDEX_EXPANSION_TERMS: u64 = |stage06_check|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS;
@@ -995,7 +1067,8 @@ public machine compute_lowered_proof_digests(
             |digest_enc|::dde_init(@mutable enc, "omega-tier6a-pure-declarations-v2\0");
             |digest_enc|::dde_len(@mutable enc, machine_count);
             |digest_enc|::dde_u64(@mutable enc, program.literal_count);
-            |digest_enc|::dde_bytes(@mutable enc, @program.literal_bytes[..clamp_extent(program.literal_count, program.literal_bytes.length)]);
+            let lit_bytes: @[u8] = |lpir|::literal_bytes_slice(program);
+            |digest_enc|::dde_bytes(@mutable enc, @lit_bytes[..clamp_extent(program.literal_count, lit_bytes.length)]);
             |digest_enc|::dde_u64(@mutable enc, program.types.symbol_count);
             |digest_enc|::dde_u64(@mutable enc, program.types.selection_count);
             |digest_enc|::dde_u64(@mutable enc, program.types.boundary_count);
@@ -1014,10 +1087,8 @@ public machine compute_lowered_proof_digests(
             |digest_enc|::dde_u64(@mutable enc, program.boundary_provider_selection_count);
             |digest_enc|::dde_u64(@mutable enc, program.native_binding_count);
             |digest_enc|::dde_u64(@mutable enc, program.native_binding_bytes_used);
-            |digest_enc|::dde_bytes(
-                @mutable enc,
-                @program.native_binding_bytes[..clamp_extent(program.native_binding_bytes_used, program.native_binding_bytes.length)]
-            );
+            let nb_bytes: @[u8] = |lpir|::native_binding_bytes_slice(program);
+            |digest_enc|::dde_bytes(@mutable enc, @nb_bytes[..clamp_extent(program.native_binding_bytes_used, nb_bytes.length)]);
             |digest_enc|::dde_u64(@mutable enc, program.service_closure_count);
             |digest_enc|::dde_u64(@mutable enc, program.case_count);
             |digest_enc|::dde_u64(@mutable enc, program.field_count);
@@ -1081,10 +1152,10 @@ public machine compute_lowered_proof_digests(
         transition local_cursor < local_end {
             false -> {},
             true -> {
-                let row: |lpir|::LoweredLocal = program.locals[local_cursor];
+                let row: |lpir|::LoweredLocal = |lpir|::locals_at(program, local_cursor);
                 match row.is_param {
                     true -> {
-                        |digest_enc|::dde_u16(enc, row.type_id);
+                        |digest_enc|::dde_u32(enc, row.type_id);
                         |digest_enc|::dde_byte(enc, row.numeric_policy);
                         |digest_enc|::dde_byte(enc, row.minimum_op);
                         |digest_enc|::dde_byte(enc, row.maximum_op);
@@ -1109,9 +1180,9 @@ public machine compute_lowered_proof_digests(
         transition local_cursor < local_end {
             false -> {},
             true -> {
-                let row: |lpir|::LoweredLocal = program.locals[local_cursor];
+                let row: |lpir|::LoweredLocal = |lpir|::locals_at(program, local_cursor);
                 |digest_enc|::dde_u32(enc, row.sym_id);
-                |digest_enc|::dde_u16(enc, row.type_id);
+                |digest_enc|::dde_u32(enc, row.type_id);
                 |digest_enc|::dde_byte(enc, row.numeric_policy);
                 |digest_enc|::dde_byte(enc, row.minimum_op);
                 |digest_enc|::dde_byte(enc, row.maximum_op);
@@ -1135,12 +1206,12 @@ public machine compute_lowered_proof_digests(
         transition inst_cursor < inst_end {
             false -> {},
             true -> {
-                let inst: |lpir|::LoweredInst = program.insts[inst_cursor];
+                let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, inst_cursor);
                 |digest_enc|::dde_u64(enc, inst.imm_u64);
                 |digest_enc|::dde_u32(enc, inst.selection);
                 |digest_enc|::dde_u32(enc, inst.arg_a);
                 |digest_enc|::dde_u32(enc, inst.arg_b);
-                |digest_enc|::dde_u16(enc, inst.type_id);
+                |digest_enc|::dde_u32(enc, inst.type_id);
                 |digest_enc|::dde_byte(enc, inst.op);
                 |digest_enc|::dde_bool(enc, inst.implicit_discard);
                 hash_block_insts(program, enc, inst_cursor + 1u64, inst_end)
@@ -1161,7 +1232,7 @@ public machine compute_lowered_proof_digests(
         transition block_cursor < block_end {
             false -> {},
             true -> {
-                let block_row: |lpir|::LoweredBlock = program.blocks[block_cursor];
+                let block_row: |lpir|::LoweredBlock = |lpir|::blocks_at(program, block_cursor);
                 |digest_enc|::dde_byte(enc, block_row.terminator_kind);
                 |digest_enc|::dde_u32(enc, block_row.inst_count);
                 |digest_enc|::dde_u32(enc, block_row.term_val_a);
@@ -1205,7 +1276,7 @@ public machine compute_lowered_proof_digests(
         transition slot < count {
             false -> {},
             true -> {
-                let machine_row: |lpir|::LoweredMachine = program.machines[slot];
+                let machine_row: |lpir|::LoweredMachine = |lpir|::machines_at(program, slot);
                 let local_start: u64 = machine_row.local_start as u64;
                 let local_count: u64 = machine_row.local_count as u64;
                 let block_start: u64 = machine_row.block_start as u64;
@@ -1219,17 +1290,17 @@ public machine compute_lowered_proof_digests(
                 |digest_enc|::dde_u32(enc, machine_row.spec_id);
                 |digest_enc|::dde_u32(enc, machine_row.param_count);
                 |digest_enc|::dde_u32(enc, machine_row.return_type);
-                |digest_enc|::dde_u32(enc, program.machine_requirement[slot]);
-                |digest_enc|::dde_u32(enc, program.callback_symbols[slot]);
-                |digest_enc|::dde_bool(enc, program.impossible_return[slot]);
-                |digest_enc|::dde_bool(enc, program.residual_ensures[slot]);
-                |digest_enc|::dde_bool(enc, program.residual_requires[slot]);
-                |digest_enc|::dde_u32(enc, program.result_embeddings[slot]);
-                |digest_enc|::dde_u32(enc, program.result_upper_param[slot]);
-                |digest_enc|::dde_bool(enc, program.result_upper_param_is_length[slot]);
-                |digest_enc|::dde_bool(enc, program.machine_result_lifetime_binder[slot]);
-                |digest_enc|::dde_u64(enc, program.machine_result_lifetime_params[slot]);
-                let prog: |lpir|::MachineProgress = program.progress[slot];
+                |digest_enc|::dde_u32(enc, |lpir|::machine_requirement_at(program, slot));
+                |digest_enc|::dde_u32(enc, |lpir|::callback_symbol_at(program, slot));
+                |digest_enc|::dde_bool(enc, |lpir|::impossible_return_at(program, slot));
+                |digest_enc|::dde_bool(enc, |lpir|::residual_ensures_at(program, slot));
+                |digest_enc|::dde_bool(enc, |lpir|::residual_requires_at(program, slot));
+                |digest_enc|::dde_u32(enc, |lpir|::result_embedding_at(program, slot));
+                |digest_enc|::dde_u32(enc, |lpir|::result_upper_param_at(program, slot));
+                |digest_enc|::dde_bool(enc, |lpir|::result_upper_param_is_length_at(program, slot));
+                |digest_enc|::dde_bool(enc, |lpir|::machine_result_lifetime_binder_at(program, slot));
+                |digest_enc|::dde_u64(enc, |lpir|::machine_result_lifetime_params_at(program, slot));
+                let prog: |lpir|::MachineProgress = |lpir|::progress_at(program, slot);
                 |digest_enc|::dde_bool(enc, prog.may_diverge);
                 |digest_enc|::dde_bool(enc, prog.derive_termination);
                 |digest_enc|::dde_u32(enc, prog.rank_count);
@@ -1624,16 +1695,18 @@ machine specialized_machine(
         transition {
             index == workspace.lowered.machine_count as u64 -> true,
             index >= workspace.lowered.machines.length -> false,
-            workspace.lowered.machines[index].sym_id != symbol -> instances(workspace, symbol, arity, index + 1),
+            |lpir|::machines_at(@workspace.lowered, index).sym_id != symbol -> instances(workspace, symbol, arity, index + 1),
             _ -> {
-                let spec: u64 = workspace.lowered.machines[index].spec_id as u64;
+                let spec: u64 = |lpir|::machines_at(@workspace.lowered, index).spec_id as u64;
                 let specs: @|pside|::SpecializationTable = @workspace.prepared.specs;
                 // Runtime indices occupy trailing parameter slots. Only
                 // static arguments contribute to the specialization key.
                 let indices: u32 = |pside|::value_formals(@workspace.prepared, symbol);
                 transition spec > 0 && spec <= (specs.count as u64) && spec <= |pside|::MAX_SPECS && |pside|::spec_template_sym_get(specs, spec - 1) == symbol
-                        && (|pside|::spec_arg_count_get(specs, spec - 1) as u64) + (indices as u64) == (arity as u64) && workspace.lowered.machines[index].param_count >= indices
-                        && |stage05|::closed_instance(@workspace.resolved, @workspace.typed, @workspace.prepared, symbol as u64, spec - 1) {
+                        && (|pside|::spec_arg_count_get(specs, spec - 1) as u64) + (indices as u64) == (arity as u64) && |lpir|::machines_at(
+                        @workspace.lowered,
+                        index
+                    ).param_count >= indices && |stage05|::closed_instance(@workspace.resolved, @workspace.typed, @workspace.prepared, symbol as u64, spec - 1) {
                     true -> instances(workspace, symbol, arity, index + 1),
                     false -> false
                 }
@@ -1657,7 +1730,7 @@ machine has_field_bounds(
         offset == program.field_bound_count -> missing == 0,
         offset >= program.field_bounds.length -> false,
         _ -> {
-            let bound: |lpir|::FieldBound = program.field_bounds[offset];
+            let bound: |lpir|::FieldBound = |lpir|::field_bounds_at(program, offset);
             transition bound.owner == owner {
                 true ->
                     match bound.depth >= 1u64 || bound.sufficient_case != 0u32 || retained_alternative(program, bound.alternative as u64) {
@@ -1676,8 +1749,10 @@ machine retained_alternative(
     program: @|lpir|::LoweredProgram,
     id: u64
 ) -> bool8 {
-    id > 0 && id <= program.guard_count && id <= program.guards.length && program.guards[id - 1].machine_id == 0 && (program.guards[id - 1].predicate in |lpir|::ScalarGuard::Alternative
-        || program.guards[id - 1].predicate in |lpir|::ScalarGuard::NoWrap)
+    id > 0 && id <= program.guard_count && id <= program.guards.length && |lpir|::guards_at(program, id - 1).machine_id == 0 && (|lpir|::guards_at(
+        program,
+        id - 1
+    ).predicate in |lpir|::ScalarGuard::Alternative || |lpir|::guards_at(program, id - 1).predicate in |lpir|::ScalarGuard::NoWrap)
 }
 
 machine direct_case_storage(
@@ -1905,7 +1980,7 @@ machine borrowed_result(
             transition {
                 symbol == 0 || id == 0 || id > workspace.lowered.machines.length || id > workspace.lowered.machine_count as u64 -> false,
                 _ -> {
-                    let body: |lpir|::LoweredMachine = workspace.lowered.machines[id - 1];
+                    let body: |lpir|::LoweredMachine = |lpir|::machines_at(@workspace.lowered, id - 1);
                     let result: u32 = body.return_type;
                     let element: u32 = |tside|::type_data_a(@workspace.typed.pool, result);
                     let access: u32 = |tside|::type_data_b(@workspace.typed.pool, result);
@@ -1913,11 +1988,16 @@ machine borrowed_result(
                     transition {
                         body.sym_id != symbol -> false,
                         (result_kind == |tside|::TY_KIND_DATA || result_kind == |tside|::TY_KIND_GENERIC_INSTANCE) ->
-                            workspace.lowered.machine_result_lifetime_binder[id - 1] && workspace.lowered.machine_result_lifetime_params[id - 1] != 0,
+                            |lpir|::machine_result_lifetime_binder_at(@workspace.lowered, id - 1) && |lpir|::machine_result_lifetime_params_at(
+                                @workspace.lowered,
+                                id - 1
+                            ) != 0,
                         result_kind != |tside|::TY_KIND_REFERENCE -> false,
                         |application|::scalar_referent(@workspace.typed, element) ->
-                            (access == |tside|::REF_ACCESS_SHARED || access == |tside|::REF_ACCESS_MUTABLE) && workspace.lowered.machine_result_lifetime_binder[id - 1]
-                                && workspace.lowered.machine_result_lifetime_params[id - 1] != 0,
+                            (access == |tside|::REF_ACCESS_SHARED || access == |tside|::REF_ACCESS_MUTABLE) && |lpir|::machine_result_lifetime_binder_at(
+                                @workspace.lowered,
+                                id - 1
+                            ) && |lpir|::machine_result_lifetime_params_at(@workspace.lowered, id - 1) != 0,
                         lifetimes != 1 -> false,
                         access != |tside|::REF_ACCESS_SHARED || |tside|::type_kind(@workspace.typed.pool, element) != |tside|::TY_KIND_SLICE -> false,
                         _ ->
@@ -1944,13 +2024,13 @@ machine borrowed_result(
             remaining == 0 -> found,
             slot >= program.blocks.length || slot >= program.block_count as u64 -> false,
             _ -> {
-                let block: |lpir|::LoweredBlock = program.blocks[slot];
+                let block: |lpir|::LoweredBlock = |lpir|::blocks_at(program, slot);
                 let value: u64 = block.term_val_a as u64;
                 transition {
                     block.terminator_kind == |lpir|::TERM_BRANCH || block.terminator_kind == |lpir|::TERM_JUMP ->
                         literal_returns(program, slot + 1, remaining - 1, found),
                     block.terminator_kind != |lpir|::TERM_RETURN || value == 0 || value > program.inst_count as u64 || value > program.insts.length -> false,
-                    program.insts[value - 1].op != |lpir|::OP_CONST_BYTES -> false,
+                    |lpir|::insts_at(program, value - 1).op != |lpir|::OP_CONST_BYTES -> false,
                     _ -> literal_returns(program, slot + 1, remaining - 1, true)
                 }
             }
@@ -2289,7 +2369,7 @@ machine dormant_local(
         terminates by program.machines.length - index {
         transition {
             index == program.machine_count as u64 -> true,
-            index >= program.machines.length || program.machines[index].sym_id == symbol -> false,
+            index >= program.machines.length || |lpir|::machines_at(program, index).sym_id == symbol -> false,
             _ -> unused(program, symbol, index + 1)
         }
     }
@@ -2307,7 +2387,7 @@ machine supported_default(
     transition id > 0 && id <= workspace.lowered.locals.length {
         false -> id == 0 && dormant_local(workspace, symbol),
         true -> {
-            let local: |lpir|::LoweredLocal = workspace.lowered.locals[id - 1];
+            let local: |lpir|::LoweredLocal = |lpir|::locals_at(@workspace.lowered, id - 1);
             let ty: u32 = local.type_id as u32;
             let kind: u8 = |tside|::type_kind(@workspace.typed.pool, ty);
             let element: u32 = |tside|::type_data_a(@workspace.typed.pool, ty);
@@ -3032,13 +3112,13 @@ public machine publish_selected_layout(
         target == 0 || symbol == |rside|::SYMBOL_NONE || spec == |pside|::SPEC_NONE -> ApplicationPublication { .. },
         id == |lpir|::MACHINE_NONE || id > workspace.lowered.machine_count || index >= workspace.lowered.machines.length -> ApplicationPublication { .. },
         _ -> {
-            let row: |lpir|::LoweredMachine = workspace.lowered.machines[index];
+            let row: |lpir|::LoweredMachine = |lpir|::machines_at(@workspace.lowered, index);
             let context: u64 = (row.param_start as u64) + 1;
             transition {
                 row.sym_id != symbol || row.spec_id != spec || row.param_count != 2 -> ApplicationPublication { .. },
                 context >= (workspace.lowered.local_count as u64) || context >= workspace.lowered.locals.length -> ApplicationPublication { .. },
                 _ -> {
-                    let ty: u32 = workspace.lowered.locals[context].type_id as u32;
+                    let ty: u32 = |lpir|::locals_at(@workspace.lowered, context).type_id as u32;
                     let owner: u32 = |tside|::type_data_a(@workspace.typed.pool, ty);
                     transition |tside|::type_kind(@workspace.typed.pool, ty) == |tside|::TY_KIND_DATA && |lpir|::record_for(@workspace.lowered, owner) in |lpir|::SourceRecord::Opaque {
                         true -> publish_callable(id, symbol, target, workspace, publish_workspace, output),
@@ -3097,7 +3177,7 @@ public machine publish_checked_cli_application(
         entry_name.length == 0 || target == 0 || symbol == |rside|::SYMBOL_NONE -> ApplicationPublication { .. },
         expected == 0 || expected > workspace.lowered.machines.length || expected >(workspace.lowered.machine_count as u64) -> ApplicationPublication { .. },
         _ -> {
-            let row: |lpir|::LoweredMachine = workspace.lowered.machines[expected - 1];
+            let row: |lpir|::LoweredMachine = |lpir|::machines_at(@workspace.lowered, expected - 1);
             let parameter: u64 = row.param_start as u64;
             let spec: u32 = |pside|::find_monomorphic_spec(@workspace.prepared.specs, symbol);
             transition {
@@ -3105,7 +3185,7 @@ public machine publish_checked_cli_application(
                     ApplicationPublication { .. },
                 row.param_count != 1 || parameter >= workspace.lowered.locals.length || parameter >= (workspace.lowered.local_count as u64) ->
                     ApplicationPublication { .. },
-                !|stored_views|::shared_byte_list(@workspace.lowered.types.pool, workspace.lowered.locals[parameter].type_id as u32) ->
+                !|stored_views|::shared_byte_list(@workspace.lowered.types.pool, |lpir|::locals_at(@workspace.lowered, parameter).type_id as u32) ->
                     ApplicationPublication { .. },
                 !direct_application(name_id, @entries[..], @workspace.parsed.roots, workspace, 0) -> ApplicationPublication { .. },
                 _ -> publish_callable(expected as u32, symbol, target, workspace, publish_workspace, output)
@@ -3514,7 +3594,7 @@ public machine publish_selected_build(
             let id: u32 = |lpir|::find_machine_by_spec(@workspace.lowered, spec);
             transition {
                 id == |lpir|::MACHINE_NONE || (id as u64) > workspace.lowered.machines.length -> BuildPublication::MissingBody,
-                (workspace.lowered.machines[(id - 1) as u64].sym_id as u64) != symbol -> BuildPublication::MissingBody,
+                (|lpir|::machines_at(@workspace.lowered, (id - 1) as u64).sym_id as u64) != symbol -> BuildPublication::MissingBody,
                 !check_workspace_lowered(workspace) -> BuildPublication::VerificationFailed,
                 _ -> publish_admitted_build(id, symbol as u32, entry, host, workspace, publication, output)
             }
@@ -3542,7 +3622,7 @@ public machine publish_selected_build_in(
             let id: u32 = |lpir|::find_machine_by_spec(@workspace.lowered, spec);
             transition {
                 id == |lpir|::MACHINE_NONE || (id as u64) > workspace.lowered.machines.length -> BuildPublication::MissingBody,
-                (workspace.lowered.machines[(id - 1) as u64].sym_id as u64) != symbol -> BuildPublication::MissingBody,
+                (|lpir|::machines_at(@workspace.lowered, (id - 1) as u64).sym_id as u64) != symbol -> BuildPublication::MissingBody,
                 !check_lowered_in(@workspace.lowered, @workspace.typed, scratch, @mutable workspace.verdict) -> BuildPublication::VerificationFailed,
                 _ -> publish_admitted_build(id, symbol as u32, entry, host, workspace, publication, output)
             }

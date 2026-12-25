@@ -39,7 +39,7 @@ public machine position(
             let block: u64 = refusal.block_index as u64;
             match {
                 refusal.kind == |verdict|::CHECK_REFUSAL_POSTCONDITION && block > 0 && block <= lowered.block_count as u64 && block <= lowered.blocks.length -> {
-                    let site: |ir|::ExitOrigin = lowered.blocks[block - 1].exit_origin;
+                    let site: |ir|::ExitOrigin = |ir|::blocks_at(lowered, block - 1).exit_origin;
                     match site.source_id == 0u32 && site.start < site.end && (site.end as u64) <= source.length {
                         true -> {
                             location.length = |src|::format_source_position(source, site.start as u64, @mutable location.bytes[..]);
@@ -48,7 +48,7 @@ public machine position(
                     }
                 },
                 id > 0 && id <= lowered.inst_count as u64 && id <= lowered.origins.length -> {
-                    let origin: |ir|::OperationOrigin = lowered.origins[id - 1];
+                    let origin: |ir|::OperationOrigin = |ir|::origins_at(lowered, id - 1);
                     let origin_end: u64 = (origin.start as u64) + (origin.span_len as u64);
                     match origin.source_id == 0u16 && origin.span_len > 0u16 && origin_end <= source.length {
                         true -> {

@@ -22,15 +22,15 @@ machine has_loan_consumer(
     remaining: u64
 ) -> bool8 {
     let next: u64 = match slot < program.insts.length && remaining > 1 {
-        true -> |returned_borrow|::consumer_slot(typed, program, program.insts[slot].type_id as u32, slot + 1, remaining - 1),
+        true -> |returned_borrow|::consumer_slot(typed, program, |lowered_ir|::insts_at(program, slot).type_id as u32, slot + 1, remaining - 1),
         false -> 0
     };
     transition {
         next == 0 || next >= program.insts.length -> false,
-        program.insts[next].op == |lowered_ir|::OP_STORE_LOCAL || program.insts[next].op == |lowered_ir|::OP_BOUNDARY_CALL || program.insts[next].op == |lowered_ir|::OP_DEREF ->
+        |lowered_ir|::insts_at(program, next).op == |lowered_ir|::OP_STORE_LOCAL || |lowered_ir|::insts_at(program, next).op == |lowered_ir|::OP_BOUNDARY_CALL || |lowered_ir|::insts_at(program, next).op == |lowered_ir|::OP_DEREF ->
             true,
         _ -> {
-            let callee: u32 = |lowered_ir|::find_machine_by_spec(program, program.insts[next].arg_a);
+            let callee: u32 = |lowered_ir|::find_machine_by_spec(program, |lowered_ir|::insts_at(program, next).arg_a);
             let routes: DeclaredCrashes = declared_crashes(program, callee as u64, 0, DeclaredCrashes { .. });
             callee != 0 && !routes.invalid && routes.mask == 0
         }
@@ -60,7 +60,7 @@ machine declared_crashes(
             false -> {
                 transition !route.guaranteed && slot < program.crash_conditions.length {
                     false -> false,
-                    true -> !(program.crash_conditions[slot] in |lowered_ir|::CrashCondition::Unknown)
+                    true -> !(|lowered_ir|::crash_conditions_at(program, slot) in |lowered_ir|::CrashCondition::Unknown)
                 }
             }
         }
@@ -97,7 +97,7 @@ machine declared_crashes(
             fuel == 0u64 || slot_one_based > |lowered_ir|::MAX_CRASH_ROUTES -> DeclaredCrashes { invalid: true, .. },
             _ -> {
                 let slot: u64 = slot_one_based - 1u64;
-                let route: |lowered_ir|::LoweredCrashRoute = program.crash_routes[slot];
+                let route: |lowered_ir|::LoweredCrashRoute = |lowered_ir|::crash_routes_at(program, slot);
                 let updated: DeclaredCrashes = include_route(routes, route);
                 transition !route_permitted(program, slot, route) || updated.invalid {
                     true -> DeclaredCrashes { invalid: true, .. },
@@ -122,7 +122,7 @@ machine declared_crashes(
             index == program.crash_route_count || routes.invalid -> routes,
             index >= |lowered_ir|::MAX_CRASH_ROUTES -> DeclaredCrashes { invalid: true, .. },
             _ -> {
-                let route: |lowered_ir|::LoweredCrashRoute = program.crash_routes[index];
+                let route: |lowered_ir|::LoweredCrashRoute = |lowered_ir|::crash_routes_at(program, index);
                 let updated: DeclaredCrashes = include_route(routes, route);
                 transition {
                     route.machine_id == 0 || route.machine_id > program.machine_count || !route_permitted(program, index, route) || updated.invalid ->

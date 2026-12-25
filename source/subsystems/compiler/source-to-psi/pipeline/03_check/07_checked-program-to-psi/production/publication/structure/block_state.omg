@@ -39,9 +39,9 @@ machine record_progress(
     let component: u64 = site.component as u64;
     transition {
         component == 0 -> true,
-        component > program.machine_count as u64 || caller == 0 || caller > program.progress.length || |machine_order|::published(numbering, caller) != state.machine_id ->
+        component > program.machine_count as u64 || caller == 0 || caller > program.machine_meta.length || |machine_order|::published(numbering, caller) != state.machine_id ->
             false,
-        callee == 0 || callee > program.machine_count as u64 || program.progress[caller - 1].may_diverge -> false,
+        callee == 0 || callee > program.machine_count as u64 || |lowered_ir|::progress_at(program, caller - 1).may_diverge -> false,
         _ ->
             |canonical_publish|::record_progress(
                 input,

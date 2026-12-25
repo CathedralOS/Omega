@@ -49,7 +49,7 @@ machine discover(
         graph.bodies[slot].has_body -> true,
         next >= graph.pending.length -> false,
         _ -> {
-            let row: |ir|::LoweredMachine = program.machines[slot];
+            let row: |ir|::LoweredMachine = |ir|::machines_at(program, slot);
             let first: u64 = row.block_start as u64;
             let end: u64 = first +| (row.block_count as u64);
             let entry: u64 = row.entry_block as u64;
@@ -119,7 +119,7 @@ machine project_blocks(
         slot == (body.block_end as u64) -> connected(graph, body),
         slot >= graph.blocks.length || slot >= program.blocks.length || slot >= graph.occupied.length || graph.occupied[slot] -> false,
         _ -> {
-            let block: |ir|::LoweredBlock = program.blocks[slot];
+            let block: |ir|::LoweredBlock = |ir|::blocks_at(program, slot);
             let first: u64 = block.inst_start as u64;
             let end: u64 = first +| (block.inst_count as u64);
             let call_start: u32 = graph.call_count;
@@ -181,7 +181,7 @@ machine record_calls(
     transition slot < end {
         false -> true,
         true -> {
-            let inst: |ir|::LoweredInst = program.insts[slot];
+            let inst: |ir|::LoweredInst = |ir|::insts_at(program, slot);
             transition {
                 // Boundary exits and callback resolution need facts outside
                 // LoweredProgram. They cannot establish a direct path here.

@@ -9,13 +9,11 @@ use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
 use {syntax_trees_text}/storage/relocation.omg as rel;
 use {syntax_trees_text}/types/types.omg as references;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 const SMALL_MACHINES: u64 = 256u64;
 const SMALL_INSTS: u64 = 4096u64;
-const MEDIUM_MACHINES: u64 = 2048u64;
-const MEDIUM_INSTS: u64 = 32768u64;
-const WIDE_MACHINES: u64 = 8192u64;
-const WIDE_INSTS: u64 = 131072u64;
 
 public machine retain(
     types: @|references|::TypeReferenceTable,
@@ -26,7 +24,8 @@ public machine retain(
     slot: u64,
     program: @mutable |ir|::LoweredProgram
 )
-    requires slot < |ir|::MAX_LOWERED_MACHINES {
+    reaches |vm|::OsPageMemory
+    requires slot < 4294967294u64 {
     match (!|ir|::is_ok(program)) {
         true -> {},
         false ->
@@ -54,34 +53,23 @@ machine retain_row(
     slot: u64,
     rows: @mutable |ir|::ServiceRows
 ) -> bool8
-    requires slot < |ir|::MAX_LOWERED_MACHINES {
+    reaches |vm|::OsPageMemory
+    requires slot < 4294967294u64 {
     let first: u64 = span.start.arena_index as u64;
-    let total_count: u64 = span.count as u64;
+    let n: u64 = span.count as u64;
     transition {
-        total_count == 0 -> true,
+        n == 0 -> true,
         first == 0 || types.argument_count > types.arguments.length -> false,
         _ -> {
             let base: u64 = |ir|::ensure_service_row_slot(rows, slot);
-            transition base < |ir|::SERVICE_ROW_SLAB_CAPACITY && |ir|::MAX_SERVICE_REACH <= |ir|::SERVICE_ROW_SLAB_CAPACITY - base && base + |ir|::MAX_SERVICE_REACH <= rows.symbols.length {
+            let syms: @mutable [u64] = |ir|::service_row_symbols_mut_slice(rows);
+            transition base < syms.length && |ir|::MAX_SERVICE_REACH <= syms.length - base {
                 false -> false,
                 true -> {
-                    let count: u64 = collect(
-                        types,
-                        resolved,
-                        typed,
-                        invocation_owner,
-                        first - 1,
-                        total_count,
-                        @mutable rows.symbols[base..base + |ir|::MAX_SERVICE_REACH],
-                        0
-                    );
+                    let count: u64 = collect(types, resolved, typed, invocation_owner, first - 1, n, @mutable syms[base..base + |ir|::MAX_SERVICE_REACH], 0);
                     transition count <= |ir|::MAX_SERVICE_REACH {
                         false -> false,
-                        true -> {
-                            rows.authored[slot] = true;
-                            rows.counts[slot] = count;
-                            true
-                        }
+                        true -> |ir|::set_service_row_authored(rows, slot, true) && |ir|::set_service_row_count(rows, slot, count)
                     }
                 }
             }
@@ -116,7 +104,8 @@ machine collect(
                         // services contribute identities to the synchronous entry row.
                         invocation_owner != 0 && |symbols|::symbol_kind_get(resolved, slot) == |symbols|::KIND_PARAMETER && |symbols|::symbol_parent_get(resolved, slot) == invocation_owner && slot < typed.sym_types.length && |types|::type_kind(@typed.pool, |types|::sym_types_get(typed, slot)) == |types|::TY_KIND_MACHINE ->
                             collect(types, resolved, typed, invocation_owner, index + 1, remaining - 1, row, count),
-                        |symbols|::symbol_kind_get(resolved, slot) != |symbols|::KIND_TRAIT || !|symbols|::symbol_is_boundary_trait_get(resolved, slot) -> |ir|::MAX_SERVICE_REACH + 1,
+                        |symbols|::symbol_kind_get(resolved, slot) != |symbols|::KIND_TRAIT || !|symbols|::symbol_is_boundary_trait_get(resolved, slot) ->
+                            |ir|::MAX_SERVICE_REACH + 1,
                         _ -> {
                             let one: [u64; 1] = [owner];
                             let next: |reach|::UnionResult = |reach|::sorted_union_u64(row, count, @one[..], 0, 1);
@@ -144,6 +133,7 @@ public machine retain_requirements(
     program: @mutable |ir|::LoweredProgram,
     offset: u32
 )
+    reaches |vm|::OsPageMemory
     requires offset <= span.count
     terminates by span.count - offset {
     let start: u64 = span.start.arena_index as u64;
@@ -157,24 +147,46 @@ public machine retain_requirements(
             match index < signatures.items.length && |machines|::mach_items_get(signatures, index).service_reaches.count != 0 {
                 true -> {
                     let member: u32 = |symbols|::find_child_by_decl_and_kind(resolved, owner, index as u32, |symbols|::KIND_STATE);
-                    let slot: u64 = (member as u64) -| 1;
-                    let row: u64 = program.requirement_count;
-                    match {
-                        member == 0 || slot >= typed.boundary_owner.length -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member),
-                        |types|::boundary_owner_get(typed, slot) != owner -> {},
-                        row >= program.requirement_members.length -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, member),
-                        !retain_row(types, resolved, typed, 0, |machines|::mach_items_get(signatures, index).service_reaches, row, @mutable program.requirement_reach) ->
-                            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member),
-                        _ -> {
-                            program.requirement_members[row] = member;
-                            program.requirement_count = row + 1;
-                        }
-                    };
+                    retain_one_requirement(types, resolved, typed, |machines|::mach_items_get(signatures, index).service_reaches, owner, member, program);
                 },
                 false -> {}
             };
             retain_requirements(types, resolved, typed, signatures, span, owner, program, offset + 1)
         }
+    }
+}
+
+machine retain_one_requirement(
+    types: @|references|::TypeReferenceTable,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    service_reaches: |rel|::PageHandleSpan,
+    owner: u32,
+    member: u32,
+    program: @mutable |ir|::LoweredProgram
+)
+    reaches |vm|::OsPageMemory {
+    let slot: u64 = (member as u64) -| 1;
+    let row: u64 = program.requirement_count;
+    transition member == 0 || slot >= typed.boundary_owner.length {
+        true -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member),
+        false ->
+            match |types|::boundary_owner_get(typed, slot) != owner {
+                true -> {},
+                false ->
+                    match row >= 4294967294u64 {
+                        true -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, member),
+                        false ->
+                            match retain_row(types, resolved, typed, 0, service_reaches, row, @mutable program.requirement_reach) {
+                                false -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, member),
+                                true ->
+                                    match |ir|::append_requirement_member(program, member) {
+                                        false -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, member),
+                                        true -> {}
+                                    }
+                            }
+                    }
+            }
     }
 }
 
@@ -186,15 +198,6 @@ data CallsMeta [copy] {
     failed_spec: u64;
 }
 
-data Calls {
-    machines: [|reach|::MachineReachInput; |ir|::MAX_LOWERED_MACHINES];
-    // One direct call graph for termination, reach and synchronous entries.
-    offsets: [u32; |ir|::MAX_LOWERED_MACHINES + 1];
-    targets: [u32; |ir|::MAX_LOWERED_INSTS];
-    requirements: [|reach|::BoundaryReachInput; |ir|::MAX_LOWERED_MACHINES];
-    boundary_calls: [u64; |ir|::MAX_LOWERED_INSTS];
-}
-
 data SmallCalls {
     machines: [|reach|::MachineReachInput; SMALL_MACHINES];
     offsets: [u32; SMALL_MACHINES + 1];
@@ -203,26 +206,173 @@ data SmallCalls {
     boundary_calls: [u64; SMALL_INSTS];
 }
 
-data MediumCalls {
-    machines: [|reach|::MachineReachInput; MEDIUM_MACHINES];
-    offsets: [u32; MEDIUM_MACHINES + 1];
-    targets: [u32; MEDIUM_INSTS];
-    requirements: [|reach|::BoundaryReachInput; MEDIUM_MACHINES];
-    boundary_calls: [u64; MEDIUM_INSTS];
-}
-
-data WideCalls {
-    machines: [|reach|::MachineReachInput; WIDE_MACHINES];
-    offsets: [u32; WIDE_MACHINES + 1];
-    targets: [u32; WIDE_INSTS];
-    requirements: [|reach|::BoundaryReachInput; WIDE_MACHINES];
-    boundary_calls: [u64; WIDE_INSTS];
-}
-
 data CallCounts [copy] {
     ok: bool8;
     direct: u64;
     boundary: u64;
+}
+
+data DynamicCallsPartA [linear] {
+    machines: |dyn|::DynamicBuffer<|reach|::MachineReachInput>;
+    offsets: |dyn|::DynamicBuffer<u32>;
+    targets: |dyn|::DynamicBuffer<u32>;
+    requirements: |dyn|::DynamicBuffer<|reach|::BoundaryReachInput>;
+    boundary_calls: |dyn|::DynamicBuffer<u64>;
+}
+
+data DynamicCallsPartACreate {
+    case Ok(part: DynamicCallsPartA);
+    case Failed;
+}
+
+data DynamicCallsPartB [linear] {
+    links: |dyn|::DynamicBuffer<|reach|::ReachLink>;
+    slots: |dyn|::DynamicBuffer<|reach|::ReachSlot>;
+    dense_rows: |dyn|::DynamicBuffer<u64>;
+    dense_counts: |dyn|::DynamicBuffer<u64>;
+}
+
+data DynamicCallsPartBCreate {
+    case Ok(part: DynamicCallsPartB);
+    case Failed;
+}
+
+machine dynamic_calls_part_a_step2(
+    machines: |dyn|::DynamicBuffer<|reach|::MachineReachInput>,
+    offsets: |dyn|::DynamicBuffer<u32>,
+    targets: |dyn|::DynamicBuffer<u32>,
+    req_n: u64,
+    boundary_n: u64
+) -> DynamicCallsPartACreate
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<|reach|::BoundaryReachInput>(req_n) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<u32>(move targets);
+            |dyn|::release::<u32>(move offsets);
+            |dyn|::release::<|reach|::MachineReachInput>(move machines);
+            DynamicCallsPartACreate::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as requirements } ->
+            match |dyn|::allocate::<u64>(boundary_n) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|reach|::BoundaryReachInput>(move requirements);
+                    |dyn|::release::<u32>(move targets);
+                    |dyn|::release::<u32>(move offsets);
+                    |dyn|::release::<|reach|::MachineReachInput>(move machines);
+                    DynamicCallsPartACreate::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as boundary_calls } ->
+                    DynamicCallsPartACreate::Ok {
+                        part: DynamicCallsPartA {
+                            machines: move machines,
+                            offsets: move offsets,
+                            targets: move targets,
+                            requirements: move requirements,
+                            boundary_calls: move boundary_calls
+                        }
+                    }
+            }
+    }
+}
+
+machine dynamic_calls_part_a_create(
+    n: u64,
+    req_n: u64,
+    direct_n: u64,
+    boundary_n: u64
+) -> DynamicCallsPartACreate
+    reaches |vm|::OsPageMemory
+    requires n <= 4294967294u64 {
+    transition |dyn|::allocate::<|reach|::MachineReachInput>(n) {
+        |dyn|::CreateOutcome::Failed -> DynamicCallsPartACreate::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as machines } ->
+            match |dyn|::allocate::<u32>(n + 1u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|reach|::MachineReachInput>(move machines);
+                    DynamicCallsPartACreate::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as offsets } ->
+                    match |dyn|::allocate::<u32>(direct_n) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<u32>(move offsets);
+                            |dyn|::release::<|reach|::MachineReachInput>(move machines);
+                            DynamicCallsPartACreate::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as targets } ->
+                            dynamic_calls_part_a_step2(move machines, move offsets, move targets, req_n, boundary_n)
+                    }
+            }
+    }
+}
+
+machine dynamic_calls_part_a_release(
+    part: DynamicCallsPartA
+)
+    reaches |vm|::OsPageMemory {
+    let { machines, offsets, targets, requirements, boundary_calls } = move part;
+    |dyn|::release::<u64>(move boundary_calls);
+    |dyn|::release::<|reach|::BoundaryReachInput>(move requirements);
+    |dyn|::release::<u32>(move targets);
+    |dyn|::release::<u32>(move offsets);
+    |dyn|::release::<|reach|::MachineReachInput>(move machines);
+}
+
+machine dynamic_calls_part_b_create(
+    n: u64,
+    direct_n: u64,
+    dense_cells: u64
+) -> DynamicCallsPartBCreate
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<|reach|::ReachLink>(direct_n) {
+        |dyn|::CreateOutcome::Failed -> DynamicCallsPartBCreate::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as links } -> {
+            transition |dyn|::allocate::<|reach|::ReachSlot>(n) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|reach|::ReachLink>(move links);
+                    DynamicCallsPartBCreate::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as slots } -> {
+                    transition |dyn|::allocate::<u64>(dense_cells) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<|reach|::ReachSlot>(move slots);
+                            |dyn|::release::<|reach|::ReachLink>(move links);
+                            DynamicCallsPartBCreate::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as dense_rows } -> {
+                            transition |dyn|::allocate::<u64>(n) {
+                                |dyn|::CreateOutcome::Failed -> {
+                                    |dyn|::release::<u64>(move dense_rows);
+                                    |dyn|::release::<|reach|::ReachSlot>(move slots);
+                                    |dyn|::release::<|reach|::ReachLink>(move links);
+                                    DynamicCallsPartBCreate::Failed
+                                },
+                                |dyn|::CreateOutcome::Ok { buffer as dense_counts } ->
+                                    DynamicCallsPartBCreate::Ok {
+                                        part: DynamicCallsPartB {
+                                            links: move links,
+                                            slots: move slots,
+                                            dense_rows: move dense_rows,
+                                            dense_counts: move dense_counts
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine dynamic_calls_part_b_release(
+    part: DynamicCallsPartB
+)
+    reaches |vm|::OsPageMemory {
+    let { links, slots, dense_rows, dense_counts } = move part;
+    |dyn|::release::<u64>(move dense_counts);
+    |dyn|::release::<u64>(move dense_rows);
+    |dyn|::release::<|reach|::ReachSlot>(move slots);
+    |dyn|::release::<|reach|::ReachLink>(move links);
 }
 
 // Check failure, service closure, and whether any graph work is needed BEFORE
@@ -232,16 +382,17 @@ public machine finish(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram
-) {
-    let count: u64 = program.machine_count as u64;
-    let derive: bool8 = |private_progress|::needed(@program.progress[..], count);
+)
+    reaches |vm|::OsPageMemory {
+    let n: u64 = program.machine_count as u64;
+    let derive: bool8 = |private_progress|::needed(|ir|::machine_meta_slice(program), n);
     transition {
         !|ir|::is_ok(program) -> {},
         !|service_parents|::close(roots, resolved, typed, program) -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
-        !derive && program.requirement_count == 0 && !has_services(@program.reach, count) && !has_services(@program.entries, count) -> {},
-        count <= SMALL_MACHINES && program.requirement_count <= SMALL_MACHINES && (program.inst_count as u64) <= SMALL_INSTS ->
-            finish_small(typed, program, count, derive),
-        count <= |ir|::MAX_LOWERED_MACHINES -> finish_sized(typed, program, count, derive),
+        !derive && program.requirement_count == 0 && !has_services(@program.reach, n) && !has_services(@program.entries, n) -> {},
+        n <= SMALL_MACHINES && program.requirement_count <= SMALL_MACHINES && (program.inst_count as u64) <= SMALL_INSTS ->
+            finish_small(typed, program, n, derive),
+        n <= 4294967294u64 -> finish_sized(typed, program, n, derive),
         _ -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0)
     }
 }
@@ -249,19 +400,21 @@ public machine finish(
 machine finish_small(
     typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram,
-    count: u64,
+    n: u64,
     derive: bool8
 )
-    requires count <= SMALL_MACHINES && program.requirement_count <= SMALL_MACHINES {
+    reaches |vm|::OsPageMemory
+    requires n <= SMALL_MACHINES && program.requirement_count <= SMALL_MACHINES {
     mutable calls: SmallCalls;
     mutable links: [|reach|::ReachLink; SMALL_INSTS];
     mutable slots: [|reach|::ReachSlot; SMALL_MACHINES];
     mutable dense_rows: [u64; SMALL_MACHINES * |ir|::MAX_SERVICE_REACH];
+    mutable dense_counts: [u64; SMALL_MACHINES];
     mutable scratch: [u64; |ir|::MAX_SERVICE_REACH];
     finish_with_buffers(
         typed,
         program,
-        count,
+        n,
         derive,
         @mutable calls.machines[..],
         @mutable calls.offsets[..],
@@ -271,6 +424,7 @@ machine finish_small(
         @mutable links[..],
         @mutable slots[..],
         @mutable dense_rows[..],
+        @mutable dense_counts[..],
         @mutable scratch[..]
     );
 }
@@ -278,47 +432,103 @@ machine finish_small(
 machine finish_sized(
     typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram,
-    count: u64,
+    n: u64,
     derive: bool8
 )
-    requires count <= |ir|::MAX_LOWERED_MACHINES {
-    let counts: CallCounts = count_call_edges(program, count);
+    reaches |vm|::OsPageMemory
+    requires n <= 4294967294u64 {
+    let counts: CallCounts = count_call_edges(program, n);
     let req: u64 = program.requirement_count;
     transition {
-        counts.ok && count <= SMALL_MACHINES && req <= SMALL_MACHINES && counts.direct <= SMALL_INSTS && counts.boundary <= SMALL_INSTS ->
-            finish_small(typed, program, count, derive),
-        counts.ok && count <= MEDIUM_MACHINES && req <= MEDIUM_MACHINES && counts.direct <= MEDIUM_INSTS && counts.boundary <= MEDIUM_INSTS ->
-            finish_medium(typed, program, count, derive, 1u8),
-        counts.ok && count <= WIDE_MACHINES && req <= WIDE_MACHINES && counts.direct <= WIDE_INSTS && counts.boundary <= WIDE_INSTS ->
-            finish_wide(typed, program, count, derive, 1u8),
-        _ -> finish_large(typed, program, count, derive, 1u8)
+        !counts.ok || req > 4294967294u64 || counts.direct > 4294967294u64 || counts.boundary > 4294967294u64 ->
+            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+        n <= SMALL_MACHINES && req <= SMALL_MACHINES && counts.direct <= SMALL_INSTS && counts.boundary <= SMALL_INSTS ->
+            finish_small(typed, program, n, derive),
+        _ -> finish_dynamic(typed, program, n, req, counts.direct, counts.boundary, derive)
+    }
+}
+
+machine finish_dynamic(
+    typed: @|types|::TypedSyntaxSideTable,
+    program: @mutable |ir|::LoweredProgram,
+    n: u64,
+    req_n: u64,
+    direct_n: u64,
+    boundary_n: u64,
+    derive: bool8
+)
+    reaches |vm|::OsPageMemory
+    requires n <= 4294967294u64 && req_n <= 4294967294u64 && direct_n <= 4294967294u64 && boundary_n <= 4294967294u64 {
+    let dense_cells: u64 = n * |ir|::MAX_SERVICE_REACH;
+    transition dynamic_calls_part_a_create(n, req_n, direct_n, boundary_n) {
+        DynamicCallsPartACreate::Failed -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
+        DynamicCallsPartACreate::Ok { part as created_a } -> {
+            mutable part_a: DynamicCallsPartA = move created_a;
+            transition dynamic_calls_part_b_create(n, direct_n, dense_cells) {
+                DynamicCallsPartBCreate::Failed -> {
+                    dynamic_calls_part_a_release(move part_a);
+                    |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0);
+                },
+                DynamicCallsPartBCreate::Ok { part as created_b } -> {
+                    mutable part_b: DynamicCallsPartB = move created_b;
+                    mutable scratch: [u64; |ir|::MAX_SERVICE_REACH];
+                    transition part_a.targets.length <= 4294967294u64 && n <= part_b.slots.length && n <= part_b.dense_counts.length && part_a.targets.length <= part_b.links.length {
+                        true -> {
+                            finish_with_buffers(
+                                typed,
+                                program,
+                                n,
+                                derive,
+                                |dyn|::as_mut_slice::<|reach|::MachineReachInput>(@mutable part_a.machines),
+                                |dyn|::as_mut_slice::<u32>(@mutable part_a.offsets),
+                                |dyn|::as_mut_slice::<u32>(@mutable part_a.targets),
+                                |dyn|::as_mut_slice::<|reach|::BoundaryReachInput>(@mutable part_a.requirements),
+                                |dyn|::as_mut_slice::<u64>(@mutable part_a.boundary_calls),
+                                |dyn|::as_mut_slice::<|reach|::ReachLink>(@mutable part_b.links),
+                                |dyn|::as_mut_slice::<|reach|::ReachSlot>(@mutable part_b.slots),
+                                |dyn|::as_mut_slice::<u64>(@mutable part_b.dense_rows),
+                                |dyn|::as_mut_slice::<u64>(@mutable part_b.dense_counts),
+                                @mutable scratch[..]
+                            );
+                            dynamic_calls_part_b_release(move part_b);
+                            dynamic_calls_part_a_release(move part_a);
+                        },
+                        false -> {
+                            dynamic_calls_part_b_release(move part_b);
+                            dynamic_calls_part_a_release(move part_a);
+                            |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0);
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
 machine count_call_edges(
     program: @|ir|::LoweredProgram,
-    count: u64
+    n: u64
 ) -> CallCounts {
     mutable counts: CallCounts = CallCounts { ok: true, direct: 0u64, boundary: 0u64 };
-    counts.ok = scan_machines(program, @mutable counts, count, 0u64);
+    counts.ok = scan_machines(program, @mutable counts, n, 0u64);
     counts
 
     machine scan_machines(
         program: @|ir|::LoweredProgram,
         counts: @mutable CallCounts,
-        count: u64,
+        n: u64,
         slot: u64
     ) -> bool8
-        requires slot <= count
-        terminates by count - slot {
+        requires slot <= n
+        terminates by n - slot {
         transition {
-            slot == count -> true,
+            slot == n -> true,
             slot >= program.machines.length -> false,
             _ -> {
-                let row: |ir|::LoweredMachine = program.machines[slot];
+                let row: |ir|::LoweredMachine = |ir|::machines_at(program, slot);
                 transition scan_blocks(program, counts, row.block_start as u64, row.block_count as u64) {
                     false -> false,
-                    true -> scan_machines(program, counts, count, slot + 1u64)
+                    true -> scan_machines(program, counts, n, slot + 1u64)
                 }
             }
         }
@@ -335,7 +545,7 @@ machine count_call_edges(
             remaining == 0u64 -> true,
             at >= program.blocks.length || at >= program.block_count as u64 -> false,
             _ -> {
-                let block: |ir|::LoweredBlock = program.blocks[at];
+                let block: |ir|::LoweredBlock = |ir|::blocks_at(program, at);
                 transition scan_insts(program, counts, block.inst_start as u64, block.inst_start as u64, block.inst_count as u64) {
                     false -> false,
                     true -> scan_blocks(program, counts, at + 1u64, remaining - 1u64)
@@ -356,7 +566,7 @@ machine count_call_edges(
             remaining == 0u64 -> true,
             at >= program.insts.length || at >= program.inst_count as u64 -> false,
             _ -> {
-                let inst: |ir|::LoweredInst = program.insts[at];
+                let inst: |ir|::LoweredInst = |ir|::insts_at(program, at);
                 match inst.op == |ir|::OP_BOUNDARY_CALL {
                     true -> {
                         counts.boundary = counts.boundary +| 1u64;
@@ -376,120 +586,22 @@ machine count_call_edges(
     }
 }
 
-// Keep medium, wide, and full-size frames out of finish's smaller-tier prologues.
-machine finish_medium(
-    typed: @|types|::TypedSyntaxSideTable,
+machine settle_machine_meta(
     program: @mutable |ir|::LoweredProgram,
-    count: u64,
-    derive: bool8,
-    enter: u8
-)
-    requires count <= MEDIUM_MACHINES
-    terminates by enter as u64 {
-    transition enter > 1u8 {
-        true -> finish_medium(typed, program, count, derive, enter - 1u8),
-        false -> {
-            mutable calls: MediumCalls;
-            mutable links: [|reach|::ReachLink; MEDIUM_INSTS];
-            mutable slots: [|reach|::ReachSlot; MEDIUM_MACHINES];
-            mutable dense_rows: [u64; MEDIUM_MACHINES * |ir|::MAX_SERVICE_REACH];
-            mutable scratch: [u64; |ir|::MAX_SERVICE_REACH];
-            finish_with_buffers(
-                typed,
-                program,
-                count,
-                derive,
-                @mutable calls.machines[..],
-                @mutable calls.offsets[..],
-                @mutable calls.targets[..],
-                @mutable calls.requirements[..],
-                @mutable calls.boundary_calls[..],
-                @mutable links[..],
-                @mutable slots[..],
-                @mutable dense_rows[..],
-                @mutable scratch[..]
-            );
-        }
-    }
-}
-
-machine finish_wide(
-    typed: @|types|::TypedSyntaxSideTable,
-    program: @mutable |ir|::LoweredProgram,
-    count: u64,
-    derive: bool8,
-    enter: u8
-)
-    requires count <= WIDE_MACHINES
-    terminates by enter as u64 {
-    transition enter > 1u8 {
-        true -> finish_wide(typed, program, count, derive, enter - 1u8),
-        false -> {
-            mutable calls: WideCalls;
-            mutable links: [|reach|::ReachLink; WIDE_INSTS];
-            mutable slots: [|reach|::ReachSlot; WIDE_MACHINES];
-            mutable dense_rows: [u64; WIDE_MACHINES * |ir|::MAX_SERVICE_REACH];
-            mutable scratch: [u64; |ir|::MAX_SERVICE_REACH];
-            finish_with_buffers(
-                typed,
-                program,
-                count,
-                derive,
-                @mutable calls.machines[..],
-                @mutable calls.offsets[..],
-                @mutable calls.targets[..],
-                @mutable calls.requirements[..],
-                @mutable calls.boundary_calls[..],
-                @mutable links[..],
-                @mutable slots[..],
-                @mutable dense_rows[..],
-                @mutable scratch[..]
-            );
-        }
-    }
-}
-
-// Keep the 64 MiB fallback out of finish's smaller-tier prologues.
-machine finish_large(
-    typed: @|types|::TypedSyntaxSideTable,
-    program: @mutable |ir|::LoweredProgram,
-    count: u64,
-    derive: bool8,
-    enter: u8
-)
-    requires count <= |ir|::MAX_LOWERED_MACHINES
-    terminates by enter as u64 {
-    transition enter > 1u8 {
-        true -> finish_large(typed, program, count, derive, enter - 1u8),
-        false -> {
-            mutable calls: Calls;
-            mutable links: [|reach|::ReachLink; |ir|::MAX_LOWERED_INSTS];
-            mutable slots: [|reach|::ReachSlot; |ir|::MAX_LOWERED_MACHINES];
-            mutable dense_rows: [u64; |ir|::SERVICE_ROW_CAPACITY];
-            mutable scratch: [u64; |ir|::MAX_SERVICE_REACH];
-            finish_with_buffers(
-                typed,
-                program,
-                count,
-                derive,
-                @mutable calls.machines[..],
-                @mutable calls.offsets[..],
-                @mutable calls.targets[..],
-                @mutable calls.requirements[..],
-                @mutable calls.boundary_calls[..],
-                @mutable links[..],
-                @mutable slots[..],
-                @mutable dense_rows[..],
-                @mutable scratch[..]
-            );
-        }
-    }
+    n: u64,
+    offsets: @[u32],
+    targets: @[u32]
+) -> bool8
+    reaches |vm|::OsPageMemory
+    requires n <= 4294967294u64 && n <= program.machine_meta.length && offsets.length == n + 1 && targets.length <= 4294967294u64 {
+    let meta_mut: @mutable [|ir|::MachineContractRow] = |ir|::machine_meta_mut_slice(program);
+    |private_progress|::settle(@mutable meta_mut[..n], offsets, targets)
 }
 
 machine finish_with_buffers(
     typed: @|types|::TypedSyntaxSideTable,
     program: @mutable |ir|::LoweredProgram,
-    count: u64,
+    n: u64,
     derive: bool8,
     machines: @mutable [|reach|::MachineReachInput],
     offsets: @mutable [u32],
@@ -499,11 +611,14 @@ machine finish_with_buffers(
     links: @mutable [|reach|::ReachLink],
     slots: @mutable [|reach|::ReachSlot],
     dense_rows: @mutable [u64],
+    dense_counts: @mutable [u64],
     scratch: @mutable [u64]
 )
-    requires count <= |ir|::MAX_LOWERED_MACHINES
-        && targets.length <= |ir|::MAX_LOWERED_INSTS
-        && count <= slots.length
+    reaches |vm|::OsPageMemory
+    requires n <= 4294967294u64
+        && targets.length <= 4294967294u64
+        && n <= slots.length
+        && n <= dense_counts.length
         && |ir|::MAX_SERVICE_REACH <= scratch.length
         && targets.length <= links.length {
     mutable meta: CallsMeta = CallsMeta {
@@ -518,19 +633,19 @@ machine finish_with_buffers(
         false -> {
             offsets[0] = 0u32;
             transition {
-                program.requirement_count > |ir|::MAX_LOWERED_MACHINES || !index_requirements(@program.requirement_reach, requirements, program.requirement_count) || count > machines.length ->
+                program.requirement_count > 4294967294u64 || !index_requirements(@program.requirement_reach, requirements, program.requirement_count) || n > machines.length ->
                     |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
-                !index_calls(program, typed, machines, offsets, targets, boundary_calls, @mutable meta, count, 0) ->
+                !index_calls(program, typed, machines, offsets, targets, boundary_calls, @mutable meta, n, 0) ->
                     |ir|::record_refusal(program, meta.failed_kind, meta.failed_spec, 0, meta.failed_symbol),
                 _ -> {
                     let used: u64 = meta.used;
                     let b_used: u64 = meta.boundary_used;
                     let req_n: u64 = program.requirement_count;
-                    transition (count > program.progress.length || count >= offsets.length || used > targets.length || count > machines.length
-                            || req_n > requirements.length || b_used > boundary_calls.length) {
+                    transition (n > program.machine_meta.length || n >= offsets.length || used > targets.length || n > machines.length || req_n > requirements.length
+                            || b_used > boundary_calls.length) {
                         true -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
                         false -> {
-                            transition (derive && !|private_progress|::settle(@mutable program.progress[..count], @offsets[..count + 1], @targets[..used])) {
+                            transition (derive && !settle_machine_meta(program, n, @offsets[..n + 1], @targets[..used])) {
                                 true -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_UNRESOLVED_CALL, 0, 0, 0),
                                 false -> {
                                     transition (!propagate(
@@ -541,13 +656,14 @@ machine finish_with_buffers(
                                             requirements,
                                             used,
                                             b_used,
-                                            count,
+                                            n,
                                             @mutable program.reach,
-                                            @program.requirement_reach.symbols[..],
+                                            |ir|::service_row_symbols_slice(@program.requirement_reach),
                                             req_n,
                                             links,
                                             slots,
                                             dense_rows,
+                                            dense_counts,
                                             scratch
                                         ) || !propagate(
                                             machines,
@@ -557,13 +673,14 @@ machine finish_with_buffers(
                                             requirements,
                                             used,
                                             b_used,
-                                            count,
+                                            n,
                                             @mutable program.entries,
-                                            @program.requirement_reach.symbols[..],
+                                            |ir|::service_row_symbols_slice(@program.requirement_reach),
                                             0,
                                             links,
                                             slots,
                                             dense_rows,
+                                            dense_counts,
                                             scratch
                                         )) {
                                         true -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_CAPACITY, 0, 0, 0),
@@ -589,40 +706,43 @@ machine propagate(
     requirements: @[|reach|::BoundaryReachInput],
     used: u64,
     b_used: u64,
-    total_count: u64,
+    n: u64,
     rows: @mutable |ir|::ServiceRows,
     ceilings: @[u64],
     count: u64,
     links: @mutable [|reach|::ReachLink],
     slots: @mutable [|reach|::ReachSlot],
     dense_rows: @mutable [u64],
+    dense_counts: @mutable [u64],
     scratch: @mutable [u64]
 ) -> bool8
-    requires total_count <= |ir|::MAX_LOWERED_MACHINES
-        && total_count <= machines.length
-        && total_count < offsets.length
+    reaches |vm|::OsPageMemory
+    requires n <= 4294967294u64
+        && n <= machines.length
+        && n < offsets.length
         && used <= targets.length
         && b_used <= boundary_calls.length
         && count <= requirements.length
-        && total_count <= slots.length
+        && n <= slots.length
+        && n <= dense_counts.length
         && |ir|::MAX_SERVICE_REACH <= scratch.length
         && targets.length <= links.length {
-    transition count == 0 && !has_services(rows, total_count) {
+    transition count == 0 && !has_services(rows, n) {
         true -> true,
         false -> {
-            transition total_count * |ir|::MAX_SERVICE_REACH <= dense_rows.length && unpack_rows(rows, dense_rows, 0u64, total_count) {
+            transition n * |ir|::MAX_SERVICE_REACH <= dense_rows.length && unpack_rows(rows, dense_rows, dense_counts, 0u64, n) {
                 false -> false,
                 true -> {
-                    apply_authorship(machines, rows, total_count, count != 0);
+                    apply_authorship(machines, rows, n, count != 0);
                     let status: u64 = |reach|::propagate_service_reach(
-                        @machines[..total_count],
-                        @offsets[..total_count + 1],
+                        @machines[..n],
+                        @offsets[..n + 1],
                         @targets[..used],
                         @boundary_calls[..b_used],
                         @requirements[..count],
                         ceilings,
                         dense_rows,
-                        @mutable rows.counts[..],
+                        @mutable dense_counts[..n],
                         |ir|::MAX_SERVICE_REACH,
                         slots,
                         links,
@@ -630,7 +750,7 @@ machine propagate(
                     );
                     transition status == |reach|::REACH_OK {
                         false -> false,
-                        true -> pack_rows(rows, @dense_rows[..], 0u64, total_count)
+                        true -> pack_rows(rows, @dense_rows[..], @dense_counts[..], 0u64, n)
                     }
                 }
             }
@@ -640,15 +760,17 @@ machine propagate(
     machine unpack_rows(
         rows: @|ir|::ServiceRows,
         dense_rows: @mutable [u64],
+        dense_counts: @mutable [u64],
         index: u64,
-        count: u64
+        n: u64
     ) -> bool8
-        requires index <= count && count <= |ir|::MAX_LOWERED_MACHINES
-        terminates by count - index {
-        transition index == count {
+        requires index <= n && n <= 4294967294u64 && n <= dense_counts.length
+        terminates by n - index {
+        transition index == n {
             true -> true,
             false -> {
-                let row_count: u64 = rows.counts[index];
+                let row_count: u64 = |ir|::service_row_count(rows, index);
+                dense_counts[index] = row_count;
                 let ok: bool8 = match row_count == 0u64 {
                     true -> true,
                     false -> {
@@ -660,7 +782,7 @@ machine propagate(
                     }
                 };
                 transition ok {
-                    true -> unpack_rows(rows, dense_rows, index + 1u64, count),
+                    true -> unpack_rows(rows, dense_rows, dense_counts, index + 1u64, n),
                     false -> false
                 }
             }
@@ -670,24 +792,26 @@ machine propagate(
     machine pack_rows(
         rows: @mutable |ir|::ServiceRows,
         dense_rows: @[u64],
+        dense_counts: @[u64],
         index: u64,
-        count: u64
+        n: u64
     ) -> bool8
-        requires index <= count && count <= |ir|::MAX_LOWERED_MACHINES
-        terminates by count - index {
-        transition index == count {
+        reaches |vm|::OsPageMemory
+        requires index <= n && n <= 4294967294u64 && n <= dense_counts.length
+        terminates by n - index {
+        transition index == n {
             true -> true,
             false -> {
-                let row_count: u64 = rows.counts[index];
+                let row_count: u64 = dense_counts[index];
                 let ok: bool8 = match row_count == 0u64 {
-                    true -> true,
+                    true -> |ir|::set_service_row_count(rows, index, 0u64),
                     false -> {
                         let src_base: u64 = index * |ir|::MAX_SERVICE_REACH;
-                        copy_one(rows, dense_rows, index, src_base, 0u64, row_count)
+                        |ir|::set_service_row_count(rows, index, row_count) && copy_one(rows, dense_rows, index, src_base, 0u64, row_count)
                     }
                 };
                 transition ok {
-                    true -> pack_rows(rows, dense_rows, index + 1u64, count),
+                    true -> pack_rows(rows, dense_rows, dense_counts, index + 1u64, n),
                     false -> false
                 }
             }
@@ -702,6 +826,7 @@ machine propagate(
         offset: u64,
         count: u64
     ) -> bool8
+        reaches |vm|::OsPageMemory
         requires offset <= count
         terminates by count - offset {
         transition offset == count {
@@ -724,35 +849,35 @@ machine propagate(
 machine apply_authorship(
     machines: @mutable [|reach|::MachineReachInput],
     rows: @|ir|::ServiceRows,
-    count: u64,
+    n: u64,
     include_boundaries: bool8
 )
-    requires count <= |ir|::MAX_LOWERED_MACHINES && count <= machines.length
-    terminates by count {
+    requires n <= 4294967294u64 && n <= machines.length
+    terminates by n {
     transition {
-        count == 0 -> {},
+        n == 0 -> {},
         _ -> {
-            machines[count - 1].has_authored_ceiling = rows.authored[count - 1];
+            machines[n - 1].has_authored_ceiling = |ir|::service_row_authored(rows, n - 1u64);
             match !include_boundaries {
                 true -> {
-                    machines[count - 1].boundary_count = 0;
+                    machines[n - 1].boundary_count = 0;
                 },
                 false -> {}
             };
-            apply_authorship(machines, rows, count - 1, include_boundaries)
+            apply_authorship(machines, rows, n - 1, include_boundaries)
         }
     }
 }
 
 machine has_services(
     rows: @|ir|::ServiceRows,
-    count: u64
+    n: u64
 ) -> bool8
-    terminates by count {
+    terminates by n {
     transition {
-        count == 0 || count > rows.counts.length -> false,
-        rows.counts[count - 1] > 0 -> true,
-        _ -> has_services(rows, count - 1)
+        n == 0 -> false,
+        |ir|::service_row_count(rows, n - 1u64) > 0u64 -> true,
+        _ -> has_services(rows, n - 1)
     }
 }
 
@@ -764,16 +889,16 @@ machine index_calls(
     targets: @mutable [u32],
     boundary_calls: @mutable [u64],
     meta: @mutable CallsMeta,
-    count: u64,
+    n: u64,
     slot: u64
 ) -> bool8
-    requires slot <= count && targets.length <= |ir|::MAX_LOWERED_INSTS
-    terminates by count - slot {
+    requires slot <= n && targets.length <= 4294967294u64
+    terminates by n - slot {
     transition {
-        slot == count -> true,
+        slot == n -> true,
         slot >= program.machines.length || slot >= machines.length -> false,
         _ -> {
-            let machine_row: |ir|::LoweredMachine = program.machines[slot];
+            let machine_row: |ir|::LoweredMachine = |ir|::machines_at(program, slot);
             let boundary: u64 = meta.boundary_used;
             transition !blocks (program, typed, targets, boundary_calls, meta, machine_row.block_start as u64, machine_row.block_count as u64)
                     || meta.used > targets.length || slot + 1 >= offsets.length {
@@ -793,7 +918,7 @@ machine index_calls(
                         boundary_start: boundary,
                         boundary_count: meta.boundary_used -| boundary
                     };
-                    index_calls(program, typed, machines, offsets, targets, boundary_calls, meta, count, slot + 1)
+                    index_calls(program, typed, machines, offsets, targets, boundary_calls, meta, n, slot + 1)
                 }
             }
         }
@@ -808,7 +933,7 @@ machine
         remaining == 0 -> true,
         at >= program.blocks.length || at >= program.block_count as u64 -> false,
         _ -> {
-            let block: |ir|::LoweredBlock = program.blocks[at];
+            let block: |ir|::LoweredBlock = |ir|::blocks_at(program, at);
             transition instructions(program, typed, targets, boundary_calls, meta, block.inst_start as u64, block.inst_start as u64, block.inst_count as u64) {
                 false -> false,
                 true -> blocks (program, typed, targets, boundary_calls, meta, at + 1, remaining - 1)
@@ -832,7 +957,7 @@ machine instructions(
         remaining == 0 -> true,
         at >= program.insts.length || at >= program.inst_count as u64 -> false,
         _ -> {
-            let inst: |ir|::LoweredInst = program.insts[at];
+            let inst: |ir|::LoweredInst = |ir|::insts_at(program, at);
             let stored: u32 = match inst.op == |ir|::OP_INDIRECT_CALL {
                 true -> |ir|::stored_callee(program, start, at),
                 false -> |ir|::MACHINE_NONE
@@ -874,20 +999,20 @@ machine instructions(
 machine index_requirements(
     rows: @|ir|::ServiceRows,
     requirements: @mutable [|reach|::BoundaryReachInput],
-    count: u64
+    n: u64
 ) -> bool8
-    requires count <= |ir|::MAX_LOWERED_MACHINES
-    terminates by count {
+    requires n <= 4294967294u64
+    terminates by n {
     transition {
-        count == 0 -> true,
-        count > requirements.length -> false,
+        n == 0 -> true,
+        n > requirements.length -> false,
         _ -> {
-            let slot: u64 = count - 1;
+            let slot: u64 = n - 1;
             let start: u64 = |ir|::service_row_base(rows, slot);
             requirements[slot] = |reach|::BoundaryReachInput {
-                boundary_id: count,
+                boundary_id: n,
                 ceiling_start: start,
-                ceiling_count: rows.counts[slot],
+                ceiling_count: |ir|::service_row_count(rows, slot),
                 ..
             };
             index_requirements(rows, requirements, slot)

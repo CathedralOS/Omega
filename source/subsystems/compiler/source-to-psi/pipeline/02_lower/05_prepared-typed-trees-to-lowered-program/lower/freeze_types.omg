@@ -1,4 +1,6 @@
 use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use {lowered_program_names}/publication_facts.omg as publication;
 use {syntax_trees_text}/storage/relocation.omg as location;
 use {compiler_foundation}/language-core/build_ops.omg as ops;
@@ -13,37 +15,51 @@ public machine freeze(
     input: @|tside|::TypedSyntaxSideTable,
     output: @mutable |frozen|::LoweredTypes,
     symbols: u64
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let type_count: u64 = input.pool.count as u64;
+    let length_count: u64 = input.pool.length_count as u64;
+    let args_count: u64 = input.pool.args_count as u64;
     transition {
-        output.symbol_count > |frozen|::MAX_SYMBOLS || symbols > |frozen|::MAX_SYMBOLS || symbols > |tside|::MAX_TYPED_SYMBOLS || input.pool.count as u64 > |tside|::MAX_TYPES || input.pool.length_count as u64 > |tside|::MAX_TYPES || input.pool.args_count as u64 > |tside|::MAX_TYPE_ARGS || input.boundary_count > |tside|::MAX_TYPES || input.field_application_count > |tside|::MAX_TYPES || input.selection_count > |tside|::MAX_BUILD_SELECTIONS || input.erased_data_count > |frozen|::MAX_ERASED_DATA || input.erased_data_count > input.erased_data.length || input.pool.count as u64 > |frozen|::MAX_TYPES || input.pool.length_count as u64 > |frozen|::MAX_TYPES || input.pool.args_count as u64 > |frozen|::MAX_TYPE_ARGS || input.boundary_count > |frozen|::MAX_TYPES || input.field_application_count > |frozen|::MAX_TYPES || input.selection_count > |frozen|::MAX_BUILD_SELECTIONS ->
+        symbols > |tside|::MAX_TYPED_SYMBOLS || symbols > |declarations|::MAX_SYMBOLS || type_count > |tside|::MAX_TYPES || length_count > |tside|::MAX_TYPES || args_count > |tside|::MAX_TYPE_ARGS || input.boundary_count > |tside|::MAX_TYPES || input.field_application_count > |tside|::MAX_TYPES || input.selection_count > |tside|::MAX_BUILD_SELECTIONS || input.erased_data_count > input.erased_data.length ->
             false,
         _ -> {
-            output.publication.symbol_count = symbols as u32;
-            output.pool.count = input.pool.count;
-            output.pool.length_count = input.pool.length_count;
-            output.pool.args_count = input.pool.args_count;
-            output.boundary_count = input.boundary_count;
-            output.field_application_count = input.field_application_count;
-            output.selection_count = input.selection_count;
-            |publication|::clear_publication_sparse_tables(@mutable output.publication);
-            |frozen|::clear_boundary_methods(@mutable output.boundary_types);
-            |frozen|::clear_lowered_types_sparse_tables(output);
-            match symbols < output.symbol_count {
-                true -> clear_tail(output, symbols, output.symbol_count),
-                false -> {}
-            };
-            output.symbol_count = symbols;
-            let sym_types_ok: bool8 = symbols_into(resolved, |declarations|::default_entry_name(@resolved.names), input, output, 0, symbols);
-            types_into(input, output, 0, input.pool.count as u64);
-            arguments_into(input, output, 0, input.pool.args_count as u64);
-            lengths_into(input, output, 0, input.pool.length_count as u64);
-            fields_into(input, output, 0, input.field_application_count);
-            boundaries_into(input, output, 0, input.boundary_count);
-            selections_into(input, output, 0, input.selection_count);
-            output.erased_data_count = input.erased_data_count;
-            erased_data_into(input, output, 0, input.erased_data_count);
-            sym_types_ok && !|publication|::publication_sparse_overflowed(@output.publication) && !|frozen|::lowered_types_sparse_overflowed(output)
-                && !output.boundary_types.methods.overflowed && freeze_publication(resolved, input, output)
+            |frozen|::lowered_types_clear(output);
+            transition !|publication|::ensure_publication_symbol_capacity(@mutable output.publication, symbols) || !|frozen|::ensure_sym_types_capacity(
+                    output,
+                    symbols
+                ) || !|frozen|::ensure_type_pool_capacity(@mutable output.pool, type_count) || !|frozen|::ensure_type_lengths_capacity(
+                    @mutable output.pool,
+                    length_count
+                ) || !|frozen|::ensure_type_args_capacity(@mutable output.pool, args_count) || symbols > output.publication.symbol_kind.length
+                    || symbols > output.publication.symbol_name.length || symbols > output.publication.symbol_parent.length || symbols > output.publication.symbol_decl_index.length
+                    || symbols > output.publication.module_filename.length || symbols > output.publication.multiplicity.length || symbols > output.publication.parameter_count.length
+                    || symbols > output.sym_types.length || type_count > output.pool.kind.length || type_count > output.pool.data_a.length || type_count > output.pool.data_b.length
+                    || type_count > output.pool.data_c.length || type_count > output.pool.standalone.length || type_count > output.pool.fields.length
+                    || args_count > output.pool.args.length || length_count > output.pool.lengths.length {
+                true -> false,
+                false -> {
+                    output.publication.symbol_count = symbols as u32;
+                    output.pool.count = input.pool.count;
+                    output.pool.length_count = input.pool.length_count;
+                    output.pool.args_count = input.pool.args_count;
+                    output.symbol_count = symbols;
+                    let sym_types_ok: bool8 = symbols_into(resolved, |declarations|::default_entry_name(@resolved.names), input, output, 0, symbols);
+                    types_into(input, output, 0, type_count);
+                    arguments_into(input, output, 0, args_count);
+                    lengths_into(input, output, 0, length_count);
+                    let fields_ok: bool8 = fields_into(input, output, 0, input.field_application_count);
+                    let boundaries_ok: bool8 = boundaries_into(input, output, 0, input.boundary_count);
+                    let selections_ok: bool8 = selections_into(input, output, 0, input.selection_count);
+                    let erased_ok: bool8 = erased_data_into(input, output, 0, input.erased_data_count);
+                    sym_types_ok && fields_ok && boundaries_ok && selections_ok && erased_ok && !|publication|::publication_sparse_overflowed(@output.publication)
+                        && !|frozen|::lowered_types_sparse_overflowed(output) && !output.boundary_types.methods.overflowed && freeze_publication(
+                        resolved,
+                        input,
+                        output
+                    )
+                }
+            }
         }
     }
 }
@@ -53,15 +69,17 @@ machine erased_data_into(
     output: @mutable |frozen|::LoweredTypes,
     index: u64,
     count: u64
-)
-    requires index <= count && count <= |frozen|::MAX_ERASED_DATA && count <= input.erased_data.length
+) -> bool8
+    reaches |vm|::OsPageMemory
+    requires index <= count && count <= input.erased_data.length
     terminates by count - index {
     transition index < count {
-        false -> {},
-        true -> {
-            output.erased_data[index] = |tside|::erased_data_get(input, index);
-            erased_data_into(input, output, index + 1u64, count)
-        }
+        false -> true,
+        true ->
+            match |frozen|::push_erased_data(output, |tside|::erased_data_get(input, index)) {
+                false -> false,
+                true -> erased_data_into(input, output, index + 1u64, count)
+            }
     }
 }
 
@@ -73,8 +91,9 @@ machine symbols_into(
     index: u64,
     count: u64
 ) -> bool8
+    reaches |vm|::OsPageMemory
     requires index <= count
-    requires count <= |frozen|::MAX_SYMBOLS && count <= |tside|::MAX_TYPED_SYMBOLS
+    requires count <= |tside|::MAX_TYPED_SYMBOLS && count <= |declarations|::MAX_SYMBOLS
     terminates by count - index {
     transition index < count {
         false -> true,
@@ -105,8 +124,8 @@ machine symbols_into(
                 },
                 false -> {}
             };
-            match |tside|::callable_contracts_get(input, index).may_diverge || |tside|::callable_contracts_get(input, index).signature != 0u32 || |tside|::callable_contracts_get(input, index).service_reach_is_explicit
-                    || |tside|::callable_contracts_get(input, index).plain_closed {
+            match |tside|::callable_contracts_get(input, index).may_diverge || |tside|::callable_contracts_get(input, index).signature != 0u32
+                    || |tside|::callable_contracts_get(input, index).service_reach_is_explicit || |tside|::callable_contracts_get(input, index).plain_closed {
                 true -> {
                     _ = |frozen|::set_callable_contract(
                         output,
@@ -122,17 +141,45 @@ machine symbols_into(
                 false -> {}
             };
             let name: u32 = |declarations|::symbol_name_get(resolved, index);
-            output.publication.symbol_kind[index] = |declarations|::symbol_kind_get(resolved, index);
-            output.publication.symbol_name[index] = |declarations|::symbol_name_get(resolved, index);
-            output.publication.symbol_parent[index] = |declarations|::symbol_parent_get(resolved, index);
-            |publication|::set_symbol_flag(@mutable output.publication, index, |publication|::PUB_FLAG_IS_PUBLIC, |declarations|::symbol_is_public_get(resolved, index));
+            let mut_slice_1: @mutable [u8] = |publication|::symbol_kind_mut_slice(@mutable output.publication);
+            match index < mut_slice_1.length {
+                true -> {
+                    mut_slice_1[index] = |declarations|::symbol_kind_get(resolved, index);
+                },
+                false -> {}
+            };
+            let mut_slice_2: @mutable [u32] = |publication|::symbol_name_mut_slice(@mutable output.publication);
+            match index < mut_slice_2.length {
+                true -> {
+                    mut_slice_2[index] = name;
+                },
+                false -> {}
+            };
+            let mut_slice_3: @mutable [u32] = |publication|::symbol_parent_mut_slice(@mutable output.publication);
+            match index < mut_slice_3.length {
+                true -> {
+                    mut_slice_3[index] = |declarations|::symbol_parent_get(resolved, index);
+                },
+                false -> {}
+            };
+            |publication|::set_symbol_flag(
+                @mutable output.publication,
+                index,
+                |publication|::PUB_FLAG_IS_PUBLIC,
+                |declarations|::symbol_is_public_get(resolved, index)
+            );
             |publication|::set_symbol_flag(
                 @mutable output.publication,
                 index,
                 |publication|::PUB_FLAG_IS_BOUNDARY_TRAIT,
                 |declarations|::symbol_is_boundary_trait_get(resolved, index)
             );
-            |publication|::set_symbol_flag(@mutable output.publication, index, |publication|::PUB_FLAG_MODULE_IS_TOOLCHAIN, |declarations|::module_is_toolchain_get(resolved, index));
+            |publication|::set_symbol_flag(
+                @mutable output.publication,
+                index,
+                |publication|::PUB_FLAG_MODULE_IS_TOOLCHAIN,
+                |declarations|::module_is_toolchain_get(resolved, index)
+            );
             |publication|::set_symbol_flag(
                 @mutable output.publication,
                 index,
@@ -145,8 +192,20 @@ machine symbols_into(
                 |publication|::PUB_FLAG_HAS_APPLIED_BOUNDARY_PARENT,
                 |declarations|::has_applied_boundary_parent_get(resolved, index)
             );
-            output.publication.symbol_decl_index[index] = |declarations|::symbol_decl_index_get(resolved, index);
-            output.publication.module_filename[index] = |declarations|::module_filename_get(resolved, index);
+            let mut_slice_4: @mutable [u32] = |publication|::symbol_decl_index_mut_slice(@mutable output.publication);
+            match index < mut_slice_4.length {
+                true -> {
+                    mut_slice_4[index] = |declarations|::symbol_decl_index_get(resolved, index);
+                },
+                false -> {}
+            };
+            let mut_slice_5: @mutable [u32] = |publication|::module_filename_mut_slice(@mutable output.publication);
+            match index < mut_slice_5.length {
+                true -> {
+                    mut_slice_5[index] = |declarations|::module_filename_get(resolved, index);
+                },
+                false -> {}
+            };
             match |declarations|::data_lifetime_count_get(resolved, index) != 0u32 {
                 true -> {
                     _ = |publication|::set_data_lifetime_count(@mutable output.publication, index, |declarations|::data_lifetime_count_get(resolved, index));
@@ -159,7 +218,13 @@ machine symbols_into(
                 },
                 false -> {}
             };
-            output.publication.multiplicity[index] = |declarations|::multiplicity_get(resolved, index);
+            let mut_slice_6: @mutable [u8] = |publication|::multiplicity_mut_slice(@mutable output.publication);
+            match index < mut_slice_6.length {
+                true -> {
+                    mut_slice_6[index] = |declarations|::multiplicity_get(resolved, index);
+                },
+                false -> {}
+            };
             match |declarations|::build_prelude_data_get(resolved, index) {
                 true -> {
                     _ = |publication|::set_build_prelude_data(@mutable output.publication, index, true);
@@ -178,8 +243,20 @@ machine symbols_into(
                 },
                 false -> {}
             };
-            output.publication.first_member[index] = |declarations|::first_child_symbol(resolved, (index + 1) as u32);
-            output.publication.next_member[index] = |declarations|::next_sibling_symbol(resolved, (index + 1) as u32);
+            let first_m: u32 = |declarations|::first_child_symbol(resolved, (index + 1) as u32);
+            match first_m != 0u32 {
+                true -> {
+                    _ = |publication|::set_first_member(@mutable output.publication, index, first_m);
+                },
+                false -> {}
+            };
+            let next_m: u32 = |declarations|::next_sibling_symbol(resolved, (index + 1) as u32);
+            match next_m != 0u32 {
+                true -> {
+                    _ = |publication|::set_next_member(@mutable output.publication, index, next_m);
+                },
+                false -> {}
+            };
             let ps: u32 = |declarations|::type_parameters_get(resolved, index).start.arena_index;
             match ps != 0u32 {
                 true -> {
@@ -187,7 +264,13 @@ machine symbols_into(
                 },
                 false -> {}
             };
-            output.publication.parameter_count[index] = |declarations|::type_parameters_get(resolved, index).count;
+            let mut_slice_7: @mutable [u32] = |publication|::parameter_count_mut_slice(@mutable output.publication);
+            match index < mut_slice_7.length {
+                true -> {
+                    mut_slice_7[index] = |declarations|::type_parameters_get(resolved, index).count;
+                },
+                false -> {}
+            };
             let lc: u32 = |declarations|::generic_binders_get(resolved, index).lifetimes;
             match lc != 0u32 {
                 true -> {
@@ -259,7 +342,10 @@ machine symbols_into(
                 }
             };
             let decl_val: |frozen|::Declaration = |frozen|::Declaration {
-                entry_name: match |declarations|::symbol_kind_get(resolved, index) == |declarations|::KIND_MACHINE && |declarations|::symbol_parent_get(resolved, index) == |declarations|::ROOT_SYMBOL {
+                entry_name: match |declarations|::symbol_kind_get(resolved, index) == |declarations|::KIND_MACHINE && |declarations|::symbol_parent_get(
+                        resolved,
+                        index
+                    ) == |declarations|::ROOT_SYMBOL {
                     true -> name,
                     false -> 0
                 },
@@ -272,55 +358,58 @@ machine symbols_into(
                 },
                 false -> {}
             };
-            let sym_ty: u32 = |tside|::sym_types_get(input, index);
-            transition sym_ty <= 65535u32 {
-                false -> false,
+            let mut_slice_8: @mutable [u32] = |frozen|::sym_types_mut_slice(output);
+            match index < mut_slice_8.length {
                 true -> {
-                    output.sym_types[index] = sym_ty as u16;
-                    match |tside|::binding_domains_get(input, index) != 0u32 {
-                        true -> {
-                            _ = |frozen|::set_binding_domain(output, index, |tside|::binding_domains_get(input, index));
-                        },
-                        false -> {}
-                    };
-                    match |tside|::byte_field_domains_get(input, index) != 0u32 {
-                        true -> {
-                            _ = |frozen|::set_byte_field_domain(output, index, |tside|::byte_field_domains_get(input, index));
-                        },
-                        false -> {}
-                    };
-                    match |tside|::boundary_owner_get(input, index) != 0u32 {
-                        true -> {
-                            _ = |frozen|::set_boundary_owner(output, index, |tside|::boundary_owner_get(input, index));
-                        },
-                        false -> {}
-                    };
-                    match |tside|::boundary_crashes_get(input, index) != 0u8 {
-                        true -> {
-                            _ = |frozen|::set_boundary_crash(output, index, |tside|::boundary_crashes_get(input, index));
-                        },
-                        false -> {}
-                    };
-                    match |tside|::variant_owner_get(input, index) != 0u32 {
-                        true -> {
-                            _ = |frozen|::set_variant_owner(output, index, |tside|::variant_owner_get(input, index));
-                        },
-                        false -> {}
-                    };
-                    match |tside|::variant_arity_get(input, index) != 0u32 {
-                        true -> {
-                            _ = |frozen|::set_variant_arity(output, index, |tside|::variant_arity_get(input, index));
-                        },
-                        false -> {}
-                    };
-                    match |tside|::domain_predicates_get(input, index).byte_mask != 0u8 {
-                        true -> {
-                            _ = |frozen|::set_domain_predicate_mask(output, index, |tside|::domain_predicates_get(input, index).byte_mask);
-                        },
-                        false -> {}
-                    };
-                    symbols_into(resolved, default_name, input, output, index + 1, count)
-                }
+                    mut_slice_8[index] = |tside|::sym_types_get(input, index);
+                },
+                false -> {}
+            };
+            match |tside|::binding_domains_get(input, index) != 0u32 {
+                true -> {
+                    _ = |frozen|::set_binding_domain(output, index, |tside|::binding_domains_get(input, index));
+                },
+                false -> {}
+            };
+            match |tside|::byte_field_domains_get(input, index) != 0u32 {
+                true -> {
+                    _ = |frozen|::set_byte_field_domain(output, index, |tside|::byte_field_domains_get(input, index));
+                },
+                false -> {}
+            };
+            match |tside|::boundary_owner_get(input, index) != 0u32 {
+                true -> {
+                    _ = |frozen|::set_boundary_owner(output, index, |tside|::boundary_owner_get(input, index));
+                },
+                false -> {}
+            };
+            match |tside|::boundary_crashes_get(input, index) != 0u8 {
+                true -> {
+                    _ = |frozen|::set_boundary_crash(output, index, |tside|::boundary_crashes_get(input, index));
+                },
+                false -> {}
+            };
+            match |tside|::variant_owner_get(input, index) != 0u32 {
+                true -> {
+                    _ = |frozen|::set_variant_owner(output, index, |tside|::variant_owner_get(input, index));
+                },
+                false -> {}
+            };
+            match |tside|::variant_arity_get(input, index) != 0u32 {
+                true -> {
+                    _ = |frozen|::set_variant_arity(output, index, |tside|::variant_arity_get(input, index));
+                },
+                false -> {}
+            };
+            match |tside|::domain_predicates_get(input, index).byte_mask != 0u8 {
+                true -> {
+                    _ = |frozen|::set_domain_predicate_mask(output, index, |tside|::domain_predicates_get(input, index).byte_mask);
+                },
+                false -> {}
+            };
+            transition count <= output.publication.symbol_kind.length {
+                true -> symbols_into(resolved, default_name, input, output, index + 1, count),
+                false -> false
             }
         }
     }
@@ -333,21 +422,57 @@ machine types_into(
     count: u64
 )
     requires index <= count
-    requires count <= |frozen|::MAX_TYPES && count <= |tside|::MAX_TYPES
+    requires count <= |tside|::MAX_TYPES
     terminates by count - index {
     transition index < count {
         false -> {},
         true -> {
-            output.pool.kind[index] = |tside|::pool_kind_get(@input.pool, index);
-            output.pool.data_a[index] = match |tside|::pool_kind_get(@input.pool, index) == |tside|::TY_KIND_POLICY_INTEGER {
-                true -> |tside|::runtime_carrier(input, (index + 1) as u32),
-                false -> |tside|::pool_data_a_get(@input.pool, index)
+            let mut_slice_9: @mutable [u8] = |frozen|::pool_kind_mut_slice(@mutable output.pool);
+            match index < mut_slice_9.length {
+                true -> {
+                    mut_slice_9[index] = |tside|::pool_kind_get(@input.pool, index);
+                },
+                false -> {}
             };
-            output.pool.data_b[index] = |tside|::pool_data_b_get(@input.pool, index);
-            output.pool.data_c[index] = |tside|::pool_data_c_get(@input.pool, index);
+            let mut_slice_10: @mutable [u32] = |frozen|::pool_data_a_mut_slice(@mutable output.pool);
+            match index < mut_slice_10.length {
+                true -> {
+                    mut_slice_10[index] = match |tside|::pool_kind_get(@input.pool, index) == |tside|::TY_KIND_POLICY_INTEGER {
+                        true -> |tside|::runtime_carrier(input, (index + 1) as u32),
+                        false -> |tside|::pool_data_a_get(@input.pool, index)
+                    };
+                },
+                false -> {}
+            };
+            let mut_slice_11: @mutable [u32] = |frozen|::pool_data_b_mut_slice(@mutable output.pool);
+            match index < mut_slice_11.length {
+                true -> {
+                    mut_slice_11[index] = |tside|::pool_data_b_get(@input.pool, index);
+                },
+                false -> {}
+            };
+            let mut_slice_12: @mutable [u32] = |frozen|::pool_data_c_mut_slice(@mutable output.pool);
+            match index < mut_slice_12.length {
+                true -> {
+                    mut_slice_12[index] = |tside|::pool_data_c_get(@input.pool, index);
+                },
+                false -> {}
+            };
             let subject: u32 = (index + 1) as u32;
-            output.pool.standalone[index] = geometry(|tside|::primitive_geometry(@input.pool, subject, false));
-            output.pool.fields[index] = geometry(|tside|::primitive_geometry(@input.pool, subject, true));
+            let mut_slice_13: @mutable [|frozen|::PrimitiveGeometry] = |frozen|::pool_standalone_mut_slice(@mutable output.pool);
+            match index < mut_slice_13.length {
+                true -> {
+                    mut_slice_13[index] = geometry(|tside|::primitive_geometry(@input.pool, subject, false));
+                },
+                false -> {}
+            };
+            let mut_slice_14: @mutable [|frozen|::PrimitiveGeometry] = |frozen|::pool_fields_mut_slice(@mutable output.pool);
+            match index < mut_slice_14.length {
+                true -> {
+                    mut_slice_14[index] = geometry(|tside|::primitive_geometry(@input.pool, subject, true));
+                },
+                false -> {}
+            };
             types_into(input, output, index + 1, count)
         }
     }
@@ -360,12 +485,18 @@ machine arguments_into(
     count: u64
 )
     requires index <= count
-    requires count <= |frozen|::MAX_TYPE_ARGS && count <= |tside|::MAX_TYPE_ARGS
+    requires count <= |tside|::MAX_TYPE_ARGS
     terminates by count - index {
     transition index < count {
         false -> {},
         true -> {
-            output.pool.args[index] = |tside|::pool_args_get(@input.pool, index);
+            let mut_slice_15: @mutable [u32] = |frozen|::pool_args_mut_slice(@mutable output.pool);
+            match index < mut_slice_15.length {
+                true -> {
+                    mut_slice_15[index] = |tside|::pool_args_get(@input.pool, index);
+                },
+                false -> {}
+            };
             arguments_into(input, output, index + 1, count)
         }
     }
@@ -378,16 +509,22 @@ machine lengths_into(
     count: u64
 )
     requires index <= count
-    requires count <= |frozen|::MAX_TYPES && count <= |tside|::MAX_TYPES
+    requires count <= |tside|::MAX_TYPES
     terminates by count - index {
     transition index < count {
         false -> {},
         true -> {
-            output.pool.lengths[index] = match |tside|::pool_lengths_get(@input.pool, index) {
-                |tside|::FixedArrayLength::Literal { value } -> |frozen|::FixedArrayLength::Literal { value: value },
-                |tside|::FixedArrayLength::Expression { .. } -> |frozen|::FixedArrayLength::Deferred,
-                |tside|::FixedArrayLength::ConstParameter { symbol } -> |frozen|::FixedArrayLength::ConstParameter { symbol: symbol },
-                |tside|::FixedArrayLength::Missing -> |frozen|::FixedArrayLength::Missing
+            let mut_slice_16: @mutable [|frozen|::FixedArrayLength] = |frozen|::pool_lengths_mut_slice(@mutable output.pool);
+            match index < mut_slice_16.length {
+                true -> {
+                    mut_slice_16[index] = match |tside|::pool_lengths_get(@input.pool, index) {
+                        |tside|::FixedArrayLength::Literal { value } -> |frozen|::FixedArrayLength::Literal { value: value },
+                        |tside|::FixedArrayLength::Expression { .. } -> |frozen|::FixedArrayLength::Deferred,
+                        |tside|::FixedArrayLength::ConstParameter { symbol } -> |frozen|::FixedArrayLength::ConstParameter { symbol: symbol },
+                        |tside|::FixedArrayLength::Missing -> |frozen|::FixedArrayLength::Missing
+                    };
+                },
+                false -> {}
             };
             lengths_into(input, output, index + 1, count)
         }
@@ -399,19 +536,22 @@ machine fields_into(
     output: @mutable |frozen|::LoweredTypes,
     index: u64,
     count: u64
-)
-    requires index <= count
-    requires count <= |frozen|::MAX_TYPES && count <= |tside|::MAX_TYPES
+) -> bool8
+    reaches |vm|::OsPageMemory
+    requires index <= count && count <= |tside|::MAX_TYPES
     terminates by count - index {
     transition index < count {
-        false -> {},
+        false -> true,
         true -> {
-            output.field_applications[index] = |frozen|::FieldApplication {
+            let row: |frozen|::FieldApplication = |frozen|::FieldApplication {
                 receiver: |tside|::field_applications_get(input, index).receiver,
                 symbol: |tside|::field_applications_get(input, index).symbol,
                 type_id: |tside|::field_applications_get(input, index).type_id
             };
-            fields_into(input, output, index + 1, count)
+            match |frozen|::push_field_application(output, row) {
+                false -> false,
+                true -> fields_into(input, output, index + 1, count)
+            }
         }
     }
 }
@@ -421,14 +561,14 @@ machine boundaries_into(
     output: @mutable |frozen|::LoweredTypes,
     index: u64,
     count: u64
-)
-    requires index <= count
-    requires count <= |frozen|::MAX_TYPES && count <= |tside|::MAX_TYPES
+) -> bool8
+    reaches |vm|::OsPageMemory
+    requires index <= count && count <= |tside|::MAX_TYPES
     terminates by count - index {
     transition index < count {
-        false -> {},
+        false -> true,
         true -> {
-            output.boundary_applications[index] = |frozen|::BoundaryApplication {
+            let row: |frozen|::BoundaryApplication = |frozen|::BoundaryApplication {
                 description_protocol: |tside|::boundary_applications_get(input, index).description_protocol,
                 description_declaration: |tside|::boundary_applications_get(input, index).description_declaration,
                 member_arguments: |tside|::boundary_applications_get(input, index).member_arguments,
@@ -436,7 +576,10 @@ machine boundaries_into(
                 receiver: |tside|::boundary_applications_get(input, index).receiver,
                 signature: |tside|::boundary_applications_get(input, index).signature
             };
-            boundaries_into(input, output, index + 1, count)
+            match |frozen|::push_boundary_application(output, row) {
+                false -> false,
+                true -> boundaries_into(input, output, index + 1, count)
+            }
         }
     }
 }
@@ -446,12 +589,12 @@ machine selections_into(
     output: @mutable |frozen|::LoweredTypes,
     index: u64,
     count: u64
-)
-    requires index <= count
-    requires count <= |frozen|::MAX_BUILD_SELECTIONS && count <= |tside|::MAX_BUILD_SELECTIONS
+) -> bool8
+    reaches |vm|::OsPageMemory
+    requires index <= count && count <= |tside|::MAX_BUILD_SELECTIONS
     terminates by count - index {
     transition index < count {
-        false -> {},
+        false -> true,
         true -> {
             let selection: |tside|::BuildSelection = |tside|::selections_get(input, index);
             let receiver: |frozen|::SelectionReceiver = match selection.receiver {
@@ -459,7 +602,7 @@ machine selections_into(
                 |tside|::SelectionReceiver::Tests { shared } -> |frozen|::SelectionReceiver::Tests { shared: shared },
                 |tside|::SelectionReceiver::Description { declaration } -> |frozen|::SelectionReceiver::Description { declaration: declaration }
             };
-            output.selections[index] = |frozen|::BuildSelection {
+            let row: |frozen|::BuildSelection = |frozen|::BuildSelection {
                 root: |frozen|::RootBindingRequest {
                     source_span: origin(selection.root.source_span),
                     slot: selection.root.slot,
@@ -487,27 +630,10 @@ machine selections_into(
                 test_operands_valid: |tside|::valid_test_group(input, selection),
                 description_operands_valid: |tside|::valid_description(input, selection)
             };
-            selections_into(input, output, index + 1, count)
-        }
-    }
-}
-
-machine clear_tail(
-    output: @mutable |frozen|::LoweredTypes,
-    index: u64,
-    count: u64
-)
-    requires index <= count
-    requires count <= |frozen|::MAX_SYMBOLS
-    terminates by count - index {
-    transition index < count {
-        false -> {},
-        true -> {
-            output.publication.first_member[index] = 0u32;
-            output.publication.next_member[index] = 0u32;
-            output.publication.symbol_flags[index] = 0u8;
-            output.sym_types[index] = 0;
-            clear_tail(output, index + 1, count)
+            match |frozen|::push_selection(output, row) {
+                false -> false,
+                true -> selections_into(input, output, index + 1, count)
+            }
         }
     }
 }
@@ -589,7 +715,8 @@ machine protocol_id(
 ) -> u8 {
     transition {
         name == 0 || slot >= |declarations|::MAX_SYMBOLS || resolved.selection_protocol == 0 -> 0,
-        |declarations|::symbol_kind_get(resolved, slot) != |declarations|::KIND_STATE || |declarations|::symbol_parent_get(resolved, slot) != resolved.selection_protocol -> 0,
+        |declarations|::symbol_kind_get(resolved, slot) != |declarations|::KIND_STATE || |declarations|::symbol_parent_get(resolved, slot) != resolved.selection_protocol ->
+            0,
         name == resolved.build_names.member_prepare -> |ops|::SEL_PROTO_PREPARE + 1,
         name == resolved.build_names.member_prepare_tests -> |ops|::SEL_PROTO_PREPARE_TESTS + 1,
         name == resolved.build_names.member_await_provider -> |ops|::SEL_PROTO_AWAIT_PROVIDER + 1,
@@ -654,7 +781,8 @@ machine freeze_publication(
     resolved: @|declarations|::ResolvedSyntaxSideTable,
     input: @|tside|::TypedSyntaxSideTable,
     output: @mutable |frozen|::LoweredTypes
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     output.publication.build_plan = resolved.build_plan;
     output.publication.selection_protocol = resolved.selection_protocol;
     output.publication.request_protocol = resolved.request_protocol;
@@ -662,7 +790,6 @@ machine freeze_publication(
     output.publication.selection_receiver = resolved.selection_receiver;
     output.publication.selection_target = resolved.selection_target;
     output.publication.product_package = resolved.product_package;
-    output.publication.imported_file_count = resolved.imported_file_count;
     output.publication.primitives.process_exit = |publication|::Primitive {
         service: resolved.primitives.process_exit.service,
         primitive: resolved.primitives.process_exit.primitive
@@ -684,20 +811,27 @@ machine freeze_publication(
         sparse_each: resolved.primitives.intrinsic_decls.sparse_each,
         sparse_each_at: resolved.primitives.intrinsic_decls.sparse_each_at
     };
-    output.boundary_types.count = input.boundary_types.count;
-    output.boundary_types.used = input.boundary_types.used;
-    freeze_sealed_primitives(@resolved.primitives.sealed_primitives, @mutable output.publication.primitives.sealed_primitives) && freeze_names(
-        @resolved.names,
-        @mutable output.publication.names
-    ) && freeze_names(@input.selection_names, @mutable output.selection_names) && freeze_files(
-        resolved,
-        @mutable output.publication,
-        resolved.imported_file_count
-    ) && freeze_prefixes(resolved, @mutable output.publication, resolved.symbol_count as u64) && freeze_parameters(
-        @input.boundary_types,
-        @mutable output.boundary_types,
-        input.boundary_types.count
-    ) && copy_bytes(|tside|::bnd_bytes_slice(@input.boundary_types), @mutable output.boundary_types.bytes[..], input.boundary_types.used)
+    let b_used: u64 = input.boundary_types.used;
+    transition !|dyn|::ensure_len_zeroed_in_place::<u8>(@mutable output.boundary_types.bytes, b_used) {
+        true -> false,
+        false -> {
+            output.boundary_types.used = b_used;
+            freeze_sealed_primitives(@resolved.primitives.sealed_primitives, @mutable output.publication.primitives.sealed_primitives) && freeze_names(
+                @resolved.names,
+                @mutable output.publication.names
+            ) && freeze_names(@input.selection_names, @mutable output.selection_names) && freeze_files(
+                resolved,
+                @mutable output.publication,
+                0u64,
+                resolved.imported_file_count
+            ) && freeze_prefixes(resolved, @mutable output.publication, resolved.symbol_count as u64) && freeze_parameters(
+                @input.boundary_types,
+                @mutable output.boundary_types,
+                0u64,
+                input.boundary_types.count
+            ) && copy_bytes(|tside|::bnd_bytes_slice(@input.boundary_types), |dyn|::as_mut_slice::<u8>(@mutable output.boundary_types.bytes), b_used)
+        }
+    }
 }
 
 machine freeze_sealed_primitives(
@@ -736,10 +870,26 @@ machine freeze_sealed_primitives(
 public machine freeze_names(
     source: @|declarations|::NamePool,
     destination: @mutable |publication|::NamePool
-) -> bool8 {
-    destination.count = source.count;
-    destination.byte_len = source.byte_len;
-    copy_bytes(|declarations|::name_bytes_slice(source), @mutable destination.bytes[..], source.byte_len as u64) && offsets(source, destination, source.count as u64)
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let byte_len: u64 = source.byte_len as u64;
+    let name_count: u64 = source.count as u64;
+    transition !|dyn|::ensure_len_zeroed_in_place::<u8>(@mutable destination.bytes, byte_len) || !|dyn|::ensure_len_zeroed_in_place::<u32>(
+            @mutable destination.starts,
+            name_count
+        ) || !|dyn|::ensure_len_zeroed_in_place::<u16>(@mutable destination.lengths, name_count) {
+        true -> false,
+        false -> {
+            destination.count = source.count;
+            destination.byte_len = source.byte_len;
+            copy_bytes(|declarations|::name_bytes_slice(source), |dyn|::as_mut_slice::<u8>(@mutable destination.bytes), byte_len) && offsets(
+                source,
+                |dyn|::as_mut_slice::<u32>(@mutable destination.starts),
+                |dyn|::as_mut_slice::<u16>(@mutable destination.lengths),
+                name_count
+            )
+        }
+    }
 }
 
 machine copy_bytes(
@@ -817,17 +967,18 @@ machine copy_bytes(
 
 machine offsets(
     source: @|declarations|::NamePool,
-    destination: @mutable |publication|::NamePool,
+    dest_starts: @mutable [u32],
+    dest_lengths: @mutable [u16],
     remaining: u64
 ) -> bool8
     terminates by remaining {
     transition {
         remaining == 0 -> true,
-        remaining > |publication|::MAX_NAMES || remaining > |declarations|::MAX_NAMES -> false,
+        remaining > dest_starts.length || remaining > dest_lengths.length || remaining > |declarations|::MAX_NAMES -> false,
         _ -> {
-            destination.starts[remaining - 1] = |declarations|::name_starts_get(source, remaining - 1);
-            destination.lengths[remaining - 1] = |declarations|::name_lengths_get(source, remaining - 1);
-            offsets(source, destination, remaining - 1)
+            dest_starts[remaining - 1] = |declarations|::name_starts_get(source, remaining - 1);
+            dest_lengths[remaining - 1] = |declarations|::name_lengths_get(source, remaining - 1);
+            offsets(source, dest_starts, dest_lengths, remaining - 1)
         }
     }
 }
@@ -835,36 +986,43 @@ machine offsets(
 machine freeze_parameters(
     source: @|tside|::BoundaryTypes,
     destination: @mutable |frozen|::BoundaryTypes,
-    remaining: u64
+    index: u64,
+    count: u64
 ) -> bool8
-    terminates by remaining {
+    reaches |vm|::OsPageMemory
+    requires index <= count
+    terminates by count - index {
     transition {
-        remaining == 0 -> true,
-        remaining > source.parameters.length || remaining > destination.parameters.length -> false,
-        _ -> {
-            destination.parameters[remaining - 1] = extent(|tside|::bnd_parameters_get(source, remaining - 1));
-            freeze_parameters(source, destination, remaining - 1)
-        }
+        index == count -> true,
+        index >= source.parameters.length -> false,
+        !|frozen|::push_boundary_parameter(destination, extent(|tside|::bnd_parameters_get(source, index))) -> false,
+        _ -> freeze_parameters(source, destination, index + 1u64, count)
     }
 }
 
 machine freeze_files(
     source: @|declarations|::ResolvedSyntaxSideTable,
     destination: @mutable |publication|::Publication,
-    remaining: u64
+    index: u64,
+    count: u64
 ) -> bool8
-    terminates by remaining {
+    reaches |vm|::OsPageMemory
+    requires index <= count
+    terminates by count - index {
     transition {
-        remaining == 0 -> true,
-        remaining > source.imported_files.length || remaining > destination.imported_files.length -> false,
+        index == count -> true,
+        index >= source.imported_files.length -> false,
         _ -> {
-            let file: |declarations|::ModuleFile = |declarations|::imported_files_get(source, remaining - 1);
+            let file: |declarations|::ModuleFile = |declarations|::imported_files_get(source, index);
             let owner: |publication|::FileOwner = match file.owner {
                 |declarations|::FileOwner::Package { key } -> |publication|::FileOwner::Package { key: key },
                 |declarations|::FileOwner::Toolchain { revision } -> |publication|::FileOwner::Toolchain { revision: revision }
             };
-            destination.imported_files[remaining - 1] = |publication|::ModuleFile { scope: file.scope, filename: file.filename, owner: owner };
-            freeze_files(source, destination, remaining - 1)
+            let row: |publication|::ModuleFile = |publication|::ModuleFile { scope: file.scope, filename: file.filename, owner: owner };
+            match |publication|::push_imported_file(destination, row) {
+                false -> false,
+                true -> freeze_files(source, destination, index + 1u64, count)
+            }
         }
     }
 }
@@ -874,10 +1032,11 @@ machine freeze_prefixes(
     destination: @mutable |publication|::Publication,
     remaining: u64
 ) -> bool8
+    reaches |vm|::OsPageMemory
     terminates by remaining {
     transition {
         remaining == 0u64 -> true,
-        remaining > |publication|::MAX_SYMBOLS -> false,
+        remaining > |declarations|::MAX_SYMBOLS -> false,
         _ -> {
             let prefix: @[u8] = |declarations|::isa_module_prefix(source, remaining as u32);
             transition prefix.length == 0u64 {

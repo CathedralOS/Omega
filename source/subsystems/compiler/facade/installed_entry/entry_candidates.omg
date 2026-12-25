@@ -60,11 +60,7 @@ public machine release_dynamic_installed_sources(
     sources: DynamicInstalledSources
 )
     reaches |vm|::OsPageMemory {
-    let {
-        contracts as _,
-        bytes,
-        calling_page_dirty as _
-    } = move sources;
+    let { contracts as _, bytes, calling_page_dirty as _ } = move sources;
     |dynamic_buffer|::release::<u8>(move bytes);
 }
 
@@ -129,7 +125,8 @@ public data InstalledProjectionCreateOutcome {
     case Failed;
 }
 
-public machine installed_projection_create() -> InstalledProjectionCreateOutcome
+public machine installed_projection_create(
+) -> InstalledProjectionCreateOutcome
     reaches |vm|::OsPageMemory {
     transition |frontend|::workspace_create() {
         |frontend|::WorkspaceCreateOutcome::Failed -> InstalledProjectionCreateOutcome::Failed,
@@ -190,7 +187,15 @@ public machine installed_projection_release(
     projection: InstalledProjection
 )
     reaches |vm|::OsPageMemory {
-    let { candidates, surface, helpers, storage, calling_page, names as _, initialized as _ } = move projection;
+    let {
+        candidates,
+        surface,
+        helpers,
+        storage,
+        calling_page,
+        names as _,
+        initialized as _
+    } = move projection;
     |plans|::shapes_release(move helpers);
     |syntax|::parsed_text_release(move calling_page);
     |storage_parent|::page_release(move storage);
@@ -252,19 +257,7 @@ machine check_policy_paged(
 ) -> bool8
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    transition |vm_pages|::allocate_zeroed::<|plans|::PolicyCheckScratch>(1u64) {
-        |vm_pages|::ZeroedAllocation::Failed -> false,
-        |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
-            mutable storage: |vm_pages|::PageBuffer<|plans|::PolicyCheckScratch> = move owned;
-            let slots: @mutable [|plans|::PolicyCheckScratch] = |vm_pages|::as_mut_slice::<|plans|::PolicyCheckScratch>(@mutable storage);
-            let ok: bool8 = match slots.length > 0u64 {
-                true -> |plans|::check_policy_in(policy, names.realization, names.plan.helper, names.source_id, @selected_surface.types, @mutable slots[0]),
-                false -> false
-            };
-            |vm_pages|::release_plain::<|plans|::PolicyCheckScratch>(move storage);
-            ok
-        }
-    }
+    |plans|::check_policy(policy, names.realization, names.plan.helper, names.source_id, @selected_surface.types)
 }
 
 machine append_projection(

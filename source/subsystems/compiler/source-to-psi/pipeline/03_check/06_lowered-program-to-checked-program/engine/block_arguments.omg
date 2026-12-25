@@ -34,11 +34,11 @@ machine jump_facts(
     transition slot < program.blocks.length {
         false -> ArgumentFacts { .. },
         true -> {
-            let jump: |lpir|::LoweredBlock = program.blocks[slot];
+            let jump: |lpir|::LoweredBlock = |lpir|::blocks_at(program, slot);
             let value: u64 = jump.term_val_a as u64;
             transition jump.terminator_kind == |lpir|::TERM_JUMP && value > 0 && value <= program.inst_count as u64 && value <= program.insts.length
-                    && value <= |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, value - 1) && (program.insts[value - 1].type_id == ty
-                    || |scalar_facts|::unwrap_integer_carrier(@facts.pool, program.insts[value - 1].type_id as u32) == |scalar_facts|::unwrap_integer_carrier(
+                    && value <= |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, value - 1) && (|lpir|::insts_at(program, value - 1).type_id == ty
+                    || |scalar_facts|::unwrap_integer_carrier(@facts.pool, |lpir|::insts_at(program, value - 1).type_id as u32) == |scalar_facts|::unwrap_integer_carrier(
                     @facts.pool,
                     ty
                 )) {
@@ -73,18 +73,21 @@ machine check_block_param_types(
     transition edge < end && |cverdict|::is_ok(verdict) {
         false -> {},
         true -> {
-            let source: u64 = workspace.pred_sources[edge];
-            match source < |check_workspace|::MAX_MACHINE_BLOCKS && !(workspace.block_checked[source] && !workspace.normal_entry[source]) {
+            let source: u64 = |check_workspace|::pred_sources_at(workspace, edge);
+            match source < |check_workspace|::MAX_MACHINE_BLOCKS && !(|check_workspace|::block_checked_at(workspace, source) && !|check_workspace|::normal_entry_at(
+                    workspace,
+                    source
+                )) {
                 true -> {
                     let pred_slot: u64 = (first as u64) + source;
                     match pred_slot < program.blocks.length {
                         true -> {
-                            let pred_blk: |lpir|::LoweredBlock = program.blocks[pred_slot];
+                            let pred_blk: |lpir|::LoweredBlock = |lpir|::blocks_at(program, pred_slot);
                             let incoming_id: u32 = pred_blk.term_val_a;
                             let incoming_slot: u64 = (incoming_id as u64) -| 1u64;
                             match pred_blk.terminator_kind == |lpir|::TERM_JUMP && incoming_id != 0u32 && incoming_slot < program.insts.length {
                                 true -> {
-                                    let incoming_ty: u32 = program.insts[incoming_slot].type_id as u32;
+                                    let incoming_ty: u32 = |lpir|::insts_at(program, incoming_slot).type_id as u32;
                                     let same_untyped_policy: bool8 = expected_ty == incoming_ty || (|lowered_types|::type_kind(@facts.pool, expected_ty) == |lowered_types|::TY_KIND_POLICY_INTEGER
                                         && |lowered_types|::type_kind(@facts.pool, |lowered_types|::type_data_a(@facts.pool, expected_ty)) == |lowered_types|::TY_KIND_UNTYPED_INT
                                         && |lowered_types|::type_kind(@facts.pool, incoming_ty) == |lowered_types|::TY_KIND_UNTYPED_INT);
@@ -134,15 +137,15 @@ machine argument_bounds(
     transition edge < end {
         false -> result,
         true -> {
-            let source: u64 = workspace.pred_sources[edge];
+            let source: u64 = |check_workspace|::pred_sources_at(workspace, edge);
             transition source < |check_workspace|::MAX_MACHINE_BLOCKS {
                 false -> ArgumentFacts { .. },
                 true -> {
-                    transition workspace.block_checked[source] && !workspace.normal_entry[source] {
+                    transition |check_workspace|::block_checked_at(workspace, source) && !|check_workspace|::normal_entry_at(workspace, source) {
                         true -> argument_bounds(program, facts, workspace, verdict, first, ty, edge + 1, end, result),
                         false -> {
                             let incoming: ArgumentFacts = jump_facts(program, facts, workspace, verdict, (first as u64) + source, ty);
-                            transition incoming.range.known && workspace.block_checked[source] {
+                            transition incoming.range.known && |check_workspace|::block_checked_at(workspace, source) {
                                 false -> ArgumentFacts { .. },
                                 true -> {
                                     let next: ArgumentFacts = match result.range.known {
@@ -177,18 +180,21 @@ machine argument_collection_length(
     transition edge < end {
         false -> result,
         true -> {
-            let source: u64 = workspace.pred_sources[edge];
+            let source: u64 = |check_workspace|::pred_sources_at(workspace, edge);
             transition source < |check_workspace|::MAX_MACHINE_BLOCKS {
                 false -> |cverdict|::Interval { .. },
                 true -> {
-                    transition workspace.block_checked[source] && !workspace.normal_entry[source] {
+                    transition |check_workspace|::block_checked_at(workspace, source) && !|check_workspace|::normal_entry_at(workspace, source) {
                         true -> argument_collection_length(program, workspace, first, edge + 1u64, end, result),
                         false -> {
                             let pred: u64 = (first as u64) + source;
-                            transition workspace.block_checked[source] && pred < program.blocks.length && program.blocks[pred].terminator_kind == |lpir|::TERM_JUMP {
+                            transition |check_workspace|::block_checked_at(workspace, source) && pred < program.blocks.length && |lpir|::blocks_at(
+                                    program,
+                                    pred
+                                ).terminator_kind == |lpir|::TERM_JUMP {
                                 false -> |cverdict|::Interval { .. },
                                 true -> {
-                                    let arg_id: u64 = program.blocks[pred].term_val_a as u64;
+                                    let arg_id: u64 = |lpir|::blocks_at(program, pred).term_val_a as u64;
                                     transition arg_id > 0u64 {
                                         false -> |cverdict|::Interval { .. },
                                         true -> {

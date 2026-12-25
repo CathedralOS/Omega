@@ -204,13 +204,12 @@ machine rule_allows_second_half(
             ) || |byte_buffers|::slice_equal(package_name, "omega_diagnostics") || |byte_buffers|::slice_equal(package_name, "syntax_trees_text")
                 || |byte_buffers|::slice_equal(package_name, "wire"),
         22u64 ->
-            |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "wire") || |byte_buffers|::slice_equal(
+            |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "system") || |byte_buffers|::slice_equal(
                 package_name,
-                "compiler_foundation"
-            ) || |byte_buffers|::slice_equal(package_name, "compiler_psi") || |byte_buffers|::slice_equal(package_name, "source_admission") || |byte_buffers|::slice_equal(
-                package_name,
-                "psi_artifact_wire"
-            ) || |byte_buffers|::slice_equal(package_name, "psi_artifact_codec"),
+                "wire"
+            ) || |byte_buffers|::slice_equal(package_name, "compiler_foundation") || |byte_buffers|::slice_equal(package_name, "compiler_psi")
+                || |byte_buffers|::slice_equal(package_name, "source_admission") || |byte_buffers|::slice_equal(package_name, "psi_artifact_wire")
+                || |byte_buffers|::slice_equal(package_name, "psi_artifact_codec"),
         23u64 ->
             |byte_buffers|::slice_equal(package_name, "omega") || |byte_buffers|::slice_equal(package_name, "system") || |byte_buffers|::slice_equal(
                 package_name,

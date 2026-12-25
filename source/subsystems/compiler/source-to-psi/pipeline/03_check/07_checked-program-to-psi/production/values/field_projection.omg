@@ -31,20 +31,20 @@ public machine trace(
     transition {
         slot >= program.insts.length || slot >= (program.inst_count as u64) -> false,
         _ -> {
-            let operation: |ir|::LoweredInst = program.insts[slot];
-            let base: u64 = operation.arg_a as u64;
-            let write: bool8 = operation.op == |ir|::OP_FIELD_WRITE;
+            let op: |ir|::LoweredInst = |ir|::insts_at(program, slot);
+            let base: u64 = op.arg_a as u64;
+            let write: bool8 = op.op == |ir|::OP_FIELD_WRITE;
             let depth: u64 = path.count;
             transition {
                 // A deferred index carries only its checked segment. Its
                 // storage remains part of the parent, even for affine elements.
                 // A shared element has no addressable place. Its field
                 // path starts at the index instruction itself.
-                operation.op == |ir|::OP_INDEX_READ && slot < values.length && values[slot].id == 0 && values[slot].storage != 0 && values[slot].access == |tags|::ACCESS_SHARED_BORROW && values[slot].seg_count == 0 -> {
+                op.op == |ir|::OP_INDEX_READ && slot < values.length && values[slot].id == 0 && values[slot].storage != 0 && values[slot].access == |tags|::ACCESS_SHARED_BORROW && values[slot].seg_count == 0 -> {
                     path.root = slot;
                     true
                 },
-                operation.op == |ir|::OP_INDEX_READ && slot < values.length && values[slot].id == 0 -> {
+                op.op == |ir|::OP_INDEX_READ && slot < values.length && values[slot].id == 0 -> {
                     let segment: u64 = values[slot].first_seg as u64;
                     transition {
                         base == 0 || base > slot || depth >= path.segments.length || values[slot].seg_count != 1 -> false,
@@ -62,20 +62,20 @@ public machine trace(
                         }
                     }
                 },
-                operation.op != |ir|::OP_FIELD_READ && !write -> {
+                op.op != |ir|::OP_FIELD_READ && !write -> {
                     path.root = slot;
                     true
                 },
                 write && depth != 0 -> false,
                 depth >= path.segments.length || base == 0 || base > slot || base > program.insts.length -> false,
                 _ -> {
-                    let receiver: u32 = program.insts[base - 1].type_id as u32;
+                    let receiver: u32 = |ir|::insts_at(program, base - 1).type_id as u32;
                     let ty: u32 = |types|::reference_carrier(@typed.pool, receiver);
                     let ordinal: u64 = match write {
-                        true -> operation.imm_u64,
-                        false -> operation.arg_b as u64
+                        true -> op.imm_u64,
+                        false -> op.arg_b as u64
                     };
-                    let member: Member = field(typed, program, map, input, ty, ordinal, operation, slot);
+                    let member: Member = field(typed, program, map, input, ty, ordinal, op, slot);
                     transition {
                         member.id == 0 -> false,
                         member.variant != 0 && depth + 1 >= path.segments.length -> false,
@@ -130,7 +130,7 @@ machine field(
     input: @|codec|::CanonicalPublishInput,
     ty: u32,
     ordinal: u64,
-    operation: |ir|::LoweredInst,
+    op: |ir|::LoweredInst,
     instruction_slot: u64
 ) -> Member {
     let slot: u64 = (ty as u64) -| 1;
@@ -144,16 +144,16 @@ machine field(
                 id == 0 || index >= input.structural_type_count || index >= input.structural_types.length -> Member { .. },
                 _ -> {
                     let row: |codec|::PublishedStructuralTypeSpec = input.structural_types[index];
-                    let fields: |members|::Roster = match operation.op == |ir|::OP_FIELD_WRITE && row.case_count != 0 {
-                        true -> |members|::case_destination(program, input, owner, operation, row, instruction_slot),
-                        false -> |members|::roster(program, input, owner, operation, row)
+                    let fields: |members|::Roster = match op.op == |ir|::OP_FIELD_WRITE && row.case_count != 0 {
+                        true -> |members|::case_destination(program, input, owner, op, row, instruction_slot),
+                        false -> |members|::roster(program, input, owner, op, row)
                     };
                     let source: u64 = fields.source +| ordinal;
                     let at: u64 = fields.published +| ordinal;
                     transition {
                         row.id != id || !fields.valid || ordinal >= fields.count -> Member { .. },
-                        source >= program.field_count || source >= program.fields.length || operation.type_id == |types|::TYPE_NONE -> Member { .. },
-                        !|storage|::matches_field_value(typed, ty, program.fields[source].symbol, operation.type_id as u32) -> Member { .. },
+                        source >= program.field_count || source >= program.fields.length || op.type_id == |types|::TYPE_NONE -> Member { .. },
+                        !|storage|::matches_field_value(typed, ty, |ir|::fields_at(program, source).symbol, op.type_id as u32) -> Member { .. },
                         at >= input.structural_field_count || at >= input.structural_fields.length -> Member { .. },
                         _ -> Member { id: input.structural_fields[at].id, variant: fields.variant }
                     }
@@ -259,9 +259,9 @@ public machine transfer(
             invalid,
         _ -> {
             let parent: Place = values[root];
-            let base: |ir|::LoweredInst = program.insts[root];
+            let base: |ir|::LoweredInst = |ir|::insts_at(program, root);
             let local: u64 = (base.arg_a as u64) -| 1;
-            let key: u64 = (program.insts[slot].type_id as u64) -| 1;
+            let key: u64 = (|ir|::insts_at(program, slot).type_id as u64) -| 1;
             let first: u64 = input.path_seg_count;
             let local_root: bool8 = (base.op == |ir|::OP_LOAD_LOCAL || base.op == |ir|::OP_PARAM) && base.arg_a != 0 && local < program.locals.length;
             let rvalue_root: bool8 = base.op == |ir|::OP_CALL || base.op == |ir|::OP_BOUNDARY_CALL || base.op == |ir|::OP_INDIRECT_CALL || base.op == |ir|::OP_CASE_INIT
@@ -297,7 +297,7 @@ public machine write_reborrow(
     transition next < program.insts.length && next < (program.inst_count as u64) {
         false -> false,
         true -> {
-            let loan: |ir|::LoweredInst = program.insts[next];
+            let loan: |ir|::LoweredInst = |ir|::insts_at(program, next);
             loan.op == |ir|::OP_BORROW && loan.arg_a as u64 == next && loan.arg_b == |types|::REF_ACCESS_WRITE_ONLY && loan.type_id == reference
                 && loan.imm_u64 == 0 && loan.selection == 0
         }
@@ -313,10 +313,9 @@ public machine lend(
     values: @[Place],
     slot: u64,
     input: @mutable |codec|::CanonicalPublishInput
-) -> Place
-    requires slot < program.insts.length {
+) -> Place {
     let invalid: Place = Place { .. };
-    let loan: |ir|::LoweredInst = program.insts[slot];
+    let loan: |ir|::LoweredInst = |ir|::insts_at(program, slot);
     let source: u64 = loan.arg_a as u64;
     let ty: u32 = |types|::type_data_a(@typed.pool, loan.type_id as u32);
     let key: u64 = (ty as u64) -| 1;
@@ -325,13 +324,13 @@ public machine lend(
         source == 0 || source > slot || loan.imm_u64 != 0 || access == 0 -> invalid,
         |types|::type_kind(@typed.pool, loan.type_id as u32) != |types|::TY_KIND_REFERENCE || |types|::type_data_b(@typed.pool, loan.type_id as u32) != loan.arg_b ->
             invalid,
-        !owned_call_type(@typed.pool, ty) || ty != program.insts[source - 1].type_id || key >= map.ids.length || map.ids[key] == 0 -> invalid,
-        program.insts[source - 1].op == |ir|::OP_DEREF && access == |tags|::ACCESS_WRITE_ONLY_BORROW -> {
-            let origin: u64 = program.insts[source - 1].arg_a as u64;
+        !owned_call_type(@typed.pool, ty) || ty != |ir|::insts_at(program, source - 1).type_id || key >= map.ids.length || map.ids[key] == 0 -> invalid,
+        |ir|::insts_at(program, source - 1).op == |ir|::OP_DEREF && access == |tags|::ACCESS_WRITE_ONLY_BORROW -> {
+            let origin: u64 = |ir|::insts_at(program, source - 1).arg_a as u64;
             let position: u64 = origin -| 1;
             transition {
                 source != slot || origin == 0 || origin >= source || position >= program.insts.length || position >= values.length -> invalid,
-                program.insts[position].type_id != loan.type_id || !write_reborrow(program, source - 1, loan.type_id as u32) -> invalid,
+                |ir|::insts_at(program, position).type_id != loan.type_id || !write_reborrow(program, source - 1, loan.type_id as u32) -> invalid,
                 whole(values[position]) == 0 || values[position].access != access || values[position].storage != map.ids[key] -> invalid,
                 _ -> values[position]
             }
@@ -351,7 +350,7 @@ public machine lend(
                 !valid || root >= slot || root >= values.length || count > 16 -> invalid,
                 first > |codec|::CANONICAL_MAX_PATH_SEGS || count > |codec|::CANONICAL_MAX_PATH_SEGS - first -> invalid,
                 _ -> {
-                    let base: |ir|::LoweredInst = program.insts[root];
+                    let base: |ir|::LoweredInst = |ir|::insts_at(program, root);
                     let local: u64 = base.arg_a as u64;
                     transition {
                         place == 0 -> invalid,
@@ -369,8 +368,8 @@ public machine lend(
                         },
                         base.op != |ir|::OP_LOAD_LOCAL && base.op != |ir|::OP_PARAM -> invalid,
                         local == 0 || local > program.locals.length || local >(program.local_count as u64) -> invalid,
-                        program.locals[local - 1].type_id != base.type_id -> invalid,
-                        !permits_loan(typed, program.locals[local - 1], loan.arg_b) -> invalid,
+                        |ir|::locals_at(program, local - 1).type_id != base.type_id -> invalid,
+                        !permits_loan(typed, |ir|::locals_at(program, local - 1), loan.arg_b) -> invalid,
                         !append_path(@path, input, count, false) -> invalid,
                         _ ->
                             Place {

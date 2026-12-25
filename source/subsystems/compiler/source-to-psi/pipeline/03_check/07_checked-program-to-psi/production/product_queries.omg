@@ -46,7 +46,7 @@ public machine author_of(
         caller == 0 || caller > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> |syntax|::Origin { .. },
         // Nested helper machines (e.g. `bind_windows_x86_64` inside `build`) are
         // indexed as `KIND_STATE` with a body; keep bodyless trait states rejected.
-        resolved.symbol_kind[slot] != |symbols|::KIND_MACHINE && (resolved.symbol_kind[slot] != |symbols|::KIND_STATE || !|symbols|::has_body_at(resolved, slot)) ->
+        |syntax|::symbol_kind_at(resolved, slot) != |symbols|::KIND_MACHINE && (|syntax|::symbol_kind_at(resolved, slot) != |symbols|::KIND_STATE || !|symbols|::has_body_at(resolved, slot)) ->
             |syntax|::Origin { .. },
         _ -> |symbols|::machine_origin_at(resolved, slot)
     }
@@ -61,7 +61,7 @@ public machine retain(
     inst: |ir|::LoweredInst,
     machine_id: u64,
     result_type: u64,
-    names: @mutable |symbols|::NamePool
+    names: @mutable |roots|::CompanionNames
 ) -> Query {
     let absent: Query = Query { .. };
     let occurrence: u64 = inst.selection as u64;
@@ -72,15 +72,16 @@ public machine retain(
         application == 0 || application > typed.boundary_applications.length || machine_id == 0 || machine_id > program.machines.length || machine_id >(program.machine_count as u64) ->
             absent,
         _ -> {
-            let row: |types|::BuildSelection = typed.selections[occurrence - 1];
-            let app: |types|::BoundaryApplication = typed.boundary_applications[application - 1];
-            let caller: u32 = program.machines[machine_id - 1].sym_id;
+            let row: |types|::BuildSelection = |types|::selection_at(typed, occurrence - 1);
+            let app: |types|::BoundaryApplication = |types|::boundary_application_at(typed, application - 1);
+            let caller: u32 = |ir|::machines_at(program, machine_id - 1).sym_id;
             let member: u64 = app.symbol as u64;
             let record: u32 = |types|::type_data_a(@typed.pool, inst.type_id as u32);
             transition {
                 inst.arg_a != row.commit || !|types|::valid_description(typed, row) || !row.names_present -> absent,
                 resolved.selection_protocol == 0 || member == 0 || member > resolved.symbol_name.length || member >(resolved.symbol_count as u64) -> absent,
-                resolved.symbol_parent[member - 1] != resolved.selection_protocol || !|symbols|::matches_protocol(resolved, member - 1, row.protocol) -> absent,
+                |syntax|::symbol_parent_at(resolved, member - 1) != resolved.selection_protocol || !|symbols|::matches_protocol(resolved, member - 1, row.protocol) ->
+                    absent,
                 !matches_core(resolved, row.route.operation, app.description_declaration, record) -> absent,
                 _ -> {
                     let author: |syntax|::Origin = author_of(resolved, caller);

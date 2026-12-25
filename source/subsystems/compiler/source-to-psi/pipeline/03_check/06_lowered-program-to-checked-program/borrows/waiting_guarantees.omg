@@ -10,9 +10,103 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 
 use invocations/call_progress.omg as calls;
 
-public data Waiting {
-    required: [u8; |ir|::MAX_LOWERED_MACHINES];
-    summaries: [u8; |ir|::MAX_LOWERED_MACHINES];
+public data Waiting [linear] {
+    required: |dyn|::DynamicBuffer<u8>;
+    summaries: |dyn|::DynamicBuffer<u8>;
+}
+
+public data WaitingCreateOutcome {
+    case Ok(waits: Waiting);
+    case Failed;
+}
+
+public machine waiting_create(
+) -> WaitingCreateOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<u8>(0u64) {
+        |dyn|::CreateOutcome::Failed -> WaitingCreateOutcome::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as required } -> {
+            transition |dyn|::allocate::<u8>(0u64) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u8>(move required);
+                    WaitingCreateOutcome::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as summaries } ->
+                    WaitingCreateOutcome::Ok {
+                        waits: Waiting { required: move required, summaries: move summaries }
+                    }
+            }
+        }
+    }
+}
+
+public machine waiting_release(
+    waits: Waiting
+)
+    reaches |vm|::OsPageMemory {
+    let { required, summaries } = move waits;
+    |dyn|::release::<u8>(move summaries);
+    |dyn|::release::<u8>(move required);
+}
+
+public machine waiting_prepare(
+    waits: @mutable Waiting,
+    machine_count: u64
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    let ok_0: bool8 = |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable waits.required, machine_count);
+    let ok_1: bool8 = |dyn|::ensure_len_zeroed_in_place::<u8>(@mutable waits.summaries, machine_count);
+    ok_0 && ok_1
+}
+
+public machine waiting_required_at(
+    waits: @Waiting,
+    slot: u64
+) -> u8 {
+    let reqs: @[u8] = |dyn|::as_slice::<u8>(@waits.required);
+    match slot < reqs.length {
+        true -> reqs[slot],
+        false -> 0u8
+    }
+}
+
+public machine waiting_summary_at(
+    waits: @Waiting,
+    slot: u64
+) -> u8 {
+    let sums: @[u8] = |dyn|::as_slice::<u8>(@waits.summaries);
+    match slot < sums.length {
+        true -> sums[slot],
+        false -> 0u8
+    }
+}
+
+public machine waiting_set_required(
+    waits: @mutable Waiting,
+    slot: u64,
+    value: u8
+) {
+    let reqs: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable waits.required);
+    match slot < reqs.length {
+        true -> {
+            reqs[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+public machine waiting_set_summary(
+    waits: @mutable Waiting,
+    slot: u64,
+    value: u8
+) {
+    let sums: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable waits.summaries);
+    match slot < sums.length {
+        true -> {
+            sums[slot] = value;
+        },
+        false -> {}
+    }
 }
 
 // effects/operational.rs seeds the greatest fixed point with published
@@ -30,7 +124,7 @@ public machine seed(
     transition slot < count {
         false -> needed,
         true -> {
-            let owner: u64 = program.machines[slot].sym_id as u64;
+            let owner: u64 = |ir|::machines_at(program, slot).sym_id as u64;
             let contract: |types|::WaitingContract = match owner > 0 && owner <= |types|::MAX_SYMBOLS {
                 true -> |types|::waiting_at(facts, owner - 1),
                 false -> |types|::WaitingContract { .. }
@@ -38,8 +132,8 @@ public machine seed(
             let suspension: u8 = contract.suspend_modality;
             let blocking: u8 = contract.block_modality;
             let required: u8 = mask(suspension == |semantics|::MODALITY_MUST, blocking == |semantics|::MODALITY_MUST);
-            waits.required[slot] = required;
-            waits.summaries[slot] = mask(suspension != |semantics|::MODALITY_NEVER, blocking != |semantics|::MODALITY_NEVER);
+            waiting_set_required(waits, slot, required);
+            waiting_set_summary(waits, slot, mask(suspension != |semantics|::MODALITY_NEVER, blocking != |semantics|::MODALITY_NEVER));
             seed(program, facts, slot + 1, count, waits, needed || required != 0)
         }
     }
@@ -67,6 +161,7 @@ public machine check(
     waits: @mutable Waiting,
     verdict: @mutable |checked|::CheckedProgramVerdict
 )
+    reaches |vm|::OsPageMemory
     requires count <= |ir|::MAX_LOWERED_MACHINES {
     let blocks: u64 = program.block_count as u64;
     // Each changing pass loses at least one of the two bits on one
@@ -100,38 +195,26 @@ public machine check(
                 true -> verify(waits, 0, count, verdict)
             }
         },
-        false -> check_large(program, graph, count, waits, verdict, 0u8)
+        false -> check_large(program, graph, count, blocks, waits, verdict)
     }
 
-    // 1-step recursion barrier keeps the 6.75 MiB `Scratch` frame off
-    // `check`'s hot prologue.
     machine check_large(
         program: @|ir|::LoweredProgram,
         graph: @|calls|::CallGraph,
         count: u64,
+        blocks: u64,
         waits: @mutable Waiting,
-        verdict: @mutable |checked|::CheckedProgramVerdict,
-        enter: u8
+        verdict: @mutable |checked|::CheckedProgramVerdict
     )
-        requires count <= |ir|::MAX_LOWERED_MACHINES && enter <= 1u8
-        terminates by 1u8 - enter {
-        transition enter == 0u8 {
-            true -> check_large(program, graph, count, waits, verdict, 1u8),
-            false -> {
-                mutable scratch: Scratch;
-                transition converge_slices(
-                        program,
-                        graph,
-                        count,
-                        waits,
-                        @mutable scratch.blocks[..],
-                        @mutable scratch.successors[..],
-                        @mutable scratch.reachable[..],
-                        @mutable scratch.incoming[..],
-                        @mutable scratch.queued[..],
-                        @mutable scratch.worklist[..],
-                        2 * count + 1
-                    ) {
+        reaches |vm|::OsPageMemory
+        requires count <= |ir|::MAX_LOWERED_MACHINES {
+        transition dynamic_scratch_create(blocks) {
+            DynamicScratchCreate::Failed -> |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_CAPACITY, 0, 0, 0, 0),
+            DynamicScratchCreate::Ok { scratch as created } -> {
+                mutable scratch: DynamicScratch = move created;
+                let ok: bool8 = run_converge_dynamic(program, graph, count, waits, @mutable scratch);
+                dynamic_scratch_release(move scratch);
+                transition ok {
                     false -> |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_CAPACITY, 0, 0, 0, 0),
                     true -> verify(waits, 0, count, verdict)
                 }
@@ -748,8 +831,8 @@ machine count_wave_edges(
         transition slot < limit {
             false -> WaveEdges { ok: true, count: edge_count },
             true -> {
-                let block_start: u64 = program.machines[slot].block_start as u64;
-                let block_len: u64 = program.machines[slot].block_count as u64;
+                let block_start: u64 = |ir|::machines_at(program, slot).block_start as u64;
+                let block_len: u64 = |ir|::machines_at(program, slot).block_count as u64;
                 transition block_start <= blocks && block_len <= blocks - block_start {
                     false -> WaveEdges { ok: false, count: 0u64 },
                     true -> {
@@ -807,10 +890,10 @@ machine count_wave_edges(
             edge_count == 18446744073709551615u64 -> WaveEdges { ok: false, count: 0u64 },
             _ -> {
                 let node: u64 = (head as u64) - 1u64;
-                let callee_id: u64 = graph.block_call_callee[node] as u64;
+                let callee_id: u64 = |calls|::block_call_callee_at(graph, node) as u64;
                 transition callee_id == 0u64 || callee_id > machine_count {
                     true -> WaveEdges { ok: false, count: 0u64 },
-                    false -> walk_calls(graph, machine_count, graph.block_call_next[node], edge_count + 1u64, remaining - 1u64)
+                    false -> walk_calls(graph, machine_count, |calls|::block_call_next_at(graph, node), edge_count + 1u64, remaining - 1u64)
                 }
             }
         }
@@ -844,8 +927,8 @@ machine collect_wave_edges(
         transition slot < limit {
             false -> WaveEdges { ok: true, count: edge_count },
             true -> {
-                let block_start: u64 = program.machines[slot].block_start as u64;
-                let block_len: u64 = program.machines[slot].block_count as u64;
+                let block_start: u64 = |ir|::machines_at(program, slot).block_start as u64;
+                let block_len: u64 = |ir|::machines_at(program, slot).block_count as u64;
                 transition block_start <= blocks && block_len <= blocks - block_start {
                     false -> WaveEdges { ok: false, count: 0u64 },
                     true -> {
@@ -918,13 +1001,22 @@ machine collect_wave_edges(
             edge_count >= sources.length || edge_count >= targets.length -> WaveEdges { ok: false, count: 0u64 },
             _ -> {
                 let node: u64 = (head as u64) - 1u64;
-                let callee_id: u64 = graph.block_call_callee[node] as u64;
+                let callee_id: u64 = |calls|::block_call_callee_at(graph, node) as u64;
                 transition callee_id == 0u64 || callee_id > machine_count {
                     true -> WaveEdges { ok: false, count: 0u64 },
                     false -> {
                         sources[edge_count] = caller;
                         targets[edge_count] = (callee_id - 1u64) as u32;
-                        walk_calls(graph, caller, machine_count, graph.block_call_next[node], sources, targets, edge_count + 1u64, remaining - 1u64)
+                        walk_calls(
+                            graph,
+                            caller,
+                            machine_count,
+                            |calls|::block_call_next_at(graph, node),
+                            sources,
+                            targets,
+                            edge_count + 1u64,
+                            remaining - 1u64
+                        )
                     }
                 }
             }
@@ -953,8 +1045,8 @@ machine refresh_component_masks(
             transition slot < (program.machine_count as u64) && slot < |ir|::MAX_LOWERED_MACHINES {
                 false -> false,
                 true -> {
-                    let block_start: u64 = program.machines[slot].block_start as u64;
-                    let block_len: u64 = program.machines[slot].block_count as u64;
+                    let block_start: u64 = |ir|::machines_at(program, slot).block_start as u64;
+                    let block_len: u64 = |ir|::machines_at(program, slot).block_count as u64;
                     transition block_start <= blocks && block_len <= blocks - block_start {
                         false -> false,
                         true -> {
@@ -1459,8 +1551,8 @@ machine converge_in_waves_only(
                 transition slot < count && slot < |ir|::MAX_LOWERED_MACHINES {
                     false -> changed,
                     true -> {
-                        let entry: u64 = program.machines[slot].entry_block as u64;
-                        let before: u8 = waits.summaries[slot];
+                        let entry: u64 = |ir|::machines_at(program, slot).entry_block as u64;
+                        let before: u8 = waiting_summary_at(waits, slot);
                         let after: u8 = match before == 0u8 || entry == 0u64 || entry > blocks {
                             true -> 0u8,
                             false ->
@@ -1475,7 +1567,7 @@ machine converge_in_waves_only(
                                     s_worklist
                                 )
                         };
-                        waits.summaries[slot] = after;
+                        waiting_set_summary(waits, slot, after);
                         update_component(
                             program,
                             count,
@@ -1549,14 +1641,14 @@ machine converge_slices(
         transition slot < count {
             false -> changed,
             true -> {
-                let entry: u64 = program.machines[slot].entry_block as u64;
-                let before: u8 = waits.summaries[slot];
+                let entry: u64 = |ir|::machines_at(program, slot).entry_block as u64;
+                let before: u8 = waiting_summary_at(waits, slot);
                 let after: u8 = match before == 0 || entry == 0 || entry > blocks {
                     true -> 0,
                     false ->
                         before & |operational|::compute_machine_must(blocks, entry - 1, s_blocks, s_successors, s_reachable, s_incoming, s_queued, s_worklist)
                 };
-                waits.summaries[slot] = after;
+                waiting_set_summary(waits, slot, after);
                 update(
                     program,
                     slot + 1,
@@ -1587,7 +1679,7 @@ machine verify(
     transition slot < count {
         false -> {},
         true -> {
-            let missing: u8 = waits.required[slot] & (waits.summaries[slot] ^ |operational|::MUST_BOTH);
+            let missing: u8 = waiting_required_at(waits, slot) & (waiting_summary_at(waits, slot) ^ |operational|::MUST_BOTH);
             transition {
                 (missing & |operational|::MUST_SUSPEND) != 0 ->
                     |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_MUST_SUSPEND, (slot + 1) as u32, 0, 0, 0),
@@ -1623,13 +1715,129 @@ data SmallWaveScratch {
     schedule: [u32; SMALL_WAIT_MACHINES];
 }
 
-data Scratch {
-    blocks: [|operational|::OpEffectBlock; |ir|::MAX_LOWERED_BLOCKS];
-    successors: [u32; |ir|::MAX_LOWERED_BLOCKS * 2u64];
-    reachable: [bool8; |ir|::MAX_LOWERED_BLOCKS];
-    incoming: [u8; |ir|::MAX_LOWERED_BLOCKS];
-    queued: [bool8; |ir|::MAX_LOWERED_BLOCKS];
-    worklist: [u32; |ir|::MAX_LOWERED_BLOCKS];
+data DynamicScratch [linear] {
+    blocks: |dyn|::DynamicBuffer<|operational|::OpEffectBlock>;
+    successors: |dyn|::DynamicBuffer<u32>;
+    reachable: |dyn|::DynamicBuffer<bool8>;
+    incoming: |dyn|::DynamicBuffer<u8>;
+    queued: |dyn|::DynamicBuffer<bool8>;
+    worklist: |dyn|::DynamicBuffer<u32>;
+}
+
+data DynamicScratchCreate {
+    case Ok(scratch: DynamicScratch);
+    case Failed;
+}
+
+machine dynamic_scratch_step2(
+    s_blocks: |dyn|::DynamicBuffer<|operational|::OpEffectBlock>,
+    s_successors: |dyn|::DynamicBuffer<u32>,
+    s_reachable: |dyn|::DynamicBuffer<bool8>,
+    blocks: u64
+) -> DynamicScratchCreate
+    reaches |vm|::OsPageMemory {
+    transition |dyn|::allocate::<u8>(blocks) {
+        |dyn|::CreateOutcome::Failed -> {
+            |dyn|::release::<bool8>(move s_reachable);
+            |dyn|::release::<u32>(move s_successors);
+            |dyn|::release::<|operational|::OpEffectBlock>(move s_blocks);
+            DynamicScratchCreate::Failed
+        },
+        |dyn|::CreateOutcome::Ok { buffer as s_incoming } ->
+            match |dyn|::allocate::<bool8>(blocks) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u8>(move s_incoming);
+                    |dyn|::release::<bool8>(move s_reachable);
+                    |dyn|::release::<u32>(move s_successors);
+                    |dyn|::release::<|operational|::OpEffectBlock>(move s_blocks);
+                    DynamicScratchCreate::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as s_queued } ->
+                    match |dyn|::allocate::<u32>(blocks) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<bool8>(move s_queued);
+                            |dyn|::release::<u8>(move s_incoming);
+                            |dyn|::release::<bool8>(move s_reachable);
+                            |dyn|::release::<u32>(move s_successors);
+                            |dyn|::release::<|operational|::OpEffectBlock>(move s_blocks);
+                            DynamicScratchCreate::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as s_worklist } ->
+                            DynamicScratchCreate::Ok {
+                                scratch: DynamicScratch {
+                                    blocks: move s_blocks,
+                                    successors: move s_successors,
+                                    reachable: move s_reachable,
+                                    incoming: move s_incoming,
+                                    queued: move s_queued,
+                                    worklist: move s_worklist
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+machine dynamic_scratch_create(
+    blocks: u64
+) -> DynamicScratchCreate
+    reaches |vm|::OsPageMemory {
+    let succ_cap: u64 = blocks *| 2u64;
+    transition |dyn|::allocate::<|operational|::OpEffectBlock>(blocks) {
+        |dyn|::CreateOutcome::Failed -> DynamicScratchCreate::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as s_blocks } ->
+            match |dyn|::allocate::<u32>(succ_cap) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<|operational|::OpEffectBlock>(move s_blocks);
+                    DynamicScratchCreate::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as s_successors } ->
+                    match |dyn|::allocate::<bool8>(blocks) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<u32>(move s_successors);
+                            |dyn|::release::<|operational|::OpEffectBlock>(move s_blocks);
+                            DynamicScratchCreate::Failed
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as s_reachable } -> dynamic_scratch_step2(move s_blocks, move s_successors, move s_reachable, blocks)
+                    }
+            }
+    }
+}
+
+machine dynamic_scratch_release(
+    scratch: DynamicScratch
+)
+    reaches |vm|::OsPageMemory {
+    let { blocks, successors, reachable, incoming, queued, worklist } = move scratch;
+    |dyn|::release::<u32>(move worklist);
+    |dyn|::release::<bool8>(move queued);
+    |dyn|::release::<u8>(move incoming);
+    |dyn|::release::<bool8>(move reachable);
+    |dyn|::release::<u32>(move successors);
+    |dyn|::release::<|operational|::OpEffectBlock>(move blocks);
+}
+
+machine run_converge_dynamic(
+    program: @|ir|::LoweredProgram,
+    graph: @|calls|::CallGraph,
+    count: u64,
+    waits: @mutable Waiting,
+    scratch: @mutable DynamicScratch
+) -> bool8
+    requires count <= |ir|::MAX_LOWERED_MACHINES {
+    converge_slices(
+        program,
+        graph,
+        count,
+        waits,
+        |dyn|::as_mut_slice::<|operational|::OpEffectBlock>(@mutable scratch.blocks),
+        |dyn|::as_mut_slice::<u32>(@mutable scratch.successors),
+        |dyn|::as_mut_slice::<bool8>(@mutable scratch.reachable),
+        |dyn|::as_mut_slice::<u8>(@mutable scratch.incoming),
+        |dyn|::as_mut_slice::<bool8>(@mutable scratch.queued),
+        |dyn|::as_mut_slice::<u32>(@mutable scratch.worklist),
+        2 * count + 1
+    )
 }
 
 // Use global block slots so a folded tail edge can reach another
@@ -1648,7 +1856,7 @@ machine fill(
     transition index < count {
         false -> true,
         true -> {
-            let block: |ir|::LoweredBlock = program.blocks[index];
+            let block: |ir|::LoweredBlock = |ir|::blocks_at(program, index);
             let kind: u8 = block.terminator_kind;
             let edge: u64 = index + index;
             let jump: u32 = loop_target(program, graph, index);
@@ -1703,11 +1911,11 @@ machine loop_target(
         _ -> {
             let target: u64 = |calls|::tail_callee_at(graph, index) as u64;
             let target_slot: u64 = target -| 1;
-            let group: u64 = graph.component[caller - 1];
+            let group: u64 = |calls|::component_at(graph, caller - 1);
             transition {
                 target_slot >= |ir|::MAX_LOWERED_MACHINES || target == 0 || group == 0 -> 0,
-                group != graph.component[target_slot] -> 0,
-                _ -> program.machines[target_slot].entry_block
+                group != |calls|::component_at(graph, target_slot) -> 0,
+                _ -> |ir|::machines_at(program, target_slot).entry_block
             }
         }
     }
@@ -1743,10 +1951,10 @@ machine body_mask(
         (head as u64) > graph.block_call_count || (head as u64) > graph.block_call_callee.length || (head as u64) > graph.block_call_next.length -> 4u8,
         _ -> {
             let node: u64 = (head as u64) - 1u64;
-            let id: u64 = graph.block_call_callee[node] as u64;
+            let id: u64 = |calls|::block_call_callee_at(graph, node) as u64;
             transition {
                 id == 0u64 || id > waits.summaries.length || id >(program.machine_count as u64) -> 4u8,
-                _ -> body_mask(program, graph, waits, graph.block_call_next[node], remaining - 1u64, mask | waits.summaries[id - 1u64])
+                _ -> body_mask(program, graph, waits, |calls|::block_call_next_at(graph, node), remaining - 1u64, mask | waiting_summary_at(waits, id - 1u64))
             }
         }
     }

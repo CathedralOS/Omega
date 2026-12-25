@@ -109,7 +109,6 @@ use {system}/filesystem/filesystem.omg as fs;
 use {system}/console/stderr.omg as err;
 use {system}/console/console.omg as out;
 use {system}/virtual_memory/dynamic_buffer.omg as db;
-use {system}/virtual_memory/pages.omg as vm_pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use project_build/queries/bundled_view.omg;
 use project_build/queries/standalone_query.omg;
@@ -1523,36 +1522,19 @@ machine check_in_fresh_scratch_with_policy(
     transition |page_slabs|::allocate_check_scratch() {
         |page_slabs|::CheckScratchAllocation::Failed -> ScratchCheck::AllocationFailed,
         |page_slabs|::CheckScratchAllocation::Ready { storage as owned_scratch } -> {
-            mutable scratch: |vm_pages|::PageBuffer<|frontend|::Stage06Scratch> = move owned_scratch;
-            let outcome: ScratchCheck = check_in_scratch_with_policy(
-                workspace,
-                index_expansion_terms,
-                |vm_pages|::as_mut_slice::<|frontend|::Stage06Scratch>(@mutable scratch)
-            );
-            |page_slabs|::release_check_scratch(move scratch);
-            outcome
-        }
-    }
-}
-
-machine check_in_scratch_with_policy(
-    workspace: @mutable |frontend|::Stage06Workspace,
-    index_expansion_terms: u64,
-    scratches: @mutable [|frontend|::Stage06Scratch]
-) -> ScratchCheck
-    reaches |vm|::OsPageMemory {
-    transition scratches.length > 0 {
-        false -> ScratchCheck::AllocationFailed,
-        true ->
-            ScratchCheck::Verified {
+            mutable scratch: |frontend|::Stage06Scratch = move owned_scratch;
+            let outcome: ScratchCheck = ScratchCheck::Verified {
                 admitted: |frontend|::check_lowered_in_with_policy(
                     @workspace.lowered,
                     @workspace.typed,
-                    @mutable scratches[0],
+                    @mutable scratch,
                     index_expansion_terms,
                     @mutable workspace.verdict
                 )
-            }
+            };
+            |page_slabs|::release_check_scratch(move scratch);
+            outcome
+        }
     }
 }
 
@@ -2707,35 +2689,19 @@ machine check_selected_in_scratch(
     transition |page_slabs|::allocate_check_scratch() {
         |page_slabs|::CheckScratchAllocation::Failed -> |plan_core|::BuildCompilation::Refused { reason: |plan_core|::BuildInputResult::PageAllocationFailed },
         |page_slabs|::CheckScratchAllocation::Ready { storage as owned_scratch } -> {
-            mutable scratch: |vm_pages|::PageBuffer<|frontend|::Stage06Scratch> = move owned_scratch;
-            let result: |frontend|::BuildPublication = publish_selected_in_slice(
+            mutable scratch: |frontend|::Stage06Scratch = move owned_scratch;
+            let result: |frontend|::BuildPublication = |frontend|::publish_selected_build_in(
                 symbol,
                 entry,
                 host,
                 workspace,
-                |vm_pages|::as_mut_slice::<|frontend|::Stage06Scratch>(@mutable scratch),
+                @mutable scratch,
                 publication,
                 artifact
             );
             |page_slabs|::release_check_scratch(move scratch);
             |plan_core|::selected_compilation_result(workspace, result)
         }
-    }
-}
-
-machine publish_selected_in_slice(
-    symbol: u64,
-    entry: @|resolver|::ResolvedPage,
-    host: u8,
-    workspace: @mutable |frontend|::Stage06Workspace,
-    scratches: @mutable [|frontend|::Stage06Scratch],
-    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
-    artifact: @mutable [u8]
-) -> |frontend|::BuildPublication
-    crashes? Trap {
-    transition scratches.length > 0 {
-        false -> |frontend|::BuildPublication::VerificationFailed,
-        true -> |frontend|::publish_selected_build_in(symbol, entry, host, workspace, @mutable scratches[0], publication, artifact)
     }
 }
 
@@ -5904,7 +5870,7 @@ machine admit_reach(
                             let alias: @[u8] = @packages.aliases[start..end];
                             source_error(command, "dependency `", alias, "` exceeds its reach ceiling with service `", spelling(resolved, service), "`");
                             |err|::ErrorConsole::write("  note: call path: ");
-                            |err|::ErrorConsole::write(spelling(resolved, product_checked.lowered.machines[caller].sym_id));
+                            |err|::ErrorConsole::write(spelling(resolved, |ir|::machines_at(@product_checked.lowered, caller).sym_id));
                             |err|::ErrorConsole::write(" -> ");
                             |err|::ErrorConsole::write_line(spelling(resolved, callee));
                             false

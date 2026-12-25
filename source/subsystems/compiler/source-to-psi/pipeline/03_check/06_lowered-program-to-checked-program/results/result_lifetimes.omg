@@ -39,7 +39,7 @@ machine push_source(
     let id: u64 = value as u64;
     transition {
         id == 0u64 || id > program.inst_count as u64 || id > program.insts.length || id > |lpir|::MAX_LOWERED_INSTS -> false,
-        program.insts[id - 1u64].op == |lpir|::OP_CONST_BYTES -> true,
+        |lpir|::insts_at(program, id - 1u64).op == |lpir|::OP_CONST_BYTES -> true,
         work.visited_len > work.visited.length -> false,
         contains_value(@work.visited[..], work.visited_len, value, 0u64) -> true,
         work.visited_len >= work.visited.length || work.stack_len >= work.stack.length -> false,
@@ -72,7 +72,7 @@ machine all_args_reference_free(
             let free: bool8 = arg > 0u32 && slot < (program.inst_count as u64) && slot < program.insts.length && |value_storage|::reference_free(
                 program,
                 @program.types,
-                program.insts[slot].type_id as u32
+                |lpir|::insts_at(program, slot).type_id as u32
             );
             transition free {
                 true -> all_args_reference_free(program, args, index + 1u64),
@@ -95,12 +95,21 @@ machine call_dependencies(
         call.type_id as u32
     ) == |types|::REF_ACCESS_SHARED;
     transition {
-        id == 0u64 || id > program.machines.length || id > program.machine_result_lifetime_binder.length || id > program.machine_result_lifetime_params.length ->
+        id == 0u64 || id > program.machines.length || id > program.machine_meta.length || id > program.machine_meta.length -> false,
+        |lpir|::machines_at(program, id - 1u64).return_type != call.type_id || |lpir|::machines_at(program, id - 1u64).block_count == 0u32 -> false,
+        start > end || end > program.args.length || end > program.arg_count as u64 || call.imm_u64 != |lpir|::machines_at(program, id - 1u64).param_count as u64 ->
             false,
-        program.machines[id - 1u64].return_type != call.type_id || program.machines[id - 1u64].block_count == 0u32 -> false,
-        start > end || end > program.args.length || end > program.arg_count as u64 || call.imm_u64 != program.machines[id - 1u64].param_count as u64 -> false,
-        !program.machine_result_lifetime_binder[id - 1u64] -> is_shared_ref && all_args_reference_free(program, @program.args[start..end], 0u64),
-        _ -> select_call_args(program, @program.args[start..end], work, program.machine_result_lifetime_params[id - 1u64], 0u64)
+        !|lpir|::machine_result_lifetime_binder_at(program, id - 1u64) -> {
+            let args_v0: @[u32] = |lpir|::args_slice(program);
+            is_shared_ref && start <= end && end <= args_v0.length && all_args_reference_free(program, @args_v0[start..end], 0u64)
+        },
+        _ -> {
+            let args_v1: @[u32] = |lpir|::args_slice(program);
+            match start <= end && end <= args_v1.length {
+                true -> select_call_args(program, @args_v1[start..end], work, |lpir|::machine_result_lifetime_params_at(program, id - 1u64), 0u64),
+                false -> false
+            }
+        }
     }
 }
 
@@ -131,7 +140,13 @@ machine struct_init_dependencies(
     let end: u64 = start +| count;
     transition start > end || end > program.args.length || end >(program.arg_count as u64) {
         true -> false,
-        false -> scan_fields(program, @program.args[start..end], work, 0u64)
+        false -> {
+            let args_v2: @[u32] = |lpir|::args_slice(program);
+            match start <= end && end <= args_v2.length {
+                true -> scan_fields(program, @args_v2[start..end], work, 0u64),
+                false -> false
+            }
+        }
     }
 
     machine scan_fields(
@@ -150,7 +165,7 @@ machine struct_init_dependencies(
                 transition field_val == 0u32 || slot >= (program.inst_count as u64) || slot >= program.insts.length {
                     true -> false,
                     false -> {
-                        let ref_free: bool8 = |value_storage|::reference_free(program, @program.types, program.insts[slot].type_id as u32);
+                        let ref_free: bool8 = |value_storage|::reference_free(program, @program.types, |lpir|::insts_at(program, slot).type_id as u32);
                         let pushed: bool8 = match ref_free {
                             true -> true,
                             false -> push_source(program, work, field_val)
@@ -175,7 +190,13 @@ machine boundary_call_dependencies(
     let end: u64 = start +| call.imm_u64;
     transition start > end || end > program.args.length || end >(program.arg_count as u64) {
         true -> false,
-        false -> scan_ref_args(program, @program.args[start..end], work, 0u64, false)
+        false -> {
+            let args_v3: @[u32] = |lpir|::args_slice(program);
+            match start <= end && end <= args_v3.length {
+                true -> scan_ref_args(program, @args_v3[start..end], work, 0u64, false),
+                false -> false
+            }
+        }
     }
 }
 
@@ -193,7 +214,10 @@ machine scan_ref_args(
         false -> {
             let arg: u32 = args[index];
             let arg_slot: u64 = (arg as u64) -| 1u64;
-            let is_ref: bool8 = arg > 0u32 && arg_slot < program.insts.length && |types|::type_kind(@program.types.pool, program.insts[arg_slot].type_id as u32) == |types|::TY_KIND_REFERENCE;
+            let is_ref: bool8 = arg > 0u32 && arg_slot < program.insts.length && |types|::type_kind(
+                @program.types.pool,
+                |lpir|::insts_at(program, arg_slot).type_id as u32
+            ) == |types|::TY_KIND_REFERENCE;
             transition {
                 is_ref && !push_source(program, work, arg) -> false,
                 _ -> scan_ref_args(program, args, work, index + 1u64, found_ref || is_ref)
@@ -219,8 +243,8 @@ machine block_param_dependencies(
     transition def_block == 0u64 || local_blk >= |check_workspace|::MAX_MACHINE_BLOCKS || local_blk + 1u64 >= workspace.pred_offsets.length {
         true -> false,
         false -> {
-            let edge_start: u64 = workspace.pred_offsets[local_blk];
-            let edge_end: u64 = workspace.pred_offsets[local_blk + 1u64];
+            let edge_start: u64 = |check_workspace|::pred_offsets_at(workspace, local_blk);
+            let edge_end: u64 = |check_workspace|::pred_offsets_at(workspace, local_blk + 1u64);
             transition edge_start >= edge_end || edge_end > |check_workspace|::MAX_MACHINE_EDGES {
                 true -> false,
                 false -> scan_phi_preds(program, workspace, owner.block_start as u64, edge_start, edge_end, work, false)
@@ -243,15 +267,22 @@ machine scan_phi_preds(
     transition edge == end {
         true -> found_live,
         false -> {
-            let source: u64 = workspace.pred_sources[edge];
-            transition source < |check_workspace|::MAX_MACHINE_BLOCKS && workspace.block_checked[source] && !workspace.normal_entry[source] {
+            let source: u64 = |check_workspace|::pred_sources_at(workspace, edge);
+            transition source < |check_workspace|::MAX_MACHINE_BLOCKS && |check_workspace|::block_checked_at(workspace, source) && !|check_workspace|::normal_entry_at(
+                    workspace,
+                    source
+                ) {
                 true -> scan_phi_preds(program, workspace, first, edge + 1u64, end, work, found_live),
                 false -> {
                     let ok: bool8 = match first <= program.blocks.length && source < program.blocks.length - first {
                         false -> false,
                         true -> {
                             let pred_slot: u64 = first + source;
-                            program.blocks[pred_slot].terminator_kind == |lpir|::TERM_JUMP && push_source(program, work, program.blocks[pred_slot].term_val_a)
+                            |lpir|::blocks_at(program, pred_slot).terminator_kind == |lpir|::TERM_JUMP && push_source(
+                                program,
+                                work,
+                                |lpir|::blocks_at(program, pred_slot).term_val_a
+                            )
                         }
                     };
                     transition ok {
@@ -275,7 +306,7 @@ machine find_block_local_store(
     transition cursor == start {
         true -> 0u32,
         false -> {
-            let prev: |lpir|::LoweredInst = program.insts[cursor - 1u64];
+            let prev: |lpir|::LoweredInst = |lpir|::insts_at(program, cursor - 1u64);
             transition prev.op == |lpir|::OP_STORE_LOCAL && prev.arg_a == local_id {
                 true -> prev.arg_b,
                 false -> find_block_local_store(program, start, cursor - 1u64, local_id)
@@ -312,7 +343,7 @@ machine local_load_dependencies(
             let offset: u64 = def_block -| 1u64;
             let block_slot: u64 = first_blk +| offset;
             let start: u64 = match def_block > 0u64 && block_slot < program.blocks.length {
-                true -> program.blocks[block_slot].inst_start as u64,
+                true -> |lpir|::blocks_at(program, block_slot).inst_start as u64,
                 false -> fallback_start
             };
             let in_block: u32 = match start < id {
@@ -321,7 +352,7 @@ machine local_load_dependencies(
             };
             transition {
                 in_block != 0u32 -> push_source(program, work, in_block),
-                !program.locals[local - 1u64].is_mutable -> {
+                !|lpir|::locals_at(program, local - 1u64).is_mutable -> {
                     let init_val: u32 = |value_origins|::unique_store(program, local_id);
                     init_val != 0u32 && push_source(program, work, init_val)
                 },
@@ -341,7 +372,7 @@ machine check_producer(
     id: u64
 ) -> bool8
     requires id > 0u64 && id <= program.insts.length {
-    let inst: |lpir|::LoweredInst = program.insts[id - 1u64];
+    let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, id - 1u64);
     transition {
         inst.op == |lpir|::OP_CONST_BYTES -> true,
         inst.op == |lpir|::OP_CALL -> call_dependencies(program, work, inst),
@@ -403,8 +434,8 @@ public machine satisfies_binder(
                     drain_worklist(
                         program,
                         workspace,
-                        program.machines[owner - 1u64],
-                        program.blocks[block - 1u64].inst_start as u64,
+                        |lpir|::machines_at(program, owner - 1u64),
+                        |lpir|::blocks_at(program, block - 1u64).inst_start as u64,
                         param_mask,
                         @mutable work,
                         WORKLIST_CAP

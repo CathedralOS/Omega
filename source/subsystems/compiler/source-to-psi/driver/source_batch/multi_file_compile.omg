@@ -592,12 +592,17 @@ machine compile_loaded(
 ) -> MultiFileCompileResult
     requires count <= width.bindings.length && imports <= width.queue.bindings.length
     reaches |vm|::OsPageMemory {
-    // Keep each large stage table in its own invocation frame so no single
-    // frame holds both front-end typing tables and checking/publication state.
-    mutable lowered: |ir|::LoweredProgram;
-    transition lower_loaded(bytes, source, entry, count, blocks, imports, width, scratch, @mutable lowered) {
-        false -> failed_result(MULTI_FILE_ERR_CHECK),
-        true -> check_and_publish_loaded(@lowered, count, imports, output)
+    transition |ir|::lowered_program_create() {
+        |ir|::LoweredProgramCreateOutcome::Failed -> failed_result(MULTI_FILE_ERR_CHECK),
+        |ir|::LoweredProgramCreateOutcome::Ok { program as lowered_init } -> {
+            mutable lowered: |ir|::LoweredProgram = move lowered_init;
+            let res: MultiFileCompileResult = match lower_loaded(bytes, source, entry, count, blocks, imports, width, scratch, @mutable lowered) {
+                false -> failed_result(MULTI_FILE_ERR_CHECK),
+                true -> check_and_publish_loaded(@lowered, count, imports, output)
+            };
+            |ir|::lowered_program_release(move lowered);
+            res
+        }
     }
 }
 
@@ -732,14 +737,22 @@ machine check_and_publish_loaded(
     output: @mutable [u8]
 ) -> MultiFileCompileResult
     reaches |vm|::OsPageMemory {
-    mutable checked: |verdict|::CheckedProgramVerdict;
-    |checking|::check_lowered_program_dynamic_waves(lowered, @mutable checked);
-    // The default Build binds the root machine. A library or an
-    // imported declaration cannot substitute for that binding.
-    let selected: u64 = |stage07|::select_entry(lowered, "main");
-    transition {
-        !|checking|::is_admitted(@checked) || selected == 0 || selected > lowered.machines.length -> failed_result(MULTI_FILE_ERR_CHECK),
-        _ -> publish_loaded(lowered, @checked, selected, count, imports, output)
+    transition |verdict|::verdict_create() {
+        |verdict|::VerdictCreateOutcome::Failed -> failed_result(MULTI_FILE_ERR_CHECK),
+        |verdict|::VerdictCreateOutcome::Ok { verdict as checked_init } -> {
+            mutable checked: |verdict|::CheckedProgramVerdict = move checked_init;
+            |checking|::check_lowered_program_dynamic_waves(lowered, @mutable checked);
+            // The default Build binds the root machine. A library or an
+            // imported declaration cannot substitute for that binding.
+            let selected: u64 = |stage07|::select_entry(lowered, "main");
+            let res: MultiFileCompileResult = match {
+                !|checking|::is_admitted(@checked) || selected == 0 || selected > lowered.machines.length || selected > 4294967295u64 ->
+                    failed_result(MULTI_FILE_ERR_CHECK),
+                _ -> publish_loaded(lowered, @checked, selected, count, imports, output)
+            };
+            |verdict|::verdict_release(move checked);
+            res
+        }
     }
 }
 
@@ -751,7 +764,7 @@ machine publish_loaded(
     imports: u64,
     output: @mutable [u8]
 ) -> MultiFileCompileResult
-    requires selected > 0 && selected <= lowered.machines.length {
+    requires selected > 0 && selected <= lowered.machines.length && selected <= 4294967295u64 {
     mutable publication: |stage07|::CanonicalPsiPublishWorkspace;
     mutable custody: |stage07|::CanonicalPublicationCustody = |stage07|::default_portable_publication_custody();
     custody.package_key = lowered.types.publication.product_package.digest;
@@ -761,7 +774,7 @@ machine publish_loaded(
         @custody,
         |stage07|::CallablePurpose::Application,
         selected as u32,
-        lowered.machines[selected - 1].sym_id,
+        |ir|::machines_at(lowered, selected - 1).sym_id,
         @mutable publication,
         output
     );

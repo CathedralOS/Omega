@@ -30,7 +30,8 @@ public machine publish(
             false,
         _ -> {
             clear_boundaries(@mutable scratch.boundaries[..], count, 0u64);
-            let selections: @[|ir|::BoundaryProviderSelection] = @program.boundary_provider_selections[..count];
+            let bps_s: @[|ir|::BoundaryProviderSelection] = |ir|::boundary_provider_selections_slice(program);
+            let selections: @[|ir|::BoundaryProviderSelection] = @bps_s[..count];
             validate_selections(program, selections, 0u64) && emit(
                 program,
                 resolved,
@@ -93,8 +94,8 @@ machine validate_selections(
             let machine_id: u64 = row.provider_machine as u64;
             transition {
                 member == 0u64 || has_duplicate_selection(selections, row.requirement_member, row.receiver, index, 0u64) -> false,
-                machine_id == 0u64 || row.provider_machine > program.machine_count || machine_id > program.machine_requirement.length -> false,
-                program.machine_requirement[machine_id - 1u64] != row.requirement_member -> false,
+                machine_id == 0u64 || row.provider_machine > program.machine_count || machine_id > program.machine_meta.length -> false,
+                |ir|::machine_requirement_at(program, machine_id - 1u64) != row.requirement_member -> false,
                 _ -> validate_selections(program, selections, index + 1u64)
             }
         }
@@ -141,7 +142,7 @@ machine emit(
             transition {
                 id == 0u64 || id > typed.boundary_count || slot >= typed.boundary_applications.length -> false,
                 _ -> {
-                    let app: |types|::BoundaryApplication = typed.boundary_applications[slot];
+                    let app: |types|::BoundaryApplication = |types|::boundary_application_at(typed, slot);
                     let sel_idx: u64 = find_selection(selections, app.symbol, app.receiver, 0u64);
                     transition sel_idx >= selections.length {
                         true -> emit(program, resolved, typed, numbering, applications, selections, boundaries, input, index + 1u64),
@@ -151,7 +152,7 @@ machine emit(
                             transition {
                                 body == 0u64 || machine_slot >= program.machines.length || sel_idx >= boundaries.length || boundaries[sel_idx] != 0u32 || index >= 4294967295u64 ->
                                     false,
-                                !append(resolved, typed, app, app_id, program.machines[machine_slot].sym_id, index + 1u64, |order|::published(numbering, body), input) ->
+                                !append(resolved, typed, app, app_id, |ir|::machines_at(program, machine_slot).sym_id, index + 1u64, |order|::published(numbering, body), input) ->
                                     false,
                                 _ -> {
                                     boundaries[sel_idx] = (index + 1u64) as u32;
@@ -184,14 +185,14 @@ machine append(
         app.member_arguments != 0u32 || app.signature == 0u32 || app.signature != expected_sig -> false,
         implementation == 0u32 || implementation > resolved.symbol_count || body >= resolved.symbol_parent.length || body >= typed.sym_types.length -> false,
         member >= |types|::MAX_SYMBOLS || member >= resolved.symbol_name.length || body >= resolved.symbol_name.length -> false,
-        typed.sym_types[body] != app.signature || resolved.symbol_name[member] != resolved.symbol_name[body] -> false,
+        |types|::sym_type_at(typed, body) != app.signature || |symbols|::symbol_name_at(resolved, member) != |symbols|::symbol_name_at(resolved, body) -> false,
         index >= input.candidates.length || candidate == 0u64 || candidate > input.machine_count -> false,
         _ -> {
             let owner: u32 = |types|::boundary_owner_at(typed, member);
-            let provider: u32 = resolved.symbol_parent[body];
+            let provider: u32 = |symbols|::symbol_parent_at(resolved, body);
             let slot: u64 = (provider as u64) -| 1u64;
             transition {
-                provider == 0u32 || slot >= resolved.symbol_kind.length || resolved.symbol_kind[slot] != |symbols|::KIND_CONFORMANCE -> false,
+                provider == 0u32 || slot >= resolved.symbol_kind.length || |symbols|::symbol_kind_at(resolved, slot) != |symbols|::KIND_CONFORMANCE -> false,
                 _ -> {
                     mutable name_buf: [u8; 512];
                     let name_len: u64 = |selected|::format_receiver_name(resolved, typed, owner, app.receiver, @mutable name_buf[..]);

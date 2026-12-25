@@ -9,6 +9,8 @@ use proofs/bounds/ordering/parameter_order.omg as order;
 use {checked_program}/checked_program_verdict.omg as checks;
 use {lowered_program_names}/lowered_program_ir.omg as ir;
 use {lowered_program_names}/lowered_types.omg as types;
+use {system}/virtual_memory/dynamic_buffer.omg as dyn;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 machine at_most(
     program: @|ir|::LoweredProgram,
@@ -27,20 +29,20 @@ machine at_most(
         machine_id == 0 || machine_id > program.machine_count || owner >= program.machines.length -> false,
         left <= inst_base || left > program.insts.length || (left - 1u64 - inst_base) >= definitions.length || left > program.inst_count as u64 -> false,
         right == 0 || right > program.insts.length || right > program.inst_count as u64 -> false,
-        program.insts[left - 1].type_id != |types|::TYPE_U64 || program.insts[right - 1].type_id != |types|::TYPE_U64 -> false,
+        |ir|::insts_at(program, left - 1).type_id != |types|::TYPE_U64 || |ir|::insts_at(program, right - 1).type_id != |types|::TYPE_U64 -> false,
         _ -> {
             let upper: |branches|::Operand = |branches|::affine_operand(program, facts, verdict, right as u32);
             transition {
                 upper.local == 0 -> false,
-                program.insts[left - 1].op != |ir|::OP_BLOCK_PARAM -> ordered(program, facts, verdict, owner, left as u32, upper),
+                |ir|::insts_at(program, left - 1).op != |ir|::OP_BLOCK_PARAM -> ordered(program, facts, verdict, owner, left as u32, upper),
                 _ -> {
-                    let row: |ir|::LoweredMachine = program.machines[owner];
+                    let row: |ir|::LoweredMachine = |ir|::machines_at(program, owner);
                     let tag: u64 = definitions[left - 1u64 - inst_base] as u64;
                     let join: u64 = (row.block_start as u64) + tag;
                     let previous: u64 = tag -| 1;
                     transition {
                         tag == 0 || tag > row.block_count as u64 || tag >= offsets.length || previous >= offsets.length -> false,
-                        join == 0 || join > program.blocks.length || join == row.entry_block as u64 || program.blocks[join - 1].inst_start as u64 != left - 1 ->
+                        join == 0 || join > program.blocks.length || join == row.entry_block as u64 || |ir|::blocks_at(program, join - 1).inst_start as u64 != left - 1 ->
                             false,
                         _ -> {
                             let start: u64 = offsets[previous];
@@ -97,11 +99,12 @@ machine all_arrivals(
             transition {
                 source >= row.block_count as u64 || slot >= program.blocks.length -> false,
                 _ -> {
-                    let jump: |ir|::LoweredBlock = program.blocks[slot];
+                    let jump: |ir|::LoweredBlock = |ir|::blocks_at(program, slot);
                     let value: u64 = jump.term_val_a as u64;
                     transition {
                         jump.terminator_kind != |ir|::TERM_JUMP || value == 0 || value > program.insts.length || value > program.inst_count as u64 -> false,
-                        program.insts[value - 1].type_id != |types|::TYPE_U64 || !ordered(program, facts, verdict, owner, jump.term_val_a, upper) -> false,
+                        |ir|::insts_at(program, value - 1).type_id != |types|::TYPE_U64 || !ordered(program, facts, verdict, owner, jump.term_val_a, upper) ->
+                            false,
                         _ -> all_arrivals(program, facts, sources, verdict, owner, row, upper, edge + 1, end)
                     }
                 }
@@ -123,12 +126,97 @@ data Step [copy] {
     strict: bool8;
 }
 
-data Search [copy] {
+data Search [linear] {
     // Each block contributes at most one edge, reachable once weakly
     // and once strictly. Only a strict path can improve a weak one.
-    seen: [u8; |flow|::MAX_MACHINE_BLOCKS];
-    queue: [Step; |flow|::MAX_MACHINE_EDGES];
+    seen: |dyn|::DynamicBuffer<u8>;
+    queue: |dyn|::DynamicBuffer<Step>;
     count: u64;
+}
+
+data SearchCreate {
+    case Ok(search: Search);
+    case Failed;
+}
+
+machine search_create(
+    block_slots: u64
+) -> SearchCreate
+    reaches |vm|::OsPageMemory {
+    let queue_slots: u64 = block_slots *| 2u64;
+    transition |dyn|::allocate::<u8>(block_slots) {
+        |dyn|::CreateOutcome::Failed -> SearchCreate::Failed,
+        |dyn|::CreateOutcome::Ok { buffer as seen } -> {
+            transition |dyn|::allocate::<Step>(queue_slots) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u8>(move seen);
+                    SearchCreate::Failed
+                },
+                |dyn|::CreateOutcome::Ok { buffer as queue } -> SearchCreate::Ok {
+                        search: Search { seen: move seen, queue: move queue, count: 0u64 }
+                    }
+            }
+        }
+    }
+}
+
+machine search_release(
+    search: Search
+)
+    reaches |vm|::OsPageMemory {
+    let { seen, queue, count as _ } = move search;
+    |dyn|::release::<Step>(move queue);
+    |dyn|::release::<u8>(move seen);
+}
+
+machine search_seen_at(
+    search: @Search,
+    slot: u64
+) -> u8 {
+    let items: @[u8] = |dyn|::as_slice::<u8>(@search.seen);
+    match slot < items.length {
+        true -> items[slot],
+        false -> 255u8
+    }
+}
+
+machine search_set_seen(
+    search: @mutable Search,
+    slot: u64,
+    value: u8
+) {
+    let items: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable search.seen);
+    match slot < items.length {
+        true -> {
+            items[slot] = value;
+        },
+        false -> {}
+    }
+}
+
+machine search_queue_at(
+    search: @Search,
+    slot: u64
+) -> Step {
+    let items: @[Step] = |dyn|::as_slice::<Step>(@search.queue);
+    match slot < items.length {
+        true -> items[slot],
+        false -> Step { .. }
+    }
+}
+
+machine search_set_queue(
+    search: @mutable Search,
+    slot: u64,
+    value: Step
+) {
+    let items: @mutable [Step] = |dyn|::as_mut_slice::<Step>(@mutable search.queue);
+    match slot < items.length {
+        true -> {
+            items[slot] = value;
+        },
+        false -> {}
+    }
 }
 
 machine guarded(
@@ -141,11 +229,24 @@ machine guarded(
     right: u32,
     right_length: bool8,
     strict: bool8
-) -> bool8 {
-    mutable search: Search = Search { .. };
-    let start: Step = Step { read: argument(program, left, left_length), strict: false };
-    let goal: Step = Step { read: argument(program, right, right_length), strict: strict };
-    left != 0 && right != 0 && follow(program, branches, history, path, start, goal, @mutable search, 0)
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    transition left == 0 || right == 0 {
+        true -> false,
+        false -> {
+            transition search_create(branches.length) {
+                SearchCreate::Failed -> false,
+                SearchCreate::Ok { search as created } -> {
+                    mutable search: Search = move created;
+                    let start: Step = Step { read: argument(program, left, left_length), strict: false };
+                    let goal: Step = Step { read: argument(program, right, right_length), strict: strict };
+                    let ok: bool8 = follow(program, branches, history, path, start, goal, @mutable search, 0);
+                    search_release(move search);
+                    ok
+                }
+            }
+        }
+    }
 }
 
 machine follow(
@@ -164,7 +265,7 @@ machine follow(
         extend(program, branches, history, path, current, goal, search, 0) -> true,
         next >= search.count || next >= |flow|::MAX_MACHINE_EDGES -> false,
         _ -> {
-            let item: Step = search.queue[next];
+            let item: Step = search_queue_at(search, next);
             follow(program, branches, history, path, item, goal, search, next + 1)
         }
     }
@@ -203,17 +304,17 @@ machine extend(
                 true -> 2,
                 false -> 1
             };
-            transition edge.low != 0 && edge.high != 0 && search.seen[slot] < strength && same(program, history, edge.low, current.read) {
+            transition edge.low != 0 && edge.high != 0 && search_seen_at(search, slot) < strength && same(program, history, edge.low, current.read) {
                 false -> extend(program, branches, history, path, current, goal, search, slot + 1),
                 true -> {
-                    search.seen[slot] = strength;
+                    search_set_seen(search, slot, strength);
                     transition {
                         (!goal.strict || strict) && same(program, history, edge.high, goal.read) -> true,
                         search.count >= search.queue.length -> false,
                         _ -> {
-                            let position: u64 = search.count;
-                            search.queue[position] = Step { read: read(program, edge.high), strict: strict };
-                            search.count = position + 1;
+                            let pos: u64 = search.count;
+                            search_set_queue(search, pos, Step { read: read(program, edge.high), strict: strict });
+                            search.count = pos + 1;
                             extend(program, branches, history, path, current, goal, search, slot + 1)
                         }
                     }
@@ -267,14 +368,14 @@ machine same_subtraction(
     left: u32,
     right: u32
 ) -> bool8 {
-    let first: |ir|::LoweredInst = |records|::instruction(program, left);
-    let second: |ir|::LoweredInst = |records|::instruction(program, right);
-    first.op == |ir|::OP_SUB && second.op == |ir|::OP_SUB && first.type_id == second.type_id && first.imm_u64 == second.imm_u64 && same_leaf(
+    let a: |ir|::LoweredInst = |records|::instruction(program, left);
+    let b: |ir|::LoweredInst = |records|::instruction(program, right);
+    a.op == |ir|::OP_SUB && b.op == |ir|::OP_SUB && a.type_id == b.type_id && a.imm_u64 == b.imm_u64 && same_leaf(
         program,
         history,
-        read(program, first.arg_a),
-        read(program, second.arg_a)
-    ) && same_leaf(program, history, read(program, first.arg_b), read(program, second.arg_b))
+        read(program, a.arg_a),
+        read(program, b.arg_a)
+    ) && same_leaf(program, history, read(program, a.arg_b), read(program, b.arg_b))
 }
 
 machine same(

@@ -260,7 +260,7 @@ public machine branch_discards(
             settle || pending.count == 0 -> carry_edge(input, roots, flow, target, InheritedLocals { .. }),
             target == 0 || block >= program.blocks.length -> false,
             _ -> {
-                let arm: |ir|::LoweredBlock = program.blocks[block];
+                let arm: |ir|::LoweredBlock = |ir|::blocks_at(program, block);
                 // Only a value-producing arm supplies a continuation argument.
                 // A bare jump cannot extend the lifetime of a borrowed resident.
                 let supplies: bool8 = arm.terminator_kind == |ir|::TERM_JUMP && arm.term_val_a != |ir|::VALUE_NONE;
@@ -311,7 +311,7 @@ machine terminal(
     transition {
         base >= program.blocks.length || target == 0 || target > program.blocks.length - base -> false,
         _ -> {
-            let row: |ir|::LoweredBlock = program.blocks[base + target -1];
+            let row: |ir|::LoweredBlock = |ir|::blocks_at(program, base + target -1);
             // A value return still reads its operand. Settle that arm at
             // the return, after evaluating the returned value.
             row.inst_count == 0 && ((row.terminator_kind == |ir|::TERM_RETURN && row.term_val_a == 0) || row.terminator_kind == |ir|::TERM_CRASH)

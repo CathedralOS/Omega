@@ -1,4 +1,4 @@
-use {lowered_program_names}/publication_facts.omg as facts;
+use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
 use publication_inputs.omg as retained_inputs;
 // declaration_lookup::ProductScope and reflection::construction. The caller
 // selected a local alias in this Build file and admitted its Product page.
@@ -167,8 +167,10 @@ machine resolve(
                     let boundary: u32 = |symbols|::symbol_parent_get(product, slot);
                     let outer: u64 = (boundary as u64) -| 1;
                     transition {
-                        selected.is_erased || |symbols|::symbol_kind_get(product, slot) != |symbols|::KIND_STATE || boundary == 0 || outer >= |symbols|::MAX_SYMBOLS -> absent,
-                        |symbols|::symbol_kind_get(product, outer) != |symbols|::KIND_TRAIT || !|symbols|::symbol_is_boundary_trait_get(product, outer) -> absent,
+                        selected.is_erased || |symbols|::symbol_kind_get(product, slot) != |symbols|::KIND_STATE || boundary == 0 || outer >= |symbols|::MAX_SYMBOLS ->
+                            absent,
+                        |symbols|::symbol_kind_get(product, outer) != |symbols|::KIND_TRAIT || !|symbols|::symbol_is_boundary_trait_get(product, outer) ->
+                            absent,
                         |symbols|::type_parameters_get(product, outer).count != 0 || |symbols|::generic_binders_get(product, outer).lifetimes != 0 || |symbols|::type_parameters_get(product, slot).count != 0 ->
                             absent,
                         checked(product, rows, boundary, file, source).symbol == 0 -> absent,
@@ -345,7 +347,7 @@ machine construct(
 // lookup on the admitted local page. Only describe can issue the answer.
 public machine selected(
     query: @|queries|::Query,
-    names: @|facts|::NamePool,
+    names: @|companion_names|::CompanionNames,
     alias: @[u8],
     product: @|symbols|::ResolvedSyntaxSideTable
 ) -> u32 {
@@ -354,12 +356,12 @@ public machine selected(
 
 public machine selected_in_scope(
     query: @|queries|::Query,
-    names: @|facts|::NamePool,
+    names: @|companion_names|::CompanionNames,
     alias: @[u8],
     product: @|symbols|::ResolvedSyntaxSideTable,
     module_scope: u32
 ) -> u32 {
-    let path: @[u8] = |facts|::path(names, query.operand.subject.name);
+    let path: @[u8] = |companion_names|::path(names, query.operand.subject.name);
     let local: @[u8] = |imports|::text(path, |imports|::member(path, alias));
     let kind: u8 = match query.operation {
         |ops|::BUILD_OP_PARAMETER_DESCRIPTION -> |symbols|::KIND_PARAMETER,
@@ -376,7 +378,7 @@ public machine selected_in_scope(
 
 public machine describe(
     query: @|queries|::Query,
-    names: @|facts|::NamePool,
+    names: @|companion_names|::CompanionNames,
     build: @|custody|::SourceFile,
     alias: @[u8],
     member: @|custody|::SourceFile,
@@ -391,7 +393,7 @@ public machine describe(
 
 public machine describe_in_scope(
     query: @|queries|::Query,
-    names: @|facts|::NamePool,
+    names: @|companion_names|::CompanionNames,
     build: @|custody|::SourceFile,
     alias: @[u8],
     member: @|custody|::SourceFile,
@@ -406,7 +408,7 @@ public machine describe_in_scope(
     let target: |syntax|::SyntaxSourceSpan = |retained_inputs|::origin(query.operand.source_span);
     let author: |syntax|::SyntaxSourceSpan = |retained_inputs|::origin(query.selecting_machine);
     let written: |syntax|::SyntaxSpan = |retained_inputs|::span(query.operand.subject.written);
-    let path: @[u8] = |facts|::path(names, query.operand.subject.name);
+    let path: @[u8] = |companion_names|::path(names, query.operand.subject.name);
     transition {
         query.occurrence == 0 || query.result_type == 0 -> Answer::Refused,
         build.dependency_scope != |provenance|::DEP_SCOPE_BUILD || member.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT -> Answer::Refused,

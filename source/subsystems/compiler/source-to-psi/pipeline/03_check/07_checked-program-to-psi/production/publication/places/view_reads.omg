@@ -57,7 +57,7 @@ machine emit_element_view(
     path: @|projection|::Projection
 ) -> |block_state|::MachineBlockState
     requires slot < |lowered_ir|::MAX_LOWERED_INSTS, output < |lowered_ir|::MAX_LOWERED_INSTS {
-    let inst: |lowered_ir|::LoweredInst = program.insts[slot];
+    let inst: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, slot);
     let left: u64 = inst.arg_a as u64;
     let right: u64 = inst.arg_b as u64;
     let length: bool8 = inst.op == |lowered_ir|::OP_COLLECTION_LENGTH;
@@ -77,7 +77,7 @@ machine emit_element_view(
         bounded && (inst.imm_u64 > slot || slot >= |checked_verdict|::MAX_CHECKED_VALUES || (|checked_verdict|::window_end_at(verdict, slot) as u64) != inst.imm_u64) ->
             invalid,
         _ -> {
-            let src_ty: u32 = program.insts[left - 1].type_id as u32;
+            let src_ty: u32 = |lowered_ir|::insts_at(program, left - 1).type_id as u32;
             let array_subslice: bool8 = subslice && |typed_table|::type_kind(@typed.pool, |typed_table|::reference_carrier(@typed.pool, src_ty)) == |typed_table|::TY_KIND_ARRAY;
             let prefix_start: bool8 = subslice && right == 0 && bounded;
             transition subslice && !array_subslice && src_ty != inst.type_id {
@@ -153,7 +153,7 @@ machine emit_element_view(
                                     };
                                     let window_slot: u64 = prefix -| 1;
                                     let backing: u64 = match prefix > 0 && prefix <= slot && window_slot < program.insts.length {
-                                        true -> program.insts[window_slot].arg_a as u64,
+                                        true -> |lowered_ir|::insts_at(program, window_slot).arg_a as u64,
                                         false -> left
                                     };
                                     let source: |projection|::Place = match {
@@ -247,7 +247,7 @@ machine emit_element_view(
                                                     );
                                                     let scalar: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(
                                                         typed,
-                                                        program.insts[output].type_id as u32
+                                                        |lowered_ir|::insts_at(program, output).type_id as u32
                                                     );
                                                     |indexed_access|::emit_measured_read(
                                                         byte,
@@ -455,7 +455,7 @@ machine emit_byte_prefix(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
 ) -> |block_state|::MachineBlockState
     requires slot < |lowered_ir|::MAX_LOWERED_INSTS {
-    let instruction: |lowered_ir|::LoweredInst = program.insts[slot];
+    let instruction: |lowered_ir|::LoweredInst = |lowered_ir|::insts_at(program, slot);
     let source: u64 = instruction.arg_a as u64;
     let start: u64 = instruction.arg_b as u64;
     let invalid: |block_state|::MachineBlockState = |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND);
@@ -467,12 +467,13 @@ machine emit_byte_prefix(
                 source == 0 || source > slot || source > program.insts.length || source > workspace.value_places.length -> invalid,
                 start == 0 || start > slot || start > program.insts.length -> invalid,
                 end == 0 || end > slot -> invalid,
-                !|views|::shared_bytes(@typed.pool, instruction.type_id as u32) || program.insts[source - 1].type_id != instruction.type_id -> invalid,
+                !|views|::shared_bytes(@typed.pool, instruction.type_id as u32) || |lowered_ir|::insts_at(program, source - 1).type_id != instruction.type_id ->
+                    invalid,
                 |projection|::whole(workspace.value_places[source - 1]) == 0 || workspace.value_places[source - 1].access != |declaration|::ACCESS_SHARED_BORROW ->
                     invalid,
-                program.insts[start - 1].op != |lowered_ir|::OP_CONST_UINT || program.insts[start - 1].imm_u64 != 0 || program.insts[start - 1].type_id != |typed_table|::TYPE_U64 ->
+                |lowered_ir|::insts_at(program, start - 1).op != |lowered_ir|::OP_CONST_UINT || |lowered_ir|::insts_at(program, start - 1).imm_u64 != 0 || |lowered_ir|::insts_at(program, start - 1).type_id != |typed_table|::TYPE_U64 ->
                     invalid,
-                workspace.val_remap[end - 1] == 0 || program.insts[end - 1].type_id != |typed_table|::TYPE_U64 || !|scalar_body|::same_type(workspace.val_types[end - 1], |scalar_body|::unsigned_type(64)) ->
+                workspace.val_remap[end - 1] == 0 || |lowered_ir|::insts_at(program, end - 1).type_id != |typed_table|::TYPE_U64 || !|scalar_body|::same_type(workspace.val_types[end - 1], |scalar_body|::unsigned_type(64)) ->
                     invalid,
                 _ -> {
                     workspace.value_places[slot] = |projection|::Place { prefix: (slot + 1) as u32, .. };

@@ -1,3 +1,4 @@
+use {checked_program_to_psi}/production/root_bindings.omg as companion_names;
 use publication_inputs.omg as retained_inputs;
 // BuildConfig.test_groups keeps the executed registration order. Product
 // resolution still needs the original source ranges and any fixture name
@@ -10,7 +11,6 @@ use {build_evaluation_host_results}/group_engines.omg;
 use {build_evaluation_host_results}/group_streams.omg;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
-use {lowered_program_names}/publication_facts.omg as facts;
 
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 
@@ -34,7 +34,7 @@ public data CheckedPackage [copy] {
 public data Executed {
     package: CheckedPackage;
     owner: |tickets|::Owner;
-    names: |facts|::NamePool;
+    names: |companion_names|::CompanionNames;
     rows: [Registration; 512];
     tags: |tickets|::GroupTags;
     count: u64;

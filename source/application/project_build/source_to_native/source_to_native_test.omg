@@ -38,24 +38,32 @@ public data SourceToNativeTestFn = machine(buffers: @mutable SourceToNativeTestB
 public machine with_source_to_native_bufs<const Test: SourceToNativeTestFn>()
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    match |installed|::installed_projection_create() {
-        |installed|::InstalledProjectionCreateOutcome::Failed -> {
+    match |frontend|::stage06_workspace_create() {
+        |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
             crash Trap;
         },
-        |installed|::InstalledProjectionCreateOutcome::Ok { projection as policy } -> {
-            mutable buffers: SourceToNativeTestBuffers = SourceToNativeTestBuffers { installed_policy: move policy, .. };
-            Test(@mutable buffers);
-            let {
-                frontend as _,
-                application_workspace as _,
-                installed_policy as done_policy,
-                retained as _,
-                artifact_buf as _,
-                retained_bytes as _,
-                image_output as _
-            } = move buffers;
-            |installed|::installed_projection_release(move done_policy);
-        }
+        |frontend|::Stage06WorkspaceCreateOutcome::Ready { workspace as ws } ->
+            match |installed|::installed_projection_create() {
+                |installed|::InstalledProjectionCreateOutcome::Failed -> {
+                    |frontend|::stage06_workspace_release(move ws);
+                    crash Trap;
+                },
+                |installed|::InstalledProjectionCreateOutcome::Ok { projection as policy } -> {
+                    mutable buffers: SourceToNativeTestBuffers = SourceToNativeTestBuffers { frontend: move ws, installed_policy: move policy, .. };
+                    Test(@mutable buffers);
+                    let {
+                        frontend as done_ws,
+                        application_workspace as _,
+                        installed_policy as done_policy,
+                        retained as _,
+                        artifact_buf as _,
+                        retained_bytes as _,
+                        image_output as _
+                    } = move buffers;
+                    |installed|::installed_projection_release(move done_policy);
+                    |frontend|::stage06_workspace_release(move done_ws);
+                }
+            }
     }
 }
 

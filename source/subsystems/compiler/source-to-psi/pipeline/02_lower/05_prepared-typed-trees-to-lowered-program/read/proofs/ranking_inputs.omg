@@ -51,30 +51,39 @@ public machine progress(
     };
     transition {
         !declaration.terminates_guarantee -> {
-            program.progress[slot] = |lpir|::MachineProgress {
-                may_diverge: true,
-                derive_termination: !declaration.is_public && declaration.native_callback_parameters.count == 0,
-                ..
-            };
+            _ = |lpir|::set_progress(
+                program,
+                slot,
+                |lpir|::MachineProgress {
+                    may_diverge: true,
+                    derive_termination: !declaration.is_public && declaration.native_callback_parameters.count == 0,
+                    ..
+                }
+            );
         },
         declaration.ranking_subjects.count == 0 || declaration.ranking_view_arguments.count != 0 || declaration.ranking_range.arena_index != 0 -> {
-            program.progress[slot] = |lpir|::MachineProgress { .. };
+            _ = |lpir|::set_progress(program, slot, |lpir|::MachineProgress { .. });
         },
-        start + count > program.rank_components.length ->
+        start > 4294967294u64 || count > 4294967294u64 - start ->
             |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, declaration.span.span.start as u64, declaration.span.span.end as u64, 0),
         _ -> {
-            bind(tables, resolved, typed, prepared, declaration, program, first_local, start, 0, count);
-            // Preserve the existing inference path for a scalar subject
-            // that does not bind a local. Never shorten a tuple.
-            match count == 1 && start < program.rank_components.length && program.rank_components[start].rank_local == 0 {
+            transition bind(tables, resolved, typed, prepared, declaration, program, first_local, 0, count) {
+                false ->
+                    |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_CAPACITY, declaration.span.span.start as u64, declaration.span.span.end as u64, 0),
                 true -> {
-                    program.progress[slot] = |lpir|::MachineProgress { .. };
-                },
-                false -> {
-                    program.progress[slot] = |lpir|::MachineProgress { rank_start: start as u32, rank_count: count as u32, .. };
-                    program.rank_component_count = (start + count) as u32;
+                    // Preserve the existing inference path for a scalar subject
+                    // that does not bind a local. Never shorten a tuple.
+                    match count == 1 && start < program.rank_components.length && |lpir|::rank_components_at(program, start).rank_local == 0 {
+                        true -> {
+                            program.rank_component_count = start as u32;
+                            _ = |lpir|::set_progress(program, slot, |lpir|::MachineProgress { .. });
+                        },
+                        false -> {
+                            _ = |lpir|::set_progress(program, slot, |lpir|::MachineProgress { rank_start: start as u32, rank_count: count as u32,.. });
+                        }
+                    };
                 }
-            };
+            }
         }
     }
 
@@ -86,18 +95,19 @@ public machine progress(
         declaration: @|machines|::Machine,
         program: @mutable |lpir|::LoweredProgram,
         first_local: u32,
-        start: u64,
         index: u64,
         count: u64
-    )
+    ) -> bool8
         requires index <= count
         terminates by count - index {
-        transition index < count && start +| index < program.rank_components.length {
-            false -> {},
+        transition index < count {
+            false -> true,
             true -> {
                 let row: |lpir|::RankingComponent = component(tables, resolved, typed, prepared, declaration, program, first_local, index);
-                program.rank_components[start +| index] = row;
-                bind(tables, resolved, typed, prepared, declaration, program, first_local, start, index + 1, count)
+                transition |lpir|::append_rank_component(program, row) {
+                    false -> false,
+                    true -> bind(tables, resolved, typed, prepared, declaration, program, first_local, index + 1, count)
+                }
             }
         }
     }
@@ -143,14 +153,18 @@ machine component(
                 true ->
                     match |exprs|::expr_nodes_get(@tables.expressions, id - 1) {
                         |exprs|::ExpressionNode::Member { slot as member_slot } ->
-                            match (member_slot as u64) < tables.expressions.member_expressions.length && |tside|::member_fields_get(typed, id - 1) == 0 && subject.ty == |tside|::TYPE_U64 {
+                            match (member_slot as u64) < tables.expressions.member_expressions.length && |tside|::member_fields_get(typed, id - 1) == 0
+                                    && subject.ty == |tside|::TYPE_U64 {
                                 true -> |exprs|::expr_member_expressions_get(@tables.expressions, member_slot as u64).receiver.arena_index as u64,
                                 false -> 0
                             },
                         _ -> id
                     }
             };
-            transition index > 0 && index <= resolved.expr_syms.length && index <= tables.expressions.nodes.length && |exprs|::expr_nodes_get(@tables.expressions, index - 1) in |exprs|::ExpressionNode::Name {
+            transition index > 0 && index <= resolved.expr_syms.length && index <= tables.expressions.nodes.length && |exprs|::expr_nodes_get(
+                    @tables.expressions,
+                    index - 1
+                ) in |exprs|::ExpressionNode::Name {
                 false -> affine_difference_progress(tables, resolved, typed, prepared, declaration, program, first_local, id),
                 true -> {
                     let local: u32 = |lpir|::find_local_by_sym(program, first_local, declaration.parameters.count, |rside|::expr_syms_get(resolved, index - 1));
@@ -170,8 +184,10 @@ machine component(
             true ->
                 match |exprs|::expr_nodes_get(@tables.expressions, id - 1) {
                     |exprs|::ExpressionNode::Integer { slot as int_slot } ->
-                        match (int_slot as u64) < tables.expressions.integer_expressions.length && !|exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.is_large
-                                && !|exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.negative {
+                        match (int_slot as u64) < tables.expressions.integer_expressions.length && !|exprs|::expr_integer_expressions_get(
+                                @tables.expressions,
+                                int_slot as u64
+                            ).value.is_large && !|exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.negative {
                             true -> |exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.magnitude,
                             false -> 0u64
                         },
@@ -473,8 +489,10 @@ machine is_integer_literal(
         true ->
             match |exprs|::expr_nodes_get(@tables.expressions, id - 1) {
                 |exprs|::ExpressionNode::Integer { slot as int_slot } ->
-                    (int_slot as u64) < tables.expressions.integer_expressions.length && !|exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.is_large
-                        && !|exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.negative,
+                    (int_slot as u64) < tables.expressions.integer_expressions.length && !|exprs|::expr_integer_expressions_get(
+                        @tables.expressions,
+                        int_slot as u64
+                    ).value.is_large && !|exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.negative,
                 _ -> false
             }
     }
@@ -505,7 +523,11 @@ machine standalone_view(
                     mutable scratch: |ids|::IdentifierTextArena;
                     scratch.owned_len = tables.expressions.path_text.owned_len;
                     scratch.owned_bytes = tables.expressions.path_text.owned_bytes;
-                    let joined: |ids|::Identifier = |ids|::pooled_path(source, @mutable scratch, @|exprs|::expr_path_members_slice(@tables.expressions)[first - 1..first + 1]);
+                    let joined: |ids|::Identifier = |ids|::pooled_path(
+                        source,
+                        @mutable scratch,
+                        @|exprs|::expr_path_members_slice(@tables.expressions)[first - 1..first + 1]
+                    );
                     let span: |rel|::SyntaxSpan = joined.source_span.span;
                     let start: u64 = joined.owned_start as u64;
                     let length: u64 = joined.owned_len as u64;
@@ -575,7 +597,8 @@ public machine refusal(
                 false -> rank.view
             };
             let view: u32 = match selected {
-                |rside|::RankingViewSelection::Declaration { symbol } -> catalog_view(resolved, typed, prepared, |rside|::ranking_views_get(resolved, owner - 1), symbol),
+                |rside|::RankingViewSelection::Declaration { symbol } ->
+                    catalog_view(resolved, typed, prepared, |rside|::ranking_views_get(resolved, owner - 1), symbol),
                 |rside|::RankingViewSelection::Builtin { view_id } -> view_id,
                 |rside|::RankingViewSelection::CanonicalDefault { view_id } -> view_id,
                 _ -> |catalog|::RANKING_VIEW_NULL
@@ -691,7 +714,8 @@ machine catalog_view(
         terminates by remaining {
         transition {
             remaining == 0 -> true,
-            at < (pool.args_count as u64) && at < pool.args.length && |tside|::pool_args_get(pool, at) == |tside|::TYPE_U64 -> plain_parameters(pool, at + 1, remaining - 1),
+            at < (pool.args_count as u64) && at < pool.args.length && |tside|::pool_args_get(pool, at) == |tside|::TYPE_U64 ->
+                plain_parameters(pool, at + 1, remaining - 1),
             _ -> false
         }
     }
@@ -727,7 +751,10 @@ machine operand(
                                     Operand {
                                         handle: handle,
                                         ty: ty,
-                                        anonymous: (int_slot as u64) < tables.expressions.integer_expressions.length && !|exprs|::expr_integer_expressions_get(@tables.expressions, int_slot as u64).value.has_landing
+                                        anonymous: (int_slot as u64) < tables.expressions.integer_expressions.length && !|exprs|::expr_integer_expressions_get(
+                                            @tables.expressions,
+                                            int_slot as u64
+                                        ).value.has_landing
                                     },
                                 _ -> Operand { handle: handle, ty: ty, .. }
                             }

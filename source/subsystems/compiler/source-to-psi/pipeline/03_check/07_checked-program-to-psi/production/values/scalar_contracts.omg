@@ -317,7 +317,16 @@ machine emit_param_embedded_sums(
             slot_one_based == 0u64 -> true,
             fuel == 0u64 || slot_one_based > program.guards.length -> false,
             _ ->
-                match emit_guard(program.guards[slot_one_based - 1u64], target_id, param_start, param_count, local_val, local_types, first_require, input) {
+                match emit_guard(
+                        |ir|::guards_at(program, slot_one_based - 1u64),
+                        target_id,
+                        param_start,
+                        param_count,
+                        local_val,
+                        local_types,
+                        first_require,
+                        input
+                    ) {
                     false -> false,
                     true ->
                         walk_guard_chain(
@@ -352,7 +361,7 @@ machine emit_param_embedded_sums(
         transition {
             index >= limit || index >= program.guards.length -> true,
             _ ->
-                match emit_guard(program.guards[index], target_id, param_start, param_count, local_val, local_types, first_require, input) {
+                match emit_guard(|ir|::guards_at(program, index), target_id, param_start, param_count, local_val, local_types, first_require, input) {
                     false -> false,
                     true -> scan_guards_linear(program, target_id, param_start, param_count, local_val, local_types, first_require, index + 1u64, limit, input)
                 }
@@ -409,7 +418,7 @@ machine emit_param_comparisons(
             fuel == 0u64 || slot_one_based > program.comparisons.length -> false,
             _ -> {
                 transition emit_param_comparison(
-                        program.comparisons[slot_one_based - 1u64],
+                        |ir|::comparisons_at(program, slot_one_based - 1u64),
                         machine_slot,
                         param_start,
                         param_count,
@@ -455,7 +464,7 @@ machine emit_param_comparisons(
             true -> true,
             false -> {
                 transition emit_param_comparison(
-                        program.comparisons[index],
+                        |ir|::comparisons_at(program, index),
                         machine_slot,
                         param_start,
                         param_count,
@@ -775,9 +784,9 @@ machine return_sources(
     ) -> bool8 {
         transition {
             slot >= program.blocks.length -> false,
-            program.blocks[slot].terminator_kind != |ir|::TERM_BRANCH -> true,
+            |ir|::blocks_at(program, slot).terminator_kind != |ir|::TERM_BRANCH -> true,
             _ -> {
-                let id: u64 = program.blocks[slot].term_val_a as u64;
+                let id: u64 = |ir|::blocks_at(program, slot).term_val_a as u64;
                 transition id > 0 && id <= |checked|::MAX_CHECKED_VALUES {
                     false -> false,
                     true ->
@@ -861,10 +870,10 @@ machine boolean_result(
                         producer.result.id != result || !|scalar|::is_boolean(producer.result.scalar_type) -> false,
                         producer.kind == |scalar|::BOOLEAN_CONSTANT -> producer.constant == expected,
                         producer.kind != |scalar|::SCALAR_CALL || callee == 0 || called_slot >= machine_slot -> false,
-                        called_slot >= program.guarantees.length || called_slot >= program.result_ranges.length -> false,
-                        !(program.guarantees[called_slot] in |ir|::ScalarGuarantee::Other) -> false,
+                        called_slot >= program.machine_meta.length || called_slot >= program.machine_meta.length -> false,
+                        !(|ir|::guarantee_at(program, called_slot) in |ir|::ScalarGuarantee::Other) -> false,
                         _ ->
-                            match program.result_ranges[called_slot] {
+                            match |ir|::result_range_at(program, called_slot) {
                                 |ir|::EntryRange::Bounded { minimum, maximum } -> minimum == expected as i128 && maximum == minimum,
                                 _ -> false
                             }
@@ -890,9 +899,9 @@ machine emit_parameter_identity(
     input: @mutable |codec|::CanonicalPublishInput
 ) -> bool8 {
     transition {
-        machine_slot >= program.result_embeddings.length || first_block >= input.blocks.count || first_block >= input.blocks.rows.length -> false,
+        machine_slot >= program.machine_meta.length || first_block >= input.blocks.count || first_block >= input.blocks.rows.length -> false,
         _ -> {
-            let parameter: u64 = program.result_embeddings[machine_slot] as u64;
+            let parameter: u64 = |ir|::result_embedding_at(program, machine_slot) as u64;
             let slot: u64 = parameter -| 1;
             let result: u64 = match input.blocks.rows[first_block].exit {
                 |scalar|::ScalarExit::Return { value,.. } -> value,
@@ -900,7 +909,8 @@ machine emit_parameter_identity(
             };
             transition {
                 parameter <= param_start || slot >= param_start +| param_count || slot >= program.locals.length || slot >= (program.local_count as u64) -> false,
-                slot >= local_val.length || slot >= local_types.length || !program.locals[slot].is_param || program.locals[slot].is_mutable -> false,
+                slot >= local_val.length || slot >= local_types.length || !|ir|::locals_at(program, slot).is_param || |ir|::locals_at(program, slot).is_mutable ->
+                    false,
                 local_val[slot] == 0 || !|scalar|::same_type(local_types[slot], return_scalar_type) -> false,
                 _ ->
                     result == local_val[slot] && |codec|::push_contract_ensure(
@@ -996,8 +1006,7 @@ public machine emit(
         true -> program.comparison_count,
         false -> program.comparisons.length
     };
-    transition machine_slot >= program.result_binary.length || machine_slot >= program.guarantees.length || machine_slot >= program.result_ranges.length
-            || machine_slot >= program.residual_ensures.length {
+    transition machine_slot >= program.machine_meta.length {
         true -> invalid,
         false -> {
             let req_ok: bool8 = emit_param_ranges(program, param_start, 0u64, param_count, local_val, local_types, first_req, input) && emit_param_comparisons(
@@ -1016,22 +1025,22 @@ public machine emit(
                 true -> invalid,
                 false -> {
                     let req_count: u64 = input.contract_require_count -| first_req;
-                    let clause: |ir|::ScalarGuarantee = program.guarantees[machine_slot];
-                    let interval: |ir|::EntryRange = program.result_ranges[machine_slot];
+                    let clause: |ir|::ScalarGuarantee = |ir|::guarantee_at(program, machine_slot);
+                    let interval: |ir|::EntryRange = |ir|::result_range_at(program, machine_slot);
                     let stage06_proved: bool8 = verdict.checked_machine_count == program.machine_count && verdict.unproved_obligations == 0u64
-                        && !program.residual_ensures[machine_slot];
+                        && !|ir|::residual_ensures_at(program, machine_slot);
                     let integer_result: bool8 = declared_result_id != 0u64 && is_integer_carrier(return_scalar_type);
                     // The scalar wire has no ranking hypothesis or disjunctive
                     // entry guards to use when checking an individual edge.
                     let edge_facts: bool8 = interval_edges(program, machine_slot);
                     let sources: ReturnSources = match declared_mask == 0 && integer_result && block_ext_count == 0 && machine_slot < program.machines.length
-                            && block_count == program.machines[machine_slot].block_count as u64 {
+                            && block_count == |ir|::machines_at(program, machine_slot).block_count as u64 {
                         true ->
                             return_sources(
                                 numbering,
                                 program,
                                 verdict,
-                                program.machines[machine_slot].block_start as u64,
+                                |ir|::machines_at(program, machine_slot).block_start as u64,
                                 input,
                                 first_block,
                                 block_count,
@@ -1050,8 +1059,8 @@ public machine emit(
                         // impossible_return. The wire's must-crash check
                         // independently verifies every exit and its cause.
                         |ir|::ScalarGuarantee::Pending ->
-                            match stage06_proved && program.impossible_return[machine_slot] && guaranteed_crash && declared_mask != 0 && block_ext_count == 0
-                                    && interval in |ir|::EntryRange::Unrestricted {
+                            match stage06_proved && |ir|::impossible_return_at(program, machine_slot) && guaranteed_crash && declared_mask != 0
+                                    && block_ext_count == 0 && interval in |ir|::EntryRange::Unrestricted {
                                 true -> make_emitted(first_req, req_count, first_ens, 0),
                                 false -> invalid
                             },
@@ -1081,7 +1090,7 @@ public machine emit(
                                 // The scalar wire cannot express a binary result equation or
                                 // a disjunctive zero-or-lower-bound relation. Publish no wire
                                 // identity for the Stage-06-proved contract.
-                                interval in |ir|::EntryRange::Unrestricted && (program.result_binary[machine_slot].left != 0 || has_result_lower_bound(program, machine_slot, 0u64)) ->
+                                interval in |ir|::EntryRange::Unrestricted && (|ir|::result_binary_at(program, machine_slot).left != 0 || has_result_lower_bound(program, machine_slot, 0u64)) ->
                                     make_emitted(first_req, req_count, first_ens, 0u64),
                                 interval in |ir|::EntryRange::Unrestricted && block_count == 1 && block_ext_count == 0 ->
                                     match emit_parameter_identity(
@@ -1122,11 +1131,11 @@ machine has_result_lower_bound(
     owner: u64,
     offset: u64
 ) -> bool8
-    requires offset <= |ir|::MAX_RESULT_LOWER_BOUNDS
-    terminates by |ir|::MAX_RESULT_LOWER_BOUNDS - offset {
+    requires offset <= program.result_lower_bounds.length
+    terminates by program.result_lower_bounds.length - offset {
     transition {
         offset >= program.result_lower_bound_count || offset >= program.result_lower_bounds.length -> false,
-        program.result_lower_bounds[offset].owner == owner -> true,
+        |ir|::result_lower_bounds_at(program, offset).owner == owner -> true,
         _ -> has_result_lower_bound(program, owner, offset + 1u64)
     }
 }
@@ -1135,6 +1144,6 @@ machine interval_edges(
     program: @|ir|::LoweredProgram,
     machine_slot: u64
 ) -> bool8 {
-    machine_slot < program.progress.length && program.progress[machine_slot].rank_count == 0 && (program.guard_count == 0 || (|ir|::guard_index_ready(program)
-        && |ir|::first_guard_for_machine(program, (machine_slot + 1) as u32) == 0))
+    machine_slot < program.machine_meta.length && machine_slot < 4294967294u64 && |ir|::progress_at(program, machine_slot).rank_count == 0 && (program.guard_count == 0
+        || (|ir|::guard_index_ready(program) && |ir|::first_guard_for_machine(program, (machine_slot + 1) as u32) == 0))
 }

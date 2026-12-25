@@ -59,7 +59,7 @@ machine float_bits_to_endpoint(
 machine parse_signed_float_bits(
     bytes: @[u8],
     start: u64,
-    byte_length: u64,
+    len: u64,
     want_f64: bool8
 ) -> |source_lexer|::ParsedFloat {
     let invalid: |source_lexer|::ParsedFloat = |source_lexer|::ParsedFloat {
@@ -68,7 +68,7 @@ machine parse_signed_float_bits(
         suf_kind: |source_lexer|::FLT_SUF_NONE,
         ok: false
     };
-    transition byte_length > 0u64 && start < bytes.length && byte_length <= bytes.length - start {
+    transition len > 0u64 && start < bytes.length && len <= bytes.length - start {
         false -> invalid,
         true -> {
             let negative: bool8 = bytes[start] == 45u8;
@@ -77,8 +77,8 @@ machine parse_signed_float_bits(
                 false -> start
             };
             let body_len: u64 = match negative {
-                true -> byte_length - 1u64,
-                false -> byte_length
+                true -> len - 1u64,
+                false -> len
             };
             transition body_len == 0u64 {
                 true -> invalid,
@@ -195,7 +195,13 @@ machine float_endpoint_for_expr(
                 |exprs|::ExpressionNode::Float { slot as float_slot } ->
                     match (float_slot as u64) < tables.expressions.float_spellings.length {
                         true ->
-                            parse_float_spelling_endpoint(source, typed, |exprs|::expr_float_spellings_get(@tables.expressions, float_slot as u64), |tside|::expr_types_get(typed, slot), false),
+                            parse_float_spelling_endpoint(
+                                source,
+                                typed,
+                                |exprs|::expr_float_spellings_get(@tables.expressions, float_slot as u64),
+                                |tside|::expr_types_get(typed, slot),
+                                false
+                            ),
                         false -> |pb_root|::FloatEndpoint { .. }
                     },
                 _ -> |pb_root|::FloatEndpoint { .. }
@@ -240,8 +246,8 @@ machine input_local(
             let id: u64 = local as u64;
             transition {
                 id == 0 || id > program.locals.length || id >(program.local_count as u64) -> 0,
-                !program.locals[id - 1].is_param || program.locals[id - 1].is_mutable -> 0,
-                name == slot && program.locals[id - 1].numeric_policy != 0 -> 0,
+                !|ir|::locals_at(program, id - 1).is_param || |ir|::locals_at(program, id - 1).is_mutable -> 0,
+                name == slot && |ir|::locals_at(program, id - 1).numeric_policy != 0 -> 0,
                 _ -> local
             }
         }
@@ -263,20 +269,20 @@ public machine retain_result_binary(
             let pair: |pb_lin|::Pair = |pb_lin|::primitive_pair(tables, typed, term);
             transition {
                 !pair.valid || pair.suffix > 3 || name >= tables.expressions.nodes.length || name >= resolved.result_owner.length -> false,
-                machine_index >= (program.machine_count as u64) || machine_index >= program.machines.length || machine_index >= program.result_binary.length || machine_index >= program.guarantees.length ->
+                machine_index >= (program.machine_count as u64) || machine_index >= program.machines.length || machine_index >= program.machine_meta.length || machine_index >= program.machine_meta.length ->
                     false,
-                program.result_binary[machine_index].left != 0 -> false,
+                |ir|::result_binary_at(program, machine_index).left != 0 -> false,
                 _ -> {
-                    let row: |ir|::LoweredMachine = program.machines[machine_index];
-                    let operation: u8 = |binary|::opcode(pair.operator);
+                    let row: |ir|::LoweredMachine = |ir|::machines_at(program, machine_index);
+                    let op: u8 = |binary|::opcode(pair.operator);
                     let left: u32 = input_local(tables, resolved, program, row, pair.left);
                     let right: u32 = input_local(tables, resolved, program, row, pair.right);
                     transition {
                         row.sym_id == 0 || |rside|::result_owner_get(resolved, name) != row.sym_id || left == 0 || right == 0 -> false,
-                        operation < |ir|::OP_ADD || operation > |ir|::OP_GE -> false,
+                        op < |ir|::OP_ADD || op > |ir|::OP_GE -> false,
                         _ -> {
-                            program.result_binary[machine_index] = |ir|::ResultBinary { left: left, right: right, op: operation, suffix: pair.suffix };
-                            program.guarantees[machine_index] = |ir|::ScalarGuarantee::Other;
+                            _ = |ir|::set_result_binary(program, machine_index, |ir|::ResultBinary { left: left, right: right, op: op, suffix: pair.suffix });
+                            _ = |ir|::set_guarantee(program, machine_index, |ir|::ScalarGuarantee::Other);
                             true
                         }
                     }
@@ -320,30 +326,38 @@ public machine retain_result_param_equality(
         },
         |pb_root|::Target::Machine { machine_index, postcondition } -> {
             transition {
-                !postcondition || machine_index >= (program.machine_count as u64) || machine_index >= program.machines.length || machine_index >= program.result_embeddings.length || machine_index >= program.guarantees.length ->
+                !postcondition || machine_index >= (program.machine_count as u64) || machine_index >= program.machines.length || machine_index >= program.machine_meta.length || machine_index >= program.machine_meta.length ->
                     false,
                 variable >= resolved.result_owner.length || param_slot >= resolved.result_owner.length || param_slot >= resolved.expr_syms.length || param_slot >= tables.expressions.nodes.length ->
                     false,
                 !(|exprs|::expr_nodes_get(@tables.expressions, variable) in |exprs|::ExpressionNode::Name) || !(|exprs|::expr_nodes_get(@tables.expressions, param_slot) in |exprs|::ExpressionNode::Name) ->
                     false,
                 _ -> {
-                    let row: |ir|::LoweredMachine = program.machines[machine_index];
-                    transition row.sym_id == 0u32 || |rside|::result_owner_get(resolved, variable) != row.sym_id || |rside|::result_owner_get(resolved, param_slot) != 0u32 {
+                    let row: |ir|::LoweredMachine = |ir|::machines_at(program, machine_index);
+                    transition row.sym_id == 0u32 || |rside|::result_owner_get(resolved, variable) != row.sym_id || |rside|::result_owner_get(
+                            resolved,
+                            param_slot
+                        ) != 0u32 {
                         true -> false,
                         false -> {
-                            let param_local: u32 = |ir|::find_local_by_sym(program, row.param_start, row.param_count, |rside|::expr_syms_get(resolved, param_slot));
+                            let param_local: u32 = |ir|::find_local_by_sym(
+                                program,
+                                row.param_start,
+                                row.param_count,
+                                |rside|::expr_syms_get(resolved, param_slot)
+                            );
                             let pid: u64 = param_local as u64;
-                            let prior: u32 = program.result_embeddings[machine_index];
+                            let prior: u32 = |ir|::result_embedding_at(program, machine_index);
                             let width: u32 = |tside|::type_data_b(@typed.pool, row.return_type);
                             transition {
                                 pid == 0u64 || pid > program.locals.length || pid >(program.local_count as u64) || (prior != 0u32 && prior != param_local) ->
                                     false,
-                                !program.locals[pid - 1u64].is_param || program.locals[pid - 1u64].is_mutable || program.locals[pid - 1u64].type_id != row.return_type ->
+                                !|ir|::locals_at(program, pid - 1u64).is_param || |ir|::locals_at(program, pid - 1u64).is_mutable || |ir|::locals_at(program, pid - 1u64).type_id != row.return_type ->
                                     false,
                                 |tside|::type_kind(@typed.pool, row.return_type) != |tside|::TY_KIND_INT || width == 0u32 || width > 64u32 -> false,
                                 _ -> {
-                                    program.result_embeddings[machine_index] = param_local;
-                                    program.guarantees[machine_index] = |ir|::ScalarGuarantee::Other;
+                                    _ = |ir|::set_result_embedding(program, machine_index, param_local);
+                                    _ = |ir|::set_guarantee(program, machine_index, |ir|::ScalarGuarantee::Other);
                                     true
                                 }
                             }
@@ -410,10 +424,13 @@ public machine compare_float(
                     let deref_var: u64 = |pb_bool|::unwrap_deref_subject(tables, unwrapped_var);
                     let is_deref: bool8 = deref_var != unwrapped_var;
                     transition machine_index < (program.machine_count as u64) && machine_index < program.machines.length && deref_var < resolved.expr_syms.length
-                            && deref_var < resolved.result_owner.length && deref_var < tables.expressions.nodes.length && |exprs|::expr_nodes_get(@tables.expressions, deref_var) in |exprs|::ExpressionNode::Name {
+                            && deref_var < resolved.result_owner.length && deref_var < tables.expressions.nodes.length && |exprs|::expr_nodes_get(
+                            @tables.expressions,
+                            deref_var
+                        ) in |exprs|::ExpressionNode::Name {
                         false -> false,
                         true -> {
-                            let machine_row: |ir|::LoweredMachine = program.machines[machine_index];
+                            let machine_row: |ir|::LoweredMachine = |ir|::machines_at(program, machine_index);
                             let expected_ty: u32 = match fp.is_f64 {
                                 true -> |tside|::TYPE_F64,
                                 false -> |tside|::TYPE_F32
@@ -439,9 +456,9 @@ public machine compare_float(
                                         ParameterBound::Comparison { lower: lower, upper: upper, strict: strict, endpoint: fp.key },
                                         program
                                     );
-                                    match narrowed && postcondition && !is_deref && machine_index < program.guarantees.length {
+                                    match narrowed && postcondition && !is_deref && machine_index < program.machine_meta.length {
                                         true -> {
-                                            program.guarantees[machine_index] = |ir|::ScalarGuarantee::Other;
+                                            _ = |ir|::set_guarantee(program, machine_index, |ir|::ScalarGuarantee::Other);
                                         },
                                         false -> {}
                                     };
@@ -487,7 +504,8 @@ public machine retain_multiple(
                             false,
                         |tside|::type_kind(@typed.pool, carrier) != |tside|::TY_KIND_INT || |tside|::type_data_a(@typed.pool, carrier) != 0 || width == 0 || width > 64 ->
                             false,
-                        |tside|::expr_types_get(typed, value - 1) != carrier || |pside|::expr_const_get(prepared, divisor - 1).kind != |pside|::CONST_UINT -> false,
+                        |tside|::expr_types_get(typed, value - 1) != carrier || |pside|::expr_const_get(prepared, divisor - 1).kind != |pside|::CONST_UINT ->
+                            false,
                         _ -> {
                             let modulus: u64 = |pside|::expr_const_get(prepared, divisor - 1).u64_val;
                             transition {
@@ -531,12 +549,12 @@ machine bind_multiple(
                     false,
                 !(|exprs|::expr_nodes_get(@tables.expressions, slot) in |exprs|::ExpressionNode::Name) -> false,
                 _ -> {
-                    let row: |ir|::LoweredMachine = program.machines[machine_index];
+                    let row: |ir|::LoweredMachine = |ir|::machines_at(program, machine_index);
                     let symbol: u32 = |rside|::expr_syms_get(resolved, slot);
                     let local: u64 = |ir|::find_local_by_sym(program, row.param_start, row.param_count, symbol) as u64;
                     transition {
                         local == 0 || local > program.locals.length || local >(program.local_count as u64) -> false,
-                        !program.locals[local - 1].is_param || program.locals[local - 1].type_id != carrier || |ir|::local_entry_multiple_at(program, local - 1) != 0 ->
+                        !|ir|::locals_at(program, local - 1).is_param || |ir|::locals_at(program, local - 1).type_id != carrier || |ir|::local_entry_multiple_at(program, local - 1) != 0 ->
                             false,
                         _ -> {
                             |ir|::set_local_entry_multiple(program, local - 1, modulus);
@@ -566,7 +584,8 @@ public machine retain_field_relation(
     mutable first: |ir|::FieldBound = |ir|::FieldBound { owner: owner, .. };
     mutable second: |ir|::FieldBound = |ir|::FieldBound { owner: owner, .. };
     transition {
-        left >= typed.expr_types.length || right >= typed.expr_types.length || |tside|::expr_types_get(typed, left) != |tside|::expr_types_get(typed, right) -> false,
+        left >= typed.expr_types.length || right >= typed.expr_types.length || |tside|::expr_types_get(typed, left) != |tside|::expr_types_get(typed, right) ->
+            false,
         |tside|::type_kind(@typed.pool, |tside|::expr_types_get(typed, left)) != |tside|::TY_KIND_INT -> false,
         !|data_bounds|::projection(tables, resolved, typed, prepared, left, subject, @mutable first) -> false,
         !|data_bounds|::projection(tables, resolved, typed, prepared, right, subject, @mutable second) -> false,
@@ -667,7 +686,8 @@ public machine narrow_boundary_result(
 ) -> bool8 {
     transition {
         member == 0u32 || variable >= resolved.result_owner.length || variable >= tables.expressions.nodes.length -> false,
-        |rside|::result_owner_get(resolved, variable) != member || !(|exprs|::expr_nodes_get(@tables.expressions, variable) in |exprs|::ExpressionNode::Name) -> false,
+        |rside|::result_owner_get(resolved, variable) != member || !(|exprs|::expr_nodes_get(@tables.expressions, variable) in |exprs|::ExpressionNode::Name) ->
+            false,
         _ -> {
             let ty: u32 = |tside|::runtime_carrier(typed, return_type);
             let kind: u8 = |tside|::type_kind(@typed.pool, ty);
@@ -678,8 +698,9 @@ public machine narrow_boundary_result(
                 true -> {
                     let count: u64 = program.boundary_result_range_count;
                     let found_slot: u64 = find_slot(program, member, 0u64, count);
-                    let prior: |ir|::EntryRange = match found_slot < count && found_slot < |ir|::MAX_BOUNDARY_RESULT_RANGES {
-                        true -> program.boundary_result_ranges[found_slot].range,
+                    let brs: @[|ir|::BoundaryResultRange] = |ir|::boundary_result_ranges_slice(program);
+                    let prior: |ir|::EntryRange = match found_slot < count && found_slot < brs.length {
+                        true -> brs[found_slot].range,
                         false -> |ir|::EntryRange::Unrestricted
                     };
                     let range: |ir|::EntryRange = match is_ne {
@@ -691,7 +712,13 @@ public machine narrow_boundary_result(
                         true ->
                             match {
                                 found_slot < count && found_slot < |ir|::MAX_BOUNDARY_RESULT_RANGES -> {
-                                    program.boundary_result_ranges[found_slot].range = range;
+                                    let mut_slice_1: @mutable [|ir|::BoundaryResultRange] = |ir|::boundary_result_ranges_mut_slice(program);
+                                    match found_slot < mut_slice_1.length {
+                                        true -> {
+                                            mut_slice_1[found_slot].range = range;
+                                        },
+                                        false -> {}
+                                    };
                                     true
                                 },
                                 count < |ir|::MAX_BOUNDARY_RESULT_RANGES ->
@@ -728,7 +755,7 @@ public machine narrow_boundary_result(
                 true -> best,
                 false -> {
                     let slot: u64 = slot_one_based - 1u64;
-                    let next_best: u64 = match program.boundary_result_ranges[slot].member == member && slot < best {
+                    let next_best: u64 = match |ir|::boundary_result_ranges_at(program, slot).member == member && slot < best {
                         true -> slot,
                         false -> best
                     };
@@ -748,7 +775,7 @@ public machine narrow_boundary_result(
             transition index >= limit {
                 true -> limit,
                 false -> {
-                    transition program.boundary_result_ranges[index].member == member {
+                    transition |ir|::boundary_result_ranges_at(program, index).member == member {
                         true -> index,
                         false -> find_linear(program, member, index + 1u64, limit)
                     }
@@ -787,13 +814,14 @@ public machine narrow(
         false -> |ir|::find_local_by_sym(program, target.param_start, target.param_count, symbol) as u64
     };
     transition {
-        is_result && (owner >= program.result_ranges.length || |rside|::result_owner_get(resolved, variable) == 0 || |rside|::result_owner_get(resolved, variable) != target.sym_id) ->
+        is_result && (owner >= program.machine_meta.length || |rside|::result_owner_get(resolved, variable) == 0 || |rside|::result_owner_get(resolved, variable) != target.sym_id) ->
             false,
         returned && deref && (owner >= |ir|::MAX_LOWERED_MACHINES || id == 0 || id > program.locals.length || id >(program.local_count as u64)) -> false,
         !is_result && (id == 0 || id > program.locals.length || id >(program.local_count as u64)) -> false,
         _ -> {
-            let parameter: |ir|::LoweredLocal = match !is_result && id > 0 && id <= program.locals.length {
-                true -> program.locals[id - 1],
+            let locs: @[|ir|::LoweredLocal] = |ir|::locals_slice(program);
+            let parameter: |ir|::LoweredLocal = match !is_result && id > 0 && id <= locs.length {
+                true -> locs[id - 1],
                 false -> |ir|::LoweredLocal { .. }
             };
             let raw_ty: u32 = match {
@@ -826,9 +854,10 @@ public machine narrow(
             transition {
                 (!is_result && !parameter.is_param) || !scalar_ok || deref_conflict -> false,
                 _ -> {
+                    let deref_post: |ir|::DerefPostcondition = |ir|::deref_ensure_at(program, owner);
                     let prior: |ir|::EntryRange = match {
-                        is_result && owner < program.result_ranges.length -> program.result_ranges[owner],
-                        returned && deref && owner < |ir|::MAX_LOWERED_MACHINES -> |ir|::deref_ensure_at(program, owner).range,
+                        is_result && owner < program.machine_meta.length -> |ir|::result_range_at(program, owner),
+                        returned && deref && owner < |ir|::MAX_LOWERED_MACHINES -> deref_post.range,
                         _ -> |ir|::local_entry_range_at(program, id - 1u64)
                     };
                     let range: |ir|::EntryRange = match bound {
@@ -841,7 +870,7 @@ public machine narrow(
                         |ir|::EntryRange::Bounded { minimum, maximum } ->
                             match {
                                 is_result -> {
-                                    program.result_ranges[owner] = range;
+                                    _ = |ir|::set_result_range(program, owner, range);
                                     true
                                 },
                                 returned && deref -> {
@@ -851,7 +880,8 @@ public machine narrow(
                                 _ -> {
                                     let integer_parameter: bool8 = !length && kind == |tside|::TY_KIND_INT;
                                     let prev_range: |ir|::EntryRange = |ir|::local_entry_range_at(program, id - 1u64);
-                                    record_interval(@mutable program.locals[id - 1], prev_range, minimum, maximum, bound, integer_parameter);
+                                    let mut_slice_2: @mutable [|ir|::LoweredLocal] = |ir|::locals_mut_slice(program);
+                                    record_interval(@mutable mut_slice_2[id - 1], prev_range, minimum, maximum, bound, integer_parameter);
                                     |ir|::set_local_entry_range(program, id - 1u64, range);
                                     true
                                 }
