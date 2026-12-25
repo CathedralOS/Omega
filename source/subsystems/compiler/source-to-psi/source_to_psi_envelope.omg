@@ -1865,7 +1865,8 @@ machine direct_array_length(
     let receiver: u64 = member.receiver.arena_index as u64;
     transition index < typed.member_fields.length && typed.member_fields[index] == 0 && index < typed.expr_types.length && typed.expr_types[index] == |tside|::TYPE_U64
             && receiver > 0 && receiver <= roots.tables.expressions.count && receiver <= roots.tables.expressions.nodes.length && receiver <= typed.expr_types.length
-            && roots.tables.expressions.nodes[receiver - 1] in |values|::ExpressionNode::Name {
+            && (roots.tables.expressions.nodes[receiver - 1] in |values|::ExpressionNode::Name || roots.tables.expressions.nodes[receiver - 1] in |values|::ExpressionNode::Member
+            || roots.tables.expressions.nodes[receiver - 1] in |values|::ExpressionNode::SavedSubject) {
         false -> false,
         true -> {
             let receiver_type: u32 = typed.expr_types[receiver - 1];
@@ -1893,7 +1894,10 @@ machine direct_field(
     let scalar: bool8 = |application|::scalar_field(typed, ty) || |application|::float_scalar(typed, ty);
     transition member.selector.tag == |semantics|::PATTERN_SELECTOR_NAME && member.qualifier.start == member.qualifier.end && member.file_qualifier.start == member.file_qualifier.end
             && (scalar || (allow_aggregate && (|application|::nominal_value(typed, ty) || |application|::fixed_nested_scalar_array(typed, ty)
-            || record_reference(typed, ty) || |application|::shared_bytes(@typed.pool, ty)))) && id > 0 && id <= roots.tables.expressions.count
+            || (|tside|::array_length(@typed.pool, ty) in |tside|::FixedArrayLength::Literal && |application|::direct_value(
+            typed,
+            |tside|::type_data_a(@typed.pool, ty)
+        )) || record_reference(typed, ty) || |application|::shared_bytes(@typed.pool, ty)))) && id > 0 && id <= roots.tables.expressions.count
             && id <= roots.tables.expressions.nodes.length && id <= typed.expr_types.length {
         false -> false,
         true -> {
@@ -2083,11 +2087,12 @@ machine supported_default(
             let ty: u32 = local.type_id as u32;
             let kind: u8 = |tside|::type_kind(@workspace.typed.pool, ty);
             let element: u32 = |tside|::type_data_a(@workspace.typed.pool, ty);
+            let is_data: bool8 = kind == |tside|::TY_KIND_DATA || (kind == |tside|::TY_KIND_GENERIC_INSTANCE && |tside|::type_data_c(@workspace.typed.pool, ty) == 0u32);
             !local.is_param && match {
-                kind == |tside|::TY_KIND_DATA && |lpir|::record_for(@workspace.lowered, element) in |lpir|::SourceRecord::Fields ->
+                is_data && |lpir|::record_for(@workspace.lowered, element) in |lpir|::SourceRecord::Fields ->
                     local.defaulted == |lpir|::can_zero_record(@workspace.lowered, element),
                 !local.defaulted -> false,
-                kind == |tside|::TY_KIND_DATA -> |lpir|::can_zero_record(@workspace.lowered, element),
+                is_data -> |lpir|::can_zero_record(@workspace.lowered, element),
                 kind == |tside|::TY_KIND_ARRAY ->
                     |application|::fixed_nested_scalar_array(@workspace.typed, ty) || (|tside|::array_length(@workspace.typed.pool, ty) in |tside|::FixedArrayLength::Literal
                         && |tside|::type_kind(@workspace.typed.pool, element) == |tside|::TY_KIND_DATA && |lpir|::can_zero_record(

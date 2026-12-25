@@ -2521,6 +2521,75 @@ public machine encode_byte_sequence_predicate(
     }
 }
 
+public machine encode_byte_sequence_equal(
+    writer: @mutable |wire|::WireWriter,
+    buf: @mutable [u8],
+    left: @|operands|::StructuralArgument,
+    left_length: u64,
+    right: @|operands|::StructuralArgument,
+    right_length: u64
+) -> u8 {
+    transition {
+        left_length == 0 || right_length == 0 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
+        left.access != |tags|::ACCESS_SHARED_BORROW || right.access != |tags|::ACCESS_SHARED_BORROW -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+        _ -> {
+            let left_size: SizeCheck = validate_structural_arg_size(left);
+            let right_size: SizeCheck = validate_structural_arg_size(right);
+            let with_left: SizeCheck = match left_size.status == |codec|::CODEC_OK {
+                true -> add_size(19, left_size.size),
+                false -> left_size
+            };
+            let total: SizeCheck = match with_left.status == |codec|::CODEC_OK && right_size.status == |codec|::CODEC_OK {
+                true -> add_size(with_left.size, right_size.size),
+                false ->
+                    match with_left.status != |codec|::CODEC_OK {
+                        true -> with_left,
+                        false -> right_size
+                    }
+            };
+            transition {
+                total.status != |codec|::CODEC_OK -> total.status,
+                !has_capacity(writer.offset, buf.length, total.size) -> |codec|::CODEC_ERR_UNEXPECTED_END,
+                _ -> {
+                    mutable cursor: |wire|::WireWriter = |wire|::WireWriter { offset: writer.offset, role: writer.role };
+                    let s1: u8 = |wire|::write_u8(@mutable cursor, buf, OP_BYTE_SEQUENCE_EQUAL);
+                    let s2: u8 = match s1 == |codec|::CODEC_OK {
+                        true -> |wire|::write_u8(@mutable cursor, buf, 2),
+                        false -> s1
+                    };
+                    let s3: u8 = match s2 == |codec|::CODEC_OK {
+                        true -> |operands|::encode_structural_argument(@mutable cursor, buf, left),
+                        false -> s2
+                    };
+                    let s4: u8 = match s3 == |codec|::CODEC_OK {
+                        true -> |wire|::write_id(@mutable cursor, buf, left_length),
+                        false -> s3
+                    };
+                    let s5: u8 = match s4 == |codec|::CODEC_OK {
+                        true -> |wire|::write_u8(@mutable cursor, buf, 2),
+                        false -> s4
+                    };
+                    let s6: u8 = match s5 == |codec|::CODEC_OK {
+                        true -> |operands|::encode_structural_argument(@mutable cursor, buf, right),
+                        false -> s5
+                    };
+                    let s7: u8 = match s6 == |codec|::CODEC_OK {
+                        true -> |wire|::write_id(@mutable cursor, buf, right_length),
+                        false -> s6
+                    };
+                    match s7 == |codec|::CODEC_OK {
+                        true -> {
+                            writer.offset = cursor.offset;
+                        },
+                        false -> {}
+                    };
+                    s7
+                }
+            }
+        }
+    }
+}
+
 // ByteSequenceRead names the observation of this same argument and
 // the obligation for the index. The scalar result determines the width.
 public machine encode_byte_sequence_read(

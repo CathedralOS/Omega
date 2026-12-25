@@ -949,3 +949,125 @@ public machine test_runtime_indexed_record_element_replace()
         false
     ));
 }
+
+public machine test_replace_record_field_element_runtime_twins()
+    satisfies ScalarArrayStoresTests::run
+    crashes? Trap {
+    mutable locals: |homes|::Locals;
+    locals.count = 2;
+    locals.total = 6;
+    locals.member_count = 1;
+    locals.first_member[0] = 0;
+    locals.members[0] = |homes|::Member {
+        id: 7,
+        identity: 7,
+        storage: 20,
+        element_storage: 10,
+        first: 0,
+        width: 4,
+        next: 1,
+        array_rank: 1u8,
+        array_dims: [2u16, 0u16, 0u16, 0u16],
+        nested: true,
+        ..
+    };
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        first: 0,
+        count: 4,
+        storage: 1,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.slots[1] = |homes|::Place {
+        live: true,
+        first: 4,
+        count: 2,
+        storage: 10,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.roots = |sets|::set(|sets|::single(1), 2, true);
+    locals.readable_parameters = |sets|::single(1);
+    locals.writable_parameters = |sets|::single(1);
+    mutable path: |places|::StructuralPathList = |places|::StructuralPathList { len: 2, .. };
+    path.segments[0].tag = |places|::SEG_FIELD;
+    path.segments[0].field_index = 7;
+    path.segments[1].tag = |places|::SEG_RUNTIME_INDEX;
+    path.segments[1].u64_a = 5;
+    path.segments[1].u64_b = 9;
+    let arg: |operands|::StructuralArgument = |operands|::StructuralArgument { place: 2, access: |tags|::ACCESS_OWNED, .. };
+
+    // Negative twin: mismatched element_storage fails closed.
+    locals.slots[1].storage = 99;
+    |fixtures|::require_true(!|homes|::replace_record_field_element_runtime(@mutable locals, 1, @path, @arg));
+
+    // Negative twin: wrong element width fails closed.
+    locals.slots[1].storage = 10;
+    locals.slots[1].count = 1;
+    |fixtures|::require_true(!|homes|::replace_record_field_element_runtime(@mutable locals, 1, @path, @arg));
+
+    // Positive twin: matching element_storage and width succeeds.
+    locals.slots[1].count = 2;
+    |fixtures|::require_true(|homes|::replace_record_field_element_runtime(@mutable locals, 1, @path, @arg));
+}
+
+public machine test_multi_segment_field_fixed_index_copy_member_twins()
+    satisfies ScalarArrayStoresTests::run
+    crashes? Trap {
+    mutable locals: |homes|::Locals;
+    locals.count = 1;
+    locals.total = 4;
+    locals.member_count = 2;
+    locals.first_member[0] = 0;
+    locals.members[0] = |homes|::Member {
+        id: 1,
+        identity: 1,
+        storage: 5,
+        first: 0,
+        width: 4,
+        next: 1,
+        child: 1,
+        nested: true,
+        ..
+    };
+    locals.members[1] = |homes|::Member {
+        id: 2,
+        identity: 2,
+        storage: 20,
+        element_storage: 10,
+        first: 0,
+        width: 4,
+        next: 2,
+        array_rank: 1u8,
+        array_dims: [2u16, 0u16, 0u16, 0u16],
+        nested: true,
+        ..
+    };
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        first: 0,
+        count: 4,
+        storage: 1,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.roots = |sets|::single(1);
+    mutable path: |places|::StructuralPathList = |places|::StructuralPathList { len: 3, .. };
+    path.segments[0].tag = |places|::SEG_FIELD;
+    path.segments[0].field_index = 1;
+    path.segments[1].tag = |places|::SEG_FIELD;
+    path.segments[1].field_index = 2;
+    path.segments[2].tag = |places|::SEG_FIXED_INDEX;
+    path.segments[2].u64_a = 1;
+
+    // Positive twin: element 1 of nested array resolves to first=2, width=2, storage=10.
+    let elem: |homes|::Member = |homes|::copy_member(@locals, 1, @path);
+    |fixtures|::require_true(elem.first == 2 && elem.width == 2 && elem.storage == 10 && elem.array_rank == 0u8);
+    |fixtures|::require_true(|homes|::path_prefix_all_fields(@path, 2, 0));
+    |fixtures|::require_true(!|homes|::path_prefix_all_fields(@path, 3, 0));
+
+    // Negative twin: out-of-bounds fixed index fails closed.
+    path.segments[2].u64_a = 2;
+    |fixtures|::require_true(|homes|::copy_member(@locals, 1, @path).storage == 0);
+}

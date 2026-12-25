@@ -157,12 +157,48 @@ public machine pass_argument(
         open_view ->
             locals.open_reference == 0 && source.path.len == 0 && locals.slots[place - 1].live && !|local_records|::has_child_view(locals, place, true)
                 && (source.access == |tags|::ACCESS_SHARED_BORROW || (locals.slots[place - 1].view_mutable && source.access == |tags|::ACCESS_MUTABLE_BORROW)),
+        disjoint_from_open_views && place > 0 && place <= locals.slots.length && source.path.len >= 2 && source.path.len <= source.path.segments.length && source.access == |tags|::ACCESS_SHARED_BORROW && source.path.segments[source.path.len -| 1].tag == |places|::SEG_RUNTIME_INDEX && |local_records|::path_prefix_all_fields(@source.path, source.path.len -| 1, 0) -> {
+            let home: |local_records|::Place = locals.slots[place -| 1];
+            mutable prefix: |places|::StructuralPathList = |places|::StructuralPathList { len: source.path.len -| 1, .. };
+            copy_prefix_segs(@source.path, @mutable prefix, source.path.len -| 1, 0);
+            let member: |local_records|::Member = |local_records|::copy_member(locals, place, @prefix);
+            let extent: u64 = member.array_dims[0] as u64;
+            let elem_width: u64 = match extent > 0 && member.width % extent == 0 {
+                true -> member.width / extent,
+                false -> 0
+            };
+            transition place > 0 && place <= locals.slots.length && home.live && home.referent == 0 && member.array_rank == 1 && extent > 0 && elem_width > 0
+                    && member.element_storage != 0 && member.first <= home.count && member.width <= home.count - member.first {
+                false -> false,
+                true -> {
+                    input.projection = |inputs|::Projection { position: member.first +| 1, owner_width: home.count, .. };
+                    input.count = elem_width;
+                    input.array_extent = extent;
+                    input.storage = member.element_storage;
+                    true
+                }
+            }
+        },
         disjoint_from_open_views && source.path.len != 0 -> {
             mutable path: |local_records|::FieldPath;
             let status: u8 = |local_records|::operand_field_path(@source.path, @mutable path);
             transition {
                 place == 0 || place > locals.slots.length -> false,
                 status != |err|::CODEC_OK || path.len == 0 || path.len > path.segments.length -> false,
+                path.len >= 2 && path.len <= path.segments.length && path.segments[path.len - 1].tag == |paths|::SEG_FIXED_INDEX && source.access == |tags|::ACCESS_SHARED_BORROW && |local_records|::path_prefix_all_fields(@source.path, source.path.len - 1, 0) -> {
+                    let home: |local_records|::Place = locals.slots[place - 1];
+                    let member: |local_records|::Member = |local_records|::copy_member(locals, place, @source.path);
+                    transition home.live && home.referent == 0 && member.storage != 0 && member.width > 0 && member.first <= home.count && member.width <= home.count - member.first {
+                        false -> false,
+                        true -> {
+                            input.projection = |inputs|::Projection { position: member.first +| 1, owner_width: home.count, .. };
+                            input.count = member.width;
+                            input.array_extent = 0;
+                            input.storage = member.storage;
+                            true
+                        }
+                    }
+                },
                 path.len == 1 && path.segments[0].tag == |paths|::SEG_FIXED_INDEX -> {
                     let home: |local_records|::Place = locals.slots[place - 1];
                     let index: u64 = path.segments[0].value;
@@ -238,6 +274,22 @@ public machine pass_argument(
                     };
                     true
                 }
+            }
+        }
+    }
+
+    machine copy_prefix_segs(
+        source_path: @|places|::StructuralPathList,
+        dest_path: @mutable |places|::StructuralPathList,
+        count: u64,
+        index: u64
+    )
+        terminates by count -| index {
+        transition {
+            index >= count || index >= source_path.segments.length || index >= dest_path.segments.length -> {},
+            _ -> {
+                dest_path.segments[index] = source_path.segments[index];
+                copy_prefix_segs(source_path, dest_path, count, index + 1)
             }
         }
     }

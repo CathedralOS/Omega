@@ -196,14 +196,16 @@ public machine check_array_reads(
             let slice: bool8 = operation.kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE;
             let view_write: bool8 = operation.kind == |structural|::OP_ELEMENT_VIEW_WRITE;
             let runtime: |scalar|::RuntimeIndex = |scalar|::get_runtime_index(@table.runtime_indices, operation.runtime_index_slot);
-            let view_copy: bool8 = operation.kind == |structural|::OP_STRUCTURAL_LEAF_COPY && runtime.value != 0;
+            let view_copy: bool8 = operation.kind == |structural|::OP_STRUCTURAL_LEAF_COPY && runtime.value != 0 && runtime.extent == 0;
+            let array_copy: bool8 = operation.kind == |structural|::OP_STRUCTURAL_LEAF_COPY && runtime.value != 0 && runtime.extent != 0;
             let view_replace: bool8 = operation.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE && runtime.value != 0 && runtime.extent == 0;
             let array_replace: bool8 = operation.kind == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE && runtime.value != 0 && runtime.extent != 0;
             let array_write: bool8 = operation.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED;
             let field_store: bool8 = operation.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE;
-            let predicate: bool8 = operation.kind == |structural|::OP_BYTE_SEQUENCE_PREDICATE || operation.kind == |structural|::OP_BYTE_SEQUENCE_EQUAL;
-            let read: bool8 = slice || view || view_write || view_copy || view_replace || array_replace || measure || observation || array_write
-                || predicate || operation.kind == |structural|::OP_BYTE_SEQUENCE_READ || operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
+            let predicate: bool8 = operation.kind == |structural|::OP_BYTE_SEQUENCE_PREDICATE;
+            let byte_equal: bool8 = operation.kind == |structural|::OP_BYTE_SEQUENCE_EQUAL;
+            let read: bool8 = slice || view || view_write || view_copy || array_copy || view_replace || array_replace || measure || observation
+                || array_write || predicate || byte_equal || operation.kind == |structural|::OP_BYTE_SEQUENCE_READ || operation.kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED;
             let output: u64 = match operation.kind == |structural|::OP_STRUCTURAL_LEAF_COPY {
                 true -> place,
                 false -> |scalar|::get_record_result(@table.record_results, operation.record_result_slot).place
@@ -282,10 +284,27 @@ public machine check_array_reads(
                     |scalar|::alloc_runtime_index(@mutable table.runtime_indices, @mutable ops[index].runtime_index_slot, updated_rt) && outer_ok
                         && |scalar|::fixed_integer(carrier) && carrier.width <= 64 && runtime.obligation != 0
                 },
+                array_copy -> {
+                    let carrier: |scalar|::ScalarType = |value_checks|::visible_type(table, slot, params, body, ops, index, runtime.value);
+                    mutable updated_rt: |scalar|::RuntimeIndex = runtime;
+                    updated_rt.carrier = carrier;
+                    |scalar|::alloc_runtime_index(@mutable table.runtime_indices, @mutable ops[index].runtime_index_slot, updated_rt) && |scalar|::fixed_integer(carrier)
+                        && carrier.width <= 64 && runtime.obligation != 0
+                },
                 predicate -> {
                     let length: |scalar|::ScalarType = |value_checks|::visible_type(table, slot, params, body, ops, index, runtime.measurement);
                     let source: u64 = |crash_guards|::producer(ops, index, runtime.measurement);
                     |scalar|::same_type(length, |scalar|::unsigned_type(64)) && is_view_measurement(ops, source, place)
+                },
+                byte_equal -> {
+                    let left_length: |scalar|::ScalarType = |value_checks|::visible_type(table, slot, params, body, ops, index, runtime.measurement);
+                    let left_source: u64 = |crash_guards|::producer(ops, index, runtime.measurement);
+                    let right_length: |scalar|::ScalarType = |value_checks|::visible_type(table, slot, params, body, ops, index, runtime.end);
+                    let right_source: u64 = |crash_guards|::producer(ops, index, runtime.end);
+                    |scalar|::same_type(left_length, |scalar|::unsigned_type(64)) && is_view_measurement(ops, left_source, place) && |scalar|::same_type(
+                        right_length,
+                        |scalar|::unsigned_type(64)
+                    ) && is_view_measurement(ops, right_source, operation.right)
                 },
                 operation.kind == |structural|::OP_BYTE_SEQUENCE_READ || slice || view_write -> {
                     let carrier: |scalar|::ScalarType = |value_checks|::visible_type(table, slot, params, body, ops, index, runtime.value);

@@ -3,6 +3,7 @@ use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/declarations/structural_fields.omg as paths;
 use codecs/layout/place_set.omg as sets;
 use codecs/machines/scalar_machine_body.omg as body;
+use codecs/machines/scalar/rows/scalar_field_layout.omg as field_layout;
 use codecs/machines/scalar/calls/scalar_requirements.omg as conditions;
 use codecs/machines/records/field_sources.omg as sources;
 use {wire}/cursor.omg;
@@ -194,7 +195,8 @@ public machine test_sum_payload_needs_one_surviving_case_on_every_incoming_edge(
         bit: 1u64 << 63,
         place_start: 1,
         count: 1,
-        width: 1
+        width: 1,
+        is_array_element: false
     };
     locals.member_count = 1;
     locals.members[0] = |homes|::Member { id: 83, first: 1, width: 1, next: 1, .. };
@@ -336,7 +338,14 @@ public machine test_structural_case_resolves_named_payloads_and_refines_each_edg
             ..
         };
         locals.cases[0] = |homes|::CaseFields { case_id: 7, bit: 1, .. };
-        locals.cases[1] = |homes|::CaseFields { case_id: 9, bit: 2, place_start: 1, count: 2, width: 2 };
+        locals.cases[1] = |homes|::CaseFields {
+            case_id: 9,
+            bit: 2,
+            place_start: 1,
+            count: 2,
+            width: 2,
+            is_array_element: false
+        };
         locals.member_count = 2;
         locals.members[0] = |homes|::Member { id: 11, first: 1, width: 1, next: 1, .. };
         locals.members[1] = |homes|::Member { id: 12, first: 2, width: 1, next: 2, .. };
@@ -668,9 +677,23 @@ public machine test_mutable_sum_invalidates_only_the_borrowed_case()
     locals.case_count = 4;
     locals.copies = |sets|::set(|sets|::single(1), 2, true);
     locals.cases[0] = |homes|::CaseFields { case_id: 7, bit: 1, .. };
-    locals.cases[1] = |homes|::CaseFields { case_id: 8, bit: 2, place_start: 1, count: 1, width: 1 };
+    locals.cases[1] = |homes|::CaseFields {
+        case_id: 8,
+        bit: 2,
+        place_start: 1,
+        count: 1,
+        width: 1,
+        is_array_element: false
+    };
     locals.cases[2] = |homes|::CaseFields { case_id: 7, bit: 4, .. };
-    locals.cases[3] = |homes|::CaseFields { case_id: 8, bit: 8, place_start: 3, count: 1, width: 1 };
+    locals.cases[3] = |homes|::CaseFields {
+        case_id: 8,
+        bit: 8,
+        place_start: 3,
+        count: 1,
+        width: 1,
+        is_array_element: false
+    };
     locals.slots[0] = |homes|::Place {
         live: true,
         storage: 17,
@@ -762,7 +785,14 @@ public machine test_case_requirement_selects_only_a_declared_by_value_parameter(
     locals.case_count = 2;
     locals.copies = |sets|::single(1);
     locals.cases[0] = |homes|::CaseFields { case_id: 7, bit: 1, .. };
-    locals.cases[1] = |homes|::CaseFields { case_id: 8, bit: 2, place_start: 1, count: 1, width: 1 };
+    locals.cases[1] = |homes|::CaseFields {
+        case_id: 8,
+        bit: 2,
+        place_start: 1,
+        count: 1,
+        width: 1,
+        is_array_element: false
+    };
     locals.slots[0] = |homes|::Place {
         live: true,
         count: 2,
@@ -1205,6 +1235,7 @@ public machine test_nested_sum_field_position_and_refine_twins()
         ..
     };
     locals.roots = |sets|::single(1);
+    locals.copies = |sets|::single(1);
     locals.first_member[0] = 0;
     locals.first_member[2] = 2;
     locals.first_member[3] = 3;
@@ -1279,6 +1310,7 @@ public machine test_replace_record_field_affine_twins()
         ..
     };
     locals.roots = |sets|::set(|sets|::single(1), 2, true);
+    locals.copies = |sets|::set(|sets|::single(1), 2, true);
     locals.first_member[0] = 0;
     locals.member_count = 1;
     locals.members[0] = |homes|::Member {
@@ -1325,6 +1357,7 @@ public machine test_replace_record_field_affine_twins()
         ..
     };
     locals.roots = |sets|::set(|sets|::single(1), 2, true);
+    locals.copies = |sets|::set(|sets|::single(1), 2, true);
     locals.excluded = 2;
     |fixtures|::require_true(|homes|::replace_record_field(@mutable locals, 1, @path, @arg));
     |fixtures|::require_true(locals.excluded == 0);
@@ -1332,4 +1365,96 @@ public machine test_replace_record_field_affine_twins()
     locals.slots[1].extent = 3;
     locals.roots = |sets|::set(|sets|::single(1), 2, true);
     |fixtures|::require_true(!|homes|::replace_record_field(@mutable locals, 1, @path, @arg));
+}
+
+public machine test_nested_sum_field_layout_marks_cases_twins()
+    satisfies ScalarOwnershipTests::run
+    crashes? Trap {
+    mutable locals: |homes|::Locals;
+    locals.count = 1;
+    locals.total = 3;
+    locals.case_count = 2;
+    locals.cases[0] = |homes|::CaseFields { case_id: 11, place_start: 1, width: 1, .. };
+    locals.cases[1] = |homes|::CaseFields { case_id: 12, place_start: 2, width: 1, .. };
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        first: 0,
+        count: 3,
+        storage: 1,
+        case_count: 0,
+        nested_case_mask: 3,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    mutable layout: |body|::FieldLayout;
+    |fixtures|::require_true(|field_layout|::field_layout(@locals, @mutable layout));
+    |fixtures|::require_true(layout.field_cases[0] == 0 && layout.field_cases[1] == 11 && layout.field_cases[2] == 12);
+
+    // Negative twin: zero nested_case_mask leaves field_cases unmarked.
+    locals.slots[0].nested_case_mask = 0;
+    mutable unmarked: |body|::FieldLayout;
+    |fixtures|::require_true(|field_layout|::field_layout(@locals, @mutable unmarked));
+    |fixtures|::require_true(unmarked.field_cases[1] == 0 && unmarked.field_cases[2] == 0);
+}
+
+public machine test_sum_array_element_cases_preserved_without_polluting_nested_mask()
+    satisfies ScalarOwnershipTests::run
+    crashes? Trap {
+    mutable locals: |homes|::Locals;
+    locals.count = 1;
+    locals.total = 4;
+    locals.case_count = 2;
+    locals.cases[0] = |homes|::CaseFields {
+        case_id: 1,
+        bit: 1,
+        place_start: 0,
+        count: 0,
+        width: 1,
+        is_array_element: true
+    };
+    locals.cases[1] = |homes|::CaseFields {
+        case_id: 2,
+        bit: 2,
+        place_start: 1,
+        count: 1,
+        width: 1,
+        is_array_element: true
+    };
+    locals.member_count = 1;
+    locals.first_member[0] = 0;
+    locals.members[0] = |homes|::Member {
+        id: 10,
+        identity: 10,
+        storage: 20,
+        element_storage: 15,
+        first: 0,
+        width: 4,
+        next: 1,
+        array_rank: 1u8,
+        array_dims: [2u16, 0u16, 0u16, 0u16],
+        element_first_case: 0,
+        element_case_count: 2,
+        nested: true,
+        ..
+    };
+    locals.slots[0] = |homes|::Place {
+        live: true,
+        first: 0,
+        count: 4,
+        storage: 1,
+        nested_case_mask: 0,
+        multiplicity: |tags|::MULTIPLICITY_UNRESTRICTED,
+        ..
+    };
+    locals.roots = |sets|::single(1);
+    mutable path: |places|::StructuralPathList = |places|::StructuralPathList { len: 2, .. };
+    path.segments[0].tag = |places|::SEG_FIELD;
+    path.segments[0].field_index = 10;
+    path.segments[1].tag = |places|::SEG_FIXED_INDEX;
+    path.segments[1].u64_a = 1;
+    let elem: |homes|::Member = |homes|::copy_member(@locals, 1, @path);
+    |fixtures|::require_true(elem.first == 2 && elem.width == 2 && elem.storage == 15 && elem.case_count == 2);
+    |fixtures|::require_true(|homes|::member_case_fields(@locals, elem, 2).case_id == 2);
+    // Negative twin: unknown case id returns zero.
+    |fixtures|::require_true(|homes|::member_case_fields(@locals, elem, 99).case_id == 0);
 }

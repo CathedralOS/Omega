@@ -654,7 +654,6 @@
 64 source/subsystems/compiler/psi/artifact/publication/machine_provenance.omg
 52 source/subsystems/compiler/psi/artifact/wire/codecs/layout/native_record_places.omg
 72 source/subsystems/compiler/psi/artifact/wire/codecs/machines/assembly_exit/assembly_exit.omg
-56 source/subsystems/compiler/psi/artifact/wire/codecs/machines/scalar/rows/scalar_operation_rows.omg
 72 source/subsystems/compiler/psi/artifact/wire/codecs/machines/suspension_wire/suspension_wire.omg
 80 source/subsystems/compiler/psi/artifact/wire/codecs/machines/task_activation.omg
 76 source/subsystems/compiler/psi/artifact/wire/codecs/machines/terminator_wire/terminator_wire.omg

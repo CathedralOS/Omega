@@ -14,6 +14,8 @@ use production/boundary_calls.omg;
 use production/machines/call_arguments.omg;
 use production/machines/callbacks.omg;
 use production/values/collection_views.omg;
+use production/stored_views.omg as views;
+use production/publication/places/indexed_access.omg;
 use production/machines/machine_results.omg;
 use production/values/returned_borrow.omg;
 use {psi_artifact_codec}/publication/canonical_publish.omg;
@@ -995,6 +997,24 @@ machine emit_block_ops(
                     transition next.error_code != |publisher|::CANONICAL_PUB_OK {
                         true -> next,
                         false -> emit_block_ops(resolved, typed, verdict, program, inst_base, offset + 1, inst_count, local_start, local_count, next, workspace)
+                    }
+                },
+                opcode == |lowered_ir|::OP_EQ && instruction.arg_a > 0u32 && instruction.arg_b > 0u32 && ((instruction.arg_a - 1u32) as u64) < program.insts.length && ((instruction.arg_b - 1u32) as u64) < program.insts.length && |views|::shared_bytes(@typed.pool, program.insts[(instruction.arg_a - 1u32) as u64].type_id as u32) && |views|::shared_bytes(@typed.pool, program.insts[(instruction.arg_b - 1u32) as u64].type_id as u32) -> {
+                    let left_place: |projection|::Place = workspace.value_places[(instruction.arg_a - 1u32) as u64];
+                    let right_place: |projection|::Place = workspace.value_places[(instruction.arg_b - 1u32) as u64];
+                    let result_scalar_type: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
+                    let next: |block_state|::MachineBlockState = |indexed_access|::emit_byte_sequence_equal(
+                        inst_slot,
+                        left_place,
+                        right_place,
+                        result_scalar_type,
+                        state,
+                        workspace
+                    );
+                    transition next.error_code != |publisher|::CANONICAL_PUB_OK {
+                        true -> next,
+                        false ->
+                            emit_block_ops(resolved, typed, verdict, program, inst_base, offset + 1u64, inst_count, local_start, local_count, next, workspace)
                     }
                 },
                 (opcode == |lowered_ir|::OP_EQ || opcode == |lowered_ir|::OP_NE || opcode == |lowered_ir|::OP_LT || opcode == |lowered_ir|::OP_LE || opcode == |lowered_ir|::OP_GT || opcode == |lowered_ir|::OP_GE) && |value_bindings|::is_ieee_float_scalar(|value_bindings|::lookup_remapped_type(@workspace.val_types[..], instruction.arg_a)) -> {

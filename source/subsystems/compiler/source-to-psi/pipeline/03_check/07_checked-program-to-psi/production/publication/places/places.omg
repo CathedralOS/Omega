@@ -81,7 +81,7 @@ machine emit_projection(
                 !write && !membership && place == 0 && program.insts[root].op == |lowered_ir|::OP_INDEX_READ && path.count > 0 && !workspace.needs_value[slot] && aggregate ->
                     state,
                 place == 0 || (membership && member == 0) -> invalid,
-                !write && !workspace.needs_value[slot] && aggregate -> state,
+                !write && !workspace.needs_value[slot] && !|place_uses|::observes_place(program, slot) && aggregate -> state,
                 !write && workspace.value_places[root].access == |declaration|::ACCESS_WRITE_ONLY_BORROW -> invalid,
                 !write && !membership && |place_uses|::observes_place(program, slot) ->
                     |place_updates|::observe_projection(slot, place, workspace.value_places[root].access, @path, state, workspace),
