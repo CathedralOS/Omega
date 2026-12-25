@@ -2023,8 +2023,13 @@ machine emit_direct_register(
                                 true -> |tape|::pair(t, out, |tape|::MOV, dst_reg, left_reg),
                                 false -> {}
                             };
-                            |tape|::immediate(t, out, 6u8, factor);
-                            |tape|::pair(t, out, |tape|::MUL, dst_reg, 6u8);
+                            match t.r2_is_eight && factor == 8u64 {
+                                true -> |tape|::pair(t, out, |tape|::MUL, dst_reg, 2u8),
+                                false -> {
+                                    |tape|::immediate(t, out, 6u8, factor);
+                                    |tape|::pair(t, out, |tape|::MUL, dst_reg, 6u8);
+                                }
+                            };
                             DIRECT_EMITTED
                         }
                     }
@@ -2057,6 +2062,23 @@ machine emit_direct_register(
                     let predicate: u8 = op.auxiliary_kind;
                     transition {
                         predicate > 4u8 -> DIRECT_REJECTED,
+                        predicate == 0u8 && op.immediate_value == 0u64 -> {
+                            let res_reg: u8 = match dst_reg != left_reg {
+                                true -> dst_reg,
+                                false -> 7u8
+                            };
+                            |tape|::immediate(t, out, res_reg, 1u64);
+                            |tape|::byte(t, out, |tape|::JZ);
+                            |tape|::byte(t, out, left_reg);
+                            let skip: u64 = |tape|::forward(t, out);
+                            |tape|::immediate(t, out, res_reg, 0u64);
+                            |tape|::resolve(t, out, skip);
+                            match dst_reg != res_reg {
+                                true -> |tape|::pair(t, out, |tape|::MOV, dst_reg, res_reg),
+                                false -> {}
+                            };
+                            DIRECT_EMITTED
+                        },
                         predicate == 2u8 || predicate == 4u8 -> {
                             let biased_imm: u64 = op.immediate_value +% 9223372036854775808u64;
                             |tape|::immediate(t, out, 5u8, 9223372036854775808u64);
@@ -2065,15 +2087,21 @@ machine emit_direct_register(
                             emit_compare_branch(t, out, predicate, 5u8, 6u8, dst_reg);
                             DIRECT_EMITTED
                         },
-                        dst_reg != left_reg -> {
-                            |tape|::immediate(t, out, 6u8, op.immediate_value);
-                            emit_compare_branch(t, out, predicate, left_reg, 6u8, dst_reg);
-                            DIRECT_EMITTED
-                        },
                         _ -> {
-                            |tape|::immediate(t, out, 6u8, op.immediate_value);
-                            emit_compare_branch(t, out, predicate, left_reg, 6u8, 7u8);
-                            |tape|::pair(t, out, |tape|::MOV, dst_reg, 7u8);
+                            let rhs_reg: u8 = match t.r2_is_eight && op.immediate_value == 8u64 {
+                                true -> 2u8,
+                                false -> {
+                                    |tape|::immediate(t, out, 6u8, op.immediate_value);
+                                    6u8
+                                }
+                            };
+                            match dst_reg != left_reg {
+                                true -> emit_compare_branch(t, out, predicate, left_reg, rhs_reg, dst_reg),
+                                false -> {
+                                    emit_compare_branch(t, out, predicate, left_reg, rhs_reg, 7u8);
+                                    |tape|::pair(t, out, |tape|::MOV, dst_reg, 7u8);
+                                }
+                            };
                             DIRECT_EMITTED
                         }
                     }
@@ -2129,6 +2157,14 @@ machine emit_direct_register(
                             |tape|::immediate(t, out, dst_reg, 0u64);
                             DIRECT_EMITTED
                         },
+                        code == |machine_forms|::OP_MUL_RI && imm == 2u64 -> {
+                            match dst_reg != left_reg {
+                                true -> |tape|::pair(t, out, |tape|::MOV, dst_reg, left_reg),
+                                false -> {}
+                            };
+                            |tape|::pair(t, out, |tape|::ADD, dst_reg, dst_reg);
+                            DIRECT_EMITTED
+                        },
                         _ -> {
                             let arith_opcode: u8 = match code {
                                 |machine_forms|::OP_ADD_RI -> |tape|::ADD,
@@ -2139,8 +2175,13 @@ machine emit_direct_register(
                                 true -> |tape|::pair(t, out, |tape|::MOV, dst_reg, left_reg),
                                 false -> {}
                             };
-                            |tape|::immediate(t, out, 6u8, imm);
-                            |tape|::pair(t, out, arith_opcode, dst_reg, 6u8);
+                            match t.r2_is_eight && imm == 8u64 {
+                                true -> |tape|::pair(t, out, arith_opcode, dst_reg, 2u8),
+                                false -> {
+                                    |tape|::immediate(t, out, 6u8, imm);
+                                    |tape|::pair(t, out, arith_opcode, dst_reg, 6u8);
+                                }
+                            };
                             DIRECT_EMITTED
                         }
                     }
