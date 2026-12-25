@@ -968,6 +968,23 @@ impl Selector<'_> {
             } => {
                 self.packed_integer_ternary(result.place, *operation, a, b, c)?;
             }
+            Operation::PackedFloatBinary {
+                result,
+                operation,
+                left,
+                right,
+            } => {
+                self.packed_float_binary(result.place, *operation, left, right)?;
+            }
+            Operation::PackedFloatTernary {
+                result,
+                operation,
+                a,
+                b,
+                c,
+            } => {
+                self.packed_float_ternary(result.place, *operation, a, b, c)?;
+            }
             op @ Operation::InstallStaticInterrupt { .. }
             | op @ Operation::StaticInterrupt { .. }
             | op @ Operation::AccessLifecycle { .. }
@@ -982,8 +999,6 @@ impl Selector<'_> {
             | op @ Operation::RegisterAccess { .. }
             | op @ Operation::PortWrite { .. }
             | op @ Operation::PackedFloatUnary { .. }
-            | op @ Operation::PackedFloatBinary { .. }
-            | op @ Operation::PackedFloatTernary { .. }
             | op @ Operation::StructuralLeafCopy { .. }
             | op @ Operation::HostedWriteByteI32 { .. }
             | op @ Operation::AlphaConsoleReadByte { .. }
