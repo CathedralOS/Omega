@@ -413,6 +413,7 @@ public machine classify_boundary_value_with_scratch(
                         let shape_index: u64 = frame.shape_id as u64;
                         let base_offset: u16 = frame.base_offset;
                         transition shape_index < shapes.length {
+                            false -> BV_ERR_ROOT_OUT_OF_RANGE,
                             true -> {
                                 let current_shape: BoundaryValueShape = shapes[shape_index];
                                 transition {
@@ -430,14 +431,14 @@ public machine classify_boundary_value_with_scratch(
                                         transition (element_shape_id as u64) < shapes.length {
                                             true -> {
                                                 let element_shape: BoundaryValueShape = shapes[element_shape_id as u64];
-                                                stack_frames[top_index] = BoundaryWalkFrame {
-                                                    mode: FRAME_ARRAY,
-                                                    shape_id: element_shape_id,
-                                                    base_offset: base_offset,
-                                                    cursor: 0u16,
-                                                    limit: element_count,
-                                                    stride: element_shape.byte_size
-                                                };
+                                                stack_frames[top_index] = make_walk_frame(
+                                                    FRAME_ARRAY,
+                                                    element_shape_id,
+                                                    base_offset,
+                                                    0u16,
+                                                    element_count,
+                                                    element_shape.byte_size
+                                                );
                                                 walk_graph(shapes, fields, stack_frames, stack_depth, classifier, remaining_steps - 1u64)
                                             },
                                             false -> BV_ERR_ARRAY_ELEMENT_OUT_OF_RANGE
@@ -450,22 +451,21 @@ public machine classify_boundary_value_with_scratch(
                                             first_field > 65535u64 - field_count -> BV_ERR_FIELD_RANGE_OVERFLOW,
                                             first_field + field_count > fields.length -> BV_ERR_FIELD_RANGE_OUT_OF_RANGE,
                                             _ -> {
-                                                stack_frames[top_index] = BoundaryWalkFrame {
-                                                    mode: FRAME_RECORD,
-                                                    shape_id: frame.shape_id,
-                                                    base_offset: base_offset,
-                                                    cursor: current_shape.aux_a,
-                                                    limit: (first_field + field_count) as u16,
-                                                    stride: 0u16
-                                                };
+                                                stack_frames[top_index] = make_walk_frame(
+                                                    FRAME_RECORD,
+                                                    frame.shape_id,
+                                                    base_offset,
+                                                    current_shape.aux_a,
+                                                    (first_field + field_count) as u16,
+                                                    0u16
+                                                );
                                                 walk_graph(shapes, fields, stack_frames, stack_depth, classifier, remaining_steps - 1u64)
                                             }
                                         }
                                     },
                                     _ -> BV_ERR_ROOT_OUT_OF_RANGE
                                 }
-                            },
-                            false -> BV_ERR_ROOT_OUT_OF_RANGE
+                            }
                         }
                     },
                     frame.mode == FRAME_ARRAY -> {
@@ -479,14 +479,14 @@ public machine classify_boundary_value_with_scratch(
                                     stack_depth >= stack_frames.length -> BV_ERR_NESTING_LIMIT,
                                     _ -> {
                                         stack_frames[top_index].cursor = frame.cursor + 1u16;
-                                        stack_frames[stack_depth] = BoundaryWalkFrame {
-                                            mode: FRAME_ENTER,
-                                            shape_id: frame.shape_id,
-                                            base_offset: (base_bytes + element_offset) as u16,
-                                            cursor: 0u16,
-                                            limit: 0u16,
-                                            stride: 0u16
-                                        };
+                                        stack_frames[stack_depth] = make_walk_frame(
+                                            FRAME_ENTER,
+                                            frame.shape_id,
+                                            (base_bytes + element_offset) as u16,
+                                            0u16,
+                                            0u16,
+                                            0u16
+                                        );
                                         walk_graph(shapes, fields, stack_frames, stack_depth + 1u64, classifier, remaining_steps - 1u64)
                                     }
                                 }
@@ -495,38 +495,52 @@ public machine classify_boundary_value_with_scratch(
                         }
                     },
                     _ -> {
-                        transition frame.cursor < frame.limit {
-                            true -> {
-                                transition (frame.cursor as u64) < fields.length {
-                                    true -> {
-                                        let field_entry: BoundaryValueField = fields[frame.cursor as u64];
-                                        let base_bytes: u32 = frame.base_offset as u32;
-                                        let field_offset: u32 = field_entry.byte_offset as u32;
-                                        transition {
-                                            base_bytes + field_offset > 65535u32 -> BV_ERR_FIELD_OFFSET_OVERFLOW,
-                                            stack_depth >= stack_frames.length -> BV_ERR_NESTING_LIMIT,
-                                            _ -> {
-                                                stack_frames[top_index].cursor = frame.cursor + 1u16;
-                                                stack_frames[stack_depth] = BoundaryWalkFrame {
-                                                    mode: FRAME_ENTER,
-                                                    shape_id: field_entry.shape,
-                                                    base_offset: (base_bytes + field_offset) as u16,
-                                                    cursor: 0u16,
-                                                    limit: 0u16,
-                                                    stride: 0u16
-                                                };
-                                                walk_graph(shapes, fields, stack_frames, stack_depth + 1u64, classifier, remaining_steps - 1u64)
-                                            }
-                                        }
-                                    },
-                                    false -> BV_ERR_FIELD_RANGE_OUT_OF_RANGE
+                        transition {
+                            frame.cursor >= frame.limit -> walk_graph(shapes, fields, stack_frames, top_index, classifier, remaining_steps - 1u64),
+                            (frame.cursor as u64) >= fields.length -> BV_ERR_FIELD_RANGE_OUT_OF_RANGE,
+                            _ -> {
+                                let field_entry: BoundaryValueField = fields[frame.cursor as u64];
+                                let base_bytes: u32 = frame.base_offset as u32;
+                                let field_offset: u32 = field_entry.byte_offset as u32;
+                                transition {
+                                    base_bytes + field_offset > 65535u32 -> BV_ERR_FIELD_OFFSET_OVERFLOW,
+                                    stack_depth >= stack_frames.length -> BV_ERR_NESTING_LIMIT,
+                                    _ -> {
+                                        stack_frames[top_index].cursor = frame.cursor + 1u16;
+                                        stack_frames[stack_depth] = make_walk_frame(
+                                            FRAME_ENTER,
+                                            field_entry.shape,
+                                            (base_bytes + field_offset) as u16,
+                                            0u16,
+                                            0u16,
+                                            0u16
+                                        );
+                                        walk_graph(shapes, fields, stack_frames, stack_depth + 1u64, classifier, remaining_steps - 1u64)
+                                    }
                                 }
-                            },
-                            false -> walk_graph(shapes, fields, stack_frames, top_index, classifier, remaining_steps - 1u64)
+                            }
                         }
                     }
                 }
             }
+        }
+    }
+
+    machine make_walk_frame(
+        mode: u8,
+        shape_id: u16,
+        base_offset: u16,
+        cursor: u16,
+        limit: u16,
+        stride: u16
+    ) -> BoundaryWalkFrame {
+        BoundaryWalkFrame {
+            mode: mode,
+            shape_id: shape_id,
+            base_offset: base_offset,
+            cursor: cursor,
+            limit: limit,
+            stride: stride
         }
     }
 }

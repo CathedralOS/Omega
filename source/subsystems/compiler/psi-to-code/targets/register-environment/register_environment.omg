@@ -366,61 +366,56 @@ public machine assemble_target_register_environment(
         _ ->
             match constraint_architecture != target.architecture {
                 true -> fail_env(ENV_ERR_CONSTRAINT_ARCH_MISMATCH, 0u8),
-                _ ->
-                    match !digest32_eq(constraint_physical_identity, physical_identity) {
-                        true -> fail_env(ENV_ERR_CONSTRAINT_MODEL_MISMATCH, 0u8),
+                _ -> {
+                    let abi: OptU8 = frame_abi_preservation_convention(target);
+                    transition {
+                        !digest32_eq(constraint_physical_identity, physical_identity) -> fail_env(ENV_ERR_CONSTRAINT_MODEL_MISMATCH, 0u8),
+                        !abi.some -> fail_env(ENV_ERR_UNSUPPORTED_ABI, 0u8),
+                        overlays_contain_aarch64_platform(active_overlays, active_name_pool) && !|cat|::aarch64_reserves_platform_register(target) ->
+                            fail_env(ENV_ERR_INAPPLICABLE_OVERLAY, 0u8),
                         _ -> {
-                            let abi: OptU8 = frame_abi_preservation_convention(target);
-                            match !abi.some {
-                                true -> fail_env(ENV_ERR_UNSUPPORTED_ABI, 0u8),
-                                _ ->
-                                    match overlays_contain_aarch64_platform(active_overlays, active_name_pool) && !|cat|::aarch64_reserves_platform_register(target) {
-                                        true -> fail_env(ENV_ERR_INAPPLICABLE_OVERLAY, 0u8),
-                                        _ -> {
-                                            let outcome: |rp|::ReservationProfileResult = |rp|::validate_register_reservation_profile(
-                                                enc,
-                                                scratch,
-                                                reserved_out,
-                                                profile_name,
-                                                active_overlays,
-                                                active_name_pool,
-                                                target,
-                                                physical_architecture,
-                                                physical_identity,
-                                                model_reservations,
-                                                model_name_pool,
-                                                model_unit_pool
-                                            );
-                                            match outcome.error != |rp|::RES_PROF_OK {
-                                                true -> fail_env(ENV_ERR_RESERVATIONS_INVALID, outcome.error),
-                                                _ -> {
-                                                    let env_id_res: EnvironmentIdentityResult = compute_target_register_environment_identity_checked(
-                                                        enc,
-                                                        scratch,
-                                                        target,
-                                                        physical_identity,
-                                                        constraints_identity,
-                                                        @outcome.identity,
-                                                        selected_key_tags
-                                                    );
-                                                    match !env_id_res.ok {
-                                                        true -> fail_env(ENV_ERR_BUFFER_TOO_SMALL, 0u8),
-                                                        _ ->
-                                                            EnvironmentAssemblyResult {
-                                                                error: ENV_OK,
-                                                                reservation_error: |rp|::RES_PROF_OK,
-                                                                reserved_unit_count: outcome.reserved_count,
-                                                                reservation_identity: outcome.identity,
-                                                                environment_identity: env_id_res.identity
-                                                            }
-                                                    }
-                                                }
+                            let outcome: |rp|::ReservationProfileResult = |rp|::validate_register_reservation_profile(
+                                enc,
+                                scratch,
+                                reserved_out,
+                                profile_name,
+                                active_overlays,
+                                active_name_pool,
+                                target,
+                                physical_architecture,
+                                physical_identity,
+                                model_reservations,
+                                model_name_pool,
+                                model_unit_pool
+                            );
+                            transition outcome.error != |rp|::RES_PROF_OK {
+                                true -> fail_env(ENV_ERR_RESERVATIONS_INVALID, outcome.error),
+                                _ -> {
+                                    let env_id_res: EnvironmentIdentityResult = compute_target_register_environment_identity_checked(
+                                        enc,
+                                        scratch,
+                                        target,
+                                        physical_identity,
+                                        constraints_identity,
+                                        @outcome.identity,
+                                        selected_key_tags
+                                    );
+                                    match !env_id_res.ok {
+                                        true -> fail_env(ENV_ERR_BUFFER_TOO_SMALL, 0u8),
+                                        _ ->
+                                            EnvironmentAssemblyResult {
+                                                error: ENV_OK,
+                                                reservation_error: |rp|::RES_PROF_OK,
+                                                reserved_unit_count: outcome.reserved_count,
+                                                reservation_identity: outcome.identity,
+                                                environment_identity: env_id_res.identity
                                             }
-                                        }
                                     }
+                                }
                             }
                         }
                     }
+                }
             }
     }
 }

@@ -516,34 +516,18 @@ public machine validate_callback_materializations(
                 let row: |pi|::CallbackMatRef = rows[row_index];
                 let dest: NativePlaceRef = callback_row_place(row);
                 let p_err: u8 = validate_native_place(dest, slot_pool.length);
-                transition p_err != CB_OK {
-                    true -> p_err,
-                    false -> {
-                        let bi: u64 = find_binder_index(binders, row.binder, 0u64);
-                        transition bi >= binders.length {
-                            true -> CB_ERR_UNKNOWN_BINDER,
-                            false -> {
-                                transition has_prior_row_binder(rows, row_index, row.binder, 0u64) {
-                                    true -> CB_ERR_DUPLICATE_BINDER_ROW,
-                                    false -> {
-                                        transition has_prior_row_overlap(rows, slot_pool, row_index, dest, 0u64) {
-                                            true -> CB_ERR_OVERLAPPING_ROW_DEST,
-                                            false -> {
-                                                let di: u64 = find_demand_index(demands, dest, slot_pool, 0u64);
-                                                transition di >= demands.length {
-                                                    true -> CB_ERR_UNDECLARED_DEMAND,
-                                                    false -> {
-                                                        transition binders[bi].requirement != demands[di].requirement {
-                                                            true -> CB_ERR_REQUIREMENT_MISMATCH,
-                                                            false -> check_rows(rows, binders, demands, slot_pool, row_index + 1u64)
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                let bi: u64 = find_binder_index(binders, row.binder, 0u64);
+                transition {
+                    p_err != CB_OK -> p_err,
+                    bi >= binders.length -> CB_ERR_UNKNOWN_BINDER,
+                    has_prior_row_binder(rows, row_index, row.binder, 0u64) -> CB_ERR_DUPLICATE_BINDER_ROW,
+                    has_prior_row_overlap(rows, slot_pool, row_index, dest, 0u64) -> CB_ERR_OVERLAPPING_ROW_DEST,
+                    _ -> {
+                        let di: u64 = find_demand_index(demands, dest, slot_pool, 0u64);
+                        transition {
+                            di >= demands.length -> CB_ERR_UNDECLARED_DEMAND,
+                            binders[bi].requirement != demands[di].requirement -> CB_ERR_REQUIREMENT_MISMATCH,
+                            _ -> check_rows(rows, binders, demands, slot_pool, row_index + 1u64)
                         }
                     }
                 }
