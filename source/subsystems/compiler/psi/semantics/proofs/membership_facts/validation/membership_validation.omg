@@ -354,45 +354,44 @@ public machine strip_carrier_qualified_identity(
         true -> none,
         _ -> {
             let carrier_start: u64 = qualified.length - carrier.length;
-            match !bytes_equal_at(qualified, carrier_start, carrier, 0u64) {
-                true -> none,
-                _ ->
-                    match carrier_start == 0u64 || qualified[carrier_start - 1u64] != 58u8 {
-                        true -> none,
-                        _ -> {
-                            let before_colon: u64 = carrier_start - 1u64;
-                            let at_pos: u64 = rfind_byte(qualified, before_colon, 64u8);
-                            match at_pos >= before_colon {
-                                true -> none,
-                                _ -> {
-                                    let clen_start: u64 = at_pos + 1u64;
-                                    match before_colon <= qualified.length && clen_start <= before_colon {
-                                        false -> none,
-                                        true -> {
-                                            let clen_len: u64 = before_colon - clen_start;
-                                            match !is_canonical_decimal(qualified, clen_start, clen_len, carrier.length) {
-                                                true -> none,
-                                                _ -> {
-                                                    let first_colon: u64 = find_byte(qualified, 0u64, at_pos, 58u8);
-                                                    match first_colon >= at_pos || first_colon > qualified.length {
-                                                        true -> none,
-                                                        _ -> {
-                                                            let fam_start: u64 = first_colon + 1u64;
-                                                            let fam_len: u64 = at_pos - fam_start;
-                                                            match fam_len == 0u64 || !is_canonical_decimal(qualified, 0u64, first_colon, fam_len) {
-                                                                true -> none,
-                                                                _ -> FamilySlice { matched: true, start: fam_start, len: fam_len }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
+            transition {
+                !bytes_equal_at(qualified, carrier_start, carrier, 0u64) -> none,
+                carrier_start == 0u64 || qualified[carrier_start - 1u64] != 58u8 -> none,
+                _ -> parse_family_prefix(qualified, carrier_start - 1u64, carrier.length, none)
+            }
+        }
+    }
+
+    machine parse_family_prefix(
+        qualified: @[u8],
+        before_colon: u64,
+        carrier_len: u64,
+        none: FamilySlice
+    ) -> FamilySlice
+        requires before_colon <= qualified.length {
+        let at_pos: u64 = rfind_byte(qualified, before_colon, 64u8);
+        transition {
+            at_pos >= before_colon -> none,
+            _ -> {
+                let clen_start: u64 = at_pos + 1u64;
+                let clen_len: u64 = before_colon - clen_start;
+                transition {
+                    !is_canonical_decimal(qualified, clen_start, clen_len, carrier_len) -> none,
+                    _ -> {
+                        let first_colon: u64 = find_byte(qualified, 0u64, at_pos, 58u8);
+                        transition {
+                            first_colon >= at_pos || first_colon > qualified.length -> none,
+                            _ -> {
+                                let fam_start: u64 = first_colon + 1u64;
+                                let fam_len: u64 = at_pos - fam_start;
+                                match fam_len == 0u64 || !is_canonical_decimal(qualified, 0u64, first_colon, fam_len) {
+                                    true -> none,
+                                    _ -> FamilySlice { matched: true, start: fam_start, len: fam_len }
                                 }
                             }
                         }
                     }
+                }
             }
         }
     }

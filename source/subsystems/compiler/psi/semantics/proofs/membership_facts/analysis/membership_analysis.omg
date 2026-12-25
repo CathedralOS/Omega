@@ -1250,64 +1250,28 @@ public machine merge_sorted_dependencies_u64(
         requires right_len <= right_deps.length && right_cursor <= right_len
         requires write_cursor <= output_deps.length
         terminates by output_deps.length - write_cursor {
-        transition write_cursor < output_deps.length {
-            false -> write_cursor,
-            true ->
-                match left_cursor < left_len {
-                    false -> copy_tail(right_deps, right_len, right_cursor, output_deps, write_cursor),
-                    true ->
-                        match right_cursor < right_len {
-                            false -> copy_tail(left_deps, left_len, left_cursor, output_deps, write_cursor),
-                            true -> {
-                                let left_dep: u64 = left_deps[left_cursor];
-                                let right_dep: u64 = right_deps[right_cursor];
-                                match left_dep < right_dep {
-                                    true -> {
-                                        output_deps[write_cursor] = left_dep;
-                                        merge_two_pointer(
-                                            left_deps,
-                                            left_len,
-                                            right_deps,
-                                            right_len,
-                                            output_deps,
-                                            left_cursor + 1u64,
-                                            right_cursor,
-                                            write_cursor + 1u64
-                                        )
-                                    },
-                                    false ->
-                                        match right_dep < left_dep {
-                                            true -> {
-                                                output_deps[write_cursor] = right_dep;
-                                                merge_two_pointer(
-                                                    left_deps,
-                                                    left_len,
-                                                    right_deps,
-                                                    right_len,
-                                                    output_deps,
-                                                    left_cursor,
-                                                    right_cursor + 1u64,
-                                                    write_cursor + 1u64
-                                                )
-                                            },
-                                            false -> {
-                                                output_deps[write_cursor] = left_dep;
-                                                merge_two_pointer(
-                                                    left_deps,
-                                                    left_len,
-                                                    right_deps,
-                                                    right_len,
-                                                    output_deps,
-                                                    left_cursor + 1u64,
-                                                    right_cursor + 1u64,
-                                                    write_cursor + 1u64
-                                                )
-                                            }
-                                        }
-                                }
-                            }
-                        }
+        transition {
+            write_cursor >= output_deps.length -> write_cursor,
+            left_cursor >= left_len -> copy_tail(right_deps, right_len, right_cursor, output_deps, write_cursor),
+            right_cursor >= right_len -> copy_tail(left_deps, left_len, left_cursor, output_deps, write_cursor),
+            _ -> {
+                let left_dep: u64 = left_deps[left_cursor];
+                let right_dep: u64 = right_deps[right_cursor];
+                transition {
+                    left_dep < right_dep -> {
+                        output_deps[write_cursor] = left_dep;
+                        merge_two_pointer(left_deps, left_len, right_deps, right_len, output_deps, left_cursor + 1u64, right_cursor, write_cursor + 1u64)
+                    },
+                    right_dep < left_dep -> {
+                        output_deps[write_cursor] = right_dep;
+                        merge_two_pointer(left_deps, left_len, right_deps, right_len, output_deps, left_cursor, right_cursor + 1u64, write_cursor + 1u64)
+                    },
+                    _ -> {
+                        output_deps[write_cursor] = left_dep;
+                        merge_two_pointer(left_deps, left_len, right_deps, right_len, output_deps, left_cursor + 1u64, right_cursor + 1u64, write_cursor + 1u64)
+                    }
                 }
+            }
         }
     }
 }

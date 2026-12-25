@@ -770,15 +770,9 @@
 64 source/subsystems/compiler/psi/semantics/proofs/claims/complete-claims/complete_claims.omg
 64 source/subsystems/compiler/psi/semantics/proofs/claims/theorems/theorems.omg
 76 source/subsystems/compiler/psi/semantics/proofs/mathematical/term/arena/reduction/terms_and_whnf.omg
-64 source/subsystems/compiler/psi/semantics/proofs/mathematical/typing/inductive.omg
-64 source/subsystems/compiler/psi/semantics/proofs/mathematical/typing/inductive_blocks.omg
 88 source/subsystems/compiler/psi/semantics/proofs/mathematical/typing/plain_and_indexed_data.omg
-68 source/subsystems/compiler/psi/semantics/proofs/mathematical/typing/strict_and_conversion.omg
 84 source/subsystems/compiler/psi/semantics/proofs/mathematical/typing/typing_and_conversion.omg
-52 source/subsystems/compiler/psi/semantics/proofs/membership_facts/analysis/membership_analysis.omg
-56 source/subsystems/compiler/psi/semantics/proofs/membership_facts/contracts/membership_contracts.omg
 84 source/subsystems/compiler/psi/semantics/proofs/membership_facts/inputs/membership_inputs.omg
-64 source/subsystems/compiler/psi/semantics/proofs/membership_facts/validation/membership_validation.omg
 80 source/subsystems/compiler/psi/semantics/references/completion/reference_completion.omg
 60 source/subsystems/compiler/psi/semantics/references/ends/reference_ends.omg
 68 source/subsystems/compiler/psi/semantics/references/loan-choices/loan_choices.omg
