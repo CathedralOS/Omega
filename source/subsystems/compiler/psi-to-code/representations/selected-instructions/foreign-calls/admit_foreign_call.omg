@@ -221,52 +221,35 @@ public machine admit_foreign_call(
     has_declaration: bool8,
     alternatives: @[MachineAlternative]
 ) -> AdmitResult {
-    match !target_accepted {
-        true -> err_result(NFC_ERR_UNSUPPORTED_TARGET),
-        false ->
-            match !digest32_eq(physical_identity, canonical_physical_identity) {
-                true -> err_result(NFC_ERR_NON_CANONICAL_PHYSICAL_MODEL),
-                false ->
-                    match kind.tag != KIND_NORMALIZED_FOREIGN_CALL {
-                        true -> err_result(NFC_ERR_INSTRUCTION_KIND_MISMATCH),
-                        false -> {
-                            let fixed_ok: bool8 = record.has_fixed_activation && record.fixed_activation_boundary == kind.boundary && record.callback_count == 0u64
-                                && record.fixed_matches_execution;
-                            let binding_ok: bool8 = record.boundary == kind.boundary && record.has_native_target && record.native_target == target
-                                && (record.has_import_locator || fixed_ok);
-                            match !binding_ok || operand_views.length != operand_accesses.length || !has_constraint || constraint_operands.length != operand_views.length {
-                                true -> err_result(NFC_ERR_OPERAND_VIEW_MISMATCH),
-                                false ->
-                                    match !operands_match(constraint_operands, operand_views, operand_accesses, 0u64) {
-                                        true -> err_result(NFC_ERR_OPERAND_VIEW_MISMATCH),
-                                        false ->
-                                            match !has_declaration {
-                                                true -> err_result(NFC_ERR_EFFECT_MISMATCH),
-                                                false ->
-                                                    match alternatives.length != 1u64 {
-                                                        true -> err_result(NFC_ERR_ALTERNATIVE_MISMATCH),
-                                                        false -> {
-                                                            let expected: MachineAlternative = alternatives[0u64];
-                                                            match alternative != expected.key {
-                                                                true -> err_result(NFC_ERR_ALTERNATIVE_MISMATCH),
-                                                                false ->
-                                                                    match !digest32_eq(effects_digest, @expected.encoded_effects_digest) {
-                                                                        true -> err_result(NFC_ERR_EFFECT_MISMATCH),
-                                                                        false -> AdmitResult {
-                                                                                status: NFC_OK,
-                                                                                boundary: kind.boundary,
-                                                                                ordinal: kind.ordinal
-                                                                            }
-                                                                    }
-                                                            }
-                                                        }
-                                                    }
-                                            }
-                                    }
+    transition {
+        !target_accepted -> err_result(NFC_ERR_UNSUPPORTED_TARGET),
+        !digest32_eq(physical_identity, canonical_physical_identity) -> err_result(NFC_ERR_NON_CANONICAL_PHYSICAL_MODEL),
+        kind.tag != KIND_NORMALIZED_FOREIGN_CALL -> err_result(NFC_ERR_INSTRUCTION_KIND_MISMATCH),
+        _ -> {
+            let fixed_ok: bool8 = record.has_fixed_activation && record.fixed_activation_boundary == kind.boundary && record.callback_count == 0u64
+                && record.fixed_matches_execution;
+            let binding_ok: bool8 = record.boundary == kind.boundary && record.has_native_target && record.native_target == target && (record.has_import_locator
+                || fixed_ok);
+            transition {
+                !binding_ok || operand_views.length != operand_accesses.length || !has_constraint || constraint_operands.length != operand_views.length ->
+                    err_result(NFC_ERR_OPERAND_VIEW_MISMATCH),
+                !operands_match(constraint_operands, operand_views, operand_accesses, 0u64) -> err_result(NFC_ERR_OPERAND_VIEW_MISMATCH),
+                !has_declaration -> err_result(NFC_ERR_EFFECT_MISMATCH),
+                alternatives.length != 1u64 -> err_result(NFC_ERR_ALTERNATIVE_MISMATCH),
+                _ -> {
+                    let expected: MachineAlternative = alternatives[0u64];
+                    transition {
+                        alternative != expected.key -> err_result(NFC_ERR_ALTERNATIVE_MISMATCH),
+                        !digest32_eq(effects_digest, @expected.encoded_effects_digest) -> err_result(NFC_ERR_EFFECT_MISMATCH),
+                        _ -> AdmitResult {
+                                status: NFC_OK,
+                                boundary: kind.boundary,
+                                ordinal: kind.ordinal
                             }
-                        }
                     }
+                }
             }
+        }
     }
 
     machine operands_match(

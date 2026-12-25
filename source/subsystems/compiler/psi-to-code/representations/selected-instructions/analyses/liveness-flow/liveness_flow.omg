@@ -528,57 +528,41 @@ machine accumulate_edges_loop(
                             let t_base: u64 = target * word_count;
                             match t_base <= entry_bits.length && word_count <= entry_bits.length - t_base && t_hi <= entry_bits.length - t_base {
                                 true -> {
-                                    match sub_start == sub_end || sub_start > sub_end || sub_end > edge_subs.length {
-                                        true -> {
-                                            or_words_loop(scratch_exit, entry_bits, t_base, t_hi, t_lo);
-                                            match t_lo < next_lo {
-                                                true -> {
-                                                    next_lo = t_lo;
-                                                },
-                                                false -> {}
-                                            };
-                                            match t_hi > next_hi {
-                                                true -> {
-                                                    next_hi = t_hi;
-                                                },
-                                                false -> {}
-                                            };
-                                        },
+                                    next_lo = match t_lo < next_lo {
+                                        true -> t_lo,
+                                        false -> next_lo
+                                    };
+                                    next_hi = match t_hi > next_hi {
+                                        true -> t_hi,
+                                        false -> next_hi
+                                    };
+                                    match sub_start < sub_end && sub_end <= edge_subs.length {
                                         false -> {
+                                            or_words_loop(scratch_exit, entry_bits, t_base, t_hi, t_lo);
+                                        },
+                                        true -> {
                                             set_param_bits_loop(scratch_param, word_count, edge_subs, sub_end, sub_start);
                                             or_masked_words_loop(scratch_exit, entry_bits, t_base, scratch_param, t_hi, t_lo);
-                                            match t_lo < next_lo {
-                                                true -> {
-                                                    next_lo = t_lo;
-                                                },
-                                                false -> {}
-                                            };
-                                            match t_hi > next_hi {
-                                                true -> {
-                                                    next_hi = t_hi;
-                                                },
-                                                false -> {}
-                                            };
                                             clear_param_bits_loop(scratch_param, word_count, edge_subs, sub_end, sub_start);
-                                            match next_lo <= word_count && next_hi <= word_count {
-                                                true -> {
-                                                    let sub_range: ExitRange = apply_sub_args_loop(
-                                                        scratch_exit,
-                                                        entry_bits,
-                                                        t_base,
-                                                        word_count,
-                                                        edge_subs,
-                                                        sub_end,
-                                                        sub_start,
-                                                        next_lo,
-                                                        next_hi
-                                                    );
-                                                    next_lo = sub_range.lo;
-                                                    next_hi = sub_range.hi;
-                                                },
-                                                false -> {}
-                                            };
                                         }
+                                    };
+                                    match sub_start < sub_end && sub_end <= edge_subs.length && next_lo <= word_count && next_hi <= word_count {
+                                        true -> {
+                                            let sub_range: ExitRange = apply_sub_args_loop(
+                                                scratch_exit,
+                                                entry_bits,
+                                                t_base,
+                                                word_count,
+                                                edge_subs,
+                                                sub_end,
+                                                sub_start,
+                                                next_lo,
+                                                next_hi
+                                            );
+                                            next_lo = sub_range.lo;
+                                            next_hi = sub_range.hi;
+                                        },
+                                        false -> {}
                                     };
                                 },
                                 false -> {}
@@ -1015,207 +999,202 @@ machine worklist_solve_loop(
         && q_head < block_count
         && q_len <= block_count
     terminates by budget {
-    transition (q_len == 0u64) {
-        true -> FlowSolveResult {
+    transition {
+        q_len == 0u64 -> FlowSolveResult {
                 status: FLOW_OK,
                 iterations: iterations,
                 first_bad_block: 0u64
             },
-        false -> {
-            transition (budget == 0u64) {
+        budget == 0u64 -> FlowSolveResult {
+                status: FLOW_ERR_WORKLIST_EXHAUSTED,
+                iterations: iterations,
+                first_bad_block: 0u64
+            },
+        _ -> {
+            let right: u64 = queue[q_head];
+            let next_head: u64 = match q_head + 1u64 == block_count {
+                true -> 0u64,
+                false -> q_head + 1u64
+            };
+            let after_pop_len: u64 = q_len - 1u64;
+            match right >= block_count {
                 true -> FlowSolveResult {
-                        status: FLOW_ERR_WORKLIST_EXHAUSTED,
+                        status: FLOW_ERR_INVALID_TARGET,
                         iterations: iterations,
-                        first_bad_block: 0u64
+                        first_bad_block: right
                     },
                 false -> {
-                    let right: u64 = queue[q_head];
-                    let next_head: u64 = match q_head + 1u64 == block_count {
-                        true -> 0u64,
-                        false -> q_head + 1u64
-                    };
-                    let after_pop_len: u64 = q_len - 1u64;
-                    match right >= block_count {
-                        true -> FlowSolveResult {
-                                status: FLOW_ERR_INVALID_TARGET,
+                    pending[right] = false;
+                    let e_start: u64 = edge_offsets[right] as u64;
+                    let e_end: u64 = edge_offsets[right + 1u64] as u64;
+                    let u_start: u64 = use_offsets[right] as u64;
+                    let u_end: u64 = use_offsets[right + 1u64] as u64;
+                    let k_start: u64 = kill_offsets[right] as u64;
+                    let k_end: u64 = kill_offsets[right + 1u64] as u64;
+                    let old_lo: u64 = entry_lo[right];
+                    let old_hi: u64 = entry_hi[right];
+                    let tr_use_lo: u64 = use_lo_arr[right];
+                    let tr_use_hi: u64 = use_hi_arr[right];
+                    mutable diff: u64 = 0u64;
+                    mutable u_exit: u64 = 0u64;
+                    let b_base: u64 = right * word_count;
+                    match b_base <= entry_bits.length && word_count <= entry_bits.length - b_base && u_start <= u_end && u_end <= use_words.length
+                            && k_start <= k_end && k_end <= kill_words.length && e_start <= e_end && e_end <= edge_targets.length && e_end < edge_sub_offsets.length {
+                        false -> FlowSolveResult {
+                                status: FLOW_ERR_CAPACITY_EXCEEDED,
                                 iterations: iterations,
                                 first_bad_block: right
                             },
-                        false -> {
-                            pending[right] = false;
-                            let e_start: u64 = edge_offsets[right] as u64;
-                            let e_end: u64 = edge_offsets[right + 1u64] as u64;
-                            let u_start: u64 = use_offsets[right] as u64;
-                            let u_end: u64 = use_offsets[right + 1u64] as u64;
-                            let k_start: u64 = kill_offsets[right] as u64;
-                            let k_end: u64 = kill_offsets[right + 1u64] as u64;
-                            let old_lo: u64 = entry_lo[right];
-                            let old_hi: u64 = entry_hi[right];
-                            let tr_use_lo: u64 = use_lo_arr[right];
-                            let tr_use_hi: u64 = use_hi_arr[right];
-                            mutable diff: u64 = 0u64;
-                            mutable u_exit: u64 = 0u64;
-                            let b_base: u64 = right * word_count;
-                            match b_base <= entry_bits.length && word_count <= entry_bits.length - b_base && u_start <= u_end && u_end <= use_words.length
-                                    && k_start <= k_end && k_end <= kill_words.length && e_start <= e_end && e_end <= edge_targets.length && e_end < edge_sub_offsets.length {
-                                false -> FlowSolveResult {
-                                        status: FLOW_ERR_CAPACITY_EXCEEDED,
-                                        iterations: iterations,
-                                        first_bad_block: right
-                                    },
+                        true -> {
+                            match e_start == e_end {
                                 true -> {
-                                    match e_start == e_end {
+                                    let lo: u64 = match tr_use_lo < old_lo {
+                                        true -> tr_use_lo,
+                                        false -> old_lo
+                                    };
+                                    let hi: u64 = match tr_use_hi > old_hi {
+                                        true -> tr_use_hi,
+                                        false -> old_hi
+                                    };
+                                    let tr_u: TransferResult = match lo < hi && hi <= word_count && hi <= entry_bits.length - b_base {
                                         true -> {
-                                            let lo: u64 = match tr_use_lo < old_lo {
-                                                true -> tr_use_lo,
-                                                false -> old_lo
+                                            let ui: u64 = advance_sparse_cursor(use_words, u_end, lo, u_start);
+                                            let d: u64 = apply_uses_only_loop(entry_bits, b_base, use_words, u_end, ui, hi, lo, 0u64);
+                                            let new_lo: u64 = trim_lo_loop(entry_bits, b_base, hi, lo);
+                                            let out_lo: u64 = match new_lo == hi {
+                                                true -> word_count,
+                                                false -> new_lo
                                             };
-                                            let hi: u64 = match tr_use_hi > old_hi {
-                                                true -> tr_use_hi,
-                                                false -> old_hi
+                                            let out_hi: u64 = match new_lo == hi {
+                                                true -> 0u64,
+                                                false -> trim_hi_loop(entry_bits, b_base, new_lo, hi)
                                             };
-                                            match lo < hi && hi <= word_count && hi <= entry_bits.length - b_base {
-                                                true -> {
-                                                    let ui: u64 = advance_sparse_cursor(use_words, u_end, lo, u_start);
-                                                    diff = apply_uses_only_loop(entry_bits, b_base, use_words, u_end, ui, hi, lo, 0u64);
-                                                    let new_lo: u64 = trim_lo_loop(entry_bits, b_base, hi, lo);
-                                                    match new_lo == hi {
-                                                        true -> {
-                                                            entry_lo[right] = word_count;
-                                                            entry_hi[right] = 0u64;
-                                                        },
-                                                        false -> {
-                                                            entry_lo[right] = new_lo;
-                                                            entry_hi[right] = trim_hi_loop(entry_bits, b_base, new_lo, hi);
-                                                        }
-                                                    };
-                                                },
-                                                false -> {}
-                                            };
+                                            TransferResult { diff: d, new_lo: out_lo, new_hi: out_hi }
                                         },
-                                        false -> {
-                                            let range: ExitRange = accumulate_edges_loop(
-                                                edge_targets,
-                                                edge_sub_offsets,
-                                                edge_subs,
-                                                entry_bits,
-                                                entry_lo,
-                                                entry_hi,
-                                                unit_entry,
-                                                block_count,
-                                                word_count,
-                                                e_end,
-                                                e_start,
-                                                word_count,
-                                                0u64,
-                                                0u64,
-                                                scratch_exit,
-                                                scratch_param
-                                            );
-                                            u_exit = range.unit_exit_mask;
-                                            let lo1: u64 = match tr_use_lo < range.lo {
-                                                true -> tr_use_lo,
-                                                false -> range.lo
-                                            };
-                                            let lo: u64 = match old_lo < lo1 {
-                                                true -> old_lo,
-                                                false -> lo1
-                                            };
-                                            let hi1: u64 = match tr_use_hi > range.hi {
-                                                true -> tr_use_hi,
-                                                false -> range.hi
-                                            };
-                                            let hi: u64 = match old_hi > hi1 {
-                                                true -> old_hi,
-                                                false -> hi1
-                                            };
-                                            match lo < hi && hi <= word_count && hi <= entry_bits.length - b_base && hi <= scratch_exit.length {
-                                                true -> {
-                                                    let tr: TransferResult = apply_transfer_range(
-                                                        entry_bits,
-                                                        b_base,
-                                                        scratch_exit,
-                                                        0u64,
-                                                        kill_words,
-                                                        k_start,
-                                                        k_end,
-                                                        use_words,
-                                                        u_start,
-                                                        u_end,
-                                                        lo,
-                                                        hi,
-                                                        word_count
-                                                    );
-                                                    diff = tr.diff;
-                                                    entry_lo[right] = tr.new_lo;
-                                                    entry_hi[right] = tr.new_hi;
-                                                },
-                                                false -> {}
-                                            };
-                                            match range.lo < range.hi && range.hi <= word_count && range.hi <= scratch_exit.length {
-                                                true -> {
-                                                    zero_words_loop(scratch_exit, range.hi, range.lo);
-                                                },
-                                                false -> {}
-                                            };
-                                        }
+                                        false -> TransferResult { diff: 0u64, new_lo: old_lo, new_hi: old_hi }
                                     };
-                                    let u_entry: u64 = (u_exit & (~unit_kills[right])) | unit_uses[right];
-                                    let changed: bool8 = diff != 0u64 || unit_entry[right] != u_entry;
-                                    unit_entry[right] = u_entry;
-                                    unit_exit[right] = u_exit;
-                                    let next_len: u64 = match changed {
-                                        true -> {
-                                            let p_start: u64 = pred_offsets[right] as u64;
-                                            let p_end: u64 = pred_offsets[right + 1u64] as u64;
-                                            let q_tail: u64 = match after_pop_len < block_count - next_head {
-                                                true -> next_head + after_pop_len,
-                                                false -> after_pop_len - (block_count - next_head)
-                                            };
-                                            match p_start <= p_end && p_end <= pred_entries.length && q_tail < block_count && q_tail < queue.length {
-                                                true -> enqueue_preds_loop(pred_entries, p_end, p_start, block_count, pending, queue, q_tail, after_pop_len),
-                                                false -> after_pop_len
-                                            }
-                                        },
-                                        false -> after_pop_len
-                                    };
-                                    let next_iters: u64 = match iterations < 1000000000u64 {
-                                        true -> iterations + 1u64,
-                                        false -> iterations
-                                    };
-                                    worklist_solve_loop(
-                                        block_count,
-                                        word_count,
-                                        edge_offsets,
+                                    diff = tr_u.diff;
+                                    entry_lo[right] = tr_u.new_lo;
+                                    entry_hi[right] = tr_u.new_hi;
+                                },
+                                false -> {
+                                    let range: ExitRange = accumulate_edges_loop(
                                         edge_targets,
                                         edge_sub_offsets,
                                         edge_subs,
-                                        pred_offsets,
-                                        pred_entries,
-                                        use_offsets,
-                                        use_words,
-                                        kill_offsets,
-                                        kill_words,
-                                        use_lo_arr,
-                                        use_hi_arr,
-                                        unit_uses,
-                                        unit_kills,
                                         entry_bits,
                                         entry_lo,
                                         entry_hi,
                                         unit_entry,
-                                        unit_exit,
+                                        block_count,
+                                        word_count,
+                                        e_end,
+                                        e_start,
+                                        word_count,
+                                        0u64,
+                                        0u64,
                                         scratch_exit,
-                                        scratch_param,
-                                        pending,
-                                        queue,
-                                        next_head,
-                                        next_len,
-                                        next_iters,
-                                        budget - 1u64
-                                    )
+                                        scratch_param
+                                    );
+                                    u_exit = range.unit_exit_mask;
+                                    let lo1: u64 = match tr_use_lo < range.lo {
+                                        true -> tr_use_lo,
+                                        false -> range.lo
+                                    };
+                                    let lo: u64 = match old_lo < lo1 {
+                                        true -> old_lo,
+                                        false -> lo1
+                                    };
+                                    let hi1: u64 = match tr_use_hi > range.hi {
+                                        true -> tr_use_hi,
+                                        false -> range.hi
+                                    };
+                                    let hi: u64 = match old_hi > hi1 {
+                                        true -> old_hi,
+                                        false -> hi1
+                                    };
+                                    let tr: TransferResult = match lo < hi && hi <= word_count && hi <= entry_bits.length - b_base && hi <= scratch_exit.length {
+                                        true ->
+                                            apply_transfer_range(
+                                                entry_bits,
+                                                b_base,
+                                                scratch_exit,
+                                                0u64,
+                                                kill_words,
+                                                k_start,
+                                                k_end,
+                                                use_words,
+                                                u_start,
+                                                u_end,
+                                                lo,
+                                                hi,
+                                                word_count
+                                            ),
+                                        false -> TransferResult { diff: 0u64, new_lo: old_lo, new_hi: old_hi }
+                                    };
+                                    diff = tr.diff;
+                                    entry_lo[right] = tr.new_lo;
+                                    entry_hi[right] = tr.new_hi;
+                                    match range.lo < range.hi && range.hi <= word_count && range.hi <= scratch_exit.length {
+                                        true -> zero_words_loop(scratch_exit, range.hi, range.lo),
+                                        false -> {}
+                                    };
                                 }
-                            }
+                            };
+                            let u_entry: u64 = (u_exit & (~unit_kills[right])) | unit_uses[right];
+                            let changed: bool8 = diff != 0u64 || unit_entry[right] != u_entry;
+                            unit_entry[right] = u_entry;
+                            unit_exit[right] = u_exit;
+                            let next_len: u64 = match changed {
+                                true -> {
+                                    let p_start: u64 = pred_offsets[right] as u64;
+                                    let p_end: u64 = pred_offsets[right + 1u64] as u64;
+                                    let q_tail: u64 = match after_pop_len < block_count - next_head {
+                                        true -> next_head + after_pop_len,
+                                        false -> after_pop_len - (block_count - next_head)
+                                    };
+                                    match p_start <= p_end && p_end <= pred_entries.length && q_tail < block_count && q_tail < queue.length {
+                                        true -> enqueue_preds_loop(pred_entries, p_end, p_start, block_count, pending, queue, q_tail, after_pop_len),
+                                        false -> after_pop_len
+                                    }
+                                },
+                                false -> after_pop_len
+                            };
+                            let next_iters: u64 = match iterations < 1000000000u64 {
+                                true -> iterations + 1u64,
+                                false -> iterations
+                            };
+                            worklist_solve_loop(
+                                block_count,
+                                word_count,
+                                edge_offsets,
+                                edge_targets,
+                                edge_sub_offsets,
+                                edge_subs,
+                                pred_offsets,
+                                pred_entries,
+                                use_offsets,
+                                use_words,
+                                kill_offsets,
+                                kill_words,
+                                use_lo_arr,
+                                use_hi_arr,
+                                unit_uses,
+                                unit_kills,
+                                entry_bits,
+                                entry_lo,
+                                entry_hi,
+                                unit_entry,
+                                unit_exit,
+                                scratch_exit,
+                                scratch_param,
+                                pending,
+                                queue,
+                                next_head,
+                                next_len,
+                                next_iters,
+                                budget - 1u64
+                            )
                         }
                     }
                 }
@@ -1562,89 +1541,50 @@ machine sorted_unit_union_diff_loop(
         true -> {
             let ev: u16 = exit_units[ei];
             let kv: u16 = kills[ki];
-            match kv < ev {
-                true -> sorted_unit_union_diff_loop(exit_units, exit_len, ei, kills, kill_len, ki + 1u64, uses, use_len, ui, out, out_len),
-                false -> {
-                    match kv == ev {
-                        true -> sorted_unit_union_diff_loop(exit_units, exit_len, ei + 1u64, kills, kill_len, ki + 1u64, uses, use_len, ui, out, out_len),
-                        false -> {
-                            match ui < use_len {
+            transition {
+                kv < ev -> sorted_unit_union_diff_loop(exit_units, exit_len, ei, kills, kill_len, ki + 1u64, uses, use_len, ui, out, out_len),
+                kv == ev -> sorted_unit_union_diff_loop(exit_units, exit_len, ei + 1u64, kills, kill_len, ki + 1u64, uses, use_len, ui, out, out_len),
+                ui < use_len -> {
+                    let uv: u16 = uses[ui];
+                    match out_len < out.length {
+                        false -> SortedUnitUnionResult { ok: false, len: out_len },
+                        true ->
+                            match uv < ev {
                                 true -> {
-                                    let uv: u16 = uses[ui];
-                                    match uv < ev {
-                                        true -> {
-                                            match out_len < out.length {
-                                                true -> {
-                                                    out[out_len] = uv;
-                                                    sorted_unit_union_diff_loop(
-                                                        exit_units,
-                                                        exit_len,
-                                                        ei,
-                                                        kills,
-                                                        kill_len,
-                                                        ki,
-                                                        uses,
-                                                        use_len,
-                                                        ui + 1u64,
-                                                        out,
-                                                        out_len + 1u64
-                                                    )
-                                                },
-                                                false -> SortedUnitUnionResult { ok: false, len: out_len }
-                                            }
-                                        },
-                                        false -> {
-                                            let next_ui: u64 = match uv == ev {
-                                                true -> ui + 1u64,
-                                                false -> ui
-                                            };
-                                            match out_len < out.length {
-                                                true -> {
-                                                    out[out_len] = ev;
-                                                    sorted_unit_union_diff_loop(
-                                                        exit_units,
-                                                        exit_len,
-                                                        ei + 1u64,
-                                                        kills,
-                                                        kill_len,
-                                                        ki,
-                                                        uses,
-                                                        use_len,
-                                                        next_ui,
-                                                        out,
-                                                        out_len + 1u64
-                                                    )
-                                                },
-                                                false -> SortedUnitUnionResult { ok: false, len: out_len }
-                                            }
-                                        }
-                                    }
+                                    out[out_len] = uv;
+                                    sorted_unit_union_diff_loop(exit_units, exit_len, ei, kills, kill_len, ki, uses, use_len, ui + 1u64, out, out_len + 1u64)
                                 },
                                 false -> {
-                                    match out_len < out.length {
-                                        true -> {
-                                            out[out_len] = ev;
-                                            sorted_unit_union_diff_loop(
-                                                exit_units,
-                                                exit_len,
-                                                ei + 1u64,
-                                                kills,
-                                                kill_len,
-                                                ki,
-                                                uses,
-                                                use_len,
-                                                ui,
-                                                out,
-                                                out_len + 1u64
-                                            )
-                                        },
-                                        false -> SortedUnitUnionResult { ok: false, len: out_len }
-                                    }
+                                    let next_ui: u64 = match uv == ev {
+                                        true -> ui + 1u64,
+                                        false -> ui
+                                    };
+                                    out[out_len] = ev;
+                                    sorted_unit_union_diff_loop(
+                                        exit_units,
+                                        exit_len,
+                                        ei + 1u64,
+                                        kills,
+                                        kill_len,
+                                        ki,
+                                        uses,
+                                        use_len,
+                                        next_ui,
+                                        out,
+                                        out_len + 1u64
+                                    )
                                 }
                             }
+                    }
+                },
+                _ ->
+                    match out_len < out.length {
+                        false -> SortedUnitUnionResult { ok: false, len: out_len },
+                        true -> {
+                            out[out_len] = ev;
+                            sorted_unit_union_diff_loop(exit_units, exit_len, ei + 1u64, kills, kill_len, ki, uses, use_len, ui, out, out_len + 1u64)
                         }
                     }
-                }
             }
         },
         false -> {
