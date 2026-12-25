@@ -1962,6 +1962,31 @@ impl<'a> Remapper<'a> {
                 source: self.map_structural_arg(source),
                 correspondence: correspondence.clone(),
             },
+            AbstractOperation::BoundaryCall {
+                psi_operation,
+                boundary,
+                arguments,
+                structural_arguments,
+                result: AbstractBoundaryResult::Structural(result),
+                suspension_crossing: None,
+                completion_claim_sources,
+                completion_receipts,
+            } => AbstractOperation::BoundaryCall {
+                psi_operation: self.map_op(*psi_operation),
+                boundary: *boundary,
+                arguments: arguments
+                    .iter()
+                    .map(|argument| self.map_value(*argument))
+                    .collect(),
+                structural_arguments: structural_arguments
+                    .iter()
+                    .map(|argument| self.map_structural_arg(argument))
+                    .collect(),
+                result: AbstractBoundaryResult::Structural(self.map_op_result(result)),
+                suspension_crossing: None,
+                completion_claim_sources: completion_claim_sources.clone(),
+                completion_receipts: completion_receipts.clone(),
+            },
             AbstractOperation::BorrowAt {
                 psi_operation,
                 result,

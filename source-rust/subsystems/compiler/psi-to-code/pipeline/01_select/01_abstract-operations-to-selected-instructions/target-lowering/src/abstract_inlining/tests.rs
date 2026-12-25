@@ -292,95 +292,105 @@ fn call_site_rejects_runtime_index_caller_path_and_canonical_view_scalar_read() 
 }
 
 #[test]
-fn inline_budget_rejects_large_callee_local_frames() {
-    let u32_ty = test_support::ty(1);
-    let buf_ty = test_support::ty(2);
-    let make_place_fact =
-        |place_id: u64, ty: StructuralTypeId, byte_size: u32, escapes_address: bool| {
-            abstract_operations::PlaceFact {
-                place: test_support::place(place_id),
-                structural_type: ty,
-                byte_size,
-                alignment: 8,
-                reg_class: abstract_operations::PlaceRegisterClass::Aggregate,
-                escapes_address,
-            }
-        };
-    let make_callee = |params: Vec<StructuralParameterDeclaration>,
-                       place_facts: Vec<abstract_operations::PlaceFact>,
-                       is_simd: bool| {
-        let mut ops = Vec::new();
-        if is_simd {
-            ops.push(AbstractOperation::IntegerBitOp {
-                psi_operation: test_support::op(1),
-                result: test_support::val(2),
-                scalar_type: test_support::u32_type(),
-                operation: semantic_vocabulary::ScalarBitOperation::CountOnes,
-                operand: test_support::val(1),
-            });
-        }
-        ops.push(AbstractOperation::ReturnUnit {
-            psi_edge: test_support::edge(1),
-            cleanup_actions: Vec::new(),
-        });
-        let mut function =
-            test_support::function_with_body(params, vec![test_support::entry(1, ops)]);
-        function.place_facts = place_facts;
-        function
-    };
-
-    // Negative: tiny 1-block cold fallback with a 64 KiB local buffer must NOT inline
-    // under either `FullAcyclic` or `SimdLeavesOnly`.
-    let fallback_64k = make_callee(
-        Vec::new(),
-        vec![make_place_fact(1, buf_ty, 65_536, false)],
-        true,
-    );
-    let mut facts = CalleeInlineFacts::default();
-    assert!(!facts.within_budget(&fallback_64k, 1, InlineMode::FullAcyclic, 4, 0));
-    assert!(!facts.within_budget(&fallback_64k, 1, InlineMode::SimdLeavesOnly, 4, 0));
-    assert_eq!(facts.local_frame_bytes(&fallback_64k), 65_536);
-
-    // Boundary: 4096 B passes, 4097 B fails.
-    let at_limit = make_callee(
-        Vec::new(),
-        vec![make_place_fact(1, buf_ty, 4_096, false)],
-        false,
-    );
-    assert!(CalleeInlineFacts::default().within_budget(
-        &at_limit,
-        1,
-        InlineMode::FullAcyclic,
-        4,
-        0
-    ));
-    let over_limit = make_callee(
-        Vec::new(),
-        vec![make_place_fact(1, buf_ty, 4_097, false)],
-        false,
-    );
-    assert!(!CalleeInlineFacts::default().within_budget(
-        &over_limit,
-        1,
-        InlineMode::FullAcyclic,
-        4,
-        0
-    ));
-
-    // Positive: a 64 KiB borrowed parameter does NOT count as callee local frame growth.
-    let mut borrowed_param = test_support::parameter_at(10, buf_ty);
-    borrowed_param.access = StructuralAccess::SharedBorrow;
-    let borrows_large = make_callee(
-        vec![borrowed_param],
-        vec![
-            make_place_fact(10, buf_ty, 65_536, true),
-            make_place_fact(11, u32_ty, 64, false),
+fn inline_budget_counts_padded_record_array_locals_but_excludes_parameters() {
+    let mut names = terminal_psi::TerminalIdentityTableBuilder::default();
+    let record = test_support::ty(1);
+    let array = test_support::ty(2);
+    let scalar = ScalarType::Integer(test_support::u32_type());
+    let mut row = primitive_decl(&mut names, record, scalar);
+    row.shape = StructuralTypeShape::Record {
+        fields: vec![
+            test_support::scalar_field(1, names.intern("offset"), test_support::u64_type()),
+            test_support::scalar_field(2, names.intern("length"), test_support::u32_type()),
         ],
-        false,
-    );
-    let mut borrow_facts = CalleeInlineFacts::default();
-    assert_eq!(borrow_facts.local_frame_bytes(&borrows_large), 64);
-    assert!(borrow_facts.within_budget(&borrows_large, 1, InlineMode::FullAcyclic, 4, 0));
+        storage: terminal_psi::StructuralRecordStorage::Packed,
+    };
+    // Tail padding makes each row 16 bytes. Exercise both the 4 KiB frame
+    // ceiling and the smaller repeated-site limit with real place facts.
+    for (count, single, repeated) in [
+        (2, true, true),
+        (32, true, true),
+        (33, true, false),
+        (256, true, false),
+        (257, false, false),
+        (65_536, false, false),
+        (u64::MAX, false, false),
+    ] {
+        let mut buffer = primitive_decl(&mut names, array, scalar);
+        buffer.shape = StructuralTypeShape::FixedArray {
+            element: record,
+            length: terminal_psi::ArrayExtent::Literal(count),
+        };
+        let byte = test_support::ty(3);
+        let byte_scalar =
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 8)
+                .unwrap();
+        let types = [
+            row.clone(),
+            buffer,
+            primitive_decl(&mut names, byte, ScalarType::Integer(byte_scalar)),
+        ];
+        let layouts = StructuralLayoutResolver::new(&types).unwrap();
+        let mut callee = test_support::function_with_body(
+            vec![test_support::parameter_at(1, array)],
+            vec![test_support::entry(
+                1,
+                vec![
+                    AbstractOperation::EstablishStructuralLocal {
+                        psi_operation: test_support::op(1),
+                        result: test_support::structural_result(test_support::place(2), array),
+                    },
+                    AbstractOperation::ReturnUnit {
+                        psi_edge: test_support::edge(1),
+                        cleanup_actions: Vec::new(),
+                    },
+                ],
+            )],
+        );
+        callee.place_facts = compute_function_place_facts(&callee, &types);
+        let mut facts = CalleeInlineFacts::default();
+        assert_eq!(
+            facts.local_frame_bytes(&callee, &layouts),
+            count.saturating_mul(16)
+        );
+        for (sites, eligible) in [(1, single), (2, repeated)] {
+            assert_eq!(
+                facts.within_budget(&callee, &layouts, sites, InlineMode::FullAcyclic, 4, 0),
+                eligible,
+                "rows={count}, sites={sites}"
+            );
+        }
+        if count == 256 {
+            // A further one-byte temporary crosses the exact frame limit,
+            // even when the array alone fits the local storage budget.
+            let operations = &mut callee.blocks[0].operations;
+            let terminator = operations.pop().unwrap();
+            operations.push(AbstractOperation::EstablishPrimitiveLocal {
+                psi_operation: test_support::op(2),
+                result: test_support::structural_result(test_support::place(3), byte),
+                value: AbstractResult {
+                    value: test_support::val(1),
+                    scalar_type: ScalarType::Integer(byte_scalar),
+                },
+                range_obligation: None,
+            });
+            operations.push(terminator);
+            callee.place_facts = compute_function_place_facts(&callee, &types);
+            assert_eq!(callee_local_frame_bytes(&callee, &layouts), 4097);
+            assert!(!CalleeInlineFacts::default().within_budget(
+                &callee,
+                &layouts,
+                1,
+                InlineMode::FullAcyclic,
+                4,
+                0,
+            ));
+            continue;
+        }
+        callee.blocks[0].operations.remove(0);
+        callee.place_facts = compute_function_place_facts(&callee, &types);
+        assert_eq!(callee_local_frame_bytes(&callee, &layouts), 0);
+    }
 }
 
 #[test]
@@ -936,77 +946,261 @@ fn indexed_shared_borrow_packed_leaf_materializes_copy_and_fails_closed() {
 }
 
 #[test]
-fn callee_containing_borrow_at_is_refused_from_abstract_inlining() {
+fn counted_slice_inlining_preserves_address_count_access_and_origin() {
     let mut names = terminal_psi::TerminalIdentityTableBuilder::default();
-    let elem_ty = test_support::ty(1);
-    let ref_ty = test_support::ty(2);
-    let types = vec![
-        primitive_decl(
-            &mut names,
-            elem_ty,
-            semantic_vocabulary::ScalarType::Integer(test_support::u32_type()),
-        ),
-        StructuralTypeDeclaration {
-            declaration_identity: Default::default(),
-            quotient_carrier: None,
-            id: ref_ty,
-            identity: names.intern("ref_u32"),
-            owns_linear_claim: false,
-            multiplicity: terminal_psi::StructuralMultiplicity::Affine,
-            no_code_affine_cleanup: false,
-            descriptor_cleanup: false,
-            has_erased_lifetimes: false,
-            nominal_cleanup: None,
-            scalar_restriction: None,
-            requires: Vec::new(),
-            shape: StructuralTypeShape::Reference {
-                access: StructuralAccess::SharedBorrow,
-                referent: elem_ty,
-            },
-        },
-    ];
+    let element = test_support::ty(1);
+    let view = test_support::ty(2);
+    let reference = test_support::ty(3);
+    let address = ScalarType::Integer(semantic_vocabulary::IntegerType::address(64).unwrap());
+    let count = ScalarType::Integer(test_support::u64_type());
+    for access in [
+        StructuralAccess::SharedBorrow,
+        StructuralAccess::MutableBorrow,
+    ] {
+        let types = [
+            primitive_decl(
+                &mut names,
+                element,
+                ScalarType::Integer(test_support::u32_type()),
+            ),
+            element_view_decl(&mut names, view, element, Some(access)),
+            test_support::reference_type(3, names.intern("reference"), element),
+        ];
+        let source = test_support::place(2);
+        let make_wrapper = |result_type, element_count| {
+            let mut wrapper = test_support::function_with_body(
+                Vec::new(),
+                vec![test_support::entry(
+                    1,
+                    vec![
+                        AbstractOperation::BorrowAt {
+                            psi_operation: test_support::op(1),
+                            result: test_support::structural_result(source, result_type),
+                            address: test_support::val(1),
+                            element_count,
+                        },
+                        AbstractOperation::ReturnStructural {
+                            psi_edge: test_support::edge(1),
+                            source,
+                            returned_claims: Vec::new(),
+                            trivial_affine_locals: Vec::new(),
+                            cleanup_actions: Vec::new(),
+                        },
+                    ],
+                )],
+            );
+            wrapper.parameters = vec![
+                AbstractParameter {
+                    value: test_support::val(1),
+                    scalar_type: address,
+                },
+                AbstractParameter {
+                    value: test_support::val(2),
+                    scalar_type: count,
+                },
+            ];
+            wrapper.result =
+                AbstractFunctionResult::Structural(terminal_psi::StructuralResultDeclaration {
+                    place: test_support::place(3),
+                    structural_type: result_type,
+                    multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                    qualifications: Vec::new(),
+                    projected_qualifications: Vec::new(),
+                    reference_sources: Vec::new(),
+                });
+            wrapper
+        };
+        let eligible = |callee: &AbstractFunction| {
+            compatibility::callee_is_sound_to_inline(callee, None, &DenseIdMap::new(), &types)
+        };
+        let length = Some(test_support::val(2));
+        assert!(!eligible(&make_wrapper(reference, None)));
+        assert!(!eligible(&make_wrapper(reference, length)));
+        assert!(!eligible(&make_wrapper(view, None)));
+        assert!(!eligible(&make_wrapper(test_support::ty(4), length)));
 
-    let plain_callee = test_support::function_with_body(
-        Vec::new(),
-        vec![test_support::entry(
-            1,
-            vec![AbstractOperation::ReturnUnit {
-                psi_edge: test_support::edge(1),
-                cleanup_actions: Vec::new(),
-            }],
-        )],
-    );
-    assert!(
-        compatibility::callee_is_sound_to_inline_with_optional_facts(&plain_callee, None, &types)
-    );
-
-    for element_count in [None, Some(test_support::val(2))] {
-        let borrow_callee = test_support::function_with_body(
+        let wrapper = make_wrapper(view, length);
+        assert!(eligible(&wrapper));
+        let destination = test_support::structural_result(test_support::place(20), view);
+        let mut caller = test_support::function_with_body(
             Vec::new(),
             vec![test_support::entry(
                 1,
                 vec![
-                    AbstractOperation::BorrowAt {
-                        psi_operation: test_support::op(1),
-                        result: test_support::structural_result(test_support::place(2), ref_ty),
-                        address: test_support::val(1),
-                        element_count,
+                    AbstractOperation::CallStructural {
+                        psi_operation: test_support::op(50),
+                        callee: AbstractCallTarget::Machine(wrapper.machine),
+                        arguments: vec![test_support::val(12), test_support::val(11)],
+                        structural_arguments: Vec::new(),
+                        claim_transfers: Vec::new(),
+                        opening: None,
+                        suspension_crossing: None,
+                        requirement_obligations: Vec::new(),
+                        crash_continuations: Vec::new(),
+                        result: AbstractStructuralCallResult::Structural {
+                            result: destination.clone(),
+                            selected_evidence: Vec::new(),
+                        },
                     },
                     AbstractOperation::ReturnUnit {
-                        psi_edge: test_support::edge(1),
+                        psi_edge: test_support::edge(50),
                         cleanup_actions: Vec::new(),
                     },
                 ],
             )],
         );
+        caller.machine = MachineId::new(2).unwrap();
+        caller.parameters = vec![
+            AbstractParameter {
+                value: test_support::val(11),
+                scalar_type: count,
+            },
+            AbstractParameter {
+                value: test_support::val(12),
+                scalar_type: address,
+            },
+        ];
         assert!(
-            !compatibility::callee_is_sound_to_inline_with_optional_facts(
-                &borrow_callee,
-                None,
-                &types
-            ),
-            "BorrowAt(element_count={element_count:?}) must block abstract inlining because native_roots are keyed on un-inlined machine operations"
+            !eligible(&caller),
+            "the nested borrowed call still needs its origins"
         );
+        let mut allocator = IdAllocator::from_function(&caller);
+        let mut roots = DenseIdMap::new();
+        assert!(call_site_arguments_compatible(
+            &wrapper,
+            &[],
+            Some(destination.multiplicity),
+            &roots,
+            &types
+        ));
+        assert!(
+            inline_call_site(
+                &mut caller,
+                0,
+                0,
+                &wrapper,
+                &mut roots,
+                &types,
+                &mut allocator
+            )
+            .is_some()
+        );
+        let [
+            AbstractOperation::BorrowAt {
+                psi_operation,
+                result,
+                address,
+                element_count,
+            },
+            AbstractOperation::ReturnUnit { .. },
+        ] = caller.blocks[0].operations.as_slice()
+        else {
+            panic!("expected the counted borrow to replace the call");
+        };
+        assert!(eligible(&caller));
+        assert_eq!(result, &destination);
+        assert_eq!(*address, test_support::val(12));
+        assert_eq!(*element_count, Some(test_support::val(11)));
+        assert_eq!(
+            caller
+                .inlined_origins
+                .resolve_operation(caller.machine, *psi_operation),
+            (wrapper.machine, test_support::op(1))
+        );
+    }
+}
+
+#[test]
+fn only_sealed_resident_slice_projections_with_matching_custody_can_inline() {
+    use StructuralAccess::{MutableBorrow, SharedBorrow};
+    use terminal_psi::CheckedBoundaryExecution::{CoreResident, Provider};
+
+    assert_eq!(compatibility::resident_slice_access(Provider), None);
+    assert_eq!(
+        compatibility::resident_slice_access(CoreResident(CoreResidentOperation::BorrowShared)),
+        None
+    );
+    let mut names = terminal_psi::TerminalIdentityTableBuilder::default();
+    let element = test_support::ty(1);
+    let view = test_support::ty(2);
+    let boundary = BoundaryMachineId::new(1).unwrap();
+    for (operation, access, other_access) in [
+        (
+            CoreResidentOperation::BorrowSlice,
+            SharedBorrow,
+            MutableBorrow,
+        ),
+        (
+            CoreResidentOperation::BorrowSliceMut,
+            MutableBorrow,
+            SharedBorrow,
+        ),
+    ] {
+        let types = [
+            primitive_decl(
+                &mut names,
+                element,
+                ScalarType::Integer(test_support::u64_type()),
+            ),
+            element_view_decl(&mut names, view, element, Some(access)),
+        ];
+        let mut projections = DenseIdMap::new();
+        let projection = compatibility::resident_slice_access(CoreResident(operation)).unwrap();
+        assert_eq!(projection, access);
+        projections.insert(boundary, projection);
+        let mut parameter = test_support::parameter_at(1, element);
+        parameter.access = access;
+        let source = test_support::place(2);
+        let wrapper = test_support::function_with_body(
+            vec![parameter],
+            vec![test_support::entry(
+                1,
+                vec![
+                    AbstractOperation::BoundaryCall {
+                        psi_operation: test_support::op(1),
+                        boundary,
+                        arguments: [1, 2, 1, 3, 2].map(test_support::val).to_vec(),
+                        structural_arguments: vec![StructuralArgument {
+                            place: test_support::place(1),
+                            path: Vec::new(),
+                            access,
+                        }],
+                        result: AbstractBoundaryResult::Structural(
+                            test_support::structural_result(source, view),
+                        ),
+                        suspension_crossing: None,
+                        completion_claim_sources: Vec::new(),
+                        completion_receipts: Vec::new(),
+                    },
+                    AbstractOperation::ReturnStructural {
+                        psi_edge: test_support::edge(1),
+                        source,
+                        returned_claims: Vec::new(),
+                        trivial_affine_locals: Vec::new(),
+                        cleanup_actions: Vec::new(),
+                    },
+                ],
+            )],
+        );
+        assert!(compatibility::callee_is_sound_to_inline(
+            &wrapper,
+            None,
+            &projections,
+            &types
+        ));
+        assert!(!compatibility::callee_is_sound_to_inline(
+            &wrapper,
+            None,
+            &DenseIdMap::new(),
+            &types
+        ));
+        projections.insert(boundary, other_access);
+        assert!(!compatibility::callee_is_sound_to_inline(
+            &wrapper,
+            None,
+            &projections,
+            &types
+        ));
     }
 }
 
