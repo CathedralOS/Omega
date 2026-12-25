@@ -387,6 +387,31 @@ public machine create_unique_temporary_directory(
     directory_buffer
 }
 
+machine create_parent_directory(
+    full_slice: @[u8]
+) -> bool8
+    blocks?
+    crashes? Trap
+    terminates?
+    reaches |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery {
+    let parent_span: |runtime|::TextSpan = |runtime|::path_parent_separator_span(full_slice);
+    let safe_parent_offset: u64 = |byte_buffers|::min_u64(parent_span.offset, full_slice.length);
+    let safe_parent_length: u64 = |byte_buffers|::min_u64(parent_span.length, full_slice.length - safe_parent_offset);
+    let parent_slice: @[u8] = @full_slice[safe_parent_offset..(safe_parent_offset + safe_parent_length)];
+    transition parent_slice.length > 0u64 {
+        false -> true,
+        true ->
+            match |byte_observation|::no_nul(parent_slice) {
+                false -> false,
+                true ->
+                    match blocks? |filesystem|::Filesystem::create_dir_all(parent_slice as + |filesystem_host|::Path) {
+                        |filesystem|::UnitResult::Ok -> true,
+                        |filesystem|::UnitResult::Error { kind as _ } -> false
+                    }
+            }
+    }
+}
+
 public machine write_relative_file(
     root: @[u8],
     relative_path: @[u8],
@@ -414,23 +439,7 @@ public machine write_relative_file(
     };
     let full_backing: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
     let full_slice: @[u8] = @full_backing[0..|byte_buffers|::min_u64(full_path.length, full_backing.length)];
-    let parent_span: |runtime|::TextSpan = |runtime|::path_parent_separator_span(full_slice);
-    let safe_parent_offset: u64 = |byte_buffers|::min_u64(parent_span.offset, full_slice.length);
-    let safe_parent_length: u64 = |byte_buffers|::min_u64(parent_span.length, full_slice.length - safe_parent_offset);
-    let parent_slice: @[u8] = @full_slice[safe_parent_offset..(safe_parent_offset + safe_parent_length)];
-    let directory_created: bool8 = match parent_slice.length > 0u64 {
-        false -> true,
-        true ->
-            match |byte_observation|::no_nul(parent_slice) {
-                false -> false,
-                true ->
-                    match blocks? |filesystem|::Filesystem::create_dir_all(parent_slice as + |filesystem_host|::Path) {
-                        |filesystem|::UnitResult::Ok -> true,
-                        |filesystem|::UnitResult::Error { kind as _ } -> false
-                    }
-            }
-    };
-    let wrote_file: bool8 = match directory_created {
+    let wrote_file: bool8 = match blocks? create_parent_directory(full_slice) {
         false -> false,
         true ->
             match |byte_observation|::no_nul(full_slice) {
