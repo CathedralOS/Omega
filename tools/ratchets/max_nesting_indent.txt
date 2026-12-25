@@ -1242,7 +1242,6 @@
 84 source/subsystems/compiler/source-to-psi/representations/typed-trees/type_records/type_occurrences.omg
 64 source/subsystems/compiler/source-to-psi/representations/typed-trees/type_records/type_system_indices/typed_syntax_side_table.omg
 56 source/subsystems/compiler/source-to-psi/source_to_psi_envelope.omg
-108 source/subsystems/interpreter/embedding/boundary-effects/boundary_predicates.omg
 84 source/subsystems/interpreter/embedding/boundary-effects/boundary_results.omg
 76 source/subsystems/interpreter/embedding/boundary-effects/byte_buffers.omg
 64 source/subsystems/interpreter/embedding/boundary-effects/crash_and_loans.omg
@@ -1322,7 +1321,6 @@
 88 source/subsystems/interpreter/memory/memory-primitives/storage/guest_memory.omg
 88 source/subsystems/interpreter/memory/memory-primitives/storage/overlay.omg
 68 source/subsystems/interpreter/memory/memory-primitives/storage/storage_access.omg
-108 source/subsystems/interpreter/memory/memory-primitives/storage/storage_addresses.omg
 56 source/subsystems/interpreter/memory/memory-primitives/tables/sorted_id_tables.omg
 56 source/subsystems/interpreter/memory/memory-providers/lifecycle/entry_supply.omg
 76 source/subsystems/interpreter/memory/memory-providers/lifecycle/profiles.omg

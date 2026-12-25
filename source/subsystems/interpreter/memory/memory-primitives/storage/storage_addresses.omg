@@ -396,6 +396,16 @@ machine empty_scalar_address(
     }
 }
 
+machine addr_build_err(
+    status: u8
+) -> AddressBuildResult {
+    AddressBuildResult {
+        status: status,
+        has_namespace: false,
+        address: empty_scalar_address()
+    }
+}
+
 // Mirrors `ScalarStorageAddress::byte_range`.
 public machine scalar_storage_address_byte_range(
     addr: ScalarStorageAddress,
@@ -405,39 +415,32 @@ public machine scalar_storage_address_byte_range(
 ) -> ByteRangeResult {
     let path_start: u64 = addr.path_start;
     let path_len: u64 = addr.path_len;
-    transition (path_len == 0u64 || path_start >= pool.length || path_len > pool.length - path_start) {
-        true -> ByteRangeResult { status: ADDR_STATUS_MALFORMED, range: empty_byte_range() },
-        false -> {
+    match {
+        path_len == 0u64 || path_start >= pool.length || path_len > pool.length - path_start ->
+            ByteRangeResult { status: ADDR_STATUS_MALFORMED, range: empty_byte_range() },
+        _ -> {
             let prefix_len: u64 = path_len - 1u64;
-            let end_pos: u64 = path_start + path_len;
-            let last_pos: u64 = end_pos - 1u64;
-            transition (last_pos >= pool.length) {
+            let last_pos: u64 = (path_start + path_len) - 1u64;
+            match last_pos >= pool.length {
                 true -> ByteRangeResult { status: ADDR_STATUS_MALFORMED, range: empty_byte_range() },
                 false -> {
                     let last_coord: Coordinate = pool[last_pos];
-                    transition (last_coord.kind != COORD_FIXED_INDEX) {
-                        true -> ByteRangeResult { status: ADDR_STATUS_MALFORMED, range: empty_byte_range() },
-                        false -> {
-                            let first: u64 = last_coord.value;
-                            transition (first > U64_MAX_VALUE - offset) {
-                                true -> ByteRangeResult { status: ADDR_STATUS_EXHAUSTED, range: empty_byte_range() },
-                                false -> {
-                                    let start: u64 = first + offset;
-                                    transition (start > U64_MAX_VALUE - count) {
-                                        true -> ByteRangeResult { status: ADDR_STATUS_EXHAUSTED, range: empty_byte_range() },
-                                        false ->
-                                            ByteRangeResult {
-                                                status: ADDR_STATUS_OK,
-                                                range: ByteAddressRange {
-                                                    namespace: addr.namespace,
-                                                    root: addr.root,
-                                                    path_start: path_start,
-                                                    path_len: prefix_len,
-                                                    start: start,
-                                                    end: start + count
-                                                }
-                                            }
-                                    }
+                    let first: u64 = last_coord.value;
+                    match {
+                        last_coord.kind != COORD_FIXED_INDEX -> ByteRangeResult { status: ADDR_STATUS_MALFORMED, range: empty_byte_range() },
+                        first > U64_MAX_VALUE - offset -> ByteRangeResult { status: ADDR_STATUS_EXHAUSTED, range: empty_byte_range() },
+                        first + offset > U64_MAX_VALUE - count -> ByteRangeResult { status: ADDR_STATUS_EXHAUSTED, range: empty_byte_range() },
+                        _ -> {
+                            let start: u64 = first + offset;
+                            ByteRangeResult {
+                                status: ADDR_STATUS_OK,
+                                range: ByteAddressRange {
+                                    namespace: addr.namespace,
+                                    root: addr.root,
+                                    path_start: path_start,
+                                    path_len: prefix_len,
+                                    start: start,
+                                    end: start + count
                                 }
                             }
                         }
@@ -479,60 +482,30 @@ public machine scalar_storage_address_byte_offset(
 ) -> AddressBuildResult {
     let path_start: u64 = addr.path_start;
     let path_len: u64 = addr.path_len;
-    transition (path_len == 0u64 || path_start >= src_pool.length || path_len > src_pool.length - path_start) {
-        true -> AddressBuildResult {
-                status: ADDR_STATUS_MALFORMED,
-                has_namespace: false,
-                address: empty_scalar_address()
-            },
-        false -> {
-            transition (dst_start > dst_pool.length || path_len > dst_pool.length - dst_start) {
-                true -> AddressBuildResult {
-                        status: ADDR_STATUS_CAPACITY,
-                        has_namespace: false,
-                        address: empty_scalar_address()
-                    },
+    match {
+        path_len == 0u64 || path_start >= src_pool.length || path_len > src_pool.length - path_start -> addr_build_err(ADDR_STATUS_MALFORMED),
+        dst_start > dst_pool.length || path_len > dst_pool.length - dst_start -> addr_build_err(ADDR_STATUS_CAPACITY),
+        _ -> {
+            let src_last_pos: u64 = (path_start + path_len) - 1u64;
+            let dst_last_pos: u64 = (dst_start + path_len) - 1u64;
+            match src_last_pos >= src_pool.length || dst_last_pos >= dst_pool.length {
+                true -> addr_build_err(ADDR_STATUS_MALFORMED),
                 false -> {
-                    let src_end: u64 = path_start + path_len;
-                    let src_last_pos: u64 = src_end - 1u64;
-                    let dst_end: u64 = dst_start + path_len;
-                    let dst_last_pos: u64 = dst_end - 1u64;
-                    transition (src_last_pos >= src_pool.length || dst_last_pos >= dst_pool.length) {
-                        true -> AddressBuildResult {
-                                status: ADDR_STATUS_MALFORMED,
-                                has_namespace: false,
-                                address: empty_scalar_address()
-                            },
-                        false -> {
-                            let src_last: Coordinate = src_pool[src_last_pos];
-                            transition (src_last.kind != COORD_FIXED_INDEX) {
-                                true -> AddressBuildResult {
-                                        status: ADDR_STATUS_MALFORMED,
-                                        has_namespace: false,
-                                        address: empty_scalar_address()
-                                    },
-                                false -> {
-                                    transition (src_last.value > U64_MAX_VALUE - offset) {
-                                        true -> AddressBuildResult {
-                                                status: ADDR_STATUS_EXHAUSTED,
-                                                has_namespace: false,
-                                                address: empty_scalar_address()
-                                            },
-                                        false -> {
-                                            copy_coords_loop(src_pool, path_start, dst_pool, dst_start, path_len, 0u64);
-                                            dst_pool[dst_last_pos] = Coordinate { kind: COORD_FIXED_INDEX, value: src_last.value + offset };
-                                            AddressBuildResult {
-                                                status: ADDR_STATUS_OK,
-                                                has_namespace: true,
-                                                address: ScalarStorageAddress {
-                                                    namespace: addr.namespace,
-                                                    root: addr.root,
-                                                    path_start: dst_start,
-                                                    path_len: path_len
-                                                }
-                                            }
-                                        }
-                                    }
+                    let src_last: Coordinate = src_pool[src_last_pos];
+                    match {
+                        src_last.kind != COORD_FIXED_INDEX -> addr_build_err(ADDR_STATUS_MALFORMED),
+                        src_last.value > U64_MAX_VALUE - offset -> addr_build_err(ADDR_STATUS_EXHAUSTED),
+                        _ -> {
+                            copy_coords_loop(src_pool, path_start, dst_pool, dst_start, path_len, 0u64);
+                            dst_pool[dst_last_pos] = Coordinate { kind: COORD_FIXED_INDEX, value: src_last.value + offset };
+                            AddressBuildResult {
+                                status: ADDR_STATUS_OK,
+                                has_namespace: true,
+                                address: ScalarStorageAddress {
+                                    namespace: addr.namespace,
+                                    root: addr.root,
+                                    path_start: dst_start,
+                                    path_len: path_len
                                 }
                             }
                         }
@@ -559,28 +532,20 @@ machine push_path_coordinates_loop(
         true -> PathCoordsResult { status: ADDR_STATUS_OK, written_len: seg_len },
         false -> {
             let seg: PathSegmentInput = segments[seg_start + idx];
-            transition (seg.kind == PATH_SEG_FIXED_INDEX) {
-                true -> {
+            match {
+                seg.kind == PATH_SEG_FIXED_INDEX -> {
                     out_coords[out_start + idx] = Coordinate { kind: COORD_FIXED_INDEX, value: seg.value };
                     push_path_coordinates_loop(segments, seg_start, seg_len, out_coords, out_start, idx + 1u64)
                 },
-                false -> {
-                    transition (seg.kind == PATH_SEG_FIELD) {
-                        true -> {
-                            out_coords[out_start + idx] = Coordinate { kind: COORD_FIELD, value: seg.value };
-                            push_path_coordinates_loop(segments, seg_start, seg_len, out_coords, out_start, idx + 1u64)
-                        },
-                        false -> {
-                            transition (seg.kind == PATH_SEG_CASE) {
-                                true -> {
-                                    out_coords[out_start + idx] = Coordinate { kind: COORD_CASE, value: seg.value };
-                                    push_path_coordinates_loop(segments, seg_start, seg_len, out_coords, out_start, idx + 1u64)
-                                },
-                                false -> PathCoordsResult { status: ADDR_STATUS_MALFORMED, written_len: idx }
-                            }
-                        }
-                    }
-                }
+                seg.kind == PATH_SEG_FIELD -> {
+                    out_coords[out_start + idx] = Coordinate { kind: COORD_FIELD, value: seg.value };
+                    push_path_coordinates_loop(segments, seg_start, seg_len, out_coords, out_start, idx + 1u64)
+                },
+                seg.kind == PATH_SEG_CASE -> {
+                    out_coords[out_start + idx] = Coordinate { kind: COORD_CASE, value: seg.value };
+                    push_path_coordinates_loop(segments, seg_start, seg_len, out_coords, out_start, idx + 1u64)
+                },
+                _ -> PathCoordsResult { status: ADDR_STATUS_MALFORMED, written_len: idx }
             }
         }
     }
@@ -594,14 +559,10 @@ public machine push_path_coordinates(
     out_coords: @mutable [Coordinate],
     out_start: u64
 ) -> PathCoordsResult {
-    transition (seg_start > segments.length || seg_len > segments.length - seg_start) {
-        true -> PathCoordsResult { status: ADDR_STATUS_MALFORMED, written_len: 0u64 },
-        false -> {
-            transition (out_start > out_coords.length || seg_len > out_coords.length - out_start) {
-                true -> PathCoordsResult { status: ADDR_STATUS_CAPACITY, written_len: 0u64 },
-                false -> push_path_coordinates_loop(segments, seg_start, seg_len, out_coords, out_start, 0u64)
-            }
-        }
+    match {
+        seg_start > segments.length || seg_len > segments.length - seg_start -> PathCoordsResult { status: ADDR_STATUS_MALFORMED, written_len: 0u64 },
+        out_start > out_coords.length || seg_len > out_coords.length - out_start -> PathCoordsResult { status: ADDR_STATUS_CAPACITY, written_len: 0u64 },
+        _ -> push_path_coordinates_loop(segments, seg_start, seg_len, out_coords, out_start, 0u64)
     }
 }
 
@@ -626,100 +587,63 @@ public machine build_scalar_storage_address(
         true -> {
             let b_start: u64 = borrowed_addr.path_start;
             let b_len: u64 = borrowed_addr.path_len;
-            transition (b_start > borrowed_coords.length || b_len > borrowed_coords.length - b_start) {
-                true -> AddressBuildResult {
-                        status: ADDR_STATUS_MALFORMED,
-                        has_namespace: false,
-                        address: empty_scalar_address()
-                    },
-                false -> {
-                    transition (out_start > out_coords.length || b_len > out_coords.length - out_start) {
-                        true -> AddressBuildResult {
-                                status: ADDR_STATUS_CAPACITY,
-                                has_namespace: false,
-                                address: empty_scalar_address()
-                            },
-                        false -> {
-                            copy_coords_loop(borrowed_coords, b_start, out_coords, out_start, b_len, 0u64);
-                            AddressBuildResult {
-                                status: ADDR_STATUS_OK,
-                                has_namespace: true,
-                                address: ScalarStorageAddress {
-                                    namespace: borrowed_addr.namespace,
-                                    root: borrowed_addr.root,
-                                    path_start: out_start,
-                                    path_len: b_len
-                                }
-                            }
+            match {
+                b_start > borrowed_coords.length || b_len > borrowed_coords.length - b_start -> addr_build_err(ADDR_STATUS_MALFORMED),
+                out_start > out_coords.length || b_len > out_coords.length - out_start -> addr_build_err(ADDR_STATUS_CAPACITY),
+                _ -> {
+                    copy_coords_loop(borrowed_coords, b_start, out_coords, out_start, b_len, 0u64);
+                    AddressBuildResult {
+                        status: ADDR_STATUS_OK,
+                        has_namespace: true,
+                        address: ScalarStorageAddress {
+                            namespace: borrowed_addr.namespace,
+                            root: borrowed_addr.root,
+                            path_start: out_start,
+                            path_len: b_len
                         }
                     }
                 }
             }
         },
         false -> {
-            transition (!has_exposure_namespace) {
-                true -> AddressBuildResult {
-                        status: ADDR_STATUS_EXHAUSTED,
-                        has_namespace: false,
-                        address: empty_scalar_address()
-                    },
-                false -> {
-                    let extra: u64 = match key_kind == ADDRESS_KEY_FIELD {
-                        true -> 1u64,
-                        false -> 0u64
-                    };
-                    transition (home_seg_len > U64_MAX_VALUE - extra) {
-                        true -> AddressBuildResult {
-                                status: ADDR_STATUS_CAPACITY,
-                                has_namespace: false,
-                                address: empty_scalar_address()
-                            },
+            let extra: u64 = match key_kind == ADDRESS_KEY_FIELD {
+                true -> 1u64,
+                false -> 0u64
+            };
+            match {
+                !has_exposure_namespace -> addr_build_err(ADDR_STATUS_EXHAUSTED),
+                home_seg_len > U64_MAX_VALUE - extra -> addr_build_err(ADDR_STATUS_CAPACITY),
+                out_start > out_coords.length || home_seg_len + extra > out_coords.length - out_start -> addr_build_err(ADDR_STATUS_CAPACITY),
+                _ -> {
+                    let total_len: u64 = home_seg_len + extra;
+                    let pushed: PathCoordsResult = push_path_coordinates(home_segments, home_seg_start, home_seg_len, out_coords, out_start);
+                    transition (pushed.status != ADDR_STATUS_OK) {
+                        true -> addr_build_err(pushed.status),
                         false -> {
-                            let total_len: u64 = home_seg_len + extra;
-                            transition (out_start > out_coords.length || total_len > out_coords.length - out_start) {
-                                true -> AddressBuildResult {
-                                        status: ADDR_STATUS_CAPACITY,
-                                        has_namespace: false,
-                                        address: empty_scalar_address()
-                                    },
-                                false -> {
-                                    let pushed: PathCoordsResult = push_path_coordinates(home_segments, home_seg_start, home_seg_len, out_coords, out_start);
-                                    transition (pushed.status != ADDR_STATUS_OK) {
-                                        true -> AddressBuildResult {
-                                                status: pushed.status,
-                                                has_namespace: false,
-                                                address: empty_scalar_address()
-                                            },
-                                        false -> {
-                                            match key_kind == ADDRESS_KEY_FIELD && total_len > 0u64 {
-                                                true -> {
-                                                    let coord_kind: u64 = match field_namespace == FIELD_NS_MEMBER {
-                                                        true -> COORD_MEMBER_FIELD,
-                                                        false -> COORD_CASE_PAYLOAD_FIELD
-                                                    };
-                                                    let end_pos: u64 = out_start + total_len;
-                                                    let tail_pos: u64 = end_pos - 1u64;
-                                                    match tail_pos < out_coords.length {
-                                                        true -> {
-                                                            out_coords[tail_pos] = Coordinate { kind: coord_kind, value: field_id };
-                                                        },
-                                                        false -> {}
-                                                    };
-                                                },
-                                                false -> {}
-                                            };
-                                            AddressBuildResult {
-                                                status: ADDR_STATUS_OK,
-                                                has_namespace: true,
-                                                address: ScalarStorageAddress {
-                                                    namespace: exposure_namespace,
-                                                    root: opaque_identity,
-                                                    path_start: out_start,
-                                                    path_len: total_len
-                                                }
-                                            }
-                                        }
-                                    }
+                            match key_kind == ADDRESS_KEY_FIELD && total_len > 0u64 {
+                                true -> {
+                                    let coord_kind: u64 = match field_namespace == FIELD_NS_MEMBER {
+                                        true -> COORD_MEMBER_FIELD,
+                                        false -> COORD_CASE_PAYLOAD_FIELD
+                                    };
+                                    let tail_pos: u64 = (out_start + total_len) - 1u64;
+                                    match tail_pos < out_coords.length {
+                                        true -> {
+                                            out_coords[tail_pos] = Coordinate { kind: coord_kind, value: field_id };
+                                        },
+                                        false -> {}
+                                    };
+                                },
+                                false -> {}
+                            };
+                            AddressBuildResult {
+                                status: ADDR_STATUS_OK,
+                                has_namespace: true,
+                                address: ScalarStorageAddress {
+                                    namespace: exposure_namespace,
+                                    root: opaque_identity,
+                                    path_start: out_start,
+                                    path_len: total_len
                                 }
                             }
                         }
@@ -814,123 +738,111 @@ machine resolve_array_element_identity(
     out_coords: @mutable [Coordinate],
     out_start: u64
 ) -> AddressBuildResult {
-    transition (input.array_home_kind == ARRAY_HOME_COMPONENT) {
-        true -> {
-            transition (input.element_index >= input.component_cells_len || !input.has_component_first) {
-                true -> AddressBuildResult {
-                        status: ADDR_STATUS_MALFORMED,
-                        has_namespace: false,
-                        address: empty_scalar_address()
-                    },
+    match {
+        input.array_home_kind == ARRAY_HOME_COMPONENT ->
+            match input.element_index >= input.component_cells_len || !input.has_component_first {
+                true -> addr_build_err(ADDR_STATUS_MALFORMED),
                 false -> scalar_storage_address_byte_offset(input.component_first_addr, component_coords, input.element_index, out_coords, out_start)
-            }
-        },
-        false -> {
-            transition (input.array_home_kind == ARRAY_HOME_RUNTIME) {
-                true -> {
-                    let seg_len: u64 = input.home_seg_len;
-                    transition (seg_len == U64_MAX_VALUE) {
-                        true -> AddressBuildResult {
-                                status: ADDR_STATUS_CAPACITY,
+            },
+        input.array_home_kind == ARRAY_HOME_RUNTIME -> {
+            let seg_len: u64 = input.home_seg_len;
+            match {
+                seg_len == U64_MAX_VALUE -> addr_build_err(ADDR_STATUS_CAPACITY),
+                out_start > out_coords.length || seg_len + 1u64 > out_coords.length - out_start -> addr_build_err(ADDR_STATUS_CAPACITY),
+                _ -> {
+                    let total_len: u64 = seg_len + 1u64;
+                    let pushed: PathCoordsResult = push_path_coordinates(home_segments, input.home_seg_start, seg_len, out_coords, out_start);
+                    let tail_pos: u64 = (out_start + total_len) - 1u64;
+                    match {
+                        pushed.status != ADDR_STATUS_OK -> addr_build_err(pushed.status),
+                        tail_pos >= out_coords.length -> addr_build_err(ADDR_STATUS_CAPACITY),
+                        _ -> {
+                            out_coords[tail_pos] = Coordinate { kind: COORD_FIXED_INDEX, value: input.element_index };
+                            AddressBuildResult {
+                                status: ADDR_STATUS_OK,
                                 has_namespace: false,
-                                address: empty_scalar_address()
-                            },
-                        false -> {
-                            let total_len: u64 = seg_len + 1u64;
-                            transition (out_start > out_coords.length || total_len > out_coords.length - out_start) {
-                                true -> AddressBuildResult {
-                                        status: ADDR_STATUS_CAPACITY,
-                                        has_namespace: false,
-                                        address: empty_scalar_address()
-                                    },
-                                false -> {
-                                    let pushed: PathCoordsResult = push_path_coordinates(home_segments, input.home_seg_start, seg_len, out_coords, out_start);
-                                    transition (pushed.status != ADDR_STATUS_OK) {
-                                        true -> AddressBuildResult {
-                                                status: pushed.status,
-                                                has_namespace: false,
-                                                address: empty_scalar_address()
-                                            },
-                                        false -> {
-                                            let end_pos: u64 = out_start + total_len;
-                                            let tail_pos: u64 = end_pos - 1u64;
-                                            transition (tail_pos >= out_coords.length) {
-                                                true ->
-                                                    AddressBuildResult {
-                                                        status: ADDR_STATUS_CAPACITY,
-                                                        has_namespace: false,
-                                                        address: empty_scalar_address()
-                                                    },
-                                                false -> {
-                                                    out_coords[tail_pos] = Coordinate { kind: COORD_FIXED_INDEX, value: input.element_index };
-                                                    AddressBuildResult {
-                                                        status: ADDR_STATUS_OK,
-                                                        has_namespace: false,
-                                                        address: ScalarStorageAddress {
-                                                            namespace: 0u64,
-                                                            root: input.opaque_identity,
-                                                            path_start: out_start,
-                                                            path_len: total_len
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
+                                address: ScalarStorageAddress {
+                                    namespace: 0u64,
+                                    root: input.opaque_identity,
+                                    path_start: out_start,
+                                    path_len: total_len
                                 }
                             }
                         }
                     }
-                },
-                false -> {
-                    transition (input.array_home_kind == ARRAY_HOME_FRAME) {
-                        true -> {
-                            transition (input.frame_window_start > U64_MAX_VALUE - input.element_index) {
-                                true -> AddressBuildResult {
-                                        status: ADDR_STATUS_MALFORMED,
-                                        has_namespace: false,
-                                        address: empty_scalar_address()
-                                    },
-                                false -> {
-                                    let abs_index: u64 = input.frame_window_start + input.element_index;
-                                    transition (abs_index >= input.frame_window_end) {
-                                        true -> AddressBuildResult {
-                                                status: ADDR_STATUS_MALFORMED,
-                                                has_namespace: false,
-                                                address: empty_scalar_address()
-                                            },
-                                        false -> {
-                                            transition (out_start >= out_coords.length) {
-                                                true ->
-                                                    AddressBuildResult {
-                                                        status: ADDR_STATUS_CAPACITY,
-                                                        has_namespace: false,
-                                                        address: empty_scalar_address()
-                                                    },
-                                                false -> {
-                                                    out_coords[out_start] = Coordinate { kind: COORD_FIXED_INDEX, value: abs_index };
-                                                    AddressBuildResult {
-                                                        status: ADDR_STATUS_OK,
-                                                        has_namespace: false,
-                                                        address: ScalarStorageAddress {
-                                                            namespace: 0u64,
-                                                            root: input.array_storage_identity,
-                                                            path_start: out_start,
-                                                            path_len: 1u64
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        false -> AddressBuildResult {
-                                status: ADDR_STATUS_MALFORMED,
-                                has_namespace: false,
-                                address: empty_scalar_address()
-                            }
+                }
+            }
+        },
+        input.array_home_kind == ARRAY_HOME_FRAME ->
+            match {
+                input.frame_window_start > U64_MAX_VALUE - input.element_index -> addr_build_err(ADDR_STATUS_MALFORMED),
+                input.frame_window_start + input.element_index >= input.frame_window_end -> addr_build_err(ADDR_STATUS_MALFORMED),
+                out_start >= out_coords.length -> addr_build_err(ADDR_STATUS_CAPACITY),
+                _ -> {
+                    out_coords[out_start] = Coordinate {
+                        kind: COORD_FIXED_INDEX,
+                        value: input.frame_window_start + input.element_index
+                    };
+                    AddressBuildResult {
+                        status: ADDR_STATUS_OK,
+                        has_namespace: false,
+                        address: ScalarStorageAddress {
+                            namespace: 0u64,
+                            root: input.array_storage_identity,
+                            path_start: out_start,
+                            path_len: 1u64
+                        }
+                    }
+                }
+            },
+        _ -> addr_build_err(ADDR_STATUS_MALFORMED)
+    }
+}
+
+machine resolve_case_tag_byte_endpoint(
+    input: EndpointIdentityInput,
+    home_segments: @[PathSegmentInput],
+    borrowed_coords: @[Coordinate],
+    out_coords: @mutable [Coordinate],
+    out_start: u64
+) -> AddressBuildResult {
+    match {
+        input.tag_byte_index >= input.tag_byte_size -> addr_build_err(ADDR_STATUS_MALFORMED),
+        input.tag_byte_offset > U64_MAX_VALUE - input.tag_byte_index -> addr_build_err(ADDR_STATUS_EXHAUSTED),
+        _ -> {
+            let offset: u64 = input.tag_byte_offset + input.tag_byte_index;
+            let base_addr: AddressBuildResult = build_scalar_storage_address(
+                input.has_borrowed_override,
+                input.borrowed_addr,
+                borrowed_coords,
+                input.has_exposure_namespace,
+                input.exposure_namespace,
+                ADDRESS_KEY_SCALAR,
+                input.opaque_identity,
+                home_segments,
+                input.home_seg_start,
+                input.home_seg_len,
+                FIELD_NS_MEMBER,
+                0u64,
+                out_coords,
+                out_start
+            );
+            let cur_start: u64 = base_addr.address.path_start;
+            let cur_len: u64 = base_addr.address.path_len;
+            match {
+                base_addr.status != ADDR_STATUS_OK || offset == 0u64 -> base_addr,
+                cur_start > out_coords.length || cur_len >= out_coords.length - cur_start -> addr_build_err(ADDR_STATUS_CAPACITY),
+                _ -> {
+                    out_coords[cur_start + cur_len] = Coordinate { kind: COORD_FIXED_INDEX, value: offset };
+                    AddressBuildResult {
+                        status: ADDR_STATUS_OK,
+                        has_namespace: true,
+                        address: ScalarStorageAddress {
+                            namespace: base_addr.address.namespace,
+                            root: base_addr.address.root,
+                            path_start: cur_start,
+                            path_len: cur_len + 1u64
+                        }
                     }
                 }
             }
@@ -947,271 +859,115 @@ public machine resolve_endpoint_identity(
     out_coords: @mutable [Coordinate],
     out_start: u64
 ) -> AddressBuildResult {
-    transition (input.endpoint_kind == PRIM_ENDPOINT_REPRESENTATION_BYTE) {
-        true -> AddressBuildResult {
-                status: ADDR_STATUS_UNSUPPORTED_REPRESENTATION_BYTE,
-                has_namespace: false,
-                address: empty_scalar_address()
+    match {
+        input.endpoint_kind == PRIM_ENDPOINT_REPRESENTATION_BYTE -> addr_build_err(ADDR_STATUS_UNSUPPORTED_REPRESENTATION_BYTE),
+        input.endpoint_kind == PRIM_ENDPOINT_PROJECTION ->
+            match {
+                input.projection_fragment_count != 1u64 -> addr_build_err(ADDR_STATUS_UNSUPPORTED_COMPOSED_PROJECTION),
+                !input.projection_has_contiguous_endpoint -> addr_build_err(ADDR_STATUS_UNSUPPORTED_NONCONTIGUOUS_PROJECTION),
+                _ ->
+                    build_scalar_storage_address(
+                        input.has_borrowed_override,
+                        input.borrowed_addr,
+                        borrowed_coords,
+                        input.has_exposure_namespace,
+                        input.exposure_namespace,
+                        ADDRESS_KEY_SCALAR,
+                        input.opaque_identity,
+                        home_segments,
+                        input.home_seg_start,
+                        input.home_seg_len,
+                        FIELD_NS_MEMBER,
+                        0u64,
+                        out_coords,
+                        out_start
+                    )
             },
-        false -> {
-            transition (input.endpoint_kind == PRIM_ENDPOINT_PROJECTION) {
-                true -> {
-                    transition (input.projection_fragment_count != 1u64) {
-                        true ->
-                            AddressBuildResult {
-                                status: ADDR_STATUS_UNSUPPORTED_COMPOSED_PROJECTION,
-                                has_namespace: false,
-                                address: empty_scalar_address()
-                            },
-                        false -> {
-                            transition (!input.projection_has_contiguous_endpoint) {
-                                true ->
-                                    AddressBuildResult {
-                                        status: ADDR_STATUS_UNSUPPORTED_NONCONTIGUOUS_PROJECTION,
-                                        has_namespace: false,
-                                        address: empty_scalar_address()
-                                    },
-                                false ->
-                                    build_scalar_storage_address(
-                                        input.has_borrowed_override,
-                                        input.borrowed_addr,
-                                        borrowed_coords,
-                                        input.has_exposure_namespace,
-                                        input.exposure_namespace,
-                                        ADDRESS_KEY_SCALAR,
-                                        input.opaque_identity,
-                                        home_segments,
-                                        input.home_seg_start,
-                                        input.home_seg_len,
-                                        FIELD_NS_MEMBER,
-                                        0u64,
-                                        out_coords,
-                                        out_start
-                                    )
-                            }
-                        }
-                    }
-                },
+        input.endpoint_kind == PRIM_ENDPOINT_CASE_TAG_BYTE -> resolve_case_tag_byte_endpoint(input, home_segments, borrowed_coords, out_coords, out_start),
+        input.endpoint_kind == PRIM_ENDPOINT_SCALAR ->
+            build_scalar_storage_address(
+                input.has_borrowed_override,
+                input.borrowed_addr,
+                borrowed_coords,
+                input.has_exposure_namespace,
+                input.exposure_namespace,
+                ADDRESS_KEY_SCALAR,
+                input.opaque_identity,
+                home_segments,
+                input.home_seg_start,
+                input.home_seg_len,
+                FIELD_NS_MEMBER,
+                0u64,
+                out_coords,
+                out_start
+            ),
+        input.endpoint_kind == PRIM_ENDPOINT_SCALAR_FIELD ->
+            build_scalar_storage_address(
+                input.has_borrowed_override,
+                input.borrowed_addr,
+                borrowed_coords,
+                input.has_exposure_namespace,
+                input.exposure_namespace,
+                ADDRESS_KEY_FIELD,
+                input.opaque_identity,
+                home_segments,
+                input.home_seg_start,
+                input.home_seg_len,
+                input.field_namespace,
+                input.field_id,
+                out_coords,
+                out_start
+            ),
+        input.endpoint_kind == PRIM_ENDPOINT_OWNED_ARRAY_ELEMENT ->
+            match out_start >= out_coords.length {
+                true -> addr_build_err(ADDR_STATUS_CAPACITY),
                 false -> {
-                    transition (input.endpoint_kind == PRIM_ENDPOINT_CASE_TAG_BYTE) {
-                        true -> {
-                            transition (input.tag_byte_index >= input.tag_byte_size) {
-                                true -> AddressBuildResult {
-                                        status: ADDR_STATUS_MALFORMED,
-                                        has_namespace: false,
-                                        address: empty_scalar_address()
-                                    },
-                                false -> {
-                                    transition (input.tag_byte_offset > U64_MAX_VALUE - input.tag_byte_index) {
-                                        true -> AddressBuildResult {
-                                                status: ADDR_STATUS_EXHAUSTED,
-                                                has_namespace: false,
-                                                address: empty_scalar_address()
-                                            },
-                                        false -> {
-                                            let offset: u64 = input.tag_byte_offset + input.tag_byte_index;
-                                            let base_addr: AddressBuildResult = build_scalar_storage_address(
-                                                input.has_borrowed_override,
-                                                input.borrowed_addr,
-                                                borrowed_coords,
-                                                input.has_exposure_namespace,
-                                                input.exposure_namespace,
-                                                ADDRESS_KEY_SCALAR,
-                                                input.opaque_identity,
-                                                home_segments,
-                                                input.home_seg_start,
-                                                input.home_seg_len,
-                                                FIELD_NS_MEMBER,
-                                                0u64,
-                                                out_coords,
-                                                out_start
-                                            );
-                                            transition (base_addr.status != ADDR_STATUS_OK) {
-                                                true -> base_addr,
-                                                false -> {
-                                                    transition (offset == 0u64) {
-                                                        true -> base_addr,
-                                                        false -> {
-                                                            let cur_start: u64 = base_addr.address.path_start;
-                                                            let cur_len: u64 = base_addr.address.path_len;
-                                                            transition (cur_start > out_coords.length || cur_len >= out_coords.length - cur_start) {
-                                                                true ->
-                                                                    AddressBuildResult {
-                                                                        status: ADDR_STATUS_CAPACITY,
-                                                                        has_namespace: false,
-                                                                        address: empty_scalar_address()
-                                                                    },
-                                                                false -> {
-                                                                    out_coords[cur_start + cur_len] = Coordinate { kind: COORD_FIXED_INDEX, value: offset };
-                                                                    AddressBuildResult {
-                                                                        status: ADDR_STATUS_OK,
-                                                                        has_namespace: true,
-                                                                        address: ScalarStorageAddress {
-                                                                            namespace: base_addr.address.namespace,
-                                                                            root: base_addr.address.root,
-                                                                            path_start: cur_start,
-                                                                            path_len: cur_len + 1u64
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        false -> {
-                            transition (input.endpoint_kind == PRIM_ENDPOINT_SCALAR) {
-                                true ->
-                                    build_scalar_storage_address(
-                                        input.has_borrowed_override,
-                                        input.borrowed_addr,
-                                        borrowed_coords,
-                                        input.has_exposure_namespace,
-                                        input.exposure_namespace,
-                                        ADDRESS_KEY_SCALAR,
-                                        input.opaque_identity,
-                                        home_segments,
-                                        input.home_seg_start,
-                                        input.home_seg_len,
-                                        FIELD_NS_MEMBER,
-                                        0u64,
-                                        out_coords,
-                                        out_start
-                                    ),
-                                false -> {
-                                    transition (input.endpoint_kind == PRIM_ENDPOINT_SCALAR_FIELD) {
-                                        true ->
-                                            build_scalar_storage_address(
-                                                input.has_borrowed_override,
-                                                input.borrowed_addr,
-                                                borrowed_coords,
-                                                input.has_exposure_namespace,
-                                                input.exposure_namespace,
-                                                ADDRESS_KEY_FIELD,
-                                                input.opaque_identity,
-                                                home_segments,
-                                                input.home_seg_start,
-                                                input.home_seg_len,
-                                                input.field_namespace,
-                                                input.field_id,
-                                                out_coords,
-                                                out_start
-                                            ),
-                                        false -> {
-                                            transition (input.endpoint_kind == PRIM_ENDPOINT_OWNED_ARRAY_ELEMENT) {
-                                                true -> {
-                                                    transition (out_start >= out_coords.length) {
-                                                        true ->
-                                                            AddressBuildResult {
-                                                                status: ADDR_STATUS_CAPACITY,
-                                                                has_namespace: false,
-                                                                address: empty_scalar_address()
-                                                            },
-                                                        false -> {
-                                                            out_coords[out_start] = Coordinate { kind: COORD_FIXED_INDEX, value: input.element_index };
-                                                            AddressBuildResult {
-                                                                status: ADDR_STATUS_OK,
-                                                                has_namespace: false,
-                                                                address: ScalarStorageAddress {
-                                                                    namespace: 0u64,
-                                                                    root: input.array_storage_identity,
-                                                                    path_start: out_start,
-                                                                    path_len: 1u64
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                },
-                                                false -> {
-                                                    transition (input.endpoint_kind == PRIM_ENDPOINT_ARRAY_ELEMENT) {
-                                                        true -> resolve_array_element_identity(input, home_segments, component_coords, out_coords, out_start),
-                                                        false -> {
-                                                            transition (input.endpoint_kind == PRIM_ENDPOINT_VIEW_BYTE) {
-                                                                true -> {
-                                                                    transition (input.has_view_component_address && input.has_component_first) {
-                                                                        true ->
-                                                                            scalar_storage_address_byte_offset(
-                                                                                input.component_first_addr,
-                                                                                component_coords,
-                                                                                input.view_component_offset,
-                                                                                out_coords,
-                                                                                out_start
-                                                                            ),
-                                                                        false -> {
-                                                                            transition (input.view_has_original_array) {
-                                                                                true ->
-                                                                                    resolve_array_element_identity(
-                                                                                        input,
-                                                                                        home_segments,
-                                                                                        component_coords,
-                                                                                        out_coords,
-                                                                                        out_start
-                                                                                    ),
-                                                                                false -> {
-                                                                                    transition (!input.has_view_storage_coord) {
-                                                                                        true ->
-                                                                                            AddressBuildResult {
-                                                                                                status: ADDR_STATUS_EXHAUSTED,
-                                                                                                has_namespace: false,
-                                                                                                address: empty_scalar_address()
-                                                                                            },
-                                                                                        false -> {
-                                                                                            transition (out_start >= out_coords.length) {
-                                                                                                true ->
-                                                                                                    AddressBuildResult {
-                                                                                                        status: ADDR_STATUS_CAPACITY,
-                                                                                                        has_namespace: false,
-                                                                                                        address: empty_scalar_address()
-                                                                                                    },
-                                                                                                false -> {
-                                                                                                    out_coords[out_start] = Coordinate {
-                                                                                                        kind: COORD_FIXED_INDEX,
-                                                                                                        value: input.view_coord_index
-                                                                                                    };
-                                                                                                    AddressBuildResult {
-                                                                                                        status: ADDR_STATUS_OK,
-                                                                                                        has_namespace: true,
-                                                                                                        address: ScalarStorageAddress {
-                                                                                                            namespace: input.view_coord_namespace,
-                                                                                                            root: 0u64,
-                                                                                                            path_start: out_start,
-                                                                                                            path_len: 1u64
-                                                                                                        }
-                                                                                                    }
-                                                                                                }
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                },
-                                                                false ->
-                                                                    AddressBuildResult {
-                                                                        status: ADDR_STATUS_MALFORMED,
-                                                                        has_namespace: false,
-                                                                        address: empty_scalar_address()
-                                                                    }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                    out_coords[out_start] = Coordinate { kind: COORD_FIXED_INDEX, value: input.element_index };
+                    AddressBuildResult {
+                        status: ADDR_STATUS_OK,
+                        has_namespace: false,
+                        address: ScalarStorageAddress {
+                            namespace: 0u64,
+                            root: input.array_storage_identity,
+                            path_start: out_start,
+                            path_len: 1u64
                         }
                     }
                 }
-            }
-        }
+            },
+        input.endpoint_kind == PRIM_ENDPOINT_ARRAY_ELEMENT -> resolve_array_element_identity(input, home_segments, component_coords, out_coords, out_start),
+        input.endpoint_kind == PRIM_ENDPOINT_VIEW_BYTE ->
+            match {
+                input.has_view_component_address && input.has_component_first ->
+                    scalar_storage_address_byte_offset(input.component_first_addr, component_coords, input.view_component_offset, out_coords, out_start),
+                input.view_has_original_array -> resolve_array_element_identity(input, home_segments, component_coords, out_coords, out_start),
+                !input.has_view_storage_coord -> addr_build_err(ADDR_STATUS_EXHAUSTED),
+                out_start >= out_coords.length -> addr_build_err(ADDR_STATUS_CAPACITY),
+                _ -> {
+                    out_coords[out_start] = Coordinate { kind: COORD_FIXED_INDEX, value: input.view_coord_index };
+                    AddressBuildResult {
+                        status: ADDR_STATUS_OK,
+                        has_namespace: true,
+                        address: ScalarStorageAddress {
+                            namespace: input.view_coord_namespace,
+                            root: 0u64,
+                            path_start: out_start,
+                            path_len: 1u64
+                        }
+                    }
+                }
+            },
+        _ -> addr_build_err(ADDR_STATUS_MALFORMED)
+    }
+}
+
+machine lent_array_window_empty(
+    status: u8
+) -> LentArrayWindowResult {
+    LentArrayWindowResult {
+        status: status,
+        has_address: false,
+        address: empty_scalar_address()
     }
 }
 
@@ -1223,100 +979,62 @@ public machine resolve_lent_array_window_address(
     out_coords: @mutable [Coordinate],
     out_start: u64
 ) -> LentArrayWindowResult {
-    transition (input.offset > U64_MAX_VALUE - input.length) {
-        true -> LentArrayWindowResult {
-                status: ADDR_STATUS_MALFORMED,
-                has_address: false,
-                address: empty_scalar_address()
-            },
-        false -> {
-            let end: u64 = input.offset + input.length;
-            transition (end > input.stored_byte_array_len) {
-                true -> LentArrayWindowResult {
-                        status: ADDR_STATUS_MALFORMED,
-                        has_address: false,
-                        address: empty_scalar_address()
+    match {
+        input.offset > U64_MAX_VALUE - input.length -> lent_array_window_empty(ADDR_STATUS_MALFORMED),
+        input.offset + input.length > input.stored_byte_array_len -> lent_array_window_empty(ADDR_STATUS_MALFORMED),
+        input.length == 0u64 -> lent_array_window_empty(ADDR_STATUS_OK),
+        _ -> {
+            let ep: EndpointIdentityInput = EndpointIdentityInput {
+                endpoint_kind: PRIM_ENDPOINT_ARRAY_ELEMENT,
+                has_borrowed_override: input.endpoint.has_borrowed_override,
+                borrowed_addr: input.endpoint.borrowed_addr,
+                has_exposure_namespace: input.endpoint.has_exposure_namespace,
+                exposure_namespace: input.endpoint.exposure_namespace,
+                opaque_identity: input.endpoint.opaque_identity,
+                home_seg_start: input.endpoint.home_seg_start,
+                home_seg_len: input.endpoint.home_seg_len,
+                field_namespace: input.endpoint.field_namespace,
+                field_id: input.endpoint.field_id,
+                projection_fragment_count: input.endpoint.projection_fragment_count,
+                projection_has_contiguous_endpoint: input.endpoint.projection_has_contiguous_endpoint,
+                tag_byte_index: input.endpoint.tag_byte_index,
+                tag_byte_size: input.endpoint.tag_byte_size,
+                tag_byte_offset: input.endpoint.tag_byte_offset,
+                array_home_kind: input.endpoint.array_home_kind,
+                array_storage_identity: input.endpoint.array_storage_identity,
+                element_index: input.offset,
+                component_cells_len: input.endpoint.component_cells_len,
+                has_component_first: input.endpoint.has_component_first,
+                component_first_addr: input.endpoint.component_first_addr,
+                frame_window_start: input.endpoint.frame_window_start,
+                frame_window_end: input.endpoint.frame_window_end,
+                has_view_component_address: false,
+                view_component_offset: 0u64,
+                view_has_original_array: false,
+                has_view_storage_coord: false,
+                view_coord_namespace: 0u64,
+                view_coord_index: 0u64
+            };
+            let id_res: AddressBuildResult = resolve_array_element_identity(ep, home_segments, component_coords, out_coords, out_start);
+            match {
+                id_res.status != ADDR_STATUS_OK -> lent_array_window_empty(id_res.status),
+                id_res.has_namespace -> LentArrayWindowResult {
+                        status: ADDR_STATUS_OK,
+                        has_address: true,
+                        address: id_res.address
                     },
-                false -> {
-                    transition (input.length == 0u64) {
-                        true -> LentArrayWindowResult {
-                                status: ADDR_STATUS_OK,
-                                has_address: false,
-                                address: empty_scalar_address()
-                            },
-                        false -> {
-                            let ep: EndpointIdentityInput = EndpointIdentityInput {
-                                endpoint_kind: PRIM_ENDPOINT_ARRAY_ELEMENT,
-                                has_borrowed_override: input.endpoint.has_borrowed_override,
-                                borrowed_addr: input.endpoint.borrowed_addr,
-                                has_exposure_namespace: input.endpoint.has_exposure_namespace,
-                                exposure_namespace: input.endpoint.exposure_namespace,
-                                opaque_identity: input.endpoint.opaque_identity,
-                                home_seg_start: input.endpoint.home_seg_start,
-                                home_seg_len: input.endpoint.home_seg_len,
-                                field_namespace: input.endpoint.field_namespace,
-                                field_id: input.endpoint.field_id,
-                                projection_fragment_count: input.endpoint.projection_fragment_count,
-                                projection_has_contiguous_endpoint: input.endpoint.projection_has_contiguous_endpoint,
-                                tag_byte_index: input.endpoint.tag_byte_index,
-                                tag_byte_size: input.endpoint.tag_byte_size,
-                                tag_byte_offset: input.endpoint.tag_byte_offset,
-                                array_home_kind: input.endpoint.array_home_kind,
-                                array_storage_identity: input.endpoint.array_storage_identity,
-                                element_index: input.offset,
-                                component_cells_len: input.endpoint.component_cells_len,
-                                has_component_first: input.endpoint.has_component_first,
-                                component_first_addr: input.endpoint.component_first_addr,
-                                frame_window_start: input.endpoint.frame_window_start,
-                                frame_window_end: input.endpoint.frame_window_end,
-                                has_view_component_address: false,
-                                view_component_offset: 0u64,
-                                view_has_original_array: false,
-                                has_view_storage_coord: false,
-                                view_coord_namespace: 0u64,
-                                view_coord_index: 0u64
-                            };
-                            let id_res: AddressBuildResult = resolve_array_element_identity(ep, home_segments, component_coords, out_coords, out_start);
-                            transition (id_res.status != ADDR_STATUS_OK) {
-                                true -> LentArrayWindowResult {
-                                        status: id_res.status,
-                                        has_address: false,
-                                        address: empty_scalar_address()
-                                    },
-                                false -> {
-                                    transition (id_res.has_namespace) {
-                                        true -> LentArrayWindowResult {
-                                                status: ADDR_STATUS_OK,
-                                                has_address: true,
-                                                address: id_res.address
-                                            },
-                                        false -> {
-                                            transition (!input.endpoint.has_exposure_namespace) {
-                                                true ->
-                                                    LentArrayWindowResult {
-                                                        status: ADDR_STATUS_EXHAUSTED,
-                                                        has_address: false,
-                                                        address: empty_scalar_address()
-                                                    },
-                                                false ->
-                                                    LentArrayWindowResult {
-                                                        status: ADDR_STATUS_OK,
-                                                        has_address: true,
-                                                        address: ScalarStorageAddress {
-                                                            namespace: input.endpoint.exposure_namespace,
-                                                            root: id_res.address.root,
-                                                            path_start: id_res.address.path_start,
-                                                            path_len: id_res.address.path_len
-                                                        }
-                                                    }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                !input.endpoint.has_exposure_namespace -> lent_array_window_empty(ADDR_STATUS_EXHAUSTED),
+                _ ->
+                    LentArrayWindowResult {
+                        status: ADDR_STATUS_OK,
+                        has_address: true,
+                        address: ScalarStorageAddress {
+                            namespace: input.endpoint.exposure_namespace,
+                            root: id_res.address.root,
+                            path_start: id_res.address.path_start,
+                            path_len: id_res.address.path_len
                         }
                     }
-                }
             }
         }
     }
@@ -1330,48 +1048,18 @@ machine resolve_scalar_location_alignment(
     input: LocationAlignmentInput,
     with_field: bool8
 ) -> LocationAlignmentResult {
-    transition (!input.has_owned_allocation) {
-        true -> LocationAlignmentResult { status: ADDR_STATUS_MISSING_GEOMETRY, alignment: 0u64 },
-        false -> {
-            transition (!input.prefix_stripped) {
-                true -> LocationAlignmentResult { status: ADDR_STATUS_MALFORMED, alignment: 0u64 },
-                false -> {
-                    transition (!with_field) {
-                        true -> {
-                            transition (input.has_geometry_alignment) {
-                                true -> LocationAlignmentResult { status: ADDR_STATUS_OK, alignment: input.geometry_alignment },
-                                false -> LocationAlignmentResult { status: ADDR_STATUS_MISSING_GEOMETRY, alignment: 0u64 }
-                            }
-                        },
-                        false -> {
-                            transition (!input.has_owner_tip) {
-                                true -> LocationAlignmentResult { status: ADDR_STATUS_MISSING_GEOMETRY, alignment: 0u64 },
-                                false -> {
-                                    transition (!input.owner_shape_matches_namespace) {
-                                        true -> LocationAlignmentResult { status: ADDR_STATUS_MALFORMED, alignment: 0u64 },
-                                        false -> {
-                                            let case_ok: bool8 = match input.field_namespace == FIELD_NS_CASE_PAYLOAD {
-                                                true -> input.case_tag_matches_owner && input.case_found,
-                                                false -> true
-                                            };
-                                            transition (!case_ok || !input.live_field_found) {
-                                                true -> LocationAlignmentResult { status: ADDR_STATUS_MALFORMED, alignment: 0u64 },
-                                                false -> {
-                                                    transition (input.has_geometry_alignment) {
-                                                        true -> LocationAlignmentResult { status: ADDR_STATUS_OK, alignment: input.geometry_alignment },
-                                                        false -> LocationAlignmentResult { status: ADDR_STATUS_MISSING_GEOMETRY, alignment: 0u64 }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    let case_ok: bool8 = match input.field_namespace == FIELD_NS_CASE_PAYLOAD {
+        true -> input.case_tag_matches_owner && input.case_found,
+        false -> true
+    };
+    match {
+        !input.has_owned_allocation -> LocationAlignmentResult { status: ADDR_STATUS_MISSING_GEOMETRY, alignment: 0u64 },
+        !input.prefix_stripped -> LocationAlignmentResult { status: ADDR_STATUS_MALFORMED, alignment: 0u64 },
+        with_field && !input.has_owner_tip -> LocationAlignmentResult { status: ADDR_STATUS_MISSING_GEOMETRY, alignment: 0u64 },
+        with_field && (!input.owner_shape_matches_namespace || !case_ok || !input.live_field_found) ->
+            LocationAlignmentResult { status: ADDR_STATUS_MALFORMED, alignment: 0u64 },
+        input.has_geometry_alignment -> LocationAlignmentResult { status: ADDR_STATUS_OK, alignment: input.geometry_alignment },
+        _ -> LocationAlignmentResult { status: ADDR_STATUS_MISSING_GEOMETRY, alignment: 0u64 }
     }
 }
 
@@ -1379,110 +1067,50 @@ machine resolve_scalar_location_alignment(
 public machine resolve_location_alignment(
     input: LocationAlignmentInput
 ) -> LocationAlignmentResult {
-    transition (input.location_kind == LOCATION_ENDPOINT_FRAME) {
-        true -> {
-            transition (input.has_geometry_alignment) {
+    match {
+        input.location_kind == LOCATION_ENDPOINT_FRAME ->
+            match input.has_geometry_alignment {
                 true -> LocationAlignmentResult { status: ADDR_STATUS_OK, alignment: input.geometry_alignment },
                 false -> LocationAlignmentResult { status: ADDR_STATUS_MISSING_GEOMETRY, alignment: 0u64 }
-            }
-        },
-        false -> {
-            transition (input.prim_endpoint_kind == PRIM_ENDPOINT_SCALAR) {
-                true -> resolve_scalar_location_alignment(input, false),
-                false -> {
-                    transition (input.prim_endpoint_kind == PRIM_ENDPOINT_SCALAR_FIELD) {
-                        true -> resolve_scalar_location_alignment(input, true),
-                        false -> {
-                            transition (input.prim_endpoint_kind == PRIM_ENDPOINT_OWNED_ARRAY_ELEMENT) {
-                                true -> {
-                                    transition (input.has_leaf_path && input.has_geometry_alignment) {
-                                        true -> LocationAlignmentResult { status: ADDR_STATUS_OK, alignment: input.geometry_alignment },
-                                        false -> LocationAlignmentResult { status: ADDR_STATUS_MISSING_GEOMETRY, alignment: 0u64 }
-                                    }
-                                },
-                                false -> {
-                                    transition (input.prim_endpoint_kind == PRIM_ENDPOINT_ARRAY_ELEMENT) {
-                                        true -> {
-                                            transition (input.array_home_kind == ARRAY_HOME_COMPONENT) {
-                                                true -> LocationAlignmentResult { status: ADDR_STATUS_OK, alignment: 1u64 },
-                                                false -> {
-                                                    transition (input.array_home_kind == ARRAY_HOME_RUNTIME) {
-                                                        true -> resolve_scalar_location_alignment(input, false),
-                                                        false -> {
-                                                            transition (input.array_home_kind == ARRAY_HOME_FRAME) {
-                                                                true -> {
-                                                                    transition (input.frame_window_start > U64_MAX_VALUE - input.element_index) {
-                                                                        true -> LocationAlignmentResult { status: ADDR_STATUS_MALFORMED, alignment: 0u64 },
-                                                                        false -> {
-                                                                            let ordinal: u64 = input.frame_window_start + input.element_index;
-                                                                            transition (ordinal >= input.frame_window_end) {
-                                                                                true ->
-                                                                                    LocationAlignmentResult { status: ADDR_STATUS_MALFORMED, alignment: 0u64 },
-                                                                                false -> {
-                                                                                    transition (input.has_leaf_path && input.has_geometry_alignment) {
-                                                                                        true ->
-                                                                                            LocationAlignmentResult {
-                                                                                                status: ADDR_STATUS_OK,
-                                                                                                alignment: input.geometry_alignment
-                                                                                            },
-                                                                                        false ->
-                                                                                            LocationAlignmentResult {
-                                                                                                status: ADDR_STATUS_MISSING_GEOMETRY,
-                                                                                                alignment: 0u64
-                                                                                            }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                },
-                                                                false -> LocationAlignmentResult { status: ADDR_STATUS_MALFORMED, alignment: 0u64 }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        false -> {
-                                            transition (input.prim_endpoint_kind == PRIM_ENDPOINT_CASE_TAG_BYTE) {
-                                                true -> LocationAlignmentResult { status: ADDR_STATUS_OK, alignment: 1u64 },
-                                                false -> {
-                                                    transition (input.prim_endpoint_kind == PRIM_ENDPOINT_VIEW_BYTE || input.prim_endpoint_kind == PRIM_ENDPOINT_REPRESENTATION_BYTE) {
-                                                        true -> {
-                                                            transition (input.element_index < input.view_len) {
-                                                                true -> LocationAlignmentResult { status: ADDR_STATUS_OK, alignment: 1u64 },
-                                                                false -> LocationAlignmentResult { status: ADDR_STATUS_MISSING_GEOMETRY, alignment: 0u64 }
-                                                            }
-                                                        },
-                                                        false -> {
-                                                            transition (input.prim_endpoint_kind == PRIM_ENDPOINT_PROJECTION) {
-                                                                true -> {
-                                                                    transition (input.projection_fragment_count == 1u64 && input.projection_has_contiguous_endpoint
-                                                                            && input.projection_delegate_valid) {
-                                                                        true ->
-                                                                            LocationAlignmentResult {
-                                                                                status: ADDR_STATUS_OK,
-                                                                                alignment: input.projection_delegate_alignment
-                                                                            },
-                                                                        false ->
-                                                                            LocationAlignmentResult { status: ADDR_STATUS_MISSING_GEOMETRY, alignment: 0u64 }
-                                                                    }
-                                                                },
-                                                                false -> LocationAlignmentResult { status: ADDR_STATUS_MALFORMED, alignment: 0u64 }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+            },
+        input.prim_endpoint_kind == PRIM_ENDPOINT_SCALAR -> resolve_scalar_location_alignment(input, false),
+        input.prim_endpoint_kind == PRIM_ENDPOINT_SCALAR_FIELD -> resolve_scalar_location_alignment(input, true),
+        input.prim_endpoint_kind == PRIM_ENDPOINT_OWNED_ARRAY_ELEMENT ->
+            match input.has_leaf_path && input.has_geometry_alignment {
+                true -> LocationAlignmentResult { status: ADDR_STATUS_OK, alignment: input.geometry_alignment },
+                false -> LocationAlignmentResult { status: ADDR_STATUS_MISSING_GEOMETRY, alignment: 0u64 }
+            },
+        input.prim_endpoint_kind == PRIM_ENDPOINT_ARRAY_ELEMENT ->
+            match {
+                input.array_home_kind == ARRAY_HOME_COMPONENT -> LocationAlignmentResult { status: ADDR_STATUS_OK, alignment: 1u64 },
+                input.array_home_kind == ARRAY_HOME_RUNTIME -> resolve_scalar_location_alignment(input, false),
+                input.array_home_kind == ARRAY_HOME_FRAME ->
+                    match {
+                        input.frame_window_start > U64_MAX_VALUE - input.element_index ->
+                            LocationAlignmentResult { status: ADDR_STATUS_MALFORMED, alignment: 0u64 },
+                        input.frame_window_start + input.element_index >= input.frame_window_end ->
+                            LocationAlignmentResult { status: ADDR_STATUS_MALFORMED, alignment: 0u64 },
+                        input.has_leaf_path && input.has_geometry_alignment ->
+                            LocationAlignmentResult { status: ADDR_STATUS_OK, alignment: input.geometry_alignment },
+                        _ -> LocationAlignmentResult { status: ADDR_STATUS_MISSING_GEOMETRY, alignment: 0u64 }
+                    },
+                _ -> LocationAlignmentResult { status: ADDR_STATUS_MALFORMED, alignment: 0u64 }
+            },
+        input.prim_endpoint_kind == PRIM_ENDPOINT_CASE_TAG_BYTE -> LocationAlignmentResult { status: ADDR_STATUS_OK, alignment: 1u64 },
+        input.prim_endpoint_kind == PRIM_ENDPOINT_VIEW_BYTE || input.prim_endpoint_kind == PRIM_ENDPOINT_REPRESENTATION_BYTE ->
+            match input.element_index < input.view_len {
+                true -> LocationAlignmentResult { status: ADDR_STATUS_OK, alignment: 1u64 },
+                false -> LocationAlignmentResult { status: ADDR_STATUS_MISSING_GEOMETRY, alignment: 0u64 }
+            },
+        input.prim_endpoint_kind == PRIM_ENDPOINT_PROJECTION ->
+            match input.projection_fragment_count == 1u64 && input.projection_has_contiguous_endpoint && input.projection_delegate_valid {
+                true -> LocationAlignmentResult {
+                        status: ADDR_STATUS_OK,
+                        alignment: input.projection_delegate_alignment
+                    },
+                false -> LocationAlignmentResult { status: ADDR_STATUS_MISSING_GEOMETRY, alignment: 0u64 }
+            },
+        _ -> LocationAlignmentResult { status: ADDR_STATUS_MALFORMED, alignment: 0u64 }
     }
 }
 
