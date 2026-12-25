@@ -421,27 +421,33 @@ pub(crate) fn with_prepared_machine<'r, 'module: 'r, Outcome>(
                 )
             }
         };
-        let reused_body = match body_storage {
-            Some(super::PassOneBodyStorageFlow::Reuse(saved))
-                if !saved.storage.uses_overlay_literal
-                    && tables.places.len() == saved.places_len
-                    && tables.values.len() == saved.values_len
-                    && tables.edges.len() == saved.edges_len
-                    && tables.invocations.len() == saved.invocations_len
-                    && tables.obligations.len() == saved.obligations_len =>
+        let (reused_storage_plan, allow_reused_body_facts) = match body_storage {
+            Some(super::PassOneBodyStorageFlow::Reuse {
+                saved,
+                allow_body_facts,
+            }) if !saved.storage.uses_overlay_literal
+                && tables.places.len() == saved.places_len
+                && tables.edges.len() == saved.edges_len
+                && tables.invocations.len() == saved.invocations_len =>
             {
-                Some(saved)
+                (Some(saved), allow_body_facts)
             }
             Some(
-                super::PassOneBodyStorageFlow::Capture(_) | super::PassOneBodyStorageFlow::Reuse(_),
+                super::PassOneBodyStorageFlow::Capture(_)
+                | super::PassOneBodyStorageFlow::Reuse { .. },
             )
-            | None => None,
+            | None => (None, false),
         };
+        let reused_body = reused_storage_plan.filter(|saved| {
+            allow_reused_body_facts
+                && tables.values.len() == saved.values_len
+                && tables.obligations.len() == saved.obligations_len
+        });
         let capture_body = match body_storage {
             Some(super::PassOneBodyStorageFlow::Capture(sink)) => Some(sink),
-            Some(super::PassOneBodyStorageFlow::Reuse(_)) | None => None,
+            Some(super::PassOneBodyStorageFlow::Reuse { .. }) | None => None,
         };
-        let mut storage = match reused_body
+        let mut storage = match reused_storage_plan
             .map(|saved| &saved.storage)
             .or_else(|| inputs.get().map(|input| &input.storage))
         {

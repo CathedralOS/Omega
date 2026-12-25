@@ -119,9 +119,6 @@ pub(crate) struct PassOneMachineSnapshot {
     pub(crate) beyond: Vec<ValueId>,
     pub(crate) call_witnesses: Vec<prove::CallResultWitness>,
     pub(crate) borrow_ends: Vec<(EdgeId, PlaceId)>,
-    pub(crate) layout_calls: Vec<(ObligationId, terminal_psi::ScalarPredicateCondition)>,
-    pub(crate) layout_returns: Vec<(EdgeId, u32, terminal_psi::ScalarPredicateCondition)>,
-    pub(crate) content_returns: Vec<(usize, Vec<semantic_vocabulary::ClaimId>)>,
     pub(crate) claims_ok: bool,
     pub(crate) entry_claims_len: usize,
     pub(crate) block_entry_claims_len: usize,
@@ -408,7 +405,10 @@ pub(crate) struct PassOneBodyStorage {
 
 pub(crate) enum PassOneBodyStorageFlow<'a> {
     Capture(&'a std::sync::Mutex<Option<PassOneBodyStorage>>),
-    Reuse(&'a PassOneBodyStorage),
+    Reuse {
+        saved: &'a PassOneBodyStorage,
+        allow_body_facts: bool,
+    },
 }
 
 pub(crate) struct PassOneSnapshots {
@@ -443,6 +443,7 @@ pub(crate) struct PassOneMachineReuse {
     pub(crate) changed_machines: Vec<bool>,
     pub(crate) changed_cfg_or_non_scalar: Vec<bool>,
     pub(crate) changed_structure: Vec<bool>,
+    pub(crate) changed_storage_scalar_operand: Vec<bool>,
     pub(crate) has_runtime_index: Vec<bool>,
     pub(crate) entries: Vec<std::sync::Mutex<Option<PassOneMachineEntry>>>,
     pub(crate) machine_hints: Vec<Option<PassOneMachineHints>>,
@@ -463,6 +464,7 @@ impl PassOneMachineReuse {
             changed_machines,
             changed_cfg_or_non_scalar,
             changed_structure,
+            changed_storage_scalar_operand,
             has_runtime_index,
             entries,
             machine_hints,
@@ -475,6 +477,7 @@ impl PassOneMachineReuse {
         drop(changed_machines);
         drop(changed_cfg_or_non_scalar);
         drop(changed_structure);
+        drop(changed_storage_scalar_operand);
         drop(has_runtime_index);
         drop(entries);
         drop(affine_entries);
@@ -493,6 +496,7 @@ impl PassOneMachineReuse {
         changed_machines: Vec<bool>,
         changed_cfg_or_non_scalar: Vec<bool>,
         changed_structure: Vec<bool>,
+        changed_storage_scalar_operand: Vec<bool>,
         has_runtime_index: Vec<bool>,
     ) -> Self {
         let count = snapshots.machines.len();
@@ -502,9 +506,7 @@ impl PassOneMachineReuse {
             .into_iter()
             .enumerate()
             .map(|(slot, saved)| {
-                if changed_cfg_or_non_scalar.get(slot).copied() == Some(false)
-                    && has_runtime_index.get(slot).copied() == Some(false)
-                {
+                if changed_cfg_or_non_scalar.get(slot).copied() == Some(false) {
                     saved
                 } else {
                     None
@@ -659,6 +661,7 @@ impl PassOneMachineReuse {
             changed_machines,
             changed_cfg_or_non_scalar,
             changed_structure,
+            changed_storage_scalar_operand,
             has_runtime_index,
             entries,
             machine_hints,
@@ -714,10 +717,8 @@ pub(crate) fn compute_affected_by_cfg_change(
                         has_dynamic_call = true;
                     }
                 }
-                Callee::Declared(semantic_vocabulary::TargetMachineCallable::Boundary(_)) => {}
-                Callee::Selected { .. } => {
-                    has_dynamic_call = true;
-                }
+                Callee::Declared(semantic_vocabulary::TargetMachineCallable::Boundary(_))
+                | Callee::Selected { .. } => {}
             }
         }
         if has_dynamic_call && !affected[caller_slot] {
@@ -2143,8 +2144,9 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
         PassOneDischargeReuse::Reuse(reuse) => Some(*reuse),
         PassOneDischargeReuse::None | PassOneDischargeReuse::Capture(_) => None,
     };
-    let affected_by_cfg_change = reuse_ref
-        .map(|reuse| compute_affected_by_cfg_change(module, checking, &reuse.changed_structure));
+    let affected_by_cfg_change = reuse_ref.map(|reuse| {
+        compute_affected_by_cfg_change(module, checking, &reuse.changed_cfg_or_non_scalar)
+    });
     let machines = machine_batch::check_with_formed(
         &mut checking.machines,
         structures,
@@ -2242,15 +2244,7 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                     && claims_ok == entry.snapshot.claims_ok
                     && entry_claims_len == entry.snapshot.entry_claims_len
                     && block_entry_claims_len == entry.snapshot.block_entry_claims_len;
-                let analyses_match = fast_match
-                    && terminal_semantics::layout_call_conditions_in(analyses, lowered)
-                        .is_ok_and(|calls| calls == entry.snapshot.layout_calls)
-                    && terminal_semantics::layout_return_conditions_in(analyses, lowered)
-                        .is_ok_and(|returns| returns == entry.snapshot.layout_returns)
-                    && terminal_semantics::content_transformations::forwarding::checked_returns_in(
-                        analyses, lowered,
-                    )
-                    .is_ok_and(|returns| returns == entry.snapshot.content_returns);
+                let analyses_match = fast_match;
                 if analyses_match && let Some(reused) = entry_guard.take() {
                     drop(entry_guard);
                     drop(owned_formed);
@@ -2260,13 +2254,6 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
             }
             if let Some(snapshots) = &captured_snapshots
                 && machine_slot < snapshots.len()
-                && let (Ok(layout_calls), Ok(layout_returns), Ok(content_returns)) = (
-                    terminal_semantics::layout_call_conditions_in(analyses, lowered),
-                    terminal_semantics::layout_return_conditions_in(analyses, lowered),
-                    terminal_semantics::content_transformations::forwarding::checked_returns_in(
-                        analyses, lowered,
-                    ),
-                )
             {
                 let (claims_ok, entry_claims_len, block_entry_claims_len) =
                     claims_summary_for_machine(verified, id);
@@ -2275,9 +2262,6 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                     beyond: beyond.clone(),
                     call_witnesses: call_witnesses.clone(),
                     borrow_ends: borrow_ends.unwrap_or(&[]).to_vec(),
-                    layout_calls,
-                    layout_returns,
-                    content_returns,
                     claims_ok,
                     entry_claims_len,
                     block_entry_claims_len,
@@ -2285,6 +2269,24 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
                 if let Ok(mut slot) = snapshots[machine_slot].lock() {
                     *slot = Some(snapshot);
                 }
+            }
+            let mut pass1_conditions: Option<PrecomputedMachineConditions> = None;
+            if captured_body_storage
+                .as_ref()
+                .is_some_and(|slots| machine_slot < slots.len())
+                && let (Ok(layout_calls), Ok(layout_returns), Ok(content_returns)) = (
+                    terminal_semantics::layout_call_conditions_in(analyses, lowered),
+                    terminal_semantics::layout_return_conditions_in(analyses, lowered),
+                    terminal_semantics::content_transformations::forwarding::checked_returns_in(
+                        analyses, lowered,
+                    ),
+                )
+            {
+                pass1_conditions = Some(PrecomputedMachineConditions {
+                    layout_calls,
+                    layout_returns,
+                    content_returns,
+                });
             }
             if let Some(structures_out) = &captured_structures
                 && machine_slot < structures_out.len()
@@ -2323,11 +2325,29 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
             let local_body_storage_sink = captured_body_storage
                 .as_ref()
                 .map(|_| std::sync::Mutex::new(None));
-            let mut precomputed_conditions: Option<PrecomputedMachineConditions> = None;
+            let mut precomputed_conditions: Option<PrecomputedMachineConditions> = pass1_conditions
+                .as_ref()
+                .map(|cond| PrecomputedMachineConditions {
+                    layout_calls: cond.layout_calls.clone(),
+                    layout_returns: cond.layout_returns.clone(),
+                    content_returns: cond.content_returns.clone(),
+                });
+            let unaffected_by_cfg = affected_by_cfg_change
+                .as_ref()
+                .and_then(|flags| flags.get(machine_slot).copied())
+                == Some(false);
             let reused_body_storage_ref = reuse_ref
                 .and_then(|reuse| reuse.body_storage.get(machine_slot))
                 .and_then(Option::as_ref)
                 .filter(|saved| {
+                    if unaffected_by_cfg {
+                        precomputed_conditions = Some(PrecomputedMachineConditions {
+                            layout_calls: saved.layout_calls.clone(),
+                            layout_returns: saved.layout_returns.clone(),
+                            content_returns: saved.content_returns.clone(),
+                        });
+                        return true;
+                    }
                     let Ok(layout_calls) =
                         terminal_semantics::layout_call_conditions_in(analyses, lowered)
                     else {
@@ -2358,7 +2378,16 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
             let body_storage_flow = if let Some(sink) = local_body_storage_sink.as_ref() {
                 Some(PassOneBodyStorageFlow::Capture(sink))
             } else {
-                reused_body_storage_ref.map(PassOneBodyStorageFlow::Reuse)
+                reused_body_storage_ref.map(|saved| PassOneBodyStorageFlow::Reuse {
+                    saved,
+                    allow_body_facts: reuse_ref.is_some_and(|reuse| {
+                        reuse
+                            .changed_storage_scalar_operand
+                            .get(machine_slot)
+                            .copied()
+                            == Some(false)
+                    }),
+                })
             };
             let reuse_loans = reused_body_storage_ref.is_some()
                 && reuse_ref
@@ -2394,19 +2423,32 @@ pub(crate) fn finish_discharge_with_reuse<'m>(
             if let (Some(slots), Some(sink)) = (&captured_body_storage, local_body_storage_sink)
                 && machine_slot < slots.len()
                 && let Ok(Some(mut saved)) = sink.into_inner()
-                && let (Ok(layout_calls), Ok(layout_returns), Ok(content_returns)) = (
-                    terminal_semantics::layout_call_conditions_in(analyses, lowered),
-                    terminal_semantics::layout_return_conditions_in(analyses, lowered),
-                    terminal_semantics::content_transformations::forwarding::checked_returns_in(
-                        analyses, lowered,
-                    ),
-                )
-                && let Ok(mut slot) = slots[machine_slot].lock()
             {
-                saved.layout_calls = layout_calls;
-                saved.layout_returns = layout_returns;
-                saved.content_returns = content_returns;
-                *slot = Some(saved);
+                let conditions = pass1_conditions.take().or_else(|| {
+                    Some(PrecomputedMachineConditions {
+                        layout_calls: terminal_semantics::layout_call_conditions_in(
+                            analyses, lowered,
+                        )
+                        .ok()?,
+                        layout_returns: terminal_semantics::layout_return_conditions_in(
+                            analyses, lowered,
+                        )
+                        .ok()?,
+                        content_returns:
+                            terminal_semantics::content_transformations::forwarding::checked_returns_in(
+                                analyses, lowered,
+                            )
+                            .ok()?,
+                    })
+                });
+                if let Some(cond) = conditions
+                    && let Ok(mut slot) = slots[machine_slot].lock()
+                {
+                    saved.layout_calls = cond.layout_calls;
+                    saved.layout_returns = cond.layout_returns;
+                    saved.content_returns = cond.content_returns;
+                    *slot = Some(saved);
+                }
             }
             if used_settled_joins {
                 let proposed_ok = result.verdicts.values().all(Result::is_ok)

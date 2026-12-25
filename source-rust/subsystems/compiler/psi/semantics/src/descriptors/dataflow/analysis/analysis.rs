@@ -958,6 +958,11 @@ impl<'a> DescriptorAnalysis<'a> {
         self.flows.install(identity, flow);
     }
 
+    /// Number of per-machine prepared flows currently retained on this handle.
+    pub(crate) fn prepared_flow_count(&self) -> usize {
+        self.flows.rows.len()
+    }
+
     /// Drop per-machine prepared flows retained on this analysis handle.
     pub(crate) fn clear_prepared_flows(&mut self) {
         self.flows.clear();

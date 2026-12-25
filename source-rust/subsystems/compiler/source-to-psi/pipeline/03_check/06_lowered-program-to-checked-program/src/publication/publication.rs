@@ -289,6 +289,7 @@ fn judge_publication_inner<Input: CompilationForPublication>(
                         change_report.changed_machines,
                         change_report.changed_cfg_or_non_scalar,
                         change_report.changed_structure,
+                        change_report.changed_storage_scalar_operand,
                         change_report.has_runtime_index,
                     ))
                 } else {

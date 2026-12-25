@@ -958,37 +958,46 @@ impl<'a> Storage<'a> {
                 )
             })?;
         let mut default_operations = IdTable::default();
-        for _ in 0..graph.operation_count() {
-            default_operations.push(Vec::new());
-        }
-        for block in &lowered.blocks {
-            for (before, operation) in block.operations.iter().enumerate() {
-                let before = u32::try_from(before).map_err(|_| {
-                    refusal(
-                        RefusalReason::ForeignIdentity,
-                        machine,
-                        Construct::Operation(operation.id),
-                        "default restoration position exceeds the descriptor graph",
-                    )
-                })?;
-                let required = defaults
-                    .operation(module, operation, (block.id, before), references)
-                    .map_err(|error| {
+        if defaults.machine_has_any_defaults().map_err(|error| {
+            refusal(
+                RefusalReason::ForeignIdentity,
+                machine,
+                Construct::Machine,
+                error.detail,
+            )
+        })? {
+            for _ in 0..graph.operation_count() {
+                default_operations.push(Vec::new());
+            }
+            for block in &lowered.blocks {
+                for (before, operation) in block.operations.iter().enumerate() {
+                    let before = u32::try_from(before).map_err(|_| {
                         refusal(
                             RefusalReason::ForeignIdentity,
                             machine,
                             Construct::Operation(operation.id),
-                            error.detail,
+                            "default restoration position exceeds the descriptor graph",
                         )
                     })?;
-                *default_operations.get_mut(operation.id).ok_or_else(|| {
-                    refusal(
-                        RefusalReason::ForeignIdentity,
-                        machine,
-                        Construct::Operation(operation.id),
-                        "default restoration has no operation row",
-                    )
-                })? = required;
+                    let required = defaults
+                        .operation(module, operation, (block.id, before), references)
+                        .map_err(|error| {
+                            refusal(
+                                RefusalReason::ForeignIdentity,
+                                machine,
+                                Construct::Operation(operation.id),
+                                error.detail,
+                            )
+                        })?;
+                    *default_operations.get_mut(operation.id).ok_or_else(|| {
+                        refusal(
+                            RefusalReason::ForeignIdentity,
+                            machine,
+                            Construct::Operation(operation.id),
+                            "default restoration has no operation row",
+                        )
+                    })? = required;
+                }
             }
         }
         let field_overlaps = match shared_field_overlaps {

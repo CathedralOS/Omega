@@ -22,6 +22,8 @@ use access_vocabulary::*;
 use layout_plans::LayoutPlanReport;
 
 mod access_fields;
+mod device_access;
+mod executable_installation;
 mod plan;
 mod plan_policy;
 mod resources;
@@ -29,6 +31,17 @@ pub use access_fields::{
     AccessFieldEntry, AccessFieldKey, AccessFields, AccessFieldsId, EffectFootprint,
     FieldAccessDescriptor, FieldRegion, LogicalFieldExtent, LogicalFieldFragment,
     RelativeEffectFootprint, ValidatedAccessFields,
+};
+pub use device_access::{
+    ConfinementReceipt, ExternalLoanCompletion, ExternalLoanDirection, ExternalLoanGrant,
+    OrderingEvent, OrderingRole, RestoredCpuCustody, complete_external_loan,
+    validate_acquisition_consumes_completion, validate_external_loan_transfer,
+    validate_publication_before_notification,
+};
+pub use executable_installation::{
+    AdmittedExecutableQualification, CodePlacement, CodePlacementPhase, InstallationAudience,
+    InstallationProviderReport, RetirementCompletionFacts, WriteXorExecuteMode,
+    admit_executable_artifact,
 };
 pub use plan::{
     AccessPlan, PlacementId, PlacementSnapshot, ValidatedPlacement, normalize_access_plan,

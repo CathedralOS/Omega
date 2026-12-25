@@ -926,8 +926,9 @@ fn final_view_reborrow(
         return None;
     };
     let access = formation.view_reborrow?;
+    let in_place_reborrow = source == result;
     if child != result
-        || source.overlaps(result)
+        || (!in_place_reborrow && source.overlaps(result))
         || !formation.definitions.contains(result)
         || !demand
             .names
@@ -936,25 +937,27 @@ fn final_view_reborrow(
     {
         return None;
     }
-    let previous = location_live_positions(
-        steps,
-        predecessors,
-        birth,
-        source,
-        DescriptorStart::AfterDefinition,
-        true,
-        cutoff,
-        false,
-        needs_contents,
-    );
-    // A shared child lets a later argument read the old view before the
-    // call transfers the child. The old carrier must die before the next
-    // formation. An exclusive child suspends its parent immediately.
-    if previous.escaped
-        || previous.live.contains(&birth)
-        || (access != terminal_psi::StructuralAccess::SharedBorrow && !previous.live.is_empty())
-    {
-        return None;
+    if !in_place_reborrow {
+        let previous = location_live_positions(
+            steps,
+            predecessors,
+            birth,
+            source,
+            DescriptorStart::AfterDefinition,
+            true,
+            cutoff,
+            false,
+            needs_contents,
+        );
+        // A shared child lets a later argument read the old view before the
+        // call transfers the child. The old carrier must die before the next
+        // formation. An exclusive child suspends its parent immediately.
+        if previous.escaped
+            || previous.live.contains(&birth)
+            || (access != terminal_psi::StructuralAccess::SharedBorrow && !previous.live.is_empty())
+        {
+            return None;
+        }
     }
 
     returns_with_previous_authority(steps, predecessors, birth, source, result, cutoff)

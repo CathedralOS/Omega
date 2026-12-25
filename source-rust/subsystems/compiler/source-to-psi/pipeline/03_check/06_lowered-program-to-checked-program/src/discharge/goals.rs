@@ -1721,7 +1721,9 @@ pub(crate) fn decide_indexed_with_arrivals(
     let hypotheses = match &available {
         NarrowedKnowledge::Narrowed(rows) | NarrowedKnowledge::All(rows) => rows,
     };
-    if let Some((assumption_rows, assumptions)) = compact_arrival_assumptions(&goal, hypotheses) {
+    if let Some((assumption_rows, assumptions)) = compact_arrival_assumptions(&goal, hypotheses)
+        && assumptions.len() < hypotheses.assumptions.len()
+    {
         let mut probe = activity.continuation();
         let result = search_proof_evidence_compact_fast_path(
             context,

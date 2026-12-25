@@ -545,10 +545,14 @@ impl<'a> Storage<'a> {
         clause: u32,
         concerns: Construct,
     ) -> Checked<Owner> {
-        let requirements = self
-            .default_operations
-            .get(operation)
-            .ok_or_else(|| self.foreign(concerns, "default restoration has no operation row"))?;
+        let requirements = if self.default_operations.is_empty() {
+            &[][..]
+        } else {
+            self.default_operations
+                .get(operation)
+                .ok_or_else(|| self.foreign(concerns, "default restoration has no operation row"))?
+                .as_slice()
+        };
         let requirement = usize::try_from(clause)
             .ok()
             .and_then(|position| requirements.get(position))

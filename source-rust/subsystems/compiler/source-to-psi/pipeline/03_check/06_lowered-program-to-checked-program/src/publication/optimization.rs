@@ -63,6 +63,12 @@ pub(super) struct OptimizationChangeReport {
     /// or obligations changed so `MachineStructure` must be rebuilt.
     pub(super) changed_structure: Vec<bool>,
     /// Indexed by dense `machine_id.get() - 1`; true when a scalar-only changed
+    /// machine modified a scalar `ValueId` operand inside a non-pure-scalar op
+    /// or terminator (so `StoragePlan`, `MachineStructure`, `plain_affine`, and
+    /// caller graphs stay invariant, while storage-fact equations must be
+    /// re-formed from the rewritten operands).
+    pub(super) changed_storage_scalar_operand: Vec<bool>,
+    /// Indexed by dense `machine_id.get() - 1`; true when a scalar-only changed
     /// machine contains any `RuntimeIndex` segment so `plain_affine` index relations
     /// must be recomputed.
     pub(super) has_runtime_index: Vec<bool>,
@@ -240,22 +246,59 @@ fn machine_has_runtime_index(machine: &mut TerminalMachine, tables: &MachineTabl
     false
 }
 
-fn same_cfg_and_non_scalar(before: &TerminalMachine, after: &TerminalMachine) -> bool {
+fn same_non_scalar_operation_modulo_scalar_uses(
+    before: &OperationKind,
+    after: &OperationKind,
+) -> bool {
+    if std::mem::discriminant(before) != std::mem::discriminant(after) {
+        return false;
+    }
+    // Keep any structural projection path change (including `RuntimeIndex`
+    // operand changes) fail-closed as a non-scalar change.
+    if before.structural_projections() != after.structural_projections() {
+        return false;
+    }
+    let sentinel = ValueId::new(1).expect("one is a valid ValueId");
+    let mut before_norm = before.clone();
+    let mut after_norm = after.clone();
+    before_norm.map_scalar_uses(&mut |_| sentinel);
+    after_norm.map_scalar_uses(&mut |_| sentinel);
+    before_norm == after_norm
+}
+
+fn same_terminator_modulo_scalar_uses(before: &Terminator, after: &Terminator) -> bool {
+    if std::mem::discriminant(before) != std::mem::discriminant(after) {
+        return false;
+    }
+    if before.storage_uses() != after.storage_uses() {
+        return false;
+    }
+    let sentinel = ValueId::new(1).expect("one is a valid ValueId");
+    let mut before_norm = before.clone();
+    let mut after_norm = after.clone();
+    before_norm.map_scalar_uses(&mut |_| sentinel);
+    after_norm.map_scalar_uses(&mut |_| sentinel);
+    before_norm == after_norm
+}
+
+/// Returns `(same_cfg_and_non_scalar, changed_storage_scalar_operand)`.
+fn classify_cfg_and_non_scalar(before: &TerminalMachine, after: &TerminalMachine) -> (bool, bool) {
     if before.blocks.len() != after.blocks.len()
         || before.ranked_scc != after.ranked_scc
         || before.parameters != after.parameters
         || before.structural_parameters != after.structural_parameters
         || before.entry != after.entry
     {
-        return false;
+        return (false, true);
     }
+    let mut changed_storage_scalar_operand = false;
     for (before_block, after_block) in before.blocks.iter().zip(&after.blocks) {
         if before_block.id != after_block.id
             || before_block.parameters != after_block.parameters
             || before_block.structural_parameters != after_block.structural_parameters
             || before_block.operations.len() != after_block.operations.len()
         {
-            return false;
+            return (false, true);
         }
         for (before_op, after_op) in before_block.operations.iter().zip(&after_block.operations) {
             if before_op == after_op {
@@ -264,19 +307,32 @@ fn same_cfg_and_non_scalar(before: &TerminalMachine, after: &TerminalMachine) ->
             if before_op.id != after_op.id
                 || before_op.result != after_op.result
                 || before_op.suspension_crossing != after_op.suspension_crossing
-                || !is_pure_scalar_operation(&before_op.kind)
-                || !is_pure_scalar_operation(&after_op.kind)
             {
-                return false;
+                return (false, true);
             }
+            if is_pure_scalar_operation(&before_op.kind) && is_pure_scalar_operation(&after_op.kind)
+            {
+                continue;
+            }
+            if same_non_scalar_operation_modulo_scalar_uses(&before_op.kind, &after_op.kind) {
+                changed_storage_scalar_operand = true;
+                continue;
+            }
+            return (false, true);
         }
-        if before_block.terminator != after_block.terminator
-            && !same_terminator_structure(&before_block.terminator, &after_block.terminator)
-        {
-            return false;
+        if before_block.terminator != after_block.terminator {
+            if same_terminator_structure(&before_block.terminator, &after_block.terminator) {
+                continue;
+            }
+            if same_terminator_modulo_scalar_uses(&before_block.terminator, &after_block.terminator)
+            {
+                changed_storage_scalar_operand = true;
+                continue;
+            }
+            return (false, true);
         }
     }
-    true
+    (true, changed_storage_scalar_operand)
 }
 
 pub(super) fn apply_closure(
@@ -302,6 +358,7 @@ pub(super) fn apply_closure(
     let mut changed_machines = vec![true; machine_count];
     let mut changed_cfg_or_non_scalar = vec![true; machine_count];
     let mut changed_structure = vec![true; machine_count];
+    let mut changed_storage_scalar_operand = vec![true; machine_count];
     let mut has_runtime_index = vec![true; machine_count];
 
     if aligned_dense {
@@ -314,6 +371,7 @@ pub(super) fn apply_closure(
             &mut bool,
             &mut bool,
             &mut bool,
+            &mut bool,
         )> = closure
             .module
             .machines
@@ -322,22 +380,35 @@ pub(super) fn apply_closure(
             .zip(changed_machines.iter_mut())
             .zip(changed_cfg_or_non_scalar.iter_mut())
             .zip(changed_structure.iter_mut())
+            .zip(changed_storage_scalar_operand.iter_mut())
             .zip(has_runtime_index.iter_mut())
             .map(
-                |(((((machine, tables), changed), cfg_changed), struct_changed), runtime_idx)| {
+                |(
+                    (((((machine, tables), changed), cfg_changed), struct_changed), storage_scalar),
+                    runtime_idx,
+                )| {
                     (
                         machine,
                         tables,
                         changed,
                         cfg_changed,
                         struct_changed,
+                        storage_scalar,
                         runtime_idx,
                     )
                 },
             )
             .collect();
         paired.par_iter_mut().for_each(
-            |(machine, tables, changed, cfg_changed, struct_changed, runtime_idx)| {
+            |(
+                machine,
+                tables,
+                changed,
+                cfg_changed,
+                struct_changed,
+                storage_scalar,
+                runtime_idx,
+            )| {
                 let before_machine = (*machine).clone();
                 let before_obligations = tables.obligations.clone();
                 for &pass in passes {
@@ -345,10 +416,15 @@ pub(super) fn apply_closure(
                 }
                 let obligations_same = obligations_equal(&tables.obligations, &before_obligations);
                 let is_changed = **machine != before_machine || !obligations_same;
-                let same_cfg = !is_changed || same_cfg_and_non_scalar(&before_machine, machine);
+                let (same_cfg, scalar_operand_changed) = if !is_changed {
+                    (true, false)
+                } else {
+                    classify_cfg_and_non_scalar(&before_machine, machine)
+                };
                 **changed = is_changed;
                 **cfg_changed = !same_cfg;
                 **struct_changed = !same_cfg || !obligations_same;
+                **storage_scalar = scalar_operand_changed;
                 **runtime_idx = if is_changed && same_cfg {
                     machine_has_runtime_index(machine, tables)
                 } else {
@@ -372,10 +448,15 @@ pub(super) fn apply_closure(
             }
             let obligations_same = obligations_equal(&tables.obligations, &before_obligations);
             let is_changed = *machine != before_machine || !obligations_same;
-            let same_cfg = !is_changed || same_cfg_and_non_scalar(&before_machine, machine);
+            let (same_cfg, scalar_operand_changed) = if !is_changed {
+                (true, false)
+            } else {
+                classify_cfg_and_non_scalar(&before_machine, machine)
+            };
             changed_machines[slot] = is_changed;
             changed_cfg_or_non_scalar[slot] = !same_cfg;
             changed_structure[slot] = !same_cfg || !obligations_same;
+            changed_storage_scalar_operand[slot] = scalar_operand_changed;
             has_runtime_index[slot] = if is_changed && same_cfg {
                 machine_has_runtime_index(machine, tables)
             } else {
@@ -425,6 +506,7 @@ pub(super) fn apply_closure(
             changed_machines,
             changed_cfg_or_non_scalar,
             changed_structure,
+            changed_storage_scalar_operand,
             has_runtime_index,
         },
     ))
