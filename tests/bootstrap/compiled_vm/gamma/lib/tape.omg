@@ -4,9 +4,9 @@ use {system}/virtual_memory/virtual_memory.omg;
 
 // Independent Alpha tape emitter and label/fixup patcher for the Omega-written
 // development Gamma compiler and capacity/boundary control suites.
-public const TAPE_CAPACITY: u64 = 16777212u64;
-public const DEFAULT_STACK_BASE: u64 = 0x02000000u64;
-public const DEFAULT_STACK_END: u64 = 0x08000000u64;
+public const TAPE_CAPACITY: u64 = 0x08000000u64;
+public const DEFAULT_STACK_BASE: u64 = 0x1A000000u64;
+public const DEFAULT_STACK_END: u64 = 0x20000000u64;
 public const DEFAULT_INPUT_BASE: u64 = 0x10000000u64;
 public const DEFAULT_INPUT_END: u64 = 0x18300000u64;
 public const DEFAULT_OUTPUT_BASE: u64 = 0x20000000u64;
@@ -123,7 +123,7 @@ public machine error_message(
     reaches none {
     transition error_code {
         1u8 -> "out of memory allocating tape emitter",
-        2u8 -> "compiled tape exceeds the Alpha seed hole",
+        2u8 -> "compiled tape exceeds tape capacity",
         3u8 -> "duplicate machine label",
         4u8 -> "unresolved label",
         _ -> "tape emission error"

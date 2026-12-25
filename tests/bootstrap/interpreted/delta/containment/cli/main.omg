@@ -1,5 +1,5 @@
 use {containment}/lib.omg as generators;
-use {compiler_cases}/alpha_stamp.omg as stamp;
+use {compiler_cases}/alpha_seed.omg;
 use {compiler_cases}/buffer.omg as byte_buffer;
 use {compiler_cases}/sources.omg as source_lib;
 use {gate_lib}/epsilon_syntax.omg as eps_syn;
@@ -653,7 +653,7 @@ machine run_compile_expect_dcout(
 ) -> bool8
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
     transition |byte_buffer|::buffer_open(prefix_bytes.length +| request_bytes.length +| 16u64) {
@@ -672,13 +672,8 @@ machine run_compile_expect_dcout(
                             false
                         },
                         true -> {
-                            let no_args: [@[u8]; 0] = [];
-                            let no_env: [@[u8]; 0] = [];
-                            let out_res: |proc_lib|::ProcessRunOutcome = blocks? |proc_lib|::run_process(
+                            let out_res: |proc_lib|::ProcessRunOutcome = blocks? |proc_lib|::run_artifact(
                                 runner_path,
-                                @no_args[..],
-                                "",
-                                @no_env[..],
                                 @stdin_raw[0..stdin_buffer.length],
                                 timeout_seconds
                             );
@@ -725,7 +720,7 @@ machine run_compile_expect_payload_refusal(
 ) -> bool8
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
     transition |byte_buffer|::buffer_open(source_bytes.length +| support_bytes.length +| 64u64) {
@@ -770,13 +765,8 @@ machine run_compile_expect_payload_refusal(
                                                     false
                                                 },
                                                 true -> {
-                                                    let no_args: [@[u8]; 0] = [];
-                                                    let no_env: [@[u8]; 0] = [];
-                                                    let out_res: |proc_lib|::ProcessRunOutcome = blocks? |proc_lib|::run_process(
+                                                    let out_res: |proc_lib|::ProcessRunOutcome = blocks? |proc_lib|::run_artifact(
                                                         runner_path,
-                                                        @no_args[..],
-                                                        "",
-                                                        @no_env[..],
                                                         @stdin_raw[0..stdin_buffer.length],
                                                         timeout_seconds
                                                     );
@@ -832,7 +822,7 @@ machine run_compile_and_exec_gamma_receipt(
 ) -> bool8
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
     transition |byte_buffer|::buffer_open(source_bytes.length +| support_bytes.length +| 64u64) {
@@ -877,13 +867,8 @@ machine run_compile_and_exec_gamma_receipt(
                                                     false
                                                 },
                                                 true -> {
-                                                    let no_args: [@[u8]; 0] = [];
-                                                    let no_env: [@[u8]; 0] = [];
-                                                    let out_res: |proc_lib|::ProcessRunOutcome = blocks? |proc_lib|::run_process(
+                                                    let out_res: |proc_lib|::ProcessRunOutcome = blocks? |proc_lib|::run_artifact(
                                                         runner_path,
-                                                        @no_args[..],
-                                                        "",
-                                                        @no_env[..],
                                                         @stdin_raw[0..stdin_buffer.length],
                                                         timeout_seconds
                                                     );
@@ -931,7 +916,7 @@ machine run_compile_and_exec_gamma_receipt(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
         transition |byte_buffer|::buffer_open(receipt_bytes.length +| guest_stdin.length +| 16u64) {
@@ -950,13 +935,8 @@ machine run_compile_and_exec_gamma_receipt(
                                 false
                             },
                             true -> {
-                                let no_args: [@[u8]; 0] = [];
-                                let no_env: [@[u8]; 0] = [];
-                                let res: |proc_lib|::ProcessRunOutcome = blocks? |proc_lib|::run_process(
+                                let res: |proc_lib|::ProcessRunOutcome = blocks? |proc_lib|::run_artifact(
                                     ref_evaluator,
-                                    @no_args[..],
-                                    "",
-                                    @no_env[..],
                                     @greq_raw[0..greq_buffer.length],
                                     timeout_seconds
                                 );
@@ -1010,7 +990,7 @@ machine check_dcout_source(
 ) -> bool8
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery
     crashes? Trap
     crashes? Abort {
     transition emit_only {
@@ -1065,7 +1045,7 @@ machine run_type_row_cases(
 ) -> bool8
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery
     crashes? Trap
     crashes? Abort {
     transition |byte_buffer|::buffer_open(4194304u64) {
@@ -1151,7 +1131,7 @@ machine run_type_row_cases(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery
         crashes? Trap
         crashes? Abort {
         let prefix_raw: @[u8] = |pages|::as_slice::<u8>(@prefix_buffer.run);
@@ -1245,7 +1225,7 @@ machine run_type_row_cases(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery
         crashes? Trap
         crashes? Abort {
         transition |byte_buffer|::buffer_open(base_slice.length +| suffix.length +| 16u64) {
@@ -1301,7 +1281,7 @@ machine run_constructor_row_cases(
 ) -> bool8
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery
     crashes? Trap
     crashes? Abort {
     transition |byte_buffer|::buffer_open(1048576u64) {
@@ -1376,7 +1356,7 @@ machine run_constructor_row_cases(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery
         crashes? Trap
         crashes? Abort {
         let prefix_raw: @[u8] = |pages|::as_slice::<u8>(@prefix_buffer.run);
@@ -1470,7 +1450,7 @@ machine run_constructor_row_cases(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery
         crashes? Trap
         crashes? Abort {
         transition |byte_buffer|::buffer_open(base_slice.length +| suffix.length +| 16u64) {
@@ -1526,7 +1506,7 @@ machine run_function_row_cases(
 ) -> bool8
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery
     crashes? Trap
     crashes? Abort {
     transition |byte_buffer|::buffer_open(1048576u64) {
@@ -1601,7 +1581,7 @@ machine run_function_row_cases(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery
         crashes? Trap
         crashes? Abort {
         let prefix_raw: @[u8] = |pages|::as_slice::<u8>(@prefix_buffer.run);
@@ -1694,7 +1674,7 @@ machine run_function_row_cases(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery
         crashes? Trap
         crashes? Abort {
         transition |byte_buffer|::buffer_open(base_slice.length +| suffix.length +| 16u64) {
@@ -1750,7 +1730,7 @@ machine run_active_env_cases(
 ) -> bool8
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery
     crashes? Trap
     crashes? Abort {
     transition |byte_buffer|::buffer_open(1048576u64) {
@@ -1845,7 +1825,7 @@ machine run_active_env_cases(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery
         crashes? Trap
         crashes? Abort {
         let h_raw: @[u8] = |pages|::as_slice::<u8>(@head_buffer.run);
@@ -1961,7 +1941,7 @@ machine run_active_env_cases(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery
         crashes? Trap
         crashes? Abort {
         transition |byte_buffer|::buffer_open(base_slice.length +| suffix.length +| 16u64) {
@@ -2017,7 +1997,7 @@ machine run_syntax_storage_cases(
 ) -> bool8
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery
     crashes? Trap
     crashes? Abort {
     let ok1: bool8 = blocks? run_repeated_case(
@@ -2130,7 +2110,7 @@ machine run_syntax_storage_cases(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery
         crashes? Trap
         crashes? Abort {
         transition |byte_buffer|::buffer_open(1048576u64) {
@@ -2192,7 +2172,7 @@ machine run_quick_suite(
 ) -> bool8
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
     transition blocks? check_profile_source_limit(runner_path, prefix_bytes, 1u32, |generators|::PROFILE1_SOURCE_LIMIT, timeout_seconds) {
@@ -2217,7 +2197,7 @@ machine run_quick_suite(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
         let exact_req: [u8; 16] = [
@@ -2296,7 +2276,7 @@ machine run_quick_suite(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
         transition support_bytes.length >= 1303u64 {
@@ -2316,7 +2296,7 @@ machine run_quick_suite(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
         transition |byte_buffer|::buffer_open(short_support.length +| 64u64) {
@@ -2366,7 +2346,7 @@ machine run_quick_suite(
         requires support_bytes.length >= 1303u64
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
         transition |byte_buffer|::buffer_open(support_bytes.length) {
@@ -2420,7 +2400,7 @@ machine run_quick_suite(
         requires support_len >= 1303u64
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
         let identity_source: @[u8] = |generators|::identity_main_source();
@@ -2472,7 +2452,7 @@ machine run_quick_suite(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
         mutable unused_off: [u64; 1] = [0u64];
@@ -2594,7 +2574,7 @@ machine run_compositions_suite(
 ) -> bool8
     blocks?
     terminates?
-    reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery
     crashes? Trap
     crashes? Abort {
     transition blocks? check_lit_cap(runner_path, prefix_bytes, ref_evaluator, support_bytes, timeout_seconds, emit_only, emit_dir) {
@@ -2621,7 +2601,7 @@ machine run_compositions_suite(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery
         crashes? Trap
         crashes? Abort {
         transition |byte_buffer|::buffer_open(262144u64) {
@@ -2693,7 +2673,7 @@ machine run_compositions_suite(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery
         crashes? Trap
         crashes? Abort {
         transition |byte_buffer|::buffer_open(65536u64) {
@@ -2746,7 +2726,7 @@ machine run_compositions_suite(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery
         crashes? Trap
         crashes? Abort {
         transition |byte_buffer|::buffer_open(262144u64) {
@@ -2796,7 +2776,7 @@ machine run_compositions_suite(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery
         crashes? Trap
         crashes? Abort {
         transition |byte_buffer|::buffer_open(4194304u64) {
@@ -2874,7 +2854,7 @@ machine run_containment_gate(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |proc_auth|::ProcessArguments
         crashes? Trap
         crashes? Abort {
         let want_bounds: bool8 = suite_code == SUITE_BOUNDARIES || suite_code == SUITE_ALL;
@@ -2947,7 +2927,7 @@ machine run_containment_gate(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let is_windows: bool8 = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
+        let is_windows: bool8 = blocks? |alpha_seed|::detect_host_kind() == |alpha_seed|::HOST_WINDOWS_X64;
         transition |byte_buffer|::buffer_open(work_dir.length +| 64u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as wp_init } ->
@@ -3066,7 +3046,7 @@ machine run_containment_gate(
         transition |byte_buffer|::buffer_open(work_dir.length +| 64u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as ref_init } ->
-                match |source_lib|::join_path(work_dir, "reference", move ref_init) {
+                match |source_lib|::join_path(work_dir, "gamma.tape", move ref_init) {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
                         |byte_buffer|::buffer_close(move kept_buffer);
                         false
@@ -3439,13 +3419,8 @@ machine run_containment_gate(
                                                                 false
                                                             },
                                                             true -> {
-                                                                let no_args: [@[u8]; 0] = [];
-                                                                let no_env: [@[u8]; 0] = [];
-                                                                let out_res: |proc_lib|::ProcessRunOutcome = blocks? |proc_lib|::run_process(
+                                                                let out_res: |proc_lib|::ProcessRunOutcome = blocks? |proc_lib|::run_artifact(
                                                                     runner_path,
-                                                                    @no_args[..],
-                                                                    "",
-                                                                    @no_env[..],
                                                                     @st_raw[0..stdin_buffer.length],
                                                                     timeout_seconds
                                                                 );
@@ -3675,7 +3650,7 @@ machine run_containment_gate(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |proc_auth|::ProcessArguments
         crashes? Trap
         crashes? Abort {
         let er_raw: @[u8] = |pages|::as_slice::<u8>(@eps_runner.run);
@@ -3729,7 +3704,7 @@ machine run_containment_gate(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
         let total: u64 = |eps_vec|::observation_list_count(list);
@@ -3752,7 +3727,7 @@ machine run_containment_gate(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
         let item_meta: |eps_vec|::ObservationMeta = |eps_vec|::observation_list_meta(list, index);
@@ -3785,7 +3760,7 @@ machine run_containment_gate(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
         transition |byte_buffer|::buffer_open(eps_prefix.length +| payload.length +| 16u64) {
@@ -3804,13 +3779,8 @@ machine run_containment_gate(
                                 false
                             },
                             true -> {
-                                let no_args: [@[u8]; 0] = [];
-                                let no_env: [@[u8]; 0] = [];
-                                let out_res: |proc_lib|::ProcessRunOutcome = blocks? |proc_lib|::run_process(
+                                let out_res: |proc_lib|::ProcessRunOutcome = blocks? |proc_lib|::run_artifact(
                                     eps_runner,
-                                    @no_args[..],
-                                    "",
-                                    @no_env[..],
                                     @stdin_raw[0..stdin_buffer.length],
                                     timeout_seconds
                                 );

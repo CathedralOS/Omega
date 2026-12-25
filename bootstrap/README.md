@@ -11,8 +11,8 @@ The original Beta tape still needs that independent audit.
 On Linux x86-64, start at the repository root with an installed Omega CLI
 and a fresh output directory on an executable filesystem. Build the
 [route runner](../tests/bootstrap/route/cli/build.omg) once. Choose either
-command below. The native command completes. The current Alpha command
-reproduces the [tape size refusal](../wiki/development/bootstrap/current-construction.md#alpha-tape-budget).
+command below. Both start from the audited seed and the trusted Beta tape.
+See the [package controls](../wiki/development/bootstrap/current-construction.md).
 
 ```sh
 export OMEGA_REPO_ROOT="$PWD"
@@ -38,19 +38,19 @@ The counts include shared files in each assembled input.
 
 | Input | Lines | What it produces |
 | --- | ---: | --- |
-| [Alpha VM](alpha/alpha_x64_linux.s) | 406 | Executes the admitted Beta tape |
+| [Alpha VM](alpha/alpha_x64_linux.s) | 402 | Executes the admitted Beta tape |
 | [Beta assembler](beta/beta_compiler.beta) | 383 | Rebuilds itself, then assembles the Gamma evaluator |
 | [Gamma evaluator](gamma/interpreter/gamma_evaluator.beta) | 1,662 | Runs the Gamma compiler on its own source |
-| [Gamma compiler](gamma/compiler/) | 1,006 Alpha or 1,204 Linux | Rebuilds twice, then compiles Delta and the Gamma emitted by Delta |
+| [Gamma compiler](gamma/compiler/) | 847 Alpha or 1,206 Linux | Rebuilds twice, then compiles Delta and the Gamma emitted by Delta |
 | [Delta compiler](delta/compiler/) | 3,413 | Translates the Epsilon compiler and its output into Gamma |
 | [Epsilon compiler](epsilon/compiler/) | 14,162 | Translates the Omega bootstrap compiler to Delta |
-| [Omega bootstrap compiler](omega/) | 67,268 | Compiles a one-machine Omega package to Alpha |
+| [Omega bootstrap compiler](omega/) | 66,768 | Compiles a one-machine Omega package to Alpha |
 
 Each selector chooses how to run the program at that rung. The Alpha route
 executes generated tapes on the VM. The native route uses the Linux backend
-for speed. The native constructor emits a 22-byte Alpha program which the
-seed runs to exit 42. The pure Alpha route reaches the same Gamma source,
-but the constructor itself exceeds the seed's 16 MiB tape container. [Other routes](../wiki/development/bootstrap/README.md)
+for speed. Both constructors compile the same one-machine package. The runner
+checks the resulting program on the seed and requires exit 42.
+[Other routes](../wiki/development/bootstrap/README.md)
 run the Gamma, Delta or Epsilon interpreter to cross-check the compiled paths.
 
 **Product self-hosting remains open.** The bootstrap compiler must still

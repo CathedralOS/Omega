@@ -1,7 +1,7 @@
 # Bootstrap-chain tooling
 
 This directory holds replaceable helper scripts that run the bootstrap chain,
-stamp tapes, pack artifacts, and check repository layout. It contains no
+stream tapes, pack artifacts, and check repository layout. It contains no
 language rules, compiler source, proofs, canonical artifacts, or test suites.
 These temporary host scripts follow the
 [whole-chain minimization contract](../../bootstrap/MINIMIZATION.md).
@@ -19,7 +19,7 @@ status for compiler stages that do not exist yet.
 
 `tools/bootstrap/alpha/seed_env.sh` pins the exact size and SHA-256 of the
 audited Alpha container chosen in `bootstrap/alpha/README.md`;
-`stamp_seed` rejects any other bytes.
+`run_alpha` rejects any other bytes.
 `tools/bootstrap/beta/artifact_env.sh` pins `beta_compiler.beta` and
 `beta_compiler_bytecode.tape` the same way; those files are audited in
 `bootstrap/beta/AUDIT.md` and decoded by `tests/bootstrap/interpreted/beta/compiler/root_audit/`.
@@ -104,7 +104,7 @@ each input. Follow these consumers under [tests/bootstrap/interpreted/](../../te
 | Input or helper | Consumer and reason to retain it |
 | --- | --- |
 | `paths.sh` and `check-chain-hygiene.sh` | `chain-hygiene.sh` exercises the shared paths and rejects displaced owners, changed inputs and producer dependencies. |
-| `alpha/seed_env.sh` | `alpha-beta-edge.sh` validates the seed. Both tape materializers use `stamp_seed` to install bytes in its tape hole. |
+| `alpha/seed_env.sh` | `alpha-beta-edge.sh` validates the seed. Both tape materializers use `run_alpha` to frame the raw tape followed by guest stdin. |
 | `beta/artifact_env.sh` | `beta/compiler/reconstruction.sh` calls `materialize_beta_compiler` for the self-rebuild. `tools/bootstrap/beta/build.sh` uses it for disposable programs. |
 | `gamma/evaluator_env.sh` | `omega-executable/run.sh` calls `materialize_gamma_evaluator` or checks the Beta reconstruction against the selected evaluator. |
 | `delta/compiler_env.sh` | [`delta/containment/`](../../tests/bootstrap/interpreted/delta/containment/) calls `materialize_delta_compiler` and `materialize_delta_support` to compile Delta requests. |

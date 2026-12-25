@@ -5,7 +5,6 @@
 use {compiled_bootstrap}/cases.omg as case_lib;
 use {compiled_bootstrap}/process.omg as process_lib;
 use {compiled_bootstrap}/requests.omg as request_lib;
-use {compiler_cases}/alpha_stamp.omg as stamp_lib;
 use {compiler_cases}/buffer.omg as buffer_lib;
 use {compiler_cases}/sources.omg as source_lib;
 use {epsilon_bootstrap_common}/bytes.omg as bytes_mod;
@@ -427,7 +426,8 @@ public machine execute_single_omega_fixture(
                                         false
                                     },
                                     true -> {
-                                        let obs_run: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(
+                                        let obs_run: |process_lib|::ProcessRunResult = blocks? |request_lib|::execute_artifact(
+                                            repo_root,
                                             @evaluator_bytes[0..eval_path.length],
                                             req_slice,
                                             timeout_seconds
@@ -453,7 +453,6 @@ public machine execute_single_omega_fixture(
                                                     true -> {
                                                         verified = blocks? run_omega_alpha_tape(
                                                             repo_root,
-                                                            work_dir,
                                                             target_kind,
                                                             timeout_seconds,
                                                             tape_slice,
@@ -478,7 +477,6 @@ public machine execute_single_omega_fixture(
 
     machine run_omega_alpha_tape(
         repo_root: @[u8],
-        work_dir: @[u8],
         target_kind: u8,
         timeout_seconds: u64,
         tape_slice: @[u8],
@@ -486,41 +484,13 @@ public machine execute_single_omega_fixture(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |process_auth|::ProcessArguments
         crashes? Trap
         crashes? Abort {
-        transition |case_lib|::build_work_file_path(work_dir, "omega-program", "", open_buffer_or_trap(4096u64)) {
-            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                |buffer_lib|::buffer_close(move kept);
-                false
-            },
-            |buffer_lib|::BufferGrowOutcome::Ok { buffer as prog_path } -> {
-                let path_bytes: @[u8] = |pages|::as_slice::<u8>(@prog_path.run);
-                mutable passed: bool8 = false;
-                match prog_path.length <= path_bytes.length {
-                    true ->
-                        match |stamp_lib|::seed_cache_open() {
-                            |stamp_lib|::SeedCacheOutcome::Failed -> {},
-                            |stamp_lib|::SeedCacheOutcome::Ok { cache } -> {
-                                let outcome: |request_lib|::AlphaVmOutcome = blocks? |request_lib|::run_alpha_tape_bytes(
-                                    repo_root,
-                                    target_kind,
-                                    move cache,
-                                    tape_slice,
-                                    @path_bytes[0..prog_path.length],
-                                    "",
-                                    timeout_seconds
-                                );
-                                passed = outcome.ok && !outcome.signaled && outcome.exit_code == expected_exit && outcome.stdout_buffer.length == 0u64;
-                                |request_lib|::alpha_vm_outcome_close(move outcome);
-                            }
-                        },
-                    false -> {}
-                };
-                |buffer_lib|::buffer_close(move prog_path);
-                passed
-            }
-        }
+        let outcome: |request_lib|::AlphaVmOutcome = blocks? |request_lib|::run_alpha_tape_bytes(repo_root, target_kind, tape_slice, "", timeout_seconds);
+        let passed: bool8 = outcome.ok && !outcome.signaled && outcome.exit_code == expected_exit && outcome.stdout_buffer.length == 0u64;
+        |request_lib|::alpha_vm_outcome_close(move outcome);
+        passed
     }
 }
 
@@ -621,7 +591,7 @@ machine verify_framed_multi_tapes(
                         true -> expected_status as u32,
                         false -> 0u32
                     };
-                    transition wire_code == expected_wire && length > 0u64 && length <= 16777212u64 && length <= (observation.length - next_start) {
+                    transition wire_code == expected_wire && length > 0u64 && length <= (observation.length - next_start) {
                         false -> false,
                         true -> {
                             let tape_end: u64 = next_start +| length;
@@ -717,7 +687,7 @@ machine verify_framed_multi_tapes(
     ) -> bool8
         blocks?
         terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |process_auth|::ProcessArguments
         crashes? Trap
         crashes? Abort {
         transition |case_lib|::build_work_file_path(work_dir, stem, ".tape", open_buffer_or_trap(4096u64)) {
@@ -725,72 +695,24 @@ machine verify_framed_multi_tapes(
                 |buffer_lib|::buffer_close(move kept);
                 false
             },
-            |buffer_lib|::BufferGrowOutcome::Ok { buffer as tape_path_buffer } ->
-                match |case_lib|::build_work_file_path(work_dir, stem, "", open_buffer_or_trap(4096u64)) {
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                        |buffer_lib|::buffer_close(move kept);
-                        |buffer_lib|::buffer_close(move tape_path_buffer);
-                        false
-                    },
-                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as exec_path_buffer } -> {
-                        let tape_path_bytes: @[u8] = |pages|::as_slice::<u8>(@tape_path_buffer.run);
-                        let exec_path_bytes: @[u8] = |pages|::as_slice::<u8>(@exec_path_buffer.run);
-                        mutable ok: bool8 = false;
-                        match tape_path_buffer.length <= tape_path_bytes.length && exec_path_buffer.length <= exec_path_bytes.length {
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as tape_path_buffer } -> {
+                let tape_path_bytes: @[u8] = |pages|::as_slice::<u8>(@tape_path_buffer.run);
+                mutable ok: bool8 = false;
+                match tape_path_buffer.length <= tape_path_bytes.length {
+                    true -> {
+                        let wrote_tape: bool8 = blocks? |source_lib|::write_host_file(@tape_path_bytes[0..tape_path_buffer.length], tape_slice);
+                        match wrote_tape {
                             true -> {
-                                let wrote_tape: bool8 = blocks? |source_lib|::write_host_file(@tape_path_bytes[0..tape_path_buffer.length], tape_slice);
-                                match wrote_tape {
-                                    true ->
-                                        match |stamp_lib|::seed_cache_open() {
-                                            |stamp_lib|::SeedCacheOutcome::Failed -> {},
-                                            |stamp_lib|::SeedCacheOutcome::Ok { cache } -> {
-                                                let outcome: |request_lib|::AlphaVmOutcome = blocks? |request_lib|::run_alpha_tape_bytes(
-                                                    repo_root,
-                                                    target_kind,
-                                                    move cache,
-                                                    tape_slice,
-                                                    @exec_path_bytes[0..exec_path_buffer.length],
-                                                    "",
-                                                    timeout_seconds
-                                                );
-                                                ok = expected_tape_outcome_matches(target_kind, expected_status, @outcome);
-                                                |request_lib|::alpha_vm_outcome_close(move outcome);
-                                            }
-                                        },
-                                    false -> {}
-                                };
+                                ok = blocks? |case_lib|::check_alpha_status(repo_root, target_kind, tape_slice, expected_status, timeout_seconds);
                             },
                             false -> {}
                         };
-                        |buffer_lib|::buffer_close(move exec_path_buffer);
-                        |buffer_lib|::buffer_close(move tape_path_buffer);
-                        ok
-                    }
-                }
-        }
-    }
-
-    machine expected_tape_outcome_matches(
-        target_kind: u8,
-        expected_status: i32,
-        outcome: @|request_lib|::AlphaVmOutcome
-    ) -> bool8
-        reaches none {
-        transition expected_status == -4i32 {
-            false ->
-                match expected_status >= 0i32 {
-                    false -> false,
-                    true -> outcome.ok && !outcome.signaled && outcome.stdout_buffer.length == 0u64 && outcome.exit_code == (expected_status as u32)
-                },
-            true ->
-                match target_kind == |request_lib|::TARGET_WINDOWS_X64 {
-                    true -> outcome.ok && outcome.stdout_buffer.length == 0u64 && outcome.exit_code == 3221225501u32,
-                    false ->
-                        match |request_lib|::alpha_seed_executable(target_kind) {
-                            false -> outcome.ok && outcome.stdout_buffer.length == 0u64 && outcome.exit_code == 132u32,
-                            true -> outcome.ok && outcome.stdout_buffer.length == 0u64 && outcome.signaled && outcome.signal_number == 4u32
-                        }
-                }
+                    },
+                    false -> {}
+                };
+                |buffer_lib|::buffer_close(move tape_path_buffer);
+                ok
+            }
         }
     }
 }
@@ -807,47 +729,8 @@ public machine execute_omega_control_gate(
     crashes? Trap
     crashes? Abort {
     let control_expected: [i32; 41] = [
-        42i32,
-        42i32,
-        43i32,
-        44i32,
-        45i32,
-        46i32,
-        42i32,
-        47i32,
-        42i32,
-        43i32,
-        43i32,
-        43i32,
-        42i32,
-        43i32,
-        42i32,
-        43i32,
-        42i32,
-        42i32,
-        0i32,
-        42i32,
-        42i32,
-        42i32,
-        0i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32
+        42i32, 42i32, 43i32, 44i32, 45i32, 46i32, 42i32, 47i32, 42i32, 43i32, 43i32, 43i32, 42i32, 43i32, 42i32, 43i32, 42i32, 42i32, 0i32, 42i32, 42i32, 42i32,
+        0i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32
     ];
     transition blocks? load_bootstrap_closure(repo_root, work_dir, target_kind, open_buffer_or_trap(262144u64)) {
         |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
@@ -1079,7 +962,8 @@ public machine execute_omega_control_gate(
                                         false
                                     },
                                     true -> {
-                                        let obs_run: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(
+                                        let obs_run: |process_lib|::ProcessRunResult = blocks? |request_lib|::execute_artifact(
+                                            repo_root,
                                             @evaluator_bytes[0..eval_path.length],
                                             req_slice,
                                             timeout_seconds
@@ -1142,123 +1026,16 @@ public machine execute_omega_utf8_gate(
     crashes? Trap
     crashes? Abort {
     let all_expected: [i32; 79] = [
-        42i32,
-        42i32,
-        -4i32,
-        -4i32,
-        -4i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        -4i32,
-        42i32,
-        -4i32,
-        -4i32,
-        42i32,
-        -4i32,
-        59i32,
-        42i32,
-        43i32,
-        44i32,
-        59i32,
-        42i32,
-        42i32,
-        43i32,
-        44i32,
-        43i32,
-        45i32,
-        59i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        -4i32,
-        43i32,
-        43i32,
-        44i32,
-        42i32,
-        44i32,
-        42i32,
-        42i32,
-        43i32,
-        44i32,
-        45i32,
-        42i32,
-        -4i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        -4i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        -4i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        42i32,
-        -4i32
+        42i32, 42i32, -4i32, -4i32, -4i32, 42i32, 42i32, 42i32, 42i32, -4i32, 42i32, -4i32, -4i32, 42i32, -4i32, 59i32, 42i32, 43i32, 44i32, 59i32, 42i32,
+        42i32, 43i32, 44i32, 43i32, 45i32, 59i32, 42i32, 42i32, 42i32, 42i32, 42i32, -4i32, 43i32, 43i32, 44i32, 42i32, 44i32, 42i32, 42i32, 43i32, 44i32,
+        45i32, 42i32, -4i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, -4i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32,
+        42i32, -4i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, 42i32, -4i32
     ];
     let batch_starts: [u64; 17] = [
-        0u64,
-        1u64,
-        10u64,
-        13u64,
-        16u64,
-        20u64,
-        27u64,
-        31u64,
-        36u64,
-        38u64,
-        43u64,
-        49u64,
-        58u64,
-        63u64,
-        66u64,
-        72u64,
-        77u64
+        0u64, 1u64, 10u64, 13u64, 16u64, 20u64, 27u64, 31u64, 36u64, 38u64, 43u64, 49u64, 58u64, 63u64, 66u64, 72u64, 77u64
     ];
     let batch_counts: [u64; 17] = [
-        1u64,
-        9u64,
-        3u64,
-        3u64,
-        4u64,
-        7u64,
-        4u64,
-        5u64,
-        2u64,
-        5u64,
-        6u64,
-        9u64,
-        5u64,
-        3u64,
-        6u64,
-        5u64,
-        2u64
+        1u64, 9u64, 3u64, 3u64, 4u64, 7u64, 4u64, 5u64, 2u64, 5u64, 6u64, 9u64, 5u64, 3u64, 6u64, 5u64, 2u64
     ];
     transition blocks? load_bootstrap_closure(repo_root, work_dir, target_kind, open_buffer_or_trap(262144u64)) {
         |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
@@ -1948,7 +1725,8 @@ public machine execute_omega_utf8_gate(
                                 false
                             },
                             true -> {
-                                let obs_run: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(
+                                let obs_run: |process_lib|::ProcessRunResult = blocks? |request_lib|::execute_artifact(
+                                    repo_root,
                                     @evaluator_bytes[0..eval_path.length],
                                     req_slice,
                                     timeout_seconds

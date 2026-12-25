@@ -46,29 +46,6 @@ public data EvaluatorDynamicResult {
     );
 }
 
-public data EvaluatorOutcome [copy] {
-    ok: bool8;
-    timed_out: bool8;
-    exited: bool8;
-    exit_code: u32;
-    stdout_len: u64;
-    stderr_len: u64;
-    elapsed_millis: u64;
-}
-
-data DrainProgress [copy] {
-    ok: bool8;
-    length: u64;
-}
-
-data WriteProgress [copy] {
-    ok: bool8;
-    timed_out: bool8;
-    broken_pipe: bool8;
-    stdout_len: u64;
-    stderr_len: u64;
-}
-
 public machine slices_equal(
     left: @[u8],
     right: @[u8]
@@ -206,22 +183,7 @@ public machine sha256_hex(
         transition index < 32 {
             true -> {
                 let hex_digits: [u8; 16] = [
-                    48u8,
-                    49u8,
-                    50u8,
-                    51u8,
-                    52u8,
-                    53u8,
-                    54u8,
-                    55u8,
-                    56u8,
-                    57u8,
-                    97u8,
-                    98u8,
-                    99u8,
-                    100u8,
-                    101u8,
-                    102u8
+                    48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 56u8, 57u8, 97u8, 98u8, 99u8, 100u8, 101u8, 102u8
                 ];
                 let value: u64 = digest[index] as u64;
                 let high: u64 = (value >> 4) & 15;
@@ -360,22 +322,7 @@ public machine write_hex_bytes(
         transition index < data.length {
             true -> {
                 let hex_digits: [u8; 16] = [
-                    48u8,
-                    49u8,
-                    50u8,
-                    51u8,
-                    52u8,
-                    53u8,
-                    54u8,
-                    55u8,
-                    56u8,
-                    57u8,
-                    97u8,
-                    98u8,
-                    99u8,
-                    100u8,
-                    101u8,
-                    102u8
+                    48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 56u8, 57u8, 97u8, 98u8, 99u8, 100u8, 101u8, 102u8
                 ];
                 let byte_value: u64 = data [index] as u64;
                 |wire_mod|::push_byte(buffer, state, hex_digits[(byte_value >> 4) & 15]);
@@ -2182,451 +2129,6 @@ public machine prepare_entry_sources(
     }
 }
 
-public machine invoke_evaluator_framed(
-    evaluator_path: @[u8],
-    source_bytes: @[u8],
-    request_bytes: @[u8],
-    timeout_secs: u64,
-    stdout_buffer: @mutable [u8],
-    stderr_buffer: @mutable [u8]
-) -> EvaluatorOutcome
-    blocks?
-    terminates?
-    reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
-    transition source_bytes.length <= 0xFFFFFFFFu64 && request_bytes.length <= EVALUATOR_FRAME_LIMIT && 4 + source_bytes.length + request_bytes.length <= EVALUATOR_FRAME_LIMIT {
-        false -> EvaluatorOutcome { .. },
-        true -> blocks? do_spawn(evaluator_path, source_bytes, request_bytes, timeout_secs, stdout_buffer, stderr_buffer)
-    }
-
-    machine do_spawn(
-        evaluator_path: @[u8],
-        source_bytes: @[u8],
-        request_bytes: @[u8],
-        timeout_secs: u64,
-        stdout_buffer: @mutable [u8],
-        stderr_buffer: @mutable [u8]
-    ) -> EvaluatorOutcome
-        requires source_bytes.length <= 0xFFFFFFFFu64
-        blocks?
-        terminates?
-        reaches |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
-        let stdio: |cp|::StdioConfig = |cp|::StdioConfig {
-            stdin: |cp|::StreamMode::Pipe,
-            stdout: |cp|::StreamMode::Pipe,
-            stderr: |cp|::StreamMode::Pipe
-        };
-        transition blocks? |cp|::ConsoleProcessService::spawn_empty(evaluator_path, "", stdio) {
-            |cp|::SpawnOutcome::Error { .. } -> EvaluatorOutcome { .. },
-            |cp|::SpawnOutcome::Ok { child } -> blocks? drive_child(move child, source_bytes, request_bytes, timeout_secs, stdout_buffer, stderr_buffer)
-        }
-    }
-
-    machine drive_child(
-        child: |cp|::SpawnedChild,
-        source_bytes: @[u8],
-        request_bytes: @[u8],
-        timeout_secs: u64,
-        stdout_buffer: @mutable [u8],
-        stderr_buffer: @mutable [u8]
-    ) -> EvaluatorOutcome
-        requires source_bytes.length <= 0xFFFFFFFFu64
-        blocks?
-        terminates?
-        reaches |time_host|::TimeHost {
-        let |cp|::SpawnedChild {
-            process as running,
-            stdin as input_pipe,
-            stdout as out_pipe,
-            stderr as err_pipe
-        } = move child;
-        let freq: u64 = |time_host|::TimeHost::monotonic_ticks_per_second();
-        let start_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
-        let max_ticks: u64 = match timeout_secs <= 0xFFFFFFFFu64 && freq <= 0xFFFFFFFFu64 {
-            true -> freq * timeout_secs,
-            false -> 0xFFFFFFFFFFFFFFFFu64
-        };
-        mutable header: [u8; 4];
-        let source_len_u64: u64 = source_bytes.length;
-        header[0] = (source_len_u64 & 0xFF) as u8;
-        header[1] = ((source_len_u64 >> 8) & 0xFF) as u8;
-        header[2] = ((source_len_u64 >> 16) & 0xFF) as u8;
-        header[3] = ((source_len_u64 >> 24) & 0xFF) as u8;
-
-        let write_hdr: WriteProgress = blocks? write_all_chunks(
-            @input_pipe,
-            @header[..],
-            @out_pipe,
-            @err_pipe,
-            stdout_buffer,
-            stderr_buffer,
-            0,
-            0,
-            start_ticks,
-            max_ticks
-        );
-        let write_src: WriteProgress = match write_hdr.ok && !write_hdr.timed_out && !write_hdr.broken_pipe {
-            true ->
-                blocks? write_all_chunks(
-                    @input_pipe,
-                    source_bytes,
-                    @out_pipe,
-                    @err_pipe,
-                    stdout_buffer,
-                    stderr_buffer,
-                    write_hdr.stdout_len,
-                    write_hdr.stderr_len,
-                    start_ticks,
-                    max_ticks
-                ),
-            false -> write_hdr
-        };
-        let write_req: WriteProgress = match write_src.ok && !write_src.timed_out && !write_src.broken_pipe {
-            true ->
-                blocks? write_all_chunks(
-                    @input_pipe,
-                    request_bytes,
-                    @out_pipe,
-                    @err_pipe,
-                    stdout_buffer,
-                    stderr_buffer,
-                    write_src.stdout_len,
-                    write_src.stderr_len,
-                    start_ticks,
-                    max_ticks
-                ),
-            false -> write_src
-        };
-        _ = |cp|::ConsoleProcessService::close_writer(move input_pipe);
-
-        let outcome: EvaluatorOutcome = match write_req.timed_out {
-            true -> {
-                _ = blocks? |cp|::ConsoleProcessService::terminate(move running);
-                let end_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
-                EvaluatorOutcome {
-                    ok: false,
-                    timed_out: true,
-                    exited: false,
-                    exit_code: 0,
-                    stdout_len: write_req.stdout_len,
-                    stderr_len: write_req.stderr_len,
-                    elapsed_millis: compute_elapsed_millis(start_ticks, end_ticks, freq)
-                }
-            },
-            false -> {
-                match write_req.ok || write_req.broken_pipe {
-                    false -> {
-                        _ = blocks? |cp|::ConsoleProcessService::terminate(move running);
-                        EvaluatorOutcome { .. }
-                    },
-                    true ->
-                        blocks? poll_wait(
-                            move running,
-                            @out_pipe,
-                            @err_pipe,
-                            stdout_buffer,
-                            stderr_buffer,
-                            write_req.stdout_len,
-                            write_req.stderr_len,
-                            start_ticks,
-                            max_ticks,
-                            freq
-                        )
-                }
-            }
-        };
-        _ = |cp|::ConsoleProcessService::close_reader(move out_pipe);
-        _ = |cp|::ConsoleProcessService::close_reader(move err_pipe);
-        outcome
-    }
-
-    machine write_all_chunks(
-        input_pipe: @|cp|::PipeWriter,
-        data: @[u8],
-        out_pipe: @|cp|::PipeReader,
-        err_pipe: @|cp|::PipeReader,
-        stdout_buffer: @mutable [u8],
-        stderr_buffer: @mutable [u8],
-        out_len: u64,
-        err_len: u64,
-        start_ticks: u64,
-        max_ticks: u64
-    ) -> WriteProgress
-        blocks?
-        terminates?
-        requires out_len <= stdout_buffer.length && err_len <= stderr_buffer.length
-        ensures result.stdout_len <= stdout_buffer.length && result.stderr_len <= stderr_buffer.length
-        reaches |time_host|::TimeHost {
-        blocks? write_loop(input_pipe, data, 0, out_pipe, err_pipe, stdout_buffer, stderr_buffer, out_len, err_len, start_ticks, max_ticks)
-    }
-
-    machine write_loop(
-        input_pipe: @|cp|::PipeWriter,
-        data: @[u8],
-        offset: u64,
-        out_pipe: @|cp|::PipeReader,
-        err_pipe: @|cp|::PipeReader,
-        stdout_buffer: @mutable [u8],
-        stderr_buffer: @mutable [u8],
-        out_len: u64,
-        err_len: u64,
-        start_ticks: u64,
-        max_ticks: u64
-    ) -> WriteProgress
-        blocks?
-        terminates?
-        requires offset <= data.length && out_len <= stdout_buffer.length && err_len <= stderr_buffer.length
-        ensures result.stdout_len <= stdout_buffer.length && result.stderr_len <= stderr_buffer.length
-        reaches |time_host|::TimeHost {
-        transition offset == data.length {
-            true -> WriteProgress {
-                    ok: true,
-                    timed_out: false,
-                    broken_pipe: false,
-                    stdout_len: out_len,
-                    stderr_len: err_len
-                },
-            false -> {
-                let now_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
-                transition now_ticks < start_ticks || now_ticks - start_ticks >= max_ticks {
-                    true -> WriteProgress {
-                            ok: false,
-                            timed_out: true,
-                            broken_pipe: false,
-                            stdout_len: out_len,
-                            stderr_len: err_len
-                        },
-                    false -> {
-                        let out_prog: DrainProgress = blocks? drain_available(out_pipe, stdout_buffer, out_len);
-                        let err_prog: DrainProgress = blocks? drain_available(err_pipe, stderr_buffer, err_len);
-                        transition out_prog.ok && err_prog.ok {
-                            false -> WriteProgress {
-                                    ok: false,
-                                    timed_out: false,
-                                    broken_pipe: false,
-                                    stdout_len: out_prog.length,
-                                    stderr_len: err_prog.length
-                                },
-                            true -> {
-                                let remaining: u64 = data.length - offset;
-                                let chunk_len: u64 = match remaining > WRITE_CHUNK_BYTES {
-                                    true -> WRITE_CHUNK_BYTES,
-                                    false -> remaining
-                                };
-                                transition blocks? |cp|::ConsoleProcessService::write_pipe(input_pipe, data [offset..(offset + chunk_len)]) {
-                                    |cp|::PipeTransferOutcome::Ok { count } -> {
-                                        transition count > 0 && count <= remaining {
-                                            true ->
-                                                blocks? write_loop(
-                                                    input_pipe,
-                                                    data,
-                                                    offset + count,
-                                                    out_pipe,
-                                                    err_pipe,
-                                                    stdout_buffer,
-                                                    stderr_buffer,
-                                                    out_prog.length,
-                                                    err_prog.length,
-                                                    start_ticks,
-                                                    max_ticks
-                                                ),
-                                            false ->
-                                                WriteProgress {
-                                                    ok: false,
-                                                    timed_out: false,
-                                                    broken_pipe: false,
-                                                    stdout_len: out_prog.length,
-                                                    stderr_len: err_prog.length
-                                                }
-                                        }
-                                    },
-                                    |cp|::PipeTransferOutcome::Error { kind } -> {
-                                        match kind {
-                                            |cp|::ProcessErrorKind::BrokenPipe ->
-                                                WriteProgress {
-                                                    ok: true,
-                                                    timed_out: false,
-                                                    broken_pipe: true,
-                                                    stdout_len: out_prog.length,
-                                                    stderr_len: err_prog.length
-                                                },
-                                            _ ->
-                                                WriteProgress {
-                                                    ok: false,
-                                                    timed_out: false,
-                                                    broken_pipe: false,
-                                                    stdout_len: out_prog.length,
-                                                    stderr_len: err_prog.length
-                                                }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine poll_wait(
-        child: |cp|::ChildProcess,
-        out_pipe: @|cp|::PipeReader,
-        err_pipe: @|cp|::PipeReader,
-        stdout_buffer: @mutable [u8],
-        stderr_buffer: @mutable [u8],
-        out_len: u64,
-        err_len: u64,
-        start_ticks: u64,
-        max_ticks: u64,
-        freq: u64
-    ) -> EvaluatorOutcome
-        blocks?
-        terminates?
-        requires out_len <= stdout_buffer.length && err_len <= stderr_buffer.length
-        reaches |time_host|::TimeHost {
-        let state: |cp|::WaitPollOutcome = |cp|::ConsoleProcessService::try_wait(move child);
-        let out_prog: DrainProgress = blocks? drain_available(out_pipe, stdout_buffer, out_len);
-        let err_prog: DrainProgress = blocks? drain_available(err_pipe, stderr_buffer, err_len);
-        let both_ok: bool8 = out_prog.ok && err_prog.ok;
-        transition state {
-            |cp|::WaitPollOutcome::Error { .. } -> EvaluatorOutcome { .. },
-            |cp|::WaitPollOutcome::Exited { status } -> {
-                let end_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
-                let elapsed: u64 = compute_elapsed_millis(start_ticks, end_ticks, freq);
-                match both_ok {
-                    false -> EvaluatorOutcome { .. },
-                    true -> {
-                        match status {
-                            |cp|::ExitStatus::Exited { code } ->
-                                EvaluatorOutcome {
-                                    ok: true,
-                                    timed_out: false,
-                                    exited: true,
-                                    exit_code: code,
-                                    stdout_len: out_prog.length,
-                                    stderr_len: err_prog.length,
-                                    elapsed_millis: elapsed
-                                },
-                            |cp|::ExitStatus::Signaled { signal } ->
-                                EvaluatorOutcome {
-                                    ok: true,
-                                    timed_out: false,
-                                    exited: false,
-                                    exit_code: signal,
-                                    stdout_len: out_prog.length,
-                                    stderr_len: err_prog.length,
-                                    elapsed_millis: elapsed
-                                },
-                            |cp|::ExitStatus::Unknown -> EvaluatorOutcome { .. }
-                        }
-                    }
-                }
-            },
-            |cp|::WaitPollOutcome::Running { child as live } -> {
-                let now_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
-                transition !both_ok || now_ticks < start_ticks || now_ticks - start_ticks >= max_ticks {
-                    true -> {
-                        _ = blocks? |cp|::ConsoleProcessService::terminate(move live);
-                        let end_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
-                        EvaluatorOutcome {
-                            ok: false,
-                            timed_out: both_ok,
-                            exited: false,
-                            exit_code: 0,
-                            stdout_len: out_prog.length,
-                            stderr_len: err_prog.length,
-                            elapsed_millis: compute_elapsed_millis(start_ticks, end_ticks, freq)
-                        }
-                    },
-                    false -> {
-                        match out_prog.length == out_len && err_prog.length == err_len {
-                            true -> blocks? |time_host|::TimeHost::sleep(POLL_SLEEP_MILLIS),
-                            false -> {}
-                        };
-                        blocks? poll_wait(
-                            move live,
-                            out_pipe,
-                            err_pipe,
-                            stdout_buffer,
-                            stderr_buffer,
-                            out_prog.length,
-                            err_prog.length,
-                            start_ticks,
-                            max_ticks,
-                            freq
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    machine drain_available(
-        pipe: @|cp|::PipeReader,
-        buffer: @mutable [u8],
-        offset: u64
-    ) -> DrainProgress
-        blocks?
-        requires offset <= buffer.length
-        ensures result.length <= buffer.length {
-        transition blocks? |cp|::PipeProbe::available(pipe) {
-            |cp|::PipeTransferOutcome::Error { .. } -> DrainProgress { .. },
-            |cp|::PipeTransferOutcome::Ok { count } -> {
-                transition count <= buffer.length - offset {
-                    false -> DrainProgress { .. },
-                    true -> blocks? read_exact(pipe, buffer, offset + count, count)
-                }
-            }
-        }
-    }
-
-    machine read_exact(
-        pipe: @|cp|::PipeReader,
-        buffer: @mutable [u8],
-        end: u64,
-        remaining: u64
-    ) -> DrainProgress
-        blocks?
-        requires remaining <= end && end <= buffer.length
-        ensures result.length <= buffer.length
-        terminates by remaining {
-        transition remaining == 0 {
-            true -> DrainProgress { ok: true, length: end },
-            false -> {
-                let offset: u64 = end - remaining;
-                transition blocks? |cp|::ConsoleProcessService::read_pipe(pipe, @mutable buffer[offset..end], remaining) {
-                    |cp|::PipeTransferOutcome::Error { .. } -> DrainProgress { .. },
-                    |cp|::PipeTransferOutcome::Ok { count } -> {
-                        transition count > 0 && count <= remaining {
-                            true -> blocks? read_exact(pipe, buffer, end, remaining - count),
-                            false -> DrainProgress { .. }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine compute_elapsed_millis(
-        start_ticks: u64,
-        end_ticks: u64,
-        freq: u64
-    ) -> u64 {
-        transition freq > 0 && end_ticks >= start_ticks {
-            false -> 0,
-            true -> {
-                let delta: u64 = end_ticks - start_ticks;
-                let whole: u64 = delta / freq;
-                let remainder: u64 = delta % freq;
-                transition whole <= 0xFFFFFFFFFFFFu64 && remainder <= 0xFFFFFFFFFFFFu64 {
-                    true -> (whole * 1000u64) + ((remainder * 1000u64) / freq),
-                    false -> 0xFFFFFFFFFFFFFFFFu64
-                }
-            }
-        }
-    }
-}
-
 data DynamicDrainOutcome {
     ok: bool8;
     arena: |stack_mod|::ByteArena;
@@ -2789,19 +2291,86 @@ public machine invoke_evaluator_framed_dynamic(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
+    reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
     transition |byte_obs|::no_nul(evaluator_path) && source_bytes.length <= 0xFFFFFFFFu64 && request_bytes.length <= EVALUATOR_FRAME_LIMIT && 4 + source_bytes.length + request_bytes.length <= EVALUATOR_FRAME_LIMIT {
         false -> EvaluatorDynamicResult::Failed,
-        true -> blocks? do_spawn_dynamic(evaluator_path, source_bytes, request_bytes, timeout_secs)
+        true ->
+            match blocks? read_file_dynamic(evaluator_path) {
+                |stack_mod|::DynamicBufferOutcome::Failed -> EvaluatorDynamicResult::Failed,
+                |stack_mod|::DynamicBufferOutcome::Ok { buffer } -> {
+                    let raw: @[u8] = |stack_mod|::storage_slice(@buffer.arena.storage);
+                    transition buffer.length > 0u64 && buffer.length <= raw.length {
+                        false -> {
+                            |stack_mod|::release_dynamic_buffer(move buffer);
+                            EvaluatorDynamicResult::Failed
+                        },
+                        true -> {
+                            let result: EvaluatorDynamicResult = blocks? prepare_evaluator(@raw[0..buffer.length], source_bytes, request_bytes, timeout_secs);
+                            |stack_mod|::release_dynamic_buffer(move buffer);
+                            move result
+                        }
+                    }
+                }
+            }
+    }
+
+    machine prepare_evaluator(
+        tape: @[u8],
+        source: @[u8],
+        request: @[u8],
+        timeout: u64
+    ) -> EvaluatorDynamicResult
+        requires source.length <= 0xFFFFFFFFu64
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments {
+        mutable seed: [u8; 4096];
+        transition |args_svc|::ProcessEnvironmentReader::read_variable("OMEGA_ALPHA_SEED", @mutable seed[..]) {
+            |args_svc|::EnvironmentRead::Ok { length } ->
+                match length > 0u64 && length <= seed.length {
+                    false -> EvaluatorDynamicResult::Failed,
+                    true ->
+                        match |stack_mod|::allocate_byte_arena(tape.length +| 12u64) {
+                            |stack_mod|::ByteArenaOutcome::Failed -> EvaluatorDynamicResult::Failed,
+                            |stack_mod|::ByteArenaOutcome::Ok { arena } -> {
+                                mutable live: |stack_mod|::ByteArena = move arena;
+                                let bytes: @mutable [u8] = |stack_mod|::storage_slice_mut(@mutable live.storage);
+                                mutable prefix: [u8; 8];
+                                mutable source_size: [u8; 4];
+                                |byte_obs|::store_u64_le(@mutable prefix[..], 0u64, tape.length);
+                                |byte_obs|::store_u32_le(@mutable source_size[..], 0u64, source.length as u32);
+                                mutable state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0u64, overflow: false };
+                                |wire_mod|::push_bytes(bytes, @mutable state, @prefix[..]);
+                                |wire_mod|::push_bytes(bytes, @mutable state, tape);
+                                |wire_mod|::push_bytes(bytes, @mutable state, @source_size[..]);
+                                let n: u64 = state.length;
+                                match !state.overflow && n <= bytes.length {
+                                    true -> {
+                                        let result: EvaluatorDynamicResult = blocks? do_spawn_dynamic(@bytes[0..n], @seed[0..length], source, request, timeout);
+                                        |stack_mod|::release_byte_arena(move live);
+                                        move result
+                                    },
+                                    false -> {
+                                        |stack_mod|::release_byte_arena(move live);
+                                        EvaluatorDynamicResult::Failed
+                                    }
+                                }
+                            }
+                        }
+                },
+            _ -> EvaluatorDynamicResult::Failed
+        }
     }
 
     machine do_spawn_dynamic(
+        header: @[u8],
         evaluator_path: @[u8],
         source_bytes: @[u8],
         request_bytes: @[u8],
         timeout_secs: u64
     ) -> EvaluatorDynamicResult
-        requires source_bytes.length <= 0xFFFFFFFFu64
         blocks?
         terminates?
         crashes? Trap
@@ -2814,17 +2383,17 @@ public machine invoke_evaluator_framed_dynamic(
         };
         transition blocks? |cp|::ConsoleProcessService::spawn_empty(evaluator_path, "", stdio) {
             |cp|::SpawnOutcome::Error { .. } -> EvaluatorDynamicResult::Failed,
-            |cp|::SpawnOutcome::Ok { child } -> blocks? drive_child_dynamic(move child, source_bytes, request_bytes, timeout_secs)
+            |cp|::SpawnOutcome::Ok { child } -> blocks? drive_child_dynamic(move child, header, source_bytes, request_bytes, timeout_secs)
         }
     }
 
     machine drive_child_dynamic(
         child: |cp|::SpawnedChild,
+        header: @[u8],
         source_bytes: @[u8],
         request_bytes: @[u8],
         timeout_secs: u64
     ) -> EvaluatorDynamicResult
-        requires source_bytes.length <= 0xFFFFFFFFu64
         blocks?
         terminates?
         crashes? Trap
@@ -2860,6 +2429,7 @@ public machine invoke_evaluator_framed_dynamic(
                             move input_pipe,
                             @out_pipe,
                             @err_pipe,
+                            header,
                             source_bytes,
                             request_bytes,
                             timeout_secs,
@@ -2880,13 +2450,13 @@ public machine invoke_evaluator_framed_dynamic(
         input_pipe: |cp|::PipeWriter,
         out_pipe: @|cp|::PipeReader,
         err_pipe: @|cp|::PipeReader,
+        header: @[u8],
         source_bytes: @[u8],
         request_bytes: @[u8],
         timeout_secs: u64,
         initial_stdout: |stack_mod|::ByteArena,
         initial_stderr: |stack_mod|::ByteArena
     ) -> EvaluatorDynamicResult
-        requires source_bytes.length <= 0xFFFFFFFFu64
         blocks?
         terminates?
         crashes? Trap
@@ -2898,13 +2468,6 @@ public machine invoke_evaluator_framed_dynamic(
             true -> freq * timeout_secs,
             false -> 0xFFFFFFFFFFFFFFFFu64
         };
-        mutable header: [u8; 4];
-        let source_len_u64: u64 = source_bytes.length;
-        header[0] = (source_len_u64 & 0xFF) as u8;
-        header[1] = ((source_len_u64 >> 8) & 0xFF) as u8;
-        header[2] = ((source_len_u64 >> 16) & 0xFF) as u8;
-        header[3] = ((source_len_u64 >> 24) & 0xFF) as u8;
-
         let write_hdr: DynamicWriteOutcome = blocks? write_chunks_dynamic(
             @input_pipe,
             @header[..],
@@ -3670,7 +3233,7 @@ public machine verify_and_log_case_dynamic(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
+    reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
     transition blocks? invoke_evaluator_framed_dynamic(evaluator_path, source_bytes, request_bytes, timeout_secs) {
         EvaluatorDynamicResult::Failed -> {
             |stderr|::ErrorConsole::write(label);
@@ -3814,127 +3377,6 @@ public machine verify_and_log_case_dynamic(
         |stderr|::ErrorConsole::write_line("s");
         match stderr_valid.length > 0 {
             true -> |stderr|::ErrorConsole::write_line(stderr_valid),
-            false -> {}
-        };
-        false
-    }
-}
-
-public machine verify_and_log_case(
-    label: @[u8],
-    result_word: @[u8],
-    name: @[u8],
-    evaluator_path: @[u8],
-    source_bytes: @[u8],
-    request_bytes: @[u8],
-    expected_bytes: @[u8],
-    timeout_secs: u64,
-    stdout_buffer: @mutable [u8],
-    stderr_buffer: @mutable [u8]
-) -> bool8
-    blocks?
-    terminates?
-    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
-    let outcome: EvaluatorOutcome = blocks? invoke_evaluator_framed(evaluator_path, source_bytes, request_bytes, timeout_secs, stdout_buffer, stderr_buffer);
-    transition outcome.timed_out {
-        true -> {
-            mutable msg: [u8; 512];
-            mutable state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
-            |wire_mod|::push_bytes(@mutable msg[..], @mutable state, label);
-            |wire_mod|::push_bytes(@mutable msg[..], @mutable state, " ");
-            |wire_mod|::push_bytes(@mutable msg[..], @mutable state, name);
-            |wire_mod|::push_bytes(@mutable msg[..], @mutable state, ": host timeout ");
-            write_u64_decimal(timeout_secs, @mutable msg[..], @mutable state);
-            |wire_mod|::push_bytes(@mutable msg[..], @mutable state, "s; no ");
-            |wire_mod|::push_bytes(@mutable msg[..], @mutable state, result_word);
-            |wire_mod|::push_bytes(@mutable msg[..], @mutable state, " result");
-            match !state.overflow && state.length <= 512 {
-                true -> |stderr|::ErrorConsole::write_line(@msg[0..state.length]),
-                false -> |stderr|::ErrorConsole::write_line("evaluator host timeout")
-            };
-            false
-        },
-        false -> {
-            transition outcome.ok && outcome.exited && outcome.exit_code == 0 && outcome.stdout_len <= stdout_buffer.length && outcome.stderr_len == 0 {
-                true -> check_stdout(label, name, request_bytes.length, expected_bytes, timeout_secs, stdout_buffer, outcome),
-                false -> report_mismatch(label, name, expected_bytes, stdout_buffer, stderr_buffer, outcome)
-            }
-        }
-    }
-
-    machine check_stdout(
-        label: @[u8],
-        name: @[u8],
-        request_len: u64,
-        expected_bytes: @[u8],
-        timeout_secs: u64,
-        stdout_buffer: @[u8],
-        outcome: EvaluatorOutcome
-    ) -> bool8
-        requires outcome.stdout_len <= stdout_buffer.length
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError {
-        transition slices_equal(stdout_buffer[0..outcome.stdout_len], expected_bytes) {
-            false -> report_mismatch(label, name, expected_bytes, stdout_buffer, stdout_buffer[0..0], outcome),
-            true -> {
-                transition timeout_secs > 60 {
-                    true -> {
-                        mutable msg: [u8; 512];
-                        mutable state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
-                        |wire_mod|::push_bytes(@mutable msg[..], @mutable state, label);
-                        |wire_mod|::push_bytes(@mutable msg[..], @mutable state, " ");
-                        |wire_mod|::push_bytes(@mutable msg[..], @mutable state, name);
-                        |wire_mod|::push_bytes(@mutable msg[..], @mutable state, ": ");
-                        write_u64_decimal(request_len, @mutable msg[..], @mutable state);
-                        |wire_mod|::push_bytes(@mutable msg[..], @mutable state, " bytes, ");
-                        write_millis_seconds(outcome.elapsed_millis, @mutable msg[..], @mutable state);
-                        |wire_mod|::push_bytes(@mutable msg[..], @mutable state, "s, exact ");
-                        write_hex_bytes(expected_bytes, @mutable msg[..], @mutable state);
-                        match !state.overflow && state.length <= 512 {
-                            true -> |console|::Console::write_line(@msg[0..state.length]),
-                            false -> {}
-                        };
-                        true
-                    },
-                    false -> true
-                }
-            }
-        }
-    }
-
-    machine report_mismatch(
-        label: @[u8],
-        name: @[u8],
-        expected_bytes: @[u8],
-        stdout_buffer: @[u8],
-        stderr_buffer: @[u8],
-        outcome: EvaluatorOutcome
-    ) -> bool8
-        reaches |proc_auth|::StandardError {
-        mutable msg: [u8; 1024];
-        mutable state: |wire_mod|::ByteBufferState = |wire_mod|::ByteBufferState { length: 0, overflow: false };
-        |wire_mod|::push_bytes(@mutable msg[..], @mutable state, label);
-        |wire_mod|::push_bytes(@mutable msg[..], @mutable state, " ");
-        |wire_mod|::push_bytes(@mutable msg[..], @mutable state, name);
-        |wire_mod|::push_bytes(@mutable msg[..], @mutable state, ": expected 0/");
-        write_hex_bytes(expected_bytes, @mutable msg[..], @mutable state);
-        |wire_mod|::push_bytes(@mutable msg[..], @mutable state, ", got ");
-        write_u64_decimal(outcome.exit_code as u64, @mutable msg[..], @mutable state);
-        |wire_mod|::push_bytes(@mutable msg[..], @mutable state, "/");
-        match outcome.stdout_len <= stdout_buffer.length {
-            true -> write_hex_bytes(stdout_buffer[0..outcome.stdout_len], @mutable msg[..], @mutable state),
-            false -> {}
-        };
-        |wire_mod|::push_bytes(@mutable msg[..], @mutable state, ", stderr_len=");
-        write_u64_decimal(outcome.stderr_len, @mutable msg[..], @mutable state);
-        |wire_mod|::push_bytes(@mutable msg[..], @mutable state, ", elapsed=");
-        write_millis_seconds(outcome.elapsed_millis, @mutable msg[..], @mutable state);
-        |wire_mod|::push_bytes(@mutable msg[..], @mutable state, "s");
-        match !state.overflow && state.length <= 1024 {
-            true -> |stderr|::ErrorConsole::write_line(@msg[0..state.length]),
-            false -> |stderr|::ErrorConsole::write_line("evaluator result mismatch")
-        };
-        match outcome.stderr_len > 0 && outcome.stderr_len <= stderr_buffer.length {
-            true -> |stderr|::ErrorConsole::write_line(stderr_buffer[0..outcome.stderr_len]),
             false -> {}
         };
         false

@@ -27,8 +27,6 @@ use {system}/process_list/process_list.omg as proc_list;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
-const MACOS_SEED_HOLE_OFFSET: u64 = 32768u64;
-
 data EnvEntrySpan [copy] {
     start: u64;
     end: u64;
@@ -377,68 +375,12 @@ machine spawn_inherited_command(
             "GITHUB_ACTIONS"
         ];
         mutable entry_starts: [u64; 30] = [
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64
+            0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+            0u64, 0u64, 0u64, 0u64, 0u64, 0u64
         ];
         mutable entry_lengths: [u64; 30] = [
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64,
-            0u64
+            0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+            0u64, 0u64, 0u64, 0u64, 0u64, 0u64
         ];
         mutable entry_count: u64 = 0u64;
         let collected: |bytes_mod|::BufferGrowOutcome = collect_env_entries(
@@ -1298,7 +1240,7 @@ machine verify_predecessor_artifacts(
                 false
             },
             true ->
-                match join_bytes_path_or_fail(predecessor_directory, "reference") {
+                match join_bytes_path_or_fail(predecessor_directory, "gamma.tape") {
                     |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |bytes_mod|::buffer_close(move kept);
                         false
@@ -1324,7 +1266,7 @@ machine verify_predecessor_artifacts(
                                     |bytes_mod|::BufferGrowOutcome::Ok { buffer as actual_evaluator_buffer } -> {
                                         let actual_evaluator_bytes: @[u8] = |pages|::as_slice::<u8>(@actual_evaluator_buffer.run);
                                         let actual_bytes: @[u8] = @actual_evaluator_bytes[0..|bytes_mod|::min_u64(actual_evaluator_buffer.length, actual_evaluator_bytes.length)];
-                                        let same_evaluator: bool8 = reference_images_match(target_kind, expected_bytes, actual_bytes);
+                                        let same_evaluator: bool8 = |bytes_mod|::bytes_equal(expected_bytes, actual_bytes);
                                         match same_evaluator {
                                             false -> {
                                                 blocks? write_error_diagnostic("retained Gamma evaluator identity mismatch");
@@ -1346,51 +1288,6 @@ machine verify_predecessor_artifacts(
                     }
                 }
         }
-    }
-
-    machine reference_images_match(
-        target_kind: u8,
-        expected_bytes: @[u8],
-        actual_bytes: @[u8]
-    ) -> bool8
-        reaches none {
-        let is_macos: bool8 = target_kind == |request_lib|::TARGET_MACOS_ARM64 || target_kind == |request_lib|::TARGET_MACOS_X64;
-        transition !is_macos {
-            true -> |bytes_mod|::bytes_equal(expected_bytes, actual_bytes),
-            false -> macos_stamped_tapes_match(expected_bytes, actual_bytes)
-        }
-    }
-
-    machine macos_stamped_tapes_match(
-        expected_bytes: @[u8],
-        actual_bytes: @[u8]
-    ) -> bool8
-        reaches none {
-        transition expected_bytes.length >= MACOS_SEED_HOLE_OFFSET + 4u64 && actual_bytes.length >= MACOS_SEED_HOLE_OFFSET + 4u64 {
-            false -> false,
-            true -> {
-                let expected_tape_length: u64 = read_u32_le(expected_bytes, MACOS_SEED_HOLE_OFFSET) as u64;
-                let actual_tape_length: u64 = read_u32_le(actual_bytes, MACOS_SEED_HOLE_OFFSET) as u64;
-                let header_end: u64 = MACOS_SEED_HOLE_OFFSET + 4u64;
-                transition expected_tape_length == actual_tape_length && expected_tape_length <= (expected_bytes.length - header_end) && actual_tape_length <= (actual_bytes.length - header_end) {
-                    false -> false,
-                    true ->
-                        |bytes_mod|::bytes_equal(
-                            @expected_bytes[header_end..header_end + expected_tape_length],
-                            @actual_bytes[header_end..header_end + actual_tape_length]
-                        )
-                }
-            }
-        }
-    }
-
-    machine read_u32_le(
-        bytes: @[u8],
-        offset: u64
-    ) -> u32
-        requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
-        reaches none {
-        (bytes[offset] as u32) | ((bytes[offset + 1u64] as u32) << 8u32) | ((bytes[offset + 2u64] as u32) << 16u32) | ((bytes[offset + 3u64] as u32) << 24u32)
     }
 }
 
@@ -2044,7 +1941,7 @@ machine execute_pipeline(
                 1i32
             },
             |bytes_mod|::BufferGrowOutcome::Ok { buffer as gamma_compiler_buffer } ->
-                match join_bytes_path_or_fail(work_directory, "reference") {
+                match join_bytes_path_or_fail(work_directory, "gamma.tape") {
                     |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |bytes_mod|::buffer_close(move kept);
                         |bytes_mod|::buffer_close(move gamma_compiler_buffer);
@@ -2600,7 +2497,8 @@ machine execute_pipeline(
                             active_report.scalars.omega_request = blocks? load_work_leaf_identity(work_directory, "omega-request.bin");
                             active_report.scalars.omega_observation = blocks? load_work_leaf_identity(work_directory, "omega-observation.bin");
                             active_report.scalars.omega_tape = blocks? load_work_leaf_identity(work_directory, "omega.tape");
-                            let rec_o: bool8 = active_report.scalars.omega_request.present && active_report.scalars.omega_observation.present && active_report.scalars.omega_tape.present;
+                            let rec_o: bool8 = active_report.scalars.omega_request.present && active_report.scalars.omega_observation.present
+                                && active_report.scalars.omega_tape.present;
                             match rec_o {
                                 false -> |report_mod|::ReportStepOutcome { ok: false, report: move active_report },
                                 true -> |report_mod|::report_append_passed_stage(move active_report, "omega_fixture")

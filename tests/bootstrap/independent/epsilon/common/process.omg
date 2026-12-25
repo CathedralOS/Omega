@@ -1,6 +1,7 @@
 // Nonblocking-stdin + dynamic-pipe-draining subprocess runner, DCREQ/EEREQ
-// framing, Delta/Gamma build helpers, Alpha seed stamping, and pure Alpha VM
-// reference observer (`alpha_ref.py` parity).
+// framing, Delta/Gamma build helpers and immutable Alpha seed execution.
+use {compiler_cases}/alpha_seed.omg;
+use {compiler_cases}/buffer.omg as buf;
 
 use bytes.omg as byte_buffer;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
@@ -13,9 +14,6 @@ use {system}/filesystem/filesystem.omg as fs;
 use {system}/filesystem/filesystem_host.omg as paths;
 use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
-
-public const ALPHA_SEED_HOLE_SIZE: u64 = 16777216u64;
-public const ALPHA_MAX_RAW_TAPE_SIZE: u64 = 16777212u64;
 
 public const HOST_WINDOWS_X64: u8 = 0u8;
 public const HOST_LINUX_X64: u8 = 1u8;
@@ -762,155 +760,84 @@ public machine make_executable_file(
     }
 }
 
-public machine stamp_alpha_seed(
-    repo_root: @[u8],
-    tape_bytes: @[u8],
-    output_path: @[u8],
-    host_kind: u8
-) -> bool8
+public machine execute_alpha(
+    root: @[u8],
+    host: u8,
+    tape: @[u8],
+    input: @[u8],
+    timeout: u64
+) -> ProcessResult
     blocks?
     terminates?
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition tape_bytes.length > ALPHA_MAX_RAW_TAPE_SIZE {
-        true -> false,
-        false -> {
-            let rel: @[u8] = match host_kind == HOST_WINDOWS_X64 {
-                true -> "bootstrap/alpha/alpha_x64_windows.exe",
-                false ->
-                    match host_kind == HOST_DARWIN_ARM64 || host_kind == HOST_DARWIN_X64 {
-                        true -> "bootstrap/alpha/alpha_arm64_macos",
-                        false -> "bootstrap/alpha/alpha_x64_linux"
-                    }
+    transition blocks? |alpha_seed|::verified_host_path(root, host, allocate(4096u64)) {
+        |buf|::BufferGrowOutcome::Failed { buffer } -> {
+            |buf|::buffer_close(move buffer);
+            failed()
+        },
+        |buf|::BufferGrowOutcome::Ok { buffer as path } -> {
+            let result: ProcessResult = match |alpha_seed|::frame(allocate(tape.length +| input.length +| 8u64), tape, input) {
+                |buf|::BufferGrowOutcome::Failed { buffer } -> {
+                    |buf|::buffer_close(move buffer);
+                    failed()
+                },
+                |buf|::BufferGrowOutcome::Ok { buffer as request } -> {
+                    let exe: @[u8] = |pages|::as_slice::<u8>(@path.run);
+                    let raw: @[u8] = |pages|::as_slice::<u8>(@request.run);
+                    let args: [@[u8]; 0] = [];
+                    let outcome: ProcessResult = match path.length <= exe.length && request.length <= raw.length {
+                        false -> failed(),
+                        true -> blocks? execute_process(@exe[0..path.length], @args[..], @raw[0..request.length], timeout)
+                    };
+                    |buf|::buffer_close(move request);
+                    move outcome
+                }
             };
-            let hole_off: u64 = match host_kind == HOST_WINDOWS_X64 {
-                true -> 5120u64,
-                false ->
-                    match host_kind == HOST_DARWIN_ARM64 || host_kind == HOST_DARWIN_X64 {
-                        true -> 32768u64,
-                        false -> 12288u64
-                    }
-            };
-            let expected_size: u64 = match host_kind == HOST_WINDOWS_X64 {
-                true -> 16782336u64,
-                false ->
-                    match host_kind == HOST_DARWIN_ARM64 || host_kind == HOST_DARWIN_X64 {
-                        true -> 16844016u64,
-                        false -> 16789856u64
-                    }
-            };
-            let expected_hex: @[u8] = match host_kind == HOST_WINDOWS_X64 {
-                true -> "4bf1f4ebc5d5daf4f4ad5636d8778650c88bc439940223f143e072f8d657fe60",
-                false ->
-                    match host_kind == HOST_DARWIN_ARM64 || host_kind == HOST_DARWIN_X64 {
-                        true -> "a8a198082d00458c2645ca388e07dc814166f4380f2a42104724e6185763624b",
-                        false -> "39ccffa0303d07c0c1fee7dc40ded00e0e667b311836cdbced2768f868b775b1"
-                    }
-            };
-            blocks? load_and_stamp(repo_root, rel, expected_size, hole_off, expected_hex, tape_bytes, output_path, host_kind)
+            |buf|::buffer_close(move path);
+            move result
         }
     }
 
-    machine load_and_stamp(
-        repo_root: @[u8],
-        rel: @[u8],
-        expected_size: u64,
-        hole_off: u64,
-        expected_hex: @[u8],
-        tape_bytes: @[u8],
-        output_path: @[u8],
-        host_kind: u8
-    ) -> bool8
-        requires tape_bytes.length <= ALPHA_MAX_RAW_TAPE_SIZE
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    machine allocate(
+        size: u64
+    ) -> |buf|::ByteBuffer
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
+        transition |buf|::buffer_open(size) {
+            |buf|::BufferOpenOutcome::Ok { buffer } -> move buffer,
+            |buf|::BufferOpenOutcome::Failed -> {
+                crash Trap;
+            }
+        }
+    }
+
+    machine failed(
+    ) -> ProcessResult
+        reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
         transition |byte_buffer|::buffer_open(4096u64) {
-            |byte_buffer|::BufferOpenOutcome::Failed -> false,
-            |byte_buffer|::BufferOpenOutcome::Ok { buffer as path_buf } ->
-                match |byte_buffer|::join_path(repo_root, rel, move path_buf) {
-                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_p } -> {
-                        |byte_buffer|::buffer_close(move kept_p);
-                        false
+            |byte_buffer|::BufferOpenOutcome::Failed -> {
+                crash Trap;
+            },
+            |byte_buffer|::BufferOpenOutcome::Ok { buffer as out_buf } ->
+                match |byte_buffer|::buffer_open(4096u64) {
+                    |byte_buffer|::BufferOpenOutcome::Failed -> {
+                        crash Trap;
                     },
-                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as full_path } ->
-                        match |byte_buffer|::buffer_open(expected_size) {
-                            |byte_buffer|::BufferOpenOutcome::Failed -> {
-                                |byte_buffer|::buffer_close(move full_path);
-                                false
-                            },
-                            |byte_buffer|::BufferOpenOutcome::Ok { buffer as seed_buf } -> {
-                                let fp_raw: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
-                                let fp_len: u64 = |byte_buffer|::min_u64(full_path.length, fp_raw.length);
-                                let read_res: |byte_buffer|::BufferGrowOutcome = blocks? |byte_buffer|::read_file_exact(@fp_raw[0..fp_len], move seed_buf);
-                                |byte_buffer|::buffer_close(move full_path);
-                                match read_res {
-                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_s } -> {
-                                        |byte_buffer|::buffer_close(move kept_s);
-                                        false
-                                    },
-                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as loaded_seed } -> {
-                                        mutable img: |byte_buffer|::ByteBuffer = move loaded_seed;
-                                        let img_len: u64 = img.length;
-                                        let raw_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable img.run);
-                                        let valid_len: bool8 = img_len == expected_size && img_len <= raw_slice.length && hole_off <= raw_slice.length
-                                            && 4u64 <= raw_slice.length - hole_off && (hole_off + 4u64) <= raw_slice.length && ALPHA_SEED_HOLE_SIZE <= raw_slice.length - hole_off
-                                            && tape_bytes.length <= raw_slice.length - (hole_off + 4u64);
-                                        match valid_len {
-                                            false -> {
-                                                |byte_buffer|::buffer_close(move img);
-                                                false
-                                            },
-                                            true -> {
-                                                mutable actual_hex: [u8; 64];
-                                                let hashed: bool8 = |byte_buffer|::compute_sha256_hex(@raw_slice[0..img_len], @mutable actual_hex);
-                                                let eq: bool8 = hashed && |byte_buffer|::bytes_equal(@actual_hex[..], expected_hex);
-                                                match eq {
-                                                    false -> {
-                                                        |byte_buffer|::buffer_close(move img);
-                                                        false
-                                                    },
-                                                    true -> {
-                                                        let tape_len_u32: u32 = tape_bytes.length as u32;
-                                                        raw_slice[hole_off] = (tape_len_u32 & 255u32) as u8;
-                                                        raw_slice[hole_off + 1u64] = ((tape_len_u32 >> 8u32) & 255u32) as u8;
-                                                        raw_slice[hole_off + 2u64] = ((tape_len_u32 >> 16u32) & 255u32) as u8;
-                                                        raw_slice[hole_off + 3u64] = ((tape_len_u32 >> 24u32) & 255u32) as u8;
-                                                        |byte_buffer|::copy_bytes(raw_slice, hole_off + 4u64, tape_bytes);
-                                                        let wrote: bool8 = blocks? make_executable_file(output_path, @raw_slice[0..img_len], host_kind);
-                                                        |byte_buffer|::buffer_close(move img);
-                                                        match wrote && (host_kind == HOST_DARWIN_ARM64 || host_kind == HOST_DARWIN_X64) {
-                                                            true -> blocks? codesign_file(output_path),
-                                                            false -> wrote
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
+                    |byte_buffer|::BufferOpenOutcome::Ok { buffer as err_buf } ->
+                        ProcessResult {
+                            ok: false,
+                            timed_out: false,
+                            exit_code: 1u32,
+                            stdout: move out_buf,
+                            stderr: move err_buf
                         }
                 }
         }
-    }
-
-    machine codesign_file(
-        output_path: @[u8]
-    ) -> bool8
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
-        crashes? Trap
-        crashes? Abort {
-        let args: [@[u8]; 4] = ["-f", "-s", "-", output_path];
-        let res: ProcessResult = blocks? execute_process("/usr/bin/codesign", @args[..], "", 0u64);
-        let ok: bool8 = res.ok && res.exit_code == 0u32;
-        release_process_result(move res);
-        ok
     }
 }
 

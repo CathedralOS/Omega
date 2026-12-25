@@ -1,6 +1,6 @@
 use frames.omg as wire_frames;
 use process.omg as proc_lib;
-use {compiler_cases}/alpha_stamp.omg as stamp;
+use {compiler_cases}/alpha_seed.omg;
 use {compiler_cases}/buffer.omg as byte_buffer;
 use {compiler_cases}/sources.omg as source_lib;
 use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
@@ -545,7 +545,6 @@ public machine exit_status_matches(
 public machine run_alpha_tape(
     repo_root: @[u8],
     tape_bytes: @[u8],
-    program_path: @[u8],
     expected_exit: i32,
     timeout_seconds: u64
 ) -> bool8
@@ -554,43 +553,12 @@ public machine run_alpha_tape(
     reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    let cache_open: |stamp|::SeedCacheOutcome = |stamp|::seed_cache_open();
-    transition cache_open {
-        |stamp|::SeedCacheOutcome::Failed -> blocks? return_false_blocking(),
-        |stamp|::SeedCacheOutcome::Ok { cache as init_cache } ->
-            match blocks? |stamp|::stamp_seed(repo_root, move init_cache, tape_bytes, program_path) {
-                |stamp|::StampOutcome::Failed { cache as kept_cache } -> {
-                    |stamp|::seed_cache_close(move kept_cache);
-                    blocks? return_false_blocking()
-                },
-                |stamp|::StampOutcome::Ok { cache as ready_cache } -> {
-                    |stamp|::seed_cache_close(move ready_cache);
-                    let no_args: [@[u8]; 0] = [];
-                    let no_env: [@[u8]; 0] = [];
-                    let outcome: |proc_lib|::ProcessRunOutcome = blocks? |proc_lib|::run_process(
-                        program_path,
-                        @no_args[..],
-                        "",
-                        @no_env[..],
-                        "",
-                        timeout_seconds
-                    );
-                    let empty_streams: bool8 = streams_both_empty(outcome.stdout_buffer.length, outcome.stderr_buffer.length);
-                    let matched: bool8 = exit_status_matches(
-                        expected_exit,
-                        outcome.ok,
-                        outcome.exited,
-                        outcome.exit_code,
-                        outcome.signaled,
-                        outcome.signal_num,
-                        empty_streams
-                    );
-                    |byte_buffer|::buffer_close(move outcome.stdout_buffer);
-                    |byte_buffer|::buffer_close(move outcome.stderr_buffer);
-                    matched
-                }
-            }
-    }
+    let outcome: |proc_lib|::ProcessRunOutcome = blocks? |proc_lib|::run_alpha(repo_root, tape_bytes, "", timeout_seconds);
+    let empty_streams: bool8 = streams_both_empty(outcome.stdout_buffer.length, outcome.stderr_buffer.length);
+    let matched: bool8 = exit_status_matches(expected_exit, outcome.ok, outcome.exited, outcome.exit_code, outcome.signaled, outcome.signal_num, empty_streams);
+    |byte_buffer|::buffer_close(move outcome.stdout_buffer);
+    |byte_buffer|::buffer_close(move outcome.stderr_buffer);
+    matched
 
     machine streams_both_empty(
         stdout_len: u64,
@@ -601,13 +569,6 @@ public machine run_alpha_tape(
             false -> false,
             true -> stderr_len == 0u64
         }
-    }
-
-    machine return_false_blocking(
-    ) -> bool8
-        blocks?
-        reaches none {
-        false
     }
 }
 
@@ -952,16 +913,7 @@ public machine prepare_gamma_program(
                 blocks? fail_gamma_blocking()
             },
             true -> {
-                let no_args: [@[u8]; 0] = [];
-                let no_env: [@[u8]; 0] = [];
-                let proc_res: |proc_lib|::ProcessRunOutcome = blocks? |proc_lib|::run_process(
-                    host_runner,
-                    @no_args[..],
-                    "",
-                    @no_env[..],
-                    @req_raw[0..compile_req.length],
-                    timeout_seconds
-                );
+                let proc_res: |proc_lib|::ProcessRunOutcome = blocks? |proc_lib|::run_artifact(host_runner, @req_raw[0..compile_req.length], timeout_seconds);
                 |byte_buffer|::buffer_close(move compile_req);
                 |byte_buffer|::buffer_close(move proc_res.stderr_buffer);
                 let compile_ok: bool8 = check_compile_success(proc_res.ok, proc_res.exited, proc_res.exit_code, proc_res.stdout_buffer.length);
@@ -1048,113 +1000,29 @@ public machine prepare_gamma_program(
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let is_windows: bool8 = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
-        transition |byte_buffer|::buffer_open(artifact_path.length +| 16u64) {
-            |byte_buffer|::BufferOpenOutcome::Failed -> {
-                |byte_buffer|::buffer_close(move artifact_bytes);
-                blocks? fail_gamma_blocking()
-            },
-            |byte_buffer|::BufferOpenOutcome::Ok { buffer as path_init } ->
-                match is_windows {
-                    true -> blocks? push_vm_and_stamp(repo_root, artifact_path, move artifact_bytes, move path_init, ".vm.exe"),
-                    false -> blocks? push_vm_and_stamp(repo_root, artifact_path, move artifact_bytes, move path_init, ".vm")
-                }
-        }
-    }
-
-    machine push_vm_and_stamp(
-        repo_root: @[u8],
-        artifact_path: @[u8],
-        artifact_bytes: |byte_buffer|::ByteBuffer,
-        path_init: |byte_buffer|::ByteBuffer,
-        suffix: @[u8]
-    ) -> GammaProgramOutcome
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort {
-        transition |byte_buffer|::buffer_push_two(move path_init, artifact_path, suffix) {
-            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
-                |byte_buffer|::buffer_close(move kept_buffer);
-                |byte_buffer|::buffer_close(move artifact_bytes);
-                blocks? fail_gamma_blocking()
-            },
-            |byte_buffer|::BufferGrowOutcome::Ok { buffer as vm_path_buffer } -> {
-                let vm_raw: @[u8] = |pages|::as_slice::<u8>(@vm_path_buffer.run);
-                let art_raw: @[u8] = |pages|::as_slice::<u8>(@artifact_bytes.run);
-                match vm_path_buffer.length <= vm_raw.length {
-                    false -> {
-                        |byte_buffer|::buffer_close(move vm_path_buffer);
-                        |byte_buffer|::buffer_close(move artifact_bytes);
-                        blocks? fail_gamma_blocking()
+        let tape: @[u8] = |pages|::as_slice::<u8>(@artifact_bytes.run);
+        let result: GammaProgramOutcome = match artifact_bytes.length <= tape.length {
+            false -> open_failed(),
+            true ->
+                match blocks? |alpha_seed|::verified_path(repo_root, open_zero_buffer()) {
+                    |byte_buffer|::BufferGrowOutcome::Failed { buffer } -> {
+                        |byte_buffer|::buffer_close(move buffer);
+                        open_failed()
                     },
-                    true ->
-                        match artifact_bytes.length <= art_raw.length {
-                            false -> {
-                                |byte_buffer|::buffer_close(move vm_path_buffer);
-                                |byte_buffer|::buffer_close(move artifact_bytes);
-                                blocks? fail_gamma_blocking()
+                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as path } ->
+                        match |alpha_seed|::frame(open_zero_buffer(), @tape[0..artifact_bytes.length], "") {
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer } -> {
+                                |byte_buffer|::buffer_close(move buffer);
+                                |byte_buffer|::buffer_close(move path);
+                                open_failed()
                             },
-                            true -> {
-                                let stamped: bool8 = blocks? stamp_alpha_program(
-                                    repo_root,
-                                    @art_raw[0..artifact_bytes.length],
-                                    @vm_raw[0..vm_path_buffer.length]
-                                );
-                                |byte_buffer|::buffer_close(move artifact_bytes);
-                                match stamped {
-                                    false -> {
-                                        |byte_buffer|::buffer_close(move vm_path_buffer);
-                                        open_failed()
-                                    },
-                                    true -> {
-                                        let empty_prefix: |byte_buffer|::ByteBuffer = open_zero_buffer();
-                                        GammaProgramOutcome {
-                                            ok: true,
-                                            runner_path: move vm_path_buffer,
-                                            prefix_bytes: move empty_prefix
-                                        }
-                                    }
-                                }
-                            }
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer } ->
+                                GammaProgramOutcome { ok: true, runner_path: move path, prefix_bytes: move buffer }
                         }
                 }
-            }
-        }
-    }
-
-    machine stamp_alpha_program(
-        repo_root: @[u8],
-        tape_slice: @[u8],
-        vm_path: @[u8]
-    ) -> bool8
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort {
-        transition |stamp|::seed_cache_open() {
-            |stamp|::SeedCacheOutcome::Failed -> blocks? fail_stamp_blocking(),
-            |stamp|::SeedCacheOutcome::Ok { cache as init_cache } ->
-                match blocks? |stamp|::stamp_seed(repo_root, move init_cache, tape_slice, vm_path) {
-                    |stamp|::StampOutcome::Failed { cache as kept_cache } -> {
-                        |stamp|::seed_cache_close(move kept_cache);
-                        false
-                    },
-                    |stamp|::StampOutcome::Ok { cache as ready_cache } -> {
-                        |stamp|::seed_cache_close(move ready_cache);
-                        true
-                    }
-                }
-        }
-    }
-
-    machine fail_stamp_blocking(
-    ) -> bool8
-        blocks?
-        reaches none {
-        false
+        };
+        |byte_buffer|::buffer_close(move artifact_bytes);
+        move result
     }
 
     machine finish_native_program(

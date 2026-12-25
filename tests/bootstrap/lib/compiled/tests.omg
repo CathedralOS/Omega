@@ -159,7 +159,7 @@ public machine test_compile_program_outcome_constant()
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    require_true(|case_lib|::REALIZE_STAMP == 0u8 && |case_lib|::REALIZE_NATIVE == 1u8);
+    require_true(|case_lib|::REALIZE_ALPHA == 0u8 && |case_lib|::REALIZE_NATIVE == 1u8);
 }
 
 machine open_compiled_test_buffer(

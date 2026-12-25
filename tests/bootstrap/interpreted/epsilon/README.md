@@ -46,7 +46,12 @@ and receipt to replay the same input. For example,
 
 ```sh
 peer=build/independent-successors/compiled-epsilon
-target/debug/xtask gamma-invoke --evaluator /tmp/epsilon-cold/reference \
+export OMEGA_REPO_ROOT=$PWD
+. tools/bootstrap/paths.sh
+. tools/bootstrap/alpha/seed_env.sh
+export OMEGA_ALPHA_SEED="$OMEGA_PATH_ALPHA/$ALPHA_SEED"
+require_alpha_seed_identity "$OMEGA_ALPHA_SEED" || exit 1
+target/debug/xtask gamma-invoke --evaluator /tmp/epsilon-cold/gamma.tape \
   --source /tmp/epsilon-cold/evaluator.gamma --timeout 90 \
   --input "$peer/lexical-edge-byte-255.request" --output /tmp/byte-255.observation
 cmp /tmp/byte-255.observation "$peer/lexical-edge-byte-255.observation"

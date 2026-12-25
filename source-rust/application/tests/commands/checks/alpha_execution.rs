@@ -1,4 +1,4 @@
-// Checks four-way execution agreement across Psi, host native binaries, the Omega Alpha reference interpreter, and stamped Alpha bootstrap seeds for scalar, float, structural, and atomic programs.
+// Checks four-way execution agreement across Psi, host native binaries, the Omega Alpha reference interpreter, and streamed Alpha bootstrap seeds for scalar, float, structural, and atomic programs.
 use super::{project, support};
 use project_build::observations::{ProcessExitObservation as Exit, trap_presentation};
 use std::fs::{self, OpenOptions};
@@ -29,7 +29,6 @@ fn build_pair(root: &Path, host: TargetProfile) -> Output {
 fn check_execution(case: &str, root: &Path, command: &mut Command, expected: Exit) {
     let mut child = command
         .current_dir(root)
-        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -65,7 +64,12 @@ fn check_native(case: &str, root: &Path, host: TargetProfile, trap: bool) {
     } else {
         Exit::Exited(0)
     };
-    check_execution(case, root, &mut Command::new(executable), expected);
+    check_execution(
+        case,
+        root,
+        Command::new(executable).stdin(Stdio::null()),
+        expected,
+    );
 }
 
 struct ReferenceBuildLock {
@@ -141,6 +145,47 @@ fn alpha_reference_binary(repo: &Path) -> &'static PathBuf {
     })
 }
 
+fn alpha_seed() -> Option<PathBuf> {
+    let repo = support::repository_root();
+    let selection = Command::new("sh")
+        .current_dir(repo)
+        .args([
+            "-ec",
+            r#"
+. ./tools/bootstrap/alpha/seed_env.sh
+[ "$ALPHA_SEED_EXECUTABLE" = 1 ] || exit 77
+require_alpha_seed_identity "bootstrap/alpha/$ALPHA_SEED"
+printf '%s' "$ALPHA_SEED"
+"#,
+        ])
+        .stdin(Stdio::null())
+        .output()
+        .expect("select the audited Alpha seed");
+    if selection.status.code() == Some(77) {
+        return None;
+    }
+    assert!(selection.status.success(), "{selection:?}");
+    Some(
+        repo.join("bootstrap/alpha")
+            .join(String::from_utf8(selection.stdout).unwrap()),
+    )
+}
+
+fn alpha_command(seed: &Path, tape: &Path, input: &[u8]) -> Command {
+    let program = fs::read(tape).unwrap();
+    let path = tape.with_extension("stdin");
+    fs::write(
+        &path,
+        [&(program.len() as u64).to_le_bytes()[..], &program, input].concat(),
+    )
+    .unwrap();
+    let mut command = Command::new(seed);
+    command
+        .current_dir(tape.parent().unwrap())
+        .stdin(fs::File::open(path).unwrap());
+    command
+}
+
 fn check_tape(case: &str, root: &Path, trap: bool) {
     let repo = support::repository_root();
     let tape = root.join("out/alpha_bootstrap/omega-program.tape");
@@ -148,33 +193,11 @@ fn check_tape(case: &str, root: &Path, trap: bool) {
     check_execution(
         case,
         root,
-        Command::new(reference).arg(&tape),
+        Command::new(reference).arg(&tape).stdin(Stdio::null()),
         Exit::Exited(if trap { 132 } else { 0 }),
     );
 
-    // The bootstrap helper selects and authenticates the host's audited seed,
-    // including the platform-specific tape hole and signing requirements.
-    let seed = root.join(format!("seed{}", std::env::consts::EXE_SUFFIX));
-    let stamp = Command::new("sh")
-        .current_dir(repo)
-        .args([
-            "-ec",
-            r#"
-. ./tools/bootstrap/alpha/seed_env.sh
-[ "$ALPHA_SEED_EXECUTABLE" = 1 ] || exit 77
-stamp_seed "$1" "bootstrap/alpha/$ALPHA_SEED" "$2"
-"#,
-            "stamp-alpha",
-        ])
-        .arg(&tape)
-        .arg(&seed)
-        .stdin(Stdio::null())
-        .output()
-        .expect("run the bootstrap seed stamper");
-    if stamp.status.code() == Some(77) {
-        return;
-    }
-    assert!(stamp.status.success(), "{case}: {stamp:?}");
+    let Some(seed) = alpha_seed() else { return };
     // Alpha seeds use SIGILL on Unix, including arm64 macOS, and
     // STATUS_ILLEGAL_INSTRUCTION on Windows.
     let expected = match (trap, cfg!(windows)) {
@@ -182,7 +205,7 @@ stamp_seed "$1" "bootstrap/alpha/$ALPHA_SEED" "$2"
         (true, true) => Exit::Exited(0xc000001du32 as i32),
         (true, false) => Exit::Signaled(4),
     };
-    check_execution(case, root, &mut Command::new(seed), expected);
+    check_execution(case, root, &mut alpha_command(&seed, &tape, b""), expected);
 }
 
 #[test]
@@ -402,27 +425,6 @@ fn alpha_matches_psi_and_native_for_wide_128_and_saturating_arithmetic() {
     assert!(build.status.success(), "{case}: {build:?}");
     check_native(case, root, host, false);
     check_tape(case, root, false);
-}
-
-#[test]
-fn unsupported_wide_saturating_multiply_rejects_only_alpha_without_publishing_a_tape() {
-    let Some(host) = TargetProfile::host_if_supported() else {
-        return;
-    };
-    let case = "alpha-u128-sat-mul-unsupported";
-    let directory = project::stage(case, &[("main.omg", UNSUPPORTED_WIDE_U128_SATURATING_MUL)]);
-    let root = directory.path();
-    let result = build_pair(root, host);
-    assert_eq!(result.status.code(), Some(1), "{result:?}");
-    assert!(
-        String::from_utf8_lossy(&result.stdout).contains("target alpha_bootstrap failed"),
-        "{result:?}"
-    );
-    assert!(
-        !root.join("out/alpha_bootstrap/omega-program.tape").exists(),
-        "{result:?}"
-    );
-    check_native(case, root, host, false);
 }
 
 const CONTROL_FLOW: &str = r#"
@@ -672,12 +674,15 @@ machine expect(cond: bool8) crashes? Trap {
 }
 
 machine add_wide_u(a: u128, b: u128) -> u128 { a +% b }
+machine sat_mul_wide(a: u128, b: u128) -> u128 { a *| b }
 machine mul_wide_i(a: i128, b: i128) -> i128 { a *% b }
 
 machine main() crashes? Trap {
     // 128-bit unsigned and signed wrapping arithmetic, div/rem, shifts, bitwise ops, comparisons.
     let a: u128 = 0x10000000000000001u128;
     let b: u128 = 0x20000000000000002u128;
+    expect(sat_mul_wide(10u128, 2u128) == 20u128);
+    expect(sat_mul_wide(a, b) == 0xffffffffffffffffffffffffffffffffu128);
     expect(add_wide_u(a, b) == 0x30000000000000003u128);
     expect((b -% a) == a);
     expect((a << 4u32) == 0x100000000000000010u128);
@@ -705,19 +710,6 @@ machine main() crashes? Trap {
     expect((100i8 *| 5i8) == 127i8);
     expect((100u64 *| 2u64) == 200u64);
     expect((18446744073709551615u64 +| 1u64) == 18446744073709551615u64);
-}
-"#;
-
-const UNSUPPORTED_WIDE_U128_SATURATING_MUL: &str = r#"
-machine sat_mul_wide(a: u128, b: u128) -> u128 {
-    a *| b
-}
-
-machine main() crashes? Trap {
-    transition sat_mul_wide(10u128, 2u128) == 20u128 {
-        true -> {},
-        false -> { crash Trap; }
-    }
 }
 "#;
 
@@ -1797,42 +1789,33 @@ machine main() crashes? Trap {
 
     // AtomicBool: store, swap, compare_exchange, compare_exchange_once (hit + miss), try_exchange_once.
     c.b.store(false, Publish);
-    let b_swapped: bool8 = c.b.swap(true, ReceivePublish);
-    let b_loaded_1: bool8 = c.b.load(Receive);
-    expect(!b_swapped && b_loaded_1);
+    expect(!c.b.swap(true, ReceivePublish));
+    expect(c.b.load(Receive) == true);
 
-    let b_cas_1: |layout|::AtomicCompareExchangeOutcome<bool8> =
-        c.b.compare_exchange(true, false, GlobalOrder, Receive);
-    let b_cas_hit: bool8 = match b_cas_1 {
+    let b_cas_hit: bool8 = match c.b.compare_exchange(true, false, GlobalOrder, Receive) {
         |layout|::AtomicCompareExchangeOutcome::Exchanged -> true,
         |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> false
     };
-    let b_loaded_2: bool8 = c.b.load(Receive);
-    expect(b_cas_hit && !b_loaded_2);
+    expect(b_cas_hit);
+    expect(!c.b.load(Receive));
 
-    let b_cas_2: |layout|::AtomicCompareExchangeOutcome<bool8> =
-        c.b.compare_exchange(true, true, GlobalOrder, Receive);
-    let b_cas_miss: bool8 = match b_cas_2 {
+    let b_cas_miss: bool8 = match c.b.compare_exchange(true, true, GlobalOrder, Receive) {
         |layout|::AtomicCompareExchangeOutcome::Exchanged -> false,
         |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> !observed
     };
     expect(b_cas_miss);
 
-    let b_once_1: |layout|::AtomicCompareExchangeOnceOutcome<bool8> =
-        c.b.compare_exchange_once(false, true, ReceivePublish, Receive);
-    let b_once_hit: bool8 = match b_once_1 {
+    let b_once_hit: bool8 = match c.b.compare_exchange_once(false, true, ReceivePublish, Receive) {
         |layout|::AtomicCompareExchangeOnceOutcome::Exchanged -> true,
         |layout|::AtomicCompareExchangeOnceOutcome::Mismatched { observed } -> false,
         |layout|::AtomicCompareExchangeOnceOutcome::Uncommitted { observed } -> false
     };
-    let b_loaded_3: bool8 = c.b.load(Receive);
-    expect(b_once_hit && b_loaded_3);
+    expect(b_once_hit);
+    expect(c.b.load(Receive) == true);
 
-    let b_once_2: |layout|::AtomicCompareExchangeOnceOutcome<bool8> =
-        c.b.compare_exchange_once(false, false, ReceivePublish, Receive);
-    let b_once_miss: bool8 = match b_once_2 {
+    let b_once_miss: bool8 = match c.b.compare_exchange_once(false, false, ReceivePublish, Receive) {
         |layout|::AtomicCompareExchangeOnceOutcome::Exchanged -> false,
-        |layout|::AtomicCompareExchangeOnceOutcome::Mismatched { observed } -> observed,
+        |layout|::AtomicCompareExchangeOnceOutcome::Mismatched { observed } -> observed == true,
         |layout|::AtomicCompareExchangeOnceOutcome::Uncommitted { observed } -> false
     };
     expect(b_once_miss);
@@ -1906,8 +1889,6 @@ machine main() crashes? Trap {
 
 #[test]
 fn alpha_console_io_and_process_exit_execute_on_alpha() {
-    use std::io::Write;
-
     let build_source = r#"
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/process_authority.omg;
@@ -1981,49 +1962,18 @@ machine entry_start()
         tape.display()
     );
 
-    let run_with_stdin = |command: &mut Command, stdin_bytes: &[u8]| -> (Exit, Vec<u8>) {
-        let mut child = command
-            .current_dir(root)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("spawn Alpha runner");
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(stdin_bytes)
-            .expect("write stdin");
-        let output = child.wait_with_output().expect("wait Alpha runner");
-        assert!(output.stderr.is_empty(), "unexpected stderr: {output:?}");
-        (Exit::observe(&output.status), output.stdout)
-    };
-
-    let repo = support::repository_root();
-    let seed = root.join(format!("seed{}", std::env::consts::EXE_SUFFIX));
-    let stamp = Command::new("sh")
-        .current_dir(repo)
-        .args([
-            "-ec",
-            r#"
-. ./tools/bootstrap/alpha/seed_env.sh
-[ "$ALPHA_SEED_EXECUTABLE" = 1 ] || exit 77
-stamp_seed "$1" "bootstrap/alpha/$ALPHA_SEED" "$2"
-"#,
-            "stamp-alpha",
-        ])
-        .arg(&tape)
-        .arg(&seed)
-        .stdin(Stdio::null())
-        .output();
-    if let Ok(stamp) = stamp
-        && stamp.status.success()
-    {
-        let (exit_echo, out_echo) = run_with_stdin(&mut Command::new(&seed), b"OCREQ!");
+    if let Some(seed) = alpha_seed() {
+        let run = |input: &[u8]| {
+            let output = alpha_command(&seed, &tape, input)
+                .output()
+                .expect("run Alpha seed");
+            assert!(output.stderr.is_empty(), "unexpected stderr: {output:?}");
+            (Exit::observe(&output.status), output.stdout)
+        };
+        let (exit_echo, out_echo) = run(b"OCREQ!");
         assert_eq!(exit_echo, Exit::Exited(42));
         assert_eq!(out_echo, b"OCREQ!");
-        let (exit_eof, out_eof) = run_with_stdin(&mut Command::new(&seed), b"");
+        let (exit_eof, out_eof) = run(b"");
         assert_eq!(exit_eof, Exit::Exited(42));
         assert_eq!(out_eof, b"");
     }
@@ -2063,7 +2013,6 @@ machine main()
 
 #[test]
 fn alpha_abort_crash_and_call_continuation_execute_on_alpha() {
-    use std::io::Write;
     let build_source = r#"
 use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/process_authority.omg;
@@ -2152,57 +2101,23 @@ machine entry_start()
         tape.display()
     );
 
-    let run_with_stdin = |command: &mut Command, stdin_bytes: &[u8]| -> Exit {
-        let mut child = command
-            .current_dir(root)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("spawn Alpha runner");
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(stdin_bytes)
-            .expect("write stdin");
-        let output = child.wait_with_output().expect("wait Alpha runner");
-        assert!(output.stderr.is_empty(), "unexpected stderr: {output:?}");
-        Exit::observe(&output.status)
-    };
-
-    let repo = support::repository_root();
-    let seed = root.join(format!("seed{}", std::env::consts::EXE_SUFFIX));
-    let stamp = Command::new("sh")
-        .current_dir(repo)
-        .args([
-            "-ec",
-            r#"
-. ./tools/bootstrap/alpha/seed_env.sh
-[ "$ALPHA_SEED_EXECUTABLE" = 1 ] || exit 77
-stamp_seed "$1" "bootstrap/alpha/$ALPHA_SEED" "$2"
-"#,
-            "stamp-alpha",
-        ])
-        .arg(&tape)
-        .arg(&seed)
-        .stdin(Stdio::null())
-        .output();
-    if let Ok(stamp) = stamp
-        && stamp.status.success()
-    {
-        assert_eq!(
-            run_with_stdin(&mut Command::new(&seed), b"A"),
-            Exit::Exited(42)
+    if let Some(seed) = alpha_seed() {
+        check_execution(
+            "return",
+            root,
+            &mut alpha_command(&seed, &tape, b"A"),
+            Exit::Exited(42),
         );
         let expected_trap = if cfg!(windows) {
             Exit::Exited(0xc000001du32 as i32)
         } else {
             Exit::Signaled(4)
         };
-        assert_eq!(
-            run_with_stdin(&mut Command::new(&seed), b"B"),
-            expected_trap
+        check_execution(
+            "abort",
+            root,
+            &mut alpha_command(&seed, &tape, b"B"),
+            expected_trap,
         );
     }
 }

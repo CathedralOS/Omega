@@ -846,13 +846,7 @@ public machine run_omega_compiled(
         match |bytes_mod|::buffer_open(65536u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as ed_init } ->
-                match blocks? |composition_mod|::pack_manifest(
-                        repo_root,
-                        "bootstrap/epsilon/language/epsilon_compiler.delta.sources",
-                        false,
-                        "",
-                        move ed_init
-                    ) {
+                match blocks? |composition_mod|::pack_manifest(repo_root, "bootstrap/epsilon/language/epsilon_compiler.delta.sources", false, "", move ed_init) {
                     |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |bytes_mod|::buffer_close(move kept);
                         false
@@ -1557,7 +1551,7 @@ public machine run_omega_compiled(
                         false
                     },
                     true -> {
-                        let ok: bool8 = blocks? stamp_and_verify_program(
+                        let ok: bool8 = blocks? verify_program(
                             repo_root,
                             work_dir,
                             evaluator_exe,
@@ -1591,7 +1585,7 @@ public machine run_omega_compiled(
         }
     }
 
-    machine stamp_and_verify_program(
+    machine verify_program(
         repo_root: @[u8],
         work_dir: @[u8],
         evaluator_exe: @[u8],
@@ -1625,65 +1619,41 @@ public machine run_omega_compiled(
         let wrote_tape: bool8 = blocks? |runner_mod|::write_artifact_in_dir(work_dir, "omega-ocreq.tape", tape_slice);
         match wrote_tape {
             false -> false,
-            true ->
-                match |bytes_mod|::buffer_open(4096u64) {
-                    |bytes_mod|::BufferOpenOutcome::Failed -> false,
-                    |bytes_mod|::BufferOpenOutcome::Ok { buffer as prog_path_init } ->
-                        match |bytes_mod|::join_path(work_dir, "omega-program", move prog_path_init) {
-                            |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                                |bytes_mod|::buffer_close(move kept);
-                                false
-                            },
-                            |bytes_mod|::BufferGrowOutcome::Ok { buffer as prog_path_buf } -> {
-                                let pp_raw: @[u8] = |pages|::as_slice::<u8>(@prog_path_buf.run);
-                                let prog_path: @[u8] = @pp_raw[0..|bytes_mod|::min_u64(prog_path_buf.length, pp_raw.length)];
-                                let stamped: bool8 = blocks? |process_mod|::stamp_alpha_seed(repo_root, tape_slice, prog_path, host_kind);
-                                match stamped {
-                                    false -> {
-                                        |bytes_mod|::buffer_close(move prog_path_buf);
-                                        false
-                                    },
-                                    true -> {
-                                        let no_args: [@[u8]; 0] = [];
-                                        let prog_res: |process_mod|::ProcessResult = blocks? |process_mod|::execute_process(prog_path, @no_args[..], "", 0u64);
-                                        let guest_ok: bool8 = prog_res.ok && prog_res.exit_code == expected_exit && prog_res.stdout.length == 0u64;
-                                        |process_mod|::release_process_result(move prog_res);
-                                        |bytes_mod|::buffer_close(move prog_path_buf);
-                                        match guest_ok {
-                                            false -> false,
-                                            true ->
-                                                blocks? verify_byte_exact_evaluator(
-                                                    repo_root,
-                                                    work_dir,
-                                                    evaluator_exe,
-                                                    eval_delta,
-                                                    ep_image_buf,
-                                                    closure_slice,
-                                                    entry_slice,
-                                                    source_slice,
-                                                    linked_slice,
-                                                    def_count,
-                                                    omega_gamma_buf,
-                                                    omega_image_buf,
-                                                    omega_exe,
-                                                    valid_req,
-                                                    actual_obs,
-                                                    tape_slice,
-                                                    expected_exit,
-                                                    dt_c_delta_ticks,
-                                                    dt_c_gamma_ticks,
-                                                    dt_ep_ticks,
-                                                    dt_o_delta_ticks,
-                                                    dt_o_gamma_ticks,
-                                                    dt_run_ticks,
-                                                    host_kind
-                                                )
-                                        }
-                                    }
-                                }
-                            }
-                        }
+            true -> {
+                let prog_res: |process_mod|::ProcessResult = blocks? |process_mod|::execute_alpha(repo_root, host_kind, tape_slice, "", 0u64);
+                let guest_ok: bool8 = prog_res.ok && prog_res.exit_code == expected_exit && prog_res.stdout.length == 0u64;
+                |process_mod|::release_process_result(move prog_res);
+                match guest_ok {
+                    false -> false,
+                    true ->
+                        blocks? verify_byte_exact_evaluator(
+                            repo_root,
+                            work_dir,
+                            evaluator_exe,
+                            eval_delta,
+                            ep_image_buf,
+                            closure_slice,
+                            entry_slice,
+                            source_slice,
+                            linked_slice,
+                            def_count,
+                            omega_gamma_buf,
+                            omega_image_buf,
+                            omega_exe,
+                            valid_req,
+                            actual_obs,
+                            tape_slice,
+                            expected_exit,
+                            dt_c_delta_ticks,
+                            dt_c_gamma_ticks,
+                            dt_ep_ticks,
+                            dt_o_delta_ticks,
+                            dt_o_gamma_ticks,
+                            dt_run_ticks,
+                            host_kind
+                        )
                 }
+            }
         }
     }
 

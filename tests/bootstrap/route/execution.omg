@@ -1,7 +1,6 @@
 use plan.omg as route_plan;
 use {compiled_bootstrap}/process.omg as compiled_process;
 use {compiled_bootstrap}/requests.omg as compiled_requests;
-use {compiler_cases}/alpha_stamp.omg as stamp_lib;
 use {compiler_cases}/buffer.omg as byte_buffer;
 use {compiler_cases}/sources.omg as source_files;
 use {compiler_cases}/wire.omg as packet_wire;
@@ -4098,7 +4097,7 @@ machine read_gamma_host_sha_if_completed(
         true -> {
             let host_path: |byte_buffer|::ByteBuffer = match gamma_mode == |route_plan|::MODE_INTERPRET {
                 true ->
-                    match |source_files|::join_path(work_dir, "reference", open_buffer_or_abort(work_dir.length +| 32u64)) {
+                    match |source_files|::join_path(work_dir, "gamma.tape", open_buffer_or_abort(work_dir.length +| 32u64)) {
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> move buffer,
                         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
                     },
@@ -4108,7 +4107,14 @@ machine read_gamma_host_sha_if_completed(
                         true -> active_cold_dir.length,
                         false -> 0u64
                     };
-                    match |source_files|::join_path(@cold_slice[0..safe_length], "gamma-compiler", open_buffer_or_abort(safe_length +| 32u64)) {
+                    match |source_files|::join_path(
+                            @cold_slice[0..safe_length],
+                            match gamma_mode == |route_plan|::MODE_ALPHA {
+                                true -> "gamma-compiler.tape",
+                                false -> "gamma-compiler"
+                            },
+                            open_buffer_or_abort(safe_length +| 32u64)
+                        ) {
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> move buffer,
                         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
                     }
@@ -5342,60 +5348,29 @@ machine step_check_omega_program_on_host(
         true -> {
             let tape: @[u8] = @eeout[5u64..eeout.length];
             let target_kind: u8 = blocks? |compiled_requests|::detect_native_target();
-            let cache_outcome: |stamp_lib|::SeedCacheOutcome = |stamp_lib|::seed_cache_open();
-            transition cache_outcome {
-                |stamp_lib|::SeedCacheOutcome::Failed -> verify_omega_tape_output(eeout, expected_exit),
-                |stamp_lib|::SeedCacheOutcome::Ok { cache } -> {
-                    let vm_path: |byte_buffer|::ByteBuffer = match |source_files|::join_path(
-                            work_dir,
-                            "omega-program.vm",
-                            open_buffer_or_abort(work_dir.length +| 32u64)
-                        ) {
-                        |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> move buffer,
-                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
-                    };
-                    let vm_slice: @[u8] = |pages|::as_slice::<u8>(@vm_path.run);
-                    let run_outcome: |compiled_requests|::AlphaVmOutcome = match vm_path.length <= vm_slice.length {
-                        true ->
-                            blocks? |compiled_requests|::run_alpha_tape_bytes(
-                                repo_root,
-                                target_kind,
-                                move cache,
-                                tape,
-                                @vm_slice[0..vm_path.length],
-                                "",
-                                seconds
-                            ),
-                        false -> {
-                            |stamp_lib|::seed_cache_close(move cache);
-                            |compiled_requests|::execute_alpha_tape_vm(tape, "")
-                        }
-                    };
-                    |byte_buffer|::buffer_close(move vm_path);
-                    let |compiled_requests|::AlphaVmOutcome {
-                        ok as vm_ok,
-                        exit_code as vm_exit,
-                        signaled as _,
-                        signal_number as _,
-                        stdout_buffer as vm_stdout
-                    } = move run_outcome;
-                    let stdout_slice: @[u8] = |pages|::as_slice::<u8>(@vm_stdout.run);
-                    let exit_matched: bool8 = vm_ok && vm_exit == expected_exit && vm_stdout.length <= stdout_slice.length && vm_stdout.length == 0u64;
-                    |byte_buffer|::buffer_close(move vm_stdout);
-                    transition exit_matched {
-                        false ->
-                            OmegaTapeOutcome {
-                                ok: false,
-                                tape_bytes: open_buffer_or_abort(64u64),
-                                error_message: copy_slice_to_buffer("emitted Omega program exit mismatch")
-                            },
-                        true -> OmegaTapeOutcome {
-                                ok: true,
-                                tape_bytes: copy_slice_to_buffer(tape),
-                                error_message: open_buffer_or_abort(64u64)
-                            }
+            let run_outcome: |compiled_requests|::AlphaVmOutcome = blocks? |compiled_requests|::run_alpha_tape_bytes(repo_root, target_kind, tape, "", seconds);
+            let |compiled_requests|::AlphaVmOutcome {
+                ok as vm_ok,
+                exit_code as vm_exit,
+                signaled as _,
+                signal_number as _,
+                stdout_buffer as vm_stdout
+            } = move run_outcome;
+            let stdout_slice: @[u8] = |pages|::as_slice::<u8>(@vm_stdout.run);
+            let exit_matched: bool8 = vm_ok && vm_exit == expected_exit && vm_stdout.length <= stdout_slice.length && vm_stdout.length == 0u64;
+            |byte_buffer|::buffer_close(move vm_stdout);
+            transition exit_matched {
+                false ->
+                    OmegaTapeOutcome {
+                        ok: false,
+                        tape_bytes: open_buffer_or_abort(64u64),
+                        error_message: copy_slice_to_buffer("emitted Omega program exit mismatch")
+                    },
+                true -> OmegaTapeOutcome {
+                        ok: true,
+                        tape_bytes: copy_slice_to_buffer(tape),
+                        error_message: open_buffer_or_abort(64u64)
                     }
-                }
             }
         }
     }
@@ -6083,7 +6058,7 @@ machine step_cold_build(
             }
     };
     let launch_status: ColdLaunchStatus = blocks? run_cold_launcher(repo_root, flag_slice, @launcher_buffer, @cold_dir_buffer, options.seconds);
-    let has_compiler: bool8 = launch_status.ok && blocks? check_cold_compiler_executable(@cold_dir_buffer);
+    let has_compiler: bool8 = launch_status.ok && (gamma_mode == |route_plan|::MODE_ALPHA || blocks? check_cold_compiler_executable(@cold_dir_buffer));
     |byte_buffer|::buffer_close(move launcher_buffer);
     |byte_buffer|::buffer_close(move active_cold_dir);
     |byte_buffer|::buffer_close(move shared_cold_dir);
@@ -6146,11 +6121,17 @@ machine step_reuse_cold(
         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
     };
     let comp_path_slice: @[u8] = |pages|::as_slice::<u8>(@comp_path.run);
-    let comp_exec: bool8 = comp_path.length <= comp_path_slice.length && blocks? check_file_executable(@comp_path_slice[0..comp_path.length]);
+    let comp_exec: bool8 = gamma_mode == |route_plan|::MODE_ALPHA || (comp_path.length <= comp_path_slice.length && blocks? check_file_executable(@comp_path_slice[0..comp_path.length]));
     |byte_buffer|::buffer_close(move comp_path);
     let src_out: BoolBufferOutcome = blocks? read_work_file_bytes(build_dir, "compiler.gamma");
     let BoolBufferOutcome { ok as has_src, buffer as disk_src } = move src_out;
-    let comp_out: BoolBufferOutcome = blocks? read_work_file_bytes(build_dir, "gamma-compiler");
+    let comp_out: BoolBufferOutcome = blocks? read_work_file_bytes(
+        build_dir,
+        match gamma_mode == |route_plan|::MODE_ALPHA {
+            true -> "gamma-compiler.tape",
+            false -> "gamma-compiler"
+        }
+    );
     let BoolBufferOutcome { ok as has_comp, buffer as disk_comp } = move comp_out;
     let gamma1_out: BoolBufferOutcome = blocks? read_work_file_bytes(build_dir, "gamma1");
     let BoolBufferOutcome { ok as has_gamma1, buffer as disk_gamma1 } = move gamma1_out;
@@ -6450,7 +6431,7 @@ machine resolve_producer_exe_path(
         false -> {
             transition |byte_buffer|::bytes_equal(base_runner, "reference") || |byte_buffer|::bytes_equal(base_runner, "gamma-interpreter") {
                 true ->
-                    match |source_files|::join_path(work_dir, "reference", open_buffer_or_abort(work_dir.length +| 32u64)) {
+                    match |source_files|::join_path(work_dir, "gamma.tape", open_buffer_or_abort(work_dir.length +| 32u64)) {
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> move buffer,
                         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
                     },
@@ -6490,6 +6471,7 @@ machine resolve_producer_exe_path(
 
 machine read_runner_tape_bytes(
     work_dir: @[u8],
+    cold_dir: @[u8],
     base_runner: @[u8]
 ) -> BoolBufferOutcome
     blocks?
@@ -6497,26 +6479,35 @@ machine read_runner_tape_bytes(
     reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::FilesystemMetadataQuery
     crashes? Trap
     crashes? Abort {
-    let tape_name_grow: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_two(
-        open_buffer_or_abort(base_runner.length +| 16u64),
-        base_runner,
-        ".tape"
-    );
-    let tape_name: |byte_buffer|::ByteBuffer = match move tape_name_grow {
-        |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> move buffer,
-        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
-    };
-    let tape_name_slice: @[u8] = |pages|::as_slice::<u8>(@tape_name.run);
-    transition tape_name.length <= tape_name_slice.length {
-        true -> {
-            let read_outcome: BoolBufferOutcome = blocks? read_work_file_bytes(work_dir, @tape_name_slice[0..tape_name.length]);
-            |byte_buffer|::buffer_close(move tape_name);
-            move read_outcome
-        },
-        false -> {
-            |byte_buffer|::buffer_close(move tape_name);
-            BoolBufferOutcome { ok: false, buffer: open_buffer_or_abort(64u64) }
-        }
+    transition |byte_buffer|::bytes_equal(base_runner, "gamma-host") {
+        true -> blocks? read_work_file_bytes(cold_dir, "gamma-compiler.tape"),
+        false ->
+            match |byte_buffer|::bytes_equal(base_runner, "reference") || |byte_buffer|::bytes_equal(base_runner, "gamma-interpreter") {
+                true -> blocks? read_work_file_bytes(work_dir, "gamma.tape"),
+                false -> {
+                    let tape_name_grow: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_two(
+                        open_buffer_or_abort(base_runner.length +| 16u64),
+                        base_runner,
+                        ".tape"
+                    );
+                    let tape_name: |byte_buffer|::ByteBuffer = match move tape_name_grow {
+                        |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> move buffer,
+                        |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
+                    };
+                    let tape_name_slice: @[u8] = |pages|::as_slice::<u8>(@tape_name.run);
+                    transition tape_name.length <= tape_name_slice.length {
+                        true -> {
+                            let read_outcome: BoolBufferOutcome = blocks? read_work_file_bytes(work_dir, @tape_name_slice[0..tape_name.length]);
+                            |byte_buffer|::buffer_close(move tape_name);
+                            move read_outcome
+                        },
+                        false -> {
+                            |byte_buffer|::buffer_close(move tape_name);
+                            BoolBufferOutcome { ok: false, buffer: open_buffer_or_abort(64u64) }
+                        }
+                    }
+                }
+            }
     }
 }
 
@@ -6557,7 +6548,7 @@ machine read_producer_sha256(
     crashes? Abort {
     let split: PipeSplitOutcome = split_first_pipe(compiler_ref);
     let base_runner: @[u8] = split.head;
-    let tape_out: BoolBufferOutcome = blocks? read_runner_tape_bytes(work_dir, base_runner);
+    let tape_out: BoolBufferOutcome = blocks? read_runner_tape_bytes(work_dir, cold_dir, base_runner);
     let BoolBufferOutcome { ok as has_tape, buffer as tape_bytes } = move tape_out;
     transition has_tape {
         true -> {
@@ -7324,7 +7315,7 @@ machine invoke_named_runner(
     crashes? Abort {
     let split: PipeSplitOutcome = split_first_pipe(compiler_ref);
     let base_runner: @[u8] = split.head;
-    let tape_out: BoolBufferOutcome = blocks? read_runner_tape_bytes(work_dir, base_runner);
+    let tape_out: BoolBufferOutcome = blocks? read_runner_tape_bytes(work_dir, cold_dir, base_runner);
     let BoolBufferOutcome { ok as has_tape, buffer as tape_bytes } = move tape_out;
     transition has_tape {
         true -> {
@@ -7341,42 +7332,15 @@ machine invoke_named_runner(
                 },
                 true -> {
                     let target_kind: u8 = blocks? |compiled_requests|::detect_native_target();
-                    let cache_outcome: |stamp_lib|::SeedCacheOutcome = |stamp_lib|::seed_cache_open();
                     let ticks_per_sec: u64 = |time_host|::TimeHost::monotonic_ticks_per_second();
                     let start_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
-                    let vm_outcome: |compiled_requests|::AlphaVmOutcome = match cache_outcome {
-                        |stamp_lib|::SeedCacheOutcome::Failed ->
-                            |compiled_requests|::execute_alpha_tape_vm(@tape_bytes_slice[0..tape_bytes.length], request_bytes),
-                        |stamp_lib|::SeedCacheOutcome::Ok { cache } -> {
-                            let vm_path: |byte_buffer|::ByteBuffer = match |source_files|::join_path(
-                                    work_dir,
-                                    "runner.vm",
-                                    open_buffer_or_abort(work_dir.length +| 32u64)
-                                ) {
-                                |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> move buffer,
-                                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
-                            };
-                            let vm_slice: @[u8] = |pages|::as_slice::<u8>(@vm_path.run);
-                            let run_result: |compiled_requests|::AlphaVmOutcome = match vm_path.length <= vm_slice.length {
-                                true ->
-                                    blocks? |compiled_requests|::run_alpha_tape_bytes(
-                                        repo_root,
-                                        target_kind,
-                                        move cache,
-                                        @tape_bytes_slice[0..tape_bytes.length],
-                                        @vm_slice[0..vm_path.length],
-                                        request_bytes,
-                                        seconds
-                                    ),
-                                false -> {
-                                    |stamp_lib|::seed_cache_close(move cache);
-                                    |compiled_requests|::execute_alpha_tape_vm(@tape_bytes_slice[0..tape_bytes.length], request_bytes)
-                                }
-                            };
-                            |byte_buffer|::buffer_close(move vm_path);
-                            move run_result
-                        }
-                    };
+                    let vm_outcome: |compiled_requests|::AlphaVmOutcome = blocks? |compiled_requests|::run_alpha_tape_bytes(
+                        repo_root,
+                        target_kind,
+                        @tape_bytes_slice[0..tape_bytes.length],
+                        request_bytes,
+                        seconds
+                    );
                     let end_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
                     |byte_buffer|::buffer_close(move tape_bytes);
                     let timed_out: bool8 = !vm_outcome.ok && !vm_outcome.signaled && seconds > 0u64 && ticks_per_sec > 0u64 && end_ticks >= start_ticks

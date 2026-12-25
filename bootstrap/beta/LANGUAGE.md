@@ -7,8 +7,8 @@ to bytes.
 
 Encoding is a partial function `assemble(P) = T`, where `P` is a valid assembly
 source and `T` is the raw, platform-independent bytecode stored in a `.tape`
-file. Stamping a payload into a native seed adds its four-byte length and host
-executable wrapper; neither belongs to `assemble` or the compiler's identity.
+file. The Alpha loader consumes a separate eight-byte little-endian length
+before the tape. Only the payload contributes to the compiler's identity.
 
 ## Lexical form
 

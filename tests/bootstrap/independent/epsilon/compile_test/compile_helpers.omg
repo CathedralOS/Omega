@@ -951,7 +951,7 @@ public machine check_alpha_cross_check(
                         false
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as tape_buffer } -> {
-                        let ok: bool8 = blocks? stamp_and_execute_alpha(repo_root, work_dir, host_kind, artifact_name, @tape_buffer, payload, expected_output);
+                        let ok: bool8 = blocks? execute_alpha_tape(repo_root, work_dir, host_kind, artifact_name, @tape_buffer, payload, expected_output);
                         |byte_buffer|::buffer_close(move tape_buffer);
                         ok
                     }
@@ -959,7 +959,7 @@ public machine check_alpha_cross_check(
         }
     }
 
-    machine stamp_and_execute_alpha(
+    machine execute_alpha_tape(
         repo_root: @[u8],
         work_dir: @[u8],
         host_kind: u8,
@@ -979,98 +979,18 @@ public machine check_alpha_cross_check(
         let wrote_tape: bool8 = blocks? write_suffixed_file(work_dir, artifact_name, ".alpha.tape", t_slice);
         transition wrote_tape {
             false -> false,
-            true ->
-                match |byte_buffer|::buffer_open(256u64) {
-                    |byte_buffer|::BufferOpenOutcome::Failed -> false,
-                    |byte_buffer|::BufferOpenOutcome::Ok { buffer as exe_name_init } ->
-                        match build_suffixed(artifact_name, "-alpha", move exe_name_init) {
-                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                                |byte_buffer|::buffer_close(move kept);
-                                false
-                            },
-                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as exe_name } -> {
-                                let en_raw: @[u8] = |pages|::as_slice::<u8>(@exe_name.run);
-                                let en_limit: u64 = |byte_buffer|::min_u64(exe_name.length, en_raw.length);
-                                let stamped_ok: bool8 = blocks? stamp_at_path(
-                                    repo_root,
-                                    work_dir,
-                                    host_kind,
-                                    artifact_name,
-                                    @en_raw[0..en_limit],
-                                    t_slice,
-                                    payload,
-                                    expected_output
-                                );
-                                |byte_buffer|::buffer_close(move exe_name);
-                                stamped_ok
-                            }
-                        }
-                }
-        }
-    }
-
-    machine stamp_at_path(
-        repo_root: @[u8],
-        work_dir: @[u8],
-        host_kind: u8,
-        artifact_name: @[u8],
-        alpha_exe_name: @[u8],
-        tape_slice: @[u8],
-        payload: @[u8],
-        expected_output: @[u8]
-    ) -> bool8
-        blocks?
-        terminates?
-        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort {
-        match |byte_buffer|::buffer_open(4096u64) {
-            |byte_buffer|::BufferOpenOutcome::Failed -> false,
-            |byte_buffer|::BufferOpenOutcome::Ok { buffer as path_init } ->
-                match |byte_buffer|::join_path(work_dir, alpha_exe_name, move path_init) {
-                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                        |byte_buffer|::buffer_close(move kept);
-                        false
-                    },
-                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as alpha_path } -> {
-                        let a_raw: @[u8] = |pages|::as_slice::<u8>(@alpha_path.run);
-                        let a_limit: u64 = |byte_buffer|::min_u64(alpha_path.length, a_raw.length);
-                        let a_slice: @[u8] = @a_raw[0..a_limit];
-                        let stamped: bool8 = blocks? |process_mod|::stamp_alpha_seed(repo_root, tape_slice, a_slice, host_kind);
-                        transition stamped {
-                            false -> {
-                                |byte_buffer|::buffer_close(move alpha_path);
-                                false
-                            },
-                            true ->
-                                match |byte_buffer|::buffer_open(4096u64) {
-                                    |byte_buffer|::BufferOpenOutcome::Failed -> {
-                                        |byte_buffer|::buffer_close(move alpha_path);
-                                        false
-                                    },
-                                    |byte_buffer|::BufferOpenOutcome::Ok { buffer as out_init } -> {
-                                        let obs_outcome: |byte_buffer|::BufferGrowOutcome = blocks? observe_executable(a_slice, payload, move out_init);
-                                        |byte_buffer|::buffer_close(move alpha_path);
-                                        match obs_outcome {
-                                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                                                |byte_buffer|::buffer_close(move kept);
-                                                false
-                                            },
-                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as out_buffer } -> {
-                                                let o_raw: @[u8] = |pages|::as_slice::<u8>(@out_buffer.run);
-                                                let o_limit: u64 = |byte_buffer|::min_u64(out_buffer.length, o_raw.length);
-                                                let o_slice: @[u8] = @o_raw[0..o_limit];
-                                                let wrote_out: bool8 = blocks? write_suffixed_file(work_dir, artifact_name, ".alpha.output", o_slice);
-                                                let matched: bool8 = wrote_out && |byte_buffer|::bytes_equal(o_slice, expected_output);
-                                                |byte_buffer|::buffer_close(move out_buffer);
-                                                matched
-                                            }
-                                        }
-                                    }
-                                }
-                        }
-                    }
-                }
+            true -> {
+                let run: |process_mod|::ProcessResult = blocks? |process_mod|::execute_alpha(repo_root, host_kind, t_slice, payload, 0u64);
+                let bytes: @[u8] = |pages|::as_slice::<u8>(@run.stdout.run);
+                let ok: bool8 = run.ok && run.exit_code == 0u32 && run.stdout.length <= bytes.length && blocks? write_suffixed_file(
+                    work_dir,
+                    artifact_name,
+                    ".alpha.output",
+                    @bytes[0..run.stdout.length]
+                ) && |byte_buffer|::bytes_equal(@bytes[0..run.stdout.length], expected_output);
+                |process_mod|::release_process_result(move run);
+                ok
+            }
         }
     }
 }

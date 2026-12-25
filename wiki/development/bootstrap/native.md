@@ -115,7 +115,7 @@ The shared compiler's disjoint frame, sealed-input, buffered-output, immutable
 pair, and call-depth guards stay in force. Pair handles keep an unforgeable tag,
 and the backend only receives memory ops through checked lowering. The 128 MiB
 output cap includes the 128-byte ELF header and 88-byte startup code; the Alpha
-backend keeps its 16 MiB seed-hole limit.
+backend can use all 128 MiB for raw tape.
 
 The Linux runtime reuses the first 8 MiB of its pair arena as a nursery. At
 allocation, both operands remain on the tagged value stack. When the nursery
@@ -226,7 +226,7 @@ build/successor-cli/omega-program --reuse-constructed --omega
 By default this repeats the cold build. `--reuse-constructed` verifies that the
 saved reference compiler matches its source and ELF hashes instead of invoking
 another compiler, and verifies the saved Gamma evaluator against a freshly
-stamped image of the Alpha seed and Gamma tape. The test compiles Delta to
+rebuilt raw Gamma tape. The test compiles Delta to
 native ELF, compares its Bytes-transformer output with the Gamma evaluator, and
 runs the native output on empty, ASCII, and all-byte inputs. Native Delta then
 rebuilds the pinned Epsilon Gamma output, and native Gamma compiles it to ELF
@@ -252,8 +252,7 @@ fixture with these hashes:
 | Exact Epsilon/Omega request | 734,042 | `326a8730e5aacf0880e638adaf16ecadbc5ae367c1318316d0885e001bba9e02` |
 | Emitted Omega Alpha program | 50 | `7f22a6c26b9c2876da3ccba9c62fe1cc071cde61fb31399b0d35fb1fa7ca9cae` |
 
-The Epsilon ELF exceeds Alpha's 16 MiB hole and relies on the native backend's
-larger limit. The request packs the 714,400-byte bootstrap compiler
+The request packs the 714,400-byte bootstrap compiler
 (`30e6ea13e8ccab73633af4887dfb3d5ef00d1c25a114f01496aa2290cd6c9511`) and the
 OCREQ entry, producing a 55-byte result whose emitted program exited 42 with
 empty output. That Omega step took 41.196 seconds; peak child RSS across the

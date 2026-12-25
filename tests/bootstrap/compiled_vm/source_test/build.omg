@@ -35,8 +35,6 @@ machine build(
     _ = |dependency|::add(builder, compiled_dep, @allowed[..]);
     let gamma_dep: DependencyDescription = |dependency|::from_source(Source::Path { location: "../gamma/lib" });
     _ = |dependency|::add(builder, gamma_dep, @allowed[..]);
-    let packed_dep: DependencyDescription = |dependency|::from_source(Source::Path { location: "../packed_tape_reference" });
-    _ = |dependency|::add(builder, packed_dep, @allowed[..]);
     Build::bind(builder, linux_x86_64::ProgramEntry, |source_runner|::main);
     Build::bind(builder, linux_arm64::ProgramEntry, |source_runner|::main);
     Build::bind(builder, macos_arm64::ProgramEntry, |source_runner|::main);

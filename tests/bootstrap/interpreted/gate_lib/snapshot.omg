@@ -1,4 +1,4 @@
-use {compiler_cases}/alpha_stamp.omg as stamp;
+use {compiler_cases}/alpha_seed.omg;
 use {compiler_cases}/buffer.omg as byte_buffer;
 use {compiler_cases}/sources.omg as source_lib;
 use ocreq.omg;
@@ -75,7 +75,7 @@ public machine sha256_bytes32(
 ) -> bool8
     reaches none {
     mutable hex_buffer: [u8; 64];
-    transition |stamp|::compute_sha256_hex(input_bytes, @mutable hex_buffer) {
+    transition |alpha_seed|::compute_sha256_hex(input_bytes, @mutable hex_buffer) {
         false -> false,
         true -> decode_hex(@hex_buffer[..], out_digest, 0u64)
     }

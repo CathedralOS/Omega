@@ -85,7 +85,7 @@
   (i_add (i_imm s 12 value) reg 12))
 (def e_bound ((s Int) (reg Int) (end Int) (error Int)) Int
   (i_jlt (i_imm s 13 end) 13 reg error))
-(def e_value_stack_base () Int 33554432)
+(def e_value_stack_end () Int (+ (e_value_stack_base) 100663296))
 (def e_output_base () Int 536870912)
 (def e_output_capacity () Int 134217728)
 (def e_pair_heap_base () Int 805306368)
@@ -94,7 +94,7 @@
 (def e_push_body ((s Int)) Int
   (let ((a Int (i_mov s 10 246))
         (b Int (e_add a 10 16))
-        (c Int (e_bound b 10 134217728 2))
+        (c Int (e_bound b 10 (e_value_stack_end) 2))
         (d Int (i_store c 246 0))
         (e Int (e_add d 246 8))
         (f Int (i_store e 246 1)))

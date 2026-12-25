@@ -1,4 +1,4 @@
-use alpha_stamp.omg as stamp_mod;
+use alpha_seed.omg as seed_mod;
 use buffer.omg as buf;
 use sources.omg as src;
 use wire.omg;
@@ -1253,7 +1253,7 @@ public machine emit_manifest(
                                             false -> |buf|::BufferGrowOutcome::Failed { buffer: move manifest },
                                             true -> {
                                                 mutable hex_digest: [u8; 64];
-                                                transition |stamp_mod|::compute_sha256_hex(packet, @mutable hex_digest) {
+                                                transition |seed_mod|::compute_sha256_hex(packet, @mutable hex_digest) {
                                                     false -> |buf|::BufferGrowOutcome::Failed { buffer: move manifest },
                                                     true -> {
                                                         transition append_manifest_line(move manifest, name, @view, packet.length, @hex_digest[..]) {
@@ -1469,11 +1469,7 @@ public machine execute_case_store(
                     false
                 },
                 true -> {
-                    transition |stamp_mod|::seed_cache_open() {
-                        |stamp_mod|::SeedCacheOutcome::Failed -> false,
-                        |stamp_mod|::SeedCacheOutcome::Ok { cache } ->
-                            blocks? run_cases_loop(root, store, constructor_path, output_dir, timeout_seconds, filter_bytes, 0u64, 0u64, 0u64, move cache)
-                    }
+                    blocks? run_cases_loop(root, store, constructor_path, output_dir, timeout_seconds, filter_bytes, 0u64, 0u64, 0u64)
                 }
             }
         }
@@ -1488,8 +1484,7 @@ public machine execute_case_store(
         filter_bytes: @[u8],
         case_index: u64,
         executed_count: u64,
-        refusal_count: u64,
-        cache: |stamp_mod|::SeedCache
+        refusal_count: u64
     ) -> bool8
         requires case_index <= store.count
         terminates?
@@ -1499,7 +1494,6 @@ public machine execute_case_store(
         crashes? Abort {
         transition case_index < store.count {
             false -> {
-                |stamp_mod|::seed_cache_close(move cache);
                 transition filter_bytes.length > 0u64 && executed_count == 0u64 && refusal_count == 0u64 {
                     true -> {
                         |stderr|::ErrorConsole::write_line("compiler_cases: unknown case");
@@ -1515,7 +1509,6 @@ public machine execute_case_store(
                 let view: CaseView = case_store_view(store, case_index);
                 transition view.ok {
                     false -> {
-                        |stamp_mod|::seed_cache_close(move cache);
                         false
                     },
                     true -> {
@@ -1525,7 +1518,6 @@ public machine execute_case_store(
                             && store.packets.length <= pkts_raw.length && view.packet_start <= store.packets.length && view.packet_len <= store.packets.length - view.packet_start;
                         transition valid_slices {
                             false -> {
-                                |stamp_mod|::seed_cache_close(move cache);
                                 false
                             },
                             true -> {
@@ -1542,27 +1534,16 @@ public machine execute_case_store(
                                             filter_bytes,
                                             case_index + 1u64,
                                             executed_count,
-                                            refusal_count,
-                                            move cache
+                                            refusal_count
                                         ),
                                     true -> {
                                         let packet: @[u8] = @pkts_raw[view.packet_start..view.packet_start + view.packet_len];
-                                        let step_res: |stamp_mod|::StampOutcome = blocks? run_one_case(
-                                            root,
-                                            constructor_path,
-                                            output_dir,
-                                            timeout_seconds,
-                                            name,
-                                            packet,
-                                            @view,
-                                            move cache
-                                        );
+                                        let step_res: bool8 = blocks? run_one_case(root, constructor_path, output_dir, timeout_seconds, name, packet, @view);
                                         transition step_res {
-                                            |stamp_mod|::StampOutcome::Failed { cache as next_cache } -> {
-                                                |stamp_mod|::seed_cache_close(move next_cache);
+                                            false -> {
                                                 false
                                             },
-                                            |stamp_mod|::StampOutcome::Ok { cache as next_cache } -> {
+                                            true -> {
                                                 |console|::Console::write(name);
                                                 |console|::Console::write_line(": passed");
                                                 let next_exec: u64 = match view.outcome == OUTCOME_EXIT && executed_count < 18446744073709551615u64 {
@@ -1582,8 +1563,7 @@ public machine execute_case_store(
                                                     filter_bytes,
                                                     case_index + 1u64,
                                                     next_exec,
-                                                    next_ref,
-                                                    move next_cache
+                                                    next_ref
                                                 )
                                             }
                                         }
@@ -1641,9 +1621,8 @@ public machine execute_case_store(
         timeout_seconds: u64,
         name: @[u8],
         packet: @[u8],
-        view: @CaseView,
-        cache: |stamp_mod|::SeedCache
-    ) -> |stamp_mod|::StampOutcome
+        view: @CaseView
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
@@ -1651,7 +1630,7 @@ public machine execute_case_store(
         crashes? Abort {
         let wrote_bin: bool8 = blocks? write_case_file(output_dir, name, ".bin", packet);
         transition wrote_bin {
-            false -> |stamp_mod|::StampOutcome::Failed { cache: move cache },
+            false -> false,
             true -> {
                 let proc_res: RunProcessResult = blocks? run_child_process(constructor_path, packet, timeout_seconds);
                 let {
@@ -1668,7 +1647,7 @@ public machine execute_case_store(
                     false -> {
                         |buf|::buffer_close(move stdout_buf);
                         |buf|::buffer_close(move stderr_buf);
-                        |stamp_mod|::StampOutcome::Failed { cache: move cache }
+                        false
                     },
                     true -> {
                         let obs_slice: @[u8] = @obs_raw[0..stdout_buf.length];
@@ -1680,18 +1659,10 @@ public machine execute_case_store(
                                 |stderr|::ErrorConsole::write_line(": constructor failed");
                                 |buf|::buffer_close(move stdout_buf);
                                 |buf|::buffer_close(move stderr_buf);
-                                |stamp_mod|::StampOutcome::Failed { cache: move cache }
+                                false
                             },
                             true -> {
-                                let verified_res: |stamp_mod|::StampOutcome = blocks? verify_case_observation(
-                                    root,
-                                    output_dir,
-                                    timeout_seconds,
-                                    name,
-                                    obs_slice,
-                                    view,
-                                    move cache
-                                );
+                                let verified_res: bool8 = blocks? verify_case_observation(root, output_dir, timeout_seconds, name, obs_slice, view);
                                 |buf|::buffer_close(move stdout_buf);
                                 |buf|::buffer_close(move stderr_buf);
                                 verified_res
@@ -1709,9 +1680,8 @@ public machine execute_case_store(
         timeout_seconds: u64,
         name: @[u8],
         obs_slice: @[u8],
-        view: @CaseView,
-        cache: |stamp_mod|::SeedCache
-    ) -> |stamp_mod|::StampOutcome
+        view: @CaseView
+    ) -> bool8
         requires obs_slice.length >= 5u64
         blocks?
         terminates?
@@ -1738,11 +1708,11 @@ public machine execute_case_store(
                         }
                 };
                 transition refusal_ok {
-                    true -> |stamp_mod|::StampOutcome::Ok { cache: move cache },
+                    true -> true,
                     false -> {
                         |stderr|::ErrorConsole::write(name);
                         |stderr|::ErrorConsole::write_line(": refusal mismatch");
-                        |stamp_mod|::StampOutcome::Failed { cache: move cache }
+                        false
                     }
                 }
             },
@@ -1751,29 +1721,21 @@ public machine execute_case_store(
                     false -> {
                         |stderr|::ErrorConsole::write(name);
                         |stderr|::ErrorConsole::write_line(": constructor refused or empty tape");
-                        |stamp_mod|::StampOutcome::Failed { cache: move cache }
+                        false
                     },
                     true -> {
                         let wrote_tape: bool8 = blocks? write_case_file(output_dir, name, ".tape", @obs_slice[5..obs_slice.length]);
                         transition wrote_tape {
-                            false -> |stamp_mod|::StampOutcome::Failed { cache: move cache },
+                            false -> false,
                             true -> {
                                 let decoded_exit: i32 = |convert|::narrow_u32_to_i32_wrapping(|convert|::narrow_u64_to_u32_wrapping(view.coord_or_exit));
-                                let stamped: |stamp_mod|::StampOutcome = blocks? stamp_and_execute(
-                                    root,
-                                    output_dir,
-                                    timeout_seconds,
-                                    name,
-                                    @obs_slice[5..obs_slice.length],
-                                    decoded_exit,
-                                    move cache
-                                );
-                                match stamped {
-                                    |stamp_mod|::StampOutcome::Ok { cache as c_ok } -> |stamp_mod|::StampOutcome::Ok { cache: move c_ok },
-                                    |stamp_mod|::StampOutcome::Failed { cache as c_fail } -> {
+                                let passed: bool8 = blocks? execute_tape(root, timeout_seconds, @obs_slice[5..obs_slice.length], decoded_exit);
+                                match passed {
+                                    true -> true,
+                                    false -> {
                                         |stderr|::ErrorConsole::write(name);
-                                        |stderr|::ErrorConsole::write_line(": stamped Alpha execution mismatch");
-                                        |stamp_mod|::StampOutcome::Failed { cache: move c_fail }
+                                        |stderr|::ErrorConsole::write_line(": Alpha execution mismatch");
+                                        false
                                     }
                                 }
                             }
@@ -1784,68 +1746,69 @@ public machine execute_case_store(
         }
     }
 
-    machine stamp_and_execute(
+    machine execute_tape(
         root: @[u8],
-        output_dir: @[u8],
         timeout_seconds: u64,
-        name: @[u8],
         tape: @[u8],
-        expected_exit: i32,
-        cache: |stamp_mod|::SeedCache
-    ) -> |stamp_mod|::StampOutcome
+        expected_exit: i32
+    ) -> bool8
         blocks?
         terminates?
         reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
         transition |buf|::buffer_open(4096u64) {
-            |buf|::BufferOpenOutcome::Failed -> |stamp_mod|::StampOutcome::Failed { cache: move cache },
-            |buf|::BufferOpenOutcome::Ok { buffer as path_buf } -> {
-                transition |src|::join_path(output_dir, name, move path_buf) {
-                    |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
-                        |buf|::buffer_close(move kept_buffer);
-                        |stamp_mod|::StampOutcome::Failed { cache: move cache }
+            |buf|::BufferOpenOutcome::Failed -> false,
+            |buf|::BufferOpenOutcome::Ok { buffer } ->
+                match blocks? |seed_mod|::verified_path(root, move buffer) {
+                    |buf|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        |buf|::buffer_close(move kept);
+                        false
                     },
-                    |buf|::BufferGrowOutcome::Ok { buffer as img_path } -> {
-                        let img_raw1: @[u8] = |pages|::as_slice::<u8>(@img_path.run);
-                        transition img_path.length <= img_raw1.length {
-                            false -> {
-                                |buf|::buffer_close(move img_path);
-                                |stamp_mod|::StampOutcome::Failed { cache: move cache }
-                            },
-                            true -> {
-                                let stamped: |stamp_mod|::StampOutcome = blocks? |stamp_mod|::stamp_seed(root, move cache, tape, @img_raw1[0..img_path.length]);
-                                transition stamped {
-                                    |stamp_mod|::StampOutcome::Failed { cache as k_cache } -> {
-                                        |buf|::buffer_close(move img_path);
-                                        |stamp_mod|::StampOutcome::Failed { cache: move k_cache }
+                    |buf|::BufferGrowOutcome::Ok { buffer as seed } -> {
+                        let exe: @[u8] = |pages|::as_slice::<u8>(@seed.run);
+                        let matched: bool8 = match |buf|::buffer_open(tape.length +| 8u64) {
+                            |buf|::BufferOpenOutcome::Failed -> false,
+                            |buf|::BufferOpenOutcome::Ok { buffer as empty } ->
+                                match |seed_mod|::frame(move empty, tape, "") {
+                                    |buf|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                        |buf|::buffer_close(move kept);
+                                        false
                                     },
-                                    |stamp_mod|::StampOutcome::Ok { cache as ready_cache } -> {
-                                        let exec_res: RunProcessResult = blocks? run_child_process(@img_raw1[0..img_path.length], "", timeout_seconds);
-                                        |buf|::buffer_close(move img_path);
-                                        let {
-                                            ok,
-                                            exited,
-                                            exit_code,
-                                            signaled,
-                                            signal_num,
-                                            stdout_buf,
-                                            stderr_buf
-                                        } = move exec_res;
-                                        let empty_streams: bool8 = stdout_buf.length == 0u64 && stderr_buf.length == 0u64;
-                                        |buf|::buffer_close(move stdout_buf);
-                                        |buf|::buffer_close(move stderr_buf);
-                                        transition expected_process_status_matches(expected_exit, ok, exited, exit_code, signaled, signal_num, empty_streams) {
-                                            true -> |stamp_mod|::StampOutcome::Ok { cache: move ready_cache },
-                                            false -> |stamp_mod|::StampOutcome::Failed { cache: move ready_cache }
-                                        }
+                                    |buf|::BufferGrowOutcome::Ok { buffer as request } -> {
+                                        let raw: @[u8] = |pages|::as_slice::<u8>(@request.run);
+                                        let passed: bool8 = match seed.length <= exe.length && request.length <= raw.length {
+                                            false -> false,
+                                            true -> {
+                                                let exec_res: RunProcessResult = blocks? run_child_process(
+                                                    @exe[0..seed.length],
+                                                    @raw[0..request.length],
+                                                    timeout_seconds
+                                                );
+                                                let {
+                                                    ok,
+                                                    exited,
+                                                    exit_code,
+                                                    signaled,
+                                                    signal_num,
+                                                    stdout_buf,
+                                                    stderr_buf
+                                                } = move exec_res;
+                                                let empty_streams: bool8 = stdout_buf.length == 0u64 && stderr_buf.length == 0u64;
+                                                |buf|::buffer_close(move stdout_buf);
+                                                |buf|::buffer_close(move stderr_buf);
+                                                expected_process_status_matches(expected_exit, ok, exited, exit_code, signaled, signal_num, empty_streams)
+                                            }
+                                        };
+                                        |buf|::buffer_close(move request);
+                                        passed
                                     }
                                 }
-                            }
-                        }
+                        };
+                        |buf|::buffer_close(move seed);
+                        matched
                     }
                 }
-            }
         }
     }
 }

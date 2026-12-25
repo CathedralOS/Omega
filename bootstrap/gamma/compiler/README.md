@@ -14,13 +14,11 @@
 
 [Host and target comparisons](../../../wiki/development/bootstrap/gamma-hosts.md)
 
-## Fitting a program on Alpha
+## Alpha memory layout
 
-The Alpha backend emits plain instructions when they fit. Otherwise it
-counts a [packed tape](../../../wiki/development/bootstrap/compiled-alpha.md#running-the-whole-omega-constructor-on-one-tape)
-using instructions repeated in the first 4,096. A program can start with
-small functions and use many more frame slots later. If the first count
-exceeds the seed budget, the backend fills unused dictionary slots with
-instructions that load low frame offsets into register 10. It skips
-duplicates and counts once more. Both counts include the decoder and table.
-An oversized result fails before any tape bytes are written.
+The Alpha backend emits one flat, directly executable tape. The current
+compiler's 128 MiB output buffer bounds its code generation. At runtime
+the tape starts at zero, the return stack grows down from 256 MiB, sealed
+input occupies up to 256–387 MiB, and the 96 MiB value stack grows up from
+416 MiB to the output buffer at 512 MiB. Native backends keep their own
+value stack base. [Constructor replay](../../../wiki/development/bootstrap/compiled-alpha.md#running-the-whole-omega-constructor-on-one-tape)

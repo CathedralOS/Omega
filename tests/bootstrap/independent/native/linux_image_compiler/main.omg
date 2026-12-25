@@ -1,6 +1,6 @@
 use {compiled_bootstrap}/process.omg as process_lib;
 use {compiled_bootstrap}/requests.omg as request_lib;
-use {compiler_cases}/alpha_stamp.omg as stamp_lib;
+use {compiler_cases}/alpha_seed.omg as seed_lib;
 use {compiler_cases}/buffer.omg as buffer_lib;
 use {compiler_cases}/sources.omg as source_lib;
 use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
@@ -391,7 +391,7 @@ machine digest_file_hex(
                     false
                 },
                 true -> {
-                    _ = |stamp_lib|::compute_sha256_hex(@raw_bytes[0..contents.length], digest_out);
+                    _ = |seed_lib|::compute_sha256_hex(@raw_bytes[0..contents.length], digest_out);
                     |buffer_lib|::buffer_close(move contents);
                     true
                 }
@@ -2176,7 +2176,7 @@ machine run_linux_image_compiler(
                                 mutable maker_hex: [u8; 64];
                                 mutable compiler_hex: [u8; 64];
                                 mutable candidate_hex: [u8; 64];
-                                _ = |stamp_lib|::compute_sha256_hex(stock_source, @mutable source_hex);
+                                _ = |seed_lib|::compute_sha256_hex(stock_source, @mutable source_hex);
                                 let digests_ok: bool8 = blocks? digest_file_hex(deployment_path, @mutable deployment_hex) && blocks? digest_file_hex(
                                     builder_path,
                                     @mutable builder_hex

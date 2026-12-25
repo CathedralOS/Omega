@@ -112,7 +112,9 @@ bootstrap_xtask source-closure \
     "$OMEGA_PATH_DERIVATION_CHECKER_SOURCES" \
     "$ENCODING_TMP/checker.gamma" \
     --prefix "$OMEGA_PATH_DERIVATION_CHECKING_ENTRY"
-materialize_gamma_evaluator "$ENCODING_TMP/evaluator" >/dev/null
+materialize_gamma_evaluator "$ENCODING_TMP/gamma.tape" >/dev/null
+OMEGA_ALPHA_SEED=$(to_host_path "$OMEGA_PATH_ALPHA/$ALPHA_SEED")
+export OMEGA_ALPHA_SEED
 
 PREPARED_HOST=$(to_host_path "$ENCODING_TMP")
 GATE_HOST=$(to_host_path "$GATE_DIR")

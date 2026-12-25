@@ -1,10 +1,12 @@
 // Evaluator invocation helper (`gamma-invoke` subcommand).
-// Mirrors `tools/xtask/src/gamma_invoke.rs`: frames `[u32 LE source_len][source][input]`,
+// Passes the evaluator tape and its Gamma request to OMEGA_ALPHA_SEED,
 // streams stdin via non-blocking pipe writes while draining stdout and polling
 // `try_wait` against monotonic `--timeout` with Job/PGID tree-kill (exit 3), fails
 // closed on stdout overflow or unfinished stdin on zero exit, publishes output
 // atomically, and propagates the full 32-bit child exit code.
 
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
+use {system}/arguments/arguments.omg as args_svc;
 use foundation/bytes.omg;
 use foundation/execution.omg;
 use foundation/filesystem_helpers.omg as fs_helpers;
@@ -459,7 +461,8 @@ public machine parse_timeout_milliseconds(
     }
 }
 
-public machine frame_request(
+machine frame_request(
+    tape: @[u8],
     source: @[u8],
     sealed_input: @[u8],
     request_buffer: |bytes|::DynamicBytes
@@ -477,17 +480,26 @@ public machine frame_request(
                 ((len_u32 >> 16) & 255) as u8,
                 ((len_u32 >> 24) & 255) as u8
             ];
-            mutable mut_req: |bytes|::DynamicBytes = move request_buffer;
-            |bytes|::buffer_clear(@mutable mut_req);
-            match |bytes|::buffer_append_bytes(move mut_req, @header[..]) {
+            mutable prefix: [u8; 8];
+            |byte_obs|::store_u64_le(@mutable prefix[..], 0u64, tape.length);
+            match |bytes|::buffer_append_bytes(move request_buffer, @prefix[..]) {
                 |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> FrameOutcome::OutOfMemory { request: move failed },
-                |bytes|::BufferAppendOutcome::Ok { buffer as framed_header } ->
-                    match |bytes|::buffer_append_bytes(move framed_header, source) {
+                |bytes|::BufferAppendOutcome::Ok { buffer as sized } ->
+                    match |bytes|::buffer_append_bytes(move sized, tape) {
                         |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> FrameOutcome::OutOfMemory { request: move failed },
-                        |bytes|::BufferAppendOutcome::Ok { buffer as framed_source } ->
-                            match |bytes|::buffer_append_bytes(move framed_source, sealed_input) {
+                        |bytes|::BufferAppendOutcome::Ok { buffer as mut_req } ->
+                            match |bytes|::buffer_append_bytes(move mut_req, @header[..]) {
                                 |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> FrameOutcome::OutOfMemory { request: move failed },
-                                |bytes|::BufferAppendOutcome::Ok { buffer as framed_complete } -> FrameOutcome::Ok { request: move framed_complete }
+                                |bytes|::BufferAppendOutcome::Ok { buffer as framed_header } ->
+                                    match |bytes|::buffer_append_bytes(move framed_header, source) {
+                                        |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> FrameOutcome::OutOfMemory { request: move failed },
+                                        |bytes|::BufferAppendOutcome::Ok { buffer as framed_source } ->
+                                            match |bytes|::buffer_append_bytes(move framed_source, sealed_input) {
+                                                |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> FrameOutcome::OutOfMemory { request: move failed },
+                                                |bytes|::BufferAppendOutcome::Ok { buffer as framed_complete } ->
+                                                    FrameOutcome::Ok { request: move framed_complete }
+                                            }
+                                    }
                             }
                     }
             }
@@ -913,7 +925,7 @@ public machine run_cli(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+    reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
     mutable evaluator_arg_position: u64 = 0;
     mutable has_evaluator: bool8 = false;
     mutable source_arg_position: u64 = 0;
@@ -983,7 +995,7 @@ public machine run_cli(
     machine print_usage(
     ) -> i32
         reaches |proc_auth|::StandardError {
-        |stderr|::ErrorConsole::write_line("usage: ./target/release/xtask gamma-invoke --evaluator PATH --source PATH --output PATH [--input PATH] [--timeout SECONDS]");
+        |stderr|::ErrorConsole::write_line("usage: OMEGA_ALPHA_SEED=PATH ./target/release/xtask gamma-invoke --evaluator gamma.tape --source PATH --output PATH [--input PATH] [--timeout SECONDS]");
         2
     }
 
@@ -1149,7 +1161,7 @@ public machine run_cli(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+        reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
         transition |bytes|::buffer_allocate(65536) {
             |bytes|::BufferCreateOutcome::Failed -> 1,
             |bytes|::BufferCreateOutcome::Ok { buffer as source_buffer } ->
@@ -1216,14 +1228,63 @@ public machine run_cli(
         terminates?
         crashes? Trap
         crashes? Abort
+        reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
+        mutable seed: [u8; 4096];
+        transition |args_svc|::ProcessEnvironmentReader::read_variable("OMEGA_ALPHA_SEED", @mutable seed[..]) {
+            |args_svc|::EnvironmentRead::Ok { length } ->
+                match length > 0u64 && length <= seed.length {
+                    false -> 1,
+                    true ->
+                        match |bytes|::buffer_allocate(8192) {
+                            |bytes|::BufferCreateOutcome::Failed -> 1,
+                            |bytes|::BufferCreateOutcome::Ok { buffer } ->
+                                match blocks? |fs_helpers|::read_entire_file_exact(evaluator, move buffer) {
+                                    |fs_helpers|::BytesReadOutcome::TooLarge { buffer as b } -> fail_release("gamma-invoke: tape too large", move b, 1),
+                                    |fs_helpers|::BytesReadOutcome::InvalidPath { buffer as b } -> fail_release("gamma-invoke: invalid tape path", move b, 1),
+                                    |fs_helpers|::BytesReadOutcome::Failed { buffer as b } -> fail_release("gamma-invoke: failed to read tape", move b, 1),
+                                    |fs_helpers|::BytesReadOutcome::Ok { buffer as b } -> {
+                                        let raw: @[u8] = |pages|::as_slice::<u8>(@b.run);
+                                        let status: i32 = blocks? execute_tape(
+                                            @seed[0..length],
+                                            @raw[0..|bytes|::min_u64(b.length, raw.length)],
+                                            source_bytes,
+                                            input_bytes,
+                                            output_path,
+                                            timeout_duration
+                                        );
+                                        |bytes|::buffer_release(move b);
+                                        status
+                                    }
+                                }
+                        }
+                },
+            _ -> {
+                |stderr|::ErrorConsole::write_line("gamma-invoke: set OMEGA_ALPHA_SEED to the verified host seed");
+                1
+            }
+        }
+    }
+
+    machine execute_tape(
+        tape_seed: @[u8],
+        tape: @[u8],
+        source_bytes: @[u8],
+        input_bytes: @[u8],
+        output_path: @[u8],
+        timeout_duration: TimeoutDuration
+    ) -> i32
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
         reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
         transition source_bytes.length <= 4294967295u64 && input_bytes.length <= 4294967295u64 {
             false -> 3,
             true ->
-                match |bytes|::buffer_allocate(4 + source_bytes.length + input_bytes.length) {
+                match |bytes|::buffer_allocate(12u64 +| tape.length +| source_bytes.length +| input_bytes.length) {
                     |bytes|::BufferCreateOutcome::Failed -> 1,
                     |bytes|::BufferCreateOutcome::Ok { buffer as req_storage } ->
-                        match frame_request(source_bytes, input_bytes, move req_storage) {
+                        match frame_request(tape, source_bytes, input_bytes, move req_storage) {
                             FrameOutcome::SourceTooLarge { request as req_buffer } -> {
                                 |bytes|::buffer_release(move req_buffer);
                                 3
@@ -1238,7 +1299,7 @@ public machine run_cli(
                                 let execution_status: i32 = match |bytes|::buffer_allocate(65536) {
                                     |bytes|::BufferCreateOutcome::Failed -> 1,
                                     |bytes|::BufferCreateOutcome::Ok { buffer as out_storage } ->
-                                        match blocks? run_evaluator(evaluator, req_slice, timeout_duration, move out_storage) {
+                                        match blocks? run_evaluator(tape_seed, req_slice, timeout_duration, move out_storage) {
                                             EvaluatorRunOutcome::TimedOut { output as out_buffer } -> {
                                                 |bytes|::buffer_release(move out_buffer);
                                                 3

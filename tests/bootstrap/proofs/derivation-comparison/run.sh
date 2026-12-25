@@ -41,7 +41,9 @@ trap 'rm -rf -- "$COMPARISON_TMP"' EXIT HUP INT TERM
 # those bound members.
 materialize_derivation_checker "$COMPARISON_TMP/implementation.gamma"
 require_derivation_comparison_prefixes_identity
-materialize_gamma_evaluator "$COMPARISON_TMP/evaluator" >/dev/null
+materialize_gamma_evaluator "$COMPARISON_TMP/gamma.tape" >/dev/null
+OMEGA_ALPHA_SEED=$(to_host_path "$OMEGA_PATH_ALPHA/$ALPHA_SEED")
+export OMEGA_ALPHA_SEED
 
 GATE_BUILD_DIR="$COMPARISON_TMP/gate-build"
 GATE_BUILD_HOST=$(to_host_path "$GATE_BUILD_DIR")

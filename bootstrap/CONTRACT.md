@@ -117,7 +117,7 @@ semantics as packing or launcher scripts. Keep a working reference route even
 when a full cold run takes days.
 
 Alpha seeds keep their written tape semantics, checks, and platform
-assumptions. Stamping a tape into a VM container does not compile that program
+assumptions. Streaming a tape into a VM does not compile that program
 to native machine code. A native variant owns its instructions, ABI, executable
 format, and the extra audit work they require. Running on one host does not
 prove execution on another host.

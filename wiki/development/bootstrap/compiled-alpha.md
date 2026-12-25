@@ -12,7 +12,7 @@ experiment does not select a final route.
 Cold construction starts from the checked-in native
 [Alpha seed](../../../bootstrap/alpha/README.md), the trusted
 [Beta compiler tape](../../../bootstrap/beta/AUDIT.md), and the host OS. It
-stamps that tape into Alpha, rebuilds Beta from source, and uses the rebuilt
+streams that tape to Alpha, rebuilds Beta from source, and uses the rebuilt
 Beta to build the Gamma evaluator from source; both tapes must match their
 pinned hashes byte for byte. The Gamma evaluator then compiles the Gamma
 compiler source to produce `compiler0`, and two self-rebuilds must produce three
@@ -26,7 +26,10 @@ into a fresh directory:
 
 ```sh
 tests/bootstrap/linux_x86_64/bootstrap --alpha . /tmp/omega-gamma-alpha
-/tmp/omega-gamma-alpha/gamma-compiler < source.gamma > program.tape
+OMEGA_REPO_ROOT=$PWD
+. tools/bootstrap/paths.sh
+. tools/bootstrap/alpha/seed_env.sh
+run_alpha /tmp/omega-gamma-alpha/gamma-compiler.tape < source.gamma > program.tape
 ```
 
 The native driver feeds the seed and each rebuilt compiler directly.
@@ -86,193 +89,16 @@ Outputs go under `build/independent-successors/compiled-epsilon/`.
 
 ### Running the whole Omega constructor on one tape
 
-The cold launcher used the Gamma evaluator to compile the 43,315-byte
-Alpha-targeting compiler source (`afee5b7c75679386d30e483d4a627aeeca617f9c3de2dd637adc0474277cc007`)
-into a 207,681-byte tape; two self-rebuilds produced three identical tapes
-(`c3274d349b53511e4a8bcd8624927d1d2aee3052f1212ed113234255f650f7e1`).
+Use the [cold build commands](../../../bootstrap/README.md) and select
+`alpha` for Gamma, Delta and Epsilon. Each compiler writes a raw tape.
+The runner sends its byte count as a little-endian u64, then the tape
+and the unchanged guest input to the [Alpha VM](../../../bootstrap/alpha/SEMANTICS.md).
+The compiler emits absolute addresses from zero. The VM can therefore
+execute the tape in place, including constructors larger than 16 MiB.
 
-A seed-built Linux binary of the Gamma-to-Alpha compiler assembled the
-25,733,081-byte Gamma constructor from `bcf71f0bbfc` into an 11,976,860-byte
-packed tape (`172bd421b5c2cf334a7a5688c843e1e9dc24cefe11d7bb2b25a9d514ad17d491`),
-whose uncompressed instructions span 57,004,893 bytes. The stamped tape begins
-with a 340-byte Alpha decoder and a 3,840-byte dictionary run directly by the
-seed; smaller programs stay uncompressed. The Alpha backend grew from 3,681 to
-11,814 bytes, total compiler source grew from 35,082 to 43,315 bytes, and its
-tape grew from 176,772 to 207,681 bytes. Old and new compilers still emitted the
-same tape for the old source at `980fa9c6a6c`
-(`940396e8eb92b1599996a5b1d9ad1df3bf04b5d6e9ceae10a984de0472d4f4c8`). Running the
-final constructor on the Gamma interpreter avoids this packing step.
-
-On the seed, the packed constructor compiled a 111-byte Omega package to the
-expected 22-byte Alpha tape (`25c789ed6ce473847a1dc82854aad7b59d3ff336d4ed73a64a56c540b5d78384`),
-which exited 42. On the 828-byte two-package wire decoder it emitted a
-1,607-byte tape (`f5ac1bf6ddc9158a4164a644c9342f73cc6c6698c93773e32dfe035176e3a371`)
-that exited 42 with empty stdout/stderr; removing the dependency edge returned
-guest exit 1 at byte 11, and appending a byte returned framing refusal 3.
-[Same package on original Gamma](../../../tests/bootstrap/independent/WHOLE_REQUEST.md#running-the-compiled-omega-constructor-as-gamma-on-the-seed)
-
-For large programs, the compiler picks up to 240 instructions seen twice among
-the first 4,096 and encodes each as one byte. Tokens 1–11 introduce that many
-literal instruction bytes; tokens 16–255 select a 16-byte dictionary entry whose
-first byte is the instruction length. Only the compiler builds the dictionary.
-The seed unpacks bytes into `[0x28000000, 0x30000000)` (between the output
-buffer and pair heap), checking stream end, dictionary indexes, copy lengths,
-and destination end before restoring registers and jumping to the code.
-
-The compiler relocates branches and calls for this range without altering
-literal integers (even integers matching an old branch address). Independent
-expansion matched the original instructions with the exact base offset added to
-all 3,484,036 branch and call targets. The encoded tape must still fit the
-16 MiB stamp limit, and source validation still checks every function (including
-unused ones) before output.
-[Alpha encoder and decoder](../../../bootstrap/gamma/compiler/alpha/alpha_backend.gamma) ·
-[Seed instructions](../../../bootstrap/alpha/SEMANTICS.md#5-transition-rules)
-
-To build and test the constructor with the Alpha launcher using `omega.gamma`
-and a fresh output directory:
-
-```sh
-tests/bootstrap/linux_x86_64/bootstrap --alpha . /tmp/omega-packed-alpha /path/to/omega.gamma
-omega build --build-dir /tmp/product-wire tests/bootstrap/independent/product/product_wire/cli/build.omg
-/tmp/product-wire/omega-program /tmp/omega-packed-wire --constructor /tmp/omega-packed-alpha/program
-```
-
-To test packed output without building the full Omega constructor, build and run
-`tests/bootstrap/compiled_vm/source_test/build.omg` with `--compiler-only --large-alpha`.
-It compiles 700 unused arithmetic definitions and a forward call (21,467,587
-expanded bytes packed into 5,030,606 bytes), verifying byte output, guest
-refusal, an arithmetic trap, and rejection of an invalid call in the last
-declaration.
-[Source](../../../tests/bootstrap/compiled_vm/source_test/main.omg) ·
-[Whole-constructor input](../../../tests/bootstrap/independent/WHOLE_REQUEST.md)
-
-#### Building the packed constructor entirely on Alpha
-
-At `c6d64f0f3c4`, Alpha-hosted Epsilon and Delta compilers translated the
-899,962-byte Epsilon-written Omega compiler into 26,354,274 bytes of Gamma, and
-the `770c184573c` Gamma-to-Alpha compiler assembled it on the seed. All three
-compiler generations matched byte for byte (207,681 bytes from 43,315 source
-bytes), while the shell launcher only stamped tapes and wired files.
-[Reproduce the Epsilon and Delta stages](../../../tests/bootstrap/independent/WHOLE_REQUEST.md#running-the-compiled-omega-constructor-as-gamma-on-the-seed)
-
-| Artifact | Bytes | SHA-256 |
-| --- | ---: | --- |
-| Gamma compiler tape, all three generations | 207,681 | `c3274d349b53511e4a8bcd8624927d1d2aee3052f1212ed113234255f650f7e1` |
-| Alpha-produced Gamma input | 26,354,274 | `215cd20cbc51fcdff281fb1075c474fc0afe3f4d1b89d141c18a974da6cd19cd` |
-| Packed constructor tape | 12,074,120 | `c5d2041b9e8ecc5bb39fd008f5a13d1973c9dd46ae39c24370ec92229bd6d694` |
-
-Final assembly used 1,412.64 CPU seconds and 4,888,848 KiB peak RSS. The
-independent reader expanded 58,526,320 instruction bytes and rebased 3,574,727
-jump/call targets (`90b2236bc647b67539ed0a54db989c53bbec621168a3bf726481ff3431ff7be1`).
-
-The packed constructor produced the same 22-byte tape on the 111-byte Omega
-package and the same 1,607-byte tape
-(`f5ac1bf6ddc9158a4164a644c9342f73cc6c6698c93773e32dfe035176e3a371`) on the
-828-byte wire decoder; both exited 42 with empty output. Removing the wire
-dependency returned guest exit 1 at byte 11, and appending a byte returned the
-five-byte framing refusal (guest exit 3).
-
-#### Comparing the same constructor on Alpha and Linux
-
-At `980fa9c6a6c`, the Epsilon-written Omega compiler added typed forward-call
-parameters and qualified sum cases in transition result arms. Packing its
-manifest with the construction entry yielded 934,574 source bytes; seed-built
-Linux tools generated the Gamma input, and both Alpha and Linux backends
-assembled it.
-[Compiler manifest](https://github.com/CathedralOS/Omega/blob/980fa9c6a6c/bootstrap/omega/compiler/omega_compiler.epsilon.sources) ·
-[Construction entry](../../../bootstrap/omega/construct_omega.epsilon)
-
-| Artifact | Bytes | SHA-256 |
-| --- | ---: | --- |
-| Epsilon constructor source | 934,574 | `9384d52f1fafbb94c2c4229e3ddc4ea4d5d6ede68f30f0615c6ea1ede4490611` |
-| Generated Gamma source for both targets | 26,574,759 | `5452dfddad14b49a8451a0e080cb237723d5268f1a78394b58d164628ee173f1` |
-| Packed Alpha tape | 12,359,478 | `554b7ee19a07cfe50a6d8eed1cfc56911768553b1a19c7c2c6080047d63f88c3` |
-| Linux x86-64 executable | 56,615,863 | `2fe8ba0c5e1fa254c2c83e673c3f7495f4e673cfc5fc4fe8cde52593c981bdfe` |
-
-The tape reader expanded 58,805,184 bytes and rebased 3,596,175 jump/call
-targets to base zero (`a6c236eb3db6002e3622b4b987f32cdf808bb6c525338882c098e857fcf77577`).
-On the 111-byte package, the Alpha seed and Linux executable emitted identical
-27-byte output (including the 22-byte tape
-`25c789ed6ce473847a1dc82854aad7b59d3ff336d4ed73a64a56c540b5d78384`), which exited
-42 with empty output. On the trailing-byte wire package, Alpha returned the
-exact five-byte guest exit 3.
-
-#### Checking the expanded instructions
-
-The hosted Omega reader validates instruction widths, subtracts the code base
-from absolute jump/call targets, writes ordinary Alpha bytes to stdout, and
-prints expanded byte and rebased-target counts to stderr. Any nonzero exit means
-validation failed and partial stdout must be discarded. The seed-only compiler
-test keeps an independent Python reader so it needs no hosted Omega compiler.
-
-Build the inspector once from the repository root, pipe a packed tape into it,
-and hash the output on success:
-
-```sh
-inspector_dir=$(mktemp -d)
-omega build --target linux_x86_64 --build-dir "$inspector_dir" \
-  --build-input build.omg --build-input main.omg --build-input input.omg \
-  --build-input instruction.omg --build-input dictionary.omg --build-input stream.omg \
-  tests/bootstrap/compiled_vm/packed_tape/build.omg
-inspector="$inspector_dir/omega-program"
-"$inspector" </tmp/omega-packed-alpha/program.tape >"$inspector_dir/ordinary.alpha" && \
-  sha256sum "$inspector_dir/ordinary.alpha"
-```
-
-Build and run `tests/bootstrap/compiled_vm/packed_tape/tests/build.omg` passing
-`"$inspector"` to test every opcode, relocated operands, malformed inputs, and
-mismatches.
-
-The 11,976,860-byte historical tape expanded to 57,004,893 bytes with 3,484,036
-targets (`bc0af6bd305ffc11ab70a416de08811e849a2ddefdb54525472e425ec9fdf66a`).
-
-To diff every instruction against a straight assembly at address zero, create a
-temporary Alpha backend copy that outputs the uncompressed list for the same
-Gamma file:
-
-```sh
-audit_dir=$(mktemp -d)
-cat bootstrap/gamma/compiler/compiler.gamma bootstrap/gamma/compiler/alpha/alpha_backend.gamma |
-  awk '/^\(def i_publish \(\(fields Int\) \(size Int\) \(labels Int\)\) Int/{ print; print "  (i_output fields size labels size))"; exit } { print }' \
-  > "$audit_dir/measure.gamma"
-tests/bootstrap/linux_x86_64/bootstrap . "$audit_dir/native" "$audit_dir/measure.gamma" /path/to/omega.gamma
-omega build --target linux_x86_64 --build-dir "$audit_dir/packed_cli" tests/bootstrap/compiled_vm/packed_tape_cli/build.omg
-"$audit_dir/packed_cli/omega-program" --inspector "$inspector" \
-  /tmp/omega-packed-alpha/program.tape "$audit_dir/native/producer.output"
-```
-
-<a id="can-the-whole-omega-constructor-fit-in-alpha"></a>
-
-### Earlier single-tape size limits
-
-At `43e334bc2b0`, the 27,177,694-byte Gamma constructor
-(`b2160c526041d7d695bbe133f0ef4cb9d3b2f403a5cf901e0b9cd625e5f9454f`) exceeded the
-seed's **16,777,212-byte tape limit**. Its 245,493 `pair` expressions alone took
-**35,350,992 bytes** (117 bytes for heap check, store, and tagging plus three
-9-byte stack-helper calls). The Linux-hosted Alpha compiler emitted 750 bytes
-for `(def main () Int 0)` and 923 bytes for `(def main () Int (pair 0 0))` (the
-173-byte difference includes one 29-byte literal).
-[Alpha backend](../../../bootstrap/gamma/compiler/alpha/alpha_backend.gamma)
-
-To reproduce that lower bound (the file has no character literals after stripping
-comments):
-
-```sh
-pairs=$(sed 's/;.*//' "$OMEGA_GAMMA" | grep -oE '\([[:space:]]*pair([[:space:]]|\))' | wc -l)
-echo "$pairs $((pairs * 144))"
-```
-
-Summing instruction widths across all 7,768 definitions gave a **calculated
-layout of 125,445,123 bytes** (matching emitted test, Delta, and Epsilon tapes
-of 16,422, 638,297, and 3,798,810 bytes). The backend checks the limit before
-writing: on the Linux seed, a 16,777,212-byte tape exited 42, while setting its
-length word to 16,777,213 triggered `SIGILL` before the first instruction with
-empty output. [Seed loader](../../../bootstrap/alpha/alpha_x64_linux.s)
-
-Built natively on Linux, that same Gamma constructor accepted an 828-byte linked
-Omega request and emitted a 1,607-byte Alpha tape
-(`f5ac1bf6ddc9158a4164a644c9342f73cc6c6698c93773e32dfe035176e3a371`) that exited
-42 on the seed with empty output.
+[Current measurements and package controls](current-construction.md)
+cover the complete constructor. Measurements below record earlier
+emitter optimizations and the limits of the older VM format.
 
 ### Sharing Alpha pair allocation
 
@@ -494,14 +320,14 @@ Outputs go to ignored `build/source-gamma-reference/`,
 to `compiled_vm/source_test` sets a watchdog timeout (default waits to completion). Rejected source must exit
 249 with empty output; any other failure fails the test.
 
-Tests reuse the standard closure packer, hash checks, and seed stamper. Host
+Tests reuse the standard closure packer, hash checks, and seed loader. Host
 scripts only frame inputs and compare outputs—all Gamma, Delta, Epsilon, and
 Omega code runs in generated tapes or the reference evaluator. Timeouts never
 count as language results.
 
-The Gamma compiler writes raw Alpha code; stamp it with
-[`seed_env.sh`](../../../tools/bootstrap/alpha/seed_env.sh). Stamped programs
-read only sealed stdin (without the Gamma evaluator's four-byte length prefix).
+Use `run_alpha` from [seed_env.sh](../../../tools/bootstrap/alpha/seed_env.sh)
+to run the emitted tape with its sealed stdin. The Gamma evaluator alone
+takes the extra four-byte source length and Gamma source before that input.
 Failed builds leave existing outputs untouched; valid builds replace them
 atomically.
 
@@ -527,12 +353,11 @@ The generated runtime splits Alpha's 128 GiB address space into disjoint regions
 
 | Region | Half-open address range | Boundary behavior |
 | --- | --- | --- |
-| Code | `0 .. 0x1000000` | Tape limited to the seed's 16 MiB hole minus its length word |
-| Frames and temporaries | `0x02000000 .. 0x08000000` | Check every push and frame reservation |
-| Alpha return stack | `0x0feffff8 .. 0x10000000` | At most 131,072 active source calls plus one runtime helper (1,048,584 bytes), above the frame region |
+| Code | `0 .. 0x08000000` | The compiler can emit up to 128 MiB |
+| Alpha return stack | `0x0feffff8 .. 0x10000000` | At most 131,072 active source calls plus one runtime helper (1,048,584 bytes) |
 | Sealed input | `0x10000000 .. 0x18300000` | Check ingestion and every source read |
+| Frames and temporaries | `0x1a000000 .. 0x20000000` | Check every push and frame reservation |
 | Buffered output | `0x20000000 .. 0x28000000` | Check every append; flush only after valid main result |
-| Expanded code (packed tape only) | `0x28000000 .. 0x30000000` | The decoder checks each copy and verifies the final length |
 | Immutable pairs | `0x30000000 .. 0x2000000000` | Check every 32-byte allocation |
 
 Program traps exit 2; storage limits exit 3. Application traps and

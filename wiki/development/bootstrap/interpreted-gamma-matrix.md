@@ -70,11 +70,16 @@ bytes, SHA-256 `e848666217551587fdb2ddbd4a346d73dda5f79fbe7f1cc5563e87d3975ab29b
 Run the final replays against the retained artifacts.
 
 ```sh
-target/release/xtask gamma-invoke --evaluator "$interpreted/reference" \
+export OMEGA_REPO_ROOT=$PWD
+. tools/bootstrap/paths.sh
+. tools/bootstrap/alpha/seed_env.sh
+export OMEGA_ALPHA_SEED="$OMEGA_PATH_ALPHA/$ALPHA_SEED"
+require_alpha_seed_identity "$OMEGA_ALPHA_SEED" || exit 1
+target/release/xtask gamma-invoke --evaluator "$interpreted/gamma.tape" \
   --source "$compiled/subject.gamma" --input "$compiled/stdin.bin" \
   --output /tmp/gamma-stdin.eeout --timeout 90
 od -An -tx1 /tmp/gamma-stdin.eeout
-target/release/xtask gamma-invoke --evaluator "$interpreted/reference" \
+target/release/xtask gamma-invoke --evaluator "$interpreted/gamma.tape" \
   --source "$interpreted/gamma-to-native.gamma" --input "$compiled/subject.gamma" \
   --output /tmp/gamma-stdin.elf --timeout 1500
 chmod 700 /tmp/gamma-stdin.elf
@@ -92,8 +97,7 @@ output as `/tmp/gamma-stdin.tape`. To execute those bytes on the seed:
 OMEGA_REPO_ROOT=$PWD
 . tools/bootstrap/paths.sh
 . tools/bootstrap/alpha/seed_env.sh
-stamp_seed /tmp/gamma-stdin.tape "$OMEGA_PATH_ALPHA/$ALPHA_SEED" /tmp/gamma-stdin.vm
-/tmp/gamma-stdin.vm < "$compiled/stdin.bin" > /tmp/alpha-stdin.eeout
+run_alpha /tmp/gamma-stdin.tape < "$compiled/stdin.bin" > /tmp/alpha-stdin.eeout
 cmp /tmp/gamma-stdin.eeout /tmp/alpha-stdin.eeout
 ```
 

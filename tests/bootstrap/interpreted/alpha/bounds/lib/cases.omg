@@ -5,7 +5,7 @@ use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 
 public const MEMORY_SIZE: u64 = 0x2000000000u64;
 public const STACK_ORIGIN: u64 = 0x10000000u64;
-public const MAX_TAPE: u64 = 0x00FFFFFCu64;
+public const LARGE_TAPE: u64 = 0x01000001u64;
 public const ALL_ONES: u64 = 0xFFFFFFFFFFFFFFFFu64;
 public const CASE_CAP: u64 = 1024u64;
 
@@ -13,7 +13,7 @@ public data BoundsCaseMeta [copy] {
     header_len: u64;
     total_len: u64;
     has_declared_override: bool8;
-    declared_len: u32;
+    declared_len: u64;
     expect_trap: bool8;
     expected_status: u32;
     expected_out_len: u64;
@@ -282,7 +282,7 @@ machine set_name_with_hex2(
 // 71: ret-above-origin (1)
 // 72: call-operand-overlap (1)
 // 73: call-invalid-target (1)
-// 74: loader-exact (1)
+// 74: loader-large (1)
 public const BASE_CASE_COUNT: u64 = 75u64;
 public const STACK_CASE_COUNT: u64 = 5u64;
 
@@ -291,7 +291,7 @@ machine setup_base_header(
 )
     reaches none {
     case_buf.meta.has_declared_override = false;
-    case_buf.meta.declared_len = 0u32;
+    case_buf.meta.declared_len = 0u64;
     case_buf.meta.expect_trap = false;
     case_buf.meta.expected_status = 0u32;
     case_buf.meta.expected_out_len = 0u64;
@@ -610,11 +610,11 @@ public machine build_base_case(
                 true
             },
             74u64 -> {
-                set_name(case_buf, "loader-exact");
+                set_name(case_buf, "loader-large");
                 case_buf.tape[0] = 0x00u8;
                 case_buf.tape[1] = 0xFFu8;
                 case_buf.meta.header_len = 2u64;
-                case_buf.meta.total_len = MAX_TAPE;
+                case_buf.meta.total_len = LARGE_TAPE;
                 case_buf.meta.expect_trap = false;
                 case_buf.meta.expected_status = 0u32;
                 case_buf.meta.expected_out_len = 0u64;

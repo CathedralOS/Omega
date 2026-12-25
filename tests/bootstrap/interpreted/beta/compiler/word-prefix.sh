@@ -10,5 +10,7 @@ WORD_PREFIX_BIN=$(ensure_bootstrap_tool word_prefix "$GATE_DIR/word_prefix") || 
 
 PREFIX_TMP=$(mktemp -d)
 trap 'rm -rf -- "$PREFIX_TMP"' EXIT HUP INT TERM
-materialize_beta_compiler "$PREFIX_TMP/compiler" >/dev/null
-"$WORD_PREFIX_BIN" "$PREFIX_TMP/compiler"
+require_beta_compiler_identity
+require_alpha_seed_identity "$OMEGA_PATH_ALPHA/$ALPHA_SEED"
+alpha_frame "$OMEGA_PATH_BETA_COMPILER_TAPE" > "$PREFIX_TMP/header"
+"$WORD_PREFIX_BIN" "$OMEGA_PATH_ALPHA/$ALPHA_SEED" < "$PREFIX_TMP/header"

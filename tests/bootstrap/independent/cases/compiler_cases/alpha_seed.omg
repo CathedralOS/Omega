@@ -1,0 +1,217 @@
+use buffer.omg as buf;
+use sources.omg as src;
+use {omega}/language/core/authority/filesystem_authority.omg as fs_auth;
+use {omega}/language/core/authority/process_authority.omg as proc_auth;
+use {omega}/language/core/cryptography/sha256.omg;
+use {system}/virtual_memory/pages.omg;
+use {system}/arguments/arguments.omg as args_svc;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
+public const HOST_WINDOWS_X64: u8 = 0u8;
+public const HOST_LINUX_X64: u8 = 1u8;
+public const HOST_DARWIN_ARM64: u8 = 2u8;
+
+public machine detect_host_kind(
+) -> u8
+    blocks?
+    reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery {
+    mutable env_buf: [u8; 64];
+    transition |args_svc|::ProcessEnvironmentReader::read_variable("windir", @mutable env_buf[..]) {
+        |args_svc|::EnvironmentRead::Ok { .. } -> HOST_WINDOWS_X64,
+        |args_svc|::EnvironmentRead::InsufficientStorage { .. } -> HOST_WINDOWS_X64,
+        _ -> {
+            transition blocks? |src|::host_path_exists("/System/Library/CoreServices/SystemVersion.plist") {
+                true -> HOST_DARWIN_ARM64,
+                false -> HOST_LINUX_X64
+            }
+        }
+    }
+}
+
+machine seed_relative_path(
+    host_kind: u8
+) -> @[u8]
+    reaches none {
+    transition host_kind == HOST_WINDOWS_X64 {
+        true -> "bootstrap/alpha/alpha_x64_windows.exe",
+        false ->
+            match host_kind == HOST_DARWIN_ARM64 {
+                true -> "bootstrap/alpha/alpha_arm64_macos",
+                false -> "bootstrap/alpha/alpha_x64_linux"
+            }
+    }
+}
+
+machine seed_expected_size(
+    host_kind: u8
+) -> u64
+    reaches none {
+    transition host_kind == HOST_WINDOWS_X64 {
+        true -> 5120u64,
+        false ->
+            match host_kind == HOST_DARWIN_ARM64 {
+                true -> 50592u64,
+                false -> 10528u64
+            }
+    }
+}
+
+public machine seed_expected_sha256_hex(
+    host_kind: u8
+) -> @[u8]
+    reaches none {
+    transition host_kind == HOST_WINDOWS_X64 {
+        true -> "18fac1182a2f86851a8b5fa5b2be159d42966c4f51806bc00384839535b06eba",
+        false ->
+            match host_kind == HOST_DARWIN_ARM64 {
+                true -> "ce561026c470693ef5eb6b155b7ee343b5f1f5f078c9d76483989263ace2cb90",
+                false -> "f282d7ad00162eb9139256c496e45280ea4f9af39eaaab627b0aa0c67614be5c"
+            }
+    }
+}
+
+public machine format_sha256_hex(
+    digest: @[u8; 32],
+    hex_out: @mutable [u8; 64]
+)
+    reaches none {
+    let hex_digits: [u8; 16] = [
+        48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 56u8, 57u8, 97u8, 98u8, 99u8, 100u8, 101u8, 102u8
+    ];
+    hex_loop(digest, @hex_digits, hex_out, 0u64);
+
+    machine hex_loop(
+        digest: @[u8; 32],
+        hex_digits: @[u8; 16],
+        hex_out: @mutable [u8; 64],
+        byte_index: u64
+    )
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
+        reaches none {
+        transition byte_index < 32u64 {
+            true -> {
+                let byte_value: u64 = digest[byte_index] as u64;
+                let hex_high: u64 = (byte_value >> 4u64) & 15u64;
+                let hex_low: u64 = byte_value & 15u64;
+                hex_out[byte_index * 2u64] = hex_digits[hex_high];
+                hex_out[byte_index * 2u64 + 1u64] = hex_digits[hex_low];
+                hex_loop(digest, hex_digits, hex_out, byte_index + 1u64)
+            },
+            false -> {}
+        }
+    }
+}
+
+public machine compute_sha256_hex(
+    bytes: @[u8],
+    hex_out: @mutable [u8; 64]
+) -> bool8
+    reaches none {
+    mutable sha_state: |sha256|::Sha256;
+    |sha256|::digest_slice(@mutable sha_state, bytes);
+    transition sha_state.bad {
+        true -> false,
+        false -> {
+            format_sha256_hex(@sha_state.out32, hex_out);
+            true
+        }
+    }
+}
+
+// Callers execute this file directly. Verify the host seed before each launch.
+public machine verified_path(
+    root: @[u8],
+    output: |buf|::ByteBuffer
+) -> |buf|::BufferGrowOutcome
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    let host: u8 = blocks? detect_host_kind();
+    blocks? verified_host_path(root, host, move output)
+}
+
+public machine verified_host_path(
+    root: @[u8],
+    host: u8,
+    output: |buf|::ByteBuffer
+) -> |buf|::BufferGrowOutcome
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    transition host <= HOST_DARWIN_ARM64 {
+        false -> |buf|::BufferGrowOutcome::Failed { buffer: move output },
+        true -> blocks? load_verified(root, host, move output)
+    }
+}
+
+machine load_verified(
+    root: @[u8],
+    host: u8,
+    output: |buf|::ByteBuffer
+) -> |buf|::BufferGrowOutcome
+    blocks?
+    terminates?
+    reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    transition |src|::join_path(root, seed_relative_path(host), move output) {
+        |buf|::BufferGrowOutcome::Failed { buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move buffer },
+        |buf|::BufferGrowOutcome::Ok { buffer as path } -> {
+            let raw: @[u8] = |pages|::as_slice::<u8>(@path.run);
+            transition path.length <= raw.length && blocks? verify_seed(@raw[0..path.length], host) {
+                true -> |buf|::BufferGrowOutcome::Ok { buffer: move path },
+                false -> |buf|::BufferGrowOutcome::Failed { buffer: move path }
+            }
+        }
+    }
+
+    machine verify_seed(
+        path: @[u8],
+        host: u8
+    ) -> bool8
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        transition |buf|::buffer_open(seed_expected_size(host)) {
+            |buf|::BufferOpenOutcome::Failed -> false,
+            |buf|::BufferOpenOutcome::Ok { buffer } ->
+                match blocks? |src|::read_host_file(path, move buffer) {
+                    |src|::ReadFileOutcome::Failed { buffer as kept } -> {
+                        |buf|::buffer_close(move kept);
+                        false
+                    },
+                    |src|::ReadFileOutcome::Ok { buffer as loaded } -> {
+                        let bytes: @[u8] = |pages|::as_slice::<u8>(@loaded.run);
+                        mutable digest: [u8; 64];
+                        let ok: bool8 = loaded.length == seed_expected_size(host) && loaded.length <= bytes.length && compute_sha256_hex(
+                            @bytes[0..loaded.length],
+                            @mutable digest
+                        ) && |buf|::bytes_equal(@digest[..], seed_expected_sha256_hex(host));
+                        |buf|::buffer_close(move loaded);
+                        ok
+                    }
+                }
+        }
+    }
+}
+
+public machine frame(
+    output: |buf|::ByteBuffer,
+    tape: @[u8],
+    input: @[u8]
+) -> |buf|::BufferGrowOutcome
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |buf|::buffer_push_u64_le(move output, tape.length) {
+        |buf|::BufferGrowOutcome::Failed { buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move buffer },
+        |buf|::BufferGrowOutcome::Ok { buffer } -> |buf|::buffer_push_two(move buffer, tape, input)
+    }
+}

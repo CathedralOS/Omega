@@ -26,7 +26,7 @@ A configuration is `σ = (pc, M, R, sp)` plus the two I/O byte streams:
 | `in` | input stream: a sequence of bytes (process stdin); `read` consumes its head |
 | `out`| output stream: bytes appended by `write` (process stdout) |
 
-`MEMSIZE` is an implementation parameter; the selected AlphaBootstrapV5 seeds
+`MEMSIZE` is an implementation parameter; the selected AlphaBootstrapV6 seeds
 use 128 GiB (`0x2000000000`), obtained from the host allocator at startup
 (`VirtualAlloc` on Windows, the `mmap` syscall on macOS arm64 — the extent
 cannot live inside a PE32+ image, and no Mach-O zerofill would be smaller
@@ -64,19 +64,23 @@ consumed `n` bytes total (opcode + operands).
 
 ## 4. Initial configuration (loading the tape)
 
-A program is a raw **tape** containing `L` bytes of bytecode. Seed stamping
-places it in the fixed hole as `[4-byte LE length L][raw tape]`; the prefix and
-host container are not part of the `.tape` or compiler identity. The loader:
+A raw **tape** contains `L` bytes of bytecode. The seed reads a single
+frame from standard input followed immediately by the guest's input.
 
-1. checks `L <= 16,777,212` and `L <= MEMSIZE`; otherwise it performs a loader
-  trap before copying bytes or starting execution,
-2. zero-fills `M` (memory starts clean),
-3. copies the `L` bytecode bytes into `M[0 .. L-1]`,
-4. sets `pc = 0`, all `R[i] = 0`, `sp = 0x10000000`,
-5. begins fetch/dispatch.
+```text
+u64 little-endian L | L bytes of Alpha code and data | guest stdin
+```
 
-The same tape runs on every platform's seed — only the surrounding executable
-shim differs per ISA/OS.
+Only the middle field belongs to a `.tape` file and its content identity.
+
+1. Obtain zero-initialized `M` and read exactly eight length bytes.
+2. Trap if `L > MEMSIZE`. Read exactly `L` bytes into `M[0 .. L)`.
+   Short reads continue until complete. Premature EOF or a fatal read
+   error in either field traps before dispatch. Leave every further byte
+   for the guest, including any leading zeroes.
+3. Set `pc = 0`, all `R[i] = 0`, and `sp = 0x10000000`.
+4. Fetch and dispatch. A zero-length tape fetches opcode zero in zeroed
+   memory. Code and data share memory as before.
 
 ## 5. Transition rules
 
@@ -141,7 +145,7 @@ conditions are:
 3. `div`/`mod` signed overflow (`INT64_MIN / -1`),
 4. an out-of-range instruction fetch, operand fetch, data access, or call/return
    stack access,
-5. a stamped tape length exceeding the physical tape hole or `MEMSIZE`.
+5. a truncated or unreadable load frame, or a tape length exceeding `MEMSIZE`.
 
 Runtime traps preserve the exact stdout prefix written before the failing
 transition and append no diagnostic bytes. A loader trap occurs before execution
@@ -163,17 +167,12 @@ stack partition, does not require a preceding `call` for `ret`, and does not
 trap merely because `sp` rises above its initial value while its next access
 remains in range.
 
-`MEMSIZE` and the tape hole are fixed execution-profile parameters rather than a
-recoverable allocation service. AlphaBootstrapV5 selects 128 GiB of semantic
-memory and an exact 16 MiB stamped hole, including the four-byte length, for a
-16,777,212-byte raw-tape maximum. A bounds trap is an Alpha failure and must not
-be relabeled as a successful Gamma or compiler-owned resource refusal.
+AlphaBootstrapV6 keeps `MEMSIZE` at 128 GiB. A compiler must still keep
+live code, stack slots and data disjoint. A loader or bounds trap is an
+Alpha failure. It cannot count as a successful compiler resource refusal.
 
-The current native sources/listings implement these checks. The
-[realization evidence](README.md#ratified-bounds-hardening-contract) distinguishes
-macOS execution from Windows listing reconstruction. Windows bounds and
-register-isolation changes still require native host validation; source changes
-alone do not establish complete conformance.
+See the [realization evidence](README.md#ratified-bounds-hardening-contract)
+for the distinction between binary reconstruction and native host checks.
 
 ## 9. Conformance
 
@@ -181,7 +180,7 @@ alone do not establish complete conformance.
 seed and checks exit code and stdout. It pins in-bound rules, signed
 division/remainder, signed `jlt`, EOF, and arithmetic/unknown-opcode traps.
 The linked bounds cases exercise exact and adjacent fetch, operand, byte/word
-data, call/return stack, and stamped-tape ranges, including stdout-prefix
+data, call/return stack, and loader ranges, including stdout-prefix
 preservation. A faithful seed on any ISA
 passes all applicable cases; a divergence between two realizations on the same
 tape exposes a conformance or implementation problem.

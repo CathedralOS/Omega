@@ -2964,7 +2964,7 @@ public machine build_route_plan(
                     MODE_ALPHA,
                     false,
                     "rebuild Beta and the Gamma interpreter on Alpha",
-                    "reference",
+                    "gamma.tape",
                     "",
                     ""
                 );
@@ -3029,7 +3029,10 @@ public machine build_route_plan(
                                     gamma_mode,
                                     false,
                                     @desc_slice[0..description_buffer.length],
-                                    "cold/gamma-compiler",
+                                    match gamma_mode == MODE_ALPHA {
+                                        true -> "cold/gamma-compiler.tape",
+                                        false -> "cold/gamma-compiler"
+                                    },
                                     "",
                                     ""
                                 ),

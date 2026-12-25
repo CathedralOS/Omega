@@ -1,6 +1,5 @@
 use {compiled_bootstrap}/process.omg as process_lib;
 use {compiled_bootstrap}/requests.omg as request_lib;
-use {compiler_cases}/alpha_stamp.omg as stamp_lib;
 use {compiler_cases}/buffer.omg as buffer_lib;
 use {compiler_cases}/sources.omg as source_lib;
 use {omega}/language/core/authority/filesystem_authority.omg as filesystem_auth;
@@ -343,86 +342,50 @@ machine run_differential_case(
                         false
                     },
                     false -> {
-                        let stamped_ok: bool8 = blocks? stamp_case_tape(
+                        let native_result: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(
+                            native_executable_path,
+                            payload_bytes,
+                            DIFFERENTIAL_TIMEOUT_SECONDS
+                        );
+                        let alpha_result: |process_lib|::ProcessRunResult = blocks? |request_lib|::execute_alpha(
                             repository_root,
                             @tape_storage[0..alpha_tape_run.stdout_buffer.length],
-                            alpha_executable_path
+                            payload_bytes,
+                            DIFFERENTIAL_TIMEOUT_SECONDS
                         );
                         |process_lib|::process_run_result_close(move alpha_tape_run);
-                        transition !stamped_ok {
+                        let native_out_storage: @[u8] = |pages|::as_slice::<u8>(@native_result.stdout_buffer.run);
+                        let native_err_storage: @[u8] = |pages|::as_slice::<u8>(@native_result.stderr_buffer.run);
+                        let alpha_out_storage: @[u8] = |pages|::as_slice::<u8>(@alpha_result.stdout_buffer.run);
+                        let alpha_err_storage: @[u8] = |pages|::as_slice::<u8>(@alpha_result.stderr_buffer.run);
+                        let slices_valid: bool8 = native_result.stdout_buffer.length <= native_out_storage.length && native_result.stderr_buffer.length <= native_err_storage.length
+                            && alpha_result.stdout_buffer.length <= alpha_out_storage.length && alpha_result.stderr_buffer.length <= alpha_err_storage.length;
+                        let parity_ok: bool8 = slices_valid && native_result.ok && alpha_result.ok && native_result.exited && alpha_result.exited
+                            && native_result.exit_code == alpha_result.exit_code && native_result.exit_code == expected_exit_code && native_result.stderr_buffer.length == 0u64
+                            && alpha_result.stderr_buffer.length == 0u64 && native_result.stdout_buffer.length == alpha_result.stdout_buffer.length
+                            && |buffer_lib|::bytes_equal(
+                            @native_out_storage[0..native_result.stdout_buffer.length],
+                            @alpha_out_storage[0..alpha_result.stdout_buffer.length]
+                        ) && (!verify_expected_stdout || (native_result.stdout_buffer.length == expected_stdout.length && |buffer_lib|::bytes_equal(
+                            @native_out_storage[0..native_result.stdout_buffer.length],
+                            expected_stdout
+                        )));
+                        let output_length: u64 = native_result.stdout_buffer.length;
+                        |process_lib|::process_run_result_close(move alpha_result);
+                        |process_lib|::process_run_result_close(move native_result);
+                        transition !parity_ok {
                             true -> false,
                             false -> {
-                                let native_result: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(
-                                    native_executable_path,
-                                    payload_bytes,
-                                    DIFFERENTIAL_TIMEOUT_SECONDS
-                                );
-                                let alpha_result: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(
-                                    alpha_executable_path,
-                                    payload_bytes,
-                                    DIFFERENTIAL_TIMEOUT_SECONDS
-                                );
-                                let native_out_storage: @[u8] = |pages|::as_slice::<u8>(@native_result.stdout_buffer.run);
-                                let native_err_storage: @[u8] = |pages|::as_slice::<u8>(@native_result.stderr_buffer.run);
-                                let alpha_out_storage: @[u8] = |pages|::as_slice::<u8>(@alpha_result.stdout_buffer.run);
-                                let alpha_err_storage: @[u8] = |pages|::as_slice::<u8>(@alpha_result.stderr_buffer.run);
-                                let slices_valid: bool8 = native_result.stdout_buffer.length <= native_out_storage.length && native_result.stderr_buffer.length <= native_err_storage.length
-                                    && alpha_result.stdout_buffer.length <= alpha_out_storage.length && alpha_result.stderr_buffer.length <= alpha_err_storage.length;
-                                let parity_ok: bool8 = slices_valid && native_result.ok && alpha_result.ok && native_result.exited && alpha_result.exited
-                                    && native_result.exit_code == alpha_result.exit_code && native_result.exit_code == expected_exit_code && native_result.stderr_buffer.length == 0u64
-                                    && alpha_result.stderr_buffer.length == 0u64 && native_result.stdout_buffer.length == alpha_result.stdout_buffer.length
-                                    && |buffer_lib|::bytes_equal(
-                                    @native_out_storage[0..native_result.stdout_buffer.length],
-                                    @alpha_out_storage[0..alpha_result.stdout_buffer.length]
-                                ) && (!verify_expected_stdout || (native_result.stdout_buffer.length == expected_stdout.length && |buffer_lib|::bytes_equal(
-                                    @native_out_storage[0..native_result.stdout_buffer.length],
-                                    expected_stdout
-                                )));
-                                let output_length: u64 = native_result.stdout_buffer.length;
-                                |process_lib|::process_run_result_close(move alpha_result);
-                                |process_lib|::process_run_result_close(move native_result);
-                                transition !parity_ok {
-                                    true -> false,
-                                    false -> {
-                                        |console|::Console::write("PASS diff-");
-                                        |console|::Console::write(case_name);
-                                        |console|::Console::write(": rc=");
-                                        print_u64_decimal(expected_exit_code as u64);
-                                        |console|::Console::write(" out=");
-                                        print_u64_decimal(output_length);
-                                        |console|::Console::write_line("B");
-                                        true
-                                    }
-                                }
+                                |console|::Console::write("PASS diff-");
+                                |console|::Console::write(case_name);
+                                |console|::Console::write(": rc=");
+                                print_u64_decimal(expected_exit_code as u64);
+                                |console|::Console::write(" out=");
+                                print_u64_decimal(output_length);
+                                |console|::Console::write_line("B");
+                                true
                             }
                         }
-                    }
-                }
-            }
-        }
-    }
-
-    machine stamp_case_tape(
-        repository_root: @[u8],
-        tape_bytes: @[u8],
-        executable_path: @[u8]
-    ) -> bool8
-        blocks?
-        terminates?
-        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort {
-        transition |stamp_lib|::seed_cache_open() {
-            |stamp_lib|::SeedCacheOutcome::Failed -> false,
-            |stamp_lib|::SeedCacheOutcome::Ok { cache } -> {
-                transition blocks? |request_lib|::stamp_alpha_tape_bytes(repository_root, move cache, tape_bytes, executable_path) {
-                    |stamp_lib|::StampOutcome::Ok { cache as returned } -> {
-                        |stamp_lib|::seed_cache_close(move returned);
-                        true
-                    },
-                    |stamp_lib|::StampOutcome::Failed { cache as returned } -> {
-                        |stamp_lib|::seed_cache_close(move returned);
-                        false
                     }
                 }
             }
@@ -484,35 +447,10 @@ machine build_expected_immediate_output(
     crashes? Trap
     crashes? Abort {
     let words: [i64; 12] = [
-        -2147483648,
-        2147483647,
-        -2147483649,
-        2147483648,
-        4294967295,
-        -9223372036854775808,
-        9223372036854775807,
-        -2147483649,
-        2147483648,
-        -4294967296,
-        0,
-        0
+        -2147483648, 2147483647, -2147483649, 2147483648, 4294967295, -9223372036854775808, 9223372036854775807, -2147483649, 2147483648, -4294967296, 0, 0
     ];
     let tail_flags: [u8; 15] = [
-        0u8,
-        1u8,
-        1u8,
-        1u8,
-        1u8,
-        1u8,
-        1u8,
-        1u8,
-        1u8,
-        0u8,
-        0u8,
-        1u8,
-        1u8,
-        1u8,
-        1u8
+        0u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 1u8, 0u8, 0u8, 1u8, 1u8, 1u8, 1u8
     ];
     append_words(move output, @words[..], @tail_flags[..], 0u64)
 }

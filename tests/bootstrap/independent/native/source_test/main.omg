@@ -1,7 +1,7 @@
 use {compiled_bootstrap}/cases.omg as case_lib;
 use {compiled_bootstrap}/process.omg as process_lib;
 use {compiled_bootstrap}/requests.omg as request_lib;
-use {compiler_cases}/alpha_stamp.omg as stamp_lib;
+use {compiler_cases}/alpha_seed.omg;
 use {compiler_cases}/buffer.omg as buffer_lib;
 use {compiler_cases}/sources.omg as source_lib;
 use {conformance_vectors}/vectors.omg as vector_lib;
@@ -412,6 +412,7 @@ machine replace_single_marker(
 }
 
 machine execute_compiler_into_buffer(
+    repo_root: @[u8],
     executable_path: @[u8],
     stdin_bytes: @[u8],
     timeout_seconds: u64,
@@ -419,10 +420,10 @@ machine execute_compiler_into_buffer(
 ) -> |source_lib|::ReadFileOutcome
     blocks?
     terminates?
-    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+    reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |process_auth|::ProcessArguments + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    let run_result: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(executable_path, stdin_bytes, timeout_seconds);
+    let run_result: |process_lib|::ProcessRunResult = blocks? |request_lib|::execute_artifact(repo_root, executable_path, stdin_bytes, timeout_seconds);
     let output_storage: @[u8] = |pages|::as_slice::<u8>(@run_result.stdout_buffer.run);
     transition run_result.ok && run_result.exited && run_result.exit_code == 0u32 && run_result.stdout_buffer.length > 0u64 && run_result.stdout_buffer.length <= output_storage.length {
         false -> {
@@ -451,7 +452,7 @@ machine append_identity_json(
     crashes? Trap
     crashes? Abort {
     mutable hex_digest: [u8; 64];
-    _ = |stamp_lib|::compute_sha256_hex(bytes, @mutable hex_digest);
+    _ = |alpha_seed|::compute_sha256_hex(bytes, @mutable hex_digest);
     transition |buffer_lib|::buffer_push_slice(move output, "{\"bytes\":") {
         |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
         |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one } -> {
@@ -475,7 +476,7 @@ machine print_identity(
     crashes? Trap
     crashes? Abort {
     mutable hex_digest: [u8; 64];
-    _ = |stamp_lib|::compute_sha256_hex(bytes, @mutable hex_digest);
+    _ = |alpha_seed|::compute_sha256_hex(bytes, @mutable hex_digest);
     |console|::Console::write("bytes=");
     print_u64_decimal(bytes.length);
     |console|::Console::write(" sha256=");
@@ -1240,89 +1241,30 @@ machine run_alpha_customer_and_report(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |case_lib|::build_work_file_path(work_directory, "alpha-compiler-vm", "", open_buffer_or_trap(4096u64)) {
-            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                |buffer_lib|::buffer_close(move kept);
-                false
-            },
-            |buffer_lib|::BufferGrowOutcome::Ok { buffer as virtual_machine_path } -> {
-                let virtual_machine_storage: @[u8] = |pages|::as_slice::<u8>(@virtual_machine_path.run);
-                transition virtual_machine_path.length <= virtual_machine_storage.length {
-                    false -> {
-                        |buffer_lib|::buffer_close(move virtual_machine_path);
-                        false
-                    },
-                    true -> {
-                        let virtual_machine_slice: @[u8] = @virtual_machine_storage[0..virtual_machine_path.length];
-                        let stamped_ok: bool8 = blocks? stamp_alpha_customer_vm(repository_root, alpha_tape_slice, virtual_machine_slice);
-                        transition !stamped_ok {
-                            true -> {
-                                |buffer_lib|::buffer_close(move virtual_machine_path);
-                                false
-                            },
-                            false -> {
-                                let rebuilt: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(
-                                    virtual_machine_slice,
-                                    alpha_source,
-                                    timeout_seconds
-                                );
-                                |buffer_lib|::buffer_close(move virtual_machine_path);
-                                let rebuilt_storage: @[u8] = |pages|::as_slice::<u8>(@rebuilt.stdout_buffer.run);
-                                let rebuilt_ok: bool8 = rebuilt.ok && rebuilt.exited && rebuilt.exit_code == 0u32 && rebuilt.stdout_buffer.length == alpha_tape_slice.length
-                                    && rebuilt.stdout_buffer.length <= rebuilt_storage.length && |buffer_lib|::bytes_equal(
-                                    @rebuilt_storage[0..rebuilt.stdout_buffer.length],
-                                    alpha_tape_slice
-                                );
-                                |process_lib|::process_run_result_close(move rebuilt);
-                                transition !rebuilt_ok {
-                                    true -> false,
-                                    false -> {
-                                        let controls_result: |case_lib|::ControlsOutcome = blocks? |case_lib|::run_controls(
-                                            repository_root,
-                                            work_directory,
-                                            target_kind,
-                                            customer_executable_slice,
-                                            true,
-                                            evaluator,
-                                            |case_lib|::REALIZE_STAMP,
-                                            timeout_seconds
-                                        );
-                                        $accepted_out = controls_result.accepted_count;
-                                        $rejected_out = controls_result.rejected_count;
-                                        controls_result.ok
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    machine stamp_alpha_customer_vm(
-        repository_root: @[u8],
-        alpha_tape_slice: @[u8],
-        virtual_machine_slice: @[u8]
-    ) -> bool8
-        blocks?
-        terminates?
-        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort {
-        transition |stamp_lib|::seed_cache_open() {
-            |stamp_lib|::SeedCacheOutcome::Failed -> false,
-            |stamp_lib|::SeedCacheOutcome::Ok { cache } -> {
-                transition blocks? |request_lib|::stamp_alpha_tape_bytes(repository_root, move cache, alpha_tape_slice, virtual_machine_slice) {
-                    |stamp_lib|::StampOutcome::Ok { cache as returned } -> {
-                        |stamp_lib|::seed_cache_close(move returned);
-                        true
-                    },
-                    |stamp_lib|::StampOutcome::Failed { cache as returned } -> {
-                        |stamp_lib|::seed_cache_close(move returned);
-                        false
-                    }
-                }
+        let rebuilt: |process_lib|::ProcessRunResult = blocks? |request_lib|::execute_alpha(repository_root, alpha_tape_slice, alpha_source, timeout_seconds);
+        let rebuilt_storage: @[u8] = |pages|::as_slice::<u8>(@rebuilt.stdout_buffer.run);
+        let rebuilt_ok: bool8 = rebuilt.ok && rebuilt.exited && rebuilt.exit_code == 0u32 && rebuilt.stdout_buffer.length == alpha_tape_slice.length
+            && rebuilt.stdout_buffer.length <= rebuilt_storage.length && |buffer_lib|::bytes_equal(
+            @rebuilt_storage[0..rebuilt.stdout_buffer.length],
+            alpha_tape_slice
+        );
+        |process_lib|::process_run_result_close(move rebuilt);
+        transition !rebuilt_ok {
+            true -> false,
+            false -> {
+                let controls_result: |case_lib|::ControlsOutcome = blocks? |case_lib|::run_controls(
+                    repository_root,
+                    work_directory,
+                    target_kind,
+                    customer_executable_slice,
+                    true,
+                    evaluator,
+                    |case_lib|::REALIZE_ALPHA,
+                    timeout_seconds
+                );
+                $accepted_out = controls_result.accepted_count;
+                $rejected_out = controls_result.rejected_count;
+                controls_result.ok
             }
         }
     }
@@ -1410,25 +1352,18 @@ machine run_alpha_customer_and_report(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |stamp_lib|::seed_cache_open() {
-            |stamp_lib|::SeedCacheOutcome::Failed -> false,
-            |stamp_lib|::SeedCacheOutcome::Ok { cache } -> {
-                let vm_outcome: |request_lib|::AlphaVmOutcome = blocks? |request_lib|::run_alpha_tape_bytes(
-                    repository_root,
-                    target_kind,
-                    move cache,
-                    smoke_tape_slice,
-                    executable_slice,
-                    "",
-                    timeout_seconds
-                );
-                let vm_stdout_storage: @[u8] = |pages|::as_slice::<u8>(@vm_outcome.stdout_buffer.run);
-                let ok: bool8 = vm_outcome.ok && !vm_outcome.signaled && vm_outcome.exit_code == 0u32 && vm_outcome.stdout_buffer.length == 1u64
-                    && vm_outcome.stdout_buffer.length <= vm_stdout_storage.length && |buffer_lib|::bytes_equal(@vm_stdout_storage[0..1u64], "*");
-                |request_lib|::alpha_vm_outcome_close(move vm_outcome);
-                ok
-            }
-        }
+        let vm_outcome: |request_lib|::AlphaVmOutcome = blocks? |request_lib|::run_alpha_tape_bytes(
+            repository_root,
+            target_kind,
+            smoke_tape_slice,
+            "",
+            timeout_seconds
+        );
+        let vm_stdout_storage: @[u8] = |pages|::as_slice::<u8>(@vm_outcome.stdout_buffer.run);
+        let ok: bool8 = vm_outcome.ok && !vm_outcome.signaled && vm_outcome.exit_code == 0u32 && vm_outcome.stdout_buffer.length == 1u64 && vm_outcome.stdout_buffer.length <= vm_stdout_storage.length
+            && |buffer_lib|::bytes_equal(@vm_stdout_storage[0..1u64], "*");
+        |request_lib|::alpha_vm_outcome_close(move vm_outcome);
+        ok
     }
 
     machine verify_invalid_alpha_customer(
@@ -1966,7 +1901,7 @@ machine run_source_test(
                             move output_buffer
                         ),
                     false -> {
-                        transition |case_lib|::build_work_file_path(work_directory, "reference", "", open_buffer_or_trap(4096u64)) {
+                        transition |case_lib|::build_work_file_path(work_directory, "gamma.tape", "", open_buffer_or_trap(4096u64)) {
                             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                 |buffer_lib|::buffer_close(move kept);
                                 |source_lib|::ReadFileOutcome::Failed { buffer: move output_buffer }
@@ -1980,6 +1915,7 @@ machine run_source_test(
                                     },
                                     true -> {
                                         let outcome: |source_lib|::ReadFileOutcome = blocks? execute_compiler_into_buffer(
+                                            repository_root,
                                             @reference_storage[0..ref_path.length],
                                             construction_request,
                                             options.timeout_seconds,
@@ -2017,11 +1953,10 @@ machine run_source_test(
                 |buffer_lib|::buffer_close(move tape_bytes);
                 |source_lib|::ReadFileOutcome::Failed { buffer: move output_buffer }
             },
-            false ->
-                blocks? stamp_and_run_dev(repository_root, work_directory, target_kind, native_source, timeout_seconds, move tape_bytes, move output_buffer)
+            false -> blocks? run_dev(repository_root, work_directory, target_kind, native_source, timeout_seconds, move tape_bytes, move output_buffer)
         }
 
-        machine stamp_and_run_dev(
+        machine run_dev(
             repository_root: @[u8],
             work_directory: @[u8],
             target_kind: u8,
@@ -2077,7 +2012,7 @@ machine run_source_test(
             transition !blocks? write_work_file(work_directory, "development.tape", dev_slice) {
                 true -> |source_lib|::ReadFileOutcome::Failed { buffer: move output_buffer },
                 false -> {
-                    transition |case_lib|::build_work_file_path(work_directory, "development", "", open_buffer_or_trap(4096u64)) {
+                    transition |case_lib|::build_work_file_path(work_directory, "development.tape", "", open_buffer_or_trap(4096u64)) {
                         |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                             |buffer_lib|::buffer_close(move kept);
                             |source_lib|::ReadFileOutcome::Failed { buffer: move output_buffer }
@@ -2091,52 +2026,17 @@ machine run_source_test(
                                 },
                                 true -> {
                                     let development_slice_path: @[u8] = @development_storage[0..development_path.length];
-                                    let stamped: bool8 = blocks? stamp_development_tape(repository_root, dev_slice, development_slice_path);
-                                    transition !stamped {
-                                        true -> {
-                                            |buffer_lib|::buffer_close(move development_path);
-                                            |source_lib|::ReadFileOutcome::Failed { buffer: move output_buffer }
-                                        },
-                                        false -> {
-                                            let outcome: |source_lib|::ReadFileOutcome = blocks? execute_compiler_into_buffer(
-                                                development_slice_path,
-                                                native_source,
-                                                timeout_seconds,
-                                                move output_buffer
-                                            );
-                                            |buffer_lib|::buffer_close(move development_path);
-                                            move outcome
-                                        }
-                                    }
+                                    let outcome: |source_lib|::ReadFileOutcome = blocks? execute_compiler_into_buffer(
+                                        repository_root,
+                                        development_slice_path,
+                                        native_source,
+                                        timeout_seconds,
+                                        move output_buffer
+                                    );
+                                    |buffer_lib|::buffer_close(move development_path);
+                                    move outcome
                                 }
                             }
-                        }
-                    }
-                }
-            }
-        }
-
-        machine stamp_development_tape(
-            repository_root: @[u8],
-            development_slice: @[u8],
-            development_slice_path: @[u8]
-        ) -> bool8
-            blocks?
-            terminates?
-            reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
-            crashes? Trap
-            crashes? Abort {
-            transition |stamp_lib|::seed_cache_open() {
-                |stamp_lib|::SeedCacheOutcome::Failed -> false,
-                |stamp_lib|::SeedCacheOutcome::Ok { cache } -> {
-                    transition blocks? |request_lib|::stamp_alpha_tape_bytes(repository_root, move cache, development_slice, development_slice_path) {
-                        |stamp_lib|::StampOutcome::Ok { cache as returned } -> {
-                            |stamp_lib|::seed_cache_close(move returned);
-                            true
-                        },
-                        |stamp_lib|::StampOutcome::Failed { cache as returned } -> {
-                            |stamp_lib|::seed_cache_close(move returned);
-                            false
                         }
                     }
                 }
@@ -2206,6 +2106,7 @@ machine run_source_test(
     }
 
     machine verify_native_fixed_point_step(
+        repo_root: @[u8],
         work_directory: @[u8],
         target_kind: u8,
         native_source: @[u8],
@@ -2233,6 +2134,7 @@ machine run_source_test(
                     },
                     true -> {
                         let rebuilt: |source_lib|::ReadFileOutcome = blocks? execute_compiler_into_buffer(
+                            repo_root,
                             @previous_storage[0..previous_path.length],
                             native_source,
                             timeout_seconds,
@@ -2295,6 +2197,7 @@ machine run_source_test(
                 print_elapsed_millis(elapsed_millis);
                 |console|::Console::write_line("");
                 transition !blocks? verify_native_fixed_point_step(
+                        repository_root,
                         work_directory,
                         target_kind,
                         native_source,
@@ -2306,6 +2209,7 @@ machine run_source_test(
                     true -> false,
                     false -> {
                         transition !blocks? verify_native_fixed_point_step(
+                                repository_root,
                                 work_directory,
                                 target_kind,
                                 native_source,
@@ -2360,7 +2264,7 @@ machine run_source_test(
                 false
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as compiler_two_path } -> {
-                transition |case_lib|::build_work_file_path(work_directory, "reference", "", open_buffer_or_trap(4096u64)) {
+                transition |case_lib|::build_work_file_path(work_directory, "gamma.tape", "", open_buffer_or_trap(4096u64)) {
                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |buffer_lib|::buffer_close(move kept);
                         |buffer_lib|::buffer_close(move compiler_two_path);

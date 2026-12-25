@@ -202,8 +202,8 @@ public machine prepare_and_emit_dynamic(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-    transition |gate_mod|::join_path2_dynamic(prepared_dir, "evaluator") {
+    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |proc_auth|::ProcessArguments {
+    transition |gate_mod|::join_path2_dynamic(prepared_dir, "gamma.tape") {
         |stack_mod|::DynamicBufferOutcome::Failed -> PreparedGateDynamic::Failed,
         |stack_mod|::DynamicBufferOutcome::Ok { buffer as eval_buffer } -> {
             mutable live_eval: |stack_mod|::DynamicBuffer = move eval_buffer;
@@ -242,7 +242,7 @@ public machine prepare_and_emit_dynamic(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |proc_auth|::ProcessArguments {
         mutable live_eval: |stack_mod|::DynamicBuffer = move eval_buffer;
         mutable live_prod: |stack_mod|::DynamicBuffer = move prod_buffer;
         mutable live_chk: |stack_mod|::DynamicBuffer = move chk_buffer;
@@ -323,7 +323,7 @@ public machine prepare_and_emit_dynamic(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
         let eval_slice: @[u8] = |stack_mod|::storage_slice(@live_eval.arena.storage);
         let prod_slice: @[u8] = |stack_mod|::storage_slice(@live_prod.arena.storage);
         let chk_slice: @[u8] = |stack_mod|::storage_slice(@live_chk.arena.storage);
@@ -360,7 +360,7 @@ public machine prepare_and_emit_dynamic(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
         let ok_chk_tsv: bool8 = |gate_mod|::verify_single_source_tsv("Beta encoding theory checker", chk_slice, c_tsv);
         let ok_ptsv: bool8 = ok_chk_tsv && |gate_mod|::verify_single_source_tsv("Beta encoding theory producer", prod_slice, g_tsv);
         transition ok_ptsv {
@@ -411,7 +411,7 @@ public machine prepare_and_emit_dynamic(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
         let defs_slice: @[u8] = |stack_mod|::storage_slice(@definitions_buffer.arena.storage);
         transition definitions_buffer.length <= defs_slice.length {
             false -> false,
@@ -449,7 +449,7 @@ public machine prepare_and_emit_dynamic(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
         let empty_req: [u8; 0] = [];
         let ok_rep: bool8 = match blocks? |gate_mod|::invoke_evaluator_framed_dynamic(eval_path, prod_slice, @empty_req[..], 600u64) {
             |gate_mod|::EvaluatorDynamicResult::Failed -> false,
@@ -490,7 +490,7 @@ public machine prepare_and_emit_dynamic(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
         transition blocks? |gate_mod|::invoke_evaluator_framed_dynamic(eval_path, prod_slice, request, 600u64) {
             |gate_mod|::EvaluatorDynamicResult::Failed -> {
                 |stderr|::ErrorConsole::write("Beta encoding theory producer_input_");
@@ -534,7 +534,7 @@ public machine run_gate_vectors(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |proc_auth|::ProcessArguments {
     transition blocks? prepare_and_emit_dynamic(prepared_dir, gate_dir, checking_dir, true) {
         PreparedGateDynamic::Failed -> 1,
         PreparedGateDynamic::Ok { eval_path, checker, definitions } -> {
@@ -558,7 +558,7 @@ public machine run_gate_vectors(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
         let eval_slice: @[u8] = |stack_mod|::storage_slice(@eval_buffer.arena.storage);
         let chk_slice: @[u8] = |stack_mod|::storage_slice(@chk_buffer.arena.storage);
         let defs_slice: @[u8] = |stack_mod|::storage_slice(@definitions_buffer.arena.storage);
@@ -577,7 +577,7 @@ public machine run_gate_vectors(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
         transition |stack_mod|::allocate_tertiary_byte_arena(4194304u64) {
             |stack_mod|::TertiaryByteArenaOutcome::Failed -> 1,
             |stack_mod|::TertiaryByteArenaOutcome::Ok { arena } -> {
@@ -605,7 +605,7 @@ public machine run_gate_vectors(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
         mutable live_req_arena: |stack_mod|::TertiaryByteArena = move request_arena;
         transition index < |fix_mod|::TOTAL_CASES {
             false -> {
@@ -690,7 +690,7 @@ public machine run_gate_vectors(
             terminates?
             crashes? Trap
             crashes? Abort
-            reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+            reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
             let request_readonly: @[u8] = |stack_mod|::storage_slice(@request_arena.storage);
             transition request_length <= request_readonly.length {
                 true ->

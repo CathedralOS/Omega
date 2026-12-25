@@ -16,7 +16,7 @@ for _gate_env in $GATE_ENVS; do
 done
 
 # Only test gates build host-side checkers with the installed Omega CLI.
-# Seed stamping and compiler materialization must work without that CLI.
+# Seed execution and compiler materialization must work without that CLI.
 # resolve_omega_bin : locate the host omega CLI binary once for bootstrap tools.
 resolve_omega_bin() {
   if [ -n "${OMEGA_BIN:-}" ] && [ -x "$OMEGA_BIN" ]; then
@@ -74,7 +74,7 @@ ensure_bootstrap_tool() {
   printf '%s\n' "$BIN_PATH"
 }
 
-# A stamped tape may halt or trap before the bounds runner writes its
+# A tape may halt or trap before the bounds runner writes its
 # input byte. Let the runner handle BrokenPipe and check the actual child
 # result. Keep the signal disposition local to this invocation.
 run_alpha_bounds() (

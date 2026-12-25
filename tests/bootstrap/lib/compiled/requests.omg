@@ -1,6 +1,6 @@
 use process.omg as process_lib;
 use {alpha_ref_vm}/vm.omg as alpha_vm;
-use {compiler_cases}/alpha_stamp.omg as stamp_lib;
+use {compiler_cases}/alpha_seed.omg;
 use {compiler_cases}/buffer.omg as buffer_lib;
 use {compiler_cases}/sources.omg as source_lib;
 use {conformance_vectors}/vectors.omg as vector_lib;
@@ -14,7 +14,7 @@ use {system}/time/time_host.omg;
 use {system}/virtual_memory/virtual_memory.omg;
 
 // Host target detection, Gamma/Delta/Epsilon/OCREQ request framing,
-// native image validation/realization, Alpha seed stamping & VM execution,
+// native image validation/realization, Alpha VM execution,
 // and audited Beta/Gamma reconstruction helpers.
 public const TARGET_UNKNOWN: u8 = 0u8;
 public const TARGET_WINDOWS_X64: u8 = 1u8;
@@ -906,26 +906,112 @@ public machine execute_alpha_tape_vm(
     }
 }
 
-public machine stamp_alpha_tape_bytes(
-    repo_root: @[u8],
-    cache: |stamp_lib|::SeedCache,
-    tape_bytes: @[u8],
-    executable_path: @[u8]
-) -> |stamp_lib|::StampOutcome
+// Alpha artifacts keep their .tape suffix throughout construction.
+public machine execute_artifact(
+    root: @[u8],
+    path: @[u8],
+    input: @[u8],
+    seconds: u64
+) -> |process_lib|::ProcessRunResult
     blocks?
     terminates?
-    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    blocks? |stamp_lib|::stamp_seed(repo_root, move cache, tape_bytes, executable_path)
+    transition |buffer_lib|::bytes_ends_with(path, ".tape") {
+        false -> blocks? |process_lib|::execute_binary(path, input, seconds),
+        true ->
+            match blocks? |process_lib|::read_host_file_exact(path, empty_buffer(4096u64)) {
+                |source_lib|::ReadFileOutcome::Failed { buffer } -> {
+                    |buffer_lib|::buffer_close(move buffer);
+                    failed_launch()
+                },
+                |source_lib|::ReadFileOutcome::Ok { buffer } -> {
+                    let bytes: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
+                    let result: |process_lib|::ProcessRunResult = match buffer.length <= bytes.length {
+                        false -> failed_launch(),
+                        true -> blocks? execute_alpha(root, @bytes[0..buffer.length], input, seconds)
+                    };
+                    |buffer_lib|::buffer_close(move buffer);
+                    move result
+                }
+            }
+    }
+}
+
+public machine execute_alpha(
+    root: @[u8],
+    tape: @[u8],
+    input: @[u8],
+    seconds: u64
+) -> |process_lib|::ProcessRunResult
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort {
+    transition blocks? |alpha_seed|::verified_path(root, empty_buffer(4096u64)) {
+        |buffer_lib|::BufferGrowOutcome::Failed { buffer } -> {
+            |buffer_lib|::buffer_close(move buffer);
+            failed_launch()
+        },
+        |buffer_lib|::BufferGrowOutcome::Ok { buffer as path } -> {
+            let result: |process_lib|::ProcessRunResult = match |alpha_seed|::frame(empty_buffer(8u64 +| tape.length +| input.length), tape, input) {
+                |buffer_lib|::BufferGrowOutcome::Failed { buffer } -> {
+                    |buffer_lib|::buffer_close(move buffer);
+                    failed_launch()
+                },
+                |buffer_lib|::BufferGrowOutcome::Ok { buffer as request } -> {
+                    let exe: @[u8] = |pages|::as_slice::<u8>(@path.run);
+                    let raw: @[u8] = |pages|::as_slice::<u8>(@request.run);
+                    let outcome: |process_lib|::ProcessRunResult = match path.length <= exe.length && request.length <= raw.length {
+                        false -> failed_launch(),
+                        true -> blocks? |process_lib|::execute_binary(@exe[0..path.length], @raw[0..request.length], seconds)
+                    };
+                    |buffer_lib|::buffer_close(move request);
+                    move outcome
+                }
+            };
+            |buffer_lib|::buffer_close(move path);
+            move result
+        }
+    }
+}
+
+machine failed_launch(
+) -> |process_lib|::ProcessRunResult
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    |process_lib|::ProcessRunResult {
+        ok: false,
+        exited: false,
+        exit_code: 1u32,
+        signaled: false,
+        signal_number: 0u32,
+        stdout_buffer: empty_buffer(4096u64),
+        stderr_buffer: empty_buffer(4096u64)
+    }
+}
+
+machine empty_buffer(
+    size: u64
+) -> |buffer_lib|::ByteBuffer
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
+    transition |buffer_lib|::buffer_open(size) {
+        |buffer_lib|::BufferOpenOutcome::Ok { buffer } -> move buffer,
+        |buffer_lib|::BufferOpenOutcome::Failed -> {
+            crash Trap;
+        }
+    }
 }
 
 public machine run_alpha_tape_bytes(
     repo_root: @[u8],
     target_kind: u8,
-    cache: |stamp_lib|::SeedCache,
     tape_bytes: @[u8],
-    executable_path: @[u8],
     stdin_bytes: @[u8],
     timeout_seconds: u64
 ) -> AlphaVmOutcome
@@ -935,57 +1021,26 @@ public machine run_alpha_tape_bytes(
     crashes? Trap
     crashes? Abort {
     transition alpha_seed_executable(target_kind) {
-        false -> {
-            |stamp_lib|::seed_cache_close(move cache);
-            execute_alpha_tape_vm(tape_bytes, stdin_bytes)
-        },
+        false -> execute_alpha_tape_vm(tape_bytes, stdin_bytes),
         true -> {
-            transition blocks? |stamp_lib|::stamp_seed(repo_root, move cache, tape_bytes, executable_path) {
-                |stamp_lib|::StampOutcome::Failed { cache as kept_cache } -> {
-                    |stamp_lib|::seed_cache_close(move kept_cache);
-                    AlphaVmOutcome {
-                        ok: false,
-                        exit_code: 1u32,
-                        signaled: false,
-                        signal_number: 0u32,
-                        stdout_buffer: open_empty_error_buffer()
-                    }
-                },
-                |stamp_lib|::StampOutcome::Ok { cache as next_cache } -> {
-                    |stamp_lib|::seed_cache_close(move next_cache);
-                    let run_result: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(executable_path, stdin_bytes, timeout_seconds);
-                    let {
-                        ok as run_ok,
-                        exited as did_exit,
-                        exit_code,
-                        signaled,
-                        signal_number,
-                        stdout_buffer,
-                        stderr_buffer
-                    } = move run_result;
-                    let empty_stderr: bool8 = stderr_buffer.length == 0u64;
-                    |buffer_lib|::buffer_close(move stderr_buffer);
-                    AlphaVmOutcome {
-                        ok: run_ok && (did_exit || signaled) && empty_stderr,
-                        exit_code: exit_code,
-                        signaled: signaled,
-                        signal_number: signal_number,
-                        stdout_buffer: move stdout_buffer
-                    }
-                }
-            }
-        }
-    }
-
-    machine open_empty_error_buffer(
-    ) -> |buffer_lib|::ByteBuffer
-        reaches |virtual_memory|::OsPageMemory
-        crashes? Trap
-        crashes? Abort {
-        transition |buffer_lib|::buffer_open(4096u64) {
-            |buffer_lib|::BufferOpenOutcome::Ok { buffer } -> move buffer,
-            |buffer_lib|::BufferOpenOutcome::Failed -> {
-                crash Trap;
+            let run_result: |process_lib|::ProcessRunResult = blocks? execute_alpha(repo_root, tape_bytes, stdin_bytes, timeout_seconds);
+            let {
+                ok as run_ok,
+                exited as did_exit,
+                exit_code,
+                signaled,
+                signal_number,
+                stdout_buffer,
+                stderr_buffer
+            } = move run_result;
+            let empty_stderr: bool8 = stderr_buffer.length == 0u64;
+            |buffer_lib|::buffer_close(move stderr_buffer);
+            AlphaVmOutcome {
+                ok: run_ok && (did_exit || signaled) && empty_stderr,
+                exit_code: exit_code,
+                signaled: signaled,
+                signal_number: signal_number,
+                stdout_buffer: move stdout_buffer
             }
         }
     }
@@ -1012,7 +1067,7 @@ public machine verify_file_identity(
                 false -> |source_lib|::ReadFileOutcome::Failed { buffer: move loaded },
                 true -> {
                     mutable actual_hex: [u8; 64];
-                    let hashed: bool8 = |stamp_lib|::compute_sha256_hex(@loaded_storage[0..loaded.length], @mutable actual_hex);
+                    let hashed: bool8 = |alpha_seed|::compute_sha256_hex(@loaded_storage[0..loaded.length], @mutable actual_hex);
                     let eq: bool8 = |buffer_lib|::bytes_equal(@actual_hex[..], expected_sha256_hex);
                     transition hashed && eq {
                         true -> |source_lib|::ReadFileOutcome::Ok { buffer: move loaded },
@@ -1032,7 +1087,7 @@ public machine verify_epsilon_entry_receipt(
         false -> false,
         true -> {
             mutable actual_hex: [u8; 64];
-            let hashed: bool8 = |stamp_lib|::compute_sha256_hex(receipt_bytes, @mutable actual_hex);
+            let hashed: bool8 = |alpha_seed|::compute_sha256_hex(receipt_bytes, @mutable actual_hex);
             hashed && |buffer_lib|::bytes_equal(@actual_hex[..], "9e6372379a6a9fa96fec41965b209c456f58732ea30de0c8330ebb29343fee6a")
         }
     }
@@ -1244,7 +1299,7 @@ public machine gamma_tape_matches(
 ) -> bool8
     reaches none {
     mutable digest: [u8; 64];
-    transition tape.length == GAMMA_EVALUATOR_TAPE_SIZE && |stamp_lib|::compute_sha256_hex(tape, @mutable digest) {
+    transition tape.length == GAMMA_EVALUATOR_TAPE_SIZE && |alpha_seed|::compute_sha256_hex(tape, @mutable digest) {
         false -> false,
         true -> |buffer_lib|::bytes_equal(@digest[..], "b2d35f99f8886985306dba1c5bc5309fb2c389b1c80b1fe79b79ed69f7042a0a")
     }
@@ -1260,54 +1315,25 @@ public machine reconstruct_evaluators(
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    let cache_open: |stamp_lib|::SeedCacheOutcome = |stamp_lib|::seed_cache_open();
-    transition cache_open {
-        |stamp_lib|::SeedCacheOutcome::Failed -> false,
-        |stamp_lib|::SeedCacheOutcome::Ok { cache } -> blocks? run_reconstruction(repo_root, work_directory, timeout_seconds, move cache)
-    }
-
-    machine run_reconstruction(
-        repo_root: @[u8],
-        work_directory: @[u8],
-        timeout_seconds: u64,
-        cache: |stamp_lib|::SeedCache
-    ) -> bool8
-        blocks?
-        terminates?
-        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort {
-        transition |buffer_lib|::buffer_open(65536u64) {
-            |buffer_lib|::BufferOpenOutcome::Failed -> {
-                |stamp_lib|::seed_cache_close(move cache);
-                false
-            },
-            |buffer_lib|::BufferOpenOutcome::Ok { buffer as beta_source } -> {
-                transition |buffer_lib|::buffer_open(16384u64) {
-                    |buffer_lib|::BufferOpenOutcome::Failed -> {
-                        |buffer_lib|::buffer_close(move beta_source);
-                        |stamp_lib|::seed_cache_close(move cache);
-                        false
-                    },
-                    |buffer_lib|::BufferOpenOutcome::Ok { buffer as beta_tape } -> {
-                        transition |buffer_lib|::buffer_open(65536u64) {
-                            |buffer_lib|::BufferOpenOutcome::Failed -> {
-                                |buffer_lib|::buffer_close(move beta_tape);
-                                |buffer_lib|::buffer_close(move beta_source);
-                                |stamp_lib|::seed_cache_close(move cache);
-                                false
-                            },
-                            |buffer_lib|::BufferOpenOutcome::Ok { buffer as gamma_source } -> {
-                                blocks? check_and_build_stages(
-                                    repo_root,
-                                    work_directory,
-                                    timeout_seconds,
-                                    move cache,
-                                    move beta_source,
-                                    move beta_tape,
-                                    move gamma_source
-                                )
-                            }
+    transition |buffer_lib|::buffer_open(65536u64) {
+        |buffer_lib|::BufferOpenOutcome::Failed -> {
+            false
+        },
+        |buffer_lib|::BufferOpenOutcome::Ok { buffer as beta_source } -> {
+            transition |buffer_lib|::buffer_open(16384u64) {
+                |buffer_lib|::BufferOpenOutcome::Failed -> {
+                    |buffer_lib|::buffer_close(move beta_source);
+                    false
+                },
+                |buffer_lib|::BufferOpenOutcome::Ok { buffer as beta_tape } -> {
+                    transition |buffer_lib|::buffer_open(65536u64) {
+                        |buffer_lib|::BufferOpenOutcome::Failed -> {
+                            |buffer_lib|::buffer_close(move beta_tape);
+                            |buffer_lib|::buffer_close(move beta_source);
+                            false
+                        },
+                        |buffer_lib|::BufferOpenOutcome::Ok { buffer as gamma_source } -> {
+                            blocks? check_and_build_stages(repo_root, work_directory, timeout_seconds, move beta_source, move beta_tape, move gamma_source)
                         }
                     }
                 }
@@ -1319,7 +1345,6 @@ public machine reconstruct_evaluators(
         repo_root: @[u8],
         work_directory: @[u8],
         timeout_seconds: u64,
-        cache: |stamp_lib|::SeedCache,
         beta_source: |buffer_lib|::ByteBuffer,
         beta_tape: |buffer_lib|::ByteBuffer,
         gamma_source: |buffer_lib|::ByteBuffer
@@ -1341,7 +1366,6 @@ public machine reconstruct_evaluators(
                 |buffer_lib|::buffer_close(move kept_bs);
                 |buffer_lib|::buffer_close(move beta_tape);
                 |buffer_lib|::buffer_close(move gamma_source);
-                |stamp_lib|::seed_cache_close(move cache);
                 false
             },
             |source_lib|::ReadFileOutcome::Ok { buffer as verified_bs } -> {
@@ -1357,7 +1381,6 @@ public machine reconstruct_evaluators(
                         |buffer_lib|::buffer_close(move kept_bt);
                         |buffer_lib|::buffer_close(move verified_bs);
                         |buffer_lib|::buffer_close(move gamma_source);
-                        |stamp_lib|::seed_cache_close(move cache);
                         false
                     },
                     |source_lib|::ReadFileOutcome::Ok { buffer as verified_bt } -> {
@@ -1373,7 +1396,6 @@ public machine reconstruct_evaluators(
                                 |buffer_lib|::buffer_close(move kept_gs);
                                 |buffer_lib|::buffer_close(move verified_bt);
                                 |buffer_lib|::buffer_close(move verified_bs);
-                                |stamp_lib|::seed_cache_close(move cache);
                                 false
                             },
                             |source_lib|::ReadFileOutcome::Ok { buffer as verified_gs } -> {
@@ -1381,7 +1403,6 @@ public machine reconstruct_evaluators(
                                     repo_root,
                                     work_directory,
                                     timeout_seconds,
-                                    move cache,
                                     move verified_bs,
                                     move verified_bt,
                                     move verified_gs
@@ -1453,7 +1474,6 @@ public machine reconstruct_evaluators(
         repo_root: @[u8],
         work_directory: @[u8],
         timeout_seconds: u64,
-        cache: |stamp_lib|::SeedCache,
         beta_source: |buffer_lib|::ByteBuffer,
         beta_tape: |buffer_lib|::ByteBuffer,
         gamma_source: |buffer_lib|::ByteBuffer
@@ -1463,7 +1483,17 @@ public machine reconstruct_evaluators(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        let ok_chain: bool8 = blocks? prepare_beta_seed_path(repo_root, work_directory, timeout_seconds, move cache, @beta_source, @beta_tape, @gamma_source);
+        let bs: @[u8] = |pages|::as_slice::<u8>(@beta_source.run);
+        let bt: @[u8] = |pages|::as_slice::<u8>(@beta_tape.run);
+        let gs: @[u8] = |pages|::as_slice::<u8>(@gamma_source.run);
+        let ok_chain: bool8 = beta_source.length <= bs.length && beta_tape.length <= bt.length && gamma_source.length <= gs.length && blocks? rebuild(
+            repo_root,
+            work_directory,
+            timeout_seconds,
+            @bs[0..beta_source.length],
+            @bt[0..beta_tape.length],
+            @gs[0..gamma_source.length]
+        );
         |buffer_lib|::buffer_close(move gamma_source);
         |buffer_lib|::buffer_close(move beta_tape);
         |buffer_lib|::buffer_close(move beta_source);
@@ -1499,421 +1529,66 @@ public machine reconstruct_evaluators(
         }
     }
 
-    machine prepare_beta_seed_path(
-        repo_root: @[u8],
-        work_directory: @[u8],
-        timeout_seconds: u64,
-        cache: |stamp_lib|::SeedCache,
-        beta_source: @|buffer_lib|::ByteBuffer,
-        beta_tape: @|buffer_lib|::ByteBuffer,
-        gamma_source: @|buffer_lib|::ByteBuffer
+    machine rebuild(
+        root: @[u8],
+        work: @[u8],
+        seconds: u64,
+        source: @[u8],
+        admitted: @[u8],
+        evaluator: @[u8]
     ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition open_joined_work_path(work_directory, "beta-seed") {
-            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                |buffer_lib|::buffer_close(move kept);
-                |stamp_lib|::seed_cache_close(move cache);
-                false
-            },
-            |buffer_lib|::BufferGrowOutcome::Ok { buffer as path_beta_seed } -> {
-                let ok: bool8 = blocks? prepare_beta_path(
-                    repo_root,
-                    work_directory,
-                    timeout_seconds,
-                    move cache,
-                    beta_source,
-                    beta_tape,
-                    gamma_source,
-                    @path_beta_seed
-                );
-                |buffer_lib|::buffer_close(move path_beta_seed);
-                ok
-            }
-        }
-    }
-
-    machine prepare_beta_path(
-        repo_root: @[u8],
-        work_directory: @[u8],
-        timeout_seconds: u64,
-        cache: |stamp_lib|::SeedCache,
-        beta_source: @|buffer_lib|::ByteBuffer,
-        beta_tape: @|buffer_lib|::ByteBuffer,
-        gamma_source: @|buffer_lib|::ByteBuffer,
-        path_beta_seed: @|buffer_lib|::ByteBuffer
-    ) -> bool8
-        blocks?
-        terminates?
-        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort {
-        transition open_joined_work_path(work_directory, "beta") {
-            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                |buffer_lib|::buffer_close(move kept);
-                |stamp_lib|::seed_cache_close(move cache);
-                false
-            },
-            |buffer_lib|::BufferGrowOutcome::Ok { buffer as path_beta } -> {
-                let ok: bool8 = blocks? prepare_reference_path(
-                    repo_root,
-                    work_directory,
-                    timeout_seconds,
-                    move cache,
-                    beta_source,
-                    beta_tape,
-                    gamma_source,
-                    path_beta_seed,
-                    @path_beta
-                );
-                |buffer_lib|::buffer_close(move path_beta);
-                ok
-            }
-        }
-    }
-
-    machine prepare_reference_path(
-        repo_root: @[u8],
-        work_directory: @[u8],
-        timeout_seconds: u64,
-        cache: |stamp_lib|::SeedCache,
-        beta_source: @|buffer_lib|::ByteBuffer,
-        beta_tape: @|buffer_lib|::ByteBuffer,
-        gamma_source: @|buffer_lib|::ByteBuffer,
-        path_beta_seed: @|buffer_lib|::ByteBuffer,
-        path_beta: @|buffer_lib|::ByteBuffer
-    ) -> bool8
-        blocks?
-        terminates?
-        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort {
-        transition open_joined_work_path(work_directory, "reference") {
-            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                |buffer_lib|::buffer_close(move kept);
-                |stamp_lib|::seed_cache_close(move cache);
-                false
-            },
-            |buffer_lib|::BufferGrowOutcome::Ok { buffer as path_reference } -> {
-                let ok: bool8 = blocks? prepare_beta_tape_path(
-                    repo_root,
-                    work_directory,
-                    timeout_seconds,
-                    move cache,
-                    beta_source,
-                    beta_tape,
-                    gamma_source,
-                    path_beta_seed,
-                    path_beta,
-                    @path_reference
-                );
-                |buffer_lib|::buffer_close(move path_reference);
-                ok
-            }
-        }
-    }
-
-    machine prepare_beta_tape_path(
-        repo_root: @[u8],
-        work_directory: @[u8],
-        timeout_seconds: u64,
-        cache: |stamp_lib|::SeedCache,
-        beta_source: @|buffer_lib|::ByteBuffer,
-        beta_tape: @|buffer_lib|::ByteBuffer,
-        gamma_source: @|buffer_lib|::ByteBuffer,
-        path_beta_seed: @|buffer_lib|::ByteBuffer,
-        path_beta: @|buffer_lib|::ByteBuffer,
-        path_reference: @|buffer_lib|::ByteBuffer
-    ) -> bool8
-        blocks?
-        terminates?
-        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort {
-        transition open_joined_work_path(work_directory, "beta.tape") {
-            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                |buffer_lib|::buffer_close(move kept);
-                |stamp_lib|::seed_cache_close(move cache);
-                false
-            },
-            |buffer_lib|::BufferGrowOutcome::Ok { buffer as path_beta_tape } -> {
-                let ok: bool8 = blocks? prepare_gamma_tape_path(
-                    repo_root,
-                    work_directory,
-                    timeout_seconds,
-                    move cache,
-                    beta_source,
-                    beta_tape,
-                    gamma_source,
-                    path_beta_seed,
-                    path_beta,
-                    path_reference,
-                    @path_beta_tape
-                );
-                |buffer_lib|::buffer_close(move path_beta_tape);
-                ok
-            }
-        }
-    }
-
-    machine prepare_gamma_tape_path(
-        repo_root: @[u8],
-        work_directory: @[u8],
-        timeout_seconds: u64,
-        cache: |stamp_lib|::SeedCache,
-        beta_source: @|buffer_lib|::ByteBuffer,
-        beta_tape: @|buffer_lib|::ByteBuffer,
-        gamma_source: @|buffer_lib|::ByteBuffer,
-        path_beta_seed: @|buffer_lib|::ByteBuffer,
-        path_beta: @|buffer_lib|::ByteBuffer,
-        path_reference: @|buffer_lib|::ByteBuffer,
-        path_beta_tape: @|buffer_lib|::ByteBuffer
-    ) -> bool8
-        blocks?
-        terminates?
-        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort {
-        transition open_joined_work_path(work_directory, "gamma.tape") {
-            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
-                |buffer_lib|::buffer_close(move kept);
-                |stamp_lib|::seed_cache_close(move cache);
-                false
-            },
-            |buffer_lib|::BufferGrowOutcome::Ok { buffer as path_gamma_tape } -> {
-                let step_out: |stamp_lib|::StampOutcome = blocks? step_chain_paths(
-                    repo_root,
-                    timeout_seconds,
-                    move cache,
-                    beta_source,
-                    beta_tape,
-                    gamma_source,
-                    path_beta_seed,
-                    path_beta,
-                    path_reference,
-                    path_beta_tape,
-                    @path_gamma_tape
-                );
-                transition move step_out {
-                    |stamp_lib|::StampOutcome::Ok { cache as returned } -> {
-                        |stamp_lib|::seed_cache_close(move returned);
-                        |buffer_lib|::buffer_close(move path_gamma_tape);
-                        true
-                    },
-                    |stamp_lib|::StampOutcome::Failed { cache as returned } -> {
-                        |stamp_lib|::seed_cache_close(move returned);
-                        |buffer_lib|::buffer_close(move path_gamma_tape);
-                        false
-                    }
-                }
-            }
-        }
-    }
-
-    machine step_chain_paths(
-        repo_root: @[u8],
-        timeout_seconds: u64,
-        cache: |stamp_lib|::SeedCache,
-        beta_source: @|buffer_lib|::ByteBuffer,
-        beta_tape: @|buffer_lib|::ByteBuffer,
-        gamma_source: @|buffer_lib|::ByteBuffer,
-        path_beta_seed: @|buffer_lib|::ByteBuffer,
-        path_beta: @|buffer_lib|::ByteBuffer,
-        path_reference: @|buffer_lib|::ByteBuffer,
-        path_beta_tape: @|buffer_lib|::ByteBuffer,
-        path_gamma_tape: @|buffer_lib|::ByteBuffer
-    ) -> |stamp_lib|::StampOutcome
-        blocks?
-        terminates?
-        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort {
-        let beta_source_storage: @[u8] = |pages|::as_slice::<u8>(@beta_source.run);
-        let beta_tape_storage: @[u8] = |pages|::as_slice::<u8>(@beta_tape.run);
-        let gamma_source_storage: @[u8] = |pages|::as_slice::<u8>(@gamma_source.run);
-        let beta_seed_path_storage: @[u8] = |pages|::as_slice::<u8>(@path_beta_seed.run);
-        let beta_path_storage: @[u8] = |pages|::as_slice::<u8>(@path_beta.run);
-        let reference_path_storage: @[u8] = |pages|::as_slice::<u8>(@path_reference.run);
-        let beta_tape_path_storage: @[u8] = |pages|::as_slice::<u8>(@path_beta_tape.run);
-        let gamma_tape_path_storage: @[u8] = |pages|::as_slice::<u8>(@path_gamma_tape.run);
-        let lengths_valid: bool8 = beta_source.length <= beta_source_storage.length && beta_tape.length <= beta_tape_storage.length && gamma_source.length <= gamma_source_storage.length
-            && path_beta_seed.length <= beta_seed_path_storage.length && path_beta.length <= beta_path_storage.length && path_reference.length <= reference_path_storage.length
-            && path_beta_tape.length <= beta_tape_path_storage.length && path_gamma_tape.length <= gamma_tape_path_storage.length;
-        transition lengths_valid {
-            false -> |stamp_lib|::StampOutcome::Failed { cache: move cache },
-            true ->
-                blocks? run_beta_stage(
-                    repo_root,
-                    timeout_seconds,
-                    move cache,
-                    @beta_source_storage[0..beta_source.length],
-                    @beta_tape_storage[0..beta_tape.length],
-                    @gamma_source_storage[0..gamma_source.length],
-                    @beta_seed_path_storage[0..path_beta_seed.length],
-                    @beta_path_storage[0..path_beta.length],
-                    @reference_path_storage[0..path_reference.length],
-                    @beta_tape_path_storage[0..path_beta_tape.length],
-                    @gamma_tape_path_storage[0..path_gamma_tape.length]
-                )
-        }
-    }
-
-    machine run_beta_stage(
-        repo_root: @[u8],
-        timeout_seconds: u64,
-        cache: |stamp_lib|::SeedCache,
-        beta_source_slice: @[u8],
-        beta_tape_slice: @[u8],
-        gamma_source_slice: @[u8],
-        beta_seed_path: @[u8],
-        beta_path: @[u8],
-        reference_path: @[u8],
-        beta_tape_path: @[u8],
-        gamma_tape_path: @[u8]
-    ) -> |stamp_lib|::StampOutcome
-        blocks?
-        terminates?
-        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort {
-        transition blocks? |stamp_lib|::stamp_seed(repo_root, move cache, beta_tape_slice, beta_seed_path) {
-            |stamp_lib|::StampOutcome::Failed { cache as kept } -> |stamp_lib|::StampOutcome::Failed { cache: move kept },
-            |stamp_lib|::StampOutcome::Ok { cache as cache_after_beta_seed } -> {
-                let beta_run: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(beta_seed_path, beta_source_slice, timeout_seconds);
-                let beta_out_storage: @[u8] = |pages|::as_slice::<u8>(@beta_run.stdout_buffer.run);
-                let outcome: |stamp_lib|::StampOutcome = blocks? finish_beta_stage(
-                    repo_root,
-                    timeout_seconds,
-                    move cache_after_beta_seed,
-                    beta_run.ok && beta_run.exited && beta_run.exit_code == 0u32 && beta_run.stderr_buffer.length == 0u64,
-                    beta_run.stdout_buffer.length,
-                    beta_out_storage,
-                    beta_tape_slice,
-                    beta_path,
-                    gamma_source_slice,
-                    reference_path,
-                    beta_tape_path,
-                    gamma_tape_path
-                );
-                |process_lib|::process_run_result_close(move beta_run);
-                outcome
-            }
-        }
-    }
-
-    machine finish_beta_stage(
-        repo_root: @[u8],
-        timeout_seconds: u64,
-        cache: |stamp_lib|::SeedCache,
-        process_ok: bool8,
-        stdout_length: u64,
-        beta_out_storage: @[u8],
-        beta_tape_slice: @[u8],
-        beta_path: @[u8],
-        gamma_source_slice: @[u8],
-        reference_path: @[u8],
-        beta_tape_path: @[u8],
-        gamma_tape_path: @[u8]
-    ) -> |stamp_lib|::StampOutcome
-        blocks?
-        terminates?
-        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort {
-        transition process_ok && stdout_length <= beta_out_storage.length {
-            false -> |stamp_lib|::StampOutcome::Failed { cache: move cache },
+        let beta: |process_lib|::ProcessRunResult = blocks? execute_alpha(root, admitted, source, seconds);
+        let raw: @[u8] = |pages|::as_slice::<u8>(@beta.stdout_buffer.run);
+        let ok: bool8 = match beta.ok && beta.exited && beta.exit_code == 0u32 && beta.stderr_buffer.length == 0u64 && beta.stdout_buffer.length <= raw.length {
+            false -> false,
             true -> {
-                let beta_produced: @[u8] = @beta_out_storage[0..stdout_length];
-                transition |buffer_lib|::bytes_equal(beta_produced, beta_tape_slice) {
-                    false -> |stamp_lib|::StampOutcome::Failed { cache: move cache },
+                let produced: @[u8] = @raw[0..beta.stdout_buffer.length];
+                match |buffer_lib|::bytes_equal(produced, admitted) && blocks? publish(work, "beta.tape", produced) {
+                    false -> false,
                     true -> {
-                        let wrote_beta: bool8 = blocks? |source_lib|::write_host_file(beta_tape_path, beta_produced);
-                        transition wrote_beta {
-                            false -> |stamp_lib|::StampOutcome::Failed { cache: move cache },
-                            true ->
-                                blocks? run_gamma_stage(
-                                    repo_root,
-                                    timeout_seconds,
-                                    move cache,
-                                    beta_produced,
-                                    beta_path,
-                                    gamma_source_slice,
-                                    reference_path,
-                                    gamma_tape_path
-                                )
-                        }
+                        let gamma: |process_lib|::ProcessRunResult = blocks? execute_alpha(root, produced, evaluator, seconds);
+                        let bytes: @[u8] = |pages|::as_slice::<u8>(@gamma.stdout_buffer.run);
+                        let valid: bool8 = gamma.ok && gamma.exited && gamma.exit_code == 0u32 && gamma.stderr_buffer.length == 0u64 && gamma.stdout_buffer.length <= bytes.length
+                            && gamma_tape_matches(@bytes[0..gamma.stdout_buffer.length]) && blocks? publish(
+                            work,
+                            "gamma.tape",
+                            @bytes[0..gamma.stdout_buffer.length]
+                        );
+                        |process_lib|::process_run_result_close(move gamma);
+                        valid
                     }
                 }
             }
-        }
+        };
+        |process_lib|::process_run_result_close(move beta);
+        ok
     }
 
-    machine run_gamma_stage(
-        repo_root: @[u8],
-        timeout_seconds: u64,
-        cache: |stamp_lib|::SeedCache,
-        beta_produced: @[u8],
-        beta_path: @[u8],
-        gamma_source_slice: @[u8],
-        reference_path: @[u8],
-        gamma_tape_path: @[u8]
-    ) -> |stamp_lib|::StampOutcome
+    machine publish(
+        work: @[u8],
+        name: @[u8],
+        tape: @[u8]
+    ) -> bool8
         blocks?
         terminates?
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition blocks? |stamp_lib|::stamp_seed(repo_root, move cache, beta_produced, beta_path) {
-            |stamp_lib|::StampOutcome::Failed { cache as kept } -> |stamp_lib|::StampOutcome::Failed { cache: move kept },
-            |stamp_lib|::StampOutcome::Ok { cache as cache_after_beta } -> {
-                let gamma_run: |process_lib|::ProcessRunResult = blocks? |process_lib|::execute_binary(beta_path, gamma_source_slice, timeout_seconds);
-                let gamma_out_storage: @[u8] = |pages|::as_slice::<u8>(@gamma_run.stdout_buffer.run);
-                let outcome: |stamp_lib|::StampOutcome = blocks? finish_gamma_stage(
-                    repo_root,
-                    move cache_after_beta,
-                    gamma_run.ok && gamma_run.exited && gamma_run.exit_code == 0u32 && gamma_run.stderr_buffer.length == 0u64,
-                    gamma_run.stdout_buffer.length,
-                    gamma_out_storage,
-                    reference_path,
-                    gamma_tape_path
-                );
-                |process_lib|::process_run_result_close(move gamma_run);
-                outcome
-            }
-        }
-    }
-
-    machine finish_gamma_stage(
-        repo_root: @[u8],
-        cache: |stamp_lib|::SeedCache,
-        process_ok: bool8,
-        stdout_length: u64,
-        gamma_out_storage: @[u8],
-        reference_path: @[u8],
-        gamma_tape_path: @[u8]
-    ) -> |stamp_lib|::StampOutcome
-        blocks?
-        terminates?
-        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |launch_auth|::ProgramLaunch + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
-        crashes? Trap
-        crashes? Abort {
-        transition process_ok && stdout_length <= gamma_out_storage.length {
-            false -> |stamp_lib|::StampOutcome::Failed { cache: move cache },
-            true -> {
-                let gamma_produced: @[u8] = @gamma_out_storage[0..stdout_length];
-                transition gamma_tape_matches(gamma_produced) {
-                    false -> |stamp_lib|::StampOutcome::Failed { cache: move cache },
-                    true -> {
-                        let wrote_gamma: bool8 = blocks? |source_lib|::write_host_file(gamma_tape_path, gamma_produced);
-                        transition wrote_gamma {
-                            false -> |stamp_lib|::StampOutcome::Failed { cache: move cache },
-                            true -> blocks? |stamp_lib|::stamp_seed(repo_root, move cache, gamma_produced, reference_path)
-                        }
-                    }
-                }
+        transition open_joined_work_path(work, name) {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer } -> {
+                |buffer_lib|::buffer_close(move buffer);
+                false
+            },
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer } -> {
+                let path: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
+                let wrote: bool8 = buffer.length <= path.length && blocks? |source_lib|::write_host_file(@path[0..buffer.length], tape);
+                |buffer_lib|::buffer_close(move buffer);
+                wrote
             }
         }
     }

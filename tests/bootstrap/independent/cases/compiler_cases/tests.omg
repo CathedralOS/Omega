@@ -1,4 +1,4 @@
-use alpha_stamp.omg as stamp_mod;
+use alpha_seed.omg as seed_mod;
 use buffer.omg as buffer_lib;
 use packages_json_syntax.omg as pj;
 use runner.omg as run;
@@ -169,7 +169,7 @@ public machine test_buffer_grow_and_sha256()
     };
 
     mutable hex_abc: [u8; 64];
-    require_true(|stamp_mod|::compute_sha256_hex("abc", @mutable hex_abc));
+    require_true(|seed_mod|::compute_sha256_hex("abc", @mutable hex_abc));
     require_true(|buffer_lib|::bytes_equal(@hex_abc[..], "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"));
 
     let decl_src: @[u8] = "const A:u8=1;\npublic data Carrier [copy] {\n  x: u8;\n}\nconst B:u8=2;\n";

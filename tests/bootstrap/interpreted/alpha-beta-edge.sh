@@ -1,17 +1,7 @@
 #!/usr/bin/env sh
 # Local trust check for the host's Alpha seed, end to end:
-#   provenance  - the committed binary re-derives from the committed source
-#                 (macOS arm64: clang rebuild modulo the OS-imposed code
-#                 signature and the fields it inflates — UUID payload,
-#                 LC_CODE_SIGNATURE pointers, __LINKEDIT sizes; Windows x64:
-#                 the committed forge re-emits the
-#                 audited .hex listing — checkable on any host with the built
-#                 xtask binary;
-#                 Linux x86-64: GNU binutils re-serializes alpha_x64_linux.s
-#                 into a byte-parity clone of the committed ELF);
-#   container   - both audited seeds parse as native executables and the
-#                 recorded stamping hole is the tape section's raw extent —
-#                 checked by the Omega container verifier;
+#   provenance  - reproduce the three seeds from their audited sources
+#   container   - validate each immutable native image and its identity
 #   behavior    - it realizes SEMANTICS.md (conformance.sh, every opcode + edge);
 #   reconstruction - the VM reproduces the admitted Beta compiler tape.
 # Run after touching a seed; this is the per-platform acceptance gate.
@@ -45,65 +35,39 @@ if [ "$ALPHA_VERIFY_MODE" = full ]; then
   # claiming provenance evidence that no host toolchain produced.
   provenance_ran=0
   provenance_skipped=0
-  case "$(uname -s)-$(uname -m)" in
-    Darwin-arm64)
-      ALPHA_DEVELOPER_DIR=$(xcode-select -p 2>/dev/null || true)
-      ALPHA_CLANG=$ALPHA_DEVELOPER_DIR/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang
-      ALPHA_SDK=$ALPHA_DEVELOPER_DIR/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk
-      if [ ! -x "$ALPHA_CLANG" ] || [ ! -d "$ALPHA_SDK" ]; then
-        ALPHA_CLANG=$(xcrun --find clang 2>/dev/null || true)
-        ALPHA_SDK=$(xcrun --show-sdk-path 2>/dev/null || true)
-      fi
-      # Modern dyld refuses a Mach-O image with no LC_UUID, so the audited
-      # container carries a real load command whose nondeterministic UUID
-      # payload is zeroed; the compare below masks exactly the fields the
-      # signature inflates (UUID payload, LC_CODE_SIGNATURE pointers,
-      # __LINKEDIT sizes) after codesign removal, so an unsigned rebuild must
-      # match everything else byte-for-byte.
-      if [ -x "$ALPHA_CLANG" ] && [ -d "$ALPHA_SDK" ]; then
-        provenance_ran=$((provenance_ran + 1))
-        CONTAINER_BIN=$(ensure_bootstrap_tool container "$OMEGA_REPO_ROOT/tests/bootstrap/interpreted/alpha/container") || exit $?
-        TMP=$(mktemp -d)
-        if "$ALPHA_CLANG" -arch arm64 -isysroot "$ALPHA_SDK" \
-            -o "$TMP/rebuilt" "$OMEGA_PATH_ALPHA/alpha_arm64_macos.s" 2>"$TMP/err"; then
-          cp "$OMEGA_PATH_ALPHA/$ALPHA_SEED" "$TMP/committed"
-          codesign --remove-signature "$TMP/rebuilt" "$TMP/committed" 2>/dev/null
-          "$CONTAINER_BIN" --normalize-macho "$TMP/rebuilt" "$TMP/committed" 2>"$TMP/norm_err"
-          if cmp -s "$TMP/rebuilt" "$TMP/committed"; then
-            echo "provenance ✓ — $ALPHA_SEED reproduces from alpha_arm64_macos.s (modulo signature-coupled fields)"
-          else
-            echo "provenance FAIL — committed binary differs from a rebuild of its source"; rc=1
-          fi
-        else
-          echo "provenance FAIL — rebuild errored:"; sed 's/^/  /' "$TMP/err"; rc=1
-        fi
-        rm -rf "$TMP"
-      else
-        echo "provenance SKIP — selected Xcode/CommandLineTools clang or macOS SDK not found"
-        provenance_skipped=$((provenance_skipped + 1))
-      fi
-      unset ALPHA_DEVELOPER_DIR ALPHA_CLANG ALPHA_SDK
-      ;;
-    *)
-      # The selected seed is the Windows x64 container; its audited source is
-      # the annotated .hex listing and the committed forge re-emits it. That
-      # comparison needs only the built xtask binary, so it also runs on hosts
-      # (like this Linux checkout) where the container itself cannot execute.
-      if [ -x "$OMEGA_XTASK_BIN" ]; then
-        provenance_ran=$((provenance_ran + 1))
-        if bootstrap_xtask alpha-forge \
-            "$OMEGA_PATH_ALPHA/alpha_x64_windows.hex" --check \
-            "$OMEGA_PATH_ALPHA/alpha_x64_windows.exe"; then
-          echo "provenance ✓ — alpha_x64_windows.exe reproduces from alpha_x64_windows.hex (committed forge)"
-        else
-          echo "provenance FAIL — committed binary differs from a forge of its listing"; rc=1
-        fi
-      else
-        echo "provenance MANUAL — audit $ALPHA_SEED against its .hex listing (committed forge needs the built xtask binary)"
-        provenance_skipped=$((provenance_skipped + 1))
-      fi
-      ;;
-  esac
+  # LLVM emits a deterministic UUID and ad-hoc signature. The output
+  # basename is the signing identifier. Compare every byte on any host.
+  if command -v llvm-mc >/dev/null && command -v ld64.lld >/dev/null; then
+    provenance_ran=$((provenance_ran + 1))
+    TMP=$(mktemp -d)
+    if llvm-mc -triple=arm64-apple-macos11 -filetype=obj "$OMEGA_PATH_ALPHA/alpha_arm64_macos.s" -o "$TMP/mac.o" &&
+       ld64.lld -arch arm64 -platform_version macos 11.0 11.0 -adhoc_codesign -o "$TMP/alpha_arm64_macos" "$TMP/mac.o" "$OMEGA_REPO_ROOT/tools/bootstrap/alpha/libSystem.tbd" &&
+       cmp "$TMP/alpha_arm64_macos" "$OMEGA_PATH_ALPHA/alpha_arm64_macos"; then
+      echo "provenance ✓ — alpha_arm64_macos reproduces from alpha_arm64_macos.s"
+    else
+      echo "provenance FAIL — check llvm-mc and ld64.lld (LLVM 19.1.7)"
+      rc=1
+    fi
+    rm -rf "$TMP"
+  else
+    echo "provenance SKIP — LLVM llvm-mc or ld64.lld missing"
+    provenance_skipped=$((provenance_skipped + 1))
+  fi
+
+  # The Windows forge can also run on any host.
+  if [ -x "$OMEGA_XTASK_BIN" ]; then
+    provenance_ran=$((provenance_ran + 1))
+    if bootstrap_xtask alpha-forge \
+        "$OMEGA_PATH_ALPHA/alpha_x64_windows.hex" --check \
+        "$OMEGA_PATH_ALPHA/alpha_x64_windows.exe"; then
+      echo "provenance ✓ — alpha_x64_windows.exe reproduces from alpha_x64_windows.hex (committed forge)"
+    else
+      echo "provenance FAIL — committed binary differs from a forge of its listing"; rc=1
+    fi
+  else
+    echo "provenance MANUAL — audit $ALPHA_SEED against its .hex listing (committed forge needs the built xtask binary)"
+    provenance_skipped=$((provenance_skipped + 1))
+  fi
 
   # The third audited seed is a static ELF64 whose provenance is a byte-exact
   # GNU binutils rebuild of alpha_x64_linux.s (as --64 + ld -s --build-id=none).
@@ -133,7 +97,7 @@ fi
 
 # The container leg inspects the committed seeds' native structure, so it runs
 # on any host where the Omega compiler is available, including ones that cannot execute a seed.
-echo "--- container (both seeds' native structure) ---"
+echo "--- container (all three seeds' native structure) ---"
 if sh "$OMEGA_REPO_ROOT/tests/bootstrap/interpreted/alpha/container.sh"; then :; else rc=1; fi
 
 # Seed-execution legs need a host that can run an audited Alpha container

@@ -81,7 +81,7 @@ machine put_u32_be(
 // Synthetic minimal PE32+ image (2048 bytes):
 // - headers 0..0x200
 // - .text section: VA 0x1000, raw 0x200..0x400 (contains kernel32 import table & entry at 0x1000)
-// - .tape section: VA 0x2000, raw 0x400..0x420 (32-byte hole)
+// - .tape section: VA 0x2000, raw 0x400..0x420 (32 bytes)
 machine build_synthetic_pe(
     buf: @mutable [u8; 2048]
 )
@@ -144,99 +144,21 @@ machine build_synthetic_pe(
     write_bytes_at(@mutable buf[..], 0x30Eu64, "AddVectoredExceptionHandler\x00");
 }
 
-public machine test_pe_container_and_hole_checks()
+public machine test_pe_rejects_embedded_tapes()
     satisfies ContainerTests::run
     crashes? Trap {
     mutable pristine: [u8; 2048];
     build_synthetic_pe(@mutable pristine);
-    let empty_tape: [u8; 0] = [];
-    match |container_parser|::validate_container(
-            @pristine[..],
-            |container_parser|::ContainerFormat::Pe,
-            0x400u64,
-            32u64,
-            28u64,
-            false,
-            false,
-            @empty_tape[..],
-            false,
-            @empty_tape[..]
-        ) {
-        |container_parser|::CheckOutcome::Ok { stamped_length } -> require_true(stamped_length == 0u64),
-        _ -> {
-            crash Trap;
-        }
-    };
-
-    // Stamp "abc" into a copy and verify --stamped --tape --pristine
-    mutable stamped: [u8; 2048];
-    build_synthetic_pe(@mutable stamped);
-    |byte_obs|::store_u32_le(@mutable stamped[..], 0x400u64, 3u32);
-    write_bytes_at(@mutable stamped[..], 0x404u64, "abc");
-    match |container_parser|::validate_container(
-            @stamped[..],
-            |container_parser|::ContainerFormat::Pe,
-            0x400u64,
-            32u64,
-            28u64,
-            true,
-            true,
-            "abc",
-            true,
-            @pristine[..]
-        ) {
-        |container_parser|::CheckOutcome::Ok { stamped_length } -> require_true(stamped_length == 3u64),
-        _ -> {
-            crash Trap;
-        }
-    };
-
-    // Mutate outside the hole -> PristineOutsideHoleChanged
-    stamped[0x200u64] = 0xAAu8;
-    match |container_parser|::validate_container(
-            @stamped[..],
-            |container_parser|::ContainerFormat::Pe,
-            0x400u64,
-            32u64,
-            28u64,
-            true,
-            true,
-            "abc",
-            true,
-            @pristine[..]
-        ) {
-        |container_parser|::CheckOutcome::PristineOutsideHoleChanged -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
-
-    // Non-zero byte in pristine hole -> PristineHoleNonZero
-    pristine[0x410u64] = 1u8;
-    match |container_parser|::validate_container(
-            @pristine[..],
-            |container_parser|::ContainerFormat::Pe,
-            0x400u64,
-            32u64,
-            28u64,
-            false,
-            false,
-            @empty_tape[..],
-            false,
-            @empty_tape[..]
-        ) {
-        |container_parser|::CheckOutcome::PristineHoleNonZero -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
+    require_true(!|container_parser|::validate_container(@pristine[..], |container_parser|::ContainerFormat::Pe));
+    write_bytes_at(@mutable pristine[..], s0 + 40u64, ".data");
+    require_true(|container_parser|::validate_container(@pristine[..], |container_parser|::ContainerFormat::Pe));
 }
 
 public machine test_elf_and_macho_and_normalize()
     satisfies ContainerTests::run
     crashes? Trap {
     // Minimal ELF64 (1024 bytes):
-    // phdr at 64 (56 bytes), shstrtab at 128, shdr at 192 (2 * 64 = 128 bytes), .tape at 512 (32 bytes)
+    // phdr at 64 (56 bytes), shstrtab at 128, shdr at 192 (2 * 64 = 128 bytes), .data at 512 (32 bytes)
     mutable elf: [u8; 1024];
     write_bytes_at(@mutable elf[..], 0u64, "\x7fELF");
     elf[4] = |container_parser|::ELFCLASS64;
@@ -260,37 +182,21 @@ public machine test_elf_and_macho_and_normalize()
     |byte_obs|::store_u64_le(@mutable elf[..], 96u64, 1024u64);
     |byte_obs|::store_u64_le(@mutable elf[..], 104u64, 1024u64);
 
-    // shstrtab at 128: "\0.shstrtab\0.tape\0"
-    write_bytes_at(@mutable elf[..], 128u64, "\x00.shstrtab\x00.tape\x00");
+    // shstrtab at 128: "\0.shstrtab\0.data\0"
+    write_bytes_at(@mutable elf[..], 128u64, "\x00.shstrtab\x00.data\x00");
     // shdr 0: .shstrtab
     |byte_obs|::store_u32_le(@mutable elf[..], 192u64, 1u32);
     |byte_obs|::store_u64_le(@mutable elf[..], 192u64 + 0x18u64, 128u64);
     |byte_obs|::store_u64_le(@mutable elf[..], 192u64 + 0x20u64, 17u64);
-    // shdr 1: .tape at 512, size 32
+    // shdr 1: .data at 512, size 32
     |byte_obs|::store_u32_le(@mutable elf[..], 256u64, 11u32);
     |byte_obs|::store_u64_le(@mutable elf[..], 256u64 + 0x18u64, 512u64);
     |byte_obs|::store_u64_le(@mutable elf[..], 256u64 + 0x20u64, 32u64);
 
     let empty_tape: [u8; 0] = [];
-    match |container_parser|::validate_container(
-            @elf[..],
-            |container_parser|::ContainerFormat::Elf,
-            512u64,
-            32u64,
-            28u64,
-            false,
-            false,
-            @empty_tape[..],
-            false,
-            @empty_tape[..]
-        ) {
-        |container_parser|::CheckOutcome::Ok { .. } -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
+    require_true(|container_parser|::validate_container(@elf[..], |container_parser|::ContainerFormat::Elf));
 
-    // Minimal Mach-O arm64 (1024 bytes) with __TEXT/__text, __tape, zerofill, LC_MAIN, LC_UUID, LC_CODE_SIGNATURE, LC_LOAD_DYLIB, __LINKEDIT
+    // Minimal Mach-O arm64 (1024 bytes) with __TEXT/__text, __data, zerofill, LC_MAIN, LC_UUID, LC_CODE_SIGNATURE, LC_LOAD_DYLIB, __LINKEDIT
     mutable macho: [u8; 1024];
     |byte_obs|::store_u32_le(@mutable macho[..], 0u64, |container_parser|::MACHO_MAGIC_64);
     |byte_obs|::store_u32_le(@mutable macho[..], 4u64, |container_parser|::CPU_TYPE_ARM64);
@@ -317,8 +223,8 @@ public machine test_elf_and_macho_and_normalize()
     |byte_obs|::store_u64_le(@mutable macho[..], 144u64, 32u64);
     |byte_obs|::store_u32_le(@mutable macho[..], 152u64, 600u32);
     |byte_obs|::store_u32_le(@mutable macho[..], 168u64, |container_parser|::S_ATTR_PURE_INSTRUCTIONS);
-    // sec 1: __tape at offset 700, span 32
-    write_bytes_at(@mutable macho[..], 184u64, "__tape");
+    // sec 1: __data at offset 700, span 32
+    write_bytes_at(@mutable macho[..], 184u64, "__data");
     |byte_obs|::store_u64_le(@mutable macho[..], 224u64, 32u64);
     |byte_obs|::store_u32_le(@mutable macho[..], 232u64, 700u32);
     // sec 2: __bss zerofill
@@ -356,23 +262,7 @@ public machine test_elf_and_macho_and_normalize()
     |byte_obs|::store_u32_le(@mutable macho[..], 488u64, 16u32);
     write_bytes_at(@mutable macho[..], 496u64, "/usr/lib/libSystem.B.dylib\x00");
 
-    match |container_parser|::validate_container(
-            @macho[..],
-            |container_parser|::ContainerFormat::MachO,
-            700u64,
-            32u64,
-            28u64,
-            false,
-            false,
-            @empty_tape[..],
-            false,
-            @empty_tape[..]
-        ) {
-        |container_parser|::CheckOutcome::Ok { .. } -> {},
-        _ -> {
-            crash Trap;
-        }
-    };
+    require_true(|container_parser|::validate_container(@macho[..], |container_parser|::ContainerFormat::MachO));
 
     require_true(|container_parser|::normalize_macho_in_place(@mutable macho[..]));
     require_true(macho[448] == 0u8 && macho[463] == 0u8);

@@ -41,9 +41,8 @@ The compiler accepts mnemonic opcodes, lowercase hex registers `rH`/`rHH`,
 `0x`-prefixed lowercase 64-bit hex words, numeric address assertions, comments,
 and 64-bit `dw` data words. It compiles in one pass using a mnemonic table with
 NUL-terminated operand-width strings and bounded source/output pointers in high
-registers. It emits raw tapes only, not native executables; local build scripts
-stamp the emitted tape into a native Alpha seed because the seeds do not yet
-load external tape files directly.
+registers. It emits raw tapes. Build scripts stream each tape to the
+unchanged Alpha seed, followed by the program's input.
 
 The minimized compiler validates source bytes while reading, bounds all pointers
 explicitly, shares one hex parser, checks every address assertion against the

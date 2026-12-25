@@ -2,7 +2,7 @@
 
 ## Construction status
 
-[Cold construction measurements](current-construction.md) cover the 2,871,416-byte Epsilon source. The native constructor passes both controls. The pure Alpha route stops at the tape size check. The smaller constructors below are historical results.
+[Cold construction measurements](current-construction.md) cover the 2,852,010-byte Epsilon source. The pure Alpha and native constructors agree on the accepted package and the undeclared-name refusal. The smaller constructors below are historical results.
 
 Follow the [current bootstrap route](../../../bootstrap/README.md) to see what each stage runs. The regular Omega compiler still needs Alpha emission through its shared pipeline. Self-rebuilds of the retired program below are historical measurements.
 
@@ -388,7 +388,7 @@ capacity limit in the independent Epsilon model.
 | Gamma route | What completed on the real bootstrap compiler | What limits the route |
 | --- | --- | --- |
 | Interpreter | Ran the Alpha-produced 26,354,274-byte constructor. It compiled a 111-byte Omega package into a 22-byte tape that exited 42 on the seed. | Source and nesting fit. The 305-unit application remains open on this interpreter. |
-| Compile to Alpha | Built the complete historical constructor on Alpha. Its 12,074,120-byte tape compiled the tiny package (22 bytes) and linked wire decoder (1,607 bytes). Both programs exited 42 on the seed. The newer constructor matched its Linux peer on the tiny package. [Cold build](compiled-alpha.md#building-the-packed-constructor-entirely-on-alpha) · [Linux comparison](compiled-alpha.md#comparing-the-same-constructor-on-alpha-and-linux) | Packing adds 8,233 authored bytes to the Gamma compiler (23.5%). The seed runs a 340-byte decoder. The 305-unit application still needs a successful run. |
+| Compile to Alpha | The [cold route](current-construction.md) runs the complete constructor directly as raw instructions on the seed. | The compiler has a 128 MiB output buffer. The full CLI self-rebuild remains open. |
 | Compile to Linux | Built the constructor and used it to compile the wire decoder to a 1,607-byte Alpha tape. The tape exited 42 on the seed. | The full-product run at `6e2b05e9599` crossed 24 GiB before writing a result. Reusing temporary pairs has since cut peak memory for building the constructor from 4.44 to 1.61 GiB. The full-product run is still open. |
 
 With Linux Gamma and a Linux constructor, the Alpha and Linux hosts for the
@@ -443,9 +443,9 @@ interpreter for its final constructor. [Gamma source audit](source-audit.md) · 
 
 At `b491e657def` the Epsilon compiler releases state locals earlier.
 Just the 325,180 decimal literals and 301,689 single-name bindings in this
-Gamma require 17,877,512 bytes with the present Alpha emitter. The seed
-accepts 16,777,212 bytes per tape. This limits the single-tape route even
-on an idle machine. The input to the original Gamma interpreter fits its
+Gamma required 17,877,512 bytes at that revision, exceeding the former
+16,777,212-byte limit. Streaming removed that limit.
+The input to the original Gamma interpreter fits its
 source, definition and nesting limits. On the earlier `bc71e8f4e89` Gamma
 it correctly rejected a one-byte-short 305-unit request. The interpreter
 and native executable both returned `00 03 00 00 00`. [Alpha emission costs](source-audit.md#why-the-full-constructor-changes-the-host-choice)

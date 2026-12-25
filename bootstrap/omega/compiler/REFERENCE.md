@@ -6,7 +6,7 @@ This document summarizes the current architecture, module layout, wire boundary,
 
 ## Role and trust boundary
 
-Omega-in-Epsilon compiles the [documented Omega bootstrap subset](../SUBSET.md) directly to raw **Alpha** bytecode tapes (`AlphaBootstrapV5`).
+Omega-in-Epsilon compiles the [documented Omega bootstrap subset](../SUBSET.md) directly to raw **Alpha** bytecode tapes (`AlphaBootstrapV6`).
 
 - **Check-light sound lowering:** Omega-in-Epsilon parses unmodified Omega contracts and annotations (`requires`, `ensures`, `terminates`, domain qualifications, mathematical `let` definitions) without duplicating static proof, bounds, arithmetic-overflow, termination-ranking, or borrow/aliasing checkers. Full static verification is enforced by **Omega-in-Omega** (`source/`) and the Rust comparator (`source-rust/`).
 - **Fail closed on unsupported runtime constructs:** Supported runtime forms preserve their exact semantics in [`wiki/spec/`](../../../wiki/spec/). Unsupported runtime forms (such as `asm machine`, floating point, SIMD, generic instantiations, concurrency, or `Unsafe`) fail explicitly as `Incomplete`.
@@ -30,8 +30,8 @@ All `.epsilon` members listed in [omega_compiler.epsilon.sources](omega_compiler
 ## Request & target contract
 
 - **Request framing:** The [compiler request contract](../../../wiki/spec/build/compiler_request.md) defines the sealed OCREQ input boundary. The v2 construction entry interprets a ground application `build.omg`, resolves target-specific `ProgramEntry` and service providers (`Console::read_byte`, `Console::write_byte`, `ProcessExit::exit_process`), and compiles the selected Alpha target.
-- **Alpha target limits (`AlphaBootstrapV5`):**
-  - Maximum raw tape payload: **16,777,212 bytes** (plus 4-byte length header when stamped into an Alpha seed).
+- **Alpha target limits (`AlphaBootstrapV6`):**
+  - This emitter limits its own output to **16,777,212 bytes**. Alpha accepts a separate 64-bit length and a raw tape up to the VM memory extent.
   - Constant image buffer: **16,777,212 bytes** ([constant_arrays.epsilon](checking/storage/constant_arrays.epsilon)).
   - Maximum label fixups: **1,864,134** ([tape.epsilon](alpha/tape.epsilon)).
   - Direct storage window: `0x20000000`..`0x60000000` above the downward-growing stack rooted at `0x10000000`.

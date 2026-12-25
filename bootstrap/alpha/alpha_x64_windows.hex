@@ -3,21 +3,18 @@
 ; hand-authored; the historical forge resolved label arithmetic. The committed
 ; binary is audited directly against this listing.
 ;
-; The VM carries the program INSIDE itself: a .tape section is a big hole of zeros
-; (the "binary from god" + a memcpy'd program). On startup the VM copies the embedded
-; tape into VM memory and runs it; stdin/stdout are then purely the program's own I/O.
-; To "build" a program you copy this exe and memcpy the program's bytes into the hole
-; (4-byte LE length, then the bytes), up to the hole's size.
+; Read the little-endian u64 length and exactly that many program bytes
+; before dispatch. The remaining stdin is guest input.
 ; getbyte/putbyte are self-aligning native subroutines wrapping ReadFile/WriteFile.
 ;   rsi=pc ptr  rdi=mem base (VirtualAlloc result)  rbx=&vregs (0x140003000)
 ;   r12=sp  r13=MEMSIZE  r14=MEMSIZE-8 (callee-saved: survive kernel32 calls)
 ;   vregs occupy RVAs 3000..37ff; private scratch follows in the same page:
 ;   stdin_h 3800, stdout_h 3808, io_byte 3810, count 3818, mem_base 3820,
 ;   ro_chunk_0 3828, ro_chunk_1 3830 (no memory in image).
-;   AlphaBootstrapV5: 128 GiB memory reserved at startup (VirtualAlloc MEM_RESERVE)
+;   AlphaBootstrapV6: 128 GiB memory reserved at startup (VirtualAlloc MEM_RESERVE)
 ;   and demand-committed in 1 MiB zeroed chunks by veh_handler so startup requires
 ;   no 128 GiB upfront commit charge; unchanged stack origin 0x10000000.
-;   Sections: .text 0x1000, .rdata 0x2000 (imports), .data 0x3000, .tape 0x4000.
+;   Sections: .text 0x1000, .rdata 0x2000 (imports), .data 0x3000.
 ; ===========================================================================
 
 ; --- DOS header ---
@@ -27,7 +24,7 @@
 ; --- PE signature + COFF ---
 50 45 00 00
 64 86
-04 00
+03 00
 00 00 00 00
 00 00 00 00
 00 00 00 00
@@ -49,7 +46,7 @@ F0 00
 00 00 00 00
 06 00 00 00
 00 00 00 00
-00 40 00 01              ; SizeOfImage = 0x1004000 (image ends past .tape hole)
+00 40 00 00              ; SizeOfImage = 0x4000
 00 02 00 00              ; SizeOfHeaders
 00 00 00 00
 03 00
@@ -91,14 +88,6 @@ z24
 00 00 00 00 00 00 00 00
 00 00 00 00
 80 00 00 C0
-2E 74 61 70 65 00 00 00          ; .tape — the embedded-program hole
-00 00 00 01                      ; VirtualSize  0x1000000 (16 MiB including length)
-00 40 00 00                      ; VirtualAddress 0x4000
-00 00 00 01                      ; SizeOfRawData 0x1000000
-00 14 00 00                      ; PointerToRawData 0x1400
-00 00 00 00 00 00 00 00
-00 00 00 00
-40 00 00 40                      ; initialized data, read
 .pad 0x200
 
 ; ===================== .text (RVA 0x1000) =====================
@@ -133,24 +122,27 @@ B9 F5 FF FF FF
 FF 15 .rel32 iat_gsh
 48 B9 08 38 00 40 01 00 00 00
 48 89 01
-; --- loader: copy the embedded tape (the .tape hole) into VM memory ---
-48 B8 00 40 00 40 01 00 00 00   ; rax = &.tape  (ImageBase + 0x4000)
-44 8B 30                        ; mov r14d, [rax]   (tape length, 4-byte LE)
-41 81 FE FC FF FF 00            ; cmp r14d, 0x00fffffc (hole limit < MEMSIZE)
-0F 87 .rel32 trap               ; ja: reject before copying any tape bytes
-48 83 C0 04                     ; add rax, 4        (rax -> first tape byte)
-4D 31 FF                        ; xor r15, r15      (i = 0)
-load_loop:
-4D 85 F6                        ; test r14, r14
+; --- read the tape frame directly into M ---
+48 8D B3 10 08 00 00            ; lea rsi,[rbx+0x810] (io_byte)
+41 BE 08 00 00 00               ; mov r14d,8
+E8 .rel32 read_exact
+4C 8B 76 F8                     ; mov r14,[rsi-8] (length)
+49 BD 00 00 00 00 20 00 00 00   ; movabs r13,MEMSIZE
+4D 39 EE                        ; cmp r14,r13
+0F 87 .rel32 trap               ; ja trap
+4D 85 F6                        ; test r14,r14
 74 .rel8 load_done
-0F B6 08                        ; movzx ecx, byte [rax]
-48 89 FA                        ; mov rdx, rdi
-4C 01 FA                        ; add rdx, r15
-88 0A                           ; mov [rdx], cl
-48 FF C0                        ; inc rax
-49 FF C7                        ; inc r15
-49 FF CE                        ; dec r14
-EB .rel8 load_loop
+; Commit the destination before passing it to kernel32. Untouched upper
+; memory retains the normal demand-commit behavior.
+48 89 F9                        ; mov rcx,rdi
+4C 89 F2                        ; mov rdx,r14
+41 B8 00 10 00 00               ; mov r8d,MEM_COMMIT
+41 B9 04 00 00 00               ; mov r9d,PAGE_READWRITE
+FF 15 .rel32 iat_va
+48 85 C0                        ; test rax,rax
+0F 84 .rel32 trap
+48 89 FE                        ; mov rsi,rdi
+E8 .rel32 read_exact
 load_done:
 48 89 FE                        ; rsi = rdi (pc = 0)
 49 BD 00 00 00 00 20 00 00 00   ; movabs r13, MEMSIZE        (0x2000000000)
@@ -408,7 +400,34 @@ h_halt:
 48 83 C4 28                     ; add rsp, 0x28
 C3
 
-; --- getbyte: rax = next stdin byte, or -1 at EOF (self-aligning frame) ---
+; Read exactly r14 bytes at rsi, advancing the cursor. Bound each ReadFile
+; request to 1 MiB and trap on an error or premature EOF.
+read_exact:
+48 83 EC 28                     ; sub rsp,0x28
+read_next:
+48 8B 8B 00 08 00 00            ; mov rcx,[rbx+0x800] (stdin)
+48 89 F2                        ; mov rdx,rsi
+41 B8 00 00 10 00               ; mov r8d,0x100000
+4D 39 C6                        ; cmp r14,r8
+4D 0F 42 C6                     ; cmovb r8,r14
+4C 8D 8B 18 08 00 00            ; lea r9,[rbx+0x818] (count)
+48 C7 44 24 20 00 00 00 00      ; overlapped = NULL
+FF 15 .rel32 iat_rf
+85 C0                           ; test eax,eax
+74 .rel8 read_error
+8B 83 18 08 00 00               ; mov eax,[rbx+0x818]
+85 C0                           ; test eax,eax
+74 .rel8 read_error
+48 01 C6                        ; add rsi,rax
+49 29 C6                        ; sub r14,rax
+75 .rel8 read_next
+48 83 C4 28                     ; add rsp,0x28
+C3                              ; ret
+read_error:
+48 83 C4 30                     ; discard frame and return address
+E9 .rel32 trap
+
+; --- getbyte: one guest byte or EOF ---
 getbyte:
 48 83 EC 28
 48 B8 00 38 00 40 01 00 00 00   ; &stdin_h
@@ -564,8 +583,3 @@ n_aveh:
 dllname:
 6B 65 72 6E 65 6C 33 32 2E 64 6C 6C 00 00
 .pad 0x1400
-
-; ===================== .tape (RVA 0x4000, file 0x1400) =====================
-; The hole: 0x1000000 (16 MiB) including the four-byte length. A built program is this exe with [4-byte LE
-; length][tape bytes] memcpy'd in here at file offset 0x1400.
-.pad 0x1001400

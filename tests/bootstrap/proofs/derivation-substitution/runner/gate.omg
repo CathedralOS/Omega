@@ -77,12 +77,12 @@ machine run_gate(
     terminates?
     crashes? Trap
     crashes? Abort
-    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery {
+    reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |proc_auth|::ProcessArguments {
     match |gate_mod|::join_path2_dynamic(temp_dir, "implementation.gamma") {
         |stack_mod|::DynamicBufferOutcome::Failed -> 1,
         |stack_mod|::DynamicBufferOutcome::Ok { buffer as impl_buffer } -> {
             mutable live_impl: |stack_mod|::DynamicBuffer = move impl_buffer;
-            match |gate_mod|::join_path2_dynamic(temp_dir, "evaluator") {
+            match |gate_mod|::join_path2_dynamic(temp_dir, "gamma.tape") {
                 |stack_mod|::DynamicBufferOutcome::Failed -> {
                     |stack_mod|::release_dynamic_buffer(move live_impl);
                     1
@@ -150,7 +150,7 @@ machine run_gate(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
         transition |stack_mod|::allocate_secondary_byte_arena(65536u64) {
             |stack_mod|::SecondaryByteArenaOutcome::Failed -> 1,
             |stack_mod|::SecondaryByteArenaOutcome::Ok { arena as allocated_request } -> {
@@ -179,7 +179,7 @@ machine run_gate(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
         transition index < |fixtures_mod|::TOTAL_CASES {
             false -> {
                 |stack_mod|::release_secondary_byte_arena(move req_arena);
@@ -202,7 +202,7 @@ machine run_gate(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory {
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
         mutable live_req_arena: |stack_mod|::SecondaryByteArena = move req_arena;
         let current_cap: u64 = live_req_arena.capacity;
         let req_buffer: @mutable [u8] = |stack_mod|::storage_slice_mut(@mutable live_req_arena.storage);
@@ -311,7 +311,7 @@ machine run_gate(
         terminates?
         crashes? Trap
         crashes? Abort
-        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost {
+        reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
         blocks? |gate_mod|::verify_and_log_case_dynamic(
             "Derivation substitution",
             "comparison",
