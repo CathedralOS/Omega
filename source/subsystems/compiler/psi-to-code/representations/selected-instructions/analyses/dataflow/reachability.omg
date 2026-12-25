@@ -65,37 +65,16 @@ public machine mark_reachable_blocks(
             false -> WorklistPushState { worklist_len: worklist_len, reachable_count: reachable_count },
             true -> {
                 let target_index: u64 = successor_pool[pool_index] as u64;
-                transition target_index < reachable.length {
-                    false -> push_successors(successor_pool, reachable, worklist, pool_index + 1u64, pool_end, worklist_len, reachable_count),
-                    true -> {
-                        let already_seen: bool8 = reachable[target_index];
-                        match already_seen {
-                            true -> push_successors(successor_pool, reachable, worklist, pool_index + 1u64, pool_end, worklist_len, reachable_count),
-                            false -> {
-                                transition worklist_len < worklist.length {
-                                    false -> push_successors(successor_pool, reachable, worklist, pool_index + 1u64, pool_end, worklist_len, reachable_count),
-                                    true -> {
-                                        transition reachable_count < reachable.length {
-                                            false ->
-                                                push_successors(successor_pool, reachable, worklist, pool_index + 1u64, pool_end, worklist_len, reachable_count),
-                                            true -> {
-                                                reachable[target_index] = true;
-                                                worklist[worklist_len] = target_index as u32;
-                                                push_successors(
-                                                    successor_pool,
-                                                    reachable,
-                                                    worklist,
-                                                    pool_index + 1u64,
-                                                    pool_end,
-                                                    worklist_len + 1u64,
-                                                    reachable_count + 1u64
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                transition {
+                    target_index >= reachable.length ->
+                        push_successors(successor_pool, reachable, worklist, pool_index + 1u64, pool_end, worklist_len, reachable_count),
+                    reachable[target_index] -> push_successors(successor_pool, reachable, worklist, pool_index + 1u64, pool_end, worklist_len, reachable_count),
+                    worklist_len >= worklist.length || reachable_count >= reachable.length ->
+                        push_successors(successor_pool, reachable, worklist, pool_index + 1u64, pool_end, worklist_len, reachable_count),
+                    _ -> {
+                        reachable[target_index] = true;
+                        worklist[worklist_len] = target_index as u32;
+                        push_successors(successor_pool, reachable, worklist, pool_index + 1u64, pool_end, worklist_len + 1u64, reachable_count + 1u64)
                     }
                 }
             }
@@ -116,58 +95,34 @@ public machine mark_reachable_blocks(
         requires worklist_len <= worklist.length
         requires reachable_count <= reachable.length
         terminates by budget {
-        transition budget > 0u64 {
-            false -> reachable_count,
-            true -> {
-                transition worklist_len > 0u64 {
-                    false -> reachable_count,
+        transition {
+            budget == 0u64 || worklist_len == 0u64 -> reachable_count,
+            _ -> {
+                let top_index: u64 = worklist_len - 1u64;
+                let current_block: u64 = worklist[top_index] as u64;
+                transition current_block < spans.length {
+                    false -> drain_worklist(spans, successor_pool, reachable, worklist, top_index, reachable_count, budget - 1u64),
                     true -> {
-                        let top_index: u64 = worklist_len - 1u64;
-                        let current_block: u64 = worklist[top_index] as u64;
-                        transition current_block < spans.length {
+                        let span: BlockSuccessorSpan = spans[current_block];
+                        let start_pos: u64 = span.successor_start as u64;
+                        let span_count: u64 = span.successor_count as u64;
+                        transition start_pos <= successor_pool.length && span_count <= successor_pool.length - start_pos {
                             false -> drain_worklist(spans, successor_pool, reachable, worklist, top_index, reachable_count, budget - 1u64),
                             true -> {
-                                let span: BlockSuccessorSpan = spans[current_block];
-                                let start_pos: u64 = span.successor_start as u64;
-                                let span_count: u64 = span.successor_count as u64;
-                                transition start_pos <= successor_pool.length {
-                                    false -> drain_worklist(spans, successor_pool, reachable, worklist, top_index, reachable_count, budget - 1u64),
-                                    true -> {
-                                        transition span_count <= successor_pool.length - start_pos {
-                                            false -> drain_worklist(spans, successor_pool, reachable, worklist, top_index, reachable_count, budget - 1u64),
-                                            true -> {
-                                                let next_state: WorklistPushState = push_successors(
-                                                    successor_pool,
-                                                    reachable,
-                                                    worklist,
-                                                    start_pos,
-                                                    start_pos + span_count,
-                                                    top_index,
-                                                    reachable_count
-                                                );
-                                                let next_worklist_len: u64 = next_state.worklist_len;
-                                                let next_reachable_count: u64 = next_state.reachable_count;
-                                                transition next_worklist_len <= worklist.length {
-                                                    false -> next_reachable_count,
-                                                    true -> {
-                                                        transition next_reachable_count <= reachable.length {
-                                                            false -> next_reachable_count,
-                                                            true ->
-                                                                drain_worklist(
-                                                                    spans,
-                                                                    successor_pool,
-                                                                    reachable,
-                                                                    worklist,
-                                                                    next_worklist_len,
-                                                                    next_reachable_count,
-                                                                    budget - 1u64
-                                                                )
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
+                                let next_state: WorklistPushState = push_successors(
+                                    successor_pool,
+                                    reachable,
+                                    worklist,
+                                    start_pos,
+                                    start_pos + span_count,
+                                    top_index,
+                                    reachable_count
+                                );
+                                let next_worklist_len: u64 = next_state.worklist_len;
+                                let next_reachable_count: u64 = next_state.reachable_count;
+                                transition next_worklist_len <= worklist.length && next_reachable_count <= reachable.length {
+                                    false -> next_reachable_count,
+                                    true -> drain_worklist(spans, successor_pool, reachable, worklist, next_worklist_len, next_reachable_count, budget - 1u64)
                                 }
                             }
                         }

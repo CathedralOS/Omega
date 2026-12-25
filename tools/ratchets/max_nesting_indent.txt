@@ -442,11 +442,7 @@
 72 source/subsystems/compiler/psi-to-code/representations/post-allocation-machine/program.omg
 80 source/subsystems/compiler/psi-to-code/representations/program-entry-contracts/storage_binding.omg
 72 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/admission/allocation_legality.omg
-68 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/dataflow/reachability.omg
-76 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/dataflow/register_writes.omg
-60 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/liveness-flow/liveness_flow.omg
 72 source/subsystems/compiler/psi-to-code/representations/selected-instructions/analyses/precolored/split-requirements/split_requirements.omg
-80 source/subsystems/compiler/psi-to-code/representations/selected-instructions/foreign-calls/admit_foreign_call.omg
 84 source/subsystems/compiler/psi-to-code/representations/selected-instructions/foreign-calls/return_transport.omg
 56 source/subsystems/compiler/psi-to-code/representations/structural-storage/queries/address_joins.omg
 88 source/subsystems/compiler/psi-to-code/representations/structural-storage/queries/owner_loans.omg
