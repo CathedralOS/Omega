@@ -10489,3 +10489,142 @@ fn packed_integer_unary_movemask_abs_shifts_and_reduce_execute_on_alpha_vm() {
         u32::MAX
     );
 }
+
+#[test]
+fn packed_integer_unpack_widen_narrow_and_byte_shifts_execute_on_alpha_vm() {
+    use semantic_vocabulary::{
+        PackedIntegerBinaryOperation as BinOp, PackedIntegerUnaryOperation as UnOp,
+    };
+    use terminal_psi::{StructuralAccess, StructuralArgument};
+
+    let p = |n: u64| PlaceId::new(n).unwrap();
+    let v = |n: u64| ValueId::new(n).unwrap();
+    let arg = |place: PlaceId| StructuralArgument {
+        place,
+        access: StructuralAccess::SharedBorrow,
+        path: vec![],
+    };
+    let run_unary_16 = |op: UnOp, input: [u8; 16]| -> [u8; 16] {
+        let mut sel = selector();
+        sel.locals = vec![(p(1), 0), (p(2), 2)];
+        let lo = u64::from_le_bytes(input[0..8].try_into().unwrap());
+        let hi = u64::from_le_bytes(input[8..16].try_into().unwrap());
+        sel.local_address(p(1)).unwrap();
+        sel.code.extend([
+            Instruction::Imm(TEMP1, lo),
+            Instruction::Imm(TEMP2, hi),
+            Instruction::Store(SCRATCH, TEMP1),
+            Instruction::Add(SCRATCH, STRIDE),
+            Instruction::Store(SCRATCH, TEMP2),
+        ]);
+        sel.packed_integer_unary(p(2), op, &arg(p(1))).unwrap();
+        let mut lo_code = sel.code.clone();
+        lo_code.extend([
+            Instruction::LocalAddress(2),
+            Instruction::Load(Value(v(90)), SCRATCH),
+        ]);
+        let mut hi_code = sel.code;
+        hi_code.extend([
+            Instruction::LocalAddress(2),
+            Instruction::Add(SCRATCH, STRIDE),
+            Instruction::Load(Value(v(90)), SCRATCH),
+        ]);
+        let rlo = eval_selected_with_locals(&lo_code, &[], v(90), 4).unwrap();
+        let rhi = eval_selected_with_locals(&hi_code, &[], v(90), 4).unwrap();
+        let mut out = [0u8; 16];
+        out[0..8].copy_from_slice(&rlo.to_le_bytes());
+        out[8..16].copy_from_slice(&rhi.to_le_bytes());
+        out
+    };
+    let run_bin_16 = |op: BinOp, a: [u8; 16], b: [u8; 16]| -> [u8; 16] {
+        let mut sel = selector();
+        sel.locals = vec![(p(1), 0), (p(2), 2), (p(3), 4)];
+        for (place, bytes) in [(p(1), a), (p(2), b)] {
+            let lo = u64::from_le_bytes(bytes[0..8].try_into().unwrap());
+            let hi = u64::from_le_bytes(bytes[8..16].try_into().unwrap());
+            sel.local_address(place).unwrap();
+            sel.code.extend([
+                Instruction::Imm(TEMP1, lo),
+                Instruction::Imm(TEMP2, hi),
+                Instruction::Store(SCRATCH, TEMP1),
+                Instruction::Add(SCRATCH, STRIDE),
+                Instruction::Store(SCRATCH, TEMP2),
+            ]);
+        }
+        sel.packed_integer_binary(p(3), op, &arg(p(1)), &arg(p(2)))
+            .unwrap();
+        let mut lo_code = sel.code.clone();
+        lo_code.extend([
+            Instruction::LocalAddress(4),
+            Instruction::Load(Value(v(90)), SCRATCH),
+        ]);
+        let mut hi_code = sel.code;
+        hi_code.extend([
+            Instruction::LocalAddress(4),
+            Instruction::Add(SCRATCH, STRIDE),
+            Instruction::Load(Value(v(90)), SCRATCH),
+        ]);
+        let rlo = eval_selected_with_locals(&lo_code, &[], v(90), 6).unwrap();
+        let rhi = eval_selected_with_locals(&hi_code, &[], v(90), 6).unwrap();
+        let mut out = [0u8; 16];
+        out[0..8].copy_from_slice(&rlo.to_le_bytes());
+        out[8..16].copy_from_slice(&rhi.to_le_bytes());
+        out
+    };
+
+    // 1. WidenU8x4ToI16x8, WidenHighI16x8ToI32x4, NarrowI16x8ToU8x8Saturating.
+    let src_u8: [u8; 16] = [10, 200, 3, 255, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+    let widened_u8x4 = run_unary_16(UnOp::WidenU8x4ToI16x8, src_u8);
+    let expected_widen: [i16; 8] = [10, 200, 3, 255, 0, 0, 0, 0];
+    for i in 0..8 {
+        assert_eq!(
+            i16::from_le_bytes([widened_u8x4[2 * i], widened_u8x4[2 * i + 1]]),
+            expected_widen[i]
+        );
+    }
+    let src_i16: [i16; 8] = [-50, 0, 100, 300, -1, 127, 256, 32767];
+    let mut src_i16_bytes = [0u8; 16];
+    for i in 0..8 {
+        src_i16_bytes[2 * i..2 * i + 2].copy_from_slice(&src_i16[i].to_le_bytes());
+    }
+    let narrowed = run_unary_16(UnOp::NarrowI16x8ToU8x8Saturating, src_i16_bytes);
+    assert_eq!(&narrowed[0..8], &[0, 0, 100, 255, 0, 127, 255, 255]);
+    let widen_hi = run_unary_16(UnOp::WidenHighI16x8ToI32x4, src_i16_bytes);
+    for i in 0..4 {
+        assert_eq!(
+            i32::from_le_bytes(widen_hi[4 * i..4 * i + 4].try_into().unwrap()),
+            i32::from(src_i16[4 + i])
+        );
+    }
+
+    // 2. ShiftLeftBytesU8x16 and ShiftRightBytesU8x16.
+    let shl3 = run_unary_16(UnOp::ShiftLeftBytesU8x16 { count: 3 }, src_u8);
+    assert_eq!(&shl3[0..3], &[0, 0, 0]);
+    assert_eq!(&shl3[3..16], &src_u8[0..13]);
+    let shr5 = run_unary_16(UnOp::ShiftRightBytesU8x16 { count: 5 }, src_u8);
+    assert_eq!(&shr5[0..11], &src_u8[5..16]);
+    assert_eq!(&shr5[11..16], &[0, 0, 0, 0, 0]);
+
+    // 3. UnpackLowBytesU8x16, UnpackHighWordsU8x16, ConcatU8x8.
+    let a: [u8; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+    let b: [u8; 16] = [
+        100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115,
+    ];
+    let unpack_lo = run_bin_16(BinOp::UnpackLowBytesU8x16, a, b);
+    assert_eq!(
+        unpack_lo,
+        [
+            0, 100, 1, 101, 2, 102, 3, 103, 4, 104, 5, 105, 6, 106, 7, 107
+        ]
+    );
+    let unpack_hi_w = run_bin_16(BinOp::UnpackHighWordsU8x16, a, b);
+    assert_eq!(
+        unpack_hi_w,
+        [
+            8, 9, 108, 109, 10, 11, 110, 111, 12, 13, 112, 113, 14, 15, 114, 115
+        ]
+    );
+    let concat = run_bin_16(BinOp::ConcatU8x8, a, b);
+    assert_eq!(&concat[0..8], &a[0..8]);
+    assert_eq!(&concat[8..16], &b[0..8]);
+}
