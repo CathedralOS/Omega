@@ -1349,7 +1349,8 @@ data CompactMeasure {
 machine compact_word_width(
     value: u64
 ) -> u64 {
-    let highest_bit: u64 = 63u64 - (|int_ops|::leading_zeros_u64(value | 1u64) as u64);
+    let leading_zeros: u64 = |int_ops|::leading_zeros_u64(value | 1u64) & 63u64;
+    let highest_bit: u64 = 63u64 - leading_zeros;
     1u64 + ((highest_bit * 37u64) >> 8u64)
 }
 
