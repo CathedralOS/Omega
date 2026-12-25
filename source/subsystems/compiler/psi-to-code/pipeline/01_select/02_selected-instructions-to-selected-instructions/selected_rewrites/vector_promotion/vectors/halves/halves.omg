@@ -1,0 +1,472 @@
+// Recover a 64-byte lane constructor or one of its 32-byte projections
+// (`selected_rewrites/vector_promotion/vectors/halves.rs`).
+// Require the complete ordered mapping, including the exact extent of the wide
+// frame object. A pair of unrelated YMMs is not evidence.
+
+public const HALVES_BASE_SLOT: u8 = 0u8;
+public const HALVES_BASE_POINTER: u8 = 1u8;
+
+public const HALVES_ROW_OTHER: u8 = 0u8;
+public const HALVES_ROW_FRAME_ADDR: u8 = 1u8;
+public const HALVES_ROW_DIRECT_FRAME_LOAD: u8 = 2u8;
+public const HALVES_ROW_DIRECT_FRAME_STORE: u8 = 3u8;
+public const HALVES_ROW_PTR_LOAD: u8 = 4u8;
+public const HALVES_ROW_PTR_STORE: u8 = 5u8;
+
+public data HalvesBase [copy] {
+    kind: u8;
+    id: u32;
+}
+
+public data HalvesRow [copy] {
+    row_kind: u8;
+    base_id: u32;
+    offset: u32;
+    byte_width: u16;
+    value_vreg: u32;
+    operand_count: u8;
+    scratch_def_used: bool8;
+    is_protected: bool8;
+    has_obligations: bool8;
+    is_unconstrained: bool8;
+    base_multi_def: bool8;
+    value_multi_def: bool8;
+    value_use_count: u32;
+}
+
+public data HalvesLane [copy] {
+    valid: bool8;
+    base: HalvesBase;
+    offset: u32;
+    byte_width: u16;
+    value_vreg: u32;
+}
+
+public data HalvesSlotSize [copy] {
+    slot_id: u32;
+    byte_size: u32;
+}
+
+public data HalvesPtrOrigin [copy] {
+    pointer_vreg: u32;
+    has_local_slot: bool8;
+    slot_id: u32;
+    offset: u32;
+    is_wide_input: bool8;
+}
+
+public data HalvesTransfer [copy] {
+    recognized: bool8;
+    is_constructor_64: bool8;
+    first_base: HalvesBase;
+    first_offset: u32;
+    first_byte_width: u16;
+    high_base: HalvesBase;
+    dest_base: HalvesBase;
+    length: u64;
+}
+
+public machine halves_base_equal(
+    left: HalvesBase,
+    right: HalvesBase
+) -> bool8 {
+    left.kind == right.kind && left.id == right.id
+}
+
+// Mirrors `Copies::lane` in `vectors/halves.rs`: rejects protected rows, rows
+// carrying provenance obligations, used frame-store scratches, multi-def bases
+// or values, and lane widths other than 1 or 2 bytes.
+public machine classify_halves_lane(
+    row: HalvesRow,
+    want_write: bool8
+) -> HalvesLane {
+    let none: HalvesLane = HalvesLane {
+        valid: false,
+        base: HalvesBase { kind: HALVES_BASE_SLOT, id: 0u32 },
+        offset: 0u32,
+        byte_width: 0u16,
+        value_vreg: 0u32
+    };
+    let width_ok: bool8 = row.byte_width == 1u16 || row.byte_width == 2u16;
+    let common_ok: bool8 = !row.is_protected && !row.has_obligations && width_ok && !row.value_multi_def;
+    match !common_ok {
+        true -> none,
+        false ->
+            match row.row_kind {
+                2u8 ->
+                    match !want_write {
+                        true ->
+                            HalvesLane {
+                                valid: true,
+                                base: HalvesBase { kind: HALVES_BASE_SLOT, id: row.base_id },
+                                offset: row.offset,
+                                byte_width: row.byte_width,
+                                value_vreg: row.value_vreg
+                            },
+                        false -> none
+                    },
+                3u8 ->
+                    match want_write && !row.scratch_def_used {
+                        true ->
+                            HalvesLane {
+                                valid: true,
+                                base: HalvesBase { kind: HALVES_BASE_SLOT, id: row.base_id },
+                                offset: row.offset,
+                                byte_width: row.byte_width,
+                                value_vreg: row.value_vreg
+                            },
+                        false -> none
+                    },
+                4u8 ->
+                    match !want_write && !row.base_multi_def && row.operand_count == 2u8 && row.is_unconstrained {
+                        true ->
+                            HalvesLane {
+                                valid: true,
+                                base: HalvesBase { kind: HALVES_BASE_POINTER, id: row.base_id },
+                                offset: row.offset,
+                                byte_width: row.byte_width,
+                                value_vreg: row.value_vreg
+                            },
+                        false -> none
+                    },
+                5u8 ->
+                    match want_write && !row.base_multi_def && row.operand_count == 2u8 && row.is_unconstrained {
+                        true ->
+                            HalvesLane {
+                                valid: true,
+                                base: HalvesBase { kind: HALVES_BASE_POINTER, id: row.base_id },
+                                offset: row.offset,
+                                byte_width: row.byte_width,
+                                value_vreg: row.value_vreg
+                            },
+                        false -> none
+                    },
+                0u8 -> none,
+                1u8 -> none,
+                _ -> none
+            }
+    }
+}
+
+// Mirrors `Copies::extent`: resolves the exact frame object size for a local
+// slot or pointer origin, returning `64` for unaliased 64-byte borrow inputs.
+public machine resolve_halves_extent(
+    base: HalvesBase,
+    slot_sizes: @[HalvesSlotSize],
+    ptr_origins: @[HalvesPtrOrigin]
+) -> u32 {
+    match base.kind {
+        0u8 -> lookup_slot_size(slot_sizes, base.id, 0u64),
+        1u8 -> resolve_ptr_extent(ptr_origins, slot_sizes, base.id, 0u64),
+        _ -> 0u32
+    }
+
+    machine lookup_slot_size(
+        sizes: @[HalvesSlotSize],
+        slot_id: u32,
+        idx: u64
+    ) -> u32
+        requires idx <= sizes.length
+        terminates by sizes.length - idx {
+        match idx >= sizes.length {
+            true -> 0u32,
+            false ->
+                match sizes[idx].slot_id == slot_id {
+                    true -> sizes[idx].byte_size,
+                    false -> lookup_slot_size(sizes, slot_id, idx + 1u64)
+                }
+        }
+    }
+
+    machine resolve_ptr_extent(
+        origins: @[HalvesPtrOrigin],
+        sizes: @[HalvesSlotSize],
+        ptr_vreg: u32,
+        idx: u64
+    ) -> u32
+        requires idx <= origins.length
+        terminates by origins.length - idx {
+        match idx >= origins.length {
+            true -> 0u32,
+            false -> {
+                let entry: HalvesPtrOrigin = origins[idx];
+                match entry.pointer_vreg == ptr_vreg {
+                    false -> resolve_ptr_extent(origins, sizes, ptr_vreg, idx + 1u64),
+                    true ->
+                        match entry.has_local_slot && entry.offset == 0u32 {
+                            true -> lookup_slot_size(sizes, entry.slot_id, 0u64),
+                            false ->
+                                match !entry.has_local_slot && entry.is_wide_input {
+                                    true -> 64u32,
+                                    false -> 0u32
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Copies::recognize`: matches either a complete 32-byte projection
+// from offset `0` or `32` of a 64-byte source, or a complete 64-byte constructor
+// joining two contiguous 32-byte sources. Uses caller-owned dynamic `loads_scratch`.
+public machine recognize_halves_transfer(
+    rows: @[HalvesRow],
+    slot_sizes: @[HalvesSlotSize],
+    ptr_origins: @[HalvesPtrOrigin],
+    loads_scratch: @mutable [HalvesLane]
+) -> HalvesTransfer {
+    let empty_base: HalvesBase = HalvesBase { kind: HALVES_BASE_SLOT, id: 0u32 };
+    let none: HalvesTransfer = HalvesTransfer {
+        recognized: false,
+        is_constructor_64: false,
+        first_base: empty_base,
+        first_offset: 0u32,
+        first_byte_width: 0u16,
+        high_base: empty_base,
+        dest_base: empty_base,
+        length: 0u64
+    };
+    transition rows.length == 0u64 {
+        true -> none,
+        false -> {
+            let first: HalvesLane = classify_halves_lane(rows[0u64], false);
+            let offset_ok: bool8 = first.offset == 0u32 || first.offset == 32u32;
+            let count: u64 = match first.byte_width {
+                1u16 -> 32u64,
+                2u16 -> 16u64,
+                _ -> 0u64
+            };
+            let need_scratch: u64 = match first.byte_width {
+                1u16 -> 64u64,
+                2u16 -> 32u64,
+                _ -> 0u64
+            };
+            match !first.valid || !offset_ok || count == 0u64 || loads_scratch.length < need_scratch {
+                true -> none,
+                false -> {
+                    let window_end: u64 = match (4u64 *| count +| 8u64) < rows.length {
+                        true -> 4u64 *| count +| 8u64,
+                        false -> rows.length
+                    };
+                    scan(rows, slot_sizes, ptr_origins, first, count, need_scratch, window_end, 0u64, 0u64, 0u64, false, empty_base, loads_scratch, none)
+                }
+            }
+        }
+    }
+
+    machine finish_transfer(
+        first: HalvesLane,
+        count: u64,
+        read_count: u64,
+        pos: u64,
+        dest: HalvesBase,
+        loads: @[HalvesLane],
+        slot_sizes: @[HalvesSlotSize],
+        ptr_origins: @[HalvesPtrOrigin],
+        none: HalvesTransfer
+    ) -> HalvesTransfer {
+        let dest_size: u32 = resolve_halves_extent(dest, slot_sizes, ptr_origins);
+        match read_count == count {
+            true -> {
+                let src_size: u32 = resolve_halves_extent(first.base, slot_sizes, ptr_origins);
+                let dest_ok: bool8 = dest_size == 0u32 || dest_size == 32u32;
+                match src_size == 64u32 && dest_ok {
+                    true ->
+                        HalvesTransfer {
+                            recognized: true,
+                            is_constructor_64: false,
+                            first_base: first.base,
+                            first_offset: first.offset,
+                            first_byte_width: first.byte_width,
+                            high_base: HalvesBase { kind: HALVES_BASE_SLOT, id: 0u32 },
+                            dest_base: dest,
+                            length: pos +| 1u64
+                        },
+                    false -> none
+                }
+            },
+            false ->
+                match first.offset == 0u32 && dest_size == 64u32 && count < loads.length {
+                    true ->
+                        HalvesTransfer {
+                            recognized: true,
+                            is_constructor_64: true,
+                            first_base: first.base,
+                            first_offset: first.offset,
+                            first_byte_width: first.byte_width,
+                            high_base: loads[count].base,
+                            dest_base: dest,
+                            length: pos +| 1u64
+                        },
+                    false -> none
+                }
+        }
+    }
+
+    machine handle_load(
+        rows: @[HalvesRow],
+        slot_sizes: @[HalvesSlotSize],
+        ptr_origins: @[HalvesPtrOrigin],
+        first: HalvesLane,
+        count: u64,
+        limit: u64,
+        window_end: u64,
+        pos: u64,
+        read_count: u64,
+        written_count: u64,
+        has_dest: bool8,
+        dest: HalvesBase,
+        loads: @mutable [HalvesLane],
+        load: HalvesLane,
+        value_use_count: u32,
+        none: HalvesTransfer
+    ) -> HalvesTransfer
+        requires window_end <= rows.length
+            && pos < window_end
+            && read_count < loads.length
+            && count > 0u64
+            && count <= 32u64
+            && limit <= loads.length
+            && read_count < limit {
+        let start_slot: u64 = (read_count / count) *| count;
+        let same_base_ok: bool8 = read_count == start_slot || (start_slot < loads.length && halves_base_equal(load.base, loads[start_slot].base));
+        let half_base_off: u32 = match read_count < count {
+            true -> first.offset,
+            false -> 0u32
+        };
+        let rem_idx: u64 = read_count % count;
+        let expected_off: u32 = half_base_off +| ((rem_idx as u32) *| (first.byte_width as u32));
+        let load_ok: bool8 = load.byte_width == first.byte_width && value_use_count == 1u32 && same_base_ok && load.offset == expected_off;
+        match !load_ok {
+            true -> none,
+            false -> {
+                loads[read_count] = load;
+                scan(rows, slot_sizes, ptr_origins, first, count, limit, window_end, pos + 1u64, read_count + 1u64, written_count, has_dest, dest, loads, none)
+            }
+        }
+    }
+
+    machine handle_store(
+        rows: @[HalvesRow],
+        slot_sizes: @[HalvesSlotSize],
+        ptr_origins: @[HalvesPtrOrigin],
+        first: HalvesLane,
+        count: u64,
+        limit: u64,
+        window_end: u64,
+        pos: u64,
+        read_count: u64,
+        written_count: u64,
+        has_dest: bool8,
+        dest: HalvesBase,
+        loads: @mutable [HalvesLane],
+        store: HalvesLane,
+        none: HalvesTransfer
+    ) -> HalvesTransfer
+        requires window_end <= rows.length && pos < window_end && count > 0u64 && count <= 32u64 && limit <= loads.length && read_count <= limit {
+        let read_full: bool8 = read_count == count || read_count == limit;
+        let expected_off: u32 = match written_count < 64u64 {
+            true -> (written_count as u32) *| (first.byte_width as u32),
+            false -> 0u32
+        };
+        let next_dest: HalvesBase = match has_dest {
+            true -> dest,
+            false -> store.base
+        };
+        let val_ok: bool8 = written_count < 64u64 && written_count < read_count && written_count < loads.length && loads[written_count].value_vreg == store.value_vreg;
+        let store_ok: bool8 = read_full && store.byte_width == first.byte_width && store.offset == expected_off && val_ok && halves_base_equal(
+            store.base,
+            next_dest
+        );
+        match !store_ok {
+            true -> none,
+            false -> {
+                let next_written: u64 = written_count +| 1u64;
+                match next_written == read_count {
+                    true -> finish_transfer(first, count, read_count, pos, next_dest, @loads[..], slot_sizes, ptr_origins, none),
+                    false ->
+                        scan(rows, slot_sizes, ptr_origins, first, count, limit, window_end, pos + 1u64, read_count, next_written, true, next_dest, loads, none)
+                }
+            }
+        }
+    }
+
+    machine scan(
+        rows: @[HalvesRow],
+        slot_sizes: @[HalvesSlotSize],
+        ptr_origins: @[HalvesPtrOrigin],
+        first: HalvesLane,
+        count: u64,
+        limit: u64,
+        window_end: u64,
+        pos: u64,
+        read_count: u64,
+        written_count: u64,
+        has_dest: bool8,
+        dest: HalvesBase,
+        loads: @mutable [HalvesLane],
+        none: HalvesTransfer
+    ) -> HalvesTransfer
+        requires window_end <= rows.length && pos <= window_end && count > 0u64 && count <= 32u64 && limit <= loads.length && read_count <= limit
+        terminates by window_end - pos {
+        transition pos >= window_end {
+            true -> none,
+            false -> {
+                let row: HalvesRow = rows[pos];
+                match row.row_kind == HALVES_ROW_FRAME_ADDR && !row.value_multi_def {
+                    true ->
+                        scan(rows, slot_sizes, ptr_origins, first, count, limit, window_end, pos + 1u64, read_count, written_count, has_dest, dest, loads, none),
+                    false -> {
+                        let as_load: HalvesLane = classify_halves_lane(row, false);
+                        match written_count == 0u64 && read_count < limit && as_load.valid {
+                            true ->
+                                handle_load(
+                                    rows,
+                                    slot_sizes,
+                                    ptr_origins,
+                                    first,
+                                    count,
+                                    limit,
+                                    window_end,
+                                    pos,
+                                    read_count,
+                                    written_count,
+                                    has_dest,
+                                    dest,
+                                    loads,
+                                    as_load,
+                                    row.value_use_count,
+                                    none
+                                ),
+                            false -> {
+                                let as_store: HalvesLane = classify_halves_lane(row, true);
+                                match as_store.valid {
+                                    true ->
+                                        handle_store(
+                                            rows,
+                                            slot_sizes,
+                                            ptr_origins,
+                                            first,
+                                            count,
+                                            limit,
+                                            window_end,
+                                            pos,
+                                            read_count,
+                                            written_count,
+                                            has_dest,
+                                            dest,
+                                            loads,
+                                            as_store,
+                                            none
+                                        ),
+                                    false -> none
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

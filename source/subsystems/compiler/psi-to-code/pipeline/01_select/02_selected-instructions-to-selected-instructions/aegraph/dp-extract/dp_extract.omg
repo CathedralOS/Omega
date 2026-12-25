@@ -4,7 +4,7 @@
 // - `solver/`: bottom-up Sethi-Ullman DP solver, scheduler, and live-register meter (`dp_solver.omg`)
 // - `bytes/`: `byte_cost.omg`, `byte_oracle.omg`, `byte_placement.omg`
 // - `oracles/`: `cost_model.omg`, `dag_oracle_and_calibrator.omg`, `schedule_oracle.omg`
-// - `passes/`: `bounded.omg`, `copy_validation.omg`, `noltis_cover.omg`, `simd.omg`, `width_elimination.omg`
+// - `passes/`: `bitwise.omg`, `bounded.omg`, `copy_validation.omg`, `noltis_cover.omg`, `simd.omg`, `width_elimination.omg`
 
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use bytes/byte_cost.omg as bc;
@@ -14,6 +14,7 @@ use solver/dp_solver.omg as dp;
 use oracles/cost_model.omg as cm;
 use oracles/dag_oracle_and_calibrator.omg as doc;
 use oracles/schedule_oracle.omg as so;
+use passes/bitwise.omg as bw;
 use passes/bounded.omg as bd;
 use passes/copy_validation.omg as cv;
 use passes/noltis_cover.omg as nc;
@@ -439,4 +440,41 @@ public machine dpe_simd_placed_score(
     tails: @mutable [u32]
 ) -> |sm|::PlacedScoreResult {
     |sm|::simd_placed_score(model, copy_cost, instructions, arithmetic, outputs, tails)
+}
+
+public machine dpe_bw_eligible_root(
+    op_kind: u8,
+    features: u32
+) -> bool8 {
+    |bw|::bw_eligible_root(op_kind, features)
+}
+
+public machine dpe_bw_match_vector_vpternlogd(
+    rows: @[|bw|::BwRow],
+    start_index: u64,
+    span_len: u64,
+    features: u32
+) -> |bw|::BwTile {
+    |bw|::bw_match_vector_vpternlogd(rows, start_index, span_len, features)
+}
+
+public machine dpe_bw_match_scalar_bmi(
+    rows: @[|bw|::BwRow],
+    vreg_facts: @[|bw|::BwVregFact],
+    start_index: u64,
+    span_len: u64,
+    features: u32
+) -> |bw|::BwTile {
+    |bw|::bw_match_scalar_bmi(rows, vreg_facts, start_index, span_len, features)
+}
+
+public machine dpe_bw_extract_cover(
+    rows: @[|bw|::BwRow],
+    vreg_facts: @[|bw|::BwVregFact],
+    features: u32,
+    costs_out: @mutable [u64],
+    choices_out: @mutable [|bw|::BwChoice],
+    tiles_out: @mutable [|bw|::BwTile]
+) -> |bw|::BwDpResult {
+    |bw|::bw_extract_cover(rows, vreg_facts, features, costs_out, choices_out, tiles_out)
 }

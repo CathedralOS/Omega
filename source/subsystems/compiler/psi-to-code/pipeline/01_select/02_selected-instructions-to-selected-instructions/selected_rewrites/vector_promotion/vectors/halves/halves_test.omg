@@ -1,0 +1,134 @@
+use halves.omg as hv;
+
+public trait HalvesTests {
+    machine run()
+        crashes? Trap;
+}
+
+public data TestFn = machine() crashes? Trap;
+
+public machine run_halves_test<const Test: TestFn>()
+    crashes? Trap {
+    Test();
+}
+
+machine require_true(
+    cond: bool8
+)
+    crashes? Trap {
+    transition cond {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine slot_row(
+    kind: u8,
+    slot_id: u32,
+    offset: u32,
+    value_vreg: u32
+) -> |hv|::HalvesRow {
+    |hv|::HalvesRow {
+        row_kind: kind,
+        base_id: slot_id,
+        offset: offset,
+        byte_width: 2u16,
+        value_vreg: value_vreg,
+        operand_count: 1u8,
+        scratch_def_used: false,
+        is_protected: false,
+        has_obligations: false,
+        is_unconstrained: true,
+        base_multi_def: false,
+        value_multi_def: false,
+        value_use_count: 1u32
+    }
+}
+
+machine fill_projection_rows(
+    out: @mutable [|hv|::HalvesRow],
+    src_slot: u32,
+    src_base_off: u32,
+    dst_slot: u32,
+    idx: u64
+)
+    requires out.length == 32u64 && idx <= 16u64
+    terminates by 16u64 - idx {
+    transition idx >= 16u64 {
+        true -> {},
+        false -> {
+            let off: u32 = (idx as u32) *| 2u32;
+            let val: u32 = (idx as u32) +| 10u32;
+            out[idx] = slot_row(|hv|::HALVES_ROW_DIRECT_FRAME_LOAD, src_slot, src_base_off +| off, val);
+            out[idx +| 16u64] = slot_row(|hv|::HALVES_ROW_DIRECT_FRAME_STORE, dst_slot, off, val);
+            fill_projection_rows(out, src_slot, src_base_off, dst_slot, idx + 1u64)
+        }
+    }
+}
+
+machine fill_constructor_rows(
+    out: @mutable [|hv|::HalvesRow],
+    low_slot: u32,
+    high_slot: u32,
+    dst_slot: u32,
+    idx: u64
+)
+    requires out.length == 64u64 && idx <= 16u64
+    terminates by 16u64 - idx {
+    transition idx >= 16u64 {
+        true -> {},
+        false -> {
+            let off: u32 = (idx as u32) *| 2u32;
+            let low_val: u32 = (idx as u32) +| 10u32;
+            let high_val: u32 = (idx as u32) +| 40u32;
+            out[idx] = slot_row(|hv|::HALVES_ROW_DIRECT_FRAME_LOAD, low_slot, off, low_val);
+            out[idx +| 16u64] = slot_row(|hv|::HALVES_ROW_DIRECT_FRAME_LOAD, high_slot, off, high_val);
+            out[idx +| 32u64] = slot_row(|hv|::HALVES_ROW_DIRECT_FRAME_STORE, dst_slot, off, low_val);
+            out[idx +| 48u64] = slot_row(|hv|::HALVES_ROW_DIRECT_FRAME_STORE, dst_slot, off +| 32u32, high_val);
+            fill_constructor_rows(out, low_slot, high_slot, dst_slot, idx + 1u64)
+        }
+    }
+}
+
+public machine test_halves_projection_and_constructor_and_rejections()
+    satisfies HalvesTests::run
+    crashes? Trap {
+    let sizes: [|hv|::HalvesSlotSize; 4] = [
+        |hv|::HalvesSlotSize { slot_id: 1u32, byte_size: 64u32 },
+        |hv|::HalvesSlotSize { slot_id: 2u32, byte_size: 32u32 },
+        |hv|::HalvesSlotSize { slot_id: 3u32, byte_size: 32u32 },
+        |hv|::HalvesSlotSize { slot_id: 4u32, byte_size: 64u32 }
+    ];
+    let no_ptrs: [|hv|::HalvesPtrOrigin; 0] = [];
+    mutable scratch: [|hv|::HalvesLane; 64];
+
+    // 1. 32-byte high projection (offset 32) from 64-byte slot 1 -> 32-byte slot 2.
+    mutable proj_rows: [|hv|::HalvesRow; 32];
+    fill_projection_rows(@mutable proj_rows[..], 1u32, 32u32, 2u32, 0u64);
+    let proj: |hv|::HalvesTransfer = |hv|::recognize_halves_transfer(@proj_rows[..], @sizes[..], @no_ptrs[..], @mutable scratch[..]);
+    require_true(proj.recognized && !proj.is_constructor_64 && proj.first_base.id == 1u32 && proj.first_offset == 32u32 && proj.dest_base.id == 2u32
+        && proj.length == 32u64);
+
+    // Negative twin: wrong source extent (32 instead of 64) rejects projection.
+    let bad_proj: |hv|::HalvesTransfer = |hv|::recognize_halves_transfer(@proj_rows[..], @sizes[1u64..4u64], @no_ptrs[..], @mutable scratch[..]);
+    require_true(!bad_proj.recognized);
+
+    // Negative twin: protected/obligated row rejects lane classification.
+    mutable prot_row: |hv|::HalvesRow = slot_row(|hv|::HALVES_ROW_DIRECT_FRAME_LOAD, 1u32, 0u32, 10u32);
+    prot_row.has_obligations = true;
+    require_true(!|hv|::classify_halves_lane(prot_row, false).valid);
+
+    // 2. 64-byte constructor joining slot 2 (low 32) and slot 3 (high 32) -> 64-byte slot 4.
+    mutable ctor_rows: [|hv|::HalvesRow; 64];
+    fill_constructor_rows(@mutable ctor_rows[..], 2u32, 3u32, 4u32, 0u64);
+    let ctor: |hv|::HalvesTransfer = |hv|::recognize_halves_transfer(@ctor_rows[..], @sizes[..], @no_ptrs[..], @mutable scratch[..]);
+    require_true(ctor.recognized && ctor.is_constructor_64 && ctor.first_base.id == 2u32 && ctor.high_base.id == 3u32 && ctor.dest_base.id == 4u32
+        && ctor.length == 64u64);
+
+    // 3. Unaliased 64-byte borrow parameter pointer resolves extent = 64.
+    let ptr_origins: [|hv|::HalvesPtrOrigin; 1] = [|hv|::HalvesPtrOrigin { pointer_vreg: 99u32, has_local_slot: false, slot_id: 0u32, offset: 0u32, is_wide_input: true }];
+    let ext: u32 = |hv|::resolve_halves_extent(|hv|::HalvesBase { kind: |hv|::HALVES_BASE_POINTER, id: 99u32 }, @sizes[..], @ptr_origins[..]);
+    require_true(ext == 64u32);
+}

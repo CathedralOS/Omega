@@ -21,7 +21,9 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "scalar/strength-reduce" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "scalar/strength-reduce-and-cleanup" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "slot-analysis" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "vectors/halves" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "vectors/packed-inst-promotion" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "x86-forms" }));
     _ = builder.tests.group::<|test|::VectorPromotionTests::run, |test|::run_vector_promotion_test>();
     _ = builder.tests.group::<|wide|::Vec256PromotionTests::run, |wide|::run_vec256_promotion_test>();
 }

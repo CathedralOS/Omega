@@ -1,0 +1,453 @@
+use analysis/liveness.omg as lv;
+use emit_rows.omg as er;
+use body.omg as bd;
+use region.omg as rg;
+
+public trait AegraphRegionLoweringTests {
+    machine run()
+        crashes? Trap;
+}
+
+public data TestFn = machine() crashes? Trap;
+
+public machine run_region_lowering_test<const Test: TestFn>()
+    crashes? Trap {
+    Test();
+}
+
+machine require_true(
+    cond: bool8
+)
+    crashes? Trap {
+    transition cond {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_liveness_mask_and_row_safety()
+    satisfies AegraphRegionLoweringTests::run
+    crashes? Trap {
+    let low_bit: |lv|::ImpMask128 = |lv|::imp_mask_bit(5u16);
+    let high_bit: |lv|::ImpMask128 = |lv|::imp_mask_bit(70u16);
+    let oob_bit: |lv|::ImpMask128 = |lv|::imp_mask_bit(128u16);
+    require_true(low_bit.lo == 32u64 && low_bit.hi == 0u64);
+    require_true(high_bit.lo == 0u64 && high_bit.hi == 64u64);
+    require_true(|lv|::imp_mask_is_zero(oob_bit));
+
+    let combined: |lv|::ImpMask128 = |lv|::imp_mask_or(low_bit, high_bit);
+    let masked: |lv|::ImpMask128 = |lv|::imp_mask_and_not(combined, low_bit);
+    require_true(|lv|::imp_mask_equal(masked, high_bit));
+    require_true(|lv|::imp_mask_intersects(combined, low_bit));
+    require_true(!|lv|::imp_mask_intersects(masked, low_bit));
+
+    let empty_high: [u16; 0] = [];
+    let row_high: [u16; 1] = [140u16];
+    let live_high: [u16; 1] = [140u16];
+    let other_high: [u16; 1] = [141u16];
+    require_true(|lv|::row_safe_for_live_units(masked, @empty_high[..], low_bit, @empty_high[..]));
+    require_true(!|lv|::row_safe_for_live_units(combined, @empty_high[..], low_bit, @empty_high[..]));
+    require_true(!|lv|::row_safe_for_live_units(|lv|::imp_mask_zero(), @row_high[..], |lv|::imp_mask_zero(), @live_high[..]));
+    require_true(|lv|::row_safe_for_live_units(|lv|::imp_mask_zero(), @row_high[..], |lv|::imp_mask_zero(), @other_high[..]));
+}
+
+public machine test_liveness_fixpoint_and_region_mask()
+    satisfies AegraphRegionLoweringTests::run
+    crashes? Trap {
+    let flags: |lv|::ImpMask128 = |lv|::imp_mask_bit(16u16);
+    // Block 0 defines flags, branches to block 1 (uses flags in terminator).
+    // Block 0 kills flags before jumping, OR doesn't kill flags -> live-in propagates.
+    let blocks: [|lv|::ImpBlockRow; 2] = [
+        |lv|::ImpBlockRow {
+            block_id: 0u32,
+            inst_start: 0u64,
+            inst_count: 1u64,
+            term_use_mask: |lv|::imp_mask_zero(),
+            term_kill_mask: |lv|::imp_mask_zero(),
+            succ_start: 0u64,
+            succ_count: 1u64
+        },
+        |lv|::ImpBlockRow {
+            block_id: 1u32,
+            inst_start: 1u64,
+            inst_count: 1u64,
+            term_use_mask: flags,
+            term_kill_mask: |lv|::imp_mask_zero(),
+            succ_start: 0u64,
+            succ_count: 0u64
+        }
+    ];
+    let insts: [|lv|::ImpInstRow; 2] = [
+        |lv|::ImpInstRow {
+            use_mask: |lv|::imp_mask_zero(),
+            kill_mask: flags,
+            high_use_start: 0u64,
+            high_use_count: 0u64,
+            high_kill_start: 0u64,
+            high_kill_count: 0u64
+        },
+        |lv|::ImpInstRow {
+            use_mask: |lv|::imp_mask_zero(),
+            kill_mask: |lv|::imp_mask_zero(),
+            high_use_start: 0u64,
+            high_use_count: 0u64,
+            high_kill_start: 0u64,
+            high_kill_count: 0u64
+        }
+    ];
+    let succs: [u64; 1] = [1u64];
+    mutable live_in: [|lv|::ImpMask128; 2];
+    mutable kill_scratch: [|lv|::ImpMask128; 2];
+    mutable pred_offsets: [u64; 3];
+    mutable pred_targets: [u64; 1];
+    mutable write_cursors: [u64; 2];
+    mutable worklist: [u64; 2];
+    mutable in_worklist: [bool8; 2];
+    let res: |lv|::ImpLivenessResult = |lv|::compute_function_implicit_liveness(
+        @blocks[..],
+        @insts[..],
+        @succs[..],
+        @mutable live_in[..],
+        @mutable kill_scratch[..],
+        @mutable pred_offsets[..],
+        @mutable pred_targets[..],
+        @mutable write_cursors[..],
+        @mutable worklist[..],
+        @mutable in_worklist[..]
+    );
+    require_true(res.ok && res.any_live_in && res.total_edges == 1u64);
+    require_true(|lv|::imp_mask_equal(live_in[1u64], flags));
+    require_true(|lv|::imp_mask_is_zero(live_in[0u64]));
+    // Region covering inst 0 in block 0 sees flags live AFTER inst 0 (before kill).
+    mutable per_inst_live: [|lv|::ImpMask128; 2];
+    let pop_ok: bool8 = |lv|::populate_block_live_implicit_masks(blocks[0u64], @insts[..], @succs[..], @live_in[..], @mutable per_inst_live[..]);
+    require_true(pop_ok);
+    let reg_mask: |lv|::ImpMask128 = |lv|::collect_region_live_mask(@per_inst_live[..], @insts[..], 0u64, 1u64);
+    require_true(|lv|::imp_mask_equal(reg_mask, flags));
+    require_true(|lv|::clobbers_live_at(@per_inst_live[..], 0u64, flags));
+}
+
+public machine test_emit_rows_helpers()
+    satisfies AegraphRegionLoweringTests::run
+    crashes? Trap {
+    require_true(|er|::materialize_boolean_kind(|er|::COND_EQUAL) == |er|::MAT_BOOL_EQUAL);
+    require_true(|er|::materialize_boolean_kind(|er|::COND_U64_LT) == |er|::MAT_BOOL_U64_LT);
+    require_true(|er|::materialize_boolean_kind(|er|::COND_I64_GT) == |er|::MAT_BOOL_NONE);
+
+    let untied_ops: [|er|::EmitOperandSpec; 3] = [
+        |er|::EmitOperandSpec {
+            access: |er|::OP_ACCESS_USE,
+            has_tied_to: false,
+            has_fixed_view: false,
+            early_clobber: false
+        },
+        |er|::EmitOperandSpec {
+            access: |er|::OP_ACCESS_USE,
+            has_tied_to: false,
+            has_fixed_view: false,
+            early_clobber: false
+        },
+        |er|::EmitOperandSpec {
+            access: |er|::OP_ACCESS_DEF,
+            has_tied_to: false,
+            has_fixed_view: false,
+            early_clobber: false
+        }
+    ];
+    let tied_ops: [|er|::EmitOperandSpec; 2] = [
+        |er|::EmitOperandSpec {
+            access: |er|::OP_ACCESS_USE,
+            has_tied_to: true,
+            has_fixed_view: false,
+            early_clobber: false
+        },
+        |er|::EmitOperandSpec {
+            access: |er|::OP_ACCESS_DEF,
+            has_tied_to: false,
+            has_fixed_view: false,
+            early_clobber: false
+        }
+    ];
+    require_true(|er|::is_untied_row(@untied_ops[..], 3u64));
+    require_true(!|er|::is_untied_row(@tied_ops[..], 2u64));
+
+    let checked_add: |er|::EmitENode = |er|::EmitENode {
+        kind: |er|::ENODE_ADD,
+        left_class: 10u32,
+        right_class: 20u32,
+        imm_i64: 0i64,
+        imm_u64: 0u64
+    };
+    let emitted_add_imm: |er|::EmitENode = |er|::EmitENode {
+        kind: |er|::ENODE_ADD_IMM,
+        left_class: 10u32,
+        right_class: 0u32,
+        imm_i64: 7i64,
+        imm_u64: 7u64
+    };
+    let m_ok: |er|::CheckedArithMatch = |er|::checked_arithmetic_kind(checked_add, emitted_add_imm, false, 0u64, true, 7u64, 11u64, 22u64);
+    let m_bad: |er|::CheckedArithMatch = |er|::checked_arithmetic_kind(checked_add, emitted_add_imm, false, 0u64, true, 8u64, 11u64, 22u64);
+    require_true(m_ok.matched && m_ok.kind == |er|::CHECKED_KIND_ADD_IMM && m_ok.obligation == 11u64);
+    require_true(!m_bad.matched);
+
+    let pos_u64: |er|::U64Opt = |er|::integer_value_to_u64(false, 42u128, 0i128);
+    let neg_one: |er|::U64Opt = |er|::integer_value_to_u64(true, 0u128, -1i128);
+    let oob_u64: |er|::U64Opt = |er|::integer_value_to_u64(false, 18446744073709551616u128, 0i128);
+    require_true(pos_u64.valid && pos_u64.value == 42u64);
+    require_true(neg_one.valid && neg_one.value == 18446744073709551615u64);
+    require_true(!oob_u64.valid);
+
+    mutable next_inst: u32 = 10u32;
+    let allocated_inst: u32 = |er|::alloc_inst_id(@mutable next_inst);
+    require_true(allocated_inst == 10u32 && next_inst == 11u32);
+
+    mutable next_vreg: u32 = 5u32;
+    mutable records: [|er|::ScratchVregRecord; 2];
+    mutable rec_len: u64 = 0u64;
+    require_true(|er|::alloc_scratch_vreg(@mutable next_vreg, 1u32, true, 10u32, @mutable records[..], @mutable rec_len));
+    require_true(rec_len == 1u64 && records[0u64].vreg_id == 5u32 && records[0u64].bit_width == 128u16);
+
+    mutable dst_ids: [u64; 4] = [10u64, 0u64, 0u64, 0u64];
+    mutable dst_len: u64 = 1u64;
+    let src_ids: [u64; 2] = [10u64, 20u64];
+    require_true(|er|::merge_unique_u64_into(@mutable dst_ids[..], @mutable dst_len, @src_ids[..]));
+    require_true(dst_len == 2u64 && dst_ids[1u64] == 20u64);
+
+    mutable dst_work: [|er|::WorkEntry; 2];
+    dst_work[0u64] = |er|::WorkEntry { site: 3u64, units: 5u64 };
+    mutable work_len: u64 = 1u64;
+    let src_work: [|er|::WorkEntry; 2] = [
+        |er|::WorkEntry { site: 3u64, units: 4u64 },
+        |er|::WorkEntry { site: 7u64, units: 2u64 }
+    ];
+    require_true(|er|::merge_work_entries_into(@mutable dst_work[..], @mutable work_len, @src_work[..]));
+    require_true(work_len == 2u64 && dst_work[0u64].units == 9u64 && dst_work[1u64].site == 7u64);
+}
+
+public machine test_body_partition_and_origin_resync()
+    satisfies AegraphRegionLoweringTests::run
+    crashes? Trap {
+    require_true(|bd|::aegraph_arch_supported(|bd|::ARCH_AARCH64));
+    require_true(|bd|::aegraph_arch_supported(|bd|::ARCH_X86_64));
+    require_true(!|bd|::aegraph_arch_supported(|bd|::ARCH_OTHER));
+
+    let spill_hit: |bd|::VregOpt = |bd|::spill_register_of_memory_access(|bd|::ROLE_READ_LOCAL, |bd|::SLOT_SPILL, 9u32);
+    let local_miss: |bd|::VregOpt = |bd|::spill_register_of_memory_access(|bd|::ROLE_READ_LOCAL, |bd|::SLOT_LOCAL, 9u32);
+    let unknown_miss: |bd|::VregOpt = |bd|::spill_register_of_memory_access(99u8, |bd|::SLOT_SPILL, 9u32);
+    require_true(spill_hit.valid && spill_hit.vreg_id == 9u32);
+    require_true(!local_miss.valid && !unknown_miss.valid);
+
+    // Pure select row followed by pure clobber row must split into 2 regions;
+    // a non-pure barrier splits around it.
+    let insts: [|bd|::BodyInstRow; 5] = [
+        |bd|::BodyInstRow {
+            inst_id: 1u32,
+            is_pure: true,
+            is_select_i64: true,
+            has_clobbers: false,
+            is_call_like: false,
+            writes_vreg: true,
+            def_vreg: 2u32,
+            def_operand_index: 1u16
+        },
+        |bd|::BodyInstRow {
+            inst_id: 2u32,
+            is_pure: true,
+            is_select_i64: false,
+            has_clobbers: true,
+            is_call_like: false,
+            writes_vreg: true,
+            def_vreg: 3u32,
+            def_operand_index: 1u16
+        },
+        |bd|::BodyInstRow {
+            inst_id: 3u32,
+            is_pure: false,
+            is_select_i64: false,
+            has_clobbers: false,
+            is_call_like: true,
+            writes_vreg: true,
+            def_vreg: 4u32,
+            def_operand_index: 3u16
+        },
+        |bd|::BodyInstRow {
+            inst_id: 4u32,
+            is_pure: true,
+            is_select_i64: false,
+            has_clobbers: false,
+            is_call_like: false,
+            writes_vreg: false,
+            def_vreg: 0u32,
+            def_operand_index: 0u16
+        },
+        |bd|::BodyInstRow {
+            inst_id: 5u32,
+            is_pure: true,
+            is_select_i64: false,
+            has_clobbers: false,
+            is_call_like: false,
+            writes_vreg: false,
+            def_vreg: 0u32,
+            def_operand_index: 0u16
+        }
+    ];
+    mutable regions: [|bd|::PureRegionSpan; 4];
+    let part: |bd|::RegionPartitionResult = |bd|::partition_pure_regions(@insts[..], @mutable regions[..]);
+    require_true(part.ok && part.region_count == 3u64);
+    require_true(regions[0u64].start_index == 0u64 && regions[0u64].end_index == 1u64 && regions[0u64].has_select);
+    require_true(regions[1u64].start_index == 1u64 && regions[1u64].end_index == 2u64 && regions[1u64].has_clobber);
+    require_true(regions[2u64].start_index == 3u64 && regions[2u64].end_index == 5u64);
+
+    // Resync preserves 1-based operand_index on call-like defs and reanchors
+    // orphaned entry_fixed_view registers to entry_anchor_inst.
+    let terms: [u32; 1] = [9u32];
+    mutable def_table: [|bd|::DefiningInstEntry; 6];
+    mutable surviving: [bool8; 10];
+    mutable origins: [|bd|::VregOriginRow; 3] = [
+        |bd|::VregOriginRow {
+            vreg_id: 2u32,
+            origin_kind: |bd|::ORIGIN_INSTRUCTION_SCRATCH,
+            entry_fixed_view: false,
+            anchor_inst: 0u32,
+            operand_index: 0u16
+        },
+        |bd|::VregOriginRow {
+            vreg_id: 4u32,
+            origin_kind: |bd|::ORIGIN_INSTRUCTION_SCRATCH,
+            entry_fixed_view: false,
+            anchor_inst: 0u32,
+            operand_index: 1u16
+        },
+        |bd|::VregOriginRow {
+            vreg_id: 5u32,
+            origin_kind: |bd|::ORIGIN_ABI_TRANSPORT,
+            entry_fixed_view: true,
+            anchor_inst: 7u32,
+            operand_index: 0u16
+        }
+    ];
+    let sync: |bd|::ResyncOriginResult = |bd|::resync_defining_insts_and_survivors(
+        @insts[..],
+        @terms[..],
+        1u32,
+        true,
+        @mutable def_table[..],
+        @mutable surviving[..],
+        @mutable origins[..]
+    );
+    require_true(sync.ok && sync.updated_count == 3u64 && sync.reanchored_count == 1u64);
+    require_true(origins[0u64].anchor_inst == 1u32 && origins[0u64].operand_index == 1u16);
+    require_true(origins[1u64].anchor_inst == 3u32 && origins[1u64].operand_index == 1u16);
+    require_true(origins[2u64].anchor_inst == 1u32);
+}
+
+public machine test_region_peak_pressure_and_admission()
+    satisfies AegraphRegionLoweringTests::run
+    crashes? Trap {
+    // Original region: v0 = op(ext), v1 = add(v0, v0), v2 = add(v0, v1), live out = [v2]
+    // Peak live: v0 (1), v1 born while v0 still used (2), v2 born as v0 & v1 die (1) -> peak = 2.
+    let insts: [|rg|::RegionInstOperands; 3] = [
+        |rg|::RegionInstOperands {
+            operand_count: 0u8,
+            use0: 0u32,
+            use1: 0u32,
+            use2: 0u32,
+            dest_vreg: 0u32
+        },
+        |rg|::RegionInstOperands {
+            operand_count: 2u8,
+            use0: 0u32,
+            use1: 0u32,
+            use2: 0u32,
+            dest_vreg: 1u32
+        },
+        |rg|::RegionInstOperands {
+            operand_count: 2u8,
+            use0: 0u32,
+            use1: 1u32,
+            use2: 0u32,
+            dest_vreg: 2u32
+        }
+    ];
+    let defined: [bool8; 3] = [true, true, true];
+    let live_outs: [u32; 1] = [2u32];
+    mutable rem: [u32; 3];
+    mutable live: [bool8; 3];
+    let orig_peak: |rg|::RegionPeakResult = |rg|::region_peak_live_regs(@insts[..], @defined[..], @live_outs[..], @mutable rem[..], @mutable live[..]);
+    require_true(orig_peak.ok && orig_peak.peak_live == 2u64);
+
+    // Schedule peak excludes External class 0 and deduplicates self-operand (class 1, class 1).
+    let sched: [|rg|::ScheduleNodeSpec; 3] = [
+        |rg|::ScheduleNodeSpec {
+            class_id: 0u32,
+            is_external: true,
+            arity: 0u8,
+            child0: 0u32,
+            child1: 0u32,
+            child2: 0u32
+        },
+        |rg|::ScheduleNodeSpec {
+            class_id: 1u32,
+            is_external: false,
+            arity: 1u8,
+            child0: 0u32,
+            child1: 0u32,
+            child2: 0u32
+        },
+        |rg|::ScheduleNodeSpec {
+            class_id: 2u32,
+            is_external: false,
+            arity: 2u8,
+            child0: 1u32,
+            child1: 1u32,
+            child2: 0u32
+        }
+    ];
+    let roots: [u32; 1] = [2u32];
+    mutable is_comp: [bool8; 3];
+    let sched_peak: |rg|::RegionPeakResult = |rg|::schedule_peak_live_regs(
+        @sched[..],
+        @roots[..],
+        3u64,
+        @mutable is_comp[..],
+        @mutable rem[..],
+        @mutable live[..]
+    );
+    require_true(sched_peak.ok && sched_peak.peak_live == 1u64);
+
+    let accepted: |rg|::ProposalAdmissionResult = |rg|::accept_region_proposal(|rg|::ProposalAdmissionInput {
+        baseline_cycles: 5u64,
+        proposed_cycles: 3u64,
+        baseline_peak: 2u64,
+        proposed_peak: 2u64,
+        max_peak_budget: 12u64,
+        live_units_safe: true,
+        external_uses_safe: true,
+        copy_valid: true
+    });
+    let rej_live: |rg|::ProposalAdmissionResult = |rg|::accept_region_proposal(|rg|::ProposalAdmissionInput {
+        baseline_cycles: 5u64,
+        proposed_cycles: 3u64,
+        baseline_peak: 2u64,
+        proposed_peak: 2u64,
+        max_peak_budget: 12u64,
+        live_units_safe: false,
+        external_uses_safe: true,
+        copy_valid: true
+    });
+    let rej_press: |rg|::ProposalAdmissionResult = |rg|::accept_region_proposal(|rg|::ProposalAdmissionInput {
+        baseline_cycles: 5u64,
+        proposed_cycles: 3u64,
+        baseline_peak: 2u64,
+        proposed_peak: 14u64,
+        max_peak_budget: 12u64,
+        live_units_safe: true,
+        external_uses_safe: true,
+        copy_valid: true
+    });
+    require_true(accepted.accepted && accepted.saved_cycles == 2i64 && accepted.reject_reason == |rg|::REJECT_NONE);
+    require_true(!rej_live.accepted && rej_live.reject_reason == |rg|::REJECT_LIVE_UNITS);
+    require_true(!rej_press.accepted && rej_press.reject_reason == |rg|::REJECT_PRESSURE);
+}

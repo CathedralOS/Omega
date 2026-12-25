@@ -1,0 +1,144 @@
+use x86_forms.omg as xf;
+
+public trait X86FormsTests {
+    machine run()
+        crashes? Trap;
+}
+
+public data TestFn = machine() crashes? Trap;
+
+public machine run_x86_forms_test<const Test: TestFn>()
+    crashes? Trap {
+    Test();
+}
+
+machine require_true(
+    cond: bool8
+)
+    crashes? Trap {
+    transition cond {
+        true -> {},
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine plain_row(
+    id: u32,
+    kind: u8
+) -> |xf|::X86InstRow {
+    |xf|::X86InstRow {
+        inst_id: id,
+        kind: kind,
+        operand_count: 2u8,
+        op0_vreg: 0u32,
+        op1_vreg: 1u32,
+        op2_vreg: 0u32,
+        has_fixed_view: false,
+        is_unsigned_imm: false,
+        imm_u64: 0u64,
+        imm_i64: 0i64
+    }
+}
+
+public machine test_x86_forms_blsr_tzcnt_popcnt_vex_and_sse2()
+    satisfies X86FormsTests::run
+    crashes? Trap {
+    // Decrement by 1 (sub 1 or add -1) + and (commuted) -> blsr.
+    let dec_sub: |xf|::X86InstRow = |xf|::X86InstRow {
+        inst_id: 1u32,
+        kind: |xf|::X86_KIND_WRAPPING_SUB_I64_IMM,
+        operand_count: 2u8,
+        op0_vreg: 0u32,
+        op1_vreg: 1u32,
+        op2_vreg: 0u32,
+        has_fixed_view: false,
+        is_unsigned_imm: true,
+        imm_u64: 1u64,
+        imm_i64: 0i64
+    };
+    let dec_add: |xf|::X86InstRow = |xf|::X86InstRow {
+        inst_id: 2u32,
+        kind: |xf|::X86_KIND_WRAPPING_ADD_I64_IMM,
+        operand_count: 2u8,
+        op0_vreg: 0u32,
+        op1_vreg: 1u32,
+        op2_vreg: 0u32,
+        has_fixed_view: false,
+        is_unsigned_imm: false,
+        imm_u64: 0u64,
+        imm_i64: -1i64
+    };
+    let and_commuted: |xf|::X86InstRow = |xf|::X86InstRow {
+        inst_id: 3u32,
+        kind: |xf|::X86_KIND_BITWISE_AND_I64,
+        operand_count: 3u8,
+        op0_vreg: 1u32,
+        op1_vreg: 0u32,
+        op2_vreg: 2u32,
+        has_fixed_view: false,
+        is_unsigned_imm: false,
+        imm_u64: 0u64,
+        imm_i64: 0i64
+    };
+    require_true(|xf|::is_decrement_by_one(dec_sub));
+    require_true(|xf|::is_decrement_by_one(dec_add));
+    let pair: |xf|::BlsrPairMatch = |xf|::match_blsr_pair(dec_sub, and_commuted);
+    require_true(pair.matched && pair.source_vreg == 0u32 && pair.temp_vreg == 1u32 && pair.dest_vreg == 2u32);
+
+    let block: [|xf|::X86InstRow; 6] = [
+        dec_sub,
+        and_commuted,
+        plain_row(4u32, |xf|::X86_KIND_TRAILING_ZEROS_U64),
+        plain_row(5u32, |xf|::X86_KIND_COUNT_ONES_U32),
+        plain_row(6u32, |xf|::X86_KIND_PACKED_SHL_UNIFORM_I16X8_REG),
+        plain_row(7u32, |xf|::X86_KIND_PACKED_MATERIALIZE_ZERO)
+    ];
+    let uses: [u32; 3] = [2u32, 1u32, 1u32];
+    let defs: [u32; 3] = [1u32, 1u32, 1u32];
+    mutable out_rows: [|xf|::X86InstRow; 6];
+    let full_feats: u32 = |xf|::X86_FEAT_AVX | |xf|::X86_FEAT_BMI1 | |xf|::X86_FEAT_SSE4_2;
+    require_true(|xf|::has_x86_form_candidate(@block[..]));
+    require_true(|xf|::block_needs_x86_form_rewrite(@block[..], full_feats));
+    require_true(!|xf|::needs_sse2_fallback(@block[..], full_feats));
+    require_true(|xf|::needs_sse2_fallback(@block[..], 0u32));
+
+    let plan: |xf|::X86BlockRewritePlan = |xf|::plan_x86_form_block_rewrite(@block[..], full_feats, false, @uses[..], @defs[..], @mutable out_rows[..]);
+    require_true(plan.changed && plan.blsr_folds == 1u64 && plan.emitted_count == 5u64 && plan.needs_renumber);
+    require_true(out_rows[0u64].kind == |xf|::X86_KIND_BMI1_BLSR_I64 && out_rows[0u64].op0_vreg == 0u32 && out_rows[0u64].op1_vreg == 2u32);
+    require_true(out_rows[1u64].kind == |xf|::X86_KIND_BMI1_TZCNT_U64);
+    require_true(out_rows[2u64].kind == |xf|::X86_KIND_SSE42_POPCNT_U32);
+    require_true(out_rows[3u64].kind == |xf|::X86_KIND_PACKED_VEX_SHL_UNIFORM_I16X8_REG);
+    require_true(out_rows[4u64].kind == |xf|::X86_KIND_PACKED_MATERIALIZE_ZERO);
+
+    // Negative twin: settlement block skips blsr fold, and multi-use temp refuses fold.
+    let settled: |xf|::X86BlockRewritePlan = |xf|::plan_x86_form_block_rewrite(
+        @block[..],
+        |xf|::X86_FEAT_BMI1,
+        true,
+        @uses[..],
+        @defs[..],
+        @mutable out_rows[..]
+    );
+    require_true(settled.changed && !settled.use_blsr && settled.blsr_folds == 0u64);
+
+    let multi_uses: [u32; 3] = [2u32, 2u32, 1u32];
+    let no_fold: |xf|::X86BlockRewritePlan = |xf|::plan_x86_form_block_rewrite(
+        @block[..],
+        |xf|::X86_FEAT_BMI1,
+        false,
+        @multi_uses[..],
+        @defs[..],
+        @mutable out_rows[..]
+    );
+    require_true(no_fold.blsr_folds == 0u64 && no_fold.emitted_count == 6u64);
+
+    // Without AVX, PackedMaterializeZero lowers to SSE2 and PackedFromGpr64Pair marks renumber.
+    let pair_block: [|xf|::X86InstRow; 2] = [
+        plain_row(8u32, |xf|::X86_KIND_PACKED_MATERIALIZE_ZERO),
+        plain_row(9u32, |xf|::X86_KIND_PACKED_FROM_GPR64_PAIR)
+    ];
+    let sse_plan: |xf|::X86BlockRewritePlan = |xf|::plan_x86_form_block_rewrite(@pair_block[..], 0u32, false, @uses[..], @defs[..], @mutable out_rows[..]);
+    require_true(sse_plan.changed && sse_plan.use_sse2 && sse_plan.needs_renumber && out_rows[0u64].kind == |xf|::X86_KIND_PACKED_SSE_MATERIALIZE_ZERO);
+}

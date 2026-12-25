@@ -9,6 +9,7 @@ use dp_extract.omg as dpe;
 use oracles/cost_model.omg as cm;
 use oracles/dag_oracle_and_calibrator.omg as doc;
 use oracles/schedule_oracle.omg as so;
+use passes/bitwise.omg as bw;
 use passes/bounded.omg as bd;
 use passes/copy_validation.omg as cv;
 use passes/noltis_cover.omg as nc;
@@ -5745,4 +5746,205 @@ public machine test_simd_graph_score_and_placed_score(
 
     bufs.topo[0u64] = 0u32;
     require_true(bufs.topo[0u64] == 0u32);
+}
+
+machine bw_plain_fact(
+    uses: u32
+) -> |bw|::BwVregFact {
+    |bw|::BwVregFact {
+        has_const: false,
+        const_value: 0u64,
+        has_range: false,
+        range_min: 0i64,
+        range_max: 0i64,
+        use_count: uses,
+        def_count: 1u32
+    }
+}
+
+machine bw_plain_row(
+    id: u32,
+    op_kind: u8,
+    op_count: u8,
+    r0: u32,
+    r1: u32,
+    r2: u32
+) -> |bw|::BwRow {
+    |bw|::BwRow {
+        id: id,
+        op_kind: op_kind,
+        operand_count: op_count,
+        op0_vreg: r0,
+        op1_vreg: r1,
+        op2_vreg: r2,
+        op0_class: 0u32,
+        op1_class: 0u32,
+        op2_class: 0u32,
+        imm_u64: 0u64,
+        has_imm_u64: false,
+        has_implicit_defs: false,
+        has_implicit_uses: false,
+        has_provenance_edges: false,
+        clobbers_live: false,
+        is_barrier: false,
+        inlined_machine: 0u64,
+        inlined_chain_hash: 0u64,
+        all_operands_single_def_use_def: true
+    }
+}
+
+public trait AegraphBitwiseTests {
+    machine run()
+        crashes? Trap;
+}
+
+public data BitwiseTestFn = machine() crashes? Trap;
+
+public machine run_bitwise_test<const Test: BitwiseTestFn>()
+    crashes? Trap {
+    Test();
+}
+
+public machine test_bitwise_vpternlogd_andn_bzhi_and_dp_cover()
+    satisfies AegraphBitwiseTests::run
+    crashes? Trap {
+    let avx512_vl: u32 = |bw|::BW_FEAT_AVX512F | |bw|::BW_FEAT_AVX512VL;
+    let bmi_both: u32 = |bw|::BW_FEAT_BMI1 | |bw|::BW_FEAT_BMI2;
+
+    require_true(|dpe|::dpe_bw_eligible_root(|bw|::BW_OP_BITWISE_AND_I64, |bw|::BW_FEAT_BMI1));
+    require_true(!|dpe|::dpe_bw_eligible_root(|bw|::BW_OP_BITWISE_AND_I64, 0u32));
+    require_true(|dpe|::dpe_bw_eligible_root(|bw|::BW_OP_PACKED_XOR_256, |bw|::BW_FEAT_AVX512F));
+
+    // 1. AVX-512 vpternlogd 256-bit: t = (v0 & v1); out = (t ^ v2) -> imm8 = (0xf0 & 0xcc) ^ 0xaa = 0x6a (106).
+    let vec_rows: [|bw|::BwRow; 2] = [
+        bw_plain_row(1u32, |bw|::BW_OP_PACKED_AND_256, 3u8, 0u32, 1u32, 3u32),
+        bw_plain_row(2u32, |bw|::BW_OP_PACKED_XOR_256, 3u8, 3u32, 2u32, 4u32)
+    ];
+    let vec_facts: [|bw|::BwVregFact; 5] = [
+        bw_plain_fact(1u32),
+        bw_plain_fact(1u32),
+        bw_plain_fact(1u32),
+        bw_plain_fact(1u32),
+        bw_plain_fact(1u32)
+    ];
+    let vl_tile: |bw|::BwTile = |dpe|::dpe_bw_match_vector_vpternlogd(@vec_rows[..], 0u64, 2u64, avx512_vl);
+    require_true(vl_tile.tile_kind == |bw|::BW_TILE_VPTERNLOGD_256 && vl_tile.imm8 == 106u8 && vl_tile.reg3 == 4u32);
+    // Negative twin: 256-bit requires AVX512VL; AVX512F alone refuses.
+    let no_vl: |bw|::BwTile = |dpe|::dpe_bw_match_vector_vpternlogd(@vec_rows[..], 0u64, 2u64, |bw|::BW_FEAT_AVX512F);
+    require_true(no_vl.tile_kind == |bw|::BW_TILE_NONE);
+
+    mutable costs: [u64; 4];
+    mutable choices: [|bw|::BwChoice; 3];
+    mutable tiles: [|bw|::BwTile; 2];
+    let vec_dp: |bw|::BwDpResult = |dpe|::dpe_bw_extract_cover(
+        @vec_rows[..],
+        @vec_facts[..],
+        avx512_vl,
+        @mutable costs[..],
+        @mutable choices[..],
+        @mutable tiles[..]
+    );
+    require_true(vec_dp.improved && vec_dp.covered_cost == 1u64 && vec_dp.emitted_count == 1u64);
+
+    // Negative twin: producer with multiple uses refuses folding (2 -> 2).
+    let multi_facts: [|bw|::BwVregFact; 5] = [
+        bw_plain_fact(1u32),
+        bw_plain_fact(1u32),
+        bw_plain_fact(1u32),
+        bw_plain_fact(2u32),
+        bw_plain_fact(1u32)
+    ];
+    let rejected_dp: |bw|::BwDpResult = |dpe|::dpe_bw_extract_cover(
+        @vec_rows[..],
+        @multi_facts[..],
+        avx512_vl,
+        @mutable costs[..],
+        @mutable choices[..],
+        @mutable tiles[..]
+    );
+    require_true(!rejected_dp.improved && rejected_dp.covered_cost == 2u64);
+
+    // 2. BMI1 andn: t = ~v0; out = v1 & t -> cost 2 -> 1.
+    let andn_rows: [|bw|::BwRow; 2] = [
+        bw_plain_row(10u32, |bw|::BW_OP_BITWISE_NOT_I64, 2u8, 0u32, 2u32, 0u32),
+        bw_plain_row(11u32, |bw|::BW_OP_BITWISE_AND_I64, 3u8, 1u32, 2u32, 3u32)
+    ];
+    let andn_facts: [|bw|::BwVregFact; 4] = [
+        bw_plain_fact(1u32),
+        bw_plain_fact(1u32),
+        bw_plain_fact(1u32),
+        bw_plain_fact(1u32)
+    ];
+    let andn_dp: |bw|::BwDpResult = |dpe|::dpe_bw_extract_cover(
+        @andn_rows[..],
+        @andn_facts[..],
+        bmi_both,
+        @mutable costs[..],
+        @mutable choices[..],
+        @mutable tiles[..]
+    );
+    require_true(andn_dp.improved && andn_dp.covered_cost == 1u64 && tiles[0u64].tile_kind == |bw|::BW_TILE_ANDN_I64);
+
+    // 3. BMI2 bzhi: s = 1 << count; m = s - 1; out = x & m (cost 3 -> 1) when 0 <= count < 64.
+    mutable sub_row: |bw|::BwRow = bw_plain_row(21u32, |bw|::BW_OP_WRAPPING_SUB_I64_IMM, 2u8, 3u32, 4u32, 0u32);
+    sub_row.has_imm_u64 = true;
+    sub_row.imm_u64 = 1u64;
+    let bzhi_rows: [|bw|::BwRow; 3] = [
+        bw_plain_row(20u32, |bw|::BW_OP_WRAPPING_SHL_I64, 3u8, 0u32, 1u32, 3u32),
+        sub_row,
+        bw_plain_row(22u32, |bw|::BW_OP_BITWISE_AND_I64, 3u8, 2u32, 4u32, 5u32)
+    ];
+    let bzhi_facts_ok: [|bw|::BwVregFact; 6] = [
+        |bw|::BwVregFact {
+            has_const: true,
+            const_value: 1u64,
+            has_range: false,
+            range_min: 0i64,
+            range_max: 0i64,
+            use_count: 1u32,
+            def_count: 1u32
+        },
+        |bw|::BwVregFact {
+            has_const: false,
+            const_value: 0u64,
+            has_range: true,
+            range_min: 0i64,
+            range_max: 31i64,
+            use_count: 1u32,
+            def_count: 1u32
+        },
+        bw_plain_fact(1u32),
+        bw_plain_fact(1u32),
+        bw_plain_fact(1u32),
+        bw_plain_fact(1u32)
+    ];
+    let bzhi_dp: |bw|::BwDpResult = |dpe|::dpe_bw_extract_cover(
+        @bzhi_rows[..],
+        @bzhi_facts_ok[..],
+        bmi_both,
+        @mutable costs[..],
+        @mutable choices[..],
+        @mutable tiles[..]
+    );
+    require_true(bzhi_dp.improved && bzhi_dp.covered_cost == 1u64 && tiles[0u64].tile_kind == |bw|::BW_TILE_BZHI_U64);
+
+    // Negative twin: shift count max == 64 refuses bzhi.
+    let bzhi_facts_oob: [|bw|::BwVregFact; 6] = [
+        bzhi_facts_ok[0u64],
+        |bw|::BwVregFact {
+            has_const: false,
+            const_value: 0u64,
+            has_range: true,
+            range_min: 0i64,
+            range_max: 64i64,
+            use_count: 1u32,
+            def_count: 1u32
+        },
+        bzhi_facts_ok[2u64],
+        bzhi_facts_ok[3u64],
+        bzhi_facts_ok[4u64],
+        bzhi_facts_ok[5u64]
+    ];
+    let bzhi_rej: |bw|::BwTile = |dpe|::dpe_bw_match_scalar_bmi(@bzhi_rows[..], @bzhi_facts_oob[..], 0u64, 3u64, bmi_both);
+    require_true(bzhi_rej.tile_kind == |bw|::BW_TILE_NONE);
 }
