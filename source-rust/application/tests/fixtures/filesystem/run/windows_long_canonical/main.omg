@@ -1,5 +1,6 @@
 use native.omg as path_io;
 use native.omg as control;
+use utf16.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
 use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 
