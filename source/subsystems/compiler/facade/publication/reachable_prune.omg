@@ -784,28 +784,49 @@ machine prune_with_buffers(
     }
 }
 
-machine prune_with_kept_and_queue(
+machine prune_with_large_buffers(
     input: @mutable |canon|::CanonicalPublishInput,
     entry_machine_id: u64,
-    old_count: u64,
-    kept_s: @mutable [u8],
-    queue_s: @mutable [u32]
+    old_count: u64
 ) -> u64
+    requires old_count > 1u64
+        && entry_machine_id > 0u64
+        && entry_machine_id <= old_count
+        && old_count <= input.machines.length
+        && input.candidate_count <= input.candidates.length
+        && input.external_exit_count <= input.external_exits.length
+        && input.evidence_seal_count <= input.evidence_seals.length
     reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u32>(old_count) {
+    match |dyn|::allocate_zeroed::<u8>(old_count) {
         |dyn|::CreateOutcome::Failed -> entry_machine_id,
-        |dyn|::CreateOutcome::Ok { buffer as comp_raw } -> {
-            mutable comp_buf: |dyn|::DynamicBuffer<u32> = move comp_raw;
-            let comp_s: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable comp_buf);
-            let res: u64 = match old_count > 1u64 && entry_machine_id > 0u64 && entry_machine_id <= old_count && old_count <= input.machines.length
-                    && input.candidate_count <= input.candidates.length && input.external_exit_count <= input.external_exits.length && input.evidence_seal_count <= input.evidence_seals.length
-                    && kept_s.length == old_count && queue_s.length == old_count && comp_s.length == old_count {
-                true -> prune_with_buffers(input, entry_machine_id, old_count, kept_s, queue_s, comp_s),
-                false -> entry_machine_id
-            };
-            |dyn|::release::<u32>(move comp_buf);
-            res
-        }
+        |dyn|::CreateOutcome::Ok { buffer as kept_raw } ->
+            match |dyn|::allocate_zeroed::<u32>(old_count) {
+                |dyn|::CreateOutcome::Failed -> {
+                    |dyn|::release::<u8>(move kept_raw);
+                    entry_machine_id
+                },
+                |dyn|::CreateOutcome::Ok { buffer as queue_raw } ->
+                    match |dyn|::allocate_zeroed::<u32>(old_count) {
+                        |dyn|::CreateOutcome::Failed -> {
+                            |dyn|::release::<u32>(move queue_raw);
+                            |dyn|::release::<u8>(move kept_raw);
+                            entry_machine_id
+                        },
+                        |dyn|::CreateOutcome::Ok { buffer as comp_raw } -> {
+                            mutable kept_buf: |dyn|::DynamicBuffer<u8> = move kept_raw;
+                            mutable queue_buf: |dyn|::DynamicBuffer<u32> = move queue_raw;
+                            mutable comp_buf: |dyn|::DynamicBuffer<u32> = move comp_raw;
+                            let kept_s: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable kept_buf);
+                            let queue_s: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable queue_buf);
+                            let comp_s: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable comp_buf);
+                            let res: u64 = prune_with_buffers(input, entry_machine_id, old_count, kept_s, queue_s, comp_s);
+                            |dyn|::release::<u32>(move comp_buf);
+                            |dyn|::release::<u32>(move queue_buf);
+                            |dyn|::release::<u8>(move kept_buf);
+                            res
+                        }
+                    }
+            }
     }
 }
 
@@ -826,25 +847,21 @@ public machine prune_reachable_machines(
             || has_cleanup_machines(input, 0u64, input.cleanup_action_count) || !machines_are_dense(input, 0u64, old_count) {
         true -> entry_machine_id,
         false ->
-            match |dyn|::allocate_zeroed::<u8>(old_count) {
-                |dyn|::CreateOutcome::Failed -> entry_machine_id,
-                |dyn|::CreateOutcome::Ok { buffer as kept_raw } ->
-                    match |dyn|::allocate_zeroed::<u32>(old_count) {
-                        |dyn|::CreateOutcome::Failed -> {
-                            |dyn|::release::<u8>(move kept_raw);
-                            entry_machine_id
-                        },
-                        |dyn|::CreateOutcome::Ok { buffer as queue_raw } -> {
-                            mutable kept_buf: |dyn|::DynamicBuffer<u8> = move kept_raw;
-                            mutable queue_buf: |dyn|::DynamicBuffer<u32> = move queue_raw;
-                            let kept_s: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable kept_buf);
-                            let queue_s: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable queue_buf);
-                            let res: u64 = prune_with_kept_and_queue(input, entry_machine_id, old_count, kept_s, queue_s);
-                            |dyn|::release::<u8>(move kept_buf);
-                            |dyn|::release::<u32>(move queue_buf);
-                            res
-                        }
-                    }
+            match old_count <= 256u64 {
+                true -> {
+                    mutable kept: [u8; 256];
+                    mutable queue_or_remap: [u32; 256];
+                    mutable comp_remap: [u32; 256];
+                    prune_with_buffers(
+                        input,
+                        entry_machine_id,
+                        old_count,
+                        @mutable kept[0u64..old_count],
+                        @mutable queue_or_remap[0u64..old_count],
+                        @mutable comp_remap[0u64..old_count]
+                    )
+                },
+                false -> prune_with_large_buffers(input, entry_machine_id, old_count)
             }
     }
 }

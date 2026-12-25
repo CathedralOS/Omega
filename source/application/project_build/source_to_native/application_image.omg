@@ -18,6 +18,7 @@ use {psi_artifact_codec}/publication/closed_module.omg as closed;
 use {psi_artifact_codec}/inspection/module_inspection.omg as inspection;
 use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/structural/structural_operation_encode.omg as sop_enc;
 use {psi_artifact_wire}/codecs/layout/record_inputs.omg as inputs;
 use {backend_target}/target_profile.omg as targets;
 use {psi_verify}/verify.omg;
@@ -278,7 +279,16 @@ machine finish_direct_or_fallback(
             let op_cnt: u64 = |publication_api|::target_input(@workspace.publication.publication).op_count;
             let has_struct_in: bool8 = |publication_api|::target_input(@workspace.publication.publication).structural_type_count > 0u64 || |publication_api|::target_input(@workspace.publication.publication).struct_op_count > 0u64
                 || |publication_api|::target_input(@workspace.publication.publication).external_exit_count > 0u64;
-            match alloc_direct_verified_block_buffers(m_cnt, b_cnt, bp_cnt, op_cnt, has_struct_in) {
+            let lit_bytes: u64 = match has_struct_in {
+                true -> count_byte_literal_bytes(|publication_api|::target_input(@workspace.publication.publication)),
+                false -> 0u64
+            };
+            let rec_upper: u64 = match has_struct_in {
+                true ->
+                    |publication_api|::target_input(@workspace.publication.publication).struct_arg_count +| |publication_api|::target_input(@workspace.publication.publication).structural_param_count +| |publication_api|::target_input(@workspace.publication.publication).struct_op_count +| b_cnt +| m_cnt,
+                false -> 0u64
+            };
+            match alloc_direct_verified_block_buffers(m_cnt, b_cnt, bp_cnt, op_cnt, lit_bytes, rec_upper, has_struct_in) {
                 VerifiedBlockBuffersOutcome::Failed -> Outcome::EmissionFailed {
                         stage: |native|::BRIDGE_STAGE_DECODE,
                         code: 625u32,
@@ -517,31 +527,37 @@ machine finish_wire_application(
             },
         _ -> {
             workspace.last_written = application.written;
-            mutable ids: [|prefix|::IdentitySlot; |prefix|::MAX_DECODE_IDENTITIES];
-            let emitted: Outcome = emit_image(
-                imports,
-                @artifact_buf[..application.written],
-                slot.owner,
-                application.entry_machine_id,
-                application.fingerprint,
-                workspace.optimizations,
-                @mutable workspace.verification.scalar_parameters[..],
-                @mutable workspace.verification.scalar_operations[..],
-                @mutable workspace.verification.scalar_arguments[..],
-                @mutable workspace.backend_workspace,
-                @mutable workspace.wasm_workspace,
-                @mutable ids[..],
-                @mutable workspace.verification.inspection,
-                image
-            );
-            match emitted {
-                Outcome::Ready { length, wit_length, entry_machine_id as _ } ->
-                    Outcome::Ready {
-                        length: length,
-                        wit_length: wit_length,
-                        entry_machine_id: staged.entry_machine_id
-                    },
-                _ -> emitted
+            match |dyn|::allocate_zeroed::<|prefix|::IdentitySlot>(|prefix|::MAX_DECODE_IDENTITIES) {
+                |dyn|::CreateOutcome::Failed -> Outcome::PublicationFailed,
+                |dyn|::CreateOutcome::Ok { buffer as ids_raw } -> {
+                    mutable ids_buf: |dyn|::DynamicBuffer<|prefix|::IdentitySlot> = move ids_raw;
+                    let emitted: Outcome = emit_image(
+                        imports,
+                        @artifact_buf[..application.written],
+                        slot.owner,
+                        application.entry_machine_id,
+                        application.fingerprint,
+                        workspace.optimizations,
+                        @mutable workspace.verification.scalar_parameters[..],
+                        @mutable workspace.verification.scalar_operations[..],
+                        @mutable workspace.verification.scalar_arguments[..],
+                        @mutable workspace.backend_workspace,
+                        @mutable workspace.wasm_workspace,
+                        |dyn|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable ids_buf),
+                        @mutable workspace.verification.inspection,
+                        image
+                    );
+                    |dyn|::release::<|prefix|::IdentitySlot>(move ids_buf);
+                    match emitted {
+                        Outcome::Ready { length, wit_length, entry_machine_id as _ } ->
+                            Outcome::Ready {
+                                length: length,
+                                wit_length: wit_length,
+                                entry_machine_id: staged.entry_machine_id
+                            },
+                        _ -> emitted
+                    }
+                }
             }
         }
     }
@@ -603,18 +619,26 @@ public machine emit_saved_application(
     target: u8,
     workspace: @mutable Workspace,
     image: @mutable [u8]
-) -> Outcome {
-    mutable ids: [|prefix|::IdentitySlot; |prefix|::MAX_DECODE_IDENTITIES];
-    emit_verified_input(
-        artifact,
-        manifest,
-        target,
-        |selections|::opt_selections_default_enabled(),
-        @mutable ids[..],
-        @mutable workspace.verification,
-        @mutable workspace.backend_workspace,
-        image
-    )
+) -> Outcome
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<|prefix|::IdentitySlot>(|prefix|::MAX_DECODE_IDENTITIES) {
+        |dyn|::CreateOutcome::Failed -> Outcome::PublicationFailed,
+        |dyn|::CreateOutcome::Ok { buffer as ids_raw } -> {
+            mutable ids_buf: |dyn|::DynamicBuffer<|prefix|::IdentitySlot> = move ids_raw;
+            let outcome: Outcome = emit_verified_input(
+                artifact,
+                manifest,
+                target,
+                |selections|::opt_selections_default_enabled(),
+                |dyn|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable ids_buf),
+                @mutable workspace.verification,
+                @mutable workspace.backend_workspace,
+                image
+            );
+            |dyn|::release::<|prefix|::IdentitySlot>(move ids_buf);
+            outcome
+        }
+    }
 }
 
 public machine emit_saved_with_slots(
@@ -747,11 +771,44 @@ machine alloc_verified_block_buffers_exact(
     }
 }
 
+public machine count_byte_literal_bytes(
+    input: @|canonical|::CanonicalPublishInput
+) -> u64 {
+    let limit: u64 = match input.struct_op_count <= input.struct_ops.length {
+        true -> input.struct_op_count,
+        false -> input.struct_ops.length
+    };
+    sum_literals(input, 0u64, limit, 0u64)
+
+    machine sum_literals(
+        input: @|canonical|::CanonicalPublishInput,
+        index: u64,
+        limit: u64,
+        total: u64
+    ) -> u64
+        requires index <= limit && limit <= input.struct_ops.length
+        terminates by limit - index {
+        transition index == limit {
+            true -> total,
+            false -> {
+                let sop: |canonical|::PublishedStructOp = input.struct_ops[index];
+                let next: u64 = match sop.op_tag == |sop_enc|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL {
+                    true -> total +| (sop.count_a as u64),
+                    false -> total
+                };
+                sum_literals(input, index + 1u64, limit, next)
+            }
+        }
+    }
+}
+
 machine alloc_direct_verified_block_buffers(
     machine_count: u64,
     block_count: u64,
     block_param_count: u64,
     op_count: u64,
+    lit_bytes: u64,
+    rec_upper: u64,
     has_struct: bool8
 ) -> VerifiedBlockBuffersOutcome
     reaches |vm|::OsPageMemory {
@@ -762,10 +819,12 @@ machine alloc_direct_verified_block_buffers(
     match has_struct {
         false -> alloc_verified_block_buffers_exact(m_cap, b_cap, bp_cap, 1u64, 1u64, prf_cap, 1u64, 1u64),
         true -> {
+            let lit_cap: u64 = clamp_direct_cap(lit_bytes, |scalar_body|::MAX_BYTE_LITERAL_POOL);
+            let rec_cap: u64 = clamp_direct_cap(rec_upper, |inputs|::MAX_INPUTS);
             let cold_upper: u64 = op_count +| block_count +| machine_count;
             let rt_cap: u64 = clamp_direct_cap(cold_upper, |scalar_body|::MAX_COLD_RUNTIME_INDICES);
             let rr_cap: u64 = clamp_direct_cap(cold_upper, |scalar_body|::MAX_COLD_RECORD_RESULTS);
-            alloc_verified_block_buffers_exact(m_cap, b_cap, bp_cap, |scalar_body|::MAX_BYTE_LITERAL_POOL, |inputs|::MAX_INPUTS, prf_cap, rt_cap, rr_cap)
+            alloc_verified_block_buffers_exact(m_cap, b_cap, bp_cap, lit_cap, rec_cap, prf_cap, rt_cap, rr_cap)
         }
     }
 }
@@ -898,28 +957,35 @@ public machine emit_published_image(
     workspace: @mutable Workspace,
     artifact_buf: @[u8],
     image: @mutable [u8]
-) -> Outcome {
+) -> Outcome
+    reaches |vm|::OsPageMemory {
     transition artifact_length == 0 || artifact_length > artifact_buf.length {
         true -> Outcome::PublicationFailed,
-        false -> {
-            mutable ids: [|prefix|::IdentitySlot; |prefix|::MAX_DECODE_IDENTITIES];
-            emit_image(
-                |native|::no_imports(),
-                @artifact_buf[..artifact_length],
-                target,
-                entry,
-                fingerprint,
-                |selections|::opt_selections_default_enabled(),
-                @mutable workspace.verification.scalar_parameters[..],
-                @mutable workspace.verification.scalar_operations[..],
-                @mutable workspace.verification.scalar_arguments[..],
-                @mutable workspace.backend_workspace,
-                @mutable workspace.wasm_workspace,
-                @mutable ids[..],
-                @mutable workspace.verification.inspection,
-                image
-            )
-        }
+        false ->
+            match |dyn|::allocate_zeroed::<|prefix|::IdentitySlot>(|prefix|::MAX_DECODE_IDENTITIES) {
+                |dyn|::CreateOutcome::Failed -> Outcome::PublicationFailed,
+                |dyn|::CreateOutcome::Ok { buffer as ids_raw } -> {
+                    mutable ids_buf: |dyn|::DynamicBuffer<|prefix|::IdentitySlot> = move ids_raw;
+                    let outcome: Outcome = emit_image(
+                        |native|::no_imports(),
+                        @artifact_buf[..artifact_length],
+                        target,
+                        entry,
+                        fingerprint,
+                        |selections|::opt_selections_default_enabled(),
+                        @mutable workspace.verification.scalar_parameters[..],
+                        @mutable workspace.verification.scalar_operations[..],
+                        @mutable workspace.verification.scalar_arguments[..],
+                        @mutable workspace.backend_workspace,
+                        @mutable workspace.wasm_workspace,
+                        |dyn|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable ids_buf),
+                        @mutable workspace.verification.inspection,
+                        image
+                    );
+                    |dyn|::release::<|prefix|::IdentitySlot>(move ids_buf);
+                    outcome
+                }
+            }
     }
 }
 
@@ -1094,9 +1160,25 @@ public machine inspect_saved_application(
     artifact: @[u8],
     manifest: [u8; 32],
     workspace: @mutable Workspace
-) -> SavedInspection {
-    mutable ids: [|prefix|::IdentitySlot; |prefix|::MAX_DECODE_IDENTITIES];
-    inspect_saved_input(artifact, manifest, @mutable ids[..], @mutable workspace.verification)
+) -> SavedInspection
+    reaches |vm|::OsPageMemory {
+    match |dyn|::allocate_zeroed::<|prefix|::IdentitySlot>(|prefix|::MAX_DECODE_IDENTITIES) {
+        |dyn|::CreateOutcome::Failed ->
+            SavedInspection::Malformed {
+                reason: |inspection|::ModuleInspection::InvalidCatalog { status: 0u8, failed_section: 0u8, failed_offset: 0u64 }
+            },
+        |dyn|::CreateOutcome::Ok { buffer as ids_raw } -> {
+            mutable ids_buf: |dyn|::DynamicBuffer<|prefix|::IdentitySlot> = move ids_raw;
+            let res: SavedInspection = inspect_saved_input(
+                artifact,
+                manifest,
+                |dyn|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable ids_buf),
+                @mutable workspace.verification
+            );
+            |dyn|::release::<|prefix|::IdentitySlot>(move ids_buf);
+            res
+        }
+    }
 }
 
 public machine inspect_saved_with_slots(
