@@ -467,6 +467,31 @@ machine clear_effect_free_dfs_loop(
 /// `out_must_out[v]` for all blocks reachable from `entry_blocks` without crossing
 /// any `has_effect` block. Fails closed with `WALK_ERR_CAPACITY`, `WALK_ERR_INVALID_CSR`,
 /// or `WALK_ERR_INVALID_ENTRY` on invalid inputs.
+machine run_must_execute_effect_dfs(
+    block_count: u64,
+    succ_offsets: @[u64],
+    succ_targets: @[u64],
+    entry_blocks: @[u64],
+    has_effect: @[bool8],
+    out_must_out: @mutable [bool8],
+    worklist: @mutable [u64]
+) -> u64
+    requires block_count <= has_effect.length
+    requires block_count <= out_must_out.length
+    requires block_count <= worklist.length
+    requires block_count < succ_offsets.length {
+    transition !any_effect_loop(has_effect, block_count, 0u64) || entry_blocks.length == 0u64 {
+        true -> WALK_OK,
+        false -> {
+            let sp1: u64 = seed_reach_entries_loop(entry_blocks, block_count, out_must_out, worklist, 0u64, 0u64);
+            reach_dfs_loop(block_count, succ_offsets, succ_targets, out_must_out, worklist, sp1, block_count);
+            let sp2: u64 = seed_effect_free_entries_loop(entry_blocks, block_count, has_effect, out_must_out, worklist, 0u64, 0u64);
+            clear_effect_free_dfs_loop(block_count, succ_offsets, succ_targets, has_effect, out_must_out, worklist, sp2, block_count);
+            WALK_OK
+        }
+    }
+}
+
 public machine compute_must_execute_effect_entries_slice(
     block_count: u64,
     succ_offsets: @[u64],
@@ -488,52 +513,26 @@ public machine compute_must_execute_effect_entries_slice(
                         false -> {
                             let offsets_ok: bool8 = validate_csr_offsets_loop(succ_offsets, succ_targets.length, block_count, 0u64);
                             let total_edges: u64 = succ_offsets[block_count];
-                            transition !offsets_ok || total_edges > succ_targets.length {
+                            transition !offsets_ok || total_edges > succ_targets.length || !validate_csr_targets_loop(
+                                    succ_targets,
+                                    total_edges,
+                                    block_count,
+                                    0u64
+                                ) {
                                 true -> WALK_ERR_INVALID_CSR,
                                 false -> {
-                                    transition !validate_csr_targets_loop(succ_targets, total_edges, block_count, 0u64) {
-                                        true -> WALK_ERR_INVALID_CSR,
-                                        false -> {
-                                            transition !validate_entries_loop(entry_blocks, block_count, 0u64) {
-                                                true -> WALK_ERR_INVALID_ENTRY,
-                                                false -> {
-                                                    transition !any_effect_loop(has_effect, block_count, 0u64) || entry_blocks.length == 0u64 {
-                                                        true -> WALK_OK,
-                                                        false -> {
-                                                            let sp1: u64 = seed_reach_entries_loop(
-                                                                entry_blocks,
-                                                                block_count,
-                                                                out_must_out,
-                                                                worklist,
-                                                                0u64,
-                                                                0u64
-                                                            );
-                                                            reach_dfs_loop(block_count, succ_offsets, succ_targets, out_must_out, worklist, sp1, block_count);
-                                                            let sp2: u64 = seed_effect_free_entries_loop(
-                                                                entry_blocks,
-                                                                block_count,
-                                                                has_effect,
-                                                                out_must_out,
-                                                                worklist,
-                                                                0u64,
-                                                                0u64
-                                                            );
-                                                            clear_effect_free_dfs_loop(
-                                                                block_count,
-                                                                succ_offsets,
-                                                                succ_targets,
-                                                                has_effect,
-                                                                out_must_out,
-                                                                worklist,
-                                                                sp2,
-                                                                block_count
-                                                            );
-                                                            WALK_OK
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
+                                    transition !validate_entries_loop(entry_blocks, block_count, 0u64) {
+                                        true -> WALK_ERR_INVALID_ENTRY,
+                                        false ->
+                                            run_must_execute_effect_dfs(
+                                                block_count,
+                                                succ_offsets,
+                                                succ_targets,
+                                                entry_blocks,
+                                                has_effect,
+                                                out_must_out,
+                                                worklist
+                                            )
                                     }
                                 }
                             }
