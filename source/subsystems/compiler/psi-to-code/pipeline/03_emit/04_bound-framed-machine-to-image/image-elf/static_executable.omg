@@ -20,6 +20,9 @@ public const ET_EXEC: u16 = 2u16;
 public const ET_DYN: u16 = 3u16;
 public const EM_X86_64: u16 = 62u16;
 public const EM_AARCH64: u16 = 183u16;
+public const EM_RISCV: u16 = 243u16;
+// The scalar encoder emits only 32-bit instructions (EF_RISCV_RVC stays clear).
+public const EF_RISCV_FLOAT_ABI_DOUBLE: u32 = 4u32;
 public const EV_CURRENT: u32 = 1u32;
 
 public const PT_LOAD: u32 = 1u32;
@@ -88,7 +91,11 @@ public machine elf_machine_for_arch(
         false ->
             match arch == |tp|::ARCH_AARCH64 {
                 true -> EM_AARCH64,
-                false -> 0u16
+                false ->
+                    match arch == |tp|::ARCH_RISCV64 {
+                        true -> EM_RISCV,
+                        false -> 0u16
+                    }
             }
     }
 }
@@ -259,7 +266,7 @@ public machine plan_elf_sections(
     }
 }
 
-public machine write_elf_header(
+public machine write_elf_header_with_flags(
     out: @mutable [u8],
     position: u64,
     elf_type: u16,
@@ -267,6 +274,7 @@ public machine write_elf_header(
     entry_address: u64,
     phoff: u64,
     shoff: u64,
+    elf_flags: u32,
     phnum: u16,
     shentsize: u16,
     shnum: u16,
@@ -285,7 +293,7 @@ public machine write_elf_header(
             let r4: |cb|::WriteResult = |cb|::write_u64(out, r3.next_pos, entry_address);
             let r5: |cb|::WriteResult = |cb|::write_u64(out, r4.next_pos, phoff);
             let r6: |cb|::WriteResult = |cb|::write_u64(out, r5.next_pos, shoff);
-            let r7: |cb|::WriteResult = |cb|::write_u32(out, r6.next_pos, 0u32);
+            let r7: |cb|::WriteResult = |cb|::write_u32(out, r6.next_pos, elf_flags);
             let r8: |cb|::WriteResult = |cb|::write_u16(out, r7.next_pos, ELF_HEADER_SIZE as u16);
             let r9: |cb|::WriteResult = |cb|::write_u16(out, r8.next_pos, PROGRAM_HEADER_SIZE as u16);
             let r10: |cb|::WriteResult = |cb|::write_u16(out, r9.next_pos, phnum);
@@ -298,6 +306,22 @@ public machine write_elf_header(
             }
         }
     }
+}
+
+public machine write_elf_header(
+    out: @mutable [u8],
+    position: u64,
+    elf_type: u16,
+    machine_id: u16,
+    entry_address: u64,
+    phoff: u64,
+    shoff: u64,
+    phnum: u16,
+    shentsize: u16,
+    shnum: u16,
+    shstrndx: u16
+) -> |cb|::WriteResult {
+    write_elf_header_with_flags(out, position, elf_type, machine_id, entry_address, phoff, shoff, 0u32, phnum, shentsize, shnum, shstrndx)
 }
 
 public machine write_program_header(
@@ -413,7 +437,11 @@ public machine emit_static_elf_executable(
                                                     },
                                                 false -> {
                                                     let entry_address: u64 = sections.text_address + entry_offset;
-                                                    let h0: |cb|::WriteResult = write_elf_header(
+                                                    let elf_flags: u32 = match arch == |tp|::ARCH_RISCV64 {
+                                                        true -> EF_RISCV_FLOAT_ABI_DOUBLE,
+                                                        false -> 0u32
+                                                    };
+                                                    let h0: |cb|::WriteResult = write_elf_header_with_flags(
                                                         out,
                                                         0u64,
                                                         ET_EXEC,
@@ -421,6 +449,7 @@ public machine emit_static_elf_executable(
                                                         entry_address,
                                                         ELF_HEADER_SIZE,
                                                         0u64,
+                                                        elf_flags,
                                                         STATIC_PROGRAM_HEADER_COUNT as u16,
                                                         0u16,
                                                         0u16,
@@ -489,6 +518,29 @@ public machine emit_static_elf_executable(
                             }
                     }
             }
+    }
+}
+
+// Mirrors `static_executable::emit_riscv64_executable`: rejects short text,
+// 16-bit compressed entries, and >=48-bit (low 5 bits == 0x1f) encodings.
+public machine emit_riscv64_executable(
+    out: @mutable [u8],
+    text: @[u8]
+) -> StaticEmitResult {
+    let empty: [u8; 1] = [0u8];
+    let sections: ElfSections = plan_elf_sections(|tp|::ARCH_RISCV64, text.length, 0u64, 0u64, 1u64);
+    let valid_entry: bool8 = match text.length < 4u64 {
+        true -> false,
+        false -> (text[0u64] & 3u8) == 3u8 && (text[0u64] & 31u8) != 31u8
+    };
+    match !valid_entry {
+        true -> StaticEmitResult {
+                status: ELF_ERR_INVALID_ENTRY,
+                total_bytes: 0u64,
+                entry_address: 0u64,
+                sections: sections
+            },
+        false -> emit_static_elf_executable(out, |tp|::ARCH_RISCV64, text, @empty[0u64..0u64], 0u64, 0u64, 1u64)
     }
 }
 

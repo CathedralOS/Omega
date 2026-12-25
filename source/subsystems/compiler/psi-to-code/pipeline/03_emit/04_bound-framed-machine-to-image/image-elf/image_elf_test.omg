@@ -2390,3 +2390,27 @@ public machine test_version_needs_heapsort_tight_buffer_and_fast_path(
         @mutable tight_aux[..]
     ).ok);
 }
+
+public machine test_emit_riscv64_static_elf_and_refusals(
+    bufs: @mutable ElfTestBufs
+)
+    satisfies ElfImageTests::run
+    crashes? Trap {
+    // Valid 32-bit RV64I `addi x0, x0, 0` (0x0000_0013 little-endian).
+    let valid_text: [u8; 4] = [19u8, 0u8, 0u8, 0u8];
+    let ok_res: |se|::StaticEmitResult = |se|::emit_riscv64_executable(@mutable bufs.file_buf[..], @valid_text[..]);
+    require_ok(ok_res.status == |se|::ELF_OK);
+    require_ok(ok_res.entry_address == ok_res.sections.text_address);
+    require_ok(|se|::elf_machine_for_arch(|tp|::ARCH_RISCV64) == |se|::EM_RISCV);
+    // e_machine at offset 18 = EM_RISCV (243), e_flags at offset 48 = EF_RISCV_FLOAT_ABI_DOUBLE (4).
+    require_ok(bufs.file_buf[18u64] == 243u8 && bufs.file_buf[19u64] == 0u8);
+    require_ok(bufs.file_buf[48u64] == 4u8 && bufs.file_buf[49u64] == 0u8 && bufs.file_buf[50u64] == 0u8 && bufs.file_buf[51u64] == 0u8);
+
+    // Negative twins: short text, compressed 16-bit entry (low 2 bits != 3), >=48-bit prefix (low 5 bits == 0x1f).
+    let short_text: [u8; 3] = [19u8, 0u8, 0u8];
+    require_ok(|se|::emit_riscv64_executable(@mutable bufs.file_buf[..], @short_text[..]).status == |se|::ELF_ERR_INVALID_ENTRY);
+    let compressed_text: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    require_ok(|se|::emit_riscv64_executable(@mutable bufs.file_buf[..], @compressed_text[..]).status == |se|::ELF_ERR_INVALID_ENTRY);
+    let wide_prefix_text: [u8; 4] = [255u8, 255u8, 255u8, 255u8];
+    require_ok(|se|::emit_riscv64_executable(@mutable bufs.file_buf[..], @wide_prefix_text[..]).status == |se|::ELF_ERR_INVALID_ENTRY);
+}

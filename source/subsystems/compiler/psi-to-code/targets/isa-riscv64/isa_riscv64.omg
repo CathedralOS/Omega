@@ -6,7 +6,7 @@
 //   - `program.omg`  : RISC-V 64 program layout and emission
 //
 // Sub-rooms:
-//   - `selection/` : instruction selection by family (`block`, `call`, `float`, `integer`, `structural`, `vector`)
+//   - `selection/` : instruction selection by family (`block`, `call`, `float`, `integer`, `structural`, `structural_lowering`, `vector`, `vector_detect`)
 
 use encoding.omg as enc;
 use binding.omg as bnd;
@@ -15,8 +15,10 @@ use selection/float.omg as fsel;
 use selection/call.omg as csel;
 use selection/integer.omg as isel;
 use selection/structural.omg as ssel;
+use selection/structural_lowering.omg as slsel;
 use selection/block.omg as bsel;
 use selection/vector.omg as vsel;
+use selection/vector_detect.omg as vdet;
 
 public machine riscv64_binary_word(
     operator: u8,
@@ -1128,4 +1130,17 @@ public machine riscv64_select_restore_floating_control_into(
 public machine riscv64_interruption_fence_is_noop(
 ) -> bool8 {
     |enc|::rv_interruption_fence_is_noop()
+}
+
+public machine riscv64_is_view_descriptor_type(
+    types: @[|slsel|::RvTypeDecl],
+    type_id: u64
+) -> bool8 {
+    |slsel|::rv_is_view_descriptor_type(types, type_id)
+}
+
+public machine riscv64_rvv_is_pure_ignorable_body_inst(
+    kind: u8
+) -> bool8 {
+    |vdet|::rv_rvv_is_pure_ignorable_body_inst(kind)
 }

@@ -5,8 +5,10 @@ use selection/float.omg as fsel;
 use selection/call.omg as csel;
 use selection/integer.omg as isel;
 use selection/structural.omg as ssel;
+use selection/structural_lowering.omg as slsel;
 use selection/block.omg as bsel;
 use selection/vector.omg as vsel;
+use selection/vector_detect.omg as vdet;
 use isa_riscv64.omg as entry;
 
 public trait IsaRiscv64Tests {
@@ -1990,4 +1992,584 @@ public machine test_rv_conditional_branch_relaxation_and_cascade()
         @mutable data_offs[..],
         @mutable small_out[..]
     ).ok);
+}
+
+public machine test_structural_lowering_paths_bindings_and_cases()
+    satisfies IsaRiscv64Tests::run
+    crashes? Trap {
+    let types: [|slsel|::RvTypeDecl; 7] = [
+        |slsel|::RvTypeDecl {
+            type_id: 1u64,
+            shape_kind: |slsel|::TYPE_SHAPE_RECORD,
+            referent_or_elem_type: 0u64,
+            has_referent_or_elem: false,
+            byte_size: 16u32,
+            alignment: 8u32,
+            has_scalar_array_stride: false,
+            scalar_array_stride: 0u32
+        },
+        |slsel|::RvTypeDecl {
+            type_id: 2u64,
+            shape_kind: |slsel|::TYPE_SHAPE_ELEMENT_VIEW,
+            referent_or_elem_type: 3u64,
+            has_referent_or_elem: true,
+            byte_size: 16u32,
+            alignment: 8u32,
+            has_scalar_array_stride: false,
+            scalar_array_stride: 0u32
+        },
+        |slsel|::RvTypeDecl {
+            type_id: 3u64,
+            shape_kind: |slsel|::TYPE_SHAPE_SCALAR,
+            referent_or_elem_type: 0u64,
+            has_referent_or_elem: false,
+            byte_size: 5u32,
+            alignment: 4u32,
+            has_scalar_array_stride: false,
+            scalar_array_stride: 0u32
+        },
+        |slsel|::RvTypeDecl {
+            type_id: 4u64,
+            shape_kind: |slsel|::TYPE_SHAPE_BYTE_SEQ_BOUNDED_OWNED,
+            referent_or_elem_type: 0u64,
+            has_referent_or_elem: false,
+            byte_size: 32u32,
+            alignment: 8u32,
+            has_scalar_array_stride: false,
+            scalar_array_stride: 0u32
+        },
+        |slsel|::RvTypeDecl {
+            type_id: 5u64,
+            shape_kind: |slsel|::TYPE_SHAPE_BYTE_SEQ_BORROWED_VIEW,
+            referent_or_elem_type: 0u64,
+            has_referent_or_elem: false,
+            byte_size: 16u32,
+            alignment: 8u32,
+            has_scalar_array_stride: false,
+            scalar_array_stride: 0u32
+        },
+        |slsel|::RvTypeDecl {
+            type_id: 6u64,
+            shape_kind: |slsel|::TYPE_SHAPE_REFERENCE,
+            referent_or_elem_type: 1u64,
+            has_referent_or_elem: true,
+            byte_size: 8u32,
+            alignment: 8u32,
+            has_scalar_array_stride: false,
+            scalar_array_stride: 0u32
+        },
+        |slsel|::RvTypeDecl {
+            type_id: 7u64,
+            shape_kind: |slsel|::TYPE_SHAPE_SUM,
+            referent_or_elem_type: 0u64,
+            has_referent_or_elem: false,
+            byte_size: 16u32,
+            alignment: 8u32,
+            has_scalar_array_stride: false,
+            scalar_array_stride: 0u32
+        }
+    ];
+    let fields: [|slsel|::RvFieldDecl; 4] = [
+        |slsel|::RvFieldDecl {
+            owner_type_id: 1u64,
+            has_case_id: false,
+            case_id: 0u64,
+            field_id: 10u64,
+            identity_index: 100u64,
+            byte_offset: 8u32,
+            byte_size: 8u32,
+            has_structural_type: false,
+            field_structural_type: 0u64,
+            is_erased: false
+        },
+        |slsel|::RvFieldDecl {
+            owner_type_id: 1u64,
+            has_case_id: false,
+            case_id: 0u64,
+            field_id: 11u64,
+            identity_index: 101u64,
+            byte_offset: 0u32,
+            byte_size: 32u32,
+            has_structural_type: true,
+            field_structural_type: 4u64,
+            is_erased: false
+        },
+        |slsel|::RvFieldDecl {
+            owner_type_id: 1u64,
+            has_case_id: false,
+            case_id: 0u64,
+            field_id: 12u64,
+            identity_index: 102u64,
+            byte_offset: 0u32,
+            byte_size: 0u32,
+            has_structural_type: false,
+            field_structural_type: 0u64,
+            is_erased: true
+        },
+        |slsel|::RvFieldDecl {
+            owner_type_id: 7u64,
+            has_case_id: true,
+            case_id: 2u64,
+            field_id: 20u64,
+            identity_index: 200u64,
+            byte_offset: 8u32,
+            byte_size: 8u32,
+            has_structural_type: false,
+            field_structural_type: 0u64,
+            is_erased: false
+        }
+    ];
+    let slots: [|slsel|::RvLocalSlotDesc; 4] = [
+        |slsel|::RvLocalSlotDesc {
+            place_id: 1u64,
+            slot_index: 0u64,
+            place_kind: |slsel|::PLACE_KIND_OWNED,
+            has_structural_type: true,
+            structural_type_id: 6u64,
+            byte_size: 8u32,
+            alignment: 8u32
+        },
+        |slsel|::RvLocalSlotDesc {
+            place_id: 2u64,
+            slot_index: 1u64,
+            place_kind: |slsel|::PLACE_KIND_OWNED,
+            has_structural_type: true,
+            structural_type_id: 4u64,
+            byte_size: 32u32,
+            alignment: 8u32
+        },
+        |slsel|::RvLocalSlotDesc {
+            place_id: 3u64,
+            slot_index: 2u64,
+            place_kind: |slsel|::PLACE_KIND_INDIRECT_POINTER,
+            has_structural_type: true,
+            structural_type_id: 5u64,
+            byte_size: 8u32,
+            alignment: 8u32
+        },
+        |slsel|::RvLocalSlotDesc {
+            place_id: 4u64,
+            slot_index: 3u64,
+            place_kind: |slsel|::PLACE_KIND_OWNED,
+            has_structural_type: true,
+            structural_type_id: 7u64,
+            byte_size: 16u32,
+            alignment: 8u32
+        }
+    ];
+
+    // View descriptor classification and referent/stride/field resolution.
+    require_true(|entry|::riscv64_is_view_descriptor_type(@types[..], 2u64));
+    require_true(|entry|::riscv64_is_view_descriptor_type(@types[..], 5u64));
+    require_true(!|entry|::riscv64_is_view_descriptor_type(@types[..], 4u64));
+    require_true(!|entry|::riscv64_is_view_descriptor_type(@types[..], 99u64));
+    require_true(|slsel|::rv_resolve_referent_type(@types[..], 6u64).type_id == 1u64);
+    require_true(!|slsel|::rv_resolve_referent_type(@types[..], 1u64).found);
+    let arr_stride: |slsel|::RvStrideResult = |slsel|::rv_resolve_array_stride_and_element(@types[..], 2u64);
+    require_true(arr_stride.status == |slsel|::RV_STRUCT_OK && arr_stride.stride == 8u32 && arr_stride.element_type_id == 3u64);
+    require_true(|slsel|::rv_resolve_array_stride_and_element(@types[..], 1u64).status == |slsel|::RV_STRUCT_ERR_INVALID_SHAPE);
+    require_true(|slsel|::rv_resolve_field_by_identity(@types[..], @fields[..], 1u64, false, 0u64, 100u64).byte_offset == 8u32);
+    require_true(|slsel|::rv_resolve_field_offset_and_type(@types[..], @fields[..], 1u64, false, 0u64, 12u64).status == |slsel|::RV_STRUCT_ERR_MISSING_FIELD);
+    require_true(|slsel|::rv_resolve_field_offset_and_type(@types[..], @fields[..], 7u64, true, 2u64, 20u64).byte_offset == 8u32);
+
+    // Canonical path: Referent + Field emits AddressLocal, Load, AddImmediate(8).
+    mutable out: [|bnd|::RvSelectedInst; 64];
+    let dst: |bnd|::RvRegSpec = |bnd|::RvRegSpec {
+        value_id: 0u64,
+        kind: |bnd|::REG_FIXED_INT,
+        reg_num: |csel|::RV_SELECT_SECOND
+    };
+    let path: [|slsel|::RvCanonicalSegment; 2] = [
+        |slsel|::RvCanonicalSegment { kind: |slsel|::CANON_SEG_REFERENT, target_id: 0u64 },
+        |slsel|::RvCanonicalSegment { kind: |slsel|::CANON_SEG_FIELD, target_id: 10u64 }
+    ];
+    let p_res: |slsel|::RvPathEmitResult = |slsel|::rv_select_canonical_path_into(
+        @mutable out[..],
+        0u64,
+        @slots[..],
+        @types[..],
+        @fields[..],
+        1u64,
+        @path[..],
+        dst
+    );
+    require_true(p_res.status == |slsel|::RV_STRUCT_OK && p_res.emitted_count == 3u64);
+    require_true(out[0u64].op == |bnd|::OP_ADDRESS_LOCAL && out[1u64].op == |bnd|::OP_LOAD && out[2u64].op == |bnd|::OP_ADD_IMM && out[2u64].imm == 8i64);
+
+    // Negative path segment fails closed.
+    let bad_path: [|slsel|::RvCanonicalSegment; 1] = [|slsel|::RvCanonicalSegment { kind: 99u8, target_id: 0u64 }];
+    require_true(|slsel|::rv_select_canonical_path_into(@mutable out[..], 0u64, @slots[..], @types[..], @fields[..], 1u64, @bad_path[..], dst).status == |slsel|::RV_STRUCT_ERR_INVALID_SEGMENT);
+
+    // Byte-sequence data ptr: BoundedOwned adds 8; BorrowedView loads pointer at 0.
+    let empty_path: [|slsel|::RvCanonicalSegment; 1] = [|slsel|::RvCanonicalSegment { kind: |slsel|::CANON_SEG_FIELD, target_id: 10u64 }];
+    let owned_bs: |slsel|::RvEmitCountResult = |slsel|::rv_select_byte_sequence_data_ptr_into(
+        @mutable out[..],
+        0u64,
+        @slots[..],
+        @types[..],
+        @fields[..],
+        2u64,
+        @empty_path[0u64..0u64],
+        dst
+    );
+    require_true(owned_bs.status == |slsel|::RV_STRUCT_OK && out[1u64].op == |bnd|::OP_ADD_IMM && out[1u64].imm == 8i64);
+    let view_bs: |slsel|::RvEmitCountResult = |slsel|::rv_select_byte_sequence_data_ptr_into(
+        @mutable out[..],
+        0u64,
+        @slots[..],
+        @types[..],
+        @fields[..],
+        3u64,
+        @empty_path[0u64..0u64],
+        dst
+    );
+    require_true(view_bs.status == |slsel|::RV_STRUCT_OK && out[1u64].op == |bnd|::OP_LOAD && out[1u64].aux0 == |enc|::ACCESS_DOUBLE);
+
+    // Record field init (scalar + skipped uninitialized).
+    let inits: [|slsel|::RvFieldInitializer; 1] = [|slsel|::RvFieldInitializer { field_id: 10u64, value_kind: |slsel|::FIELD_INIT_SCALAR, scalar_value_id: 55u64, scalar_kind: |ssel|::SCALAR_INT, scalar_bits: 64u16, source_place_id: 0u64, path_start: 0u64, path_len: 0u64 }];
+    let init_res: |slsel|::RvEmitCountResult = |slsel|::rv_select_init_record_fields_into(
+        @mutable out[..],
+        0u64,
+        @slots[..],
+        @types[..],
+        @fields[..],
+        @empty_path[0u64..0u64],
+        dst,
+        1u64,
+        false,
+        0u64,
+        @inits[..],
+        100u64
+    );
+    require_true(init_res.status == |slsel|::RV_STRUCT_OK && init_res.emitted_count == 1u64 && out[0u64].op == |bnd|::OP_STORE);
+
+    // Staged structural bindings and ZeroSentinel sum case dispatch (plus bad tag width refusal).
+    let binds: [|slsel|::RvStructuralBindingDesc; 1] = [|slsel|::RvStructuralBindingDesc { parameter_place_id: 3u64, argument_place_id: 2u64, path_start: 0u64, path_len: 0u64 }];
+    mutable staged: [|slsel|::RvStagedBindingRecord; 2];
+    let bind_res: |slsel|::RvEmitCountResult = |slsel|::rv_select_apply_structural_bindings_into(
+        @mutable out[..],
+        0u64,
+        @slots[..],
+        @types[..],
+        @fields[..],
+        @empty_path[0u64..0u64],
+        @binds[..],
+        10u64,
+        @mutable staged[..],
+        200u64
+    );
+    require_true(bind_res.status == |slsel|::RV_STRUCT_OK && bind_res.emitted_count == 4u64);
+
+    let payloads: [|slsel|::RvCasePayloadDesc; 1] = [|slsel|::RvCasePayloadDesc { parameter_value_id: 77u64, field_byte_offset: 8u32, scalar_kind: |ssel|::SCALAR_INT, scalar_bits: 64u16, is_signed: true }];
+    let arms: [|slsel|::RvCaseArmDesc; 2] = [
+        |slsel|::RvCaseArmDesc {
+            case_tag: 0u64,
+            target_block_id: 10u64,
+            payload_start: 0u64,
+            payload_len: 0u64,
+            binding_start: 0u64,
+            binding_len: 0u64
+        },
+        |slsel|::RvCaseArmDesc {
+            case_tag: 1u64,
+            target_block_id: 11u64,
+            payload_start: 0u64,
+            payload_len: 1u64,
+            binding_start: 0u64,
+            binding_len: 0u64
+        }
+    ];
+    let spec: |slsel|::RvSumCaseSpec = |slsel|::RvSumCaseSpec {
+        machine_id: 1i64,
+        source_place_id: 4u64,
+        path_start: 0u64,
+        path_len: 0u64,
+        byte_offset: 0u32,
+        base_slot_index: 9u64,
+        tag_byte_offset: 0u32,
+        tag_byte_size: 4u32,
+        discriminant_kind: |slsel|::SUM_DISC_ZERO_SENTINEL,
+        label_base: 500u64
+    };
+    let case_res: |slsel|::RvEmitCountResult = |slsel|::rv_select_structural_case_into(
+        @mutable out[..],
+        0u64,
+        @slots[..],
+        @types[..],
+        @fields[..],
+        @empty_path[0u64..0u64],
+        @payloads[..],
+        @binds[..],
+        @arms[..],
+        spec,
+        12u64,
+        @mutable staged[..]
+    );
+    let last_op: u8 = match case_res.emitted_count > 0u64 {
+        true -> out[case_res.emitted_count - 1u64].op,
+        false -> 255u8
+    };
+    require_true(case_res.status == |slsel|::RV_STRUCT_OK && last_op == |csel|::OP_TRAP);
+    let bad_spec: |slsel|::RvSumCaseSpec = |slsel|::RvSumCaseSpec {
+        machine_id: 1i64,
+        source_place_id: 4u64,
+        path_start: 0u64,
+        path_len: 0u64,
+        byte_offset: 0u32,
+        base_slot_index: 9u64,
+        tag_byte_offset: 0u32,
+        tag_byte_size: 3u32,
+        discriminant_kind: |slsel|::SUM_DISC_TAGGED,
+        label_base: 500u64
+    };
+    require_true(|slsel|::rv_select_structural_case_into(
+        @mutable out[..],
+        0u64,
+        @slots[..],
+        @types[..],
+        @fields[..],
+        @empty_path[0u64..0u64],
+        @payloads[..],
+        @binds[..],
+        @arms[..],
+        bad_spec,
+        12u64,
+        @mutable staged[..]
+    ).status == |slsel|::RV_STRUCT_ERR_INVALID_TAG_WIDTH);
+}
+
+public machine test_rvv_loop_detector_positive_and_negative()
+    satisfies IsaRiscv64Tests::run
+    crashes? Trap {
+    // Helper checks: integer_constant_i64, pure ignorable instructions, structural/value param lookup.
+    require_true(|vdet|::rv_rvv_integer_constant_i64(|vdet|::RvRvvIntConst { is_signed: true, signed_value: -7i64, unsigned_value: 0u64, fits_i64: true }).value == -7i64);
+    require_true(!|vdet|::rv_rvv_integer_constant_i64(|vdet|::RvRvvIntConst { is_signed: false, signed_value: 0i64, unsigned_value: 0u64, fits_i64: false }).found);
+    require_true(|entry|::riscv64_rvv_is_pure_ignorable_body_inst(|vdet|::RVV_INST_WRAPPING_ADD));
+    require_true(!|entry|::riscv64_rvv_is_pure_ignorable_body_inst(|vdet|::RVV_INST_IMPURE_OR_CALL));
+
+    let sparams: [|vdet|::RvRvvStructuralParam; 2] = [
+        |vdet|::RvRvvStructuralParam {
+            block_id: 0u64,
+            is_function_level: true,
+            place_id: 1u64,
+            access: 1u8
+        },
+        |vdet|::RvRvvStructuralParam {
+            block_id: 10u64,
+            is_function_level: false,
+            place_id: 1u64,
+            access: 2u8
+        }
+    ];
+    require_true(|vdet|::rv_rvv_header_structural_access(@sparams[..], 10u64, 1u64).access == 2u8);
+    require_true(|vdet|::rv_rvv_header_structural_access(@sparams[..], 11u64, 1u64).access == 1u8);
+    let vparams: [|vdet|::RvRvvValueParam; 1] = [|vdet|::RvRvvValueParam { block_id: 0u64, is_function_level: true, value_id: 42u64 }];
+    require_true(|vdet|::rv_rvv_block_has_value_parameter(@vparams[..], 0u64, 0u64, 42u64));
+    require_true(!|vdet|::rv_rvv_block_has_value_parameter(@vparams[..], 0u64, 1u64, 42u64));
+
+    // Positive loop: Entry(0) -> Header(1) -> Body(2, f32 vec compute) -> Header(1); Exit(3).
+    let ok_blocks: [|vdet|::RvRvvCfgBlock; 4] = [
+        |vdet|::RvRvvCfgBlock {
+            block_id: 0u64,
+            inst_start: 0u64,
+            inst_len: 0u64,
+            terminator_kind: |vdet|::RVV_TERM_JUMP,
+            condition_value_id: 0u64,
+            when_true_target: 1u64,
+            when_true_trivial: true,
+            when_false_target: 0u64,
+            when_false_refs_condition: false,
+            jump_has_cleanup: false,
+            jump_has_scalar_bindings: false,
+            case_target_start: 0u64,
+            case_target_len: 0u64
+        },
+        |vdet|::RvRvvCfgBlock {
+            block_id: 1u64,
+            inst_start: 0u64,
+            inst_len: 1u64,
+            terminator_kind: |vdet|::RVV_TERM_CONDITIONAL,
+            condition_value_id: 100u64,
+            when_true_target: 2u64,
+            when_true_trivial: true,
+            when_false_target: 3u64,
+            when_false_refs_condition: false,
+            jump_has_cleanup: false,
+            jump_has_scalar_bindings: false,
+            case_target_start: 0u64,
+            case_target_len: 0u64
+        },
+        |vdet|::RvRvvCfgBlock {
+            block_id: 2u64,
+            inst_start: 1u64,
+            inst_len: 2u64,
+            terminator_kind: |vdet|::RVV_TERM_JUMP,
+            condition_value_id: 0u64,
+            when_true_target: 1u64,
+            when_true_trivial: true,
+            when_false_target: 0u64,
+            when_false_refs_condition: false,
+            jump_has_cleanup: false,
+            jump_has_scalar_bindings: false,
+            case_target_start: 0u64,
+            case_target_len: 0u64
+        },
+        |vdet|::RvRvvCfgBlock {
+            block_id: 3u64,
+            inst_start: 3u64,
+            inst_len: 0u64,
+            terminator_kind: |vdet|::RVV_TERM_EXIT,
+            condition_value_id: 0u64,
+            when_true_target: 0u64,
+            when_true_trivial: true,
+            when_false_target: 0u64,
+            when_false_refs_condition: false,
+            jump_has_cleanup: false,
+            jump_has_scalar_bindings: false,
+            case_target_start: 0u64,
+            case_target_len: 0u64
+        }
+    ];
+    let ok_insts: [|vdet|::RvRvvCfgInst; 3] = [
+        |vdet|::RvRvvCfgInst {
+            kind: |vdet|::RVV_INST_COMPARE_LT,
+            has_result: true,
+            result_value_id: 100u64,
+            left_value_id: 1u64,
+            right_value_id: 2u64,
+            has_left_value: true,
+            has_right_value: true,
+            left_is_signed: false,
+            right_is_signed: false,
+            operand_bits: 64u16,
+            operand_is_float: false,
+            place_id: 0u64
+        },
+        |vdet|::RvRvvCfgInst {
+            kind: |vdet|::RVV_INST_WRAPPING_ADD,
+            has_result: true,
+            result_value_id: 101u64,
+            left_value_id: 1u64,
+            right_value_id: 3u64,
+            has_left_value: true,
+            has_right_value: true,
+            left_is_signed: false,
+            right_is_signed: false,
+            operand_bits: 64u16,
+            operand_is_float: false,
+            place_id: 0u64
+        },
+        |vdet|::RvRvvCfgInst {
+            kind: |vdet|::RVV_INST_VEC_COMPUTE,
+            has_result: true,
+            result_value_id: 102u64,
+            left_value_id: 4u64,
+            right_value_id: 5u64,
+            has_left_value: true,
+            has_right_value: true,
+            left_is_signed: false,
+            right_is_signed: false,
+            operand_bits: 32u16,
+            operand_is_float: true,
+            place_id: 0u64
+        }
+    ];
+    let empty_cases: [u64; 1] = [0u64];
+    mutable preds: [|vdet|::RvRvvPredCount; 4];
+    mutable body_ids: [u64; 8];
+    mutable body_defs: [u64; 16];
+    mutable loops: [|vdet|::RvRvvDetectedLoop; 4];
+    let det_ok: |vdet|::RvRvvDetectResult = |vdet|::rv_rvv_detect_loops(
+        @ok_blocks[..],
+        @ok_insts[..],
+        @empty_cases[0u64..0u64],
+        0u64,
+        @mutable preds[..],
+        @mutable body_ids[..],
+        @mutable body_defs[..],
+        @mutable loops[..]
+    );
+    require_true(det_ok.status == |vdet|::RVV_DETECT_OK && det_ok.loop_count == 1u64);
+    require_true(loops[0u64].header_block_id == 1u64 && loops[0u64].body_block_count == 1u64 && loops[0u64].element_is_float && loops[0u64].element_width == |enc|::VEC_WIDTH_E32);
+
+    // Negative twin 1: body def escapes into Exit(3).
+    let esc_blocks: [|vdet|::RvRvvCfgBlock; 4] = [
+        ok_blocks[0u64],
+        ok_blocks[1u64],
+        ok_blocks[2u64],
+        |vdet|::RvRvvCfgBlock {
+            block_id: 3u64,
+            inst_start: 3u64,
+            inst_len: 1u64,
+            terminator_kind: |vdet|::RVV_TERM_EXIT,
+            condition_value_id: 0u64,
+            when_true_target: 0u64,
+            when_true_trivial: true,
+            when_false_target: 0u64,
+            when_false_refs_condition: false,
+            jump_has_cleanup: false,
+            jump_has_scalar_bindings: false,
+            case_target_start: 0u64,
+            case_target_len: 0u64
+        }
+    ];
+    let esc_insts: [|vdet|::RvRvvCfgInst; 4] = [
+        ok_insts[0u64],
+        ok_insts[1u64],
+        ok_insts[2u64],
+        |vdet|::RvRvvCfgInst {
+            kind: |vdet|::RVV_INST_IMPURE_OR_CALL,
+            has_result: false,
+            result_value_id: 0u64,
+            left_value_id: 102u64,
+            right_value_id: 0u64,
+            has_left_value: true,
+            has_right_value: false,
+            left_is_signed: false,
+            right_is_signed: false,
+            operand_bits: 32u16,
+            operand_is_float: true,
+            place_id: 0u64
+        }
+    ];
+    require_true(|vdet|::rv_rvv_detect_loops(
+        @esc_blocks[..],
+        @esc_insts[..],
+        @empty_cases[0u64..0u64],
+        0u64,
+        @mutable preds[..],
+        @mutable body_ids[..],
+        @mutable body_defs[..],
+        @mutable loops[..]
+    ).loop_count == 0u64);
+
+    // Negative twin 2: impure instruction inside loop body.
+    let bad_body_insts: [|vdet|::RvRvvCfgInst; 3] = [
+        ok_insts[0u64],
+        |vdet|::RvRvvCfgInst {
+            kind: |vdet|::RVV_INST_IMPURE_OR_CALL,
+            has_result: false,
+            result_value_id: 0u64,
+            left_value_id: 1u64,
+            right_value_id: 0u64,
+            has_left_value: true,
+            has_right_value: false,
+            left_is_signed: false,
+            right_is_signed: false,
+            operand_bits: 64u16,
+            operand_is_float: false,
+            place_id: 0u64
+        },
+        ok_insts[2u64]
+    ];
+    require_true(|vdet|::rv_rvv_detect_loops(
+        @ok_blocks[..],
+        @bad_body_insts[..],
+        @empty_cases[0u64..0u64],
+        0u64,
+        @mutable preds[..],
+        @mutable body_ids[..],
+        @mutable body_defs[..],
+        @mutable loops[..]
+    ).loop_count == 0u64);
 }
