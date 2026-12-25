@@ -6,6 +6,8 @@
 // absolute prefix before normalizing canonical local paths in one pass, rejects recursive
 // workspace lineages, and decodes 64-char hex digests directly onto the stack.
 
+use {omega}/language/core/collections/slice.omg as slice_ops;
+
 public const LOCAL_OK: u64 = 0u64;
 public const ERR_INVALID_RELATIVE_PATH: u64 = 1u64;
 public const ERR_INVALID_CANONICAL_PATH: u64 = 2u64;
@@ -108,17 +110,8 @@ machine has_nul_slice_loop(
     source: @[u8],
     index: u64
 ) -> bool8
-    requires index <= source.length
-    terminates by source.length - index {
-    transition (index < source.length) {
-        true -> {
-            transition (source[index] == 0u8) {
-                true -> true,
-                false -> has_nul_slice_loop(source, index + 1u64)
-            }
-        },
-        false -> false
-    }
+    requires index <= source.length {
+    |slice_ops|::find_byte(source, 0u8, index) < source.length
 }
 
 // Single-pass lexical normalization check after leading '/': rejects duplicate '//',
@@ -247,20 +240,6 @@ machine hex_val(
     }
 }
 
-machine lower_hex_digit(
-    nibble: u8
-) -> u8 {
-    let masked: u8 = nibble & 15u8;
-    transition (masked < 10u8) {
-        true -> {
-            48u8 + masked
-        },
-        false -> {
-            87u8 + masked
-        }
-    }
-}
-
 machine decode_hex32_slice_loop(
     hex: @[u8],
     out: @mutable [u8],
@@ -303,6 +282,8 @@ public machine parse_domain_digest_hex_slice(
     }
 }
 
+const HEX_LOWER: [u8; 16] = "0123456789abcdef";
+
 machine encode_hex32_slice_loop(
     source: @[u8],
     out: @mutable [u8],
@@ -312,13 +293,22 @@ machine encode_hex32_slice_loop(
     requires out.length >= 64u64
     requires index <= 32u64
     terminates by 32 - index {
-    transition (index < 32u64) {
+    transition (index + 4u64 <= 32u64) {
         true -> {
-            let byte: u8 = source[index];
+            let b0: u8 = source[index];
+            let b1: u8 = source[index + 1u64];
+            let b2: u8 = source[index + 2u64];
+            let b3: u8 = source[index + 3u64];
             let hi_pos: u64 = index * 2u64;
-            out[hi_pos] = lower_hex_digit(byte >> 4u8);
-            out[hi_pos + 1u64] = lower_hex_digit(byte);
-            encode_hex32_slice_loop(source, out, index + 1u64)
+            out[hi_pos] = HEX_LOWER[((b0 >> 4u8) & 15u8) as u64];
+            out[hi_pos + 1u64] = HEX_LOWER[(b0 & 15u8) as u64];
+            out[hi_pos + 2u64] = HEX_LOWER[((b1 >> 4u8) & 15u8) as u64];
+            out[hi_pos + 3u64] = HEX_LOWER[(b1 & 15u8) as u64];
+            out[hi_pos + 4u64] = HEX_LOWER[((b2 >> 4u8) & 15u8) as u64];
+            out[hi_pos + 5u64] = HEX_LOWER[(b2 & 15u8) as u64];
+            out[hi_pos + 6u64] = HEX_LOWER[((b3 >> 4u8) & 15u8) as u64];
+            out[hi_pos + 7u64] = HEX_LOWER[(b3 & 15u8) as u64];
+            encode_hex32_slice_loop(source, out, index + 4u64)
         },
         false -> {}
     }

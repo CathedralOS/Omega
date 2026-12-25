@@ -1,5 +1,6 @@
 // Each row refers to the captured packages.tsv. Directory names are independent
 // of package identities and may contain multiple portable path components.
+use {omega}/language/core/collections/slice.omg as slice_ops;
 use {wire}/record_views.omg as views;
 use {package_manager_source_acquisition_local}/local_lineage_and_digests.omg as paths;
 use {build_inputs_declarations_and_library}/build_declarations.omg as names;
@@ -70,11 +71,26 @@ public machine index_catalog(
         wanted: u8
     ) -> u64
         requires cursor <= bytes.length
-        terminates by bytes.length - cursor {
-        transition {
-            cursor == bytes.length || bytes[cursor] == wanted || bytes[cursor] == 10u8 -> cursor,
-            _ -> delimiter(bytes, cursor + 1, wanted)
+        ensures result >= cursor && result <= bytes.length {
+        let hit_wanted: u64 = |slice_ops|::find_byte(bytes, wanted, cursor);
+        transition wanted == 10u8 {
+            true -> hit_wanted,
+            false -> {
+                let hit_nl: u64 = |slice_ops|::find_byte(@bytes[..hit_wanted], 10u8, cursor);
+                hit_nl
+            }
         }
+    }
+
+    machine span_eq(
+        bytes: @[u8],
+        span: |views|::FieldSpan,
+        expected: @[u8]
+    ) -> bool8 {
+        span.offset <= bytes.length && span.length <= bytes.length - span.offset && |slice_ops|::bytes_equal(
+            @bytes[span.offset..span.offset + span.length],
+            expected
+        )
     }
 
     machine unique(
@@ -88,7 +104,7 @@ public machine index_catalog(
         terminates by entries.length - index {
         transition {
             index == entries.length -> true,
-            |views|::view_bytes_equal(bytes, entries[index].name, name) || |views|::view_bytes_equal(bytes, entries[index].directory, directory) -> false,
+            span_eq(bytes, entries[index].name, name) || span_eq(bytes, entries[index].directory, directory) -> false,
             _ -> unique(bytes, entries, name, directory, index + 1)
         }
     }
@@ -109,10 +125,18 @@ public machine directory_for(
     ) -> |views|::FieldSpan
         requires index <= entries.length
         terminates by entries.length - index {
-        transition {
-            index == entries.length -> |views|::FieldSpan { .. },
-            |views|::view_bytes_equal(bytes, entries[index].name, name) -> entries[index].directory,
-            _ -> lookup(bytes, entries, name, index + 1)
+        transition index == entries.length {
+            true -> |views|::FieldSpan { .. },
+            false -> {
+                let span: |views|::FieldSpan = entries[index].name;
+                transition span.offset <= bytes.length && span.length <= bytes.length - span.offset && |slice_ops|::bytes_equal(
+                        @bytes[span.offset..span.offset + span.length],
+                        name
+                    ) {
+                    true -> entries[index].directory,
+                    false -> lookup(bytes, entries, name, index + 1)
+                }
+            }
         }
     }
 }
