@@ -432,7 +432,6 @@
 60 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/image/relocations.omg
 72 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/artifact_emission_and_identity/artifact_emission_and_identity.omg
 72 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/native_artifact.omg
-104 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/providers/hosted_builtins_and_settlement_identity.omg
 80 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/providers/native_artifact_replay.omg
 72 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/providers/provider_execution.omg
 72 source/subsystems/compiler/psi-to-code/pipeline/03_emit/04_bound-framed-machine-to-image/native-artifact/publication/fragment_and_receipt_publication.omg
