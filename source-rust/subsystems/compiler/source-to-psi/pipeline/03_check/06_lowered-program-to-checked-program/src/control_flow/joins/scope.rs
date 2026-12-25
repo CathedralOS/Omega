@@ -576,42 +576,6 @@ pub(crate) fn joined_predicate(arrivals: Vec<Proposition>) -> Proposition {
         | Proposition::PortWritten { .. }
         | Proposition::ModelSpecificWritten { .. } => return joined,
     };
-    fn conjuncts<'a>(predicate: &'a Proposition, leaves: &mut Vec<&'a Proposition>) {
-        match predicate {
-            Proposition::Conjunction(parts) => {
-                for part in parts {
-                    conjuncts(part, leaves);
-                }
-            }
-            leaf @ Proposition::Truth
-            | leaf @ Proposition::Falsehood
-            | leaf @ Proposition::Atom(_)
-            | leaf @ Proposition::CpuSupports(_)
-            | leaf @ Proposition::Equal(..)
-            | leaf @ Proposition::LessThan(..)
-            | leaf @ Proposition::LessOrEqual(..)
-            | leaf @ Proposition::IntegerMathEqual(..)
-            | leaf @ Proposition::IntegerMathLessThan(..)
-            | leaf @ Proposition::IntegerMathLessOrEqual(..)
-            | leaf @ Proposition::IeeeFloatComparison { .. }
-            | leaf @ Proposition::ScalarIeeeFloatComparison { .. }
-            | leaf @ Proposition::StructuralCaseMembership { .. }
-            | leaf @ Proposition::Disjunction(_)
-            | leaf @ Proposition::Implication { .. }
-            | leaf @ Proposition::ContentConservation(_)
-            | leaf @ Proposition::FloatIntegerConversion(_)
-            | leaf @ Proposition::IeeeFloatIntegerExact { .. }
-            | leaf @ Proposition::IntegerIeeeFloatExact { .. }
-            | leaf @ Proposition::DeclarationIdentity(_)
-            | leaf @ Proposition::IsMere(_)
-            | leaf @ Proposition::Squash(_)
-            | leaf @ Proposition::Boxed(_)
-            | leaf @ Proposition::Universal { .. }
-            | leaf @ Proposition::PortWritten { .. }
-            | leaf @ Proposition::ModelSpecificWritten { .. } => leaves.push(leaf),
-        }
-    }
-
     fn residual(mut predicate: Proposition, common: &[Proposition]) -> Proposition {
         match &mut predicate {
             Proposition::Conjunction(parts) => connective(
@@ -657,7 +621,7 @@ pub(crate) fn joined_predicate(arrivals: Vec<Proposition>) -> Proposition {
     }
 
     let mut shared = Vec::new();
-    conjuncts(&arms[0], &mut shared);
+    crate::proofs::conjuncts::append(&arms[0], &mut shared);
     if shared.len() > 1 {
         if !shared.is_sorted() {
             shared.sort_unstable();
@@ -667,7 +631,7 @@ pub(crate) fn joined_predicate(arrivals: Vec<Proposition>) -> Proposition {
     let mut leaves = Vec::new();
     for arm in &arms[1..] {
         leaves.clear();
-        conjuncts(arm, &mut leaves);
+        crate::proofs::conjuncts::append(arm, &mut leaves);
         if leaves.len() > 1 && !leaves.is_sorted() {
             leaves.sort_unstable();
         }

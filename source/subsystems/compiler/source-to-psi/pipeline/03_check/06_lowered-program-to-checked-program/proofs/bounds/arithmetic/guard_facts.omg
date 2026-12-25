@@ -1,0 +1,109 @@
+// A taken conjunction or a rejected disjunction establishes both operands.
+// Keep other connectives whole. Consumers see only facts for the chosen edge.
+use proofs/bounds/arithmetic/branch_bounds.omg;
+use {lowered_program_names}/lowered_program_ir.omg as ir;
+
+public data Root [copy] {
+    case Value(id: u32);
+    case Pair(left: u32, right: u32);
+}
+
+public data Fact [copy] {
+    value: u32;
+    initializer: u32;
+    expanded: bool8;
+    op: u8;
+    arg_a: u32;
+    arg_b: u32;
+    positive: bool8;
+}
+
+public data Collection [copy] {
+    count: u64;
+    complete: bool8;
+}
+
+// Preserve the checker's bounded right-first search. Exhaustion omits evidence.
+// No consumer can use a pending or invalid id as a proved comparison.
+public const SEARCH_STEPS: u64 = 32u64;
+const PENDING: u64 = 16u64;
+
+public machine splits(
+    op: u8,
+    positive: bool8,
+    negative: bool8
+) -> bool8 {
+    positive != negative && ((positive && op == |ir|::OP_LOG_AND) || (negative && op == |ir|::OP_LOG_OR))
+}
+
+public machine collect(
+    program: @|ir|::LoweredProgram,
+    root: Root,
+    positive: bool8,
+    output: @mutable [Fact]
+) -> Collection
+    ensures result.count <= output.length {
+    mutable pending: [u32; PENDING];
+    let count: u64 = match root {
+        Root::Value { id } -> {
+            pending[0] = id;
+            1u64
+        },
+        Root::Pair { left, right } -> {
+            pending[0] = left;
+            pending[1] = right;
+            2u64
+        }
+    };
+    walk(program, positive, @mutable pending, count, output, 0u64, true, SEARCH_STEPS)
+}
+
+machine walk(
+    program: @|ir|::LoweredProgram,
+    positive: bool8,
+    pending: @mutable [u32; PENDING],
+    count: u64,
+    output: @mutable [Fact],
+    used: u64,
+    complete: bool8,
+    remaining: u64
+) -> Collection
+    requires count <= PENDING
+    requires used <= output.length
+    ensures result.count <= output.length
+    terminates by remaining {
+    transition count == 0u64 || remaining == 0u64 || used >= output.length {
+        true -> Collection { count: used, complete: complete && count == 0u64 },
+        false -> {
+            let slot: u64 = count - 1u64;
+            let value: u32 = pending[slot];
+            let initializer: u32 = |branch_bounds|::unique_immutable_init(program, value);
+            let id: u64 = initializer as u64;
+            transition id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
+                true -> walk(program, positive, pending, slot, output, used, false, remaining - 1u64),
+                false -> {
+                    let row: |ir|::LoweredInst = program.insts[id - 1u64];
+                    let split: bool8 = splits(row.op, positive, !positive);
+                    let expand: bool8 = split && slot + 2u64 <= PENDING;
+                    output[used] = Fact {
+                        value: value,
+                        initializer: initializer,
+                        expanded: expand,
+                        op: row.op,
+                        arg_a: row.arg_a,
+                        arg_b: row.arg_b,
+                        positive: positive
+                    };
+                    transition split && slot + 2u64 <= PENDING {
+                        true -> {
+                            pending[slot] = row.arg_a;
+                            pending[slot + 1u64] = row.arg_b;
+                            walk(program, positive, pending, slot + 2u64, output, used + 1u64, complete, remaining - 1u64)
+                        },
+                        false -> walk(program, positive, pending, slot, output, used + 1u64, complete && !split, remaining - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}

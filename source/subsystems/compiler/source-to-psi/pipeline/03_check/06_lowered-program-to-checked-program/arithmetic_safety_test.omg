@@ -1,3 +1,4 @@
+use proofs/bounds/arithmetic/guard_facts.omg;
 use fixture_types.omg;
 use check_lowered.omg as checker;
 use {lowered_program_names}/lowered_types.omg as types;
@@ -457,4 +458,32 @@ public machine test_byte_predicate_bool_and_mutable_slice_twins()
             false -> require_ok(!verdict.admitted && verdict.refusal.kind == |checks|::CHECK_REFUSAL_INVALID_SSA_USE)
         }
     }
+}
+
+public machine test_guard_facts_split_only_implied_operands()
+    satisfies ArithmeticSafetyTests::run
+    crashes? Trap {
+    mutable program: |ir|::LoweredProgram;
+    |ir|::init_lowered_program(@mutable program);
+    let block: u32 = |ir|::append_block(@mutable program);
+    let left: u32 = |ir|::append_inst(@mutable program, block, |ir|::OP_LT, |types|::TYPE_BOOL, 0, 0, 0);
+    let right: u32 = |ir|::append_inst(@mutable program, block, |ir|::OP_NE, |types|::TYPE_BOOL, 0, 0, 0);
+    let both: u32 = |ir|::append_inst(@mutable program, block, |ir|::OP_LOG_AND, |types|::TYPE_BOOL, left, right, 0);
+    let either: u32 = |ir|::append_inst(@mutable program, block, |ir|::OP_LOG_OR, |types|::TYPE_BOOL, left, right, 0);
+    let nested: u32 = |ir|::append_inst(@mutable program, block, |ir|::OP_LOG_AND, |types|::TYPE_BOOL, left, either, 0);
+    let conjunction: |guard_facts|::Root = |guard_facts|::Root::Value { id: both };
+    let disjunction: |guard_facts|::Root = |guard_facts|::Root::Value { id: either };
+    mutable rows: [|guard_facts|::Fact; 3];
+    let positive: |guard_facts|::Collection = |guard_facts|::collect(@program, conjunction, true, @mutable rows[..]);
+    require_ok(positive.complete && positive.count == 3 && rows[0].expanded && rows[1].value == right && rows[2].value == left && rows[1].positive);
+    let negative: |guard_facts|::Collection = |guard_facts|::collect(@program, disjunction, false, @mutable rows[..]);
+    require_ok(negative.complete && negative.count == 3 && !rows[1].positive && !rows[2].positive);
+    require_ok(|guard_facts|::collect(@program, conjunction, false, @mutable rows[..]).count == 1);
+    require_ok(|guard_facts|::collect(@program, disjunction, true, @mutable rows[..]).count == 1);
+    let mixed: |guard_facts|::Collection = |guard_facts|::collect(@program, |guard_facts|::Root::Value { id: nested }, true, @mutable rows[..]);
+    require_ok(mixed.complete && mixed.count == 3 && rows[1].op == |ir|::OP_LOG_OR && !rows[1].expanded);
+    require_ok(!|guard_facts|::splits(|ir|::OP_LOG_OR, true, true));
+    require_ok(!|guard_facts|::splits(|ir|::OP_LOG_AND, false, false));
+    require_ok(!|guard_facts|::collect(@program, disjunction, false, @mutable rows[..2]).complete);
+    require_ok(!|guard_facts|::collect(@program, |guard_facts|::Root::Value { id: 0 }, true, @mutable rows[..]).complete);
 }

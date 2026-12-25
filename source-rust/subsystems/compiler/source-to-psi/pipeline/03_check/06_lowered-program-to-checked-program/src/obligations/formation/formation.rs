@@ -105,16 +105,24 @@ pub(super) fn contract_indexed<'a>(
                 .flat_map(|routes| crash_clauses(routes)),
         )
         .collect();
-    let mut scope = Scope::for_signature(
-        module,
-        type_index,
-        diagnostic,
-        contract
+    // Use the declared slice directly unless erased formals extend the input domain.
+    let combined;
+    let inputs = if contract.erased_scalar_formals.is_empty() {
+        contract.parameters.as_slice()
+    } else {
+        combined = contract
             .parameters
             .iter()
             .chain(&contract.erased_scalar_formals)
             .copied()
-            .collect(),
+            .collect::<Vec<_>>();
+        &combined
+    };
+    let mut scope = Scope::for_signature(
+        module,
+        type_index,
+        diagnostic,
+        inputs,
         &contract.structural_parameters,
         &contract.result,
         activity,
@@ -252,7 +260,7 @@ mod refusal_tests {
             &module,
             &type_index,
             m1,
-            Vec::new(),
+            &[],
             &[],
             &TerminalMachineResult::Unit,
             &mut activity,
@@ -293,7 +301,7 @@ mod refusal_tests {
             module,
             &type_index,
             m1,
-            Vec::new(),
+            &[],
             &[terminal_psi::StructuralParameterDeclaration {
                 place: PlaceId::new(1).unwrap(),
                 position: 0,
@@ -375,11 +383,12 @@ mod refusal_tests {
         // Negative twin: after the disjunction pops its temporary premises, a
         // subsequent unguarded `c / b == 1` must not reuse the cached `b != 0`.
         let mut activity = crate::ProofSearchActivity::default();
+        let inputs = [decl(1), decl(2), decl(3)];
         let mut negative = Scope::for_signature(
             &module,
             &type_index,
             m1,
-            vec![decl(1), decl(2), decl(3)],
+            &inputs,
             &[],
             &TerminalMachineResult::Unit,
             &mut activity,
@@ -401,7 +410,7 @@ mod refusal_tests {
             &module,
             &type_index,
             m1,
-            vec![decl(1), decl(2), decl(3)],
+            &inputs,
             &[],
             &TerminalMachineResult::Unit,
             &mut activity,

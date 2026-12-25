@@ -1,3 +1,4 @@
+use proofs/bounds/arithmetic/guard_facts.omg;
 use proofs/bounds/arithmetic/difference_bounds.omg as difference;
 use {compiler_foundation}/language-core/intrinsics/byte_predicates.omg as predicates;
 use {compiler_foundation}/language-core/machine/cpu_features.omg;
@@ -256,39 +257,23 @@ machine cmp_proves_strict_upper_for_base(
     }
 }
 
-machine step_upper_worklist(
+machine step_upper_from_guards(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
     verdict: @|cverdict|::CheckedProgramVerdict,
     carrier: u32,
     base: u32,
-    ids: @mutable [u32; 16],
-    yes: bool8,
-    count: u64,
-    fuel: u64
+    evidence: @[|guard_facts|::Fact]
 ) -> bool8
-    requires count <= 16u64
-    terminates by fuel {
-    transition {
-        count == 0u64 || fuel == 0u64 -> false,
-        _ -> {
-            let next_count: u64 = count - 1u64;
-            let raw: u32 = |branch_bounds|::unique_immutable_init(program, ids[next_count]);
-            let rid: u64 = raw as u64;
-            transition rid == 0u64 || rid > program.insts.length {
-                true -> step_upper_worklist(program, facts, verdict, carrier, base, ids, yes, next_count, fuel - 1u64),
-                false -> {
-                    let row: |lpir|::LoweredInst = program.insts[rid - 1u64];
-                    transition {
-                        cmp_proves_strict_upper_for_base(program, facts, verdict, carrier, base, row.op, row.arg_a, row.arg_b, yes, !yes) -> true,
-                        ((yes && row.op == |lpir|::OP_LOG_AND) || (!yes && row.op == |lpir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
-                            ids[next_count] = row.arg_a;
-                            ids[next_count + 1u64] = row.arg_b;
-                            step_upper_worklist(program, facts, verdict, carrier, base, ids, yes, next_count + 2u64, fuel - 1u64)
-                        },
-                        _ -> step_upper_worklist(program, facts, verdict, carrier, base, ids, yes, next_count, fuel - 1u64)
-                    }
-                }
+    terminates by evidence.length {
+    transition evidence.length == 0u64 {
+        true -> false,
+        false -> {
+            let row: |guard_facts|::Fact = evidence[0u64];
+            let yes: bool8 = row.positive;
+            transition {
+                cmp_proves_strict_upper_for_base(program, facts, verdict, carrier, base, row.op, row.arg_a, row.arg_b, yes, !yes) -> true,
+                _ -> step_upper_from_guards(program, facts, verdict, carrier, base, @evidence[1u64..])
             }
         }
     }
@@ -332,40 +317,24 @@ machine le_and_ne_proves_strict_upper(
             && !ord_rev.greater && (ord_rev.less || ord_rev.equal)))
     }
 
-    machine drain_le(
+    machine guard_le(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         verdict: @|cverdict|::CheckedProgramVerdict,
         carrier: u32,
         base: u32,
         bound: u32,
-        work_ids: @mutable [u32; 16],
-        yes: bool8,
-        count: u64,
-        fuel: u64
+        evidence: @[|guard_facts|::Fact]
     ) -> bool8
-        requires count <= 16u64
-        terminates by fuel {
-        transition count == 0u64 || fuel == 0u64 {
+        terminates by evidence.length {
+        transition evidence.length == 0u64 {
             true -> false,
             false -> {
-                let next_count: u64 = count - 1u64;
-                let raw: u32 = |branch_bounds|::unique_immutable_init(program, work_ids[next_count]);
-                let rid: u64 = raw as u64;
-                transition rid == 0u64 || rid > program.insts.length {
-                    true -> drain_le(program, facts, verdict, carrier, base, bound, work_ids, yes, next_count, fuel - 1u64),
-                    false -> {
-                        let row: |lpir|::LoweredInst = program.insts[rid - 1u64];
-                        transition {
-                            cmp_is_le(program, facts, verdict, carrier, base, bound, row.op, row.arg_a, row.arg_b, yes, !yes) -> true,
-                            ((yes && row.op == |lpir|::OP_LOG_AND) || (!yes && row.op == |lpir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
-                                work_ids[next_count] = row.arg_a;
-                                work_ids[next_count + 1u64] = row.arg_b;
-                                drain_le(program, facts, verdict, carrier, base, bound, work_ids, yes, next_count + 2u64, fuel - 1u64)
-                            },
-                            _ -> drain_le(program, facts, verdict, carrier, base, bound, work_ids, yes, next_count, fuel - 1u64)
-                        }
-                    }
+                let row: |guard_facts|::Fact = evidence[0u64];
+                let yes: bool8 = row.positive;
+                transition {
+                    cmp_is_le(program, facts, verdict, carrier, base, bound, row.op, row.arg_a, row.arg_b, yes, !yes) -> true,
+                    _ -> guard_le(program, facts, verdict, carrier, base, bound, @evidence[1u64..])
                 }
             }
         }
@@ -391,12 +360,16 @@ machine le_and_ne_proves_strict_upper(
                 let yes: bool8 = |branch_bounds|::has_block(@dominators.positive, slot);
                 let no: bool8 = |branch_bounds|::has_block(@dominators.negative, slot);
                 let direct: bool8 = cmp_is_le(program, facts, verdict, carrier, base, bound, branch.op, branch.left_value, branch.right_value, yes, no);
-                let unpacked: bool8 = match !direct && yes != no && ((yes && branch.op == |lpir|::OP_LOG_AND) || (no && branch.op == |lpir|::OP_LOG_OR)) {
+                let unpacked: bool8 = match !direct && |guard_facts|::splits(branch.op, yes, no) {
                     true -> {
-                        mutable work_ids: [u32; 16];
-                        work_ids[0] = branch.left_value;
-                        work_ids[1] = branch.right_value;
-                        drain_le(program, facts, verdict, carrier, base, bound, @mutable work_ids, yes, 2u64, 32u64)
+                        mutable evidence: [|guard_facts|::Fact; |guard_facts|::SEARCH_STEPS];
+                        let collected: |guard_facts|::Collection = |guard_facts|::collect(
+                            program,
+                            |guard_facts|::Root::Pair { left: branch.left_value, right: branch.right_value },
+                            yes,
+                            @mutable evidence[..]
+                        );
+                        guard_le(program, facts, verdict, carrier, base, bound, @evidence[..collected.count])
                     },
                     false -> false
                 };
@@ -463,12 +436,16 @@ machine scan_step_strict_upper(
             let yes: bool8 = |branch_bounds|::has_block(@dominators.positive, slot);
             let no: bool8 = |branch_bounds|::has_block(@dominators.negative, slot);
             let direct: bool8 = cmp_proves_strict_upper_for_base(program, facts, verdict, carrier, base, b.op, b.left_value, b.right_value, yes, no);
-            let unpacked: bool8 = match !direct && yes != no && ((yes && b.op == |lpir|::OP_LOG_AND) || (no && b.op == |lpir|::OP_LOG_OR)) {
+            let unpacked: bool8 = match !direct && |guard_facts|::splits(b.op, yes, no) {
                 true -> {
-                    mutable ids: [u32; 16];
-                    ids[0] = b.left_value;
-                    ids[1] = b.right_value;
-                    step_upper_worklist(program, facts, verdict, carrier, base, @mutable ids, yes, 2u64, 32u64)
+                    mutable evidence: [|guard_facts|::Fact; |guard_facts|::SEARCH_STEPS];
+                    let collected: |guard_facts|::Collection = |guard_facts|::collect(
+                        program,
+                        |guard_facts|::Root::Pair { left: b.left_value, right: b.right_value },
+                        yes,
+                        @mutable evidence[..]
+                    );
+                    step_upper_from_guards(program, facts, verdict, carrier, base, @evidence[..collected.count])
                 },
                 false -> false
             };
@@ -661,7 +638,7 @@ machine cmp_proves_margin_for_base(
     }
 }
 
-machine step_margin_worklist(
+machine step_margin_from_guards(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
     verdict: @|cverdict|::CheckedProgramVerdict,
@@ -669,34 +646,17 @@ machine step_margin_worklist(
     carrier: u32,
     base: u32,
     add_max: u64,
-    ids: @mutable [u32; 16],
-    yes: bool8,
-    count: u64,
-    fuel: u64
+    evidence: @[|guard_facts|::Fact]
 ) -> bool8
-    requires count <= 16u64
-    terminates by fuel {
-    transition {
-        count == 0u64 || fuel == 0u64 -> false,
-        _ -> {
-            let next_count: u64 = count - 1u64;
-            let raw: u32 = |branch_bounds|::unique_immutable_init(program, ids[next_count]);
-            let rid: u64 = raw as u64;
-            transition rid == 0u64 || rid > program.insts.length {
-                true -> step_margin_worklist(program, facts, verdict, machine_idx, carrier, base, add_max, ids, yes, next_count, fuel - 1u64),
-                false -> {
-                    let row: |lpir|::LoweredInst = program.insts[rid - 1u64];
-                    transition {
-                        cmp_proves_margin_for_base(program, facts, verdict, machine_idx, carrier, base, add_max, row.op, row.arg_a, row.arg_b, yes, !yes) ->
-                            true,
-                        ((yes && row.op == |lpir|::OP_LOG_AND) || (!yes && row.op == |lpir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
-                            ids[next_count] = row.arg_a;
-                            ids[next_count + 1u64] = row.arg_b;
-                            step_margin_worklist(program, facts, verdict, machine_idx, carrier, base, add_max, ids, yes, next_count + 2u64, fuel - 1u64)
-                        },
-                        _ -> step_margin_worklist(program, facts, verdict, machine_idx, carrier, base, add_max, ids, yes, next_count, fuel - 1u64)
-                    }
-                }
+    terminates by evidence.length {
+    transition evidence.length == 0u64 {
+        true -> false,
+        false -> {
+            let row: |guard_facts|::Fact = evidence[0u64];
+            let yes: bool8 = row.positive;
+            transition {
+                cmp_proves_margin_for_base(program, facts, verdict, machine_idx, carrier, base, add_max, row.op, row.arg_a, row.arg_b, yes, !yes) -> true,
+                _ -> step_margin_from_guards(program, facts, verdict, machine_idx, carrier, base, add_max, @evidence[1u64..])
             }
         }
     }
@@ -736,12 +696,16 @@ machine scan_step_const_margin(
                 yes,
                 no
             );
-            let unpacked: bool8 = match !direct && yes != no && ((yes && b.op == |lpir|::OP_LOG_AND) || (no && b.op == |lpir|::OP_LOG_OR)) {
+            let unpacked: bool8 = match !direct && |guard_facts|::splits(b.op, yes, no) {
                 true -> {
-                    mutable ids: [u32; 16];
-                    ids[0] = b.left_value;
-                    ids[1] = b.right_value;
-                    step_margin_worklist(program, facts, verdict, machine_idx, carrier, base, add_max, @mutable ids, yes, 2u64, 32u64)
+                    mutable evidence: [|guard_facts|::Fact; |guard_facts|::SEARCH_STEPS];
+                    let collected: |guard_facts|::Collection = |guard_facts|::collect(
+                        program,
+                        |guard_facts|::Root::Pair { left: b.left_value, right: b.right_value },
+                        yes,
+                        @mutable evidence[..]
+                    );
+                    step_margin_from_guards(program, facts, verdict, machine_idx, carrier, base, add_max, @evidence[..collected.count])
                 },
                 false -> false
             };
@@ -844,40 +808,24 @@ machine cmp_proves_sub_gap(
     }
 }
 
-machine sub_gap_worklist(
+machine sub_gap_from_guards(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
     verdict: @|cverdict|::CheckedProgramVerdict,
     carrier: u32,
     base: u32,
     add_max: u64,
-    ids: @mutable [u32; 16],
-    yes: bool8,
-    count: u64,
-    fuel: u64
+    evidence: @[|guard_facts|::Fact]
 ) -> bool8
-    requires count <= 16u64
-    terminates by fuel {
-    transition {
-        count == 0u64 || fuel == 0u64 -> false,
-        _ -> {
-            let next_count: u64 = count - 1u64;
-            let raw: u32 = |branch_bounds|::unique_immutable_init(program, ids[next_count]);
-            let rid: u64 = raw as u64;
-            transition rid == 0u64 || rid > program.insts.length {
-                true -> sub_gap_worklist(program, facts, verdict, carrier, base, add_max, ids, yes, next_count, fuel - 1u64),
-                false -> {
-                    let row: |lpir|::LoweredInst = program.insts[rid - 1u64];
-                    transition {
-                        cmp_proves_sub_gap(program, facts, verdict, carrier, base, add_max, row.op, row.arg_a, row.arg_b, yes, !yes) -> true,
-                        ((yes && row.op == |lpir|::OP_LOG_AND) || (!yes && row.op == |lpir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
-                            ids[next_count] = row.arg_a;
-                            ids[next_count + 1u64] = row.arg_b;
-                            sub_gap_worklist(program, facts, verdict, carrier, base, add_max, ids, yes, next_count + 2u64, fuel - 1u64)
-                        },
-                        _ -> sub_gap_worklist(program, facts, verdict, carrier, base, add_max, ids, yes, next_count, fuel - 1u64)
-                    }
-                }
+    terminates by evidence.length {
+    transition evidence.length == 0u64 {
+        true -> false,
+        false -> {
+            let row: |guard_facts|::Fact = evidence[0u64];
+            let yes: bool8 = row.positive;
+            transition {
+                cmp_proves_sub_gap(program, facts, verdict, carrier, base, add_max, row.op, row.arg_a, row.arg_b, yes, !yes) -> true,
+                _ -> sub_gap_from_guards(program, facts, verdict, carrier, base, add_max, @evidence[1u64..])
             }
         }
     }
@@ -1020,12 +968,16 @@ machine sub_gap_fits_sum(
                 let yes: bool8 = |branch_bounds|::has_block(@dominators.positive, slot);
                 let no: bool8 = |branch_bounds|::has_block(@dominators.negative, slot);
                 let direct: bool8 = cmp_proves_sub_gap(program, facts, verdict, carrier, base, add_max, b.op, b.left_value, b.right_value, yes, no);
-                let unpacked: bool8 = match !direct && yes != no && ((yes && b.op == |lpir|::OP_LOG_AND) || (no && b.op == |lpir|::OP_LOG_OR)) {
+                let unpacked: bool8 = match !direct && |guard_facts|::splits(b.op, yes, no) {
                     true -> {
-                        mutable ids: [u32; 16];
-                        ids[0] = b.left_value;
-                        ids[1] = b.right_value;
-                        sub_gap_worklist(program, facts, verdict, carrier, base, add_max, @mutable ids, yes, 2u64, 32u64)
+                        mutable evidence: [|guard_facts|::Fact; |guard_facts|::SEARCH_STEPS];
+                        let collected: |guard_facts|::Collection = |guard_facts|::collect(
+                            program,
+                            |guard_facts|::Root::Pair { left: b.left_value, right: b.right_value },
+                            yes,
+                            @mutable evidence[..]
+                        );
+                        sub_gap_from_guards(program, facts, verdict, carrier, base, add_max, @evidence[..collected.count])
                     },
                     false -> false
                 };
@@ -1114,12 +1066,16 @@ machine scan_value_sub_gap(
             let yes: bool8 = |branch_bounds|::has_block(@dominators.positive, slot);
             let no: bool8 = |branch_bounds|::has_block(@dominators.negative, slot);
             let direct: bool8 = cmp_proves_value_sub_gap(program, facts, verdict, carrier, base, val, branch.op, branch.left_value, branch.right_value, yes, no);
-            let unpacked: bool8 = match !direct && yes != no && ((yes && branch.op == |lpir|::OP_LOG_AND) || (no && branch.op == |lpir|::OP_LOG_OR)) {
+            let unpacked: bool8 = match !direct && |guard_facts|::splits(branch.op, yes, no) {
                 true -> {
-                    mutable work_ids: [u32; 16];
-                    work_ids[0] = branch.left_value;
-                    work_ids[1] = branch.right_value;
-                    drain_value_sub_gap(program, facts, verdict, carrier, base, val, @mutable work_ids, yes, 2u64, 32u64)
+                    mutable evidence: [|guard_facts|::Fact; |guard_facts|::SEARCH_STEPS];
+                    let collected: |guard_facts|::Collection = |guard_facts|::collect(
+                        program,
+                        |guard_facts|::Root::Pair { left: branch.left_value, right: branch.right_value },
+                        yes,
+                        @mutable evidence[..]
+                    );
+                    guard_value_sub_gap(program, facts, verdict, carrier, base, val, @evidence[..collected.count])
                 },
                 false -> false
             };
@@ -1130,40 +1086,24 @@ machine scan_value_sub_gap(
         }
     }
 
-    machine drain_value_sub_gap(
+    machine guard_value_sub_gap(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         verdict: @|cverdict|::CheckedProgramVerdict,
         carrier: u32,
         base: u32,
         val: u32,
-        work_ids: @mutable [u32; 16],
-        yes: bool8,
-        count: u64,
-        fuel: u64
+        evidence: @[|guard_facts|::Fact]
     ) -> bool8
-        requires count <= 16u64
-        terminates by fuel {
-        transition count == 0u64 || fuel == 0u64 {
+        terminates by evidence.length {
+        transition evidence.length == 0u64 {
             true -> false,
             false -> {
-                let next_count: u64 = count - 1u64;
-                let raw: u32 = |branch_bounds|::unique_immutable_init(program, work_ids[next_count]);
-                let rid: u64 = raw as u64;
-                transition rid == 0u64 || rid > program.insts.length {
-                    true -> drain_value_sub_gap(program, facts, verdict, carrier, base, val, work_ids, yes, next_count, fuel - 1u64),
-                    false -> {
-                        let row: |lpir|::LoweredInst = program.insts[rid - 1u64];
-                        transition {
-                            cmp_proves_value_sub_gap(program, facts, verdict, carrier, base, val, row.op, row.arg_a, row.arg_b, yes, !yes) -> true,
-                            ((yes && row.op == |lpir|::OP_LOG_AND) || (!yes && row.op == |lpir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
-                                work_ids[next_count] = row.arg_a;
-                                work_ids[next_count + 1u64] = row.arg_b;
-                                drain_value_sub_gap(program, facts, verdict, carrier, base, val, work_ids, yes, next_count + 2u64, fuel - 1u64)
-                            },
-                            _ -> drain_value_sub_gap(program, facts, verdict, carrier, base, val, work_ids, yes, next_count, fuel - 1u64)
-                        }
-                    }
+                let row: |guard_facts|::Fact = evidence[0u64];
+                let yes: bool8 = row.positive;
+                transition {
+                    cmp_proves_value_sub_gap(program, facts, verdict, carrier, base, val, row.op, row.arg_a, row.arg_b, yes, !yes) -> true,
+                    _ -> guard_value_sub_gap(program, facts, verdict, carrier, base, val, @evidence[1u64..])
                 }
             }
         }
@@ -1364,7 +1304,7 @@ machine transitive_sub_gap_fits_sum(
         }
     }
 
-    machine drain_addend_upper(
+    machine guard_addend_upper(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         verdict: @|cverdict|::CheckedProgramVerdict,
@@ -1374,78 +1314,18 @@ machine transitive_sub_gap_fits_sum(
         addend: u32,
         branches: @[|branch_bounds|::Branch],
         dominators: @|check_workspace|::Dominators,
-        work_ids: @mutable [u32; 16],
-        yes: bool8,
-        count: u64,
-        fuel: u64
+        evidence: @[|guard_facts|::Fact]
     ) -> bool8
-        requires count <= 16u64
-        terminates by fuel {
-        transition count == 0u64 || fuel == 0u64 {
+        terminates by evidence.length {
+        transition evidence.length == 0u64 {
             true -> false,
             false -> {
-                let next_count: u64 = count - 1u64;
-                let raw: u32 = |branch_bounds|::unique_immutable_init(program, work_ids[next_count]);
-                let rid: u64 = raw as u64;
-                transition rid == 0u64 || rid > program.insts.length {
-                    true ->
-                        drain_addend_upper(
-                            program,
-                            facts,
-                            verdict,
-                            machine_idx,
-                            carrier,
-                            base,
-                            addend,
-                            branches,
-                            dominators,
-                            work_ids,
-                            yes,
-                            next_count,
-                            fuel - 1u64
-                        ),
-                    false -> {
-                        let row: |lpir|::LoweredInst = program.insts[rid - 1u64];
-                        let mid: u32 = cmp_mid_for_addend(program, facts, verdict, carrier, addend, row.op, row.arg_a, row.arg_b, yes, !yes);
-                        transition {
-                            mid != 0u32 && mid != addend && mid_fits_sum(program, facts, verdict, machine_idx, carrier, base, mid, branches, dominators) -> true,
-                            ((yes && row.op == |lpir|::OP_LOG_AND) || (!yes && row.op == |lpir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
-                                work_ids[next_count] = row.arg_a;
-                                work_ids[next_count + 1u64] = row.arg_b;
-                                drain_addend_upper(
-                                    program,
-                                    facts,
-                                    verdict,
-                                    machine_idx,
-                                    carrier,
-                                    base,
-                                    addend,
-                                    branches,
-                                    dominators,
-                                    work_ids,
-                                    yes,
-                                    next_count + 2u64,
-                                    fuel - 1u64
-                                )
-                            },
-                            _ ->
-                                drain_addend_upper(
-                                    program,
-                                    facts,
-                                    verdict,
-                                    machine_idx,
-                                    carrier,
-                                    base,
-                                    addend,
-                                    branches,
-                                    dominators,
-                                    work_ids,
-                                    yes,
-                                    next_count,
-                                    fuel - 1u64
-                                )
-                        }
-                    }
+                let row: |guard_facts|::Fact = evidence[0u64];
+                let yes: bool8 = row.positive;
+                let mid: u32 = cmp_mid_for_addend(program, facts, verdict, carrier, addend, row.op, row.arg_a, row.arg_b, yes, !yes);
+                transition {
+                    mid != 0u32 && mid != addend && mid_fits_sum(program, facts, verdict, machine_idx, carrier, base, mid, branches, dominators) -> true,
+                    _ -> guard_addend_upper(program, facts, verdict, machine_idx, carrier, base, addend, branches, dominators, @evidence[1u64..])
                 }
             }
         }
@@ -1483,26 +1363,16 @@ machine transitive_sub_gap_fits_sum(
                     branches,
                     dominators
                 );
-                let unpacked_hit: bool8 = match !direct_hit && yes != no && ((yes && branch.op == |lpir|::OP_LOG_AND) || (no && branch.op == |lpir|::OP_LOG_OR)) {
+                let unpacked_hit: bool8 = match !direct_hit && |guard_facts|::splits(branch.op, yes, no) {
                     true -> {
-                        mutable work_ids: [u32; 16];
-                        work_ids[0] = branch.left_value;
-                        work_ids[1] = branch.right_value;
-                        drain_addend_upper(
+                        mutable evidence: [|guard_facts|::Fact; |guard_facts|::SEARCH_STEPS];
+                        let collected: |guard_facts|::Collection = |guard_facts|::collect(
                             program,
-                            facts,
-                            verdict,
-                            machine_idx,
-                            carrier,
-                            base,
-                            addend,
-                            branches,
-                            dominators,
-                            @mutable work_ids,
+                            |guard_facts|::Root::Pair { left: branch.left_value, right: branch.right_value },
                             yes,
-                            2u64,
-                            32u64
-                        )
+                            @mutable evidence[..]
+                        );
+                        guard_addend_upper(program, facts, verdict, machine_idx, carrier, base, addend, branches, dominators, @evidence[..collected.count])
                     },
                     false -> false
                 };
@@ -1772,47 +1642,23 @@ machine sub_or_field_guard_proves_cast_fits(
             flag_val: u32,
             expr_val: u32
         ) -> bool8 {
-            mutable pending: [u32; 16];
-            pending[0u64] = expr_val;
-            drain_flag(program, flag_val, @mutable pending, 1u64, 32u64)
+            mutable evidence: [|guard_facts|::Fact; |guard_facts|::SEARCH_STEPS];
+            let collected: |guard_facts|::Collection = |guard_facts|::collect(program, |guard_facts|::Root::Value { id: expr_val }, true, @mutable evidence[..]);
+            guard_flag(program, flag_val, @evidence[..collected.count])
 
-            machine drain_flag(
+            machine guard_flag(
                 program: @|lpir|::LoweredProgram,
                 flag_val: u32,
-                pending: @mutable [u32; 16],
-                count: u64,
-                fuel: u64
+                evidence: @[|guard_facts|::Fact]
             ) -> bool8
-                requires count <= 16u64
-                terminates by fuel {
-                transition count == 0u64 || fuel == 0u64 {
+                terminates by evidence.length {
+                transition evidence.length == 0u64 {
                     true -> false,
                     false -> {
-                        let next_count: u64 = count - 1u64;
-                        let item: u32 = pending[next_count];
-                        let raw: u32 = |branch_bounds|::unique_immutable_init(program, item);
-                        let rid: u64 = match raw != 0u32 {
-                            true -> raw as u64,
-                            false -> item as u64
-                        };
-                        transition same_bool_flag(program, flag_val, item) {
+                        let row: |guard_facts|::Fact = evidence[0u64];
+                        transition same_bool_flag(program, flag_val, row.value) {
                             true -> true,
-                            false -> {
-                                transition rid > 0u64 && rid <= program.insts.length {
-                                    false -> drain_flag(program, flag_val, pending, next_count, fuel - 1u64),
-                                    true -> {
-                                        let row: |lpir|::LoweredInst = program.insts[rid - 1u64];
-                                        transition row.op == |lpir|::OP_LOG_AND && next_count + 2u64 <= 16u64 {
-                                            true -> {
-                                                pending[next_count] = row.arg_a;
-                                                pending[next_count + 1u64] = row.arg_b;
-                                                drain_flag(program, flag_val, pending, next_count + 2u64, fuel - 1u64)
-                                            },
-                                            false -> drain_flag(program, flag_val, pending, next_count, fuel - 1u64)
-                                        }
-                                    }
-                                }
-                            }
+                            false -> guard_flag(program, flag_val, @evidence[1u64..])
                         }
                     }
                 }
@@ -1857,60 +1703,45 @@ machine sub_or_field_guard_proves_cast_fits(
             target_max: u64,
             root_expr: u32
         ) -> OptCastUpper {
-            mutable pending: [u32; 16];
-            pending[0u64] = root_expr;
-            drain_or(program, facts, verdict, source, target_max, @mutable pending, 1u64, 32u64)
+            mutable evidence: [|guard_facts|::Fact; |guard_facts|::SEARCH_STEPS];
+            let collected: |guard_facts|::Collection = |guard_facts|::collect(
+                program,
+                |guard_facts|::Root::Value { id: root_expr },
+                false,
+                @mutable evidence[..]
+            );
+            guard_or(program, facts, verdict, source, target_max, @evidence[..collected.count])
 
-            machine drain_or(
+            machine guard_or(
                 program: @|lpir|::LoweredProgram,
                 facts: @|lowered_types|::LoweredTypes,
                 verdict: @|cverdict|::CheckedProgramVerdict,
                 source: u32,
                 target_max: u64,
-                pending: @mutable [u32; 16],
-                count: u64,
-                fuel: u64
+                evidence: @[|guard_facts|::Fact]
             ) -> OptCastUpper
-                requires count <= 16u64
-                terminates by fuel {
-                transition count == 0u64 || fuel == 0u64 {
+                terminates by evidence.length {
+                transition evidence.length == 0u64 {
                     true -> OptCastUpper { .. },
                     false -> {
-                        let next_count: u64 = count - 1u64;
-                        let item: u32 = pending[next_count];
-                        let raw: u32 = |branch_bounds|::unique_immutable_init(program, item);
-                        let rid: u64 = match raw != 0u32 {
-                            true -> raw as u64,
-                            false -> item as u64
-                        };
-                        transition rid == 0u64 || rid > program.insts.length {
-                            true -> drain_or(program, facts, verdict, source, target_max, pending, next_count, fuel - 1u64),
-                            false -> {
-                                let row: |lpir|::LoweredInst = program.insts[rid - 1u64];
-                                let rhs_iv: |cverdict|::Interval = |branch_bounds|::operand(program, facts, verdict, row.arg_b).range;
-                                let lhs_iv: |cverdict|::Interval = |branch_bounds|::operand(program, facts, verdict, row.arg_a).range;
-                                let lim_max: i128 = target_max as i128;
-                                let neg_ge_lhs: bool8 = row.op == |lpir|::OP_GE && same_step_base(program, facts, verdict, source, row.arg_a)
-                                    && rhs_iv.known && rhs_iv.maximum >= 1i128 && rhs_iv.maximum - 1i128 <= lim_max;
-                                let neg_gt_lhs: bool8 = row.op == |lpir|::OP_GT && same_step_base(program, facts, verdict, source, row.arg_a)
-                                    && rhs_iv.known && rhs_iv.maximum >= 0i128 && rhs_iv.maximum <= lim_max;
-                                let neg_le_rhs: bool8 = row.op == |lpir|::OP_LE && same_step_base(program, facts, verdict, source, row.arg_b)
-                                    && lhs_iv.known && lhs_iv.maximum >= 1i128 && lhs_iv.maximum - 1i128 <= lim_max;
-                                let neg_lt_rhs: bool8 = row.op == |lpir|::OP_LT && same_step_base(program, facts, verdict, source, row.arg_b)
-                                    && lhs_iv.known && lhs_iv.maximum >= 0i128 && lhs_iv.maximum <= lim_max;
-                                transition {
-                                    neg_ge_lhs -> OptCastUpper { found: true, maximum: rhs_iv.maximum - 1i128 },
-                                    neg_gt_lhs -> OptCastUpper { found: true, maximum: rhs_iv.maximum },
-                                    neg_le_rhs -> OptCastUpper { found: true, maximum: lhs_iv.maximum - 1i128 },
-                                    neg_lt_rhs -> OptCastUpper { found: true, maximum: lhs_iv.maximum },
-                                    row.op == |lpir|::OP_LOG_OR && next_count + 2u64 <= 16u64 -> {
-                                        pending[next_count] = row.arg_a;
-                                        pending[next_count + 1u64] = row.arg_b;
-                                        drain_or(program, facts, verdict, source, target_max, pending, next_count + 2u64, fuel - 1u64)
-                                    },
-                                    _ -> drain_or(program, facts, verdict, source, target_max, pending, next_count, fuel - 1u64)
-                                }
-                            }
+                        let row: |guard_facts|::Fact = evidence[0u64];
+                        let rhs_iv: |cverdict|::Interval = |branch_bounds|::operand(program, facts, verdict, row.arg_b).range;
+                        let lhs_iv: |cverdict|::Interval = |branch_bounds|::operand(program, facts, verdict, row.arg_a).range;
+                        let lim_max: i128 = target_max as i128;
+                        let neg_ge_lhs: bool8 = row.op == |lpir|::OP_GE && same_step_base(program, facts, verdict, source, row.arg_a) && rhs_iv.known
+                            && rhs_iv.maximum >= 1i128 && rhs_iv.maximum - 1i128 <= lim_max;
+                        let neg_gt_lhs: bool8 = row.op == |lpir|::OP_GT && same_step_base(program, facts, verdict, source, row.arg_a) && rhs_iv.known
+                            && rhs_iv.maximum >= 0i128 && rhs_iv.maximum <= lim_max;
+                        let neg_le_rhs: bool8 = row.op == |lpir|::OP_LE && same_step_base(program, facts, verdict, source, row.arg_b) && lhs_iv.known
+                            && lhs_iv.maximum >= 1i128 && lhs_iv.maximum - 1i128 <= lim_max;
+                        let neg_lt_rhs: bool8 = row.op == |lpir|::OP_LT && same_step_base(program, facts, verdict, source, row.arg_b) && lhs_iv.known
+                            && lhs_iv.maximum >= 0i128 && lhs_iv.maximum <= lim_max;
+                        transition {
+                            neg_ge_lhs -> OptCastUpper { found: true, maximum: rhs_iv.maximum - 1i128 },
+                            neg_gt_lhs -> OptCastUpper { found: true, maximum: rhs_iv.maximum },
+                            neg_le_rhs -> OptCastUpper { found: true, maximum: lhs_iv.maximum - 1i128 },
+                            neg_lt_rhs -> OptCastUpper { found: true, maximum: lhs_iv.maximum },
+                            _ -> guard_or(program, facts, verdict, source, target_max, @evidence[1u64..])
                         }
                     }
                 }
@@ -2001,12 +1832,16 @@ machine sub_or_field_guard_proves_cast_fits(
                     let cand: OptCastUpper = match yes != no {
                         true -> {
                             let direct: OptCastUpper = cmp_const_upper(program, facts, verdict, val, branch.op, branch.left_value, branch.right_value, yes, no);
-                            match !direct.found && ((yes && branch.op == |lpir|::OP_LOG_AND) || (no && branch.op == |lpir|::OP_LOG_OR)) {
+                            match !direct.found && |guard_facts|::splits(branch.op, yes, no) {
                                 true -> {
-                                    mutable work_ids: [u32; 16];
-                                    work_ids[0] = branch.left_value;
-                                    work_ids[1] = branch.right_value;
-                                    drain_const_upper(program, facts, verdict, val, @mutable work_ids, yes, 2u64, 32u64, OptCastUpper { .. })
+                                    mutable evidence: [|guard_facts|::Fact; |guard_facts|::SEARCH_STEPS];
+                                    let collected: |guard_facts|::Collection = |guard_facts|::collect(
+                                        program,
+                                        |guard_facts|::Root::Pair { left: branch.left_value, right: branch.right_value },
+                                        yes,
+                                        @mutable evidence[..]
+                                    );
+                                    guard_const_upper(program, facts, verdict, val, @evidence[..collected.count], OptCastUpper { .. })
                                 },
                                 false -> direct
                             }
@@ -2070,41 +1905,23 @@ machine sub_or_field_guard_proves_cast_fits(
             }
         }
 
-        machine drain_const_upper(
+        machine guard_const_upper(
             program: @|lpir|::LoweredProgram,
             facts: @|lowered_types|::LoweredTypes,
             verdict: @|cverdict|::CheckedProgramVerdict,
             val: u32,
-            work_ids: @mutable [u32; 16],
-            yes: bool8,
-            count: u64,
-            fuel: u64,
+            evidence: @[|guard_facts|::Fact],
             acc: OptCastUpper
         ) -> OptCastUpper
-            requires count <= 16u64
-            terminates by fuel {
-            transition count == 0u64 || fuel == 0u64 {
+            terminates by evidence.length {
+            transition evidence.length == 0u64 {
                 true -> acc,
                 false -> {
-                    let next_count: u64 = count - 1u64;
-                    let raw: u32 = |branch_bounds|::unique_immutable_init(program, work_ids[next_count]);
-                    let rid: u64 = raw as u64;
-                    transition rid == 0u64 || rid > program.insts.length {
-                        true -> drain_const_upper(program, facts, verdict, val, work_ids, yes, next_count, fuel - 1u64, acc),
-                        false -> {
-                            let row: |lpir|::LoweredInst = program.insts[rid - 1u64];
-                            let hit: OptCastUpper = cmp_const_upper(program, facts, verdict, val, row.op, row.arg_a, row.arg_b, yes, !yes);
-                            let next_acc: OptCastUpper = tighter_cast_upper(acc, hit);
-                            match ((yes && row.op == |lpir|::OP_LOG_AND) || (!yes && row.op == |lpir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 {
-                                true -> {
-                                    work_ids[next_count] = row.arg_a;
-                                    work_ids[next_count + 1u64] = row.arg_b;
-                                    drain_const_upper(program, facts, verdict, val, work_ids, yes, next_count + 2u64, fuel - 1u64, next_acc)
-                                },
-                                false -> drain_const_upper(program, facts, verdict, val, work_ids, yes, next_count, fuel - 1u64, next_acc)
-                            }
-                        }
-                    }
+                    let row: |guard_facts|::Fact = evidence[0u64];
+                    let yes: bool8 = row.positive;
+                    let hit: OptCastUpper = cmp_const_upper(program, facts, verdict, val, row.op, row.arg_a, row.arg_b, yes, !yes);
+                    let next_acc: OptCastUpper = tighter_cast_upper(acc, hit);
+                    guard_const_upper(program, facts, verdict, val, @evidence[1u64..], next_acc)
                 }
             }
         }
@@ -2188,12 +2005,16 @@ machine sub_or_field_guard_proves_cast_fits(
                             yes,
                             no
                         );
-                        match !direct.found && ((yes && branch.op == |lpir|::OP_LOG_AND) || (no && branch.op == |lpir|::OP_LOG_OR)) {
+                        match !direct.found && |guard_facts|::splits(branch.op, yes, no) {
                             true -> {
-                                mutable work_ids: [u32; 16];
-                                work_ids[0] = branch.left_value;
-                                work_ids[1] = branch.right_value;
-                                drain_sub_const_upper(program, facts, verdict, val, target_max, @mutable work_ids, yes, 2u64, 32u64)
+                                mutable evidence: [|guard_facts|::Fact; |guard_facts|::SEARCH_STEPS];
+                                let collected: |guard_facts|::Collection = |guard_facts|::collect(
+                                    program,
+                                    |guard_facts|::Root::Pair { left: branch.left_value, right: branch.right_value },
+                                    yes,
+                                    @mutable evidence[..]
+                                );
+                                guard_sub_const_upper(program, facts, verdict, val, target_max, @evidence[..collected.count])
                             },
                             false -> direct
                         }
@@ -2207,40 +2028,24 @@ machine sub_or_field_guard_proves_cast_fits(
             }
         }
 
-        machine drain_sub_const_upper(
+        machine guard_sub_const_upper(
             program: @|lpir|::LoweredProgram,
             facts: @|lowered_types|::LoweredTypes,
             verdict: @|cverdict|::CheckedProgramVerdict,
             val: u32,
             target_max: u64,
-            work_ids: @mutable [u32; 16],
-            yes: bool8,
-            count: u64,
-            fuel: u64
+            evidence: @[|guard_facts|::Fact]
         ) -> OptCastUpper
-            requires count <= 16u64
-            terminates by fuel {
-            transition count == 0u64 || fuel == 0u64 {
+            terminates by evidence.length {
+            transition evidence.length == 0u64 {
                 true -> OptCastUpper { .. },
                 false -> {
-                    let next_count: u64 = count - 1u64;
-                    let raw: u32 = |branch_bounds|::unique_immutable_init(program, work_ids[next_count]);
-                    let rid: u64 = raw as u64;
-                    transition rid == 0u64 || rid > program.insts.length {
-                        true -> drain_sub_const_upper(program, facts, verdict, val, target_max, work_ids, yes, next_count, fuel - 1u64),
-                        false -> {
-                            let row: |lpir|::LoweredInst = program.insts[rid - 1u64];
-                            let hit: OptCastUpper = cmp_sub_const_upper(program, facts, verdict, val, target_max, row.op, row.arg_a, row.arg_b, yes, !yes);
-                            transition {
-                                hit.found -> hit,
-                                ((yes && row.op == |lpir|::OP_LOG_AND) || (!yes && row.op == |lpir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
-                                    work_ids[next_count] = row.arg_a;
-                                    work_ids[next_count + 1u64] = row.arg_b;
-                                    drain_sub_const_upper(program, facts, verdict, val, target_max, work_ids, yes, next_count + 2u64, fuel - 1u64)
-                                },
-                                _ -> drain_sub_const_upper(program, facts, verdict, val, target_max, work_ids, yes, next_count, fuel - 1u64)
-                            }
-                        }
+                    let row: |guard_facts|::Fact = evidence[0u64];
+                    let yes: bool8 = row.positive;
+                    let hit: OptCastUpper = cmp_sub_const_upper(program, facts, verdict, val, target_max, row.op, row.arg_a, row.arg_b, yes, !yes);
+                    transition {
+                        hit.found -> hit,
+                        _ -> guard_sub_const_upper(program, facts, verdict, val, target_max, @evidence[1u64..])
                     }
                 }
             }
@@ -2457,7 +2262,7 @@ machine sub_or_field_guard_proves_cast_fits(
             }
         }
 
-        machine drain_bound(
+        machine guard_bound(
             program: @|lpir|::LoweredProgram,
             facts: @|lowered_types|::LoweredTypes,
             verdict: @|cverdict|::CheckedProgramVerdict,
@@ -2466,62 +2271,32 @@ machine sub_or_field_guard_proves_cast_fits(
             target_max: u64,
             branches: @[|branch_bounds|::Branch],
             dominators: @|check_workspace|::Dominators,
-            work_ids: @mutable [u32; 16],
-            yes: bool8,
-            count: u64,
-            fuel: u64
+            evidence: @[|guard_facts|::Fact]
         ) -> OptCastUpper
-            requires count <= 16u64
-            terminates by fuel {
-            transition count == 0u64 || fuel == 0u64 {
+            terminates by evidence.length {
+            transition evidence.length == 0u64 {
                 true -> OptCastUpper { .. },
                 false -> {
-                    let next_count: u64 = count - 1u64;
-                    let raw: u32 = |branch_bounds|::unique_immutable_init(program, work_ids[next_count]);
-                    let rid: u64 = raw as u64;
-                    transition rid == 0u64 || rid > program.insts.length {
-                        true -> drain_bound(program, facts, verdict, idx, add_max, target_max, branches, dominators, work_ids, yes, next_count, fuel - 1u64),
-                        false -> {
-                            let row: |lpir|::LoweredInst = program.insts[rid - 1u64];
-                            let hit: OptCastUpper = eval_bound_cmp(
-                                program,
-                                facts,
-                                verdict,
-                                idx,
-                                add_max,
-                                target_max,
-                                branches,
-                                dominators,
-                                row.op,
-                                row.arg_a,
-                                row.arg_b,
-                                yes,
-                                !yes
-                            );
-                            transition {
-                                hit.found -> hit,
-                                ((yes && row.op == |lpir|::OP_LOG_AND) || (!yes && row.op == |lpir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
-                                    work_ids[next_count] = row.arg_a;
-                                    work_ids[next_count + 1u64] = row.arg_b;
-                                    drain_bound(
-                                        program,
-                                        facts,
-                                        verdict,
-                                        idx,
-                                        add_max,
-                                        target_max,
-                                        branches,
-                                        dominators,
-                                        work_ids,
-                                        yes,
-                                        next_count + 2u64,
-                                        fuel - 1u64
-                                    )
-                                },
-                                _ ->
-                                    drain_bound(program, facts, verdict, idx, add_max, target_max, branches, dominators, work_ids, yes, next_count, fuel - 1u64)
-                            }
-                        }
+                    let row: |guard_facts|::Fact = evidence[0u64];
+                    let yes: bool8 = row.positive;
+                    let hit: OptCastUpper = eval_bound_cmp(
+                        program,
+                        facts,
+                        verdict,
+                        idx,
+                        add_max,
+                        target_max,
+                        branches,
+                        dominators,
+                        row.op,
+                        row.arg_a,
+                        row.arg_b,
+                        yes,
+                        !yes
+                    );
+                    transition {
+                        hit.found -> hit,
+                        _ -> guard_bound(program, facts, verdict, idx, add_max, target_max, branches, dominators, @evidence[1u64..])
                     }
                 }
             }
@@ -2563,12 +2338,16 @@ machine sub_or_field_guard_proves_cast_fits(
                                 yes,
                                 no
                             );
-                            match !direct.found && ((yes && branch.op == |lpir|::OP_LOG_AND) || (no && branch.op == |lpir|::OP_LOG_OR)) {
+                            match !direct.found && |guard_facts|::splits(branch.op, yes, no) {
                                 true -> {
-                                    mutable work_ids: [u32; 16];
-                                    work_ids[0] = branch.left_value;
-                                    work_ids[1] = branch.right_value;
-                                    drain_bound(program, facts, verdict, idx, add_max, target_max, branches, dominators, @mutable work_ids, yes, 2u64, 32u64)
+                                    mutable evidence: [|guard_facts|::Fact; |guard_facts|::SEARCH_STEPS];
+                                    let collected: |guard_facts|::Collection = |guard_facts|::collect(
+                                        program,
+                                        |guard_facts|::Root::Pair { left: branch.left_value, right: branch.right_value },
+                                        yes,
+                                        @mutable evidence[..]
+                                    );
+                                    guard_bound(program, facts, verdict, idx, add_max, target_max, branches, dominators, @evidence[..collected.count])
                                 },
                                 false -> direct
                             }
@@ -2924,12 +2703,16 @@ machine sub_or_field_guard_proves_cast_fits(
                         yes,
                         no
                     );
-                    let unpacked: bool8 = match !direct && yes != no && ((yes && branch.op == |lpir|::OP_LOG_AND) || (no && branch.op == |lpir|::OP_LOG_OR)) {
+                    let unpacked: bool8 = match !direct && |guard_facts|::splits(branch.op, yes, no) {
                         true -> {
-                            mutable work_ids: [u32; 16];
-                            work_ids[0] = branch.left_value;
-                            work_ids[1] = branch.right_value;
-                            drain_offset_le_subject(program, facts, verdict, offset, target, @mutable work_ids, yes, 2u64, 32u64)
+                            mutable evidence: [|guard_facts|::Fact; |guard_facts|::SEARCH_STEPS];
+                            let collected: |guard_facts|::Collection = |guard_facts|::collect(
+                                program,
+                                |guard_facts|::Root::Pair { left: branch.left_value, right: branch.right_value },
+                                yes,
+                                @mutable evidence[..]
+                            );
+                            guard_offset_le_subject(program, facts, verdict, offset, target, @evidence[..collected.count])
                         },
                         false -> false
                     };
@@ -2962,39 +2745,23 @@ machine sub_or_field_guard_proves_cast_fits(
                 hi != 0u32 && subject_matches_val(program, facts, target, hi)
             }
 
-            machine drain_offset_le_subject(
+            machine guard_offset_le_subject(
                 program: @|lpir|::LoweredProgram,
                 facts: @|lowered_types|::LoweredTypes,
                 verdict: @|cverdict|::CheckedProgramVerdict,
                 offset: u32,
                 target: |lpir|::GuardSubject,
-                work_ids: @mutable [u32; 16],
-                yes: bool8,
-                count: u64,
-                fuel: u64
+                evidence: @[|guard_facts|::Fact]
             ) -> bool8
-                requires count <= 16u64
-                terminates by fuel {
-                transition count == 0u64 || fuel == 0u64 {
+                terminates by evidence.length {
+                transition evidence.length == 0u64 {
                     true -> false,
                     false -> {
-                        let next_count: u64 = count - 1u64;
-                        let raw: u32 = |branch_bounds|::unique_immutable_init(program, work_ids[next_count]);
-                        let rid: u64 = raw as u64;
-                        transition rid == 0u64 || rid > program.insts.length {
-                            true -> drain_offset_le_subject(program, facts, verdict, offset, target, work_ids, yes, next_count, fuel - 1u64),
-                            false -> {
-                                let row: |lpir|::LoweredInst = program.insts[rid - 1u64];
-                                transition {
-                                    cmp_offset_le_subject(program, facts, verdict, offset, target, row.op, row.arg_a, row.arg_b, yes, !yes) -> true,
-                                    ((yes && row.op == |lpir|::OP_LOG_AND) || (!yes && row.op == |lpir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
-                                        work_ids[next_count] = row.arg_a;
-                                        work_ids[next_count + 1u64] = row.arg_b;
-                                        drain_offset_le_subject(program, facts, verdict, offset, target, work_ids, yes, next_count + 2u64, fuel - 1u64)
-                                    },
-                                    _ -> drain_offset_le_subject(program, facts, verdict, offset, target, work_ids, yes, next_count, fuel - 1u64)
-                                }
-                            }
+                        let row: |guard_facts|::Fact = evidence[0u64];
+                        let yes: bool8 = row.positive;
+                        transition {
+                            cmp_offset_le_subject(program, facts, verdict, offset, target, row.op, row.arg_a, row.arg_b, yes, !yes) -> true,
+                            _ -> guard_offset_le_subject(program, facts, verdict, offset, target, @evidence[1u64..])
                         }
                     }
                 }
@@ -3066,39 +2833,23 @@ machine branch_proves_unsigned_ge_rhs(
             || (strict && rhs_max <= 1i128 && other_iv.known && other_iv.minimum + strict_inc >= rhs_max)))
     }
 
-    machine drain_ge(
+    machine guard_ge(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         verdict: @|cverdict|::CheckedProgramVerdict,
         lhs: u32,
         rhs_max: i128,
-        work_ids: @mutable [u32; 16],
-        yes: bool8,
-        count: u64,
-        fuel: u64
+        evidence: @[|guard_facts|::Fact]
     ) -> bool8
-        requires count <= 16u64
-        terminates by fuel {
-        transition count == 0u64 || fuel == 0u64 {
+        terminates by evidence.length {
+        transition evidence.length == 0u64 {
             true -> false,
             false -> {
-                let next_count: u64 = count - 1u64;
-                let raw: u32 = |branch_bounds|::unique_immutable_init(program, work_ids[next_count]);
-                let rid: u64 = raw as u64;
-                transition rid == 0u64 || rid > program.insts.length {
-                    true -> drain_ge(program, facts, verdict, lhs, rhs_max, work_ids, yes, next_count, fuel - 1u64),
-                    false -> {
-                        let row: |lpir|::LoweredInst = program.insts[rid - 1u64];
-                        transition {
-                            cmp_ge_max(program, facts, verdict, lhs, rhs_max, row.op, row.arg_a, row.arg_b, yes, !yes) -> true,
-                            ((yes && row.op == |lpir|::OP_LOG_AND) || (!yes && row.op == |lpir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
-                                work_ids[next_count] = row.arg_a;
-                                work_ids[next_count + 1u64] = row.arg_b;
-                                drain_ge(program, facts, verdict, lhs, rhs_max, work_ids, yes, next_count + 2u64, fuel - 1u64)
-                            },
-                            _ -> drain_ge(program, facts, verdict, lhs, rhs_max, work_ids, yes, next_count, fuel - 1u64)
-                        }
-                    }
+                let row: |guard_facts|::Fact = evidence[0u64];
+                let yes: bool8 = row.positive;
+                transition {
+                    cmp_ge_max(program, facts, verdict, lhs, rhs_max, row.op, row.arg_a, row.arg_b, yes, !yes) -> true,
+                    _ -> guard_ge(program, facts, verdict, lhs, rhs_max, @evidence[1u64..])
                 }
             }
         }
@@ -3123,12 +2874,16 @@ machine branch_proves_unsigned_ge_rhs(
                 let yes: bool8 = |branch_bounds|::has_block(@dominators.positive, slot);
                 let no: bool8 = |branch_bounds|::has_block(@dominators.negative, slot);
                 let direct: bool8 = cmp_ge_max(program, facts, verdict, lhs, rhs_max, branch.op, branch.left_value, branch.right_value, yes, no);
-                let unpacked: bool8 = match !direct && yes != no && ((yes && branch.op == |lpir|::OP_LOG_AND) || (no && branch.op == |lpir|::OP_LOG_OR)) {
+                let unpacked: bool8 = match !direct && |guard_facts|::splits(branch.op, yes, no) {
                     true -> {
-                        mutable work_ids: [u32; 16];
-                        work_ids[0] = branch.left_value;
-                        work_ids[1] = branch.right_value;
-                        drain_ge(program, facts, verdict, lhs, rhs_max, @mutable work_ids, yes, 2u64, 32u64)
+                        mutable evidence: [|guard_facts|::Fact; |guard_facts|::SEARCH_STEPS];
+                        let collected: |guard_facts|::Collection = |guard_facts|::collect(
+                            program,
+                            |guard_facts|::Root::Pair { left: branch.left_value, right: branch.right_value },
+                            yes,
+                            @mutable evidence[..]
+                        );
+                        guard_ge(program, facts, verdict, lhs, rhs_max, @evidence[..collected.count])
                     },
                     false -> false
                 };
@@ -3201,7 +2956,7 @@ data OptUpperBound [copy] {
 
 // Extract a sound constant upper bound on `target_val` (or its stable local)
 // implied when conjunction `expr_id` evaluates to `true`, using a strictly
-// tail-recursive worklist (zero non-tail recursion).
+// shared guard facts.
 machine conj_true_upper_bound(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
@@ -3209,9 +2964,9 @@ machine conj_true_upper_bound(
     target_val: u32,
     expr_id: u32
 ) -> OptUpperBound {
-    mutable ids: [u32; 16];
-    ids[0] = expr_id;
-    drain_conj(program, facts, verdict, target_val, @mutable ids, 1u64, 32u64, OptUpperBound { .. })
+    mutable evidence: [|guard_facts|::Fact; |guard_facts|::SEARCH_STEPS];
+    let collected: |guard_facts|::Collection = |guard_facts|::collect(program, |guard_facts|::Root::Value { id: expr_id }, true, @mutable evidence[..]);
+    guard_conj(program, facts, verdict, target_val, @evidence[..collected.count], OptUpperBound { .. })
 
     machine cmp_true_upper_bound(
         program: @|lpir|::LoweredProgram,
@@ -3255,45 +3010,25 @@ machine conj_true_upper_bound(
         }
     }
 
-    machine drain_conj(
+    machine guard_conj(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         verdict: @|cverdict|::CheckedProgramVerdict,
         target_val: u32,
-        ids: @mutable [u32; 16],
-        count: u64,
-        fuel: u64,
+        evidence: @[|guard_facts|::Fact],
         best: OptUpperBound
     ) -> OptUpperBound
-        requires count <= 16u64
-        terminates by fuel {
-        transition count == 0u64 || fuel == 0u64 {
+        terminates by evidence.length {
+        transition evidence.length == 0u64 {
             true -> best,
             false -> {
-                let next_count: u64 = count - 1u64;
-                let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, ids[next_count]);
-                let eid: u64 = unwrapped as u64;
-                transition eid == 0u64 || eid > program.insts.length {
-                    true -> drain_conj(program, facts, verdict, target_val, ids, next_count, fuel - 1u64, best),
-                    false -> {
-                        let row: |lpir|::LoweredInst = program.insts[eid - 1u64];
-                        transition row.op == |lpir|::OP_LOG_AND && next_count + 2u64 <= 16u64 {
-                            true -> {
-                                ids[next_count] = row.arg_a;
-                                ids[next_count + 1u64] = row.arg_b;
-                                drain_conj(program, facts, verdict, target_val, ids, next_count + 2u64, fuel - 1u64, best)
-                            },
-                            false -> {
-                                let cand: OptUpperBound = cmp_true_upper_bound(program, facts, verdict, target_val, row.op, row.arg_a, row.arg_b);
-                                let next_best: OptUpperBound = match {
-                                    cand.found && (!best.found || cand.maximum < best.maximum) -> cand,
-                                    _ -> best
-                                };
-                                drain_conj(program, facts, verdict, target_val, ids, next_count, fuel - 1u64, next_best)
-                            }
-                        }
-                    }
-                }
+                let row: |guard_facts|::Fact = evidence[0u64];
+                let cand: OptUpperBound = cmp_true_upper_bound(program, facts, verdict, target_val, row.op, row.arg_a, row.arg_b);
+                let next_best: OptUpperBound = match {
+                    cand.found && (!best.found || cand.maximum < best.maximum) -> cand,
+                    _ -> best
+                };
+                guard_conj(program, facts, verdict, target_val, @evidence[1u64..], next_best)
             }
         }
     }
@@ -3301,65 +3036,46 @@ machine conj_true_upper_bound(
 
 // Compute a sound constant upper bound on `target_val` implied when a
 // possibly-nested `OP_LOG_OR` expression evaluates to `true`, using a strictly
-// tail-recursive worklist. Fails closed if ANY disjunct lacks an upper bound.
+// shared guard facts. Every alternative must supply a bound.
 machine expr_true_upper_bound(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
     verdict: @|cverdict|::CheckedProgramVerdict,
     target_val: u32,
-    expr_id: u32,
-    _fuel: u64
+    expr_id: u32
 ) -> OptUpperBound {
-    mutable pending: [u32; 16];
-    pending[0] = expr_id;
-    drain_disj(program, facts, verdict, target_val, @mutable pending, 1u64, 32u64, OptUpperBound { .. })
+    mutable evidence: [|guard_facts|::Fact; |guard_facts|::SEARCH_STEPS];
+    let collected: |guard_facts|::Collection = |guard_facts|::collect(program, |guard_facts|::Root::Value { id: expr_id }, false, @mutable evidence[..]);
+    transition collected.complete {
+        true -> guard_disj(program, facts, verdict, target_val, @evidence[..collected.count], OptUpperBound { .. }),
+        false -> OptUpperBound { .. }
+    }
 
-    machine drain_disj(
+    machine guard_disj(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         verdict: @|cverdict|::CheckedProgramVerdict,
         target_val: u32,
-        pending: @mutable [u32; 16],
-        count: u64,
-        fuel: u64,
+        evidence: @[|guard_facts|::Fact],
         acc: OptUpperBound
     ) -> OptUpperBound
-        requires count <= 16u64
-        terminates by fuel {
-        transition {
-            count == 0u64 -> acc,
-            fuel == 0u64 -> OptUpperBound { .. },
-            _ -> {
-                let next_count: u64 = count - 1u64;
-                let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, pending[next_count]);
-                let eid: u64 = unwrapped as u64;
-                transition eid == 0u64 || eid > program.insts.length {
-                    true -> OptUpperBound { .. },
+        terminates by evidence.length {
+        transition evidence.length == 0u64 {
+            true -> acc,
+            false -> {
+                let row: |guard_facts|::Fact = evidence[0u64];
+                transition row.expanded {
+                    true -> guard_disj(program, facts, verdict, target_val, @evidence[1u64..], acc),
                     false -> {
-                        let row: |lpir|::LoweredInst = program.insts[eid - 1u64];
-                        transition row.op == |lpir|::OP_LOG_OR {
+                        let arm: OptUpperBound = conj_true_upper_bound(program, facts, verdict, target_val, row.initializer);
+                        transition arm.found {
+                            false -> OptUpperBound { .. },
                             true -> {
-                                transition next_count + 2u64 <= 16u64 {
-                                    true -> {
-                                        pending[next_count] = row.arg_a;
-                                        pending[next_count + 1u64] = row.arg_b;
-                                        drain_disj(program, facts, verdict, target_val, pending, next_count + 2u64, fuel - 1u64, acc)
-                                    },
-                                    false -> OptUpperBound { .. }
-                                }
-                            },
-                            false -> {
-                                let arm: OptUpperBound = conj_true_upper_bound(program, facts, verdict, target_val, unwrapped);
-                                transition arm.found {
-                                    false -> OptUpperBound { .. },
-                                    true -> {
-                                        let next_acc: OptUpperBound = match !acc.found || arm.maximum > acc.maximum {
-                                            true -> arm,
-                                            false -> acc
-                                        };
-                                        drain_disj(program, facts, verdict, target_val, pending, next_count, fuel - 1u64, next_acc)
-                                    }
-                                }
+                                let next_acc: OptUpperBound = match !acc.found || arm.maximum > acc.maximum {
+                                    true -> arm,
+                                    false -> acc
+                                };
+                                guard_disj(program, facts, verdict, target_val, @evidence[1u64..], next_acc)
                             }
                         }
                     }
@@ -3391,8 +3107,8 @@ machine tighten_interval_with_disj_upper(
         right_val: u32,
         acc: |cverdict|::Interval
     ) -> |cverdict|::Interval {
-        let lu: OptUpperBound = expr_true_upper_bound(program, facts, verdict, target_val, left_val, 16u64);
-        let ru: OptUpperBound = expr_true_upper_bound(program, facts, verdict, target_val, right_val, 16u64);
+        let lu: OptUpperBound = expr_true_upper_bound(program, facts, verdict, target_val, left_val);
+        let ru: OptUpperBound = expr_true_upper_bound(program, facts, verdict, target_val, right_val);
         match lu.found && ru.found {
             false -> acc,
             true -> {
@@ -3408,41 +3124,24 @@ machine tighten_interval_with_disj_upper(
         }
     }
 
-    machine drain_and_disj(
+    machine guard_and_disj(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         verdict: @|cverdict|::CheckedProgramVerdict,
         target_val: u32,
-        work: @mutable [u32; 16],
-        count: u64,
-        fuel: u64,
+        evidence: @[|guard_facts|::Fact],
         acc: |cverdict|::Interval
     ) -> |cverdict|::Interval
-        requires count <= 16u64
-        terminates by fuel {
-        transition count == 0u64 || fuel == 0u64 {
+        terminates by evidence.length {
+        transition evidence.length == 0u64 {
             true -> acc,
             false -> {
-                let next_count: u64 = count - 1u64;
-                let rid: u64 = |branch_bounds|::unique_immutable_init(program, work[next_count]) as u64;
-                transition rid == 0u64 || rid > program.insts.length {
-                    true -> drain_and_disj(program, facts, verdict, target_val, work, next_count, fuel - 1u64, acc),
-                    false -> {
-                        let row: |lpir|::LoweredInst = program.insts[rid - 1u64];
-                        transition {
-                            row.op == |lpir|::OP_LOG_AND && next_count + 2u64 <= 16u64 -> {
-                                work[next_count] = row.arg_a;
-                                work[next_count + 1u64] = row.arg_b;
-                                drain_and_disj(program, facts, verdict, target_val, work, next_count + 2u64, fuel - 1u64, acc)
-                            },
-                            row.op == |lpir|::OP_LOG_OR -> {
-                                let tightened: |cverdict|::Interval = tighten_or_pair(program, facts, verdict, target_val, row.arg_a, row.arg_b, acc);
-                                drain_and_disj(program, facts, verdict, target_val, work, next_count, fuel - 1u64, tightened)
-                            },
-                            _ -> drain_and_disj(program, facts, verdict, target_val, work, next_count, fuel - 1u64, acc)
-                        }
-                    }
-                }
+                let row: |guard_facts|::Fact = evidence[0u64];
+                let tightened: |cverdict|::Interval = match row.op == |lpir|::OP_LOG_OR {
+                    true -> tighten_or_pair(program, facts, verdict, target_val, row.arg_a, row.arg_b, acc),
+                    false -> acc
+                };
+                guard_and_disj(program, facts, verdict, target_val, @evidence[1u64..], tightened)
             }
         }
     }
@@ -3471,15 +3170,24 @@ machine tighten_interval_with_disj_upper(
                         match b.op {
                             |lpir|::OP_LOG_OR -> tighten_or_pair(program, facts, verdict, target_val, b.left_value, b.right_value, acc),
                             |lpir|::OP_LOG_AND -> {
-                                mutable work: [u32; 16];
-                                work[0] = b.left_value;
-                                work[1] = b.right_value;
-                                drain_and_disj(program, facts, verdict, target_val, @mutable work, 2u64, 32u64, acc)
+                                mutable evidence: [|guard_facts|::Fact; |guard_facts|::SEARCH_STEPS];
+                                let collected: |guard_facts|::Collection = |guard_facts|::collect(
+                                    program,
+                                    |guard_facts|::Root::Pair { left: b.left_value, right: b.right_value },
+                                    true,
+                                    @mutable evidence[..]
+                                );
+                                guard_and_disj(program, facts, verdict, target_val, @evidence[..collected.count], acc)
                             },
                             |lpir|::OP_LOAD_LOCAL -> {
-                                mutable work: [u32; 16];
-                                work[0] = b.left_value;
-                                drain_and_disj(program, facts, verdict, target_val, @mutable work, 1u64, 32u64, acc)
+                                mutable evidence: [|guard_facts|::Fact; |guard_facts|::SEARCH_STEPS];
+                                let collected: |guard_facts|::Collection = |guard_facts|::collect(
+                                    program,
+                                    |guard_facts|::Root::Value { id: b.left_value },
+                                    true,
+                                    @mutable evidence[..]
+                                );
+                                guard_and_disj(program, facts, verdict, target_val, @evidence[..collected.count], acc)
                             },
                             _ -> acc
                         }
@@ -3703,39 +3411,23 @@ machine direct_nonzero_guard(
         }
     }
 
-    machine nz_worklist(
+    machine nz_from_guards(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         verdict: @|cverdict|::CheckedProgramVerdict,
         divisor_val: u32,
         is_signed: bool8,
-        ids: @mutable [u32; 16],
-        yes: bool8,
-        count: u64,
-        fuel: u64
+        evidence: @[|guard_facts|::Fact]
     ) -> bool8
-        requires count <= 16u64
-        terminates by fuel {
-        transition count == 0u64 || fuel == 0u64 {
+        terminates by evidence.length {
+        transition evidence.length == 0u64 {
             true -> false,
             false -> {
-                let next_count: u64 = count - 1u64;
-                let raw: u32 = |branch_bounds|::unique_immutable_init(program, ids[next_count]);
-                let rid: u64 = raw as u64;
-                transition rid == 0u64 || rid > program.insts.length {
-                    true -> nz_worklist(program, facts, verdict, divisor_val, is_signed, ids, yes, next_count, fuel - 1u64),
-                    false -> {
-                        let row: |lpir|::LoweredInst = program.insts[rid - 1u64];
-                        transition {
-                            cmp_proves_nz(program, facts, verdict, divisor_val, is_signed, row.op, row.arg_a, row.arg_b, yes, !yes) -> true,
-                            ((yes && row.op == |lpir|::OP_LOG_AND) || (!yes && row.op == |lpir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
-                                ids[next_count] = row.arg_a;
-                                ids[next_count + 1u64] = row.arg_b;
-                                nz_worklist(program, facts, verdict, divisor_val, is_signed, ids, yes, next_count + 2u64, fuel - 1u64)
-                            },
-                            _ -> nz_worklist(program, facts, verdict, divisor_val, is_signed, ids, yes, next_count, fuel - 1u64)
-                        }
-                    }
+                let row: |guard_facts|::Fact = evidence[0u64];
+                let yes: bool8 = row.positive;
+                transition {
+                    cmp_proves_nz(program, facts, verdict, divisor_val, is_signed, row.op, row.arg_a, row.arg_b, yes, !yes) -> true,
+                    _ -> nz_from_guards(program, facts, verdict, divisor_val, is_signed, @evidence[1u64..])
                 }
             }
         }
@@ -3760,12 +3452,16 @@ machine direct_nonzero_guard(
                 let yes: bool8 = |branch_bounds|::has_block(@dominators.positive, slot);
                 let no: bool8 = |branch_bounds|::has_block(@dominators.negative, slot);
                 let direct: bool8 = cmp_proves_nz(program, facts, verdict, divisor_val, is_signed, b.op, b.left_value, b.right_value, yes, no);
-                let unpacked: bool8 = match !direct && yes != no && ((yes && b.op == |lpir|::OP_LOG_AND) || (no && b.op == |lpir|::OP_LOG_OR)) {
+                let unpacked: bool8 = match !direct && |guard_facts|::splits(b.op, yes, no) {
                     true -> {
-                        mutable ids: [u32; 16];
-                        ids[0] = b.left_value;
-                        ids[1] = b.right_value;
-                        nz_worklist(program, facts, verdict, divisor_val, is_signed, @mutable ids, yes, 2u64, 32u64)
+                        mutable evidence: [|guard_facts|::Fact; |guard_facts|::SEARCH_STEPS];
+                        let collected: |guard_facts|::Collection = |guard_facts|::collect(
+                            program,
+                            |guard_facts|::Root::Pair { left: b.left_value, right: b.right_value },
+                            yes,
+                            @mutable evidence[..]
+                        );
+                        nz_from_guards(program, facts, verdict, divisor_val, is_signed, @evidence[..collected.count])
                     },
                     false -> false
                 };
@@ -4464,55 +4160,23 @@ machine branch_proves_field_cast_fits(
         }
     }
 
-    machine drain_br(
+    machine guard_br(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         verdict: @|cverdict|::CheckedProgramVerdict,
         base_val: u32,
         field_idx: u32,
-        ids: @mutable [u32; 16],
-        yes: bool8,
-        count: u64,
-        fuel: u64,
+        evidence: @[|guard_facts|::Fact],
         acc: FieldCastBounds
     ) -> FieldCastBounds
-        requires count <= 16u64
-        terminates by fuel {
-        transition count == 0u64 || fuel == 0u64 {
+        terminates by evidence.length {
+        transition evidence.length == 0u64 {
             true -> acc,
             false -> {
-                let next_count: u64 = count - 1u64;
-                let raw: u32 = |branch_bounds|::unique_immutable_init(program, ids[next_count]);
-                let rid: u64 = raw as u64;
-                transition rid == 0u64 || rid > program.insts.length {
-                    true -> drain_br(program, facts, verdict, base_val, field_idx, ids, yes, next_count, fuel - 1u64, acc),
-                    false -> {
-                        let row: |lpir|::LoweredInst = program.insts[rid - 1u64];
-                        transition ((yes && row.op == |lpir|::OP_LOG_AND) || (!yes && row.op == |lpir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 {
-                            true -> {
-                                ids[next_count] = row.arg_a;
-                                ids[next_count + 1u64] = row.arg_b;
-                                drain_br(program, facts, verdict, base_val, field_idx, ids, yes, next_count + 2u64, fuel - 1u64, acc)
-                            },
-                            false -> {
-                                let next_acc: FieldCastBounds = apply_cmp(
-                                    program,
-                                    facts,
-                                    verdict,
-                                    base_val,
-                                    field_idx,
-                                    row.op,
-                                    row.arg_a,
-                                    row.arg_b,
-                                    yes,
-                                    !yes,
-                                    acc
-                                );
-                                drain_br(program, facts, verdict, base_val, field_idx, ids, yes, next_count, fuel - 1u64, next_acc)
-                            }
-                        }
-                    }
-                }
+                let row: |guard_facts|::Fact = evidence[0u64];
+                let yes: bool8 = row.positive;
+                let next_acc: FieldCastBounds = apply_cmp(program, facts, verdict, base_val, field_idx, row.op, row.arg_a, row.arg_b, yes, !yes, acc);
+                guard_br(program, facts, verdict, base_val, field_idx, @evidence[1u64..], next_acc)
             }
         }
     }
@@ -4538,11 +4202,15 @@ machine branch_proves_field_cast_fits(
                 let no: bool8 = |branch_bounds|::has_block(@dominators.negative, slot);
                 let next_acc: FieldCastBounds = match {
                     yes == no -> acc,
-                    (yes && b.op == |lpir|::OP_LOG_AND) || (no && b.op == |lpir|::OP_LOG_OR) -> {
-                        mutable ids: [u32; 16];
-                        ids[0] = b.left_value;
-                        ids[1] = b.right_value;
-                        drain_br(program, facts, verdict, base_val, field_idx, @mutable ids, yes, 2u64, 32u64, acc)
+                    |guard_facts|::splits(b.op, yes, no) -> {
+                        mutable evidence: [|guard_facts|::Fact; |guard_facts|::SEARCH_STEPS];
+                        let collected: |guard_facts|::Collection = |guard_facts|::collect(
+                            program,
+                            |guard_facts|::Root::Pair { left: b.left_value, right: b.right_value },
+                            yes,
+                            @mutable evidence[..]
+                        );
+                        guard_br(program, facts, verdict, base_val, field_idx, @evidence[..collected.count], acc)
                     },
                     _ -> apply_cmp(program, facts, verdict, base_val, field_idx, b.op, b.left_value, b.right_value, yes, no, acc)
                 };
@@ -7715,38 +7383,22 @@ machine param_field_diff_fits_sum(
             ) == |branch_bounds|::unique_immutable_init(program, addend)) && subj_matches(program, facts, target, lhs)))
         }
 
-        machine drain_br(
+        machine guard_br(
             program: @|lpir|::LoweredProgram,
             facts: @|lowered_types|::LoweredTypes,
             addend: u32,
             target: |lpir|::GuardSubject,
-            work_ids: @mutable [u32; 16],
-            yes: bool8,
-            count: u64,
-            fuel: u64
+            evidence: @[|guard_facts|::Fact]
         ) -> bool8
-            requires count <= 16u64
-            terminates by fuel {
-            transition count == 0u64 || fuel == 0u64 {
+            terminates by evidence.length {
+            transition evidence.length == 0u64 {
                 true -> false,
                 false -> {
-                    let next_count: u64 = count - 1u64;
-                    let raw: u32 = |branch_bounds|::unique_immutable_init(program, work_ids[next_count]);
-                    let rid: u64 = raw as u64;
-                    transition rid == 0u64 || rid > program.insts.length {
-                        true -> drain_br(program, facts, addend, target, work_ids, yes, next_count, fuel - 1u64),
-                        false -> {
-                            let row: |lpir|::LoweredInst = program.insts[rid - 1u64];
-                            transition {
-                                cmp_ok(program, facts, addend, target, row.op, row.arg_a, row.arg_b, yes, !yes) -> true,
-                                ((yes && row.op == |lpir|::OP_LOG_AND) || (!yes && row.op == |lpir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
-                                    work_ids[next_count] = row.arg_a;
-                                    work_ids[next_count + 1u64] = row.arg_b;
-                                    drain_br(program, facts, addend, target, work_ids, yes, next_count + 2u64, fuel - 1u64)
-                                },
-                                _ -> drain_br(program, facts, addend, target, work_ids, yes, next_count, fuel - 1u64)
-                            }
-                        }
+                    let row: |guard_facts|::Fact = evidence[0u64];
+                    let yes: bool8 = row.positive;
+                    transition {
+                        cmp_ok(program, facts, addend, target, row.op, row.arg_a, row.arg_b, yes, !yes) -> true,
+                        _ -> guard_br(program, facts, addend, target, @evidence[1u64..])
                     }
                 }
             }
@@ -7770,12 +7422,16 @@ machine param_field_diff_fits_sum(
                     let yes: bool8 = |branch_bounds|::has_block(@dominators.positive, slot);
                     let no: bool8 = |branch_bounds|::has_block(@dominators.negative, slot);
                     let direct: bool8 = cmp_ok(program, facts, addend, target, br.op, br.left_value, br.right_value, yes, no);
-                    let unpacked: bool8 = match !direct && yes != no && ((yes && br.op == |lpir|::OP_LOG_AND) || (no && br.op == |lpir|::OP_LOG_OR)) {
+                    let unpacked: bool8 = match !direct && |guard_facts|::splits(br.op, yes, no) {
                         true -> {
-                            mutable work_ids: [u32; 16];
-                            work_ids[0] = br.left_value;
-                            work_ids[1] = br.right_value;
-                            drain_br(program, facts, addend, target, @mutable work_ids, yes, 2u64, 32u64)
+                            mutable evidence: [|guard_facts|::Fact; |guard_facts|::SEARCH_STEPS];
+                            let collected: |guard_facts|::Collection = |guard_facts|::collect(
+                                program,
+                                |guard_facts|::Root::Pair { left: br.left_value, right: br.right_value },
+                                yes,
+                                @mutable evidence[..]
+                            );
+                            guard_br(program, facts, addend, target, @evidence[..collected.count])
                         },
                         false -> false
                     };
@@ -7979,12 +7635,16 @@ machine callee_sub_bound_fits_sum(
                     yes,
                     no
                 );
-                let unpacked: bool8 = match !direct && yes != no && ((yes && branch.op == |lpir|::OP_LOG_AND) || (no && branch.op == |lpir|::OP_LOG_OR)) {
+                let unpacked: bool8 = match !direct && |guard_facts|::splits(branch.op, yes, no) {
                     true -> {
-                        mutable work_ids: [u32; 16];
-                        work_ids[0] = branch.left_value;
-                        work_ids[1] = branch.right_value;
-                        drain_le_upper(program, facts, verdict, base, upper_arg, upper_is_length, @mutable work_ids, yes, 2u64, 32u64)
+                        mutable evidence: [|guard_facts|::Fact; |guard_facts|::SEARCH_STEPS];
+                        let collected: |guard_facts|::Collection = |guard_facts|::collect(
+                            program,
+                            |guard_facts|::Root::Pair { left: branch.left_value, right: branch.right_value },
+                            yes,
+                            @mutable evidence[..]
+                        );
+                        guard_le_upper(program, facts, verdict, base, upper_arg, upper_is_length, @evidence[..collected.count])
                     },
                     false -> false
                 };
@@ -8036,40 +7696,24 @@ machine callee_sub_bound_fits_sum(
                 || (same_step_base(program, facts, verdict, base, rhs) && !ord_rev.greater && (ord_rev.less || ord_rev.equal) && rev_hi))
         }
 
-        machine drain_le_upper(
+        machine guard_le_upper(
             program: @|lpir|::LoweredProgram,
             facts: @|lowered_types|::LoweredTypes,
             verdict: @|cverdict|::CheckedProgramVerdict,
             base: u32,
             upper_arg: u32,
             upper_is_length: bool8,
-            work_ids: @mutable [u32; 16],
-            yes: bool8,
-            count: u64,
-            fuel: u64
+            evidence: @[|guard_facts|::Fact]
         ) -> bool8
-            requires count <= 16u64
-            terminates by fuel {
-            transition count == 0u64 || fuel == 0u64 {
+            terminates by evidence.length {
+            transition evidence.length == 0u64 {
                 true -> false,
                 false -> {
-                    let next_count: u64 = count - 1u64;
-                    let raw: u32 = |branch_bounds|::unique_immutable_init(program, work_ids[next_count]);
-                    let rid: u64 = raw as u64;
-                    transition rid == 0u64 || rid > program.insts.length {
-                        true -> drain_le_upper(program, facts, verdict, base, upper_arg, upper_is_length, work_ids, yes, next_count, fuel - 1u64),
-                        false -> {
-                            let row: |lpir|::LoweredInst = program.insts[rid - 1u64];
-                            transition {
-                                cmp_le_upper(program, facts, verdict, base, upper_arg, upper_is_length, row.op, row.arg_a, row.arg_b, yes, !yes) -> true,
-                                ((yes && row.op == |lpir|::OP_LOG_AND) || (!yes && row.op == |lpir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
-                                    work_ids[next_count] = row.arg_a;
-                                    work_ids[next_count + 1u64] = row.arg_b;
-                                    drain_le_upper(program, facts, verdict, base, upper_arg, upper_is_length, work_ids, yes, next_count + 2u64, fuel - 1u64)
-                                },
-                                _ -> drain_le_upper(program, facts, verdict, base, upper_arg, upper_is_length, work_ids, yes, next_count, fuel - 1u64)
-                            }
-                        }
+                    let row: |guard_facts|::Fact = evidence[0u64];
+                    let yes: bool8 = row.positive;
+                    transition {
+                        cmp_le_upper(program, facts, verdict, base, upper_arg, upper_is_length, row.op, row.arg_a, row.arg_b, yes, !yes) -> true,
+                        _ -> guard_le_upper(program, facts, verdict, base, upper_arg, upper_is_length, @evidence[1u64..])
                     }
                 }
             }
@@ -8533,7 +8177,7 @@ machine sub_upper_fits_sum(
         }
     }
 
-    machine sub_upper_worklist(
+    machine sub_upper_from_guards(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         verdict: @|cverdict|::CheckedProgramVerdict,
@@ -8541,33 +8185,17 @@ machine sub_upper_fits_sum(
         carrier_max: u64,
         base: u32,
         addend: u32,
-        ids: @mutable [u32; 16],
-        yes: bool8,
-        count: u64,
-        fuel: u64
+        evidence: @[|guard_facts|::Fact]
     ) -> bool8
-        requires count <= 16u64
-        terminates by fuel {
-        transition count == 0u64 || fuel == 0u64 {
+        terminates by evidence.length {
+        transition evidence.length == 0u64 {
             true -> false,
             false -> {
-                let next_count: u64 = count - 1u64;
-                let raw: u32 = |branch_bounds|::unique_immutable_init(program, ids[next_count]);
-                let rid: u64 = raw as u64;
-                transition rid == 0u64 || rid > program.insts.length {
-                    true -> sub_upper_worklist(program, facts, verdict, carrier, carrier_max, base, addend, ids, yes, next_count, fuel - 1u64),
-                    false -> {
-                        let row: |lpir|::LoweredInst = program.insts[rid - 1u64];
-                        transition {
-                            cmp_proves_sub_upper(program, facts, verdict, carrier, carrier_max, base, addend, row.op, row.arg_a, row.arg_b, yes, !yes) -> true,
-                            ((yes && row.op == |lpir|::OP_LOG_AND) || (!yes && row.op == |lpir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
-                                ids[next_count] = row.arg_a;
-                                ids[next_count + 1u64] = row.arg_b;
-                                sub_upper_worklist(program, facts, verdict, carrier, carrier_max, base, addend, ids, yes, next_count + 2u64, fuel - 1u64)
-                            },
-                            _ -> sub_upper_worklist(program, facts, verdict, carrier, carrier_max, base, addend, ids, yes, next_count, fuel - 1u64)
-                        }
-                    }
+                let row: |guard_facts|::Fact = evidence[0u64];
+                let yes: bool8 = row.positive;
+                transition {
+                    cmp_proves_sub_upper(program, facts, verdict, carrier, carrier_max, base, addend, row.op, row.arg_a, row.arg_b, yes, !yes) -> true,
+                    _ -> sub_upper_from_guards(program, facts, verdict, carrier, carrier_max, base, addend, @evidence[1u64..])
                 }
             }
         }
@@ -8611,16 +8239,25 @@ machine sub_upper_fits_sum(
                     false -> false,
                     true ->
                         match {
-                            (yes && b.op == |lpir|::OP_LOG_AND) || (no && b.op == |lpir|::OP_LOG_OR) -> {
-                                mutable ids: [u32; 16];
-                                ids[0] = b.left_value;
-                                ids[1] = b.right_value;
-                                sub_upper_worklist(program, facts, verdict, carrier, carrier_max, base, addend, @mutable ids, yes, 2u64, 32u64)
+                            |guard_facts|::splits(b.op, yes, no) -> {
+                                mutable evidence: [|guard_facts|::Fact; |guard_facts|::SEARCH_STEPS];
+                                let collected: |guard_facts|::Collection = |guard_facts|::collect(
+                                    program,
+                                    |guard_facts|::Root::Pair { left: b.left_value, right: b.right_value },
+                                    yes,
+                                    @mutable evidence[..]
+                                );
+                                sub_upper_from_guards(program, facts, verdict, carrier, carrier_max, base, addend, @evidence[..collected.count])
                             },
                             yes && b.op == |lpir|::OP_LOAD_LOCAL -> {
-                                mutable ids: [u32; 16];
-                                ids[0] = b.left_value;
-                                sub_upper_worklist(program, facts, verdict, carrier, carrier_max, base, addend, @mutable ids, true, 1u64, 32u64)
+                                mutable evidence: [|guard_facts|::Fact; |guard_facts|::SEARCH_STEPS];
+                                let collected: |guard_facts|::Collection = |guard_facts|::collect(
+                                    program,
+                                    |guard_facts|::Root::Value { id: b.left_value },
+                                    true,
+                                    @mutable evidence[..]
+                                );
+                                sub_upper_from_guards(program, facts, verdict, carrier, carrier_max, base, addend, @evidence[..collected.count])
                             },
                             _ -> false
                         }
@@ -9046,39 +8683,24 @@ machine branch_excludes_signed_div_overflow(
         }
     }
 
-    machine exc_worklist(
+    machine exc_from_guards(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         verdict: @|cverdict|::CheckedProgramVerdict,
         dividend: u32,
         divisor: u32,
         carrier_min: i128,
-        ids: @mutable [u32; 16],
-        yes: bool8,
-        count: u64,
-        fuel: u64
+        evidence: @[|guard_facts|::Fact]
     ) -> bool8
-        requires count <= 16u64
-        terminates by fuel {
-        transition count == 0u64 || fuel == 0u64 {
+        terminates by evidence.length {
+        transition evidence.length == 0u64 {
             true -> false,
             false -> {
-                let next_count: u64 = count - 1u64;
-                let rid: u64 = |branch_bounds|::unique_immutable_init(program, ids[next_count]) as u64;
-                transition rid == 0u64 || rid > program.insts.length {
-                    true -> exc_worklist(program, facts, verdict, dividend, divisor, carrier_min, ids, yes, next_count, fuel - 1u64),
-                    false -> {
-                        let row: |lpir|::LoweredInst = program.insts[rid - 1u64];
-                        transition {
-                            is_and_min_neg1(program, facts, verdict, dividend, divisor, carrier_min, row.op, row.arg_a, row.arg_b, yes, !yes) -> true,
-                            ((yes && row.op == |lpir|::OP_LOG_AND) || (!yes && row.op == |lpir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
-                                ids[next_count] = row.arg_a;
-                                ids[next_count + 1u64] = row.arg_b;
-                                exc_worklist(program, facts, verdict, dividend, divisor, carrier_min, ids, yes, next_count + 2u64, fuel - 1u64)
-                            },
-                            _ -> exc_worklist(program, facts, verdict, dividend, divisor, carrier_min, ids, yes, next_count, fuel - 1u64)
-                        }
-                    }
+                let row: |guard_facts|::Fact = evidence[0u64];
+                let yes: bool8 = row.positive;
+                transition {
+                    is_and_min_neg1(program, facts, verdict, dividend, divisor, carrier_min, row.op, row.arg_a, row.arg_b, yes, !yes) -> true,
+                    _ -> exc_from_guards(program, facts, verdict, dividend, divisor, carrier_min, @evidence[1u64..])
                 }
             }
         }
@@ -9104,12 +8726,16 @@ machine branch_excludes_signed_div_overflow(
                 let yes: bool8 = |branch_bounds|::has_block(@dominators.positive, slot);
                 let no: bool8 = |branch_bounds|::has_block(@dominators.negative, slot);
                 let direct: bool8 = is_and_min_neg1(program, facts, verdict, dividend, divisor, carrier_min, b.op, b.left_value, b.right_value, yes, no);
-                let unpacked: bool8 = match !direct && yes != no && ((yes && b.op == |lpir|::OP_LOG_AND) || (no && b.op == |lpir|::OP_LOG_OR)) {
+                let unpacked: bool8 = match !direct && |guard_facts|::splits(b.op, yes, no) {
                     true -> {
-                        mutable ids: [u32; 16];
-                        ids[0] = b.left_value;
-                        ids[1] = b.right_value;
-                        exc_worklist(program, facts, verdict, dividend, divisor, carrier_min, @mutable ids, yes, 2u64, 32u64)
+                        mutable evidence: [|guard_facts|::Fact; |guard_facts|::SEARCH_STEPS];
+                        let collected: |guard_facts|::Collection = |guard_facts|::collect(
+                            program,
+                            |guard_facts|::Root::Pair { left: b.left_value, right: b.right_value },
+                            yes,
+                            @mutable evidence[..]
+                        );
+                        exc_from_guards(program, facts, verdict, dividend, divisor, carrier_min, @evidence[..collected.count])
                     },
                     false -> false
                 };
@@ -9252,49 +8878,28 @@ machine i128_mul_fits(
             }
         }
 
-        machine drain_bounds(
+        machine guard_bounds(
             program: @|lpir|::LoweredProgram,
             facts: @|lowered_types|::LoweredTypes,
             verdict: @|cverdict|::CheckedProgramVerdict,
             val: u32,
-            ids: @mutable [u32; 16],
-            yes: bool8,
-            count: u64,
-            fuel: u64,
+            evidence: @[|guard_facts|::Fact],
             acc: FieldCastBounds
         ) -> FieldCastBounds
-            requires count <= 16u64
-            terminates by fuel {
-            transition count == 0u64 || fuel == 0u64 {
+            terminates by evidence.length {
+            transition evidence.length == 0u64 {
                 true -> acc,
                 false -> {
-                    let next_count: u64 = count - 1u64;
-                    let rid: u64 = |branch_bounds|::unique_immutable_init(program, ids[next_count]) as u64;
-                    transition rid == 0u64 || rid > program.insts.length {
-                        true -> drain_bounds(program, facts, verdict, val, ids, yes, next_count, fuel - 1u64, acc),
-                        false -> {
-                            let row: |lpir|::LoweredInst = program.insts[rid - 1u64];
-                            transition ((yes && row.op == |lpir|::OP_LOG_AND) || (!yes && row.op == |lpir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 {
-                                true -> {
-                                    ids[next_count] = row.arg_a;
-                                    ids[next_count + 1u64] = row.arg_b;
-                                    drain_bounds(program, facts, verdict, val, ids, yes, next_count + 2u64, fuel - 1u64, acc)
-                                },
-                                false ->
-                                    drain_bounds(
-                                        program,
-                                        facts,
-                                        verdict,
-                                        val,
-                                        ids,
-                                        yes,
-                                        next_count,
-                                        fuel - 1u64,
-                                        record_cmp(program, facts, verdict, val, row.op, row.arg_a, row.arg_b, yes, acc)
-                                    )
-                            }
-                        }
-                    }
+                    let row: |guard_facts|::Fact = evidence[0u64];
+                    let yes: bool8 = row.positive;
+                    guard_bounds(
+                        program,
+                        facts,
+                        verdict,
+                        val,
+                        @evidence[1u64..],
+                        record_cmp(program, facts, verdict, val, row.op, row.arg_a, row.arg_b, yes, acc)
+                    )
                 }
             }
         }
@@ -9320,12 +8925,16 @@ machine i128_mul_fits(
                     let next_acc: FieldCastBounds = match yes != no {
                         false -> acc,
                         true ->
-                            match (yes && b.op == |lpir|::OP_LOG_AND) || (no && b.op == |lpir|::OP_LOG_OR) {
+                            match |guard_facts|::splits(b.op, yes, no) {
                                 true -> {
-                                    mutable ids: [u32; 16];
-                                    ids[0] = b.left_value;
-                                    ids[1] = b.right_value;
-                                    drain_bounds(program, facts, verdict, val, @mutable ids, yes, 2u64, 32u64, acc)
+                                    mutable evidence: [|guard_facts|::Fact; |guard_facts|::SEARCH_STEPS];
+                                    let collected: |guard_facts|::Collection = |guard_facts|::collect(
+                                        program,
+                                        |guard_facts|::Root::Pair { left: b.left_value, right: b.right_value },
+                                        yes,
+                                        @mutable evidence[..]
+                                    );
+                                    guard_bounds(program, facts, verdict, val, @evidence[..collected.count], acc)
                                 },
                                 false -> record_cmp(program, facts, verdict, val, b.op, b.left_value, b.right_value, yes, acc)
                             }
@@ -9605,12 +9214,16 @@ machine shift_cast_sub_interval(
                 let next: FieldCastBounds = match yes != no {
                     false -> acc,
                     true ->
-                        match (yes && b.op == |lpir|::OP_LOG_AND) || (no && b.op == |lpir|::OP_LOG_OR) {
+                        match |guard_facts|::splits(b.op, yes, no) {
                             true -> {
-                                mutable work: [u32; 16];
-                                work[0] = b.left_value;
-                                work[1] = b.right_value;
-                                drain_x(program, facts, verdict, x_val, @mutable work, yes, 2u64, 32u64, acc)
+                                mutable evidence: [|guard_facts|::Fact; |guard_facts|::SEARCH_STEPS];
+                                let collected: |guard_facts|::Collection = |guard_facts|::collect(
+                                    program,
+                                    |guard_facts|::Root::Pair { left: b.left_value, right: b.right_value },
+                                    yes,
+                                    @mutable evidence[..]
+                                );
+                                guard_x(program, facts, verdict, x_val, @evidence[..collected.count], acc)
                             },
                             false -> record_x(program, facts, verdict, x_val, b.op, b.left_value, b.right_value, yes, acc)
                         }
@@ -9619,49 +9232,21 @@ machine shift_cast_sub_interval(
             }
         }
 
-        machine drain_x(
+        machine guard_x(
             program: @|lpir|::LoweredProgram,
             facts: @|lowered_types|::LoweredTypes,
             verdict: @|cverdict|::CheckedProgramVerdict,
             x_val: u32,
-            work: @mutable [u32; 16],
-            yes: bool8,
-            count: u64,
-            fuel: u64,
+            evidence: @[|guard_facts|::Fact],
             acc: FieldCastBounds
         ) -> FieldCastBounds
-            requires count <= 16u64
-            terminates by fuel {
-            transition count == 0u64 || fuel == 0u64 {
+            terminates by evidence.length {
+            transition evidence.length == 0u64 {
                 true -> acc,
                 false -> {
-                    let next_count: u64 = count - 1u64;
-                    let rid: u64 = |branch_bounds|::unique_immutable_init(program, work[next_count]) as u64;
-                    transition rid == 0u64 || rid > program.insts.length {
-                        true -> drain_x(program, facts, verdict, x_val, work, yes, next_count, fuel - 1u64, acc),
-                        false -> {
-                            let row: |lpir|::LoweredInst = program.insts[rid - 1u64];
-                            transition ((yes && row.op == |lpir|::OP_LOG_AND) || (!yes && row.op == |lpir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 {
-                                true -> {
-                                    work[next_count] = row.arg_a;
-                                    work[next_count + 1u64] = row.arg_b;
-                                    drain_x(program, facts, verdict, x_val, work, yes, next_count + 2u64, fuel - 1u64, acc)
-                                },
-                                false ->
-                                    drain_x(
-                                        program,
-                                        facts,
-                                        verdict,
-                                        x_val,
-                                        work,
-                                        yes,
-                                        next_count,
-                                        fuel - 1u64,
-                                        record_x(program, facts, verdict, x_val, row.op, row.arg_a, row.arg_b, yes, acc)
-                                    )
-                            }
-                        }
-                    }
+                    let row: |guard_facts|::Fact = evidence[0u64];
+                    let yes: bool8 = row.positive;
+                    guard_x(program, facts, verdict, x_val, @evidence[1u64..], record_x(program, facts, verdict, x_val, row.op, row.arg_a, row.arg_b, yes, acc))
                 }
             }
         }
@@ -9824,49 +9409,21 @@ machine shift_sub_from_width_ok(
         }
     }
 
-    machine drain_x(
+    machine guard_x(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         verdict: @|cverdict|::CheckedProgramVerdict,
         x_val: u32,
-        ids: @mutable [u32; 16],
-        yes: bool8,
-        count: u64,
-        fuel: u64,
+        evidence: @[|guard_facts|::Fact],
         acc: FieldCastBounds
     ) -> FieldCastBounds
-        requires count <= 16u64
-        terminates by fuel {
-        transition count == 0u64 || fuel == 0u64 {
+        terminates by evidence.length {
+        transition evidence.length == 0u64 {
             true -> acc,
             false -> {
-                let next_count: u64 = count - 1u64;
-                let rid: u64 = |branch_bounds|::unique_immutable_init(program, ids[next_count]) as u64;
-                transition rid == 0u64 || rid > program.insts.length {
-                    true -> drain_x(program, facts, verdict, x_val, ids, yes, next_count, fuel - 1u64, acc),
-                    false -> {
-                        let row: |lpir|::LoweredInst = program.insts[rid - 1u64];
-                        transition ((yes && row.op == |lpir|::OP_LOG_AND) || (!yes && row.op == |lpir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 {
-                            true -> {
-                                ids[next_count] = row.arg_a;
-                                ids[next_count + 1u64] = row.arg_b;
-                                drain_x(program, facts, verdict, x_val, ids, yes, next_count + 2u64, fuel - 1u64, acc)
-                            },
-                            false ->
-                                drain_x(
-                                    program,
-                                    facts,
-                                    verdict,
-                                    x_val,
-                                    ids,
-                                    yes,
-                                    next_count,
-                                    fuel - 1u64,
-                                    record_x(program, facts, verdict, x_val, row.op, row.arg_a, row.arg_b, yes, acc)
-                                )
-                        }
-                    }
-                }
+                let row: |guard_facts|::Fact = evidence[0u64];
+                let yes: bool8 = row.positive;
+                guard_x(program, facts, verdict, x_val, @evidence[1u64..], record_x(program, facts, verdict, x_val, row.op, row.arg_a, row.arg_b, yes, acc))
             }
         }
     }
@@ -9892,12 +9449,16 @@ machine shift_sub_from_width_ok(
                 let next_acc: FieldCastBounds = match yes != no {
                     false -> acc,
                     true ->
-                        match (yes && b.op == |lpir|::OP_LOG_AND) || (no && b.op == |lpir|::OP_LOG_OR) {
+                        match |guard_facts|::splits(b.op, yes, no) {
                             true -> {
-                                mutable ids: [u32; 16];
-                                ids[0] = b.left_value;
-                                ids[1] = b.right_value;
-                                drain_x(program, facts, verdict, x_val, @mutable ids, yes, 2u64, 32u64, acc)
+                                mutable evidence: [|guard_facts|::Fact; |guard_facts|::SEARCH_STEPS];
+                                let collected: |guard_facts|::Collection = |guard_facts|::collect(
+                                    program,
+                                    |guard_facts|::Root::Pair { left: b.left_value, right: b.right_value },
+                                    yes,
+                                    @mutable evidence[..]
+                                );
+                                guard_x(program, facts, verdict, x_val, @evidence[..collected.count], acc)
                             },
                             false -> record_x(program, facts, verdict, x_val, b.op, b.left_value, b.right_value, yes, acc)
                         }
@@ -10261,12 +9822,16 @@ machine exact_add_sub_upper_cast(
                 let yes: bool8 = |branch_bounds|::has_block(@dominators.positive, slot);
                 let no: bool8 = |branch_bounds|::has_block(@dominators.negative, slot);
                 let hit: bool8 = cmp_le_const_max(program, facts, verdict, val_id, target_max, b.op, b.left_value, b.right_value, yes, no);
-                let unpacked: bool8 = match !hit && yes != no && ((yes && b.op == |lpir|::OP_LOG_AND) || (no && b.op == |lpir|::OP_LOG_OR)) {
+                let unpacked: bool8 = match !hit && |guard_facts|::splits(b.op, yes, no) {
                     true -> {
-                        mutable ids: [u32; 16];
-                        ids[0] = b.left_value;
-                        ids[1] = b.right_value;
-                        drain_le_const_max(program, facts, verdict, val_id, target_max, @mutable ids, yes, 2u64, 32u64)
+                        mutable evidence: [|guard_facts|::Fact; |guard_facts|::SEARCH_STEPS];
+                        let collected: |guard_facts|::Collection = |guard_facts|::collect(
+                            program,
+                            |guard_facts|::Root::Pair { left: b.left_value, right: b.right_value },
+                            yes,
+                            @mutable evidence[..]
+                        );
+                        guard_le_const_max(program, facts, verdict, val_id, target_max, @evidence[..collected.count])
                     },
                     false -> false
                 };
@@ -10315,39 +9880,23 @@ machine exact_add_sub_upper_cast(
         }
     }
 
-    machine drain_le_const_max(
+    machine guard_le_const_max(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         verdict: @|cverdict|::CheckedProgramVerdict,
         val_id: u32,
         target_max: u64,
-        ids: @mutable [u32; 16],
-        yes: bool8,
-        count: u64,
-        fuel: u64
+        evidence: @[|guard_facts|::Fact]
     ) -> bool8
-        requires count <= 16u64
-        terminates by fuel {
-        transition count == 0u64 || fuel == 0u64 {
+        terminates by evidence.length {
+        transition evidence.length == 0u64 {
             true -> false,
             false -> {
-                let next_count: u64 = count - 1u64;
-                let raw: u32 = |branch_bounds|::unique_immutable_init(program, ids[next_count]);
-                let rid: u64 = raw as u64;
-                transition rid == 0u64 || rid > program.insts.length {
-                    true -> drain_le_const_max(program, facts, verdict, val_id, target_max, ids, yes, next_count, fuel - 1u64),
-                    false -> {
-                        let row: |lpir|::LoweredInst = program.insts[rid - 1u64];
-                        transition {
-                            cmp_le_const_max(program, facts, verdict, val_id, target_max, row.op, row.arg_a, row.arg_b, yes, !yes) -> true,
-                            ((yes && row.op == |lpir|::OP_LOG_AND) || (!yes && row.op == |lpir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
-                                ids[next_count] = row.arg_a;
-                                ids[next_count + 1u64] = row.arg_b;
-                                drain_le_const_max(program, facts, verdict, val_id, target_max, ids, yes, next_count + 2u64, fuel - 1u64)
-                            },
-                            _ -> drain_le_const_max(program, facts, verdict, val_id, target_max, ids, yes, next_count, fuel - 1u64)
-                        }
-                    }
+                let row: |guard_facts|::Fact = evidence[0u64];
+                let yes: bool8 = row.positive;
+                transition {
+                    cmp_le_const_max(program, facts, verdict, val_id, target_max, row.op, row.arg_a, row.arg_b, yes, !yes) -> true,
+                    _ -> guard_le_const_max(program, facts, verdict, val_id, target_max, @evidence[1u64..])
                 }
             }
         }
@@ -10417,7 +9966,7 @@ machine exact_add_sub_upper_cast(
         }
     }
 
-    machine drain_sub_upper_max(
+    machine guard_sub_upper_max(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         verdict: @|cverdict|::CheckedProgramVerdict,
@@ -10428,81 +9977,18 @@ machine exact_add_sub_upper_cast(
         target_max: u64,
         branches: @[|branch_bounds|::Branch],
         dominators: @|check_workspace|::Dominators,
-        ids: @mutable [u32; 16],
-        yes: bool8,
-        count: u64,
-        fuel: u64
+        evidence: @[|guard_facts|::Fact]
     ) -> bool8
-        requires count <= 16u64
-        terminates by fuel {
-        transition count == 0u64 || fuel == 0u64 {
+        terminates by evidence.length {
+        transition evidence.length == 0u64 {
             true -> false,
             false -> {
-                let next_count: u64 = count - 1u64;
-                let raw: u32 = |branch_bounds|::unique_immutable_init(program, ids[next_count]);
-                let rid: u64 = raw as u64;
-                transition rid == 0u64 || rid > program.insts.length {
-                    true ->
-                        drain_sub_upper_max(
-                            program,
-                            facts,
-                            verdict,
-                            machine_idx,
-                            carrier,
-                            base,
-                            addend,
-                            target_max,
-                            branches,
-                            dominators,
-                            ids,
-                            yes,
-                            next_count,
-                            fuel - 1u64
-                        ),
-                    false -> {
-                        let row: |lpir|::LoweredInst = program.insts[rid - 1u64];
-                        transition {
-                            cmp_sub_upper_max(program, facts, verdict, machine_idx, carrier, base, addend, target_max, row.op, row.arg_a, row.arg_b, yes, !yes, branches, dominators) ->
-                                true,
-                            ((yes && row.op == |lpir|::OP_LOG_AND) || (!yes && row.op == |lpir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
-                                ids[next_count] = row.arg_a;
-                                ids[next_count + 1u64] = row.arg_b;
-                                drain_sub_upper_max(
-                                    program,
-                                    facts,
-                                    verdict,
-                                    machine_idx,
-                                    carrier,
-                                    base,
-                                    addend,
-                                    target_max,
-                                    branches,
-                                    dominators,
-                                    ids,
-                                    yes,
-                                    next_count + 2u64,
-                                    fuel - 1u64
-                                )
-                            },
-                            _ ->
-                                drain_sub_upper_max(
-                                    program,
-                                    facts,
-                                    verdict,
-                                    machine_idx,
-                                    carrier,
-                                    base,
-                                    addend,
-                                    target_max,
-                                    branches,
-                                    dominators,
-                                    ids,
-                                    yes,
-                                    next_count,
-                                    fuel - 1u64
-                                )
-                        }
-                    }
+                let row: |guard_facts|::Fact = evidence[0u64];
+                let yes: bool8 = row.positive;
+                transition {
+                    cmp_sub_upper_max(program, facts, verdict, machine_idx, carrier, base, addend, target_max, row.op, row.arg_a, row.arg_b, yes, !yes, branches, dominators) ->
+                        true,
+                    _ -> guard_sub_upper_max(program, facts, verdict, machine_idx, carrier, base, addend, target_max, branches, dominators, @evidence[1u64..])
                 }
             }
         }
@@ -10546,12 +10032,16 @@ machine exact_add_sub_upper_cast(
                     branches,
                     dominators
                 );
-                let unpacked: bool8 = match !direct && yes != no && ((yes && b.op == |lpir|::OP_LOG_AND) || (no && b.op == |lpir|::OP_LOG_OR)) {
+                let unpacked: bool8 = match !direct && |guard_facts|::splits(b.op, yes, no) {
                     true -> {
-                        mutable ids: [u32; 16];
-                        ids[0] = b.left_value;
-                        ids[1] = b.right_value;
-                        drain_sub_upper_max(
+                        mutable evidence: [|guard_facts|::Fact; |guard_facts|::SEARCH_STEPS];
+                        let collected: |guard_facts|::Collection = |guard_facts|::collect(
+                            program,
+                            |guard_facts|::Root::Pair { left: b.left_value, right: b.right_value },
+                            yes,
+                            @mutable evidence[..]
+                        );
+                        guard_sub_upper_max(
                             program,
                             facts,
                             verdict,
@@ -10562,10 +10052,7 @@ machine exact_add_sub_upper_cast(
                             target_max,
                             branches,
                             dominators,
-                            @mutable ids,
-                            yes,
-                            2u64,
-                            32u64
+                            @evidence[..collected.count]
                         )
                     },
                     false -> false
@@ -10605,7 +10092,7 @@ machine exact_add_sub_upper_cast(
         }
     }
 
-    machine drain_hop_sub_max(
+    machine guard_hop_sub_max(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         verdict: @|cverdict|::CheckedProgramVerdict,
@@ -10616,82 +10103,19 @@ machine exact_add_sub_upper_cast(
         target_max: u64,
         branches: @[|branch_bounds|::Branch],
         dominators: @|check_workspace|::Dominators,
-        ids: @mutable [u32; 16],
-        yes: bool8,
-        count: u64,
-        fuel: u64
+        evidence: @[|guard_facts|::Fact]
     ) -> bool8
-        requires count <= 16u64
-        terminates by fuel {
-        transition count == 0u64 || fuel == 0u64 {
+        terminates by evidence.length {
+        transition evidence.length == 0u64 {
             true -> false,
             false -> {
-                let next_count: u64 = count - 1u64;
-                let raw: u32 = |branch_bounds|::unique_immutable_init(program, ids[next_count]);
-                let rid: u64 = raw as u64;
-                transition rid == 0u64 || rid > program.insts.length {
-                    true ->
-                        drain_hop_sub_max(
-                            program,
-                            facts,
-                            verdict,
-                            machine_idx,
-                            carrier,
-                            base,
-                            addend,
-                            target_max,
-                            branches,
-                            dominators,
-                            ids,
-                            yes,
-                            next_count,
-                            fuel - 1u64
-                        ),
-                    false -> {
-                        let row: |lpir|::LoweredInst = program.insts[rid - 1u64];
-                        let mid: u32 = mid_of_cmp(program, facts, verdict, addend, row.op, row.arg_a, row.arg_b, yes, !yes);
-                        transition {
-                            mid != 0u32 && mid != addend && (scan_sub_upper_max(program, facts, verdict, machine_idx, carrier, base, mid, target_max, branches, dominators, 0u64) || scan_sub_upper_max(program, facts, verdict, machine_idx, carrier, mid, base, target_max, branches, dominators, 0u64)) ->
-                                true,
-                            ((yes && row.op == |lpir|::OP_LOG_AND) || (!yes && row.op == |lpir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
-                                ids[next_count] = row.arg_a;
-                                ids[next_count + 1u64] = row.arg_b;
-                                drain_hop_sub_max(
-                                    program,
-                                    facts,
-                                    verdict,
-                                    machine_idx,
-                                    carrier,
-                                    base,
-                                    addend,
-                                    target_max,
-                                    branches,
-                                    dominators,
-                                    ids,
-                                    yes,
-                                    next_count + 2u64,
-                                    fuel - 1u64
-                                )
-                            },
-                            _ ->
-                                drain_hop_sub_max(
-                                    program,
-                                    facts,
-                                    verdict,
-                                    machine_idx,
-                                    carrier,
-                                    base,
-                                    addend,
-                                    target_max,
-                                    branches,
-                                    dominators,
-                                    ids,
-                                    yes,
-                                    next_count,
-                                    fuel - 1u64
-                                )
-                        }
-                    }
+                let row: |guard_facts|::Fact = evidence[0u64];
+                let yes: bool8 = row.positive;
+                let mid: u32 = mid_of_cmp(program, facts, verdict, addend, row.op, row.arg_a, row.arg_b, yes, !yes);
+                transition {
+                    mid != 0u32 && mid != addend && (scan_sub_upper_max(program, facts, verdict, machine_idx, carrier, base, mid, target_max, branches, dominators, 0u64) || scan_sub_upper_max(program, facts, verdict, machine_idx, carrier, mid, base, target_max, branches, dominators, 0u64)) ->
+                        true,
+                    _ -> guard_hop_sub_max(program, facts, verdict, machine_idx, carrier, base, addend, target_max, branches, dominators, @evidence[1u64..])
                 }
             }
         }
@@ -10732,12 +10156,16 @@ machine exact_add_sub_upper_cast(
                     dominators,
                     0u64
                 ) || scan_sub_upper_max(program, facts, verdict, machine_idx, carrier, mid, base, target_max, branches, dominators, 0u64));
-                let unpacked: bool8 = match !direct && yes != no && ((yes && b.op == |lpir|::OP_LOG_AND) || (no && b.op == |lpir|::OP_LOG_OR)) {
+                let unpacked: bool8 = match !direct && |guard_facts|::splits(b.op, yes, no) {
                     true -> {
-                        mutable ids: [u32; 16];
-                        ids[0] = b.left_value;
-                        ids[1] = b.right_value;
-                        drain_hop_sub_max(
+                        mutable evidence: [|guard_facts|::Fact; |guard_facts|::SEARCH_STEPS];
+                        let collected: |guard_facts|::Collection = |guard_facts|::collect(
+                            program,
+                            |guard_facts|::Root::Pair { left: b.left_value, right: b.right_value },
+                            yes,
+                            @mutable evidence[..]
+                        );
+                        guard_hop_sub_max(
                             program,
                             facts,
                             verdict,
@@ -10748,10 +10176,7 @@ machine exact_add_sub_upper_cast(
                             target_max,
                             branches,
                             dominators,
-                            @mutable ids,
-                            yes,
-                            2u64,
-                            32u64
+                            @evidence[..collected.count]
                         )
                     },
                     false -> false
@@ -10939,39 +10364,23 @@ machine signed_transitivity_cast_fits(
         }
     }
 
-    machine drain_lower_const(
+    machine guard_lower_const(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         verdict: @|cverdict|::CheckedProgramVerdict,
         val_id: u32,
         min_allowed: i128,
-        ids: @mutable [u32; 16],
-        yes: bool8,
-        count: u64,
-        fuel: u64
+        evidence: @[|guard_facts|::Fact]
     ) -> bool8
-        requires count <= 16u64
-        terminates by fuel {
-        transition count == 0u64 || fuel == 0u64 {
+        terminates by evidence.length {
+        transition evidence.length == 0u64 {
             true -> false,
             false -> {
-                let next_count: u64 = count - 1u64;
-                let raw: u32 = |branch_bounds|::unique_immutable_init(program, ids[next_count]);
-                let rid: u64 = raw as u64;
-                transition rid == 0u64 || rid > program.insts.length {
-                    true -> drain_lower_const(program, facts, verdict, val_id, min_allowed, ids, yes, next_count, fuel - 1u64),
-                    false -> {
-                        let row: |lpir|::LoweredInst = program.insts[rid - 1u64];
-                        transition {
-                            cmp_lower_const(program, facts, verdict, val_id, min_allowed, row.op, row.arg_a, row.arg_b, yes, !yes) -> true,
-                            ((yes && row.op == |lpir|::OP_LOG_AND) || (!yes && row.op == |lpir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
-                                ids[next_count] = row.arg_a;
-                                ids[next_count + 1u64] = row.arg_b;
-                                drain_lower_const(program, facts, verdict, val_id, min_allowed, ids, yes, next_count + 2u64, fuel - 1u64)
-                            },
-                            _ -> drain_lower_const(program, facts, verdict, val_id, min_allowed, ids, yes, next_count, fuel - 1u64)
-                        }
-                    }
+                let row: |guard_facts|::Fact = evidence[0u64];
+                let yes: bool8 = row.positive;
+                transition {
+                    cmp_lower_const(program, facts, verdict, val_id, min_allowed, row.op, row.arg_a, row.arg_b, yes, !yes) -> true,
+                    _ -> guard_lower_const(program, facts, verdict, val_id, min_allowed, @evidence[1u64..])
                 }
             }
         }
@@ -10996,12 +10405,16 @@ machine signed_transitivity_cast_fits(
                 let yes: bool8 = |branch_bounds|::has_block(@dominators.positive, slot);
                 let no: bool8 = |branch_bounds|::has_block(@dominators.negative, slot);
                 let hit: bool8 = cmp_lower_const(program, facts, verdict, val_id, min_allowed, b.op, b.left_value, b.right_value, yes, no);
-                let unpacked: bool8 = match !hit && yes != no && ((yes && b.op == |lpir|::OP_LOG_AND) || (no && b.op == |lpir|::OP_LOG_OR)) {
+                let unpacked: bool8 = match !hit && |guard_facts|::splits(b.op, yes, no) {
                     true -> {
-                        mutable ids: [u32; 16];
-                        ids[0] = b.left_value;
-                        ids[1] = b.right_value;
-                        drain_lower_const(program, facts, verdict, val_id, min_allowed, @mutable ids, yes, 2u64, 32u64)
+                        mutable evidence: [|guard_facts|::Fact; |guard_facts|::SEARCH_STEPS];
+                        let collected: |guard_facts|::Collection = |guard_facts|::collect(
+                            program,
+                            |guard_facts|::Root::Pair { left: b.left_value, right: b.right_value },
+                            yes,
+                            @mutable evidence[..]
+                        );
+                        guard_lower_const(program, facts, verdict, val_id, min_allowed, @evidence[..collected.count])
                     },
                     false -> false
                 };
@@ -11047,7 +10460,7 @@ machine signed_transitivity_cast_fits(
         }
     }
 
-    machine drain_lower_rel(
+    machine guard_lower_rel(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         verdict: @|cverdict|::CheckedProgramVerdict,
@@ -11056,78 +10469,34 @@ machine signed_transitivity_cast_fits(
         target_min: i128,
         branches: @[|branch_bounds|::Branch],
         dominators: @|check_workspace|::Dominators,
-        ids: @mutable [u32; 16],
-        yes: bool8,
-        count: u64,
-        fuel: u64
+        evidence: @[|guard_facts|::Fact]
     ) -> bool8
-        requires count <= 16u64
-        terminates by fuel {
-        transition count == 0u64 || fuel == 0u64 {
+        terminates by evidence.length {
+        transition evidence.length == 0u64 {
             true -> false,
             false -> {
-                let next_count: u64 = count - 1u64;
-                let raw: u32 = |branch_bounds|::unique_immutable_init(program, ids[next_count]);
-                let rid: u64 = raw as u64;
-                transition rid == 0u64 || rid > program.insts.length {
-                    true -> drain_lower_rel(program, facts, verdict, source, src_carrier, target_min, branches, dominators, ids, yes, next_count, fuel - 1u64),
-                    false -> {
-                        let row: |lpir|::LoweredInst = program.insts[rid - 1u64];
-                        let other: u32 = lower_rel_target(program, facts, verdict, source, src_carrier, row.op, row.arg_a, row.arg_b, yes, !yes);
-                        let other_strict: bool8 = (yes && (row.op == |lpir|::OP_LT || row.op == |lpir|::OP_GT)) || (!yes && (row.op == |lpir|::OP_GE
-                            || row.op == |lpir|::OP_LE));
-                        let min_allowed: i128 = match other_strict {
-                            true -> target_min -% 1i128,
-                            false -> target_min
-                        };
-                        let o_iv: |cverdict|::Interval = iv_is_const(program, facts, verdict, other);
-                        let other_ok: bool8 = other != 0u32 && ((o_iv.known && o_iv.minimum >= min_allowed) || scan_lower_const(
-                            program,
-                            facts,
-                            verdict,
-                            other,
-                            min_allowed,
-                            branches,
-                            dominators,
-                            0u64
-                        ));
-                        transition {
-                            other_ok -> true,
-                            ((yes && row.op == |lpir|::OP_LOG_AND) || (!yes && row.op == |lpir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
-                                ids[next_count] = row.arg_a;
-                                ids[next_count + 1u64] = row.arg_b;
-                                drain_lower_rel(
-                                    program,
-                                    facts,
-                                    verdict,
-                                    source,
-                                    src_carrier,
-                                    target_min,
-                                    branches,
-                                    dominators,
-                                    ids,
-                                    yes,
-                                    next_count + 2u64,
-                                    fuel - 1u64
-                                )
-                            },
-                            _ ->
-                                drain_lower_rel(
-                                    program,
-                                    facts,
-                                    verdict,
-                                    source,
-                                    src_carrier,
-                                    target_min,
-                                    branches,
-                                    dominators,
-                                    ids,
-                                    yes,
-                                    next_count,
-                                    fuel - 1u64
-                                )
-                        }
-                    }
+                let row: |guard_facts|::Fact = evidence[0u64];
+                let yes: bool8 = row.positive;
+                let other: u32 = lower_rel_target(program, facts, verdict, source, src_carrier, row.op, row.arg_a, row.arg_b, yes, !yes);
+                let other_strict: bool8 = (yes && (row.op == |lpir|::OP_LT || row.op == |lpir|::OP_GT)) || (!yes && (row.op == |lpir|::OP_GE || row.op == |lpir|::OP_LE));
+                let min_allowed: i128 = match other_strict {
+                    true -> target_min -% 1i128,
+                    false -> target_min
+                };
+                let o_iv: |cverdict|::Interval = iv_is_const(program, facts, verdict, other);
+                let other_ok: bool8 = other != 0u32 && ((o_iv.known && o_iv.minimum >= min_allowed) || scan_lower_const(
+                    program,
+                    facts,
+                    verdict,
+                    other,
+                    min_allowed,
+                    branches,
+                    dominators,
+                    0u64
+                ));
+                transition {
+                    other_ok -> true,
+                    _ -> guard_lower_rel(program, facts, verdict, source, src_carrier, target_min, branches, dominators, @evidence[1u64..])
                 }
             }
         }
@@ -11169,12 +10538,16 @@ machine signed_transitivity_cast_fits(
                     dominators,
                     0u64
                 ));
-                let unpacked: bool8 = match !direct_ok && yes != no && ((yes && b.op == |lpir|::OP_LOG_AND) || (no && b.op == |lpir|::OP_LOG_OR)) {
+                let unpacked: bool8 = match !direct_ok && |guard_facts|::splits(b.op, yes, no) {
                     true -> {
-                        mutable ids: [u32; 16];
-                        ids[0] = b.left_value;
-                        ids[1] = b.right_value;
-                        drain_lower_rel(program, facts, verdict, source, src_carrier, target_min, branches, dominators, @mutable ids, yes, 2u64, 32u64)
+                        mutable evidence: [|guard_facts|::Fact; |guard_facts|::SEARCH_STEPS];
+                        let collected: |guard_facts|::Collection = |guard_facts|::collect(
+                            program,
+                            |guard_facts|::Root::Pair { left: b.left_value, right: b.right_value },
+                            yes,
+                            @mutable evidence[..]
+                        );
+                        guard_lower_rel(program, facts, verdict, source, src_carrier, target_min, branches, dominators, @evidence[..collected.count])
                     },
                     false -> false
                 };
@@ -11214,39 +10587,23 @@ machine signed_transitivity_cast_fits(
         }
     }
 
-    machine drain_upper_const(
+    machine guard_upper_const(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         verdict: @|cverdict|::CheckedProgramVerdict,
         val_id: u32,
         max_allowed: i128,
-        ids: @mutable [u32; 16],
-        yes: bool8,
-        count: u64,
-        fuel: u64
+        evidence: @[|guard_facts|::Fact]
     ) -> bool8
-        requires count <= 16u64
-        terminates by fuel {
-        transition count == 0u64 || fuel == 0u64 {
+        terminates by evidence.length {
+        transition evidence.length == 0u64 {
             true -> false,
             false -> {
-                let next_count: u64 = count - 1u64;
-                let raw: u32 = |branch_bounds|::unique_immutable_init(program, ids[next_count]);
-                let rid: u64 = raw as u64;
-                transition rid == 0u64 || rid > program.insts.length {
-                    true -> drain_upper_const(program, facts, verdict, val_id, max_allowed, ids, yes, next_count, fuel - 1u64),
-                    false -> {
-                        let row: |lpir|::LoweredInst = program.insts[rid - 1u64];
-                        transition {
-                            cmp_upper_const(program, facts, verdict, val_id, max_allowed, row.op, row.arg_a, row.arg_b, yes, !yes) -> true,
-                            ((yes && row.op == |lpir|::OP_LOG_AND) || (!yes && row.op == |lpir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
-                                ids[next_count] = row.arg_a;
-                                ids[next_count + 1u64] = row.arg_b;
-                                drain_upper_const(program, facts, verdict, val_id, max_allowed, ids, yes, next_count + 2u64, fuel - 1u64)
-                            },
-                            _ -> drain_upper_const(program, facts, verdict, val_id, max_allowed, ids, yes, next_count, fuel - 1u64)
-                        }
-                    }
+                let row: |guard_facts|::Fact = evidence[0u64];
+                let yes: bool8 = row.positive;
+                transition {
+                    cmp_upper_const(program, facts, verdict, val_id, max_allowed, row.op, row.arg_a, row.arg_b, yes, !yes) -> true,
+                    _ -> guard_upper_const(program, facts, verdict, val_id, max_allowed, @evidence[1u64..])
                 }
             }
         }
@@ -11271,12 +10628,16 @@ machine signed_transitivity_cast_fits(
                 let yes: bool8 = |branch_bounds|::has_block(@dominators.positive, slot);
                 let no: bool8 = |branch_bounds|::has_block(@dominators.negative, slot);
                 let hit: bool8 = cmp_upper_const(program, facts, verdict, val_id, max_allowed, b.op, b.left_value, b.right_value, yes, no);
-                let unpacked: bool8 = match !hit && yes != no && ((yes && b.op == |lpir|::OP_LOG_AND) || (no && b.op == |lpir|::OP_LOG_OR)) {
+                let unpacked: bool8 = match !hit && |guard_facts|::splits(b.op, yes, no) {
                     true -> {
-                        mutable ids: [u32; 16];
-                        ids[0] = b.left_value;
-                        ids[1] = b.right_value;
-                        drain_upper_const(program, facts, verdict, val_id, max_allowed, @mutable ids, yes, 2u64, 32u64)
+                        mutable evidence: [|guard_facts|::Fact; |guard_facts|::SEARCH_STEPS];
+                        let collected: |guard_facts|::Collection = |guard_facts|::collect(
+                            program,
+                            |guard_facts|::Root::Pair { left: b.left_value, right: b.right_value },
+                            yes,
+                            @mutable evidence[..]
+                        );
+                        guard_upper_const(program, facts, verdict, val_id, max_allowed, @evidence[..collected.count])
                     },
                     false -> false
                 };
@@ -11322,7 +10683,7 @@ machine signed_transitivity_cast_fits(
         }
     }
 
-    machine drain_upper_rel(
+    machine guard_upper_rel(
         program: @|lpir|::LoweredProgram,
         facts: @|lowered_types|::LoweredTypes,
         verdict: @|cverdict|::CheckedProgramVerdict,
@@ -11331,81 +10692,37 @@ machine signed_transitivity_cast_fits(
         target_max: i128,
         branches: @[|branch_bounds|::Branch],
         dominators: @|check_workspace|::Dominators,
-        ids: @mutable [u32; 16],
-        yes: bool8,
-        count: u64,
-        fuel: u64
+        evidence: @[|guard_facts|::Fact]
     ) -> bool8
-        requires count <= 16u64
-        terminates by fuel {
-        transition count == 0u64 || fuel == 0u64 {
+        terminates by evidence.length {
+        transition evidence.length == 0u64 {
             true -> false,
             false -> {
-                let next_count: u64 = count - 1u64;
-                let raw: u32 = |branch_bounds|::unique_immutable_init(program, ids[next_count]);
-                let rid: u64 = raw as u64;
-                transition rid == 0u64 || rid > program.insts.length {
-                    true -> drain_upper_rel(program, facts, verdict, source, src_carrier, target_max, branches, dominators, ids, yes, next_count, fuel - 1u64),
-                    false -> {
-                        let row: |lpir|::LoweredInst = program.insts[rid - 1u64];
-                        let other: u32 = upper_rel_target(program, facts, verdict, source, src_carrier, row.op, row.arg_a, row.arg_b, yes, !yes);
-                        let other_strict: bool8 = (yes && (row.op == |lpir|::OP_LT || row.op == |lpir|::OP_GT)) || (!yes && (row.op == |lpir|::OP_GE
-                            || row.op == |lpir|::OP_LE));
-                        let max_allowed: i128 = match other_strict {
-                            true -> target_max +% 1i128,
-                            false -> target_max
-                        };
-                        let other_iv: |cverdict|::Interval = match other != 0u32 {
-                            true -> iv_is_const(program, facts, verdict, other),
-                            false -> |cverdict|::Interval { .. }
-                        };
-                        let other_ok: bool8 = other != 0u32 && ((other_iv.known && other_iv.maximum <= max_allowed) || scan_upper_const(
-                            program,
-                            facts,
-                            verdict,
-                            other,
-                            max_allowed,
-                            branches,
-                            dominators,
-                            0u64
-                        ));
-                        transition {
-                            other_ok -> true,
-                            ((yes && row.op == |lpir|::OP_LOG_AND) || (!yes && row.op == |lpir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
-                                ids[next_count] = row.arg_a;
-                                ids[next_count + 1u64] = row.arg_b;
-                                drain_upper_rel(
-                                    program,
-                                    facts,
-                                    verdict,
-                                    source,
-                                    src_carrier,
-                                    target_max,
-                                    branches,
-                                    dominators,
-                                    ids,
-                                    yes,
-                                    next_count + 2u64,
-                                    fuel - 1u64
-                                )
-                            },
-                            _ ->
-                                drain_upper_rel(
-                                    program,
-                                    facts,
-                                    verdict,
-                                    source,
-                                    src_carrier,
-                                    target_max,
-                                    branches,
-                                    dominators,
-                                    ids,
-                                    yes,
-                                    next_count,
-                                    fuel - 1u64
-                                )
-                        }
-                    }
+                let row: |guard_facts|::Fact = evidence[0u64];
+                let yes: bool8 = row.positive;
+                let other: u32 = upper_rel_target(program, facts, verdict, source, src_carrier, row.op, row.arg_a, row.arg_b, yes, !yes);
+                let other_strict: bool8 = (yes && (row.op == |lpir|::OP_LT || row.op == |lpir|::OP_GT)) || (!yes && (row.op == |lpir|::OP_GE || row.op == |lpir|::OP_LE));
+                let max_allowed: i128 = match other_strict {
+                    true -> target_max +% 1i128,
+                    false -> target_max
+                };
+                let other_iv: |cverdict|::Interval = match other != 0u32 {
+                    true -> iv_is_const(program, facts, verdict, other),
+                    false -> |cverdict|::Interval { .. }
+                };
+                let other_ok: bool8 = other != 0u32 && ((other_iv.known && other_iv.maximum <= max_allowed) || scan_upper_const(
+                    program,
+                    facts,
+                    verdict,
+                    other,
+                    max_allowed,
+                    branches,
+                    dominators,
+                    0u64
+                ));
+                transition {
+                    other_ok -> true,
+                    _ -> guard_upper_rel(program, facts, verdict, source, src_carrier, target_max, branches, dominators, @evidence[1u64..])
                 }
             }
         }
@@ -11450,12 +10767,16 @@ machine signed_transitivity_cast_fits(
                     dominators,
                     0u64
                 ));
-                let unpacked: bool8 = match !direct && yes != no && ((yes && b.op == |lpir|::OP_LOG_AND) || (no && b.op == |lpir|::OP_LOG_OR)) {
+                let unpacked: bool8 = match !direct && |guard_facts|::splits(b.op, yes, no) {
                     true -> {
-                        mutable ids: [u32; 16];
-                        ids[0] = b.left_value;
-                        ids[1] = b.right_value;
-                        drain_upper_rel(program, facts, verdict, source, src_carrier, target_max, branches, dominators, @mutable ids, yes, 2u64, 32u64)
+                        mutable evidence: [|guard_facts|::Fact; |guard_facts|::SEARCH_STEPS];
+                        let collected: |guard_facts|::Collection = |guard_facts|::collect(
+                            program,
+                            |guard_facts|::Root::Pair { left: b.left_value, right: b.right_value },
+                            yes,
+                            @mutable evidence[..]
+                        );
+                        guard_upper_rel(program, facts, verdict, source, src_carrier, target_max, branches, dominators, @evidence[..collected.count])
                     },
                     false -> false
                 };
