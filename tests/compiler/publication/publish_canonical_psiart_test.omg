@@ -332,10 +332,10 @@ public machine test_private_callback_keeps_the_selected_abort_route()
     require_ok(|typed_table|::append_type_arg(@mutable typed.pool, word));
     let signature: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_MACHINE, start, 1, word);
     typed.sym_types[(symbol - 1) as u64] = signature;
-    let invoke: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "invoke");
+    let invoke_sym: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_MACHINE, |resolved_table|::ROOT_SYMBOL, "invoke");
     let alias: u32 = declare_symbol(@mutable resolved, |resolved_table|::KIND_DATA, |resolved_table|::ROOT_SYMBOL, "Step");
-    require_ok(alias > 0 && (alias as u64) <= typed.sym_types.length && invoke > 0 && (invoke as u64) <= resolved.symbol_is_public.length);
-    resolved.symbol_is_public[(invoke - 1) as u64] = false;
+    require_ok(alias > 0 && (alias as u64) <= typed.sym_types.length && invoke_sym > 0 && (invoke_sym as u64) <= resolved.symbol_is_public.length);
+    resolved.symbol_is_public[(invoke_sym - 1) as u64] = false;
     let named: u32 = |typed_table|::intern_type(@mutable typed.pool, |typed_table|::TY_KIND_DATA, alias, 0, 0);
     typed.sym_types[(alias - 1) as u64] = signature;
     let binding: u32 = |lowered_ir|::append_local(@mutable program, 100, named, false, false);
@@ -372,7 +372,7 @@ public machine test_private_callback_keeps_the_selected_abort_route()
     let answer: u32 = |lowered_ir|::append_inst(@mutable program, block, |lowered_ir|::OP_INDIRECT_CALL, word, target, 2, 1);
     |lowered_ir|::set_block_terminator(@mutable program, block, |lowered_ir|::TERM_RETURN, answer, 0, 0, 0);
     program.machines[2] = |lowered_ir|::LoweredMachine {
-        sym_id: invoke,
+        sym_id: invoke_sym,
         spec_id: 48,
         param_start: 2,
         param_count: 2,
@@ -425,10 +425,10 @@ public machine test_private_callback_keeps_the_selected_abort_route()
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
     typed.callable_contracts[(alias - 1) as u64].plain_closed = false;
-    resolved.symbol_is_public[(invoke - 1) as u64] = true;
+    resolved.symbol_is_public[(invoke_sym - 1) as u64] = true;
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
-    resolved.symbol_is_public[(invoke - 1) as u64] = false;
+    resolved.symbol_is_public[(invoke_sym - 1) as u64] = false;
     program.crash_route_count = 2;
     |handoff|::freeze(@resolved, @typed, @mutable program.types);
     require_ok(!|canonical_stage07|::publish_canonical_psiart(@program, @verdict, @mutable bufs.workspace, @mutable bufs.out_bytes[..]).ok);
@@ -10482,7 +10482,7 @@ public machine test_zeroed_record_array_and_indexed_field_write()
             true -> {
                 require_ok(result.written > 0u64);
                 require_ok(count_tag(@bufs.workspace.input, |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL, 0u64, 0u64) == 1u64);
-                require_ok(count_tag(@bufs.workspace.input, |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED, 0u64, 0u64) == 1u64);
+                require_ok(count_tag(@bufs.workspace.input, |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE, 0u64, 0u64) == 1u64);
                 require_ok(count_tag(@bufs.workspace.input, |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED, 0u64, 0u64) == 1u64);
             },
             false -> {}

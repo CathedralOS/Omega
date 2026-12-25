@@ -1,5 +1,5 @@
 use {compiler_source_to_psi}/source-syntax/source_syntax.omg as syntax;
-use {compiler_facade}/build_edit.omg as editor;
+use {compiler_facade}/source/build_edit.omg as editor;
 
 public trait EditTests {
     machine run()
