@@ -10,10 +10,10 @@ the supported subset and emits an executable Alpha tape.
 | --- | --- |
 | Read a request and report its result | [Request](request/request_and_utf8.epsilon) and [outcome](request/outcome.epsilon) |
 | Select packages and Build inputs | [Source set](packages/source_set.epsilon) and [package map](packages/README.md) |
-| Read tokens and parse declarations | [Scanner](source-to-tokens/scan.epsilon) and [parser](parser/parser.epsilon) |
+| Read tokens and parse declarations | [Scanner](source-to-tokens/scan.epsilon), [unit sets](parser/unit_set.epsilon), [grammar](parser/parser.epsilon), and [AST helpers](parser/ast_helpers.epsilon) |
 | Resolve names, imports and providers | [Declarations](resolution/declarations.epsilon) and [services](resolution/services/) |
-| Check the program | [Checking by responsibility](checking/README.md) |
-| Produce Alpha bytecode | [Tape encoder](alpha/tape.epsilon), [control flow](alpha/control/) and [values](alpha/values/) |
+| Check the program | [Compiler state](scalar_compilation.epsilon), [unit compilation](compilation/compile_units.epsilon), and [checking by responsibility](checking/README.md) |
+| Produce Alpha bytecode | [Tape encoder](alpha/tape.epsilon), [control flow](alpha/control/), and [values](alpha/values/) |
 
 The [shared records](representations.epsilon) cross these stages.
 [omega_compiler.epsilon.sources](omega_compiler.epsilon.sources) orders all

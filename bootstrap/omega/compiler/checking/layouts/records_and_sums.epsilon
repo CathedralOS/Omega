@@ -1,0 +1,1017 @@
+// Only completed layout evidence identifies an uninhabited type. The name
+// (including the spelling Never) and an unresolved or failed layout cannot.
+machine OmegaScalarCompiler::uninhabited_type(@mutable self, kind: i32) -> i32 {
+    transition (kind >= 1000000) && (kind - 1000000 < self.parser.data_count + self.application_count) {
+        true -> record(kind - 1000000)
+        _ -> 0
+    }
+    machine record(index: i32) {
+        return (self.has_known_layout(index) == 1) && (self.data_sizes[index] == 0);
+    }
+}
+
+// These scalar representations establish their ordinary zero without evidence.
+machine omega_plain_zero_scalar(kind: i32) -> i32 {
+    return (kind == 1) || (kind == omega_address_carrier()) ||
+        (omega_unsigned_width(kind) > 0) || (omega_signed_width(kind) > 0);
+}
+
+// A completed copy-record layout proves its fields admit their zero values.
+machine OmegaScalarCompiler::zero_array_element(@mutable self, source: @[u8], kind: i32) -> i32 {
+    transition kind >= 1000000 {
+        true -> self.copy_index_element(source, kind) > 0
+        _ -> omega_plain_zero_scalar(kind)
+    }
+}
+
+machine OmegaScalarCompiler::type_copy(@mutable self, source: @[u8], kind: i32) -> i32 {
+    transition self.copy_word(kind) {
+        true -> 1
+        _ -> compound()
+    }
+    machine compound() {
+        transition (kind >= 1000000) && (kind < 1016384) {
+            true -> self.data_copy[kind - 1000000]
+            _ -> array()
+        }
+    }
+    machine array() {
+        let row: i32 = self.fixed_array_row(kind);
+        transition row >= 0 {
+            true -> self.type_copy(source, self.array_element_kind(source, row))
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::resolve_field(
+    @mutable self, source: @[u8], owner: i32, start: i32, end: i32
+) -> i32 {
+    // A qualified linear field has a loan span but no operations for
+    // projecting its contents or restoring the qualification on write.
+    transition owner < self.parser.data_count {
+        true -> declaration()
+        _ -> application()
+    }
+    machine application() {
+        transition self.record_applications[owner].first > 0 { true -> next(0) _ -> -1 }
+    }
+    machine declaration() {
+        transition (self.parser.data_items[owner].field_count >= 16) && (self.names.active == 1) &&
+            (start >= 0) && (start < end) && (end <= source.len) {
+            true -> candidate(self.parser.data_items[owner].first_field,
+                self.names.heads[omega_declaration_bucket(source, owner, start, end, 5)] - 1)
+            _ -> next(0)
+        }
+    }
+    // Another spelling or record can occupy the bucket. Only an exact
+    // match inside this declaration can replace the source-order scan.
+    machine candidate(first: i32, slot: i32) {
+        transition (slot >= first) && (slot < first + self.parser.data_items[owner].field_count) {
+            true -> verify(slot, self.parser.data_fields[slot].name)
+            _ -> next(0)
+        }
+    }
+    machine verify(slot: i32, field: OmegaRelativeSpan) {
+        transition self.span_equals(source, start, end, source[field.start..field.end]) {
+            1 -> slot
+            _ -> next(0)
+        }
+    }
+    machine next(offset: i32) {
+        transition offset < self.parser.data_items[owner].field_count {
+            true -> name(offset, self.parser.data_items[owner].first_field + offset)
+            _ -> -1
+        }
+    }
+    machine name(offset: i32, slot: i32) {
+        let name: OmegaRelativeSpan = self.parser.data_fields[slot].name;
+        transition self.span_equals(source, start, end, source[name.start..name.end]) {
+            1 -> slot
+            _ -> next(offset + 1)
+        }
+    }
+}
+
+// Case payloads have their own parser ledger. A layout slot can be used for
+// both construction and matching, while field names remain local to their case.
+machine OmegaScalarCompiler::resolve_payload_field(
+    @mutable self, source: @[u8], case_slot: i32, start: i32, end: i32
+) -> i32 {
+    let row: OmegaDataCaseSyntax = self.parser.data_cases[case_slot];
+    transition true { true -> next(row.first_payload_field, row.first_payload_field + row.payload_field_count) }
+    machine next(slot: i32, limit: i32) {
+        transition slot < limit {
+            true -> compare(slot, limit, self.parser.data_payload_fields[slot].name)
+            _ -> -1
+        }
+    }
+    machine compare(slot: i32, limit: i32, name: OmegaRelativeSpan) {
+        transition self.span_equals(source, start, end, source[name.start..name.end]) {
+            1 -> 65536 + slot
+            _ -> next(slot + 1, limit)
+        }
+    }
+}
+
+// A bounded hash-chain census serves both duplicate checking and lookup.
+// Collision checks retain full spelling and declaration scope; hashes never
+// establish identity. Bucket arithmetic is at most 34014 before reduction.
+machine OmegaScalarCompiler::case_name_bucket(@mutable self, source: @[u8], start: i32, end: i32) -> i32 {
+    transition true { true -> byte(start, 0) }
+    machine byte(cursor: i32, hash: i32) {
+        transition cursor < end {
+            true -> byte(cursor + 1, (hash * 33 + source[cursor]) % 1024)
+            _ -> hash
+        }
+    }
+}
+
+machine OmegaScalarCompiler::resolve_case(@mutable self, source: @[u8], declaration: i32, start: i32, end: i32) -> i32 {
+    let bucket: i32 = self.case_name_bucket(source, start, end);
+    transition true { true -> link(self.case_name_heads[bucket]) }
+    machine link(value: i32) {
+        transition value > 0 {
+            true -> scope(value - 1)
+            _ -> -1
+        }
+    }
+    machine scope(slot: i32) {
+        let owner: OmegaDataSyntax = self.parser.data_items[declaration];
+        transition (slot >= owner.first_case) && (slot < owner.first_case + owner.case_count) {
+            true -> name(slot, self.parser.data_cases[slot].name)
+            _ -> link(self.case_name_next[slot])
+        }
+    }
+    machine name(slot: i32, name: OmegaRelativeSpan) {
+        transition self.span_equals(source, start, end, source[name.start..name.end]) {
+            1 -> slot
+            _ -> link(self.case_name_next[slot])
+        }
+    }
+}
+
+// A case-valued path names its carrier and member. Its payload arity is
+// checked at the point of construction.
+// Expected type never supplies a missing owner or changes nominal identity.
+machine OmegaScalarCompiler::case_value_type(@mutable self, source: @[u8], row: OmegaExpressionSyntax) -> i32 {
+    transition (row.payload1 == 2) && (row.payload2 == 0) && (row.payload3 == 2) {
+        true -> self.qualified_case_type(source, row.payload0, row.payload1)
+        _ -> -1
+    }
+}
+
+machine OmegaScalarCompiler::qualified_case_type(@mutable self, source: @[u8], first: i32, count: i32) -> i32 {
+    let declaration: i32 = self.resolve_data(source, self.parser.members[first].start,
+        self.parser.members[first + count - 2].end);
+    transition declaration >= 0 {
+        true -> sum(declaration)
+        _ -> -1
+    }
+    machine sum(declaration: i32) {
+        transition self.parser.data_items[declaration].case_count > 0 {
+            true -> member(declaration, self.parser.members[first + count - 1])
+            _ -> -1
+        }
+    }
+    machine member(declaration: i32, name: OmegaRelativeSpan) {
+        transition self.resolve_case(source, declaration, name.start, name.end) >= 0 {
+            true -> 1000000 + declaration
+            _ -> missing(name.start)
+        }
+    }
+    machine missing(coordinate: i32) { self.record_reject(-1, 4, coordinate); return -1; }
+}
+
+machine OmegaScalarCompiler::check_case_value(@mutable self, source: @[u8], expression: i32, expected: i32) -> i32 {
+    let row: OmegaExpressionSyntax = self.parser.expressions[expression];
+    let kind: i32 = self.case_value_type(source, row);
+    transition kind > 0 {
+        true -> identity(row, kind)
+        _ -> unsupported()
+    }
+    machine identity(row: OmegaExpressionSyntax, kind: i32) {
+        transition kind == expected {
+            true -> member(kind - 1000000, self.parser.members[row.payload0 + 1])
+            _ -> rejected()
+        }
+    }
+    machine member(declaration: i32, name: OmegaRelativeSpan) {
+        let slot: i32 = self.resolve_case(source, declaration, name.start, name.end);
+        transition self.parser.data_cases[slot].payload_field_count == 0 {
+            true -> retain(declaration, slot)
+            _ -> rejected()
+        }
+    }
+    machine retain(declaration: i32, slot: i32) {
+        self.value_kinds[expression] = OmegaCheckedValueKind::NullaryCase;
+        self.value_payloads[expression] = slot - self.parser.data_items[declaration].first_case;
+        return 1;
+    }
+    machine unsupported() { self.record_incomplete(4, self.diagnostic_offset); return 0; }
+    machine rejected() { self.record_reject(-1, 4, self.diagnostic_offset); return 0; }
+}
+
+// Both bare cases and case literals begin with their checked ordinal. A literal
+// then establishes its active fields in authored order before returning the value.
+machine OmegaScalarCompiler::emit_case_value(@mutable self, expression: i32) -> i32 {
+    let address: i32 = self.cell_address(294912 + expression);
+    transition (self.tape.emit_imm(0, self.value_payloads[expression], 0) == 1) &&
+        (self.emit_cell_address(1, address) == 1) &&
+        (self.tape.emit_rr(11, 1, 0) == 1) &&
+        (self.emit_cell_address(0, address) == 1) {
+        true -> 1
+        _ -> 0
+    }
+}
+
+// Measure a supplier's closed linear field or payload without giving it
+// an owned kind or overwriting its template's field offsets. The application
+// and declaration have independent syntax pages. Only a type parameter
+// stored at runtime needs its argument's loan extent.
+machine OmegaScalarCompiler::applied_payload_extent(
+    @mutable self, source: @[u8], owner: i32, application: i32
+) -> i32 {
+    // A linear container contributes only a loan extent, even in the
+    // subject package. A direct sum payload still needs a supplier.
+    transition self.parser.data_items[owner].multiplicity {
+        OmegaDataMultiplicity::Linear -> visible()
+        _ -> payload()
+    }
+    machine payload() {
+        transition (self.parser.data_items[owner].case_count > 0) &&
+            (self.is_subject_unit(self.declaration_unit(OmegaDeclarationKind::Data, owner)) == 0) {
+            true -> visible()
+            _ -> 0
+        }
+    }
+    machine visible() {
+        transition self.template_type(source, owner, -1, application, 0) {
+            OmegaTypeVisibility::Public -> head(self.parser.type_references[application], 0)
+            _ -> 0
+        }
+    }
+    machine head(ref: OmegaTypeReferenceSyntax, count: i32) {
+        transition ref.kind {
+            OmegaTypeReferenceKind::Applied -> head(self.parser.type_references[ref.payload0], count + 1)
+            OmegaTypeReferenceKind::Named -> target(
+                self.resolve_declaration(source, ref.payload0, ref.payload1, OmegaDeclarationKind::Data), count)
+            _ -> 0
+        }
+    }
+    machine target(index: i32, count: i32) {
+        transition (index >= 0) && (self.demand.types[index] == 1) &&
+            (self.is_subject_unit(self.declaration_unit(OmegaDeclarationKind::Data, index)) == 0) {
+            true -> record(index, count, self.parser.data_items[index])
+            _ -> 0
+        }
+    }
+    machine record(index: i32, count: i32, row: OmegaDataSyntax) {
+        transition (row.static_parameter_count == count) && (row.lifetime_count == 0) &&
+            (row.is_opaque == 0) && (row.is_erased == 0) && (row.case_count == 0) {
+            true -> restore(self.linear_payload_fields(source, owner, application, index, row))
+            _ -> 0
+        }
+    }
+    machine restore(size: i32) {
+        transition self.select_construction_unit(source, self.construction.types[owner].unit) {
+            1 -> size
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::linear_payload_fields(
+    @mutable self, source: @[u8], owner: i32, application: i32, index: i32, row: OmegaDataSyntax
+) -> i32 {
+    transition row.multiplicity {
+        OmegaDataMultiplicity::Linear -> declaration()
+        _ -> 0
+    }
+    // Check supplier predicates against the declaration's fields and binders.
+    // A measured loan does not establish any of these predicates at the use.
+    machine declaration() {
+        transition self.select_construction_unit(source, self.construction.types[index].unit) {
+            1 -> requirements()
+            _ -> 0
+        }
+    }
+    machine requirements() {
+        transition true { true -> field(0, 0) }
+    }
+    machine field(offset: i32, size: i32) {
+        transition offset < row.field_count {
+            true -> select(offset, size)
+            _ -> size
+        }
+    }
+    machine select(offset: i32, size: i32) {
+        transition self.select_construction_unit(source, self.construction.types[index].unit) {
+            1 -> member(offset, size, self.parser.data_fields[row.first_field + offset])
+            _ -> 0
+        }
+    }
+    machine member(offset: i32, size: i32, item: OmegaDataFieldSyntax) {
+        transition self.template_type(source, index, -1, item.type_reference, 0) {
+            OmegaTypeVisibility::Public -> storage(offset, size, item)
+            _ -> 0
+        }
+    }
+    machine storage(offset: i32, size: i32, item: OmegaDataFieldSyntax) {
+        transition item.is_erased {
+            1 -> field(offset + 1, size)
+            _ -> named(offset, size, self.parser.type_references[item.type_reference])
+        }
+    }
+    machine named(offset: i32, size: i32, ref: OmegaTypeReferenceSyntax) {
+        transition ref.kind {
+            OmegaTypeReferenceKind::Named -> binder(offset, size, self.find_static_binder(
+                source, row.first_static_parameter, row.static_parameter_count, ref.payload0, ref.payload1))
+            _ -> 0
+        }
+    }
+    machine binder(offset: i32, size: i32, slot: i32) {
+        transition slot >= 0 {
+            true -> caller(offset, size, row.first_static_parameter + row.static_parameter_count - 1 - slot)
+            _ -> measure(offset, size, self.parser.data_fields[row.first_field + offset].type_reference)
+        }
+    }
+    machine caller(offset: i32, size: i32, skip: i32) {
+        transition self.select_construction_unit(source, self.construction.types[owner].unit) {
+            1 -> argument(offset, size, skip, self.parser.type_references[application])
+            _ -> 0
+        }
+    }
+    machine argument(offset: i32, size: i32, skip: i32, ref: OmegaTypeReferenceSyntax) {
+        transition skip > 0 {
+            true -> argument(offset, size, skip - 1, self.parser.type_references[ref.payload0])
+            _ -> measure(offset, size, ref.payload1)
+        }
+    }
+    machine measure(offset: i32, size: i32, ref: i32) {
+        let value: i32 = self.stored_field_type(source, ref);
+        transition omega_plain_zero_scalar(value) {
+            1 -> add(offset, size, self.type_size(source, value))
+            _ -> child(offset, size, value - 1000000)
+        }
+    }
+    machine child(offset: i32, size: i32, nested: i32) {
+        transition (nested >= 0) && (nested < self.parser.data_count) && (self.layout_data(source, nested) == 1) {
+            true -> loan(offset, size, nested)
+            _ -> 0
+        }
+    }
+    // A completed all-witness ticket contributes zero bytes. A missing
+    // or incomplete layout is not evidence of a zero-sized loan.
+    machine loan(offset: i32, size: i32, nested: i32) {
+        transition self.data_layouts[nested] {
+            OmegaDataLayoutStatus::BorrowOnly -> add(offset, size, self.data_sizes[nested])
+            OmegaDataLayoutStatus::Known -> add(offset, size, self.data_sizes[nested])
+            _ -> 0
+        }
+    }
+    machine add(offset: i32, size: i32, extent: i32) {
+        transition (extent >= 0) && (extent <= omega_layout_limit() - size) {
+            true -> field(offset + 1, size + extent)
+            _ -> 0
+        }
+    }
+}
+
+// Each case starts at byte eight, following the tag. The sum occupies the
+// maximum case extent, so independent value copies retain their active payload.
+machine OmegaScalarCompiler::layout_case_payload(@mutable self, source: @[u8], owner: i32, case_slot: i32) -> i32 {
+    let row: OmegaDataCaseSyntax = self.parser.data_cases[case_slot];
+    transition true { true -> field(row.first_payload_field, row.first_payload_field + row.payload_field_count, 8) }
+    machine field(slot: i32, limit: i32, size: i32) {
+        transition slot < limit {
+            true -> name(slot, limit, size, self.parser.data_payload_fields[slot])
+            _ -> size
+        }
+    }
+    machine name(slot: i32, limit: i32, size: i32, item: OmegaDataFieldSyntax) {
+        transition self.resolve_payload_field(source, case_slot, item.name.start, item.name.end) == 65536 + slot {
+            true -> payload_type(slot, limit, size, item.type_reference)
+            _ -> duplicate(item.name.start)
+        }
+    }
+    machine payload_type(slot: i32, limit: i32, size: i32, type_index: i32) {
+        transition self.construction.active {
+            1 -> kind(slot, limit, size, self.field_types[65536 + slot])
+            _ -> kind(slot, limit, size, self.stored_field_type(source, type_index))
+        }
+    }
+    machine kind(slot: i32, limit: i32, size: i32, kind: i32) {
+        transition (kind > 0) && (kind != 2) && (kind < 4000000) {
+            true -> extent(slot, limit, size, kind, self.field_type_size(source, kind))
+            _ -> scoped_kind(slot, limit, size, kind)
+        }
+    }
+    machine scoped_kind(slot: i32, limit: i32, size: i32, kind: i32) {
+        transition (self.data_is_lifetime_only(owner) == 1) && (self.scoped_reference_valid(kind) == 1) {
+            true -> extent(slot, limit, size, kind, self.type_size(source, kind))
+            _ -> qualified_linear_kind(slot, limit, size, kind)
+        }
+    }
+    machine qualified_linear_kind(slot: i32, limit: i32, size: i32, kind: i32) {
+        transition (kind == 0) && (owner < self.parser.data_count) {
+            true -> qualified_linear_mult(slot, limit, size)
+            _ -> unsupported(slot)
+        }
+    }
+    machine qualified_linear_mult(slot: i32, limit: i32, size: i32) {
+        transition true {
+            true -> qualified_linear_extent(
+                slot, limit, size,
+                self.qualified_linear_ref_extent(source, owner, self.parser.data_payload_fields[slot].type_reference)
+            )
+        }
+    }
+    machine qualified_linear_extent(slot: i32, limit: i32, size: i32, extent: i32) {
+        transition (extent > 0) && (extent <= omega_layout_limit() - size) {
+            true -> loan(slot, limit, size, 0, extent)
+            _ -> unsupported(slot)
+        }
+    }
+    machine extent(slot: i32, limit: i32, size: i32, kind: i32, extent: i32) {
+        transition (extent > 0) && (extent <= omega_layout_limit() - size) {
+            true -> multiplicity(slot, limit, size, kind, extent)
+            _ -> scoped_extent(slot, limit, size, kind)
+        }
+    }
+    machine scoped_extent(slot: i32, limit: i32, size: i32, kind: i32) {
+        transition self.data_is_lifetime_only(owner) == 1 {
+            true -> scoped_measure(slot, limit, size, kind, self.scoped_field_type_size(source, kind))
+            _ -> loan_candidate(slot, limit, size, kind)
+        }
+    }
+    machine scoped_measure(slot: i32, limit: i32, size: i32, kind: i32, extent: i32) {
+        transition (extent > 0) && (extent <= omega_layout_limit() - size) {
+            true -> multiplicity(slot, limit, size, kind, extent)
+            _ -> unsupported(slot)
+        }
+    }
+    // A payload with a loan layout has no owned size. Only its checked
+    // referent span can contribute to the outer loan. The whole sum then
+    // requires a loan, even when a different case is physically larger.
+    machine loan_candidate(slot: i32, limit: i32, size: i32, kind: i32) {
+        transition self.parser.data_items[owner].multiplicity {
+            OmegaDataMultiplicity::Affine -> loan_extent(slot, limit, size, kind, self.borrow_only_extent(kind))
+            OmegaDataMultiplicity::Linear -> loan_extent(slot, limit, size, kind, self.borrow_only_extent(kind))
+            _ -> unsupported(slot)
+        }
+    }
+    machine loan_extent(slot: i32, limit: i32, size: i32, kind: i32, extent: i32) {
+        transition (extent > 0) && (extent <= omega_layout_limit() - size) {
+            true -> loan(slot, limit, size, kind, extent)
+            _ -> unsupported(slot)
+        }
+    }
+    machine loan(slot: i32, limit: i32, size: i32, kind: i32, extent: i32) {
+        self.data_layouts[owner] = OmegaDataLayoutStatus::VisitingBorrowOnly;
+        transition true { true -> retain(slot, limit, size, kind, extent) }
+    }
+    // As in a record, a copyable container must have copyable fields.
+    // An affine sum may own a completed record or sum in its active case.
+    machine multiplicity(slot: i32, limit: i32, size: i32, kind: i32, extent: i32) {
+        transition self.data_is_lifetime_only(owner) == 1 {
+            true -> scoped_copy(slot, limit, size, kind, extent)
+            _ -> plain_copy(slot, limit, size, kind, extent)
+        }
+    }
+    machine scoped_copy(slot: i32, limit: i32, size: i32, kind: i32, extent: i32) {
+        transition self.scoped_type_copy(source, kind) {
+            1 -> retain(slot, limit, size, kind, extent)
+            _ -> owned(slot, limit, size, kind, extent)
+        }
+    }
+    machine plain_copy(slot: i32, limit: i32, size: i32, kind: i32, extent: i32) {
+        transition self.type_copy(source, kind) {
+            1 -> retain(slot, limit, size, kind, extent)
+            _ -> owned(slot, limit, size, kind, extent)
+        }
+    }
+    machine owned(slot: i32, limit: i32, size: i32, kind: i32, extent: i32) {
+        transition self.parser.data_items[owner].multiplicity {
+            OmegaDataMultiplicity::Affine -> nominal(slot, limit, size, kind, extent)
+            OmegaDataMultiplicity::Linear -> nominal(slot, limit, size, kind, extent)
+            _ -> unsupported(slot)
+        }
+    }
+    machine nominal(slot: i32, limit: i32, size: i32, kind: i32, extent: i32) {
+        transition (self.affine_record(kind) == 1) || (self.inhabited_sum(kind) == 1) ||
+            ((self.data_is_lifetime_only(owner) == 1) &&
+                ((self.scoped_nominal_ok(source, kind) == 1) || (kind >= 5000000))) {
+            true -> retain(slot, limit, size, kind, extent)
+            _ -> unsupported(slot)
+        }
+    }
+    machine retain(slot: i32, limit: i32, size: i32, kind: i32, extent: i32) {
+        self.field_types[65536 + slot] = kind;
+        self.field_offsets[65536 + slot] = size;
+        self.field_extents[65536 + slot] = extent;
+        transition true { true -> field(slot + 1, limit, size + extent) }
+    }
+    machine duplicate(coordinate: i32) { self.record_reject(10, 4, coordinate); return 0; }
+    machine unsupported(slot: i32) { self.record_incomplete(4, self.parser.data_payload_fields[slot].start); return 0; }
+}
+
+// Intrinsic sum equality is a declaration-wide property, not a property of
+// the currently active case or the size of its default representation.
+machine OmegaScalarCompiler::payload_free_sum(@mutable self, index: i32) -> i32 {
+    transition (index >= 0) && (index < self.parser.data_count) {
+        true -> shape(self.parser.data_items[index])
+        _ -> 0
+    }
+    machine shape(row: OmegaDataSyntax) {
+        transition (row.case_count > 0) && (row.field_count == 0) {
+            true -> item(row.first_case, row.case_count, 0)
+            _ -> 0
+        }
+    }
+    machine item(first: i32, count: i32, offset: i32) {
+        transition offset < count {
+            true -> payload(first, count, offset)
+            _ -> 1
+        }
+    }
+    machine payload(first: i32, count: i32, offset: i32) {
+        transition self.parser.data_cases[first + offset].payload_field_count == 0 {
+            true -> item(first, count, offset + 1)
+            _ -> 0
+        }
+    }
+}
+
+// A bounded layout DFS rejects by-value cycles and unsupported contained
+// authority before any storage is allocated or emitted. Each admitted default
+// predicate is also proved for zero, so zero storage establishes these values.
+machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i32) -> i32 {
+    transition index < self.parser.data_count {
+        true -> declaration()
+        _ -> application(self.record_applications[index].declaration)
+    }
+    machine application(owner: i32) {
+        transition self.record_templates[owner] {
+            OmegaRecordTemplate::ScalarArray -> declaration()
+            _ -> shared(owner)
+        }
+    }
+    machine shared(owner: i32) {
+        transition self.layout_data(source, owner) {
+            1 -> share(owner)
+            _ -> 0
+        }
+    }
+    machine share(owner: i32) {
+        self.share_record_layout(index, owner);
+        return 1;
+    }
+    machine declaration() {
+        transition self.demand.types[index] {
+            1 -> status_check()
+            _ -> unsupported()
+        }
+    }
+    machine status_check() {
+        transition self.data_layouts[index] {
+            OmegaDataLayoutStatus::Known -> 1
+            OmegaDataLayoutStatus::Scoped -> 1
+            OmegaDataLayoutStatus::GenericTemplate -> 1
+            OmegaDataLayoutStatus::Oversized -> 1
+            OmegaDataLayoutStatus::BorrowOnly -> 1
+            OmegaDataLayoutStatus::Unbound -> 1
+            OmegaDataLayoutStatus::Erased -> 1
+            OmegaDataLayoutStatus::Visiting -> unsupported()
+            OmegaDataLayoutStatus::VisitingBorrowOnly -> unsupported()
+            _ -> shape()
+        }
+    }
+    machine shape() {
+        transition self.parser.data_items[index].is_erased {
+            1 -> erased()
+            _ -> runtime_shape(self.parser.data_items[index])
+        }
+    }
+    machine erased() {
+        self.data_layouts[index] = OmegaDataLayoutStatus::Erased;
+        self.data_copy[index] = 0;
+        return 1;
+    }
+    machine runtime_shape(row: OmegaDataSyntax) {
+        transition row.is_opaque {
+            1 -> unbound()
+            _ -> generic_or_authored(row)
+        }
+    }
+    machine generic_or_authored(row: OmegaDataSyntax) {
+        transition (index < self.parser.data_count) &&
+            (self.is_generic_template_row(row) == 1) &&
+            (self.is_concrete_record_template(index) == 0) {
+            true -> generic_template_done()
+            _ -> authored(row)
+        }
+    }
+    machine generic_template_done() {
+        self.data_copy[index] = 0;
+        self.data_layouts[index] = OmegaDataLayoutStatus::GenericTemplate;
+        return 1;
+    }
+    machine unbound() {
+        self.data_layouts[index] = OmegaDataLayoutStatus::Unbound;
+        self.data_copy[index] = 0;
+        return 1;
+    }
+    machine authored(row: OmegaDataSyntax) {
+        transition true { true -> owned_shape(row) }
+    }
+    machine owned_shape(row: OmegaDataSyntax) {
+        transition row.case_count > 0 {
+            true -> sum_shape()
+            _ -> record_shape(row)
+        }
+    }
+    machine record_shape(row: OmegaDataSyntax) {
+        transition self.is_empty_record(index) {
+            1 -> uninhabited()
+            _ -> record_depth()
+        }
+    }
+    machine uninhabited() {
+        self.data_sizes[index] = 0;
+        self.data_copy[index] = 0;
+        self.data_layouts[index] = OmegaDataLayoutStatus::Known;
+        return 1;
+    }
+    machine record_depth() {
+        transition self.layout_depth < 64 {
+            true -> begin()
+            _ -> unsupported()
+        }
+    }
+    machine sum_shape() {
+        // Ratified Omega data is a record or a sum; mixed bodies are invalid.
+        transition self.parser.data_items[index].field_count == 0 {
+            true -> sum_begin()
+            _ -> invalid_sum()
+        }
+    }
+    machine invalid_sum() {
+        self.record_reject(-1, 4, self.parser.data_items[index].start);
+        return 0;
+    }
+    machine sum_begin() {
+        self.data_layouts[index] = OmegaDataLayoutStatus::Visiting;
+        self.data_copy[index] = 0;
+        self.data_sizes[index] = 8;
+        transition true { true -> sum_case(0) }
+    }
+    machine sum_case(offset: i32) {
+        transition offset < self.parser.data_items[index].case_count {
+            true -> sum_payload(offset, self.parser.data_items[index].first_case + offset)
+            _ -> sum_finish()
+        }
+    }
+    machine sum_payload(offset: i32, slot: i32) {
+        let size: i32 = self.layout_case_payload(source, index, slot);
+        transition size > 0 {
+            true -> sum_size(offset, slot, size)
+            _ -> 0
+        }
+    }
+    machine sum_size(offset: i32, slot: i32, size: i32) {
+        transition size > self.data_sizes[index] {
+            true -> sum_grow(offset, slot, size)
+            _ -> sum_name(offset, slot, self.parser.data_cases[slot].name)
+        }
+    }
+    machine sum_grow(offset: i32, slot: i32, size: i32) {
+        self.data_sizes[index] = size;
+        transition true { true -> sum_name(offset, slot, self.parser.data_cases[slot].name) }
+    }
+    machine sum_name(offset: i32, slot: i32, name: OmegaRelativeSpan) {
+        transition self.resolve_case(source, index, name.start, name.end) < 0 {
+            true -> sum_retain(offset, slot, self.case_name_bucket(source, name.start, name.end))
+            _ -> duplicate(name.start)
+        }
+    }
+    machine sum_retain(offset: i32, slot: i32, bucket: i32) {
+        self.case_name_next[slot] = self.case_name_heads[bucket];
+        self.case_name_heads[bucket] = slot + 1;
+        self.case_name_buckets[self.case_name_count] = bucket;
+        self.case_name_count = self.case_name_count + 1;
+        transition true { true -> sum_case(offset + 1) }
+    }
+    machine sum_finish() {
+        // Zero names the first declared case. Nominal identity remains the
+        // declaration ID; this private word never becomes a source integer.
+        transition true { true -> sum_multiplicity() }
+    }
+    machine sum_multiplicity() {
+        transition self.parser.data_items[index].multiplicity {
+            OmegaDataMultiplicity::Unrestricted -> finish_sum(1)
+            OmegaDataMultiplicity::Affine -> finish_sum(0)
+            OmegaDataMultiplicity::Linear -> finish_sum(0)
+            _ -> unsupported()
+        }
+    }
+    machine finish_sum(copyable: i32) {
+        transition self.data_layouts[index] {
+            OmegaDataLayoutStatus::VisitingBorrowOnly -> borrow_only()
+            _ -> complete_sum(copyable)
+        }
+    }
+    machine complete_sum(copyable: i32) {
+        self.data_copy[index] = copyable;
+        transition self.data_is_lifetime_only(index) {
+            1 -> scoped_done()
+            _ -> known_done()
+        }
+    }
+    machine scoped_done() {
+        self.data_layouts[index] = OmegaDataLayoutStatus::Scoped;
+        return 1;
+    }
+    machine known_done() {
+        self.data_layouts[index] = OmegaDataLayoutStatus::Known;
+        return 1;
+    }
+    machine begin() {
+        self.data_layouts[index] = OmegaDataLayoutStatus::Visiting;
+        self.data_copy[index] = 0;
+        self.index_record_fields(source, index);
+        self.layout_depth = self.layout_depth + 1;
+        transition true { true -> field(0, 0) }
+    }
+    machine field(offset: i32, size: i32) {
+        transition offset < self.parser.data_items[index].field_count {
+            true -> field_type(offset, size, self.parser.data_items[index].first_field + offset)
+            _ -> field_bounds(size)
+        }
+    }
+    // Laying out a nested record can load another file. A requirement's
+    // expression index belongs to this record's file even when the nested
+    // record has a field with the same name.
+    machine field_bounds(size: i32) {
+        transition self.parser.data_items[index].requirement_count > 0 {
+            true -> load_bounds(size)
+            _ -> finish(size)
+        }
+    }
+    machine load_bounds(size: i32) {
+        transition self.select_construction_unit(source, self.construction.types[index].unit) {
+            1 -> requirements(0, size)
+            _ -> 0
+        }
+    }
+    machine field_type(offset: i32, size: i32, slot: i32) {
+        transition (index < self.parser.data_count) && (self.parser.data_fields[slot].is_erased == 1) {
+            true -> witness(offset, size, slot)
+            _ -> stored(offset, size, slot)
+        }
+    }
+    // An erased field participates in name and type checking but has no
+    // place in the input loan. Its syntax belongs to the declaring file.
+    machine witness(offset: i32, size: i32, slot: i32) {
+        transition self.select_construction_unit(source, self.construction.types[index].unit) {
+            1 -> witness_type(offset, size, slot, self.parser.data_fields[slot])
+            _ -> 0
+        }
+    }
+    machine witness_type(offset: i32, size: i32, slot: i32, row: OmegaDataFieldSyntax) {
+        transition self.template_type(source, index, -1, row.type_reference, 0) {
+            OmegaTypeVisibility::Public -> no_storage(offset, size, slot)
+            OmegaTypeVisibility::Unsupported -> unsupported()
+            _ -> invalid_witness(row.start)
+        }
+    }
+    machine invalid_witness(start: i32) { self.record_reject(-1, 4, start); return 0; }
+    machine no_storage(offset: i32, size: i32, slot: i32) {
+        self.field_types[slot] = 0;
+        self.field_offsets[slot] = -1;
+        transition true { true -> field_name(offset, size, slot, 0) }
+    }
+    machine stored(offset: i32, size: i32, slot: i32) {
+        transition (self.construction.active == 1) || (index >= self.parser.data_count) {
+            true -> field_kind(offset, size, slot, self.field_types[slot])
+            _ -> field_kind(offset, size, slot, self.stored_field_type(source, self.parser.data_fields[slot].type_reference))
+        }
+    }
+    machine field_kind(offset: i32, size: i32, slot: i32, kind: i32) {
+        self.field_types[slot] = kind;
+        self.field_offsets[slot] = size;
+        transition (kind > 0) && (kind != 2) && (kind < 4000000) {
+            true -> field_size(offset, size, slot, self.field_type_size_for(source, index, kind))
+            _ -> scoped_field_kind(offset, size, slot, kind)
+        }
+    }
+    machine scoped_field_kind(offset: i32, size: i32, slot: i32, kind: i32) {
+        transition (self.data_is_lifetime_only(index) == 1) && (self.scoped_reference_valid(kind) == 1) {
+            true -> field_size(offset, size, slot, self.type_size(source, kind))
+            _ -> qualified_linear_kind(offset, size, slot, kind)
+        }
+    }
+    machine qualified_linear_kind(offset: i32, size: i32, slot: i32, kind: i32) {
+        transition (kind == 0) && (index < self.parser.data_count) {
+            true -> qualified_linear_mult(offset, size, slot)
+            _ -> unsupported()
+        }
+    }
+    machine qualified_linear_mult(offset: i32, size: i32, slot: i32) {
+        transition self.parser.data_items[index].multiplicity {
+            OmegaDataMultiplicity::Linear -> qualified_affine_extent(offset, size, slot, self.qualified_linear_field_extent(source, index, slot))
+            OmegaDataMultiplicity::Affine -> qualified_affine_extent(offset, size, slot, self.qualified_linear_field_extent(source, index, slot))
+            _ -> unsupported()
+        }
+    }
+    machine qualified_affine_extent(offset: i32, size: i32, slot: i32, extent: i32) {
+        transition extent > 0 {
+            true -> qualified_affine_loan(offset, size, slot, extent)
+            _ -> unsupported()
+        }
+    }
+    machine qualified_affine_loan(offset: i32, size: i32, slot: i32, extent: i32) {
+        self.data_layouts[index] = OmegaDataLayoutStatus::VisitingBorrowOnly;
+        transition true { true -> sized_field(offset, size, slot, extent) }
+    }
+    machine field_size(offset: i32, size: i32, slot: i32, extent: i32) {
+        transition true { true -> stored_field(offset, size, slot, extent) }
+    }
+    machine stored_field(offset: i32, size: i32, slot: i32, extent: i32) {
+        transition extent > 0 {
+            true -> sized_field(offset, size, slot, extent)
+            _ -> unbound_field(offset, size, slot, self.field_types[slot])
+        }
+    }
+    machine sized_field(offset: i32, size: i32, slot: i32, extent: i32) {
+        transition (size < 0) || (extent <= omega_layout_limit() - size) {
+            true -> field_name(offset, size, slot, extent)
+            _ -> oversized_field(offset, slot)
+        }
+    }
+    machine oversized_field(offset: i32, slot: i32) {
+        transition self.parser.data_items[index].multiplicity {
+            OmegaDataMultiplicity::Affine -> field_name(offset, -2, slot, 0)
+            OmegaDataMultiplicity::Linear -> field_name(offset, -2, slot, 0)
+            _ -> unsupported()
+        }
+    }
+    machine unbound_field(offset: i32, size: i32, slot: i32, kind: i32) {
+        transition kind == omega_atomic_storage() {
+            true -> field_name(offset, -1, slot, 0)
+            _ -> child_storage(offset, size, slot, kind)
+        }
+    }
+    machine child_storage(offset: i32, size: i32, slot: i32, kind: i32) {
+        transition (kind >= 1000000) && (kind - 1000000 < self.parser.data_count + self.application_count) {
+            true -> field_layout(offset, size, slot, self.data_layouts[kind - 1000000])
+            _ -> field_layout(offset, size, slot, self.array_storage_status(source, kind))
+        }
+    }
+    machine oversized_child(offset: i32, size: i32, slot: i32) {
+        transition size == -1 {
+            true -> field_name(offset, -1, slot, 0)
+            _ -> oversized_field(offset, slot)
+        }
+    }
+    machine field_layout(offset: i32, size: i32, slot: i32, layout: OmegaDataLayoutStatus) {
+        transition layout {
+            OmegaDataLayoutStatus::Unbound -> field_name(offset, -1, slot, 0)
+            OmegaDataLayoutStatus::Oversized -> oversized_child(offset, size, slot)
+            OmegaDataLayoutStatus::BorrowOnly -> borrow_only_child(offset, size, slot)
+            _ -> unsupported()
+        }
+    }
+    machine borrow_only_child(offset: i32, size: i32, slot: i32) {
+        transition self.parser.data_items[index].multiplicity {
+            OmegaDataMultiplicity::Linear -> qualified_affine_extent(offset, size, slot, self.borrow_only_extent(self.field_types[slot]))
+            OmegaDataMultiplicity::Affine -> qualified_affine_extent(offset, size, slot, self.borrow_only_extent(self.field_types[slot]))
+            _ -> unsupported()
+        }
+    }
+    machine field_name(offset: i32, size: i32, slot: i32, extent: i32) {
+        self.field_extents[slot] = extent;
+        let name: OmegaRelativeSpan = self.parser.data_fields[slot].name;
+        transition self.resolve_field(source, index, name.start, name.end) == slot {
+            true -> multiplicity(offset, size, slot, extent)
+            _ -> duplicate(name.start)
+        }
+    }
+    machine multiplicity(offset: i32, size: i32, slot: i32, extent: i32) {
+        transition self.parser.data_items[index].multiplicity {
+            OmegaDataMultiplicity::Unrestricted -> copy_field(offset, size, slot, extent)
+            _ -> advance_field(offset, size, extent)
+        }
+    }
+    machine advance_field(offset: i32, size: i32, extent: i32) {
+        transition size < 0 {
+            true -> field(offset + 1, size)
+            _ -> field(offset + 1, size + extent)
+        }
+    }
+    machine copy_field(offset: i32, size: i32, slot: i32, extent: i32) {
+        transition self.data_is_lifetime_only(index) == 1 {
+            true -> scoped_copy_field(offset, size, slot, extent)
+            _ -> plain_copy_field(offset, size, slot, extent)
+        }
+    }
+    machine scoped_copy_field(offset: i32, size: i32, slot: i32, extent: i32) {
+        transition self.scoped_type_copy(source, self.field_types[slot]) {
+            1 -> advance_field(offset, size, extent)
+            _ -> unsupported()
+        }
+    }
+    machine plain_copy_field(offset: i32, size: i32, slot: i32, extent: i32) {
+        transition (size == -1) && (extent == 0) {
+            true -> copy_checked(offset, size, extent, self.storage_field_copy(source, self.field_types[slot]))
+            _ -> copy_checked(offset, size, extent, self.type_copy(source, self.field_types[slot]))
+        }
+    }
+    machine copy_checked(offset: i32, size: i32, extent: i32, copyable: i32) {
+        transition copyable {
+            1 -> advance_field(offset, size, extent)
+            _ -> unsupported()
+        }
+    }
+    machine requirements(offset: i32, size: i32) {
+        // Skip static data requires invariants; Omega-in-Omega proves them.
+        transition true { true -> finish(size) }
+    }
+    machine finish(size: i32) {
+        transition size == -1 {
+            true -> unbound_record()
+            _ -> finish_non_unbound(size)
+        }
+    }
+    machine finish_non_unbound(size: i32) {
+        transition size < 0 {
+            true -> oversized_record()
+            _ -> finish_known(size)
+        }
+    }
+    machine unbound_record() {
+        self.layout_depth = self.layout_depth - 1;
+        transition true { true -> unbound() }
+    }
+    machine oversized_record() {
+        self.layout_depth = self.layout_depth - 1;
+        self.data_copy[index] = 0;
+        self.data_layouts[index] = OmegaDataLayoutStatus::Oversized;
+        return 1;
+    }
+    machine finish_known(size: i32) {
+        transition size > 0 {
+            true -> sized(size)
+            _ -> empty_extent()
+        }
+    }
+    machine empty_extent() {
+        transition self.parser.data_items[index].multiplicity {
+            OmegaDataMultiplicity::Linear -> linear_empty_extent()
+            _ -> sized(8)
+        }
+    }
+    machine linear_empty_extent() {
+        transition self.parser.data_items[index].field_count > 0 {
+            true -> linear_witness_ticket()
+            _ -> sized(8)
+        }
+    }
+    machine linear_witness_ticket() {
+        self.data_layouts[index] = OmegaDataLayoutStatus::VisitingBorrowOnly;
+        transition true { true -> sized(0) }
+    }
+    machine sized(size: i32) {
+        self.data_sizes[index] = size;
+        self.layout_depth = self.layout_depth - 1;
+        transition self.data_layouts[index] {
+            OmegaDataLayoutStatus::VisitingBorrowOnly -> borrow_only()
+            _ -> by_multiplicity()
+        }
+    }
+    machine by_multiplicity() {
+        transition self.parser.data_items[index].multiplicity {
+            OmegaDataMultiplicity::Unrestricted -> known(1)
+            _ -> known(0)
+        }
+    }
+    machine borrow_only() { self.data_layouts[index] = OmegaDataLayoutStatus::BorrowOnly; return 1; }
+    machine known(copyable: i32) {
+        self.data_copy[index] = copyable;
+        transition self.data_is_lifetime_only(index) {
+            1 -> scoped_record()
+            _ -> known_record()
+        }
+    }
+    machine scoped_record() {
+        self.data_layouts[index] = OmegaDataLayoutStatus::Scoped;
+        return 1;
+    }
+    machine known_record() {
+        self.data_layouts[index] = OmegaDataLayoutStatus::Known;
+        return 1;
+    }
+    machine unsupported() { self.record_incomplete(4, self.parser.data_items[index].start); return 0; }
+    machine duplicate(coordinate: i32) { self.record_reject(10, 4, coordinate); return 0; }
+}
+

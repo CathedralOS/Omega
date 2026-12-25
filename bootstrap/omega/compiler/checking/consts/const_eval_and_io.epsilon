@@ -1,0 +1,1691 @@
+// WideLiteral stores its high word separately. The low word alone cannot
+// establish a constant endpoint for the i32 interval proof.
+machine OmegaScalarCompiler::is_const_pattern_atom(@mutable self, expr: i32) -> i32 {
+    transition expr >= 0 {
+        true -> kind()
+        _ -> 0
+    }
+    machine kind() {
+        transition self.value_kinds[expr] {
+            OmegaCheckedValueKind::Literal -> 1
+            OmegaCheckedValueKind::WideLiteral -> 1
+            OmegaCheckedValueKind::NegativeI32Literal -> 1
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::is_const_pattern_expr(@mutable self, expr: i32) -> i32 {
+    transition self.is_const_pattern_atom(expr) {
+        1 -> 1
+        _ -> bin_kind()
+    }
+    machine bin_kind() {
+        transition expr >= 0 {
+            true -> bin_shape()
+            _ -> 0
+        }
+    }
+    machine bin_shape() {
+        transition self.parser.expressions[expr].kind {
+            OmegaExpressionKind::Binary -> check_checked(self.parser.binary_expressions[self.parser.expressions[expr].payload0])
+            _ -> 0
+        }
+    }
+    machine check_checked(row: OmegaBinaryExpressionSyntax) {
+        transition self.value_kinds[expr] {
+            OmegaCheckedValueKind::ExactAddition -> atoms(row)
+            OmegaCheckedValueKind::ExactSubtraction -> atoms(row)
+            OmegaCheckedValueKind::ExactSignedArithmetic -> atoms(row)
+            OmegaCheckedValueKind::ExactWordArithmetic -> atoms(row)
+            OmegaCheckedValueKind::WidthBoundArithmetic -> atoms(row)
+            _ -> 0
+        }
+    }
+    machine atoms(row: OmegaBinaryExpressionSyntax) {
+        return (self.is_const_pattern_atom(row.left) == 1) && (self.is_const_pattern_atom(row.right) == 1);
+    }
+}
+
+machine OmegaScalarCompiler::interval_literal(@mutable self, expression: i32) -> i32 {
+    let value: i32 = self.immutable_value_source(expression);
+    transition self.value_kinds[value] {
+        OmegaCheckedValueKind::Literal -> self.value_payloads[value]
+        _ -> -1
+    }
+}
+
+// Inputs are a in r0 and b in r2. Zero and one always fit. Once those
+// cases are excluded, a set sign bit on either unsigned factor means overflow.
+machine OmegaScalarCompiler::emit_checked_u64_product(@mutable self, trap: i32) -> i32 {
+    let multiply: i32 = self.tape.new_label();
+    let compare: i32 = self.tape.new_label();
+    transition (multiply >= 0) && (compare >= 0) &&
+        (self.tape.emit_rx_label(13, 0, multiply) == 1) &&
+        (self.tape.emit_rx_label(13, 2, multiply) == 1) &&
+        (self.tape.emit_imm(1, 1, 0) == 1) &&
+        (self.tape.emit_rrx_label(16, 0, 1, multiply) == 1) &&
+        (self.tape.emit_rrx_label(16, 2, 1, multiply) == 1) &&
+        (self.tape.emit_rrx_label(15, 0, 1, trap) == 1) &&
+        (self.tape.emit_rrx_label(15, 2, 1, trap) == 1) {
+        true -> limit(multiply, compare)
+        _ -> 0
+    }
+    // Alpha divides signed words. For M = 2^63-1, let M = q*b + r.
+    // Then (2*M+1)/b rounds down to 2*q plus one if r >= floor(b/2).
+    // Both factors now lie in [2,M], so that limit also fits a signed word.
+    machine limit(multiply: i32, compare: i32) {
+        transition (self.tape.emit_imm(3, -1, 2147483647) == 1) &&
+            (self.tape.emit_rr(2, 4, 3) == 1) &&
+            (self.tape.emit_rr(6, 3, 2) == 1) &&
+            (self.tape.emit_rr(7, 4, 2) == 1) &&
+            (self.tape.emit_rr(3, 3, 3) == 1) &&
+            (self.tape.emit_rr(2, 5, 2) == 1) &&
+            (self.tape.emit_imm(1, 2, 0) == 1) &&
+            (self.tape.emit_rr(6, 5, 1) == 1) &&
+            (self.tape.emit_rrx_label(15, 4, 5, compare) == 1) &&
+            (self.tape.emit_imm(1, 1, 0) == 1) &&
+            (self.tape.emit_rr(3, 3, 1) == 1) {
+            true -> product(multiply, compare)
+            _ -> 0
+        }
+    }
+    machine product(multiply: i32, compare: i32) {
+        return (self.tape.define_label(compare) == 1) &&
+            (self.tape.emit_rrx_label(15, 3, 0, trap) == 1) &&
+            (self.tape.define_label(multiply) == 1) &&
+            (self.tape.emit_rr(5, 0, 2) == 1);
+    }
+}
+
+// Each admitted Trapping primitive owns its overflow check and trap site.
+// Operands evaluate once, left to right; the expression's private scratch saves
+// the left value across a call or mutation in the right operand. u32 products
+// fit a full Alpha word before the explicit u32 range check. For u64, check
+// the maximum permitted factor before emitting the modular Alpha multiply.
+machine OmegaScalarCompiler::emit_trapping_arithmetic(
+    @mutable self, expression: i32, row: OmegaBinaryExpressionSyntax
+) -> i32 {
+    self.emission_resource = 14;
+    let trap: i32 = self.tape.new_label();
+    let complete: i32 = self.tape.new_label();
+    transition (trap >= 0) && (complete >= 0) {
+        true -> operands(trap, complete)
+        _ -> 0
+    }
+    machine operands(trap: i32, complete: i32) {
+        self.emission_resource = 12;
+        transition (self.emit_word_operands(expression, row) == 1) {
+            true -> operation(trap, complete)
+            _ -> 0
+        }
+    }
+    machine operation(trap: i32, complete: i32) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Add -> add(trap, complete)
+            OmegaBinaryOperatorKind::Subtract -> subtract(trap, complete)
+            OmegaBinaryOperatorKind::Multiply -> multiply(trap, complete)
+            _ -> self.tape.fail_internal(expression)
+        }
+    }
+    machine add(trap: i32, complete: i32) {
+        // Save the original left word; a wrapped u64 sum is less than it.
+        transition (self.tape.emit_rr(2, 4, 0) == 1) &&
+            (self.tape.emit_rr(3, 0, 2) == 1) {
+            true -> add_carrier(trap, complete, self.cell_types[294912 + expression])
+            _ -> 0
+        }
+    }
+    machine add_carrier(trap: i32, complete: i32, kind: i32) {
+        transition kind {
+            288 -> u32_result(trap, complete)
+            320 -> u64_sum(trap, complete)
+            _ -> self.tape.fail_internal(expression)
+        }
+    }
+    machine u64_sum(trap: i32, complete: i32) {
+        transition (self.tape.emit_rr(2, 2, 4) == 1) &&
+            (self.emit_unsigned_less_to(0, 2, trap) == 1) {
+            true -> finish(trap, complete)
+            _ -> 0
+        }
+    }
+    machine subtract(trap: i32, complete: i32) {
+        // Underflow is exactly left < right for either unsigned carrier.
+        transition (self.emit_unsigned_less_to(0, 2, trap) == 1) &&
+            (self.tape.emit_rr(4, 0, 2) == 1) {
+            true -> finish(trap, complete)
+            _ -> 0
+        }
+    }
+    machine multiply(trap: i32, complete: i32) {
+        transition self.cell_types[294912 + expression] {
+            288 -> u32_product(trap, complete)
+            320 -> u64_product(trap, complete)
+            _ -> self.tape.fail_internal(expression)
+        }
+    }
+    machine u64_product(trap: i32, complete: i32) {
+        transition self.emit_checked_u64_product(trap) {
+            1 -> finish(trap, complete)
+            _ -> 0
+        }
+    }
+    machine u32_product(trap: i32, complete: i32) {
+        transition self.tape.emit_rr(5, 0, 2) {
+            1 -> u32_result(trap, complete)
+            _ -> 0
+        }
+    }
+    machine u32_result(trap: i32, complete: i32) {
+        // The low immediate word is all ones; its high word remains zero.
+        transition (self.tape.emit_imm(2, -1, 0) == 1) &&
+            (self.emit_unsigned_less_to(2, 0, trap) == 1) {
+            true -> finish(trap, complete)
+            _ -> 0
+        }
+    }
+    machine finish(trap: i32, complete: i32) {
+        transition (self.tape.emit_jump_label(12, complete) == 1) &&
+            (self.tape.define_label(trap) == 1) &&
+            (self.emit_trap() == 1) &&
+            (self.tape.define_label(complete) == 1) {
+            true -> 1
+            _ -> 0
+        }
+    }
+}
+
+// Alpha division by zero realizes an abnormal Trap with no normal return.
+machine OmegaScalarCompiler::emit_trap(@mutable self) -> i32 {
+    transition self.tape.emit_imm(1, 0, 0) {
+        1 -> self.tape.emit_rr(6, 0, 1)
+        _ -> 0
+    }
+}
+
+// Branch on unsigned left < right without changing either operand. Callers
+// supply r0/r2; r3/r4/r5 are private scratch. Adding 2^63 to each word maps
+// unsigned order bijectively to Alpha's signed comparison order.
+machine OmegaScalarCompiler::emit_unsigned_less_to(
+    @mutable self, left: i32, right: i32, target: i32
+) -> i32 {
+    transition (self.tape.emit_imm(3, 0, -2147483648) == 1) &&
+        (self.tape.emit_rr(2, 4, left) == 1) &&
+        (self.tape.emit_rr(2, 5, right) == 1) &&
+        (self.tape.emit_rr(3, 4, 3) == 1) &&
+        (self.tape.emit_rr(3, 5, 3) == 1) &&
+        (self.tape.emit_rrx_label(15, 4, 5, target) == 1) {
+        true -> 1
+        _ -> 0
+    }
+}
+
+// Alpha HALT ends this one simulated process with the low 32 bits of its signed
+// status. Its operand is evaluated once and has no normal successor.
+machine OmegaScalarCompiler::emit_process_terminal(@mutable self, argument: i32) -> i32 {
+    return (self.emit_value(argument) == 1) && (self.tape.emit_r(0, 0) == 1);
+}
+
+machine OmegaScalarCompiler::io_intrinsic_id(@mutable self, source: @[u8], start: i32, end: i32) -> i32 {
+    transition self.span_equals(source, start, end, "__io_read_in") {
+        1 -> 1
+        _ -> check_write()
+    }
+    machine check_write() {
+        transition self.span_equals(source, start, end, "__io_write_out") {
+            1 -> 2
+            _ -> check_in_get()
+        }
+    }
+    machine check_in_get() {
+        transition self.span_equals(source, start, end, "__io_in_get") {
+            1 -> 3
+            _ -> check_out_get()
+        }
+    }
+    machine check_out_get() {
+        transition self.span_equals(source, start, end, "__io_out_get") {
+            1 -> 4
+            _ -> check_out_set()
+        }
+    }
+    machine check_out_set() {
+        transition self.span_equals(source, start, end, "__io_out_set") {
+            1 -> 5
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::emit_match_expr(@mutable self, expression: i32) -> i32 {
+    let row: OmegaExpressionSyntax = self.parser.expressions[expression];
+    let done: i32 = self.tape.new_label();
+    transition done >= 0 { true -> arm(row.payload0, row.payload1, done) _ -> 0 }
+    machine arm(index: i32, fallback: i32, done: i32) {
+        transition index >= 0 {
+            true -> branch(self.parser.match_arms[index], fallback, done, self.tape.new_label())
+            _ -> finish(fallback, done)
+        }
+    }
+    machine branch(item: OmegaValueMatchArm, fallback: i32, done: i32, next: i32) {
+        transition (next >= 0) && (self.emit_condition(item.condition, 0, next) == 1) &&
+            (self.emit_value(item.value) == 1) &&
+            (self.tape.emit_jump_label(12, done) == 1) && (self.tape.define_label(next) == 1) {
+            true -> arm(item.next_arm, fallback, done)
+            _ -> 0
+        }
+    }
+    machine finish(fallback: i32, done: i32) {
+        return (self.emit_value(fallback) == 1) && (self.tape.define_label(done) == 1);
+    }
+}
+
+machine OmegaScalarCompiler::emit_match_pattern_test(@mutable self, expression: i32) -> i32 {
+    let row: OmegaExpressionSyntax = self.parser.expressions[expression];
+    transition row.payload2 {
+        1 -> capture(row.payload0, row.payload1)
+        _ -> compare(row.payload0, row.payload1)
+    }
+    machine capture(subject: i32, pattern: i32) {
+        transition (self.emit_value(subject) == 1) && (self.emit_value_store(294912 + subject) == 1) {
+            true -> compare(subject, pattern)
+            _ -> 0
+        }
+    }
+    machine compare(subject: i32, pattern: i32) {
+        let matched: i32 = self.tape.new_label();
+        let done: i32 = self.tape.new_label();
+        return (matched >= 0) && (done >= 0) &&
+            (self.emit_value(pattern) == 1) && (self.tape.emit_rr(2, 2, 0) == 1) &&
+            (self.emit_value_load(294912 + subject) == 1) && (self.tape.emit_rr(4, 0, 2) == 1) &&
+            (self.tape.emit_rx_label(13, 0, matched) == 1) &&
+            (self.tape.emit_imm(0, 0, 0) == 1) && (self.tape.emit_jump_label(12, done) == 1) &&
+            (self.tape.define_label(matched) == 1) && (self.tape.emit_imm(0, 1, 0) == 1) &&
+            (self.tape.define_label(done) == 1);
+    }
+}
+
+machine OmegaScalarCompiler::emit_io_out_set(@mutable self, first_arg: i32) -> i32 {
+    return (self.emit_value(self.parser.call_arguments[first_arg]) == 1) &&
+        (self.emit_save_address(294912 + self.parser.call_arguments[first_arg]) == 1) &&
+        (self.emit_value(self.parser.call_arguments[first_arg + 1]) == 1) &&
+        (self.tape.emit_rr(2, 2, 0) == 1) &&
+        (self.emit_restore_address(294912 + self.parser.call_arguments[first_arg]) == 1) &&
+        (self.tape.emit_rr(2, 1, 0) == 1) && (self.tape.emit_rr(2, 0, 2) == 1) &&
+        (self.tape.emit_imm(2, 1610678272, 0) == 1) &&
+        (self.tape.emit_rr(3, 1, 2) == 1) &&
+        (self.tape.emit_rr(9, 1, 0) == 1);
+}
+
+machine OmegaScalarCompiler::emit_io_intrinsic(@mutable self, expression: i32, packed: i32) -> i32 {
+    let kind: i32 = packed / 16384;
+    let call_idx: i32 = packed % 16384;
+    transition kind {
+        6 -> emit_console_read_byte(expression)
+        7 -> emit_console_read_stdin_bytes(expression,
+            self.parser.call_arguments[self.parser.call_expressions[self.parser.expressions[expression].payload0].first_argument])
+        8 -> emit_console_write_stdout_bytes(expression,
+            self.parser.call_arguments[self.parser.call_expressions[self.parser.expressions[expression].payload0].first_argument])
+        9 -> self.tape.emit_r(17, 0)
+        _ -> emit_legacy_io(kind, self.parser.call_expressions[call_idx])
+    }
+    machine emit_legacy_io(kind: i32, call: OmegaCallExpressionSyntax) {
+        transition kind {
+            1 -> emit_read_in()
+            2 -> emit_write_out(self.parser.call_arguments[call.first_argument])
+            3 -> emit_byte_get(self.parser.call_arguments[call.first_argument], 1610612736)
+            4 -> emit_byte_get(self.parser.call_arguments[call.first_argument], 1610678272)
+            _ -> 0
+        }
+    }
+    machine emit_console_read_stdin_bytes(expr_idx: i32, arg: i32) {
+        let addr: i32 = self.cell_address(294912 + expr_idx);
+        let lp: i32 = self.tape.new_label();
+        let err_chk: i32 = self.tape.new_label();
+        let store_lbl: i32 = self.tape.new_label();
+        let ok_lbl: i32 = self.tape.new_label();
+        let dn_lbl: i32 = self.tape.new_label();
+        return (lp >= 0) && (err_chk >= 0) && (store_lbl >= 0) && (ok_lbl >= 0) && (dn_lbl >= 0) &&
+            (self.emit_value(arg) == 1) &&
+            (self.tape.emit_rr(10, 1, 0) == 1) &&
+            (self.tape.emit_imm(2, 8, 0) == 1) &&
+            (self.tape.emit_rr(3, 0, 2) == 1) &&
+            (self.tape.emit_rr(10, 2, 0) == 1) &&
+            (self.tape.emit_imm(3, 0, 0) == 1) &&
+            (self.tape.emit_imm(6, 1, 0) == 1) &&
+            (self.tape.define_label(lp) == 1) &&
+            (self.tape.emit_rrx_label(16, 3, 2, ok_lbl) == 1) &&
+            (self.tape.emit_r(17, 5) == 1) &&
+            (self.tape.emit_imm(4, -1, -1) == 1) &&
+            (self.tape.emit_rrx_label(16, 5, 4, ok_lbl) == 1) &&
+            (self.tape.emit_imm(4, 0, 0) == 1) &&
+            (self.tape.emit_rrx_label(15, 5, 4, err_chk) == 1) &&
+            (self.tape.emit_imm(4, 256, 0) == 1) &&
+            (self.tape.emit_rrx_label(15, 5, 4, store_lbl) == 1) &&
+            (self.tape.define_label(err_chk) == 1) &&
+            (self.tape.emit_rx_label(14, 3, ok_lbl) == 1) &&
+            (self.emit_cell_address(1, addr) == 1) &&
+            (self.tape.emit_imm(2, 0, 0) == 1) &&
+            (self.tape.emit_rr(11, 1, 2) == 1) &&
+            (self.emit_cell_address(1, addr + 8) == 1) &&
+            (self.tape.emit_rr(11, 1, 2) == 1) &&
+            (self.tape.emit_jump_label(12, dn_lbl) == 1) &&
+            (self.tape.define_label(store_lbl) == 1) &&
+            (self.tape.emit_rr(9, 1, 5) == 1) &&
+            (self.tape.emit_rr(3, 1, 6) == 1) &&
+            (self.tape.emit_rr(3, 3, 6) == 1) &&
+            (self.tape.emit_jump_label(12, lp) == 1) &&
+            (self.tape.define_label(ok_lbl) == 1) &&
+            (self.emit_cell_address(1, addr) == 1) &&
+            (self.tape.emit_imm(2, 1, 0) == 1) &&
+            (self.tape.emit_rr(11, 1, 2) == 1) &&
+            (self.emit_cell_address(1, addr + 8) == 1) &&
+            (self.tape.emit_rr(11, 1, 3) == 1) &&
+            (self.tape.define_label(dn_lbl) == 1) &&
+            (self.emit_cell_address(0, addr) == 1);
+    }
+    machine emit_console_write_stdout_bytes(expr_idx: i32, arg: i32) {
+        let addr: i32 = self.cell_address(294912 + expr_idx);
+        let lp: i32 = self.tape.new_label();
+        let ok_lbl: i32 = self.tape.new_label();
+        return (lp >= 0) && (ok_lbl >= 0) &&
+            (self.emit_value(arg) == 1) &&
+            (self.tape.emit_rr(10, 1, 0) == 1) &&
+            (self.tape.emit_imm(2, 8, 0) == 1) &&
+            (self.tape.emit_rr(3, 0, 2) == 1) &&
+            (self.tape.emit_rr(10, 2, 0) == 1) &&
+            (self.tape.emit_imm(3, 0, 0) == 1) &&
+            (self.tape.emit_imm(6, 1, 0) == 1) &&
+            (self.tape.define_label(lp) == 1) &&
+            (self.tape.emit_rrx_label(16, 3, 2, ok_lbl) == 1) &&
+            (self.tape.emit_rr(8, 5, 1) == 1) &&
+            (self.tape.emit_r(18, 5) == 1) &&
+            (self.tape.emit_rr(3, 1, 6) == 1) &&
+            (self.tape.emit_rr(3, 3, 6) == 1) &&
+            (self.tape.emit_jump_label(12, lp) == 1) &&
+            (self.tape.define_label(ok_lbl) == 1) &&
+            (self.emit_cell_address(1, addr) == 1) &&
+            (self.tape.emit_imm(2, 1, 0) == 1) &&
+            (self.tape.emit_rr(11, 1, 2) == 1) &&
+            (self.emit_cell_address(1, addr + 8) == 1) &&
+            (self.tape.emit_rr(11, 1, 3) == 1) &&
+            (self.emit_cell_address(0, addr) == 1);
+    }
+    machine emit_console_read_byte(expr_idx: i32) {
+        let addr: i32 = self.cell_address(294912 + expr_idx);
+        let eof_lbl: i32 = self.tape.new_label();
+        let err_lbl: i32 = self.tape.new_label();
+        let byte_lbl: i32 = self.tape.new_label();
+        let dn_lbl: i32 = self.tape.new_label();
+        return (eof_lbl >= 0) && (err_lbl >= 0) && (byte_lbl >= 0) && (dn_lbl >= 0) &&
+            (self.tape.emit_r(17, 5) == 1) &&
+            (self.tape.emit_imm(4, -1, -1) == 1) &&
+            (self.tape.emit_rrx_label(16, 5, 4, eof_lbl) == 1) &&
+            (self.tape.emit_imm(4, 0, 0) == 1) &&
+            (self.tape.emit_rrx_label(15, 5, 4, err_lbl) == 1) &&
+            (self.tape.emit_imm(4, 256, 0) == 1) &&
+            (self.tape.emit_rrx_label(15, 5, 4, byte_lbl) == 1) &&
+            (self.tape.define_label(err_lbl) == 1) &&
+            (self.emit_cell_address(1, addr) == 1) &&
+            (self.tape.emit_imm(2, 2, 0) == 1) &&
+            (self.tape.emit_rr(11, 1, 2) == 1) &&
+            (self.emit_cell_address(1, addr + 8) == 1) &&
+            (self.tape.emit_imm(2, 0, 0) == 1) &&
+            (self.tape.emit_rr(11, 1, 2) == 1) &&
+            (self.tape.emit_jump_label(12, dn_lbl) == 1) &&
+            (self.tape.define_label(eof_lbl) == 1) &&
+            (self.emit_cell_address(1, addr) == 1) &&
+            (self.tape.emit_imm(2, 0, 0) == 1) &&
+            (self.tape.emit_rr(11, 1, 2) == 1) &&
+            (self.emit_cell_address(1, addr + 8) == 1) &&
+            (self.tape.emit_rr(11, 1, 2) == 1) &&
+            (self.tape.emit_jump_label(12, dn_lbl) == 1) &&
+            (self.tape.define_label(byte_lbl) == 1) &&
+            (self.emit_cell_address(1, addr) == 1) &&
+            (self.tape.emit_imm(2, 1, 0) == 1) &&
+            (self.tape.emit_rr(11, 1, 2) == 1) &&
+            (self.emit_cell_address(1, addr + 8) == 1) &&
+            (self.tape.emit_rr(11, 1, 5) == 1) &&
+            (self.tape.define_label(dn_lbl) == 1) &&
+            (self.emit_cell_address(0, addr) == 1);
+    }
+    machine emit_read_in() {
+        let lp: i32 = self.tape.new_label();
+        let dn: i32 = self.tape.new_label();
+        return (lp >= 0) && (dn >= 0) &&
+            (self.tape.emit_imm(0, 0, 0) == 1) &&
+            (self.tape.emit_imm(1, 1610612736, 0) == 1) &&
+            (self.tape.emit_imm(2, 65536, 0) == 1) &&
+            (self.tape.emit_imm(3, 1, 0) == 1) &&
+            (self.tape.emit_imm(4, -1, -1) == 1) &&
+            (self.tape.define_label(lp) == 1) &&
+            (self.tape.emit_rrx_label(16, 0, 2, dn) == 1) &&
+            (self.tape.emit_r(17, 5) == 1) &&
+            (self.tape.emit_rrx_label(16, 5, 4, dn) == 1) &&
+            (self.tape.emit_rr(9, 1, 5) == 1) &&
+            (self.tape.emit_rr(3, 1, 3) == 1) &&
+            (self.tape.emit_rr(3, 0, 3) == 1) &&
+            (self.tape.emit_jump_label(12, lp) == 1) &&
+            (self.tape.define_label(dn) == 1);
+    }
+    machine emit_write_out(arg: i32) {
+        let lp: i32 = self.tape.new_label();
+        let dn: i32 = self.tape.new_label();
+        return (lp >= 0) && (dn >= 0) &&
+            (self.emit_value(arg) == 1) &&
+            (self.tape.emit_imm(1, 0, 0) == 1) &&
+            (self.tape.emit_imm(2, 1610678272, 0) == 1) &&
+            (self.tape.emit_imm(3, 1, 0) == 1) &&
+            (self.tape.emit_imm(4, 66560, 0) == 1) &&
+            (self.tape.define_label(lp) == 1) &&
+            (self.tape.emit_rrx_label(16, 1, 0, dn) == 1) &&
+            (self.tape.emit_rrx_label(16, 1, 4, dn) == 1) &&
+            (self.tape.emit_rr(8, 5, 2) == 1) &&
+            (self.tape.emit_r(18, 5) == 1) &&
+            (self.tape.emit_rr(3, 2, 3) == 1) &&
+            (self.tape.emit_rr(3, 1, 3) == 1) &&
+            (self.tape.emit_jump_label(12, lp) == 1) &&
+            (self.tape.define_label(dn) == 1) &&
+            (self.tape.emit_rr(2, 0, 1) == 1);
+    }
+    machine emit_byte_get(arg: i32, base: i32) {
+        return (self.emit_value(arg) == 1) &&
+            (self.tape.emit_imm(1, base, 0) == 1) &&
+            (self.tape.emit_rr(3, 0, 1) == 1) &&
+            (self.tape.emit_rr(8, 0, 0) == 1);
+    }
+}
+
+machine OmegaScalarCompiler::resolve_const_path(
+    @mutable self, source: @[u8], expression: i32
+) -> i32 {
+    let row: OmegaExpressionSyntax = self.parser.expressions[expression];
+    transition row.kind {
+        OmegaExpressionKind::Path -> path_kind(row)
+        _ -> -1
+    }
+    machine path_kind(row: OmegaExpressionSyntax) {
+        transition row.path_kind {
+            OmegaPathExpressionKind::Name -> single(row)
+            _ -> -1
+        }
+    }
+    machine single(row: OmegaExpressionSyntax) {
+        transition (row.payload1 == 1) && (row.payload2 == 0) && (row.payload3 == 1) {
+            true -> lookup(self.parser.members[row.payload0])
+            _ -> -1
+        }
+    }
+    machine lookup(name: OmegaRelativeSpan) {
+        return self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Const);
+    }
+}
+
+// Validate top-level scalar const uniqueness and evaluate every const before
+// data layout so fixed-array lengths and entry bounds see evaluated values.
+machine OmegaScalarCompiler::check_consts(@mutable self, source: @[u8]) -> i32 {
+    self.has_attached_constants = 0;
+    self.constant_image.length = 0;
+    self.constant_image.shape_count = 0;
+    transition true { true -> reset(0) }
+    machine reset(index: i32) {
+        transition index < self.parser.const_count {
+            true -> clear_item(index)
+            _ -> names(0)
+        }
+    }
+    machine clear_item(index: i32) {
+        self.const_states[index] = 0;
+        self.const_types[index] = 0;
+        self.const_lows[index] = 0;
+        self.const_highs[index] = 0;
+        self.const_carriers[index] = -1;
+        transition self.demand.consts[index] {
+            1 -> carrier(index, self.const_owner(index))
+            _ -> reset(index + 1)
+        }
+    }
+    machine carrier(index: i32, scope: OmegaRelativeSpan) {
+        transition scope.start == scope.end {
+            true -> reset(index + 1)
+            _ -> resolve_carrier(index, scope)
+        }
+    }
+    machine resolve_carrier(index: i32, scope: OmegaRelativeSpan) {
+        self.has_attached_constants = 1;
+        self.const_carriers[index] = self.resolve_data(source, scope.start, scope.end);
+        transition true { true -> reset(index + 1) }
+    }
+    machine names(index: i32) {
+        transition index < self.parser.const_count {
+            true -> name_demanded(index)
+            _ -> evaluate(0, self.parser.unit_index)
+        }
+    }
+    machine name_demanded(index: i32) {
+        transition self.demand.consts[index] {
+            1 -> owner(index, self.declaration_name(OmegaDeclarationKind::Const, index), self.const_owner(index))
+            _ -> names(index + 1)
+        }
+    }
+    machine owner(index: i32, name: OmegaRelativeSpan, scope: OmegaRelativeSpan) {
+        transition scope.start == scope.end {
+            true -> check_name(index, name)
+            _ -> attached(index, name, scope, self.const_carriers[index])
+        }
+    }
+    machine attached(index: i32, name: OmegaRelativeSpan, scope: OmegaRelativeSpan, carrier: i32) {
+        transition carrier >= 0 { true -> unique_member(index, name, carrier) _ -> rejected(-1, scope.start) }
+    }
+    machine unique_member(index: i32, name: OmegaRelativeSpan, carrier: i32) {
+        let unit: i32 = self.parser.sources.unit_at(name.start);
+        transition self.matching_declaration(source, unit, unit, name.start, name.end, OmegaDeclarationKind::Const, -1, carrier) == index {
+            true -> member_namespace(index, name, carrier)
+            _ -> rejected(10, name.start)
+        }
+    }
+    machine member_namespace(index: i32, name: OmegaRelativeSpan, carrier: i32) {
+        let definition: OmegaRelativeSpan = self.declaration_name(OmegaDeclarationKind::Data, carrier);
+        transition self.parser.sources.unit_at(name.start) == self.parser.sources.unit_at(definition.start) {
+            true -> names(index + 1)
+            _ -> unsupported_member(name.start)
+        }
+    }
+    machine unsupported_member(start: i32) { self.record_incomplete(4, start); return 0; }
+    machine check_name(index: i32, name: OmegaRelativeSpan) {
+        transition self.parser.reserved_namespace(source, name.start, name.end) {
+            1 -> rejected(-1, name.start)
+            _ -> unique_const(index, name)
+        }
+    }
+    machine unique_const(index: i32, name: OmegaRelativeSpan) {
+        transition (self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Const) == index) &&
+            (self.resolve_data(source, name.start, name.end) < 0) &&
+            (self.resolve_machine(source, name.start, name.end) < 0) &&
+            (self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Service) < 0) {
+            true -> names(index + 1)
+            _ -> rejected(10, name.start)
+        }
+    }
+    // Declaration order groups constants by file. The sweep owns its parser
+    // cursor until all constants finish. A recursive initializer must resume
+    // in its own file because its remaining expression rows are local.
+    machine evaluate(index: i32, resume_unit: i32) {
+        transition index < self.parser.const_count {
+            true -> eval_demanded(index, resume_unit)
+            _ -> finish(resume_unit)
+        }
+    }
+    machine eval_demanded(index: i32, resume_unit: i32) {
+        transition self.demand.consts[index] {
+            1 -> eval_one(index, resume_unit)
+            _ -> evaluate(index + 1, resume_unit)
+        }
+    }
+    machine eval_one(index: i32, resume_unit: i32) {
+        transition self.eval_const_decl(source, index, -1) {
+            1 -> evaluate(index + 1, resume_unit)
+            _ -> 0
+        }
+    }
+    machine finish(resume_unit: i32) {
+        transition (self.construction.active == 1) && (resume_unit >= 0) {
+            true -> self.select_construction_unit(source, resume_unit)
+            _ -> 1
+        }
+    }
+    machine rejected(code: i32, offset: i32) { self.record_reject(code, 4, offset); return 0; }
+}
+
+machine OmegaScalarCompiler::eval_const_decl(
+    @mutable self, source: @[u8], index: i32, resume_unit: i32
+) -> i32 {
+    transition self.const_states[index] {
+        2 -> 1
+        4 -> 1
+        3 -> unavailable()
+        1 -> unavailable()
+        _ -> load(resume_unit)
+    }
+    machine unavailable() {
+        self.record_reject(-1, 4, self.declaration_name(OmegaDeclarationKind::Const, index).start);
+        return 0;
+    }
+    machine load(prev_unit: i32) {
+        // A dependency may change both the active file and the fallback site.
+        // Restore the caller's site even when the dependency records a refusal.
+        let previous: i32 = self.diagnostic_offset;
+        let result: i32 = self.eval_const_definition(source, index, prev_unit);
+        self.diagnostic_offset = previous;
+        return result;
+    }
+}
+
+machine OmegaScalarCompiler::eval_const_definition(
+    @mutable self, source: @[u8], index: i32, resume_unit: i32
+) -> i32 {
+    transition self.construction.active {
+        1 -> select_unit(resume_unit)
+        _ -> start(resume_unit)
+    }
+    machine select_unit(prev_unit: i32) {
+        transition self.select_construction_unit(source, self.construction.consts[index].unit) {
+            1 -> start(prev_unit)
+            _ -> 0
+        }
+    }
+    machine start(prev_unit: i32) {
+        self.const_states[index] = 1;
+        let row: OmegaConstSyntax = self.parser.consts[index];
+        self.diagnostic_offset = row.start;
+        transition row.is_mathematical_let {
+            1 -> predicate(prev_unit, row)
+            _ -> executable(prev_unit, row)
+        }
+    }
+    // Demand checked this definition against its local syntax. Never
+    // instantiate it as an executable constant, even by forward reference.
+    machine predicate(prev_unit: i32, row: OmegaConstSyntax) {
+        transition prev_unit < 0 { true -> erased() _ -> rejected(row.name.start) }
+    }
+    machine erased() { self.const_states[index] = 3; return 1; }
+    machine executable(prev_unit: i32, row: OmegaConstSyntax) {
+        transition self.const_carriers[index] >= 0 {
+            true -> member(prev_unit, row, self.parser.data_items[self.const_carriers[index]])
+            _ -> typed(prev_unit, row)
+        }
+    }
+    // The declaring unit is loaded here, including its case table.
+    machine member(prev_unit: i32, row: OmegaConstSyntax, owner: OmegaDataSyntax) {
+        transition true { true -> cases(prev_unit, row, owner.first_case, owner.first_case + owner.case_count) }
+    }
+    machine cases(prev_unit: i32, row: OmegaConstSyntax, item: i32, end: i32) {
+        transition item < end {
+            true -> compare_case(prev_unit, row, item, end)
+            _ -> typed(prev_unit, row)
+        }
+    }
+    machine compare_case(prev_unit: i32, row: OmegaConstSyntax, item: i32, end: i32) {
+        transition self.parser.sources.equal_name(source, row.name, self.parser.data_cases[item].name) {
+            1 -> rejected(row.name.start)
+            _ -> cases(prev_unit, row, item + 1, end)
+        }
+    }
+    machine typed(prev_unit: i32, row: OmegaConstSyntax) {
+        let kind: i32 = self.primitive_type(source, row.type_reference);
+        transition omega_plain_zero_scalar(kind) {
+            1 -> eval_value(prev_unit, row, kind)
+            _ -> non_scalar_type(prev_unit, row)
+        }
+    }
+    machine non_scalar_type(prev_unit: i32, row: OmegaConstSyntax) {
+        let tref: OmegaTypeReferenceSyntax = self.parser.type_references[row.type_reference];
+        transition tref.kind {
+            OmegaTypeReferenceKind::FixedArray -> array_value(prev_unit, row)
+            OmegaTypeReferenceKind::Named -> check_named_type(prev_unit, row, tref)
+            _ -> unsupported(row.start)
+        }
+    }
+    // An array needs a persistent shape, but a scalar does not. Reserve
+    // the slot before resolving a named length or a forward array alias.
+    // The declaration index still identifies the bytes in the image.
+    machine array_value(prev_unit: i32, row: OmegaConstSyntax) {
+        transition self.constant_image.shape_count < 8192 {
+            true -> array_slot(prev_unit, row, self.constant_image.shape_count)
+            _ -> unsupported(row.start)
+        }
+    }
+    machine array_slot(prev_unit: i32, row: OmegaConstSyntax, slot: i32) {
+        self.constant_image.shape_count = slot + 1;
+        transition self.evaluate_constant_array(source, index, row, slot) {
+            1 -> array_ready(prev_unit, slot)
+            _ -> 0
+        }
+    }
+    machine array_ready(prev_unit: i32, slot: i32) {
+        self.const_eval_low = 0;
+        self.const_eval_high = 0;
+        transition true { true -> retain(prev_unit, omega_fixed_array_type(65536 + slot, 0)) }
+    }
+    machine check_named_type(prev_unit: i32, row: OmegaConstSyntax, tref: OmegaTypeReferenceSyntax) {
+        transition self.parser.reserved_namespace(source, tref.payload0, tref.payload1) == 1 {
+            true -> unsupported(row.start)
+            _ -> check_data_const(prev_unit, row, tref, self.resolve_data(source, tref.payload0, tref.payload1))
+        }
+    }
+    machine check_data_const(prev_unit: i32, row: OmegaConstSyntax, tref: OmegaTypeReferenceSyntax, data_id: i32) {
+        transition data_id >= 0 {
+            true -> defer_record(prev_unit, 1000000 + data_id)
+            _ -> rejected(tref.payload0)
+        }
+    }
+    machine defer_record(prev_unit: i32, kind: i32) {
+        self.const_types[index] = kind;
+        self.const_lows[index] = 0;
+        self.const_highs[index] = 0;
+        self.const_states[index] = 4;
+        transition (self.construction.active == 1) && (prev_unit >= 0) && (self.parser.unit_index != prev_unit) {
+            true -> restore(prev_unit)
+            _ -> 1
+        }
+    }
+    machine eval_value(prev_unit: i32, row: OmegaConstSyntax, kind: i32) {
+        transition self.eval_const_expr(source, row.value_expression, kind) {
+            1 -> retain(prev_unit, kind)
+            _ -> 0
+        }
+    }
+    machine retain(prev_unit: i32, kind: i32) {
+        self.const_types[index] = kind;
+        self.const_lows[index] = self.const_eval_low;
+        self.const_highs[index] = self.const_eval_high;
+        self.const_w2[index] = self.const_eval_w2;
+        self.const_w3[index] = self.const_eval_w3;
+        self.const_states[index] = 2;
+        transition (self.construction.active == 1) && (prev_unit >= 0) && (self.parser.unit_index != prev_unit) {
+            true -> restore(prev_unit)
+            _ -> 1
+        }
+    }
+    machine restore(prev_unit: i32) {
+        return self.select_construction_unit(source, prev_unit);
+    }
+    machine rejected(offset: i32) { self.record_reject(-1, 4, offset); return 0; }
+    machine unsupported(offset: i32) { self.record_incomplete(4, offset); return 0; }
+}
+
+machine OmegaScalarCompiler::eval_unsigned_div_rem(
+    @mutable self, at: i32, modulo: i32, dividend_lo: i32, dividend_hi: i32,
+    divisor_lo: i32, divisor_hi: i32
+) -> i32 {
+    transition (divisor_lo == 0) && (divisor_hi == 0) {
+        true -> zero()
+        _ -> evaluated(omega_unsigned_div_rem(modulo, dividend_lo, dividend_hi, divisor_lo, divisor_hi))
+    }
+    machine zero() { self.record_reject(12, 4, at); return 0; }
+    machine evaluated(value: OmegaWordUpper) {
+        transition value {
+            OmegaWordUpper::AtMost{low, high} -> done(low, high)
+            _ -> unsupported()
+        }
+    }
+    machine done(lo: i32, hi: i32) {
+        self.const_eval_low = lo;
+        self.const_eval_high = hi;
+        return 1;
+    }
+    machine unsupported() { self.record_incomplete(4, at); return 0; }
+}
+
+machine OmegaScalarCompiler::eval_const_expr(
+    @mutable self, source: @[u8], expression: i32, expected: i32
+) -> i32 {
+    return self.eval_const_input(source, expression, expected, -1);
+}
+
+// Ordinary evaluation requires matching carriers. For casts and independent
+// shift counts, evaluate the input in its own carrier before checking the
+// entire value against the destination. Every legal count fits this bound.
+machine OmegaScalarCompiler::eval_const_input(
+    @mutable self, source: @[u8], expression: i32, expected: i32, conversion_at: i32
+) -> i32 {
+    let row: OmegaExpressionSyntax = self.parser.expressions[expression];
+    transition conversion_at >= 0 {
+        true -> operand(conversion_at, row)
+        _ -> ordinary(row)
+    }
+    machine ordinary(row: OmegaExpressionSyntax) {
+        transition row.kind {
+            OmegaExpressionKind::Boolean -> boolean_lit(row)
+            OmegaExpressionKind::Integer -> integer_lit(row)
+            OmegaExpressionKind::Float -> unsupported(row.payload0)
+            OmegaExpressionKind::String -> unsupported(row.payload0)
+            OmegaExpressionKind::ArrayLiteral -> unsupported(row.payload2)
+            OmegaExpressionKind::Call -> unsupported(self.parser.call_expressions[row.payload0].start)
+            OmegaExpressionKind::Unary -> unary(self.parser.unary_expressions[row.payload0])
+            OmegaExpressionKind::Path -> path_ref(row, -1)
+            OmegaExpressionKind::Cast -> conversion(self.parser.cast_expressions[row.payload0])
+            OmegaExpressionKind::Binary -> binary(self.parser.binary_expressions[row.payload0])
+            _ -> unsupported(self.diagnostic_offset)
+        }
+    }
+    machine boolean_lit(row: OmegaExpressionSyntax) {
+        transition expected == 1 {
+            true -> done(row.payload0, 0)
+            _ -> rejected(-1, row.payload1)
+        }
+    }
+    machine integer_lit(row: OmegaExpressionSyntax) {
+        self.scan_integer(source, row, expected);
+        transition self.literal_status {
+            1 -> done(self.literal_value, 0)
+            5 -> done(self.literal_value, self.literal_high)
+            6 -> done_wide(self.literal_value, self.literal_high, self.literal_w2, self.literal_w3)
+            3 -> rejected(12, row.payload0)
+            4 -> rejected(-1, row.payload0)
+            _ -> unsupported(row.payload0)
+        }
+    }
+    machine unary(u: OmegaUnaryExpressionSyntax) {
+        transition u.operator {
+            OmegaUnaryOperatorKind::Negate -> negate(u)
+            OmegaUnaryOperatorKind::LogicalNot -> logical_not(u)
+            _ -> unsupported(u.operator_start)
+        }
+    }
+    machine logical_not(u: OmegaUnaryExpressionSyntax) {
+        transition expected == 1 {
+            true -> logical_not_eval(u)
+            _ -> rejected(-1, u.operator_start)
+        }
+    }
+    machine logical_not_eval(u: OmegaUnaryExpressionSyntax) {
+        transition self.eval_const_expr(source, u.operand, 1) {
+            1 -> done(1 - self.const_eval_low, 0)
+            _ -> 0
+        }
+    }
+    machine negate(u: OmegaUnaryExpressionSyntax) {
+        transition expected {
+            129 -> signed128_magnitude(u, self.parser.expressions[u.operand])
+            65 -> signed_magnitude(u, self.parser.expressions[u.operand])
+            33 -> negate_operand(u, self.parser.expressions[u.operand])
+            17 -> negate_narrow(u, self.parser.expressions[u.operand], 32768)
+            9 -> negate_narrow(u, self.parser.expressions[u.operand], 128)
+            _ -> unsigned_negation(u)
+        }
+    }
+    machine negate_narrow(u: OmegaUnaryExpressionSyntax, op: OmegaExpressionSyntax, limit: i32) {
+        transition op.kind {
+            OmegaExpressionKind::Integer -> negate_narrow_carrier(u.operator_start, op, limit, self.literal_carrier(source, op))
+            _ -> unsupported(u.operator_start)
+        }
+    }
+    machine negate_narrow_carrier(start: i32, op: OmegaExpressionSyntax, limit: i32, carrier: i32) {
+        transition carrier {
+            0 -> negate_narrow_digits(start, op.payload0, op.payload1, limit)
+            _ -> negate_narrow_match(start, op, limit, carrier)
+        }
+    }
+    machine negate_narrow_match(start: i32, op: OmegaExpressionSyntax, limit: i32, carrier: i32) {
+        transition carrier == expected {
+            true -> negate_narrow_digits(start, op.payload0, op.payload2, limit)
+            _ -> negate_bad_carrier(op)
+        }
+    }
+    machine negate_narrow_digits(start: i32, first: i32, end: i32, limit: i32) {
+        self.scan_scalar_literal(source, first, end, 32);
+        transition self.literal_status {
+            1 -> negate_narrow_zero(start, self.literal_value, limit)
+            2 -> unsupported(start)
+            _ -> rejected(12, start)
+        }
+    }
+    machine negate_narrow_zero(start: i32, magnitude: i32, limit: i32) {
+        transition magnitude == 0 {
+            true -> done(0, 0)
+            _ -> negate_narrow_range(start, magnitude, limit)
+        }
+    }
+    machine negate_narrow_range(start: i32, magnitude: i32, limit: i32) {
+        transition (magnitude > 0) && (magnitude <= limit) {
+            true -> done(0 - magnitude, -1)
+            _ -> rejected(12, start)
+        }
+    }
+    machine signed128_magnitude(u: OmegaUnaryExpressionSyntax, operand: OmegaExpressionSyntax) {
+        transition operand.kind {
+            OmegaExpressionKind::Integer -> signed128_spelling(u.operator_start, operand, self.literal_carrier(source, operand))
+            _ -> unsupported(u.operator_start)
+        }
+    }
+    machine signed128_spelling(start: i32, operand: OmegaExpressionSyntax, carrier: i32) {
+        transition carrier {
+            0 -> signed128_digits(start, operand.payload0, operand.payload1)
+            129 -> signed128_digits(start, operand.payload0, operand.payload2)
+            _ -> negate_bad_carrier(operand)
+        }
+    }
+    machine signed128_digits(start: i32, first: i32, end: i32) {
+        self.scan_scalar_literal(source, first, end, 128);
+        transition self.literal_status {
+            6 -> signed128_limbs(start, self.literal_value, self.literal_high, self.literal_w2, self.literal_w3)
+            2 -> unsupported(start)
+            _ -> rejected(12, start)
+        }
+    }
+    machine signed128_limbs(start: i32, w0: i32, w1: i32, w2: i32, w3: i32) {
+        transition (w3 >= 0) || ((w3 == -2147483648) && (w2 == 0) && (w1 == 0) && (w0 == 0)) {
+            true -> done_wide(omega_128_neg_w0(w0), omega_128_neg_w1(w0, w1),
+                omega_128_neg_w2(w0, w1, w2), omega_128_neg_w3(w0, w1, w2, w3))
+            _ -> rejected(12, start)
+        }
+    }
+    machine signed_magnitude(u: OmegaUnaryExpressionSyntax, operand: OmegaExpressionSyntax) {
+        transition operand.kind {
+            OmegaExpressionKind::Integer -> signed_spelling(u.operator_start, operand, self.literal_carrier(source, operand))
+            OmegaExpressionKind::Path -> signed_const_neg(u)
+            _ -> unsupported(u.operator_start)
+        }
+    }
+    machine signed_const_neg(u: OmegaUnaryExpressionSyntax) {
+        transition self.eval_const_expr(source, u.operand, 65) {
+            1 -> signed_const_neg_value(u.operator_start, self.const_eval_low, self.const_eval_high)
+            _ -> 0
+        }
+    }
+    machine signed_const_neg_value(start: i32, low: i32, high: i32) {
+        transition (high == -2147483648) && (low == 0) {
+            true -> rejected(12, start)
+            _ -> signed_const_neg_apply(low, high)
+        }
+    }
+    machine signed_const_neg_apply(low: i32, high: i32) {
+        transition low == 0 {
+            true -> done(0, 0 - high)
+            _ -> low_limb(low, high ^ -1)
+        }
+    }
+    machine signed_spelling(start: i32, operand: OmegaExpressionSyntax, carrier: i32) {
+        transition carrier {
+            0 -> signed_digits(start, operand.payload0, operand.payload1)
+            65 -> signed_digits(start, operand.payload0, operand.payload2)
+            _ -> negate_bad_carrier(operand)
+        }
+    }
+    machine signed_digits(start: i32, first: i32, end: i32) {
+        self.scan_scalar_literal(source, first, end, 64);
+        transition self.literal_status {
+            1 -> signed_limbs(start, self.literal_value, 0)
+            5 -> signed_limbs(start, self.literal_value, self.literal_high)
+            2 -> unsupported(start)
+            _ -> rejected(12, start)
+        }
+    }
+    machine signed_limbs(start: i32, low: i32, high: i32) {
+        transition high >= 0 {
+            true -> complement(low, high)
+            _ -> minimum(start, low, high)
+        }
+    }
+    machine minimum(start: i32, low: i32, high: i32) {
+        transition (high == -2147483648) && (low == 0) {
+            true -> done(0, high)
+            _ -> rejected(12, start)
+        }
+    }
+    machine complement(low: i32, high: i32) {
+        transition low == 0 { true -> done(0, 0 - high) _ -> low_limb(low, high ^ -1) }
+    }
+    machine low_limb(low: i32, high: i32) {
+        transition low == -2147483648 { true -> done(low, high) _ -> done(0 - low, high) }
+    }
+    machine unsigned_negation(u: OmegaUnaryExpressionSyntax) {
+        transition omega_unsigned_width(expected) > 0 {
+            true -> unsigned_operand(u)
+            _ -> rejected(-1, u.operator_start)
+        }
+    }
+    machine unsigned_operand(u: OmegaUnaryExpressionSyntax) {
+        transition self.parser.expressions[u.operand].kind {
+            OmegaExpressionKind::Integer -> unsigned_magnitude(u)
+            _ -> unsupported(u.operator_start)
+        }
+    }
+    machine unsigned_magnitude(u: OmegaUnaryExpressionSyntax) {
+        transition self.eval_const_expr(source, u.operand, expected) {
+            1 -> unsigned_range(u.operator_start)
+            _ -> 0
+        }
+    }
+    machine unsigned_range(start: i32) {
+        transition (self.const_eval_low == 0) && (self.const_eval_high == 0) {
+            true -> done(0, 0)
+            _ -> rejected(12, start)
+        }
+    }
+    machine negate_operand(u: OmegaUnaryExpressionSyntax, op: OmegaExpressionSyntax) {
+        transition op.kind {
+            OmegaExpressionKind::Integer -> negate_integer(u.operator_start, op)
+            _ -> negate_expr(u)
+        }
+    }
+    machine negate_integer(start: i32, op: OmegaExpressionSyntax) {
+        transition self.literal_carrier(source, op) {
+            0 -> negate_digits(start, op.payload0, op.payload1)
+            33 -> negate_digits(start, op.payload0, op.payload2)
+            _ -> negate_bad_carrier(op)
+        }
+    }
+    machine negate_bad_carrier(op: OmegaExpressionSyntax) {
+        transition self.literal_carrier(source, op) < 0 {
+            true -> unsupported(op.payload0)
+            _ -> rejected(-1, op.payload0)
+        }
+    }
+    machine negate_digits(start: i32, first: i32, end: i32) {
+        self.scan_scalar_literal(source, first, end, 32);
+        transition self.literal_status {
+            1 -> negate_word(start, self.literal_value)
+            2 -> unsupported(start)
+            _ -> rejected(12, start)
+        }
+    }
+    machine negate_word(start: i32, magnitude: i32) {
+        transition magnitude == -2147483648 {
+            true -> done(magnitude, -1)
+            _ -> negate_small(start, magnitude)
+        }
+    }
+    machine negate_small(start: i32, magnitude: i32) {
+        transition magnitude {
+            0 -> done(0, 0)
+            _ -> negate_positive(start, magnitude)
+        }
+    }
+    machine negate_positive(start: i32, magnitude: i32) {
+        transition magnitude > 0 {
+            true -> done(0 - magnitude, -1)
+            _ -> rejected(12, start)
+        }
+    }
+    machine negate_expr(u: OmegaUnaryExpressionSyntax) {
+        transition self.eval_const_expr(source, u.operand, 33) {
+            1 -> negate_checked(u.operator_start, self.const_eval_low)
+            _ -> 0
+        }
+    }
+    machine negate_checked(start: i32, value: i32) {
+        transition value == -2147483648 {
+            true -> rejected(12, start)
+            _ -> finish_i32(0 - value)
+        }
+    }
+    machine finish_i32(value: i32) {
+        transition value < 0 {
+            true -> done(value, -1)
+            _ -> done(value, 0)
+        }
+    }
+    // Evaluate in the source carrier first. An explicit exact conversion
+    // may retain the words only after the complete value fits the target.
+    machine conversion(cast: OmegaCastExpressionSyntax) {
+        transition cast.kind {
+            OmegaCastKind::Carrier -> destination(cast, self.primitive_type(source, cast.target_type))
+            _ -> unsupported(cast.start)
+        }
+    }
+    machine destination(cast: OmegaCastExpressionSyntax, kind: i32) {
+        transition omega_unsigned_width(kind) > 0 {
+            true -> expected_target(cast, kind)
+            _ -> unsupported(cast.start)
+        }
+    }
+    machine expected_target(cast: OmegaCastExpressionSyntax, kind: i32) {
+        transition kind == expected {
+            true -> self.eval_const_input(source, cast.value, expected, cast.start)
+            _ -> rejected(-1, cast.start)
+        }
+    }
+    machine operand(at: i32, value: OmegaExpressionSyntax) {
+        transition value.kind {
+            OmegaExpressionKind::Path -> path_ref(value, at)
+            OmegaExpressionKind::Integer -> numeral(at, value)
+            OmegaExpressionKind::Cast -> nested(at, self.parser.cast_expressions[value.payload0])
+            _ -> unsupported(at)
+        }
+    }
+    machine numeral(at: i32, value: OmegaExpressionSyntax) {
+        transition value.payload2 == 0 {
+            true -> integer_lit(value)
+            _ -> typed_operand(at, self.integer_carrier(source, value.payload2, value.payload1))
+        }
+    }
+    machine nested(at: i32, inner: OmegaCastExpressionSyntax) {
+        transition inner.kind {
+            OmegaCastKind::Carrier -> typed_operand(at, self.primitive_type(source, inner.target_type))
+            _ -> unsupported(inner.start)
+        }
+    }
+    machine typed_operand(at: i32, kind: i32) {
+        transition omega_unsigned_width(kind) > 0 {
+            true -> evaluate(at, kind)
+            _ -> unsupported(at)
+        }
+    }
+    machine evaluate(at: i32, kind: i32) {
+        transition self.eval_const_expr(source, expression, kind) {
+            1 -> representable(at, self.const_eval_low, self.const_eval_high)
+            _ -> 0
+        }
+    }
+    machine representable(at: i32, low: i32, high: i32) {
+        transition omega_word_upper_fits(OmegaWordUpper::AtMost(low, high), omega_unsigned_width(expected)) {
+            1 -> done(low, high)
+            _ -> rejected(12, at)
+        }
+    }
+    machine path_ref(row: OmegaExpressionSyntax, at: i32) {
+        transition row.path_kind {
+            OmegaPathExpressionKind::Name -> path_single(row, at)
+            _ -> path_site(row)
+        }
+    }
+    machine path_site(row: OmegaExpressionSyntax) {
+        transition row.payload1 > 0 {
+            true -> unsupported(self.parser.members[row.payload0].start)
+            _ -> unsupported(self.diagnostic_offset)
+        }
+    }
+    machine path_single(row: OmegaExpressionSyntax, at: i32) {
+        transition (row.payload1 == 1) && (row.payload2 == 0) && (row.payload3 == 1) {
+            true -> path_lookup(self.parser.members[row.payload0], at)
+            _ -> attached_path(row, self.resolve_attached_const(source, row), at)
+        }
+    }
+    machine attached_path(row: OmegaExpressionSyntax, target: i32, at: i32) {
+        transition target >= 0 { true -> path_eval(self.parser.members[row.payload0 + 1], target, at) _ -> path_site(row) }
+    }
+    machine path_lookup(name: OmegaRelativeSpan, at: i32) {
+        let target: i32 = self.resolve_declaration(source, name.start, name.end, OmegaDeclarationKind::Const);
+        transition target >= 0 {
+            true -> path_eval(name, target, at)
+            _ -> rejected(-1, name.start)
+        }
+    }
+    machine path_eval(name: OmegaRelativeSpan, target: i32, at: i32) {
+        transition self.eval_const_decl(source, target, self.parser.unit_index) {
+            1 -> evaluated_path(name, target, at)
+            _ -> 0
+        }
+    }
+    machine evaluated_path(name: OmegaRelativeSpan, target: i32, at: i32) {
+        transition at < 0 {
+            true -> path_type(name, target)
+            _ -> convert_path(target, at)
+        }
+    }
+    machine convert_path(target: i32, at: i32) {
+        transition omega_unsigned_width(self.const_types[target]) > 0 {
+            true -> representable(at, self.const_lows[target], self.const_highs[target])
+            _ -> unsupported(at)
+        }
+    }
+    machine path_type(name: OmegaRelativeSpan, target: i32) {
+        transition self.const_types[target] == expected {
+            true -> done_wide(self.const_lows[target], self.const_highs[target], self.const_w2[target], self.const_w3[target])
+            _ -> rejected(-1, name.start)
+        }
+    }
+    machine binary(bin: OmegaBinaryExpressionSyntax) {
+        transition expected == 1 {
+            true -> bool_binary(bin)
+            _ -> int_binary(bin)
+        }
+    }
+    machine bool_binary(bin: OmegaBinaryExpressionSyntax) {
+        transition bin.operator {
+            OmegaBinaryOperatorKind::And -> bool_binary_eval(bin, 0)
+            OmegaBinaryOperatorKind::Or -> bool_binary_eval(bin, 1)
+            _ -> unsupported(bin.operator_start)
+        }
+    }
+    machine bool_binary_eval(bin: OmegaBinaryExpressionSyntax, is_or: i32) {
+        transition self.eval_const_expr(source, bin.left, 1) {
+            1 -> bool_binary_right(bin, is_or, self.const_eval_low)
+            _ -> 0
+        }
+    }
+    machine bool_binary_right(bin: OmegaBinaryExpressionSyntax, is_or: i32, left: i32) {
+        transition self.eval_const_expr(source, bin.right, 1) {
+            1 -> bool_binary_combine(is_or, left, self.const_eval_low)
+            _ -> 0
+        }
+    }
+    machine bool_binary_combine(is_or: i32, left: i32, right: i32) {
+        transition is_or {
+            1 -> done(left | right, 0)
+            _ -> done(left & right, 0)
+        }
+    }
+    machine int_binary(bin: OmegaBinaryExpressionSyntax) {
+        transition bin.operator {
+            OmegaBinaryOperatorKind::Add -> int_binary_left(bin, 0)
+            OmegaBinaryOperatorKind::Subtract -> int_binary_left(bin, 1)
+            OmegaBinaryOperatorKind::Multiply -> int_binary_left(bin, 2)
+            OmegaBinaryOperatorKind::Divide -> word_op(bin, 3)
+            OmegaBinaryOperatorKind::Modulo -> word_op(bin, 4)
+            OmegaBinaryOperatorKind::BitwiseAnd -> word_op(bin, 5)
+            OmegaBinaryOperatorKind::BitwiseOr -> word_op(bin, 6)
+            OmegaBinaryOperatorKind::BitwiseXor -> word_op(bin, 7)
+            OmegaBinaryOperatorKind::ShiftLeft -> shift(bin, 1)
+            OmegaBinaryOperatorKind::ShiftRight -> shift(bin, 0)
+            _ -> unsupported(bin.operator_start)
+        }
+    }
+    machine word_op(bin: OmegaBinaryExpressionSyntax, op: i32) {
+        transition omega_unsigned_width(expected) > 0 {
+            true -> word_operands(bin, op)
+            _ -> unsupported(bin.operator_start)
+        }
+    }
+    machine word_operands(bin: OmegaBinaryExpressionSyntax, op: i32) {
+        transition (self.is_constant_expression(bin.left) == 1) && (self.is_constant_expression(bin.right) == 1) {
+            true -> anonymous(bin, op)
+            _ -> int_binary_left(bin, op)
+        }
+    }
+    machine anonymous(bin: OmegaBinaryExpressionSyntax, op: i32) {
+        transition op {
+            3 -> int_binary_left(bin, 8)
+            _ -> rejected(-1, bin.operator_start)
+        }
+    }
+    machine shift(bin: OmegaBinaryExpressionSyntax, left: i32) {
+        transition omega_unsigned_width(expected) > 0 {
+            true -> shift_carrier(bin, left)
+            _ -> unsupported(bin.operator_start)
+        }
+    }
+    machine shift_carrier(bin: OmegaBinaryExpressionSyntax, left: i32) {
+        transition self.is_constant_expression(bin.left) {
+            1 -> rejected(-1, bin.operator_start)
+            _ -> shift_value(bin, left)
+        }
+    }
+    machine shift_value(bin: OmegaBinaryExpressionSyntax, left: i32) {
+        transition self.eval_const_expr(source, bin.left, expected) {
+            1 -> count(bin, left, OmegaWordUpper::AtMost(self.const_eval_low, self.const_eval_high))
+            _ -> 0
+        }
+    }
+    machine count(bin: OmegaBinaryExpressionSyntax, left: i32, value: OmegaWordUpper) {
+        transition self.eval_const_input(source, bin.right, expected, bin.operator_start) {
+            1 -> range(bin.operator_start, left, value, self.const_eval_low, self.const_eval_high)
+            _ -> 0
+        }
+    }
+    machine range(at: i32, left: i32, value: OmegaWordUpper, low: i32, high: i32) {
+        transition (high == 0) && (low >= 0) && (low < omega_unsigned_width(expected)) {
+            true -> shifted(at, left, value, low)
+            _ -> rejected(12, at)
+        }
+    }
+    machine shifted(at: i32, left: i32, value: OmegaWordUpper, amount: i32) {
+        transition left {
+            1 -> exact(at, omega_u64_shl_upper(value, amount))
+            _ -> exact(at, omega_u64_shr_upper(value, amount))
+        }
+    }
+    machine int_binary_left(bin: OmegaBinaryExpressionSyntax, op: i32) {
+        transition self.eval_const_expr(source, bin.left, expected) {
+            1 -> int_binary_right(bin, op, self.const_eval_low, self.const_eval_high)
+            _ -> 0
+        }
+    }
+    machine int_binary_right(bin: OmegaBinaryExpressionSyntax, op: i32, l_lo: i32, l_hi: i32) {
+        transition self.eval_const_expr(source, bin.right, expected) {
+            1 -> int_binary_apply(bin, op, l_lo, l_hi, self.const_eval_low, self.const_eval_high)
+            _ -> 0
+        }
+    }
+    machine int_binary_apply(bin: OmegaBinaryExpressionSyntax, op: i32, l_lo: i32, l_hi: i32, r_lo: i32, r_hi: i32) {
+        transition expected {
+            65 -> signed64_op(bin, op, l_lo, l_hi, r_lo, r_hi)
+            33 -> signed_op(bin, op, l_lo, r_lo)
+            _ -> unsigned_op(bin, op, l_lo, l_hi, r_lo, r_hi)
+        }
+    }
+    machine signed64_op(bin: OmegaBinaryExpressionSyntax, op: i32, l_lo: i32, l_hi: i32, r_lo: i32, r_hi: i32) {
+        transition op {
+            0 -> signed64_add(bin, l_lo, l_hi, r_lo, r_hi)
+            1 -> signed64_sub(bin, l_lo, l_hi, r_lo, r_hi)
+            _ -> unsupported(bin.operator_start)
+        }
+    }
+    machine signed64_add(bin: OmegaBinaryExpressionSyntax, l_lo: i32, l_hi: i32, r_lo: i32, r_hi: i32) {
+        let l0: i32 = (l_lo & 65535) + (r_lo & 65535);
+        let l1: i32 = ((l_lo >> 16) & 65535) + ((r_lo >> 16) & 65535) + (l0 >> 16);
+        let h0: i32 = (l_hi & 65535) + (r_hi & 65535) + (l1 >> 16);
+        let h1: i32 = ((l_hi >> 16) & 65535) + ((r_hi >> 16) & 65535) + (h0 >> 16);
+        let sum_lo: i32 = ((l1 & 65535) << 16) | (l0 & 65535);
+        let sum_hi: i32 = ((h1 & 65535) << 16) | (h0 & 65535);
+        transition (((l_hi < 0) && (r_hi < 0) && (sum_hi >= 0)) ||
+            ((l_hi >= 0) && (r_hi >= 0) && (sum_hi < 0))) {
+            true -> rejected(12, bin.operator_start)
+            _ -> done(sum_lo, sum_hi)
+        }
+    }
+    machine signed64_sub(bin: OmegaBinaryExpressionSyntax, l_lo: i32, l_hi: i32, r_lo: i32, r_hi: i32) {
+        let nr_lo: i32 = r_lo ^ -1;
+        let nr_hi: i32 = r_hi ^ -1;
+        let l0: i32 = (l_lo & 65535) + (nr_lo & 65535) + 1;
+        let l1: i32 = ((l_lo >> 16) & 65535) + ((nr_lo >> 16) & 65535) + (l0 >> 16);
+        let h0: i32 = (l_hi & 65535) + (nr_hi & 65535) + (l1 >> 16);
+        let h1: i32 = ((l_hi >> 16) & 65535) + ((nr_hi >> 16) & 65535) + (h0 >> 16);
+        let diff_lo: i32 = ((l1 & 65535) << 16) | (l0 & 65535);
+        let diff_hi: i32 = ((h1 & 65535) << 16) | (h0 & 65535);
+        transition (((l_hi < 0) && (r_hi >= 0) && (diff_hi >= 0)) ||
+            ((l_hi >= 0) && (r_hi < 0) && (diff_hi < 0))) {
+            true -> rejected(12, bin.operator_start)
+            _ -> done(diff_lo, diff_hi)
+        }
+    }
+    machine signed_op(bin: OmegaBinaryExpressionSyntax, op: i32, l: i32, r: i32) {
+        transition op {
+            0 -> signed_add(bin, l, r)
+            1 -> signed_sub(bin, l, r)
+            2 -> signed_mul(bin, l, r)
+            _ -> unsupported(bin.operator_start)
+        }
+    }
+    machine signed_add(bin: OmegaBinaryExpressionSyntax, l: i32, r: i32) {
+        transition ((r >= 0) && (l <= 2147483647 - r)) || ((r < 0) && (l >= -2147483648 - r)) {
+            true -> finish_i32(l + r)
+            _ -> rejected(12, bin.operator_start)
+        }
+    }
+    machine signed_sub(bin: OmegaBinaryExpressionSyntax, l: i32, r: i32) {
+        transition ((r >= 0) && (l >= -2147483648 + r)) || ((r < 0) && (l <= 2147483647 + r)) {
+            true -> finish_i32(l - r)
+            _ -> rejected(12, bin.operator_start)
+        }
+    }
+    machine signed_mul(bin: OmegaBinaryExpressionSyntax, l: i32, r: i32) {
+        transition (l == 0) || (r == 0) {
+            true -> done(0, 0)
+            _ -> signed_mul_pos(bin, l, r)
+        }
+    }
+    machine signed_mul_pos(bin: OmegaBinaryExpressionSyntax, l: i32, r: i32) {
+        transition (l > 0) && (r > 0) {
+            true -> signed_mul_bound(bin, l, r)
+            _ -> unsupported(bin.operator_start)
+        }
+    }
+    machine signed_mul_bound(bin: OmegaBinaryExpressionSyntax, l: i32, r: i32) {
+        transition l <= 2147483647 / r {
+            true -> done(l * r, 0)
+            _ -> rejected(12, bin.operator_start)
+        }
+    }
+    machine unsigned_op(bin: OmegaBinaryExpressionSyntax, op: i32, l_lo: i32, l_hi: i32, r_lo: i32, r_hi: i32) {
+        transition omega_unsigned_width(expected) > 0 {
+            true -> apply(bin.operator_start, op, l_lo, l_hi, r_lo, r_hi)
+            _ -> unsupported(bin.operator_start)
+        }
+    }
+    machine apply(at: i32, op: i32, lo: i32, hi: i32, rlo: i32, rhi: i32) {
+        transition op {
+            0 -> exact(at, omega_u64_add_upper(OmegaWordUpper::AtMost(lo, hi), OmegaWordUpper::AtMost(rlo, rhi)))
+            1 -> subtract(at, lo, hi, rlo, rhi)
+            2 -> exact(at, omega_u64_mul_upper(OmegaWordUpper::AtMost(lo, hi), OmegaWordUpper::AtMost(rlo, rhi)))
+            3 -> self.eval_unsigned_div_rem(at, 0, lo, hi, rlo, rhi)
+            4 -> self.eval_unsigned_div_rem(at, 1, lo, hi, rlo, rhi)
+            5 -> done(lo & rlo, hi & rhi)
+            6 -> done(lo | rlo, hi | rhi)
+            7 -> done(lo ^ rlo, hi ^ rhi)
+            8 -> self.eval_unsigned_div_rem(at, 2, lo, hi, rlo, rhi)
+            _ -> unsupported(at)
+        }
+    }
+    // The upper-bound helper conservatively keeps its input on underflow.
+    // Establish the order first so its output is an exact difference here.
+    machine subtract(at: i32, lo: i32, hi: i32, rlo: i32, rhi: i32) {
+        transition omega_word_at_most(rlo, rhi, lo, hi) {
+            1 -> exact(at, omega_u64_sub_wide(OmegaWordUpper::AtMost(lo, hi), rlo, rhi))
+            _ -> rejected(12, at)
+        }
+    }
+    machine exact(at: i32, value: OmegaWordUpper) {
+        transition value {
+            OmegaWordUpper::AtMost{low, high} -> representable(at, low, high)
+            _ -> rejected(12, at)
+        }
+    }
+    machine done(lo: i32, hi: i32) {
+        self.const_eval_low = lo;
+        self.const_eval_high = hi;
+        self.const_eval_w2 = 0;
+        self.const_eval_w3 = 0;
+        return 1;
+    }
+    machine done_wide(w0: i32, w1: i32, w2: i32, w3: i32) {
+        self.const_eval_low = w0;
+        self.const_eval_high = w1;
+        self.const_eval_w2 = w2;
+        self.const_eval_w3 = w3;
+        return 1;
+    }
+    machine rejected(code: i32, offset: i32) { self.record_reject(code, 4, offset); return 0; }
+    machine unsupported(offset: i32) { self.record_incomplete(4, offset); return 0; }
+}
+
+// Resolve the explicit type operand of `zero_value::<T>()`, returning a
+// positive compiler type handle or 0 if this call is not a resolved zero_value.
+machine OmegaScalarCompiler::resolve_zero_value_type(
+    @mutable self, source: @[u8], call: OmegaCallExpressionSyntax
+) -> i32 {
+    transition (call.has_receiver == 0) && (call.argument_count == 0) &&
+        (call.machine_argument_count == 1) &&
+        (self.span_equals(source, call.target.start, call.target.end, "zero_value") == 1) {
+        true -> self.static_operand_type(source, self.parser.static_machine_arguments[call.first_machine_argument])
+        _ -> 0
+    }
+}
+
+machine OmegaScalarCompiler::static_operand_type(
+    @mutable self, source: @[u8], arg: OmegaStaticMachineArgumentSyntax
+) -> i32 {
+    transition arg.kind {
+        OmegaStaticMachineArgumentKind::Application{root} -> self.scalar_type(source, root)
+        OmegaStaticMachineArgumentKind::Path{first, count} -> path_span(first, count)
+        _ -> 0
+    }
+    machine path_span(first: i32, count: i32) {
+        transition count >= 1 {
+            true -> path_scalar(self.parser.members[first].start, self.parser.members[first + count - 1].end)
+            _ -> 0
+        }
+    }
+    machine path_scalar(start: i32, end: i32) {
+        let scalar: i32 = self.scalar_name(source, start, end);
+        transition scalar > 0 {
+            true -> scalar
+            _ -> path_alias(start, end)
+        }
+    }
+    machine path_alias(start: i32, end: i32) {
+        transition self.aliases_ready == 1 {
+            true -> alias_check(start, end, self.named_alias_carrier(source, start, end))
+            _ -> path_data(start, end)
+        }
+    }
+    machine alias_check(start: i32, end: i32, carrier: i32) {
+        transition carrier > 0 {
+            true -> carrier
+            _ -> path_data(start, end)
+        }
+    }
+    machine path_data(start: i32, end: i32) {
+        let decl: i32 = self.resolve_data(source, start, end);
+        transition decl >= 0 {
+            true -> 1000000 + decl
+            _ -> 0
+        }
+    }
+}
+
+// Establish that all-zero storage is a valid value of `kind`: plain scalars,
+// policy words, unit, fixed arrays of zeroable elements, records without
+// invariants whose fields are all zeroable, and sums without invariants whose
+// zero-tag first case has only zeroable payload fields. References, slices,
+// opaque types, and invariant-bearing records are refused.
+machine OmegaScalarCompiler::type_zeroable(
+    @mutable self, source: @[u8], kind: i32, depth: i32
+) -> i32 {
+    transition (kind > 0) && (depth > 0) {
+        true -> scalar()
+        _ -> 0
+    }
+    machine scalar() {
+        transition (kind == 2) || (omega_plain_zero_scalar(kind) == 1) || (self.is_policy_word(kind) == 1) {
+            true -> 1
+            _ -> compound()
+        }
+    }
+    machine compound() {
+        transition (kind >= 1000000) && (kind < 1016384) {
+            true -> data_decl(kind - 1000000)
+            _ -> array(self.fixed_array_row(kind))
+        }
+    }
+    machine array(row: i32) {
+        transition (row >= 0) && (kind == omega_fixed_array_type(row, 0)) {
+            true -> array_count_check(row, self.array_count(source, row))
+            _ -> 0
+        }
+    }
+    machine array_count_check(row: i32, count: i32) {
+        transition count == 0 {
+            true -> 1
+            _ -> array_elem(row, count)
+        }
+    }
+    machine array_elem(row: i32, count: i32) {
+        transition count > 0 {
+            true -> self.type_zeroable(source, self.array_element_kind(source, row), depth - 1)
+            _ -> 0
+        }
+    }
+    machine data_decl(decl: i32) {
+        transition (decl >= 0) && (decl < self.parser.data_count) {
+            true -> data_layout(decl)
+            _ -> 0
+        }
+    }
+    machine data_layout(decl: i32) {
+        transition self.data_layouts[decl] {
+            OmegaDataLayoutStatus::Known -> data_invariants(decl, self.parser.data_items[decl])
+            _ -> 0
+        }
+    }
+    machine data_invariants(decl: i32, item: OmegaDataSyntax) {
+        transition item.requirement_count == 0 {
+            true -> data_shape(item)
+            _ -> 0
+        }
+    }
+    machine data_shape(item: OmegaDataSyntax) {
+        transition item.case_count > 0 {
+            true -> sum_zero_case(self.parser.data_cases[item.first_case])
+            _ -> record_field(item.first_field, item.first_field + item.field_count)
+        }
+    }
+    machine record_field(slot: i32, limit: i32) {
+        transition slot < limit {
+            true -> record_field_check(slot, limit)
+            _ -> 1
+        }
+    }
+    machine record_field_check(slot: i32, limit: i32) {
+        transition self.type_zeroable(source, self.field_types[slot], depth - 1) {
+            1 -> record_field(slot + 1, limit)
+            _ -> 0
+        }
+    }
+    machine sum_zero_case(first: OmegaDataCaseSyntax) {
+        transition true {
+            true -> payload_field(first.first_payload_field, first.first_payload_field + first.payload_field_count)
+        }
+    }
+    machine payload_field(slot: i32, limit: i32) {
+        transition slot < limit {
+            true -> payload_field_check(slot, limit)
+            _ -> 1
+        }
+    }
+    machine payload_field_check(slot: i32, limit: i32) {
+        transition self.type_zeroable(source, self.field_types[65536 + slot], depth - 1) {
+            1 -> payload_field(slot + 1, limit)
+            _ -> 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::emit_zero_value(@mutable self, expression: i32) -> i32 {
+    transition self.emit_zero_cell(294912 + expression) {
+        1 -> self.emit_cell_address(0, self.cell_address(294912 + expression))
+        _ -> 0
+    }
+}
+
+
+
+
+machine omega_max_i32(a: i32, b: i32) -> i32 {
+    transition a >= b { true -> a _ -> b }
+}
+
+machine omega_min_i32(a: i32, b: i32) -> i32 {
+    transition a <= b { true -> a _ -> b }
+}
+
+machine omega_wide128_cmp(
+    kind: i32, a0: i32, a1: i32, a2: i32, a3: i32, c0: i32, c1: i32, c2: i32, c3: i32
+) -> i32 {
+    transition kind == 129 {
+        true -> omega_i128_cmp(a0, a1, a2, a3, c0, c1, c2, c3)
+        _ -> omega_u128_cmp(a0, a1, a2, a3, c0, c1, c2, c3)
+    }
+}
+
+machine OmegaScalarCompiler::intern_wide128(@mutable self, w0: i32, w1: i32, w2: i32, w3: i32) -> i32 {
+    transition self.wide128_count < 4096 {
+        true -> store(self.wide128_count)
+        _ -> -1
+    }
+    machine store(slot: i32) {
+        self.wide128_w0[slot] = w0;
+        self.wide128_w1[slot] = w1;
+        self.wide128_w2[slot] = w2;
+        self.wide128_w3[slot] = w3;
+        self.wide128_count = slot + 1;
+        return slot;
+    }
+}
+
+machine omega_i128_can_negate(w0: i32, w1: i32, w2: i32, w3: i32) -> i32 {
+    return (w3 != -2147483648) || (w2 != 0) || (w1 != 0) || (w0 != 0);
+}
+
+
+machine OmegaScalarCompiler::clear_unit_checking_tables(@mutable self) {
+    transition true { true -> exprs(0) }
+    machine exprs(idx: i32) {
+        transition idx < self.parser.expression_count {
+            true -> expr_one(idx)
+            _ -> stmts(0)
+        }
+    }
+    machine expr_one(idx: i32) {
+        self.value_kinds[idx] = OmegaCheckedValueKind::Unchecked;
+        self.value_payloads[idx] = -1;
+        self.place_roots[idx] = -1;
+        self.place_fields[idx] = -1;
+        self.index_plans[idx].schema = 0;
+        transition true { true -> exprs(idx + 1) }
+    }
+    machine stmts(idx: i32) {
+        transition idx < self.parser.statement_count {
+            true -> stmt_one(idx)
+            _ -> {}
+        }
+    }
+    machine stmt_one(idx: i32) {
+        self.enclosing_match_edges[idx] = 0;
+        transition true { true -> stmts(idx + 1) }
+    }
+}
+

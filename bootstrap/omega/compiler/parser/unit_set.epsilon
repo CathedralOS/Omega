@@ -1,0 +1,846 @@
+// Canonical parser invocation for one immutable source view. The invocation
+// performs the whole-view lexical judgment once, then streams that exact view
+// through bounded scanner stages. State purposes select parser-local grammar
+// positions; no purpose or preflight fact escapes this invocation.
+//
+// The parser accepts exact-file imports, legacy directory imports, basic
+// `[public] data` and boundary-trait declarations, and machine roots with source-ordered
+// states, state parameters, optional immediate return types, and bodies
+// containing neutral path calls, simple assignments, or restricted transition
+// blocks. Exact non-generic satisfies bindings and nonempty reach ceilings are
+// retained on the same machine row. Data requirements retain source-ordered
+// roots in the ordinary expression arena. Data fields,
+// parameters, and returns share named/Self/Unit, outer-reference with optional
+// lifetime, domain-qualified, and nested fixed-array/slice type
+// syntax; parameters additionally retain their canonical
+// simple modifiers and binding references.
+// Rich valid syntax stops as Incomplete rather than becoming a false Omega
+// rejection. Later grammar slices extend this machine.
+machine OmegaParser::parse_view(
+    @mutable self,
+    source: @[u8]
+) {
+    self.streaming = 0;
+    self.sources.single(source.len);
+    self.parse_set(source);
+}
+
+// A lexer keyword can name an ordinary declaration. The self forms retain
+// their separate receiver/type meaning wherever a machine name is required.
+machine OmegaParser::ordinary_name_token(@mutable self) -> i32 {
+    transition self.scan.token_kind {
+        OmegaTokenKind::Identifier -> 1
+        OmegaTokenKind::Keyword -> keyword()
+        _ -> 0
+    }
+    machine keyword() {
+        transition self.scan.keyword {
+            OmegaKeywordKind::SelfType -> 0
+            OmegaKeywordKind::SelfValue -> 0
+            _ -> 1
+        }
+    }
+}
+
+// Only live row counts confer access to parser storage. The sealed source set
+// and its package graph survive a reset between construction units.
+machine OmegaParser::reset_syntax(@mutable self) {
+    self.build_type_pool_active = 0;
+    self.build_file_count = 0;
+    self.unit_first_type_reference = 0;
+    self.unit_first_requirement = 0;
+    self.unit_first_path_member = 0;
+    self.unit_first_machine_state = 0;
+    self.unit_first_data_declaration = 0;
+    self.unit_first_data_member = 0;
+    self.root_count = 0;
+    self.const_count = 0;
+    self.parsing_const = 0;
+    self.parsing_math_let = 0;
+    self.parsing_instruction_effect = 0;
+    self.domain_count = 0;
+    self.implementation_count = 0;
+    self.implementation_binding_count = 0;
+    self.boundary_machine_count = 0;
+    self.owned_machine_count = 0;
+    self.in_implementation = 0;
+    self.boundary_trait_count = 0;
+    self.ordinary_trait_count = 0;
+    self.refinement_count = 0;
+    self.refined_member_count = 0;
+    self.refinement_base = -1;
+    self.static_parameter_count = 0;
+    self.trait_parent_count = 0;
+    self.callable_signature_count = 0;
+    self.native_callback_count = 0;
+    self.in_trait = 0;
+    self.callable_alias_start = -1;
+    self.member_count = 0;
+    self.use_count = 0;
+    self.data_count = 0;
+    self.type_alias_count = 0;
+    self.first_scoped_data_type = -1;
+    self.requirement_count = 0;
+    self.machine_count = 0;
+    self.machine_state_count = 0;
+    self.machine_parameter_count = 0;
+    self.machine_clause_count = 0;
+    self.reach_operand_count = 0;
+    self.statement_count = 0;
+    self.call_statement_count = 0;
+    self.call_expression_count = 0;
+    self.call_parse_frame_count = 0;
+    self.suspended_expression_frame_count = 0;
+    self.suspended_expression_slot_count = 0;
+    self.pending_argument_count = 0;
+    self.call_pending_head = -1;
+    self.call_pending_tail = -1;
+    self.cast_expression_count = 0;
+    self.assignment_statement_count = 0;
+    self.local_data_statement_count = 0;
+    self.transition_statement_count = 0;
+    self.transition_pattern_field_count = 0;
+    self.static_machine_argument_count = 0;
+    self.body_row_limit = 16384;
+    self.product_const_pool_active = 0;
+    self.expression_count = 0;
+    self.match_arm_count = 0;
+    self.binary_expression_count = 0;
+    self.unary_expression_count = 0;
+    self.indexed_expression_count = 0;
+    self.range_expression_count = 0;
+    self.call_argument_count = 0;
+    self.struct_literal_count = 0;
+    self.struct_literal_field_count = 0;
+    self.pending_struct_field_count = 0;
+    self.struct_literal_frame_count = 0;
+    self.struct_literal_pending_head = -1;
+    self.struct_literal_pending_tail = -1;
+    self.data_member_count = 0;
+    self.data_field_count = 0;
+    self.data_payload_field_count = 0;
+    self.data_case_count = 0;
+    self.type_reference_count = 0;
+    self.build_array_count = 0;
+    self.type_domain_count = 0;
+    self.deferred_expr_mark.active = 0;
+    self.deferred_impl_mark.active = 0;
+    self.termination_tuple_tail = -1;
+}
+
+machine OmegaParser::reset_stream_totals(@mutable self) {
+    self.stream_unit_count = 0;
+    self.stream_root_count = 0;
+    self.stream_machine_count = 0;
+    self.stream_state_count = 0;
+    self.stream_data_count = 0;
+    self.stream_use_count = 0;
+    self.stream_boundary_trait_count = 0;
+    self.stream_ordinary_trait_count = 0;
+    self.stream_domain_count = 0;
+    self.stream_const_count = 0;
+    self.stream_implementation_count = 0;
+    self.stream_boundary_machine_count = 0;
+    self.stream_member_count = 0;
+    self.stream_parameter_count = 0;
+    self.stream_type_reference_count = 0;
+    self.stream_statement_count = 0;
+    self.stream_expression_count = 0;
+    self.stream_peak_members = 0;
+    self.stream_peak_parameters = 0;
+    self.stream_peak_types = 0;
+    self.stream_peak_expressions = 0;
+    self.stream_first_scoped_data_type = -1;
+}
+
+// Accumulate one completed top-level declaration's counts and clear the
+// syntax arenas so large files and multi-unit closures never exhaust the
+// 16,384-slot tables across items.
+machine OmegaParser::flush_stream_item(@mutable self) {
+    self.stream_root_count = self.stream_root_count + self.root_count;
+    self.stream_machine_count = self.stream_machine_count + self.machine_count;
+    self.stream_state_count = self.stream_state_count + self.machine_state_count;
+    self.stream_data_count = self.stream_data_count + self.data_count;
+    self.stream_use_count = self.stream_use_count + self.use_count;
+    self.stream_boundary_trait_count = self.stream_boundary_trait_count + self.boundary_trait_count;
+    self.stream_ordinary_trait_count = self.stream_ordinary_trait_count + self.ordinary_trait_count;
+    self.stream_domain_count = self.stream_domain_count + self.domain_count;
+    self.stream_const_count = self.stream_const_count + self.const_count;
+    self.stream_implementation_count = self.stream_implementation_count + self.implementation_count;
+    self.stream_boundary_machine_count = self.stream_boundary_machine_count + self.boundary_machine_count;
+    self.stream_member_count = self.stream_member_count + self.member_count;
+    self.stream_parameter_count = self.stream_parameter_count + self.machine_parameter_count;
+    self.stream_type_reference_count = self.stream_type_reference_count + self.type_reference_count;
+    self.stream_statement_count = self.stream_statement_count + self.statement_count;
+    self.stream_expression_count = self.stream_expression_count + self.expression_count;
+    transition (self.stream_first_scoped_data_type < 0) && (self.first_scoped_data_type >= 0) {
+        true -> save_lifetime()
+        _ -> peak_members()
+    }
+    machine save_lifetime() {
+        self.stream_first_scoped_data_type = self.first_scoped_data_type;
+        transition true { true -> peak_members() }
+    }
+    machine peak_members() {
+        transition self.member_count > self.stream_peak_members {
+            true -> set_peak_members()
+            _ -> peak_parameters()
+        }
+    }
+    machine set_peak_members() {
+        self.stream_peak_members = self.member_count;
+        transition true { true -> peak_parameters() }
+    }
+    machine peak_parameters() {
+        transition self.machine_parameter_count > self.stream_peak_parameters {
+            true -> set_peak_parameters()
+            _ -> peak_types()
+        }
+    }
+    machine set_peak_parameters() {
+        self.stream_peak_parameters = self.machine_parameter_count;
+        transition true { true -> peak_types() }
+    }
+    machine peak_types() {
+        transition self.type_reference_count > self.stream_peak_types {
+            true -> set_peak_types()
+            _ -> peak_expressions()
+        }
+    }
+    machine set_peak_types() {
+        self.stream_peak_types = self.type_reference_count;
+        transition true { true -> peak_expressions() }
+    }
+    machine peak_expressions() {
+        transition self.expression_count > self.stream_peak_expressions {
+            true -> set_peak_expressions()
+            _ -> finish()
+        }
+    }
+    machine set_peak_expressions() {
+        self.stream_peak_expressions = self.expression_count;
+        transition true { true -> finish() }
+    }
+    machine finish() {
+        self.reset_syntax();
+    }
+}
+
+machine OmegaParser::parse_unit_streaming(@mutable self, source: @[u8], unit_start: i32) {
+    self.streaming = 1;
+    self.reset_syntax();
+    self.append_unit(source, unit_start);
+    transition self.status {
+        OmegaParserStatus::Complete -> flush()
+        _ -> done()
+    }
+    machine flush() {
+        transition self.root_count > 0 {
+            true -> flush_tail()
+            _ -> done()
+        }
+    }
+    machine flush_tail() {
+        self.flush_stream_item();
+        transition true { true -> done() }
+    }
+    machine done() {
+        self.streaming = 0;
+    }
+}
+
+// Parse every unit in the sealed source set with fresh per-item syntax tables.
+// Single-unit parse_view keeps its pooled table limits and resource diagnostics.
+machine OmegaParser::parse_set_streaming(@mutable self, source: @[u8]) {
+    self.reset_stream_totals();
+    self.reset_syntax();
+    transition self.sources.valid(source) {
+        1 -> unit(0)
+        _ -> invalid_source_set()
+    }
+    machine unit(index: i32) {
+        transition index < self.sources.unit_count {
+            true -> unit_demanded(index)
+            _ -> done()
+        }
+    }
+    machine unit_demanded(index: i32) {
+        transition self.sources.unit_included(index) {
+            1 -> parse_unit(index)
+            _ -> unit(index + 1)
+        }
+    }
+    machine parse_unit(index: i32) {
+        self.unit_index = index;
+        self.retain_unit_namespace(source, index, self.sources.units[index].path);
+        transition self.status {
+            OmegaParserStatus::Complete -> declarations(index)
+            _ -> {}
+        }
+    }
+    machine declarations(index: i32) {
+        self.parse_unit_streaming(source[0..self.sources.units[index].end],
+            self.sources.units[index].start);
+        transition self.status {
+            OmegaParserStatus::Complete -> next(index)
+            _ -> {}
+        }
+    }
+    machine next(index: i32) {
+        self.stream_unit_count = self.stream_unit_count + 1;
+        transition true { true -> unit(index + 1) }
+    }
+    machine done() { self.status = OmegaParserStatus::Complete; }
+    machine invalid_source_set() {
+        self.status = OmegaParserStatus::Incomplete;
+        self.incomplete_start = 0;
+        self.incomplete_end = 0;
+    }
+}
+
+// Demand discovery and the following parse share one immutable source view.
+// Keep this evidence on the call stack. Direct parses, retries and individual
+// slices always perform their own lexical preflight.
+data OmegaUnitPreflight {
+    case Required;
+    case DemandedUnitsAccepted;
+}
+
+machine OmegaParser::parse_set(@mutable self, source: @[u8]) {
+    self.parse_unit_set(source, 0, OmegaUnitPreflight::Required);
+}
+
+// A Build resolves Product designators against declarations. Inline provider
+// bodies still establish their forwarding contracts. Ordinary Product bodies
+// own no Build choices and are read in full when the compiler checks the Product.
+machine OmegaParser::parse_build_designators(@mutable self, source: @[u8]) {
+    self.parse_demanded_designators(source, OmegaUnitPreflight::Required);
+}
+
+machine OmegaParser::parse_demanded_designators(@mutable self, source: @[u8], preflight: OmegaUnitPreflight) {
+    self.parse_unit_set(source, 1, preflight);
+    self.defer_free_bodies = 0;
+}
+
+machine OmegaParser::begin_unit_set(@mutable self, defer_free_bodies: i32) {
+    self.defer_free_bodies = defer_free_bodies;
+    self.streaming = 0;
+    self.reset_syntax();
+    self.build_type_pool_active = defer_free_bodies;
+}
+
+machine OmegaParser::parse_unit_set(@mutable self, source: @[u8], defer_free_bodies: i32,
+    preflight: OmegaUnitPreflight) {
+    transition self.admit_unit_set(source, defer_free_bodies) {
+        1 -> self.parse_valid_units(source, preflight)
+        _ -> self.reject_unit_set()
+    }
+}
+
+// Build the package links and check every unit extent before demand or
+// parsing. A new invocation always starts with the new source inventory.
+machine OmegaParser::admit_unit_set(@mutable self, source: @[u8], defer_free_bodies: i32) -> i32 {
+    self.begin_unit_set(defer_free_bodies);
+    return self.sources.valid(source);
+}
+
+machine OmegaParser::reject_unit_set(@mutable self) {
+    self.status = OmegaParserStatus::Incomplete;
+    self.incomplete_start = 0;
+    self.incomplete_end = 0;
+}
+
+machine OmegaParser::record_build_start(@mutable self, index: i32) {
+    self.build_file_starts[index].imports = self.use_count;
+    self.build_file_starts[index].machines = self.machine_count;
+    self.build_file_starts[index].traits = self.ordinary_trait_count;
+    self.build_file_starts[index].records = self.data_count;
+    self.build_file_starts[index].constants = self.const_count;
+    self.build_file_starts[index].aliases = self.type_alias_count;
+    self.build_file_starts[index].services = self.boundary_trait_count;
+    self.build_file_starts[index].primitives = self.boundary_machine_count;
+    self.build_file_starts[index].implementations = self.implementation_count;
+    self.build_file_starts[index].domains = self.domain_count;
+}
+
+machine OmegaParser::parse_included_unit(@mutable self, source: @[u8], index: i32, preflight: OmegaUnitPreflight) {
+    self.unit_index = index;
+    self.retain_unit_namespace(source, index, self.sources.units[index].path);
+    transition self.status {
+        OmegaParserStatus::Complete -> declarations()
+        _ -> {}
+    }
+    machine declarations() {
+        self.append_demanded_unit(source[0..self.sources.units[index].end],
+            self.sources.units[index].start, preflight);
+    }
+}
+
+machine OmegaParser::parse_valid_units(@mutable self, source: @[u8], preflight: OmegaUnitPreflight) {
+    transition true { true -> unit(0) }
+    machine unit(index: i32) {
+        transition self.defer_free_bodies { 1 -> record_start(index) _ -> available(index) }
+    }
+    // Include skipped units as empty ranges. The closing row also marks
+    // the first import available to the separately appended Build file.
+    machine record_start(index: i32) {
+        self.record_build_start(index);
+        transition true { true -> available(index) }
+    }
+    machine available(index: i32) {
+        transition index < self.sources.unit_count {
+            true -> unit_demanded(index)
+            _ -> done()
+        }
+    }
+    machine unit_demanded(index: i32) {
+        transition self.sources.unit_included(index) {
+            1 -> parse_unit(index)
+            _ -> unit(index + 1)
+        }
+    }
+    machine parse_unit(index: i32) {
+        self.parse_included_unit(source, index, preflight);
+        transition self.status {
+            OmegaParserStatus::Complete -> parsed(index)
+            _ -> {}
+        }
+    }
+    machine parsed(index: i32) {
+        transition self.defer_free_bodies {
+            1 -> release_designator_roots(index)
+            _ -> unit(index + 1)
+        }
+    }
+    // Build lookup keeps the typed declarations, imports and their source
+    // identities. Only the appended Build file needs an ordered root list.
+    // Ordinary Product parsing retains its entire list for admission.
+    machine release_designator_roots(index: i32) {
+        self.root_count = 0;
+        transition true { true -> unit(index + 1) }
+    }
+    machine done() {
+        self.build_file_count = self.defer_free_bodies * self.sources.unit_count;
+        self.status = OmegaParserStatus::Complete;
+    }
+}
+
+// The request supplies the complete logical filename. Directory components
+// identify a file and never enter its source name table.
+machine OmegaParser::retain_unit_namespace(@mutable self, source: @[u8], index: i32,
+    path: OmegaRelativeSpan) {
+    self.sources.units[index].is_core_assembly_model = (self.sources.packages[self.sources.units[index].package].role == 1) &&
+        (self.scan.span_equals(source, path.start, path.end, "hardware/assembly_model.omg") == 1);
+    self.status = OmegaParserStatus::Complete;
+    transition path.start == path.end {
+        true -> {}
+        _ -> scan(path.start, path.start)
+    }
+    machine scan(start: i32, cursor: i32) {
+        transition cursor < path.end {
+            true -> byte(start, cursor, source[cursor])
+            _ -> basename(start)
+        }
+    }
+    machine byte(start: i32, cursor: i32, value: i32) {
+        transition value == '/' {
+            true -> directory(start, cursor)
+            _ -> ordinary(start, cursor, value)
+        }
+    }
+    machine ordinary(start: i32, cursor: i32, value: i32) {
+        transition (value == 0) || (value == '\\') {
+            true -> invalid(cursor, cursor + 1)
+            _ -> scan(start, cursor + 1)
+        }
+    }
+    machine directory(start: i32, end: i32) {
+        transition (end == start) || (self.scan.span_equals(source, start, end, ".") == 1) ||
+            (self.scan.span_equals(source, start, end, "..") == 1) {
+            true -> invalid(start, end)
+            _ -> scan(end + 1, end + 1)
+        }
+    }
+    machine basename(start: i32) {
+        transition (start == path.end) || (self.scan.span_equals(source, start, path.end, ".") == 1) ||
+            (self.scan.span_equals(source, start, path.end, "..") == 1) {
+            true -> invalid(start, path.end)
+            _ -> {}
+        }
+    }
+    machine invalid(start: i32, end: i32) {
+        self.status = OmegaParserStatus::SyntaxFailure;
+        self.diagnostic_code = OmegaParseDiagnosticCode::InvalidSourcePath;
+        self.diagnostic_start = start;
+        self.diagnostic_end = end;
+    }
+
+}
+
+// The short and applied spellings select the same unqualified atomic
+// residents. Neither arbitrary integer widths nor signed 128 are admitted.
+machine OmegaParser::atomic_shorthand(@mutable self, source: @[u8], start: i32, end: i32) -> i32 {
+    transition (end > start + 6) && (self.scan.span_equals(source, start, start + 6, "Atomic") == 1) {
+        true -> self.atomic_resident(source, start + 6, end, 1)
+        _ -> 0
+    }
+}
+
+machine OmegaParser::atomic_resident(@mutable self, source: @[u8], start: i32, end: i32, short: i32) -> i32 {
+    transition short {
+        1 -> spelling('U', 'I', "Bool")
+        _ -> spelling('u', 'i', "bool8")
+    }
+    machine spelling(unsigned: i32, signed: i32, boolean: @[u8]) {
+        transition (start < end) && ((source[start] == unsigned) || (source[start] == signed)) {
+            true -> width(start + 1, source[start] == unsigned)
+            _ -> self.scan.span_equals(source, start, end, boolean)
+        }
+    }
+    machine width(at: i32, unsigned: i32) {
+        return (self.scan.span_equals(source, at, end, "8") == 1) ||
+            (self.scan.span_equals(source, at, end, "16") == 1) ||
+            (self.scan.span_equals(source, at, end, "32") == 1) ||
+            (self.scan.span_equals(source, at, end, "64") == 1) ||
+            ((unsigned == 1) && (self.scan.span_equals(source, at, end, "128") == 1));
+    }
+}
+
+// Type declarations cannot redefine builtin types. The integer family
+// includes bare i/u and every decimal width, even an unsupported width.
+machine OmegaParser::reserved_namespace(@mutable self, source: @[u8], start: i32, end: i32) -> i32 {
+    transition (source[start] == 'i') || (source[start] == 'u') {
+        true -> digits(start + 1)
+        _ -> fixed()
+    }
+    machine digits(cursor: i32) {
+        transition cursor < end {
+            true -> digit(cursor, source[cursor])
+            _ -> 1
+        }
+    }
+    machine digit(cursor: i32, byte: i32) {
+        transition (byte >= '0') && (byte <= '9') {
+            true -> digits(cursor + 1)
+            _ -> 0
+        }
+    }
+    machine fixed() {
+        transition (self.scan.span_equals(source, start, end, "self") == 1) ||
+            (self.scan.span_equals(source, start, end, "bool8") == 1) ||
+            (self.scan.span_equals(source, start, end, "address") == 1) ||
+            (self.scan.span_equals(source, start, end, "f32") == 1) ||
+            (self.scan.span_equals(source, start, end, "f64") == 1) ||
+            (self.scan.span_equals(source, start, end, "Slice") == 1) ||
+            (self.scan.span_equals(source, start, end, "SyscallResult") == 1) ||
+            (self.scan.span_equals(source, start, end, "Terminal") == 1) ||
+            (self.scan.span_equals(source, start, end, "UInt") == 1) ||
+            (self.scan.span_equals(source, start, end, "Int") == 1) ||
+            (self.scan.span_equals(source, start, end, "Atomic") == 1) ||
+            (self.atomic_shorthand(source, start, end) == 1) {
+            true -> 1
+            _ -> 0
+        }
+    }
+}
+
+// Keep the first scoped data type so construction can report the source
+// obligation when data specialization or stored-loan evidence is required.
+machine OmegaParser::mark_data_scope(@mutable self, coordinate: i32) {
+    transition self.first_scoped_data_type < 0 {
+        true -> mark()
+        _ -> {}
+    }
+    machine mark() { self.first_scoped_data_type = coordinate; }
+}
+
+// Keep the ordinary per-file type budget when a Build holds earlier files'
+// signatures. Only Build lookups retain the additional source-anchored rows.
+machine OmegaParser::type_rows_fit(@mutable self, needed: i32) -> i32 {
+    return (needed >= 0) && (needed <= 16384) &&
+        (self.type_reference_count - self.unit_first_type_reference <= 16384 - needed) &&
+        (self.type_reference_count <= 524288 - needed);
+}
+
+// Import discovery can run on an empty parser before the first syntax reset.
+// Only a retained file gets the larger budget. Build lookup also retains
+// earlier paths, so every append must fit the shared arena independently.
+machine OmegaParser::path_rows_fit(@mutable self, needed: i32) -> i32 {
+    return (needed >= 0) && (needed <= 16384) &&
+        (((self.body_row_limit > 16384) && (self.member_count <= 32768 - needed)) ||
+         (self.member_count - self.unit_first_path_member <= 16384 - needed)) &&
+        (self.member_count <= 131072 - needed);
+}
+
+// A field and a case each consume one shared member row and one row in
+// their own table. Each table therefore covers the entire Build pool.
+machine OmegaParser::data_member_fits(@mutable self) -> i32 {
+    return (self.data_member_count - self.unit_first_data_member < 16384) &&
+        (self.data_member_count < 65536);
+}
+
+machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) {
+    self.append_demanded_unit(source, unit_start, OmegaUnitPreflight::Required);
+}
+
+machine OmegaParser::append_demanded_unit(@mutable self, source: @[u8], unit_start: i32,
+    preflight: OmegaUnitPreflight) {
+    self.unit_first_type_reference = self.build_type_pool_active * self.type_reference_count;
+    self.unit_first_requirement = self.build_type_pool_active * self.requirement_count;
+    self.unit_first_path_member = self.build_type_pool_active * self.member_count;
+    self.unit_first_machine_state = self.build_type_pool_active * self.machine_state_count;
+    self.unit_first_data_declaration = self.build_type_pool_active * (self.data_count + self.type_alias_count);
+    self.unit_first_data_member = self.build_type_pool_active * self.data_member_count;
+    self.cursor = unit_start;
+    self.item_start = unit_start;
+    self.parsing_const = 0;
+    self.parsing_math_let = 0;
+    self.parsing_instruction_effect = 0;
+    self.first_member = 0;
+    self.data_name_start = 0;
+    self.data_name_end = 0;
+    self.data_first_member = 0;
+    self.data_first_field = 0;
+    self.data_first_case = 0;
+    self.data_first_requirement = 0;
+    self.requirement_start = 0;
+    self.requirement_owner = OmegaRequirementOwner::Data;
+    self.data_is_public = 0;
+    self.data_is_opaque = 0;
+    self.data_multiplicity = OmegaDataMultiplicity::Affine;
+    self.type_subject_start = 0;
+    self.type_subject_name_start = 0;
+    self.type_subject_name_end = 0;
+    self.type_consumer = OmegaTypeConsumer::DirectDataField;
+    self.type_name_start = 0;
+    self.type_name_end = 0;
+    self.type_end = 0;
+    self.type_constraint_depth = -1;
+    self.type_last_domain = -1;
+    self.type_domain_name_start = 0;
+    self.type_domain_name_end = 0;
+    self.type_domain_carrier_end = 0;
+    self.type_domain_member_start = 0;
+    self.type_root = 0;
+    self.type_array_first = 0;
+    self.reference_stack_size = 0;
+    self.nested_type_depth = 0;
+    self.applied_type = -1;
+    self.type_array_frame_count = 0;
+    self.type_array_depth = 0;
+    self.type_required_nodes = 0;
+    self.type_array_emit_index = 0;
+    self.case_start = 0;
+    self.case_keyword.start = 0;
+    self.case_keyword.end = 0;
+    self.case_name_start = 0;
+    self.case_name_end = 0;
+    self.case_body_end = 0;
+    self.case_first_payload_field = 0;
+    self.machine_first_state = 0;
+    self.machine_member_scope = -1;
+    self.machine_first_clause = 0;
+    self.state_first_parameter = 0;
+    self.state_first_requirement = 0;
+    self.state_block_bound = -1;
+    self.crash_guard_first = 0;
+    self.state_may_diverge = 0;
+    self.state_has_terminates = 0;
+    self.machine_parameter_has_more = 0;
+    self.machine_path_member_count = 0;
+    self.machine_is_public = 0;
+    self.machine_has_target = 0;
+    self.machine_target_start = 0;
+    self.machine_target_end = 0;
+    self.state_has_return_type = 0;
+    self.state_return_type = 0;
+    self.state_first_statement = 0;
+    self.state_has_body_syntax = 0;
+    self.state_is_explicit = 0;
+    self.state_name_start = 0;
+    self.state_name_end = 0;
+    self.machine_clause_first_member = 0;
+    self.machine_clause_first_view_member = 0;
+    self.machine_clause_subject_member_count = 0;
+    self.machine_clause_start = 0;
+    self.satisfies_trait_start = 0;
+    self.satisfies_trait_end = 0;
+    self.satisfies_trait_type = -1;
+    self.machine_is_bodyless = 0;
+    self.machine_parameter_is_const = 0;
+    self.machine_parameter_is_mutable = 0;
+    self.machine_parameter_has_binding_reference = 0;
+    self.machine_parameter_binding_access = OmegaReferenceAccess::Shared;
+    self.type_base_kind = OmegaTypeBaseKind::Named;
+    self.type_has_reference = 0;
+    self.type_reference_prefix.access = OmegaReferenceAccess::Shared;
+    self.type_reference_prefix.is_exclusive = 0;
+    self.type_reference_prefix.has_lifetime = 0;
+    self.type_reference_prefix.lifetime_start = 0;
+    self.type_reference_prefix.lifetime_end = 0;
+    self.statement_start = 0;
+    self.statement_first_path_member = 0;
+    self.statement_path_member_count = 0;
+    self.statement_name_member_count = 0;
+    self.local_pattern_phase = OmegaLocalPatternPhase::Outside;
+    self.statement_starts_at_self = 0;
+    self.call_owner_type = -1;
+    self.call_first_machine_argument = 0;
+    self.call_machine_argument_count = 0;
+    self.call_first_argument = 0;
+    self.call_context = OmegaCallParseContext::Statement;
+    self.call_end = 0;
+    self.call_result_consumer = OmegaExpressionConsumer::CallArgument;
+    self.call_first_path_member = 0;
+    self.call_path_member_count = 0;
+    self.call_starts_at_self = 0;
+    self.call_name_member_count = 0;
+    self.call_start = 0;
+    self.pending_callee = -1;
+    self.call_acknowledgements = 0;
+    self.call_has_receiver = 0;
+    self.call_receiver_expression = 0;
+
+    self.argument_first_path_member = 0;
+    self.argument_path_member_count = 0;
+    self.argument_starts_at_self = 0;
+    self.argument_name_member_count = 0;
+    self.argument_path_kind = OmegaPathExpressionKind::Name;
+    self.expression_consumer = OmegaExpressionConsumer::CallArgument;
+    self.expression_result = 0;
+    self.expression_result_start = 0;
+    self.expression_end = 0;
+    self.assignment_target_expression = 0;
+    self.assignment_value_expression = 0;
+    self.indexed_base_expression = 0;
+    self.indexed_index_expression = 0;
+    self.indexed_result_consumer = OmegaExpressionConsumer::LocalDataInitialValue;
+    self.indexed_pending_consumer = OmegaExpressionConsumer::LocalDataInitialValue;
+    self.indexed_start = 0;
+    self.indexed_range_has_start = 0;
+    self.indexed_range_start_expression = 0;
+    self.indexed_range_has_end = 0;
+    self.indexed_range_end_expression = 0;
+    self.indexed_range_end_inclusive = 0;
+    self.indexed_range_parsing_end = 0;
+    self.indexed_range_operator_start = 0;
+    self.indexed_range_operator_end = 0;
+    self.local_data_start = 0;
+    self.local_data_name_start = 0;
+    self.local_data_name_end = 0;
+    self.local_data_is_mutable = 0;
+    self.local_data_type_reference = 0;
+    self.local_data_has_initial_value = 0;
+    self.local_data_initial_value = 0;
+    self.local_data_end = 0;
+    self.cast_value_expression = 0;
+    self.cast_result_consumer = OmegaExpressionConsumer::AssignmentValue;
+    self.cast_start = 0;
+    self.cast_type_reference = 0;
+    self.cast_kind = OmegaCastKind::Carrier;
+    self.cast_first_entry = 0;
+    self.cast_after_carrier = 0;
+    self.cast_domain_start = 0;
+    self.cast_domain_end = 0;
+    self.cast_domain_application = -1;
+    self.cast_end = 0;
+    self.struct_literal_frame_count = 0;
+    self.pending_struct_field_count = 0;
+    self.struct_literal_pending_head = -1;
+    self.struct_literal_pending_tail = -1;
+    self.suspended_continuation = 0;
+    self.struct_literal_consumer = OmegaExpressionConsumer::CallArgument;
+    self.struct_literal_first_type_member = 0;
+    self.struct_literal_type_member_count = 0;
+    self.struct_literal_first_field = 0;
+    self.struct_literal_start = 0;
+    self.struct_literal_owner_type = -1;
+    self.struct_literal_pending_owner_type = -1;
+    self.struct_literal_pending_start = 0;
+    self.struct_field_name_start = 0;
+    self.struct_field_name_end = 0;
+    self.struct_field_value = 0;
+    self.struct_field_value_end = 0;
+    self.transition_has_subject = 0;
+    self.transition_subject_expression = 0;
+    self.transition_guard_condition = -1;
+    self.transition_reading_arm_guard = 0;
+    self.transition_guard.kind = OmegaTransitionGuardKind::Always;
+    self.transition_saved_guard = self.transition_guard;
+    self.transition_guard.boolean = 0;
+    self.transition_guard.start = 0;
+    self.transition_guard.end = 0;
+    self.transition_guard.first_path_member = 0;
+    self.transition_guard.path_member_count = 0;
+    self.transition_guard.first_pattern_field = 0;
+    self.transition_guard.pattern_field_count = 0;
+    self.transition_guard.has_rest = 0;
+    self.transition_pattern_member_start = 0;
+    self.transition_pattern_member_end = 0;
+    self.transition_pattern_member = 0;
+    self.transition_pattern_value_expression = 0;
+    self.transition_arrow_start = 0;
+    self.transition_arrow_end = 0;
+    self.transition_target_kind = OmegaTransitionTargetKind::Machine;
+    self.transition_result_expression = 0;
+    self.transition_target_start = 0;
+    self.transition_acknowledgements = 0;
+    self.transition_target_end = 0;
+    self.transition_first_argument = 0;
+    self.expression_frame_value_count = 0;
+    self.expression_frame_operator_count = 0;
+    self.expression_group_count = 0;
+    self.expression_prefix_count = 0;
+    self.indexed_expression_frame_count = 0;
+    self.expression_pending_operator = OmegaBinaryOperatorKind::Add;
+    self.expression_pending_precedence = 0;
+    self.expression_pending_operator_start = 0;
+    self.expression_pending_operator_end = 0;
+    self.membership_domain_active = 0;
+    self.membership_domain_application = -1;
+    self.membership_domain_end = 0;
+    self.match_depth = 0;
+    self.active_arm_scope = -1;
+    self.transition_arm_depth = 0;
+    self.pending_transition_match = 0;
+    self.status = OmegaParserStatus::Parsing;
+    self.diagnostic_code = OmegaParseDiagnosticCode::None;
+    self.diagnostic_start = 0;
+    self.diagnostic_end = 0;
+    self.incomplete_start = 0;
+    self.incomplete_end = 0;
+    self.resource = OmegaParserResource::None;
+    self.resource_limit = 0;
+    self.resource_requested = 0;
+    transition preflight {
+        OmegaUnitPreflight::DemandedUnitsAccepted -> accepted()
+        _ -> validate()
+    }
+    machine accepted() {
+        self.scan.reset(source.len - unit_start);
+        transition true { true -> grammar() }
+    }
+    machine validate() {
+        let lexer: OmegaLexScan = self.scan;
+        lexer.validate_lexical(source[unit_start..source.len]);
+        self.scan = lexer;
+        transition self.scan.accepted {
+            1 -> grammar()
+            _ -> lexical_failure()
+        }
+    }
+    machine grammar() { self.read_unit_grammar(source, OmegaGrammarGoal::SourceUnit); }
+    machine lexical_failure() {
+        transition self.scan.internal_failure {
+            1 -> internal()
+            _ -> lexical_rejection()
+        }
+    }
+    machine internal() { self.status = OmegaParserStatus::InternalFailure; }
+    machine lexical_rejection() {
+        self.status = OmegaParserStatus::LexicalFailure;
+        self.diagnostic_start = unit_start + self.scan.diagnostic_start;
+        self.diagnostic_end = unit_start + self.scan.diagnostic_end;
+    }
+}
+

@@ -1,0 +1,784 @@
+// Alpha code uses r0 for a scalar result and r1 only as an address scratch.
+// Direct cells occupy one absolute window above the downward-growing stack
+// (origin 0x10000000) and the tape. Its end 0x60000000 fits a positive i32.
+machine omega_storage_base() -> i32 { return 536870912; }
+machine omega_direct_capacity() -> i32 { return 1073741824; }
+
+// Invocation offsets are relative to Alpha register 199. Only the offset
+// and frame extent must fit an i32. The VM adds the base at word width.
+// Leave room for the +7 when rounding a packed array to whole words.
+machine omega_layout_limit() -> i32 { return 2147483640; }
+
+// During emission a record, fixed array or slice is represented by an
+// address. A scalar or thin reference travels in the register itself.
+machine omega_value_is_indirect(kind: i32) -> i32 {
+    return ((kind >= 1000000) && (kind < 4000000)) || (omega_slice_element(kind) > 0) || (omega_is_wide_int(kind) == 1);
+}
+
+// Direct cells occupy [omega_storage_base(), base + omega_direct_capacity()).
+// Every checked binding owns a bounded private arena region. Scalar cells
+// load their word; aggregate values are represented during emission by the
+// address of established copyable backing and copied at each value boundary.
+machine OmegaScalarCompiler::emit_value_load(@mutable self, cell: i32) -> i32 {
+    transition self.emit_cell_address(0, self.cell_address(cell)) {
+        1 -> value()
+        _ -> 0
+    }
+    machine value() {
+        transition omega_value_is_indirect(self.cell_types[cell]) {
+            true -> 1
+            _ -> self.tape.emit_rr(10, 0, 0)
+        }
+    }
+}
+// Address capture uses one word, even when this expression's eventual value fills a record.
+machine OmegaScalarCompiler::emit_save_address(@mutable self, cell: i32) -> i32 {
+    return (self.emit_cell_address(1, self.cell_address(cell)) == 1) &&
+        (self.tape.emit_rr(11, 1, 0) == 1);
+}
+machine OmegaScalarCompiler::emit_restore_address(@mutable self, cell: i32) -> i32 {
+    return (self.emit_cell_address(0, self.cell_address(cell)) == 1) &&
+        (self.tape.emit_rr(10, 0, 0) == 1);
+}
+machine OmegaScalarCompiler::emit_value_store(@mutable self, cell: i32) -> i32 {
+    transition self.emit_cell_address(1, self.cell_address(cell)) {
+        1 -> self.emit_store_at(self.cell_types[cell], self.cell_sizes[cell])
+        _ -> 0
+    }
+}
+// Values retain checked words, places or copy-record backing until their next boundary.
+machine OmegaScalarCompiler::emit_value(@mutable self, expression: i32) -> i32 {
+    transition self.value_kinds[expression] {
+        OmegaCheckedValueKind::Literal -> self.tape.emit_imm(0, self.value_payloads[expression], 0)
+        OmegaCheckedValueKind::Wide128Literal -> self.emit_wide128_literal(expression)
+        OmegaCheckedValueKind::Wide128Cast -> self.emit_wide128_cast(expression)
+        OmegaCheckedValueKind::Wide128Binary -> self.emit_wide128_binary(expression)
+        OmegaCheckedValueKind::Wide128Unary -> self.emit_wide128_unary(expression)
+        OmegaCheckedValueKind::Wide128Comparison -> self.emit_wide128_comparison(expression)
+        OmegaCheckedValueKind::WideLiteral -> self.tape.emit_imm(0,
+            self.value_payloads[expression], self.wide_literal_highs[expression])
+        OmegaCheckedValueKind::NegativeI32Literal -> self.tape.emit_imm(0, self.value_payloads[expression], -1)
+        OmegaCheckedValueKind::NullaryCase -> self.emit_case_value(expression)
+        OmegaCheckedValueKind::CaseMembership -> self.emit_case_membership(
+            self.parser.expressions[expression].payload0, self.value_payloads[expression])
+        OmegaCheckedValueKind::CaseLiteral -> self.emit_record_literal(expression)
+        OmegaCheckedValueKind::Call -> call(self.parser.call_expressions[self.parser.expressions[expression].payload0])
+        OmegaCheckedValueKind::BooleanBinary -> self.emit_boolean_binary(expression,
+            self.parser.binary_expressions[self.value_payloads[expression]], 0, OmegaBooleanDestination::Value)
+        OmegaCheckedValueKind::ProcessTerminal -> self.emit_process_terminal(self.value_payloads[expression])
+        OmegaCheckedValueKind::NullarySumComparison -> self.emit_nullary_sum_comparison(expression,
+            self.parser.binary_expressions[self.value_payloads[expression]])
+        OmegaCheckedValueKind::SignedComparison -> self.emit_boolean_binary(expression,
+            self.parser.binary_expressions[self.value_payloads[expression]], 1, OmegaBooleanDestination::Value)
+        OmegaCheckedValueKind::LogicalNot -> logical_not()
+        OmegaCheckedValueKind::UnsignedComplement -> complement()
+        OmegaCheckedValueKind::SignedNegation -> signed_negate()
+        OmegaCheckedValueKind::RepresentationCast -> self.emit_value(self.value_payloads[expression])
+        OmegaCheckedValueKind::Place -> self.emit_place_value(expression)
+        OmegaCheckedValueKind::Borrow -> self.emit_place_address(self.value_payloads[expression])
+        OmegaCheckedValueKind::ConstantBorrow -> self.emit_constant_address(self.value_payloads[expression])
+        OmegaCheckedValueKind::ArrayLiteral -> self.emit_array_literal(expression)
+        OmegaCheckedValueKind::RecordLiteral -> self.emit_record_literal(expression)
+        OmegaCheckedValueKind::IndexedRead -> self.emit_place_value(expression)
+        OmegaCheckedValueKind::ProjectedRead -> member(self.value_payloads[expression])
+        OmegaCheckedValueKind::ForwardedReference -> self.emit_value_load(self.value_payloads[expression])
+        OmegaCheckedValueKind::ConstantArray -> self.emit_constant_address(self.value_payloads[expression])
+        OmegaCheckedValueKind::ConstantElement -> self.emit_constant_element(expression)
+        OmegaCheckedValueKind::ConstantField -> self.emit_constant_field(expression)
+        OmegaCheckedValueKind::QuotedBytes -> self.tape.emit_imm(0, self.value_payloads[self.quoted_byte_row(expression)], 0)
+        OmegaCheckedValueKind::QuotedBytesArray -> self.emit_quoted_bytes_array(expression)
+        OmegaCheckedValueKind::SliceRange -> self.emit_slice_range(expression)
+        OmegaCheckedValueKind::SliceSubrange -> self.emit_slice_subrange(expression)
+        OmegaCheckedValueKind::SliceRead -> self.emit_slice_read(expression)
+        OmegaCheckedValueKind::LowBits -> self.emit_low_bits(expression)
+        OmegaCheckedValueKind::ExactSubtraction -> word(self.parser.binary_expressions[self.value_payloads[expression]])
+        OmegaCheckedValueKind::ExactSignedArithmetic -> word(self.parser.binary_expressions[self.value_payloads[expression]])
+        OmegaCheckedValueKind::ExactWordArithmetic -> word(self.parser.binary_expressions[self.parser.expressions[expression].payload0])
+        OmegaCheckedValueKind::WidthBoundArithmetic -> word(self.parser.binary_expressions[self.parser.expressions[expression].payload0])
+        OmegaCheckedValueKind::WrappingArithmetic -> word(self.parser.binary_expressions[self.parser.expressions[expression].payload0])
+        OmegaCheckedValueKind::WrappingPrimitive -> self.emit_wrapping_primitive(expression,
+            self.parser.binary_expressions[self.parser.expressions[expression].payload0])
+        OmegaCheckedValueKind::SaturatingPrimitive -> self.emit_saturating_primitive(expression,
+            self.parser.binary_expressions[self.parser.expressions[expression].payload0])
+        OmegaCheckedValueKind::ExactAddition -> addition(self.parser.binary_expressions[self.value_payloads[expression]])
+        OmegaCheckedValueKind::TrappingArithmetic -> self.emit_trapping_arithmetic(expression,
+            self.parser.binary_expressions[self.value_payloads[expression]])
+        OmegaCheckedValueKind::CaseMatch -> self.emit_case_match(expression)
+        OmegaCheckedValueKind::CaseArmBody -> self.emit_case_arm_body(self.parser.expressions[expression])
+        OmegaCheckedValueKind::MatchExpr -> self.emit_match_expr(expression)
+        OmegaCheckedValueKind::JoinedMatchValue -> 1
+        OmegaCheckedValueKind::MatchPatternTest -> self.emit_match_pattern_test(expression)
+        OmegaCheckedValueKind::IoIntrinsic -> self.emit_io_intrinsic(expression, self.value_payloads[expression])
+        OmegaCheckedValueKind::WordOperation -> self.emit_word_operation(expression)
+        OmegaCheckedValueKind::ZeroValue -> self.emit_zero_value(expression)
+        _ -> self.tape.fail_internal(expression)
+    }
+    machine member(field: i32) {
+        transition self.value_kinds[self.parser.expressions[expression].payload0] {
+            OmegaCheckedValueKind::Unchecked -> self.emit_place_value(expression)
+            _ -> member_value(field)
+        }
+    }
+    machine member_value(field: i32) {
+        transition self.emit_value(self.parser.expressions[expression].payload0) {
+            1 -> member_offset(field, self.field_offsets[field])
+            _ -> 0
+        }
+    }
+    machine member_offset(field: i32, bytes: i32) {
+        transition bytes {
+            0 -> self.emit_address_value(self.field_types[field], self.field_extents[field])
+            _ -> member_add_offset(field, bytes)
+        }
+    }
+    machine member_add_offset(field: i32, bytes: i32) {
+        transition (self.tape.emit_imm(1, bytes, 0) == 1) &&
+            (self.tape.emit_rr(3, 0, 1) == 1) {
+            true -> self.emit_address_value(self.field_types[field], self.field_extents[field])
+            _ -> 0
+        }
+    }
+    machine call(call: OmegaCallExpressionSyntax) {
+        return self.emit_value_call(self.value_payloads[expression],
+            call.first_argument, call.argument_count);
+    }
+    machine word(row: OmegaBinaryExpressionSyntax) {
+        transition self.emit_word_operands(expression, row) {
+            1 -> word_operation(row.operator)
+            _ -> 0
+        }
+    }
+    machine word_operation(operator: OmegaBinaryOperatorKind) {
+        transition operator {
+            OmegaBinaryOperatorKind::Add -> self.tape.emit_rr(3, 0, 2)
+            OmegaBinaryOperatorKind::Subtract -> self.tape.emit_rr(4, 0, 2)
+            OmegaBinaryOperatorKind::Multiply -> self.tape.emit_rr(5, 0, 2)
+            OmegaBinaryOperatorKind::Divide -> self.tape.emit_rr(6, 0, 2)
+            OmegaBinaryOperatorKind::Modulo -> self.tape.emit_rr(7, 0, 2)
+            _ -> self.tape.fail_internal(expression)
+        }
+    }
+    machine addition(row: OmegaBinaryExpressionSyntax) {
+        let right: i32 = self.immutable_value_source(row.right);
+        transition self.value_kinds[right] {
+            OmegaCheckedValueKind::Literal -> addition_imm(row.left, right)
+            OmegaCheckedValueKind::WideLiteral -> addition_imm(row.left, right)
+            _ -> addition_left(row, self.immutable_value_source(row.left))
+        }
+    }
+    machine addition_left(row: OmegaBinaryExpressionSyntax, left: i32) {
+        transition self.value_kinds[left] {
+            OmegaCheckedValueKind::Literal -> addition_imm(row.right, left)
+            OmegaCheckedValueKind::WideLiteral -> addition_imm(row.right, left)
+            _ -> word(row)
+        }
+    }
+    machine addition_imm(base: i32, addend: i32) {
+        transition (self.emit_value(base) == 1) &&
+            (self.tape.emit_imm(1, self.value_payloads[addend], self.literal_upper_word(addend)) == 1) &&
+            (self.tape.emit_rr(3, 0, 1) == 1) {
+            true -> 1
+            _ -> 0
+        }
+    }
+    machine complement() {
+        transition self.emit_value(self.value_payloads[expression]) {
+            1 -> complement_mask(omega_unsigned_width(self.cell_types[294912 + expression]))
+            _ -> 0
+        }
+    }
+    // ~value is the all-ones value of this carrier minus the original value.
+    machine complement_mask(width: i32) {
+        transition width {
+            64 -> complement_from(-1, -1)
+            32 -> complement_from(-1, 0)
+            _ -> complement_from(omega_subword_ceiling(width), 0)
+        }
+    }
+    machine complement_from(low: i32, high: i32) {
+        return (self.tape.emit_imm(1, low, high) == 1) &&
+            (self.tape.emit_rr(4, 1, 0) == 1) && (self.tape.emit_rr(2, 0, 1) == 1);
+    }
+    machine signed_negate() {
+        // Alpha sign-extends all signed integers to 64 bits and the checker
+        // has already proved operand > MIN, so 0 - operand cannot overflow.
+        transition (self.emit_value(self.value_payloads[expression]) == 1) &&
+            (self.tape.emit_imm(1, 0, 0) == 1) &&
+            (self.tape.emit_rr(4, 1, 0) == 1) &&
+            (self.tape.emit_rr(2, 0, 1) == 1) {
+            true -> 1
+            _ -> 0
+        }
+    }
+    machine logical_not() {
+        // Checked Booleans are exactly 0 or 1, so negation is 1 - value.
+        transition (self.emit_value(self.value_payloads[expression]) == 1) &&
+            (self.tape.emit_imm(1, 1, 0) == 1) &&
+            (self.tape.emit_rr(4, 1, 0) == 1) &&
+            (self.tape.emit_rr(2, 0, 1) == 1) {
+            true -> 1
+            _ -> 0
+        }
+    }
+}
+
+// Branch to `next` when r0 != ordinal (zero ordinal needs only JNZ).
+machine OmegaScalarCompiler::emit_tag_mismatch_branch(@mutable self, ordinal: i32, next: i32) -> i32 {
+    transition ordinal {
+        0 -> self.tape.emit_rx_label(14, 0, next)
+        _ -> nonzero()
+    }
+    machine nonzero() {
+        return (self.tape.emit_imm(2, ordinal, 0) == 1) &&
+            (self.tape.emit_rr(4, 0, 2) == 1) &&
+            (self.tape.emit_rx_label(14, 0, next) == 1);
+    }
+}
+
+machine OmegaScalarCompiler::unwrap_rep_cast(@mutable self, expression: i32) -> i32 {
+    transition self.value_kinds[expression] {
+        OmegaCheckedValueKind::RepresentationCast -> self.unwrap_rep_cast(self.value_payloads[expression])
+        _ -> expression
+    }
+}
+
+// A simple place has no indexed base anywhere in its projection chain, so
+// emitting its scalar value uses only r0/r1/r199 and never clobbers r2.
+machine OmegaScalarCompiler::place_is_simple(@mutable self, expression: i32) -> i32 {
+    let row: OmegaExpressionSyntax = self.parser.expressions[expression];
+    transition row.kind {
+        OmegaExpressionKind::Indexed -> 0
+        OmegaExpressionKind::Projection -> self.place_is_simple(row.payload0)
+        _ -> 1
+    }
+}
+
+// A direct place lives at a compile-time constant offset in the current frame
+// (no indexing and no reference dereference).
+machine OmegaScalarCompiler::place_is_direct(@mutable self, expression: i32) -> i32 {
+    let row: OmegaExpressionSyntax = self.parser.expressions[expression];
+    transition row.kind {
+        OmegaExpressionKind::Indexed -> 0
+        OmegaExpressionKind::Projection -> self.place_is_direct(row.payload0)
+        _ -> self.place_indirect[expression] == 0
+    }
+}
+
+machine OmegaScalarCompiler::direct_place_offset(@mutable self, expression: i32) -> i32 {
+    let row: OmegaExpressionSyntax = self.parser.expressions[expression];
+    transition row.kind {
+        OmegaExpressionKind::Projection ->
+            self.direct_place_offset(row.payload0) + self.field_offsets[self.place_fields[expression]]
+        _ -> self.cell_address(self.place_roots[expression]) + self.place_offsets[expression]
+    }
+}
+
+// Evaluation order is shared by exact arithmetic, policy arithmetic and
+// comparisons. A nested call on the right cannot overwrite the left value,
+// while pure literal and simple-place right operands avoid frame spill/reload.
+machine OmegaScalarCompiler::emit_word_operands(
+    @mutable self, expression: i32, row: OmegaBinaryExpressionSyntax
+) -> i32 {
+    let right_leaf: i32 = self.unwrap_rep_cast(row.right);
+    transition self.value_kinds[right_leaf] {
+        OmegaCheckedValueKind::Literal -> literal_rhs(right_leaf, 0)
+        OmegaCheckedValueKind::WideLiteral -> literal_rhs(right_leaf, self.wide_literal_highs[right_leaf])
+        OmegaCheckedValueKind::NegativeI32Literal -> literal_rhs(right_leaf, -1)
+        OmegaCheckedValueKind::ForwardedReference -> simple_rhs(right_leaf)
+        OmegaCheckedValueKind::Place -> place_rhs(right_leaf)
+        _ -> spilled()
+    }
+    machine literal_rhs(leaf: i32, high: i32) {
+        return (self.emit_value(row.left) == 1) &&
+            (self.tape.emit_imm(2, self.value_payloads[leaf], high) == 1);
+    }
+    machine place_rhs(leaf: i32) {
+        transition self.place_is_simple(leaf) {
+            1 -> simple_rhs(leaf)
+            _ -> spilled()
+        }
+    }
+    machine simple_rhs(leaf: i32) {
+        return (self.emit_value(row.left) == 1) &&
+            (self.tape.emit_rr(2, 2, 0) == 1) &&
+            (self.emit_value(leaf) == 1) &&
+            (self.tape.emit_rr(2, 1, 0) == 1) &&
+            (self.tape.emit_rr(2, 0, 2) == 1) &&
+            (self.tape.emit_rr(2, 2, 1) == 1);
+    }
+    machine spilled() {
+        return (self.emit_value(row.left) == 1) &&
+            (self.emit_value_store(294912 + expression) == 1) &&
+            (self.emit_value(row.right) == 1) &&
+            (self.tape.emit_rr(2, 2, 0) == 1) &&
+            (self.emit_value_load(294912 + expression) == 1);
+    }
+}
+
+// Sum operands produce addresses, unlike scalar operands. Observe each tag
+// at its evaluation point; a right-side call can mutate the left place or
+// reuse a callee's result backing. Never retain that address as the value.
+machine OmegaScalarCompiler::emit_nullary_sum_comparison(
+    @mutable self, expression: i32, row: OmegaBinaryExpressionSyntax
+) -> i32 {
+    transition (self.emit_value(row.left) == 1) &&
+        (self.tape.emit_rr(10, 0, 0) == 1) &&
+        (self.emit_value_store(294912 + expression) == 1) &&
+        (self.emit_value(row.right) == 1) &&
+        (self.tape.emit_rr(10, 0, 0) == 1) &&
+        (self.tape.emit_rr(2, 2, 0) == 1) &&
+        (self.emit_value_load(294912 + expression) == 1) {
+        true -> compare()
+        _ -> 0
+    }
+    machine compare() {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Equal -> self.emit_comparison_result(16, 0, 2, 1)
+            OmegaBinaryOperatorKind::NotEqual -> self.emit_comparison_result(16, 0, 2, 0)
+            _ -> self.tape.fail_internal(expression)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::emit_case_membership(@mutable self, subject: i32, ordinal: i32) -> i32 {
+    transition (self.emit_value(subject) == 1) &&
+        (self.tape.emit_rr(10, 0, 0) == 1) && (self.tape.emit_imm(2, ordinal, 0) == 1) {
+        true -> self.emit_comparison_result(16, 0, 2, 1)
+        _ -> 0
+    }
+}
+
+machine OmegaScalarCompiler::emit_value_call(
+    @mutable self, target: i32, first_argument: i32, count: i32
+) -> i32 {
+    transition self.uninhabited_type(self.state_types[target]) {
+        // A no-return transfer stages the same checked arguments but has no
+        // return address or result. Calls to returning machines retain both.
+        1 -> self.emit_arguments(first_argument, count,
+            target, self.state_labels[target], OmegaInvocationKind::NonreturningCall)
+        _ -> self.emit_arguments(first_argument, count,
+            target, self.state_labels[target], OmegaInvocationKind::ReturningCall)
+    }
+}
+
+machine OmegaScalarCompiler::emit_unit_return(@mutable self) -> i32 {
+    transition (self.tape.emit_imm(0, 0, 0) == 1) && (self.tape.emit_ret() == 1) {
+        true -> 1
+        _ -> 0
+    }
+}
+
+machine OmegaScalarCompiler::emit_transition_target(@mutable self, row_index: i32) -> i32 {
+    let row: OmegaTransitionStatementSyntax = self.parser.transition_statements[row_index];
+    transition row.target_kind {
+        OmegaTransitionTargetKind::Result -> result(row.result_expression)
+        OmegaTransitionTargetKind::Machine -> target(row, self.transition_targets[row_index])
+        OmegaTransitionTargetKind::Block{first, end} -> self.emit_transition_body(first, end)
+        OmegaTransitionTargetKind::Terminal -> self.emit_unit_return()
+    }
+    machine result(expression: i32) {
+        let done: i32 = self.value_transition_done;
+        self.value_transition_done = -1;
+        let emitted: i32 = self.emit_value(expression);
+        self.value_transition_done = done;
+        transition emitted {
+            1 -> finish_result(done)
+            _ -> 0
+        }
+    }
+    machine finish_result(done: i32) {
+        transition done >= 0 {
+            true -> self.tape.emit_jump_label(12, done)
+            _ -> self.tape.emit_ret()
+        }
+    }
+    machine target(row: OmegaTransitionStatementSyntax, target: i32) {
+        transition self.transition_retains_caller[row_index] {
+            1 -> preserve(row, target)
+            _ -> self.emit_arguments(row.first_argument, row.argument_count,
+                target, self.state_labels[target], OmegaInvocationKind::Transfer)
+        }
+    }
+    machine preserve(row: OmegaTransitionStatementSyntax, target: i32) {
+        return (self.emit_arguments(row.first_argument, row.argument_count, target,
+            self.state_labels[target], OmegaInvocationKind::ReturningCall) == 1) && (self.tape.emit_ret() == 1);
+    }
+}
+
+// Sum patterns retain exact declaration identity. Coverage is checked
+// for every case after all arm targets finish so nested transitions on the
+// same sum declaration cannot clobber outer coverage marks.
+machine OmegaScalarCompiler::check_case_transition(
+    @mutable self, source: @[u8], owner: i32, state_index: i32,
+    first: i32, last: i32, declaration: i32
+) -> i32 {
+    let subject: i32 = self.parser.transition_statements[self.parser.statements[
+        self.parser.machine_states[self.local_state_row(state_index)].first_statement + first].item_index].subject;
+    transition self.check_case_subject(source, owner, state_index, first, subject, 1000000 + declaration) {
+        1 -> arm(first, 0)
+        _ -> 0
+    }
+    machine arm(cursor: i32, wildcard: i32) {
+        transition cursor < last {
+            true -> row(cursor, wildcard, self.parser.statements[
+                self.parser.machine_states[self.local_state_row(state_index)].first_statement + cursor].item_index)
+            _ -> coverage(wildcard)
+        }
+    }
+    machine row(cursor: i32, wildcard: i32, row_index: i32) {
+        let row: OmegaTransitionStatementSyntax = self.parser.transition_statements[row_index];
+        transition row.guard.kind {
+            OmegaTransitionGuardKind::Always -> always_arm(cursor, wildcard, row_index)
+            OmegaTransitionGuardKind::Path -> path(cursor, wildcard, row_index, row)
+            OmegaTransitionGuardKind::Destructure -> path(cursor, wildcard, row_index, row)
+            _ -> unsupported(row.guard.start)
+        }
+    }
+    machine always_arm(cursor: i32, wildcard: i32, row_index: i32) {
+        self.case_guard_ordinals[row_index] = -1;
+        let gcond: i32 = self.parser.transition_statements[row_index].guard_condition;
+        transition gcond >= 0 {
+            true -> arm_guard(cursor, wildcard, row_index, self.pattern_scope, gcond)
+            _ -> target(cursor, 1, row_index, self.pattern_scope)
+        }
+    }
+    machine path(cursor: i32, wildcard: i32, row_index: i32, row: OmegaTransitionStatementSyntax) {
+        let outer_scope: i32 = self.pattern_scope;
+        let slot: i32 = self.check_named_case(source, state_index, first, row.subject, declaration, row.guard);
+        transition slot >= 0 { true -> retain(cursor, wildcard, row_index, slot, outer_scope) _ -> 0 }
+    }
+    machine retain(cursor: i32, wildcard: i32, row_index: i32, slot: i32, outer_scope: i32) {
+        self.case_guard_ordinals[row_index] = slot - self.parser.data_items[declaration].first_case;
+        let gcond: i32 = self.parser.transition_statements[row_index].guard_condition;
+        transition gcond >= 0 {
+            true -> arm_guard(cursor, wildcard, row_index, outer_scope, gcond)
+            _ -> target(cursor, wildcard, row_index, outer_scope)
+        }
+    }
+    machine arm_guard(cursor: i32, wildcard: i32, row_index: i32, outer_scope: i32, gcond: i32) {
+        transition self.check_value(source, owner, state_index, first, gcond, 1) {
+            1 -> target_guarded(cursor, wildcard, row_index, outer_scope, gcond)
+            _ -> arm_guard_fail(outer_scope)
+        }
+    }
+    machine arm_guard_fail(outer_scope: i32) {
+        self.pattern_scope = outer_scope;
+        return 0;
+    }
+    machine target_guarded(cursor: i32, wildcard: i32, row_index: i32, outer_scope: i32, gcond: i32) {
+        let outer_fact: OmegaBranchFact = self.value_guard;
+        self.enter_branch_outcome(state_index, gcond, 1, 0);
+        let checked: i32 = self.check_transition_target(source, owner, state_index, first, row_index);
+        self.restore_branch_scope(outer_fact);
+        self.pattern_scope = outer_scope;
+        transition checked {
+            1 -> arm(self.next_transition_offset(state_index, cursor), wildcard)
+            _ -> 0
+        }
+    }
+    machine target(cursor: i32, wildcard: i32, row_index: i32, outer_scope: i32) {
+        let checked: i32 = self.check_transition_target(source, owner, state_index, first, row_index);
+        self.pattern_scope = outer_scope;
+        transition checked {
+            1 -> arm(self.next_transition_offset(state_index, cursor), wildcard)
+            _ -> 0
+        }
+    }
+    machine coverage(wildcard: i32) {
+        transition wildcard {
+            1 -> 1
+            _ -> clear(0)
+        }
+    }
+    machine clear(offset: i32) {
+        transition offset < self.parser.data_items[declaration].case_count {
+            true -> clear_case(offset, self.parser.data_items[declaration].first_case + offset)
+            _ -> mark_arms(first)
+        }
+    }
+    machine clear_case(offset: i32, slot: i32) {
+        self.case_coverage[slot] = 0;
+        transition true { true -> clear(offset + 1) }
+    }
+    machine mark_arms(cursor: i32) {
+        transition cursor < last {
+            true -> mark_arm(cursor, self.parser.statements[
+                self.parser.machine_states[self.local_state_row(state_index)].first_statement + cursor].item_index)
+            _ -> covered(0)
+        }
+    }
+    machine mark_arm(cursor: i32, row_index: i32) {
+        let ordinal: i32 = self.case_guard_ordinals[row_index];
+        transition (ordinal >= 0) && (self.parser.transition_statements[row_index].guard_condition < 0) {
+            true -> mark_slot(cursor, self.parser.data_items[declaration].first_case + ordinal)
+            _ -> mark_arms(self.next_transition_offset(state_index, cursor))
+        }
+    }
+    machine mark_slot(cursor: i32, slot: i32) {
+        self.case_coverage[slot] = 1;
+        transition true { true -> mark_arms(self.next_transition_offset(state_index, cursor)) }
+    }
+    machine covered(offset: i32) {
+        transition offset < self.parser.data_items[declaration].case_count {
+            true -> covered_case(offset, self.parser.data_items[declaration].first_case + offset)
+            _ -> 1
+        }
+    }
+    machine covered_case(offset: i32, slot: i32) {
+        transition self.case_coverage[slot] {
+            1 -> covered(offset + 1)
+            _ -> rejected(self.transition_anchor)
+        }
+    }
+    machine rejected(coordinate: i32) { self.record_reject(-1, 4, coordinate); return 0; }
+    machine unsupported(coordinate: i32) { self.record_incomplete(4, coordinate); return 0; }
+}
+
+// Literal and file-selected integer guards use ordinary constant checking.
+// Preserve both words for ordered comparisons.
+machine OmegaScalarCompiler::check_integer_guard(@mutable self, source: @[u8], index: i32,
+    row: OmegaTransitionStatementSyntax, kind: i32) -> i32 {
+    transition kind == 1 {
+        true -> boolean_subject()
+        _ -> scan()
+    }
+    machine boolean_subject() {
+        transition self.parser.expressions[row.guard.expression].kind {
+            OmegaExpressionKind::Path -> unsupported()
+            _ -> rejected()
+        }
+    }
+    machine unsupported() { self.record_incomplete(4, row.guard.start); return 0; }
+    machine scan() {
+        transition self.eval_const_expr(source, row.guard.expression, kind) {
+            1 -> checked()
+            _ -> 0
+        }
+    }
+    machine checked() {
+        self.integer_guards[index].low = self.const_eval_low;
+        self.integer_guards[index].high = self.const_eval_high;
+        return 1;
+    }
+    machine rejected() { self.record_reject(-1, 4, row.guard.start); return 0; }
+}
+
+// A literal true is an unconditional predicate with no evaluation effects.
+// Other predicates retain ordinary value checking and ordered execution.
+machine OmegaScalarCompiler::predicate_is_true(@mutable self, expression: i32) -> i32 {
+    transition self.parser.expressions[expression].kind {
+        OmegaExpressionKind::Boolean -> self.parser.expressions[expression].payload0
+        _ -> 0
+    }
+}
+
+// This plan has checked coverage through a wildcard or literal true. Refuse
+// an exhausted plan rather than emit an implicit fallthrough to another state.
+machine OmegaScalarCompiler::emit_predicate_transition(
+    @mutable self, state_index: i32, first: i32, last: i32
+) -> i32 {
+    transition true { true -> arm(first) }
+    machine arm(cursor: i32) {
+        transition cursor < last {
+            true -> guard(cursor, self.parser.statements[self.parser.machine_states[
+                self.local_state_row(state_index)].first_statement + cursor].item_index)
+            _ -> 0
+        }
+    }
+    machine guard(cursor: i32, row_index: i32) {
+        transition self.parser.transition_statements[row_index].guard.kind {
+            OmegaTransitionGuardKind::Always -> self.emit_transition_target(row_index)
+            OmegaTransitionGuardKind::Predicate -> predicate(cursor, row_index,
+                self.parser.transition_statements[row_index].guard.expression)
+            _ -> 0
+        }
+    }
+    machine predicate(cursor: i32, row_index: i32, expression: i32) {
+        transition self.predicate_is_true(expression) {
+            1 -> self.emit_transition_target(row_index)
+            _ -> label(cursor, row_index, expression)
+        }
+    }
+    machine label(cursor: i32, row_index: i32, expression: i32) {
+        self.emission_resource = 14;
+        let next: i32 = self.tape.new_label();
+        transition next >= 0 {
+            true -> value(cursor, row_index, expression, next)
+            _ -> 0
+        }
+    }
+    machine value(cursor: i32, row_index: i32, expression: i32, next: i32) {
+        self.emission_resource = 12;
+        transition (self.emit_condition(expression, 0, next) == 1) &&
+            (self.emit_transition_target(row_index) == 1) &&
+            (self.tape.define_label(next) == 1) {
+            true -> arm(self.next_transition_offset(state_index, cursor))
+            _ -> 0
+        }
+    }
+}
+
+// Evaluate a dynamic subject once. Every target terminates the current
+// activation; later guards are reached only by the preceding failed guard.
+machine OmegaScalarCompiler::emit_dynamic_transition(
+    @mutable self, state_index: i32, first: i32, last: i32
+) -> i32 {
+    let subject: i32 = self.parser.transition_statements[self.parser.statements[
+        self.parser.machine_states[self.local_state_row(state_index)].first_statement + first].item_index].subject;
+    transition self.parser.transition_statements[self.parser.statements[
+        self.parser.machine_states[self.local_state_row(state_index)].first_statement + first].item_index].has_subject {
+        0 -> self.emit_predicate_transition(state_index, first, last)
+        _ -> subject_value(subject)
+    }
+    machine subject_value(subject: i32) {
+        transition self.cell_types[294912 + subject] == 1 {
+            true -> boolean_subject(subject, self.next_transition_offset(state_index, first))
+            _ -> capture(subject)
+        }
+    }
+    machine boolean_subject(subject: i32, second: i32) {
+        transition (second < last) && (self.next_transition_offset(state_index, second) == last) {
+            true -> boolean_arms(subject, self.parser.machine_states[self.local_state_row(state_index)].first_statement, second)
+            _ -> capture(subject)
+        }
+    }
+    machine boolean_arms(subject: i32, start: i32, second: i32) {
+        let first_row: i32 = self.parser.statements[start + first].item_index;
+        transition self.parser.transition_statements[first_row].guard.kind {
+            OmegaTransitionGuardKind::Boolean -> boolean_branch(subject, first_row, self.parser.statements[start + second].item_index)
+            _ -> capture(subject)
+        }
+    }
+    machine boolean_branch(subject: i32, first_row: i32, second_row: i32) {
+        self.emission_resource = 14;
+        let next: i32 = self.tape.new_label();
+        transition next >= 0 { true -> direct_targets(subject, first_row, second_row, next) _ -> 0 }
+    }
+    machine direct_targets(subject: i32, first_row: i32, second_row: i32, next: i32) {
+        self.emission_resource = 12;
+        return (self.emit_condition(subject, 1 - self.parser.transition_statements[first_row].guard.boolean, next) == 1) &&
+            (self.emit_transition_target(first_row) == 1) && (self.tape.define_label(next) == 1) &&
+            (self.emit_transition_target(second_row) == 1);
+    }
+    machine capture(subject: i32) {
+        transition (self.emit_value(subject) == 1) && (self.emit_value_store(294912 + subject) == 1) {
+            true -> arm(first, subject)
+            _ -> 0
+        }
+    }
+    machine arm(cursor: i32, subject: i32) {
+        transition cursor < last {
+            true -> row(cursor, subject, self.parser.statements[
+                self.parser.machine_states[self.local_state_row(state_index)].first_statement + cursor].item_index)
+            _ -> 1
+        }
+    }
+    machine row(cursor: i32, subject: i32, row_index: i32) {
+        transition (self.next_transition_offset(state_index, cursor) == last) &&
+            (self.parser.transition_statements[row_index].guard_condition < 0) {
+            true -> self.emit_transition_target(row_index)
+            _ -> guard(cursor, subject, row_index)
+        }
+    }
+    machine guard(cursor: i32, subject: i32, row_index: i32) {
+        transition self.parser.transition_statements[row_index].guard.kind {
+            OmegaTransitionGuardKind::Always -> always_guard(cursor, subject, row_index)
+            _ -> label(cursor, subject, row_index)
+        }
+    }
+    machine always_guard(cursor: i32, subject: i32, row_index: i32) {
+        transition self.parser.transition_statements[row_index].guard_condition >= 0 {
+            true -> always_label(cursor, subject, row_index)
+            _ -> self.emit_transition_target(row_index)
+        }
+    }
+    machine always_label(cursor: i32, subject: i32, row_index: i32) {
+        self.emission_resource = 14;
+        let next: i32 = self.tape.new_label();
+        transition next >= 0 {
+            true -> guard_cond(cursor, subject, row_index, next)
+            _ -> 0
+        }
+    }
+    machine label(cursor: i32, subject: i32, row_index: i32) {
+        self.emission_resource = 14;
+        let next: i32 = self.tape.new_label();
+        transition next >= 0 {
+            true -> compare(cursor, subject, row_index, next)
+            _ -> 0
+        }
+    }
+    machine compare(cursor: i32, subject: i32, row_index: i32, next: i32) {
+        self.emission_resource = 12;
+        transition self.emit_value_load(294912 + subject) {
+            1 -> subject_kind(cursor, subject, row_index, next)
+            _ -> 0
+        }
+    }
+    machine subject_kind(cursor: i32, subject: i32, row_index: i32, next: i32) {
+        transition self.parser.transition_statements[row_index].guard.kind {
+            OmegaTransitionGuardKind::Boolean -> branch(cursor, subject, row_index, next,
+                self.parser.transition_statements[row_index].guard.boolean)
+            OmegaTransitionGuardKind::Integer -> integer_guard(cursor, subject, row_index, next,
+                self.integer_guards[row_index])
+            _ -> case_guard(cursor, subject, row_index, next)
+        }
+    }
+    machine integer_guard(cursor: i32, subject: i32, row_index: i32, next: i32, value: OmegaIntegerGuard) {
+        transition (value.low == 0) && (value.high == 0) {
+            true -> integer_zero(cursor, subject, row_index, next)
+            _ -> integer_nonzero(cursor, subject, row_index, next, value)
+        }
+    }
+    machine integer_zero(cursor: i32, subject: i32, row_index: i32, next: i32) {
+        transition self.tape.emit_rx_label(14, 0, next) {
+            1 -> guard_cond(cursor, subject, row_index, next)
+            _ -> 0
+        }
+    }
+    machine integer_nonzero(cursor: i32, subject: i32, row_index: i32, next: i32, value: OmegaIntegerGuard) {
+        transition (self.tape.emit_imm(2, value.low, value.high) == 1) &&
+            (self.tape.emit_rr(4, 0, 2) == 1) &&
+            (self.tape.emit_rx_label(14, 0, next) == 1) {
+            true -> guard_cond(cursor, subject, row_index, next)
+            _ -> 0
+        }
+    }
+    machine case_guard(cursor: i32, subject: i32, row_index: i32, next: i32) {
+        // The subject has already been copied once. Read its captured case,
+        // not the original place, and compare against the checked owner ordinal.
+        transition (self.tape.emit_rr(10, 0, 0) == 1) &&
+            (self.emit_tag_mismatch_branch(self.case_guard_ordinals[row_index], next) == 1) {
+            true -> guard_cond(cursor, subject, row_index, next)
+            _ -> 0
+        }
+    }
+    machine branch(cursor: i32, subject: i32, row_index: i32, next: i32, value: i32) {
+        transition self.tape.emit_rx_label(14 - value, 0, next) {
+            1 -> guard_cond(cursor, subject, row_index, next)
+            _ -> 0
+        }
+    }
+    machine guard_cond(cursor: i32, subject: i32, row_index: i32, next: i32) {
+        let gcond: i32 = self.parser.transition_statements[row_index].guard_condition;
+        transition gcond >= 0 {
+            true -> guard_cond_emit(cursor, subject, row_index, next, gcond)
+            _ -> target(cursor, subject, row_index, next)
+        }
+    }
+    machine guard_cond_emit(cursor: i32, subject: i32, row_index: i32, next: i32, gcond: i32) {
+        self.emission_resource = 12;
+        transition self.emit_condition(gcond, 0, next) {
+            1 -> target(cursor, subject, row_index, next)
+            _ -> 0
+        }
+    }
+    machine target(cursor: i32, subject: i32, row_index: i32, next: i32) {
+        transition (self.emit_transition_target(row_index) == 1) &&
+            (self.tape.define_label(next) == 1) {
+            true -> arm(self.next_transition_offset(state_index, cursor), subject)
+            _ -> 0
+        }
+    }
+}
+
