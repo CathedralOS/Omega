@@ -618,6 +618,25 @@ machine operation_sound_to_inline(
     }
 }
 
+// Exported single-header check reused by both `callee_is_sound_to_inline` and
+// streaming Stage 01 `select_pipeline` callers (avoids fixed op buffers).
+public machine header_is_sound_to_inline(
+    header: @CalleeSoundnessHeader
+) -> bool8 {
+    !header.entry_has_params && !header.has_assembly_call_plan && !header.has_entry_claims && header.block_count > 0u64 && header.has_normal_return
+        && !header.is_excluded_machine
+}
+
+// Exported single-op check reused by both `callee_is_sound_to_inline` and
+// streaming Stage 01 `select_pipeline` callers (avoids fixed op buffers).
+public machine operation_is_sound_to_inline(
+    operation: AbstractOpDesc,
+    structural_types: @[StructuralTypeDesc],
+    fields: @[StructuralFieldDesc]
+) -> bool8 {
+    operation_sound_to_inline(operation, structural_types, fields)
+}
+
 // Permits `OP_BORROW_AT` when its `(origin_machine, origin_operation)` resolves
 // in `native_roots` and does not escape, and permits non-escaping `ElementView` /
 // `Reference` call returns (e.g. `DynamicBuffer::as_mut_slice`). Unresolved,
@@ -628,9 +647,7 @@ public machine callee_is_sound_to_inline(
     structural_types: @[StructuralTypeDesc],
     fields: @[StructuralFieldDesc]
 ) -> bool8 {
-    let header_ok: bool8 = !header.entry_has_params && !header.has_assembly_call_plan && !header.has_entry_claims && header.block_count > 0u64
-        && header.has_normal_return && !header.is_excluded_machine;
-    match header_ok {
+    match header_is_sound_to_inline(header) {
         false -> false,
         true -> check_ops(operations, structural_types, fields, 0u64)
     }
