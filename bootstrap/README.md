@@ -11,7 +11,8 @@ The original Beta tape still needs that independent audit.
 On Linux x86-64, start at the repository root with an installed Omega CLI
 and a fresh output directory on an executable filesystem. Build the
 [route runner](../tests/bootstrap/route/cli/build.omg) once. Choose either
-command below, or run both and compare their outputs.
+command below. The native command completes. The current Alpha command
+reproduces the [tape size refusal](../wiki/development/bootstrap/current-construction.md#alpha-tape-budget).
 
 ```sh
 export OMEGA_REPO_ROOT="$PWD"
@@ -19,8 +20,8 @@ work=$(mktemp -d)
 omega build --build-dir "$work/cli" tests/bootstrap/route/cli/build.omg
 route="$work/cli/omega-program"
 
-"$route" "$work/alpha" --gamma alpha --delta alpha --epsilon alpha --case omega-constructor --profile construction
-"$route" "$work/native" --gamma native --delta native --epsilon native --case omega-constructor --profile construction
+"$route" "$work/native" --gamma native --delta native --epsilon native --case omega-constructor --profile construction --seconds 7200
+"$route" "$work/alpha" --gamma alpha --delta alpha --epsilon alpha --case omega-constructor --profile construction --seconds 7200
 ```
 
 Each run starts cold. The [Linux launcher](../tests/bootstrap/linux_x86_64/README.md)
@@ -47,8 +48,9 @@ The counts include shared files in each assembled input.
 
 Each selector chooses how to run the program at that rung. The Alpha route
 executes generated tapes on the VM. The native route uses the Linux backend
-for speed. Both finish by running the **generated Alpha program** and
-checking that it exits 42. [Other routes](../wiki/development/bootstrap/README.md)
+for speed. The native constructor emits a 22-byte Alpha program which the
+seed runs to exit 42. The pure Alpha route reaches the same Gamma source,
+but the constructor itself exceeds the seed's 16 MiB tape container. [Other routes](../wiki/development/bootstrap/README.md)
 run the Gamma, Delta or Epsilon interpreter to cross-check the compiled paths.
 
 **Product self-hosting remains open.** The bootstrap compiler must still
