@@ -257,7 +257,7 @@ machine publish_for_analysis(
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact_bytes: @mutable [u8]
 ) -> AnalysisPublication
-    reaches |process|::ProcessArguments + |process|::StandardError {
+    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError {
     mutable machine_name_bytes: [u8; 4096];
     mutable selected_id: u32 = 0u32;
     mutable selected_symbol: u32 = 0u32;
@@ -351,7 +351,7 @@ machine analyze_checked_workspace(
     artifact_bytes: @mutable [u8],
     report_text: @mutable [u8]
 ) -> SingleAnalysisOutcome
-    reaches |process|::ProcessArguments + |process|::StandardError {
+    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError {
     let publication: AnalysisPublication = publish_for_analysis(checked_ref, publication_request, request, @mutable ws.publication_workspace, artifact_bytes);
     transition publication {
         AnalysisPublication::Refused -> fail_analysis(),
