@@ -9,6 +9,7 @@ use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 
 public machine select(
     plan: @|planner|::ValidatedBuildPlan,
+    plan_buffers: @|planner|::DynamicPlanBuffers,
     imports: @|authored|::EntryImports,
     request: u64,
     source_id: u64,
@@ -26,6 +27,7 @@ public machine select(
                 _ ->
                     |libraries|::resolve(
                         plan,
+                        plan_buffers,
                         imports,
                         request,
                         source_id,

@@ -1,3 +1,4 @@
+use {build_entry}/host/bindings/installed_requests.omg as installed;
 use {compiler_facade}/publication/build_publication.omg;
 // The returned Build can contain many native sites for one imported
 // Product page. Keep all sites, but pin each issuing import only once.
@@ -93,7 +94,8 @@ public machine capture(
     input_slabs: @|slab_views|::PageSlabs,
     scratch: @mutable |standalone_query|::Workspace,
     scratch_slabs: @mutable |slab_views|::PageSlabs,
-    queue: @mutable Queue
+    queue: @mutable Queue,
+    session_buffers: @|installed|::SessionBuffers
 ) -> bool8
     reaches |vm|::OsPageMemory
     crashes? Trap
@@ -114,7 +116,7 @@ public machine capture(
             queue.failure_reason = 3u8;
             false
         },
-        !|frontier|::validate(|build_publication|::sites(publication), entry, @execution.dependencies, result, @build.lowered.types.publication, @build.lowered.types) -> {
+        !|frontier|::validate(|build_publication|::sites(publication), entry, @execution.dependencies, session_buffers, result, @build.lowered.types.publication, @build.lowered.types) -> {
             queue.failure_reason = 4u8;
             false
         },
@@ -157,6 +159,7 @@ public machine capture(
                                                 scratch_slabs,
                                                 |vm_pages|::as_mut_slice::<|frontend|::Stage03Workspace>(@mutable storage),
                                                 queue,
+                                                session_buffers,
                                                 limit
                                             );
                                             |page_slabs|::release_stage03(move storage);
@@ -408,7 +411,8 @@ machine pin(
     scratch: @mutable |standalone_query|::Workspace,
     scratch_slabs: @mutable |slab_views|::PageSlabs,
     product: @mutable |frontend|::Stage03Workspace,
-    queue: @mutable Queue
+    queue: @mutable Queue,
+    session_buffers: @|installed|::SessionBuffers
 ) -> bool8
     reaches |vm|::OsPageMemory
     crashes? Abort
@@ -488,6 +492,7 @@ machine check_pages_with_product(
     scratch_slabs: @mutable |slab_views|::PageSlabs,
     slots: @mutable [|frontend|::Stage03Workspace],
     queue: @mutable Queue,
+    session_buffers: @|installed|::SessionBuffers,
     limit: u64
 ) -> bool8
     reaches |vm|::OsPageMemory
@@ -510,6 +515,7 @@ machine check_pages_with_product(
                 scratch_slabs,
                 @mutable slots[0],
                 queue,
+                session_buffers,
                 0,
                 limit
             )
@@ -533,6 +539,7 @@ machine check_pages(
     scratch_slabs: @mutable |slab_views|::PageSlabs,
     product: @mutable |frontend|::Stage03Workspace,
     queue: @mutable Queue,
+    session_buffers: @|installed|::SessionBuffers,
     index: u64,
     limit: u64
 ) -> bool8
@@ -572,7 +579,7 @@ machine check_pages(
                                 |imports|::Selection::Local { ordinal } -> {
                                     transition {
                                         ordinal != page.ordinal -> false,
-                                        !pin(slot, variant, name, library, library_bytes, inputs.files[id], @input_slabs.product_pool[..used], index, execution, scratch, scratch_slabs, product, queue) ->
+                                        !pin(slot, variant, name, library, library_bytes, inputs.files[id], @input_slabs.product_pool[..used], index, execution, scratch, scratch_slabs, product, queue, session_buffers) ->
                                             false,
                                         _ ->
                                             check_pages(
@@ -589,6 +596,7 @@ machine check_pages(
                                                 scratch_slabs,
                                                 product,
                                                 queue,
+                                                session_buffers,
                                                 index + 1,
                                                 limit
                                             )

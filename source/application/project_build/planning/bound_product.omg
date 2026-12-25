@@ -13,6 +13,7 @@ use {compiler_source_to_psi}/driver/source_batch/support/packed_syntax.omg as pa
 use {compiler_source_to_psi}/driver/source_batch/stages/resolve_source_batch.omg as resolver;
 use project_build/planning/local_build_imports.omg as local;
 use {build_entry}/product/local_product.omg as product;
+use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
 use {build_entry}/product/product_imports.omg as deferred;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
 use {build_inputs_build_execution_inputs}/successor_sources.omg as successor;
@@ -223,7 +224,8 @@ machine select_imports(
     inputs: @|build|::Workspace,
     inputs_pool: @[u8],
     roots: @|parser|::ParsedRootItems,
-    workspace: @mutable Workspace
+    workspace: @mutable Workspace,
+    plan_buffers: @|planner|::DynamicPlanBuffers
 ) -> Imports {
     workspace.machine_id = 0;
     workspace.mismatch = |product|::ArityMismatch { .. };
@@ -253,8 +255,9 @@ machine select_imports(
                 |deferred|::Selection::Refused -> Imports::Failed { reason: Preparation::InvisibleBinding },
                 |deferred|::Selection::Local { ordinal } -> {
                     let size: u64 = workspace.imports.local_count;
-                    let index: u64 = match workspace.planning.validated.binding_count == 1 {
-                        true -> workspace.planning.validated.binding_indices[0],
+                    let indices: @[u64] = |planner|::plan_binding_indices_slice(plan_buffers);
+                    let index: u64 = match workspace.planning.validated.binding_count == 1 && indices.length >= 1 {
+                        true -> indices[0],
                         false -> 0
                     };
                     let primary: u64 = capture_slot(@workspace.imports, index);
@@ -296,14 +299,15 @@ public machine capture_entry(
     inventory: @|capture|::Inventory,
     prefix: @[u8],
     workspace: @mutable Workspace,
-    bound_pool: @mutable [u8]
+    bound_pool: @mutable [u8],
+    plan_buffers: @|planner|::DynamicPlanBuffers
 ) -> Member
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
     terminates?
     crashes? Trap
     crashes? Abort {
-    transition select_imports(inputs, inputs_pool, roots, workspace) {
+    transition select_imports(inputs, inputs_pool, roots, workspace, plan_buffers) {
         Imports::Failed { reason } -> Member::Failed { reason: reason },
         Imports::Selected { primary, size } -> {
             transition {
@@ -330,10 +334,11 @@ public machine capture_snapshot(
     bytes: @[u8],
     entries: @[|member|::Entry],
     workspace: @mutable Workspace,
-    bound_pool: @mutable [u8]
+    bound_pool: @mutable [u8],
+    plan_buffers: @|planner|::DynamicPlanBuffers
 ) -> Member {
     begin(workspace);
-    transition select_imports(inputs, inputs_pool, roots, workspace) {
+    transition select_imports(inputs, inputs_pool, roots, workspace, plan_buffers) {
         Imports::Failed { reason } -> Member::Failed { reason: reason },
         Imports::Selected { primary, size } -> {
             transition |build|::load_retained(
@@ -489,7 +494,8 @@ public machine select_entry(
     page_slabs: @mutable |page_slabs|::PageSlabs,
     target: u8,
     workspace: @mutable Workspace,
-    bound_pool: @[u8]
+    bound_pool: @[u8],
+    plan_buffers: @|planner|::DynamicPlanBuffers
 ) -> Preparation
     crashes? Trap {
     mutable parameters: [|product|::Parameters; |product|::ENTRY_CAPACITY];
@@ -514,8 +520,9 @@ public machine select_entry(
                 !workspace.checked.verdict.admitted -> Preparation::InvalidSource,
                 !capture_modes(@workspace.checked.parsed.roots, @mutable parameters[0]) -> Preparation::InvalidParameters,
                 _ -> {
-                    let planned_index: u64 = match workspace.planning.validated.binding_count == 1 {
-                        true -> workspace.planning.validated.binding_indices[0],
+                    let indices: @[u64] = |planner|::plan_binding_indices_slice(plan_buffers);
+                    let planned_index: u64 = match workspace.planning.validated.binding_count == 1 && indices.length >= 1 {
+                        true -> indices[0],
                         false -> workspace.selected.count
                     };
                     let choice: |product|::Selection = |product|::select(

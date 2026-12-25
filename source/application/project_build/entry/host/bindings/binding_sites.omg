@@ -4,6 +4,7 @@ use {lowered_program_names}/publication_facts.omg as facts;
 // order. Rebuild the exact order required by the interpreter, including
 // the calls in paths that this activation will never take.
 use {checked_program_to_psi}/production/root_bindings.omg as roots;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {omega_interpreter}/record_requests.omg as requests;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publish;
@@ -276,6 +277,7 @@ machine site(
 machine install(
     rows: @[|roots|::Binding],
     host: @mutable |tickets|::Activation,
+    buffers: @mutable |tickets|::ActivationBuffers,
     index: u64
 ) -> bool8
     requires index <= rows.length
@@ -297,9 +299,9 @@ machine install(
                 prepare: site(row.prepare),
                 bind: site(row.bind)
             };
-            transition |tickets|::install(host, binding) {
+            transition |tickets|::install(host, buffers, binding) {
                 false -> false,
-                true -> install(rows, host, index + 1)
+                true -> install(rows, host, buffers, index + 1)
             }
         }
     }
@@ -311,14 +313,16 @@ machine install(
 public machine start(
     roots: @|roots|::Bindings,
     host: @mutable |tickets|::Activation,
+    buffers: @mutable |tickets|::ActivationBuffers,
     invocation: u64,
     fingerprint: [u8; 32],
     receiver: u64,
     step: |engine|::RecordStart
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let count: u64 = roots.count;
     transition {
-        count > roots.rows.length || count > host.pairs.length || count > host.roots.length -> false,
+        count > roots.rows.length || count > host.roots.length -> false,
         count == 0 -> true,
         _ -> {
             transition step {
@@ -326,8 +330,8 @@ public machine start(
                 |engine|::RecordStart::Requested { call } -> {
                     let original: |tickets|::Receiver = |tickets|::Receiver { root: call.receiver_root, record_type: receiver };
                     let owner: |tickets|::Owner = |tickets|::Owner { invocation: invocation, fingerprint: fingerprint };
-                    |tickets|::begin(host, owner, original);
-                    install(@roots.rows[..count], host, 0)
+                    |tickets|::begin(host, buffers, owner, original);
+                    install(@roots.rows[..count], host, buffers, 0)
                 }
             }
         }

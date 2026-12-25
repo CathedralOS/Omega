@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use host/bindings/binding_sites.omg as sites;
 use {checked_program_to_psi}/production/root_bindings.omg as roots;
 use host/dependencies/dependency_requests.omg as adapter;
@@ -13,6 +14,7 @@ public trait BindingRequestTests {
     machine run(
         buffers: @mutable |fixtures|::Buffers
     )
+        reaches |os_vm|::OsPageMemory
         terminates?
         crashes? Trap;
 }
@@ -20,6 +22,7 @@ public trait BindingRequestTests {
 machine check(
     ok: bool8
 )
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     transition ok {
         true -> {},
@@ -51,8 +54,10 @@ machine pair(
 
 machine stage(
     host: @mutable |adapter|::Host,
+    act_bufs: @mutable |tickets|::ActivationBuffers,
     vm: @mutable |storage|::InterpreterState
 )
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     let original: |tickets|::Receiver = |tickets|::Receiver { root: 41, record_type: 12 };
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: 5, .. };
@@ -75,7 +80,7 @@ machine stage(
     bindings.rows[0].prepare = |roots|::Site { machine_id: 1, operation_id: 202, boundary_id: 13 };
     bindings.rows[0].bind = |roots|::Site { machine_id: 1, operation_id: 203, boundary_id: 14 };
     let pause: |engine|::RecordStart = |engine|::RecordStart::Requested { call: vm.waiting.call };
-    check(|sites|::start(@bindings, @mutable host.roots, owner.invocation, owner.fingerprint, original.record_type, pause));
+    check(|sites|::start(@bindings, @mutable host.roots, act_bufs, owner.invocation, owner.fingerprint, original.record_type, pause));
     vm.next_root_id = 42;
     |fixtures|::set_tmp_place(
         vm,
@@ -99,10 +104,12 @@ machine advance(
 
 machine prepare(
     host: @mutable |adapter|::Host,
+    act_bufs: @mutable |tickets|::ActivationBuffers,
     vm: @mutable |storage|::InterpreterState
 )
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    match |adapter|::response(host, "", vm) {
+    match |adapter|::response(host, act_bufs, "", vm) {
         |requests|::Response::Unsigned { serial, value } -> {
             check(serial == vm.waiting.serial && value == 0);
             |fixtures|::set_tmp_scalar(vm, 0, |values|::u64_val(value));
@@ -125,10 +132,12 @@ machine prepare(
 
 machine refused(
     host: @mutable |adapter|::Host,
+    act_bufs: @mutable |tickets|::ActivationBuffers,
     vm: @mutable |storage|::InterpreterState
 )
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    match |adapter|::response(host, "", vm) {
+    match |adapter|::response(host, act_bufs, "", vm) {
         |requests|::Response::Opaque { reply } -> check(reply.identity == 0),
         _ -> {
             crash Trap;
@@ -141,12 +150,13 @@ public machine test_original_receiver_and_zero_ticket(
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies BindingRequestTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     mutable host: |adapter|::Host;
-    stage(@mutable host, @mutable buffers.vm);
-    prepare(@mutable host, @mutable buffers.vm);
-    match |adapter|::response(@mutable host, "", @buffers.vm) {
+    stage(@mutable host, @mutable buffers.session_buffers.activation, @mutable buffers.vm);
+    prepare(@mutable host, @mutable buffers.session_buffers.activation, @mutable buffers.vm);
+    match |adapter|::response(@mutable host, @mutable buffers.session_buffers.activation, "", @buffers.vm) {
         |requests|::Response::Unit { serial } -> check(serial == 4),
         _ -> {
             crash Trap;
@@ -154,7 +164,7 @@ public machine test_original_receiver_and_zero_ticket(
     };
     check(host.roots.issued == 1 && host.roots.committed == 1);
     let result: |engine|::RecordInvocation = |engine|::RecordInvocation { event: |engine|::RunEvent::CompleteUnit, root_id: 41 };
-    check(|adapter|::complete(@mutable host, result).event in |engine|::RunEvent::CompleteUnit);
+    check(|adapter|::complete(@mutable host, @mutable buffers.session_buffers.activation, result).event in |engine|::RunEvent::CompleteUnit);
     check(!host.roots.active && host.roots.committed == 1 && host.roots.executed[0] == 0);
 }
 
@@ -162,12 +172,13 @@ public machine test_detached_place_wrong_owner_and_extra_arguments(
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies BindingRequestTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     mutable host: |adapter|::Host;
-    stage(@mutable host, @mutable buffers.vm);
+    stage(@mutable host, @mutable buffers.session_buffers.activation, @mutable buffers.vm);
     buffers.vm.waiting.call.aggregate = true;
-    refused(@mutable host, @mutable buffers.vm);
+    refused(@mutable host, @mutable buffers.session_buffers.activation, @mutable buffers.vm);
     buffers.vm.waiting.call.aggregate = false;
     match true {
         true -> {
@@ -180,7 +191,7 @@ public machine test_detached_place_wrong_owner_and_extra_arguments(
 
         false -> {}
     };
-    refused(@mutable host, @mutable buffers.vm);
+    refused(@mutable host, @mutable buffers.session_buffers.activation, @mutable buffers.vm);
     match true {
         true -> {
             mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
@@ -203,7 +214,7 @@ public machine test_detached_place_wrong_owner_and_extra_arguments(
 
         false -> {}
     };
-    refused(@mutable host, @mutable buffers.vm);
+    refused(@mutable host, @mutable buffers.session_buffers.activation, @mutable buffers.vm);
     match true {
         true -> {
             mutable tmp_v: |storage|::PlaceBinding = |fixtures|::vm_tmp_place(@buffers.vm, 0);
@@ -216,10 +227,10 @@ public machine test_detached_place_wrong_owner_and_extra_arguments(
         false -> {}
     };
     buffers.vm.waiting.summary.identity.program_fingerprint[31] = 1;
-    refused(@mutable host, @mutable buffers.vm);
+    refused(@mutable host, @mutable buffers.session_buffers.activation, @mutable buffers.vm);
     buffers.vm.waiting.summary.identity.program_fingerprint[31] = 0;
     buffers.vm.waiting.call.scalar_count = 1;
-    refused(@mutable host, @mutable buffers.vm);
+    refused(@mutable host, @mutable buffers.session_buffers.activation, @mutable buffers.vm);
     check(host.roots.issued == 0);
 }
 
@@ -227,11 +238,12 @@ public machine test_unused_ticket_revokes_dependency_registration(
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies BindingRequestTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     mutable host: |adapter|::Host;
-    stage(@mutable host, @mutable buffers.vm);
-    prepare(@mutable host, @mutable buffers.vm);
+    stage(@mutable host, @mutable buffers.session_buffers.activation, @mutable buffers.vm);
+    prepare(@mutable host, @mutable buffers.session_buffers.activation, @mutable buffers.vm);
     host.registrations.count = 1;
     host.used = 4;
     match true {
@@ -245,11 +257,11 @@ public machine test_unused_ticket_revokes_dependency_registration(
 
         false -> {}
     };
-    refused(@mutable host, @mutable buffers.vm);
+    refused(@mutable host, @mutable buffers.session_buffers.activation, @mutable buffers.vm);
     |fixtures|::set_tmp_scalar(@mutable buffers.vm, 0, |values|::u64_val(1));
-    refused(@mutable host, @mutable buffers.vm);
+    refused(@mutable host, @mutable buffers.session_buffers.activation, @mutable buffers.vm);
     let result: |engine|::RecordInvocation = |engine|::RecordInvocation { event: |engine|::RunEvent::CompleteUnit, root_id: 41 };
-    let failed: |engine|::RecordInvocation = |adapter|::complete(@mutable host, result);
+    let failed: |engine|::RecordInvocation = |adapter|::complete(@mutable host, @mutable buffers.session_buffers.activation, result);
     check(failed.event in |engine|::RunEvent::SynchronizationRefused && failed.root_id == 0);
     check(host.registrations.count == 0 && host.used == 0 && !host.roots.active && host.roots.committed == 0);
 }
@@ -258,18 +270,19 @@ public machine test_consumed_ticket_and_aborted_build(
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies BindingRequestTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     mutable host: |adapter|::Host;
-    stage(@mutable host, @mutable buffers.vm);
-    prepare(@mutable host, @mutable buffers.vm);
-    check(|adapter|::response(@mutable host, "", @buffers.vm) in |requests|::Response::Unit);
+    stage(@mutable host, @mutable buffers.session_buffers.activation, @mutable buffers.vm);
+    prepare(@mutable host, @mutable buffers.session_buffers.activation, @mutable buffers.vm);
+    check(|adapter|::response(@mutable host, @mutable buffers.session_buffers.activation, "", @buffers.vm) in |requests|::Response::Unit);
     // A repeated serial and a second bind with a fresh serial are both invalid.
-    refused(@mutable host, @mutable buffers.vm);
-    refused(@mutable host, @mutable buffers.vm);
+    refused(@mutable host, @mutable buffers.session_buffers.activation, @mutable buffers.vm);
+    refused(@mutable host, @mutable buffers.session_buffers.activation, @mutable buffers.vm);
     check(host.roots.committed == 1);
     let abort: |engine|::RecordInvocation = |engine|::RecordInvocation { event: |engine|::RunEvent::Unavailable, root_id: 0 };
-    check(|adapter|::complete(@mutable host, abort).event in |engine|::RunEvent::Unavailable);
+    check(|adapter|::complete(@mutable host, @mutable buffers.session_buffers.activation, abort).event in |engine|::RunEvent::Unavailable);
     check(!host.roots.active && host.roots.committed == 0);
 }
 
@@ -277,6 +290,7 @@ public machine test_root_pair_needs_two_free_sites_before_insertion(
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies BindingRequestTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     mutable bindings: |roots|::Bindings;
@@ -304,6 +318,7 @@ public machine test_install_stops_at_the_first_duplicate_operation(
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies BindingRequestTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     mutable bindings: |roots|::Bindings;
@@ -319,9 +334,21 @@ public machine test_install_stops_at_the_first_duplicate_operation(
     let call: |requests|::Pending = |requests|::Pending { available: true, receiver_root: 41, .. };
     let pause: |engine|::RecordStart = |engine|::RecordStart::Requested { call: call };
     mutable host: |tickets|::Activation;
-    check(|sites|::start(@bindings, @mutable host, owner.invocation, owner.fingerprint, 12, pause));
-    check(host.root_count == 3 && host.count == 3 && host.pairs[2].commit.operation_id == 11);
+    check(|sites|::start(@bindings, @mutable host, @mutable buffers.session_buffers.activation, owner.invocation, owner.fingerprint, 12, pause));
+    let p_view: @[|tickets|::Pair] = |tickets|::pairs_slice(@buffers.session_buffers.activation);
+    match p_view.length >= 3u64 {
+        true -> check(host.root_count == 3 && host.count == 3 && p_view[2].commit.operation_id == 11),
+        false -> {
+            crash Trap;
+        }
+    };
     bindings.rows[1].prepare.operation_id = 7;
-    check(!|sites|::start(@bindings, @mutable host, owner.invocation, owner.fingerprint, 12, pause));
-    check(host.root_count == 1 && host.count == 1 && host.pairs[0].commit.operation_id == 7);
+    check(!|sites|::start(@bindings, @mutable host, @mutable buffers.session_buffers.activation, owner.invocation, owner.fingerprint, 12, pause));
+    let p_view2: @[|tickets|::Pair] = |tickets|::pairs_slice(@buffers.session_buffers.activation);
+    match p_view2.length >= 1u64 {
+        true -> check(host.root_count == 1 && host.count == 1 && p_view2[0].commit.operation_id == 7),
+        false -> {
+            crash Trap;
+        }
+    };
 }

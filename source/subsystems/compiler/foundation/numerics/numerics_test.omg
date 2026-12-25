@@ -288,6 +288,24 @@ public machine test_integer_bounds_and_scalar_predicates(
     ];
     let r2: |ib|::BoundsEvalResult = |ib|::evaluate_integer_bounds(@cmp_steps[..], @obs_p[..], @obs_v[..]);
     require_true(r2.status == |ib|::BOUNDS_OK && r2.low == 1i64 && r2.high == 1i64);
+    mutable st_low: [i64; 16];
+    mutable st_high: [i64; 16];
+    let r1_slice: |ib|::BoundsEvalResult = |ib|::evaluate_integer_bounds_with_scratch(
+        @steps[..],
+        @obs_p[..],
+        @obs_v[..],
+        @mutable st_low[..],
+        @mutable st_high[..]
+    );
+    require_true(r1_slice.status == |ib|::BOUNDS_OK && r1_slice.low == -10i64 && r1_slice.high == 12i64);
+    let r2_slice: |ib|::BoundsEvalResult = |ib|::evaluate_integer_bounds_with_scratch(
+        @cmp_steps[..],
+        @obs_p[..],
+        @obs_v[..],
+        @mutable st_low[..],
+        @mutable st_high[..]
+    );
+    require_true(r2_slice.status == |ib|::BOUNDS_OK && r2_slice.low == 1i64 && r2_slice.high == 1i64);
 
     // Scalar predicate short-circuit: `false && <missing leaf>` succeeds as `false` without reading leaf 0.
     let nodes: [|sp|::PredicateNode; 3] = [

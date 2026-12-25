@@ -1,7 +1,10 @@
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
+
 // Scan for shared memory when choosing Wasmtime features.
 // Mirrors registered_tests/wasm.rs. The reader never crosses a section's
 // payload. A component may contain core modules or nested component bytes.
-const MAX_COMPONENT_DEPTH: u64 = 32;
+// Backed by a growable `DynamicBuffer<u64>` stack — zero fixed nesting cap.
 
 data Input [copy] {
     case Header;
@@ -9,11 +12,94 @@ data Input [copy] {
     case ComponentSections;
 }
 
-public machine uses_shared_memory(
+public machine uses_shared_memory_with_stack(
+    bytes: @[u8],
+    parents: @mutable [u64]
+) -> bool8
+    reaches none {
+    scan(bytes, 0, bytes.length, Input::Header, parents, 0, bytes.length)
+}
+
+public machine uses_shared_memory_dynamic(
     bytes: @[u8]
-) -> bool8 {
-    mutable limits: [u64; MAX_COMPONENT_DEPTH];
-    scan(bytes, 0, bytes.length, Input::Header, @mutable limits[..], 0, bytes.length)
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    transition |dynamic_buffer|::allocate::<u64>(64u64) {
+        |dynamic_buffer|::CreateOutcome::Failed -> false,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
+            mutable stack: |dynamic_buffer|::DynamicBuffer<u64> = move buffer;
+            let result: bool8 = scan_dynamic(bytes, 0u64, bytes.length, Input::Header, @mutable stack, 0u64, bytes.length);
+            |dynamic_buffer|::release::<u64>(move stack);
+            result
+        }
+    }
+
+    machine scan_dynamic(
+        bytes: @[u8],
+        offset: u64,
+        limit: u64,
+        input: Input,
+        parents: @mutable |dynamic_buffer|::DynamicBuffer<u64>,
+        depth: u64,
+        steps: u64
+    ) -> bool8
+        requires offset <= limit && limit <= bytes.length
+        reaches |vm|::OsPageMemory
+        terminates by steps {
+        transition steps == 0u64 {
+            true -> false,
+            false -> {
+                let step: Step = read_step(bytes, offset, limit, input);
+                transition step {
+                    Step::Shared -> true,
+                    Step::Done -> {
+                        transition depth == 0u64 {
+                            true -> false,
+                            false -> {
+                                let view: @[u64] = |dynamic_buffer|::as_slice::<u64>(@($parents));
+                                transition depth <= view.length {
+                                    false -> false,
+                                    true -> {
+                                        let outer: u64 = view[depth - 1u64];
+                                        transition limit <= outer && outer <= bytes.length {
+                                            true -> scan_dynamic(bytes, limit, outer, Input::ComponentSections, parents, depth - 1u64, steps - 1u64),
+                                            false -> false
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    Step::Continue { next, mode } -> {
+                        transition offset < next && next <= limit {
+                            true -> scan_dynamic(bytes, next, limit, mode, parents, depth, steps - 1u64),
+                            false -> false
+                        }
+                    },
+                    Step::Child { start, end } -> {
+                        transition offset >= start || start > end || end > limit {
+                            true -> false,
+                            false -> {
+                                transition depth == 18446744073709551615u64 || !|dynamic_buffer|::ensure_len_zeroed_in_place::<u64>(parents, depth + 1u64) {
+                                    true -> false,
+                                    false -> {
+                                        let slots: @mutable [u64] = |dynamic_buffer|::as_mut_slice::<u64>(parents);
+                                        transition depth < slots.length {
+                                            false -> false,
+                                            true -> {
+                                                slots[depth] = limit;
+                                                scan_dynamic(bytes, start, end, Input::Header, parents, depth + 1u64, steps - 1u64)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 // Only components can contain other binaries. Remember their ends so that

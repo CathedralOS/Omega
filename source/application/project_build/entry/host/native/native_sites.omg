@@ -7,6 +7,7 @@ use host/native/native_imports.omg as text;
 use {syntax_trees_text}/storage/relocation.omg as syntax;
 use {symbol_table}/resolved_syntax_side_table.omg as symbols;
 use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {checked_program_to_psi}/production/build_requests.omg as source;
 use {checked_program_to_psi}/production/native_selections.omg as native;
@@ -89,11 +90,13 @@ machine site(
 public machine dormant(
     bindings: @mutable Bindings,
     host: @mutable |tickets|::Activation,
+    buffers: @mutable |tickets|::ActivationBuffers,
     companion: @|source|::Companions,
     invocation: u64,
     root: u64,
     receiver: u64
-) -> bool8 {
+) -> bool8
+    reaches |os_vm|::OsPageMemory {
     let count: u64 = companion.count;
     transition {
         count > companion.calls.length || companion.refused || bindings.count != 0 || host.active || host.returned -> false,
@@ -102,10 +105,11 @@ public machine dormant(
         _ -> {
             |tickets|::begin(
                 host,
+                buffers,
                 |tickets|::Owner { invocation: invocation, fingerprint: companion.fingerprint },
                 |tickets|::Receiver { root: root, record_type: receiver }
             );
-            install(bindings, host, companion)
+            install(bindings, host, buffers, companion)
         }
     }
 
@@ -126,18 +130,20 @@ public machine dormant(
 public machine install(
     bindings: @mutable Bindings,
     host: @mutable |tickets|::Activation,
+    buffers: @mutable |tickets|::ActivationBuffers,
     companion: @|source|::Companions
-) -> bool8 {
+) -> bool8
+    reaches |os_vm|::OsPageMemory {
     let prior: u64 = host.count;
     transition {
         !host.active || host.native_sites != 0 || host.issued != 0 || companion.refused || companion.count > companion.calls.length -> false,
         !|closed|::digest32_eq(@host.owner.fingerprint, @companion.fingerprint) -> false,
         _ -> {
             clear(bindings);
-            transition collect(bindings, host, companion, 0, 0) {
+            transition collect(bindings, host, buffers, companion, 0, 0) {
                 false -> {
                     // Discard this suffix without losing earlier service or root pairs.
-                    |tickets|::discard_unissued_pairs(host, prior);
+                    |tickets|::discard_unissued_pairs(host, buffers, prior);
                     host.native_sites = 0;
                     clear(bindings);
                     false
@@ -154,11 +160,13 @@ public machine install(
     machine collect(
         bindings: @mutable Bindings,
         host: @mutable |tickets|::Activation,
+        buffers: @mutable |tickets|::ActivationBuffers,
         companion: @|source|::Companions,
         index: u64,
         prepared: u64
     ) -> bool8
         requires index <= companion.count
+        reaches |os_vm|::OsPageMemory
         terminates by companion.count - index {
         transition {
             index == companion.count -> prepared == host.native_sites,
@@ -175,7 +183,7 @@ public machine install(
                             operand.source_span.span.end >= operand.subject.written.start || operand.subject.written.start >= operand.subject.written.end ->
                                 false,
                             |facts|::path(@companion.native_names, operand.subject.name).length == 0 -> false,
-                            _ -> collect(bindings, host, companion, index + 1, prepared + 1)
+                            _ -> collect(bindings, host, buffers, companion, index + 1, prepared + 1)
                         }
                     },
                     |source|::Request::CommitNative { occurrence, preparation, storage, locator } -> {
@@ -193,7 +201,7 @@ public machine install(
                                 };
                                 transition {
                                     declaration.occurrence == 0 || declaration.occurrence != occurrence || declaration.operand.subject.name == 0 -> false,
-                                    !|tickets|::install_native(host, site(earlier), site(row), slot, kind) -> false,
+                                    !|tickets|::install_native(host, buffers, site(earlier), site(row), slot, kind) -> false,
                                     _ -> {
                                         bindings.selections[slot] = Selection {
                                             preparation: preparation,
@@ -202,13 +210,13 @@ public machine install(
                                             storage: storage,
                                             locator: locator
                                         };
-                                        collect(bindings, host, companion, index + 1, prepared)
+                                        collect(bindings, host, buffers, companion, index + 1, prepared)
                                     }
                                 }
                             }
                         }
                     },
-                    _ -> collect(bindings, host, companion, index + 1, prepared)
+                    _ -> collect(bindings, host, buffers, companion, index + 1, prepared)
                 }
             }
         }
@@ -226,12 +234,14 @@ public data Outcome [copy] {
 public machine commit(
     bindings: @mutable Bindings,
     host: @mutable |tickets|::Activation,
+    buffers: @mutable |tickets|::ActivationBuffers,
     invocation: u64,
     semantic: @[u8],
     identities: @[|prefix|::IdentitySlot],
     records: @[|catalog|::StructuralRow],
     vm: @|storage|::InterpreterState
-) -> Outcome {
+) -> Outcome
+    reaches |os_vm|::OsPageMemory {
     let count: u64 = bindings.count;
     transition {
         count > bindings.selections.length || count != host.native_sites -> Outcome::Refused,
@@ -256,6 +266,7 @@ public machine commit(
                     };
                     transition |adapter|::commit(
                             host,
+                            buffers,
                             owner,
                             @mutable bindings.locators[..],
                             @mutable bindings.pool,

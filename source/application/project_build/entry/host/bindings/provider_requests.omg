@@ -1,6 +1,7 @@
 // build/evaluation/host/bindings/bindings.rs. The launcher authenticates
 // the publication and owns the activation. Decode just the evaluated
 // provider operands for the selected unit-returning commit.
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {checked_program_to_psi}/production/provider_bindings.omg as providers;
 use {checked_program_to_psi}/production/provider_options.omg as options;
@@ -23,9 +24,11 @@ machine site(
 
 public machine install(
     host: @mutable |tickets|::Activation,
+    buffers: @mutable |tickets|::ActivationBuffers,
     index: u64,
     row: @|providers|::Binding
-) -> bool8 {
+) -> bool8
+    reaches |os_vm|::OsPageMemory {
     transition {
         row.group_referent != 0 && (!row.targeted || row.option.target || row.option.storage != 0) -> false,
         row.targeted && (row.option.target || (row.option.storage == 0 && row.group_referent == 0)) -> false,
@@ -38,7 +41,7 @@ public machine install(
                 row.option.target -> |tickets|::ProviderForm::Target,
                 _ -> |tickets|::ProviderForm::Mode
             };
-            |tickets|::install_provider(host, site(row.prepare), site(row.select), index, form)
+            |tickets|::install_provider(host, buffers, site(row.prepare), site(row.select), index, form)
         }
     }
 }

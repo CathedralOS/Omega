@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {compiler_source_to_psi}/driver/source_batch/support/adapter_requests.omg;
 use {compiler_facade_test_support}/registration.omg as fixture;
 use planning/preflight.omg;
@@ -186,13 +187,16 @@ machine resolve_and_type(
 
 machine install(
     session: @mutable |installed|::Session,
+    act_bufs: @mutable |tickets|::ActivationBuffers,
     owner: |tickets|::Owner
 )
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
-    |tickets|::begin(@mutable session.host.roots, owner, |tickets|::Receiver { root: 9, record_type: 1 });
+    |tickets|::begin(@mutable session.host.roots, act_bufs, owner, |tickets|::Receiver { root: 9, record_type: 1 });
     let layout: |tickets|::GroupLayout = |tickets|::GroupLayout { tests_field: 3, tests_type: 2, settings_reference: 5 };
     check(|tickets|::install_group(
         @mutable session.host.roots,
+        act_bufs,
         |tickets|::Site { machine_id: 1, operation_id: 1, boundary_id: 7 },
         |tickets|::Site { machine_id: 1, operation_id: 2, boundary_id: 8 },
         0,
@@ -200,6 +204,7 @@ machine install(
     ));
     check(|tickets|::install_group(
         @mutable session.host.roots,
+        act_bufs,
         |tickets|::Site { machine_id: 1, operation_id: 3, boundary_id: 7 },
         |tickets|::Site { machine_id: 1, operation_id: 4, boundary_id: 8 },
         1,
@@ -209,24 +214,41 @@ machine install(
 
 machine execute(
     session: @mutable |installed|::Session,
+    act_bufs: @mutable |tickets|::ActivationBuffers,
     site: u64,
     ticket: u64
 )
+    reaches |os_vm|::OsPageMemory
     crashes? Trap
     requires site < 2 {
     let owner: |tickets|::Owner = session.host.roots.owner;
-    let pair: |tickets|::Pair = session.host.roots.pairs[site];
-    check(|tickets|::dispatch(@mutable session.host.roots, owner, pair.prepare, |tickets|::Arguments::Tests { root: 9, field: 3, structural_type: 2 }) in |tickets|::Result::Ticket);
-    check(|tickets|::dispatch(
-        @mutable session.host.roots,
-        owner,
-        pair.commit,
-        |tickets|::Arguments::RegisterGroup {
-            ticket: ticket,
-            settings_reference: 5,
-            settings_root: 10 +| ticket
+    let pairs: @[|tickets|::Pair] = |tickets|::pairs_slice(act_bufs);
+    transition site < pairs.length {
+        false -> {
+            crash Trap;
+        },
+        true -> {
+            let pair: |tickets|::Pair = pairs[site];
+            check(|tickets|::dispatch(
+                @mutable session.host.roots,
+                act_bufs,
+                owner,
+                pair.prepare,
+                |tickets|::Arguments::Tests { root: 9, field: 3, structural_type: 2 }
+            ) in |tickets|::Result::Ticket);
+            check(|tickets|::dispatch(
+                @mutable session.host.roots,
+                act_bufs,
+                owner,
+                pair.commit,
+                |tickets|::Arguments::RegisterGroup {
+                    ticket: ticket,
+                    settings_reference: 5,
+                    settings_root: 10 +| ticket
+                }
+            ) in |tickets|::Result::Group);
         }
-    ) in |tickets|::Result::Group);
+    }
 }
 
 machine run(
@@ -333,6 +355,7 @@ machine publish(
 
 machine check_selection(
     session: @|installed|::Session,
+    groups_streams: @|streams|::Expectations,
     pool: @[u8],
     build: @Entry,
     product: @Entry,
@@ -383,6 +406,7 @@ machine check_selection(
     let summary: |entries|::GroupRunResult = |entries|::execute_plan(
         @mutable report,
         session,
+        groups_streams,
         @plan,
         |product_pages|::Input::Single,
         @pool[start..start + length],
@@ -432,6 +456,7 @@ machine check_selection(
 
 machine check_entries(
     session: @|installed|::Session,
+    groups_streams: @|streams|::Expectations,
     pool: @[u8],
     build: @Entry,
     product: @mutable Entry
@@ -498,8 +523,8 @@ machine check_entries(
             // a test_ prefix, and the unregistered test_helper must never run.
             let both: [bool8; 2] = [true, true];
             let alpha_only: [bool8; 2] = [false, true];
-            check_selection(session, pool, build, product, @both[..], 2, 1, @mutable workspace, @mutable live_vm);
-            check_selection(session, pool, build, product, @alpha_only[..], 1, 0, @mutable workspace, @mutable live_vm);
+            check_selection(session, groups_streams, pool, build, product, @both[..], 2, 1, @mutable workspace, @mutable live_vm);
+            check_selection(session, groups_streams, pool, build, product, @alpha_only[..], 1, 0, @mutable workspace, @mutable live_vm);
             |storage|::release_interpreter_state(move live_vm);
         }
     };
@@ -556,7 +581,16 @@ public machine test_registrations_use_checked_product_requirements_in_execution_
     match result {
         |frontend|::BuildPublication::Published { machine_id, machine_symbol, build_plan_symbol, written, fingerprint } -> {
             check(machine_symbol == issuer && written > 0);
-            exercise_product(pool, @build, issuer, fingerprint, |publication|::sites(@workspace))
+            transition |installed|::allocate_session_buffers() {
+                |installed|::SessionBuffersOutcome::Failed -> {
+                    crash Trap;
+                },
+                |installed|::SessionBuffersOutcome::Ok { buffers as owned_sb } -> {
+                    mutable session_buffers: |installed|::SessionBuffers = move owned_sb;
+                    exercise_product(pool, @build, issuer, fingerprint, |publication|::sites(@workspace), @mutable session_buffers);
+                    |installed|::release_session_buffers(move session_buffers);
+                }
+            }
         },
         _ -> {
             crash Trap;
@@ -571,9 +605,11 @@ machine exercise_product(
     build: @Entry,
     issuer: u32,
     fingerprint: [u8; 32],
-    companion: @|publication|::Sites
+    companion: @|publication|::Sites,
+    session_buffers: @mutable |installed|::SessionBuffers
 )
     requires pool.length > 170
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     mutable product: Entry;
@@ -584,13 +620,22 @@ machine exercise_product(
     mutable owner: |tickets|::Owner;
     owner.invocation = 1;
     owner.fingerprint = fingerprint;
-    install(@mutable session, owner);
-    execute(@mutable session, 1, 0);
-    execute(@mutable session, 0, 1);
+    install(@mutable session, @mutable session_buffers.activation, owner);
+    execute(@mutable session, @mutable session_buffers.activation, 1, 0);
+    execute(@mutable session, @mutable session_buffers.activation, 0, 1);
     // Beta expects bytes from a test that traps without writing. Alpha has no expectation.
-    check(|streams|::set(@mutable session.host.roots.streams, 0, |streams|::STDOUT, "42"));
-    check(|tickets|::finish(@mutable session.host.roots, owner, true) in |tickets|::Completion::Returned);
-    check(|returned|::retain(companion, @session.host.roots, 1, 9, 1, @mutable session.groups));
+    check(|streams|::set(@mutable session_buffers.activation.streams, 0, |streams|::STDOUT, "42"));
+    check(|tickets|::finish(@mutable session.host.roots, @mutable session_buffers.activation, owner, true) in |tickets|::Completion::Returned);
+    check(|returned|::retain(
+        companion,
+        @session.host.roots,
+        @session_buffers.activation.streams,
+        1,
+        9,
+        1,
+        @mutable session.groups,
+        @mutable session_buffers.groups_streams
+    ));
     let trait_name: u32 = |symbols|::lookup_name_id(@product.workspace.resolved.names, "Tests");
     let parent: u32 = |symbols|::find_child_by_name_and_kind(@product.workspace.resolved, |symbols|::ROOT_SYMBOL, trait_name, |symbols|::KIND_TRAIT);
     let first: u32 = |symbols|::find_child_by_name_and_kind(
@@ -612,7 +657,7 @@ machine exercise_product(
     check(rows[0].event_ordinal == 0 && rows[0].requirement_symbol_id == (second as u64));
     check(rows[1].event_ordinal == 1 && rows[1].requirement_symbol_id == (first as u64));
     check(rows[0].selecting_machine_id == (issuer as u64) && rows[1].selecting_machine_id == (issuer as u64));
-    check_entries(@session, pool, build, @mutable product);
+    check_entries(@session, @session_buffers.groups_streams, pool, build, @mutable product);
     let filename: u32 = product.workspace.resolved.module_filename[0];
     product.workspace.resolved.module_filename[0] = 0;
     check(run(@session, pool, build, @product, @mutable rows[..]).status == |policy|::DECL_OPERAND_INVALID);
@@ -625,21 +670,39 @@ machine exercise_product(
     owner.invocation = 2;
     session.last_activation = 2;
     session.host.registrations.owner.activation_id = 2;
-    install(@mutable session, owner);
-    execute(@mutable session, 1, 0);
-    execute(@mutable session, 1, 1);
-    check(|tickets|::finish(@mutable session.host.roots, owner, true) in |tickets|::Completion::Returned);
-    check(|returned|::retain(companion, @session.host.roots, 2, 9, 1, @mutable session.groups));
+    install(@mutable session, @mutable session_buffers.activation, owner);
+    execute(@mutable session, @mutable session_buffers.activation, 1, 0);
+    execute(@mutable session, @mutable session_buffers.activation, 1, 1);
+    check(|tickets|::finish(@mutable session.host.roots, @mutable session_buffers.activation, owner, true) in |tickets|::Completion::Returned);
+    check(|returned|::retain(
+        companion,
+        @session.host.roots,
+        @session_buffers.activation.streams,
+        2,
+        9,
+        1,
+        @mutable session.groups,
+        @mutable session_buffers.groups_streams
+    ));
     let duplicate: |policy|::DeclarationAdmission = run(@session, pool, build, @product, @mutable rows[..]);
     check(duplicate.status == |policy|::DECL_DUPLICATE_TEST_GROUP && duplicate.count == 0);
     owner.invocation = 3;
     session.last_activation = 3;
     session.host.registrations.owner.activation_id = 3;
-    install(@mutable session, owner);
+    install(@mutable session, @mutable session_buffers.activation, owner);
     // Only the second registration ran. It becomes the first event.
-    execute(@mutable session, 1, 0);
-    check(|tickets|::finish(@mutable session.host.roots, owner, true) in |tickets|::Completion::Returned);
-    check(|returned|::retain(companion, @session.host.roots, 3, 9, 1, @mutable session.groups));
+    execute(@mutable session, @mutable session_buffers.activation, 1, 0);
+    check(|tickets|::finish(@mutable session.host.roots, @mutable session_buffers.activation, owner, true) in |tickets|::Completion::Returned);
+    check(|returned|::retain(
+        companion,
+        @session.host.roots,
+        @session_buffers.activation.streams,
+        3,
+        9,
+        1,
+        @mutable session.groups,
+        @mutable session_buffers.groups_streams
+    ));
     let single: |policy|::DeclarationAdmission = run(@session, pool, build, @product, @mutable rows[..1]);
     check(single.status == |policy|::DECL_OK && single.count == 1);
     check(rows[0].event_ordinal == 0 && rows[0].requirement_symbol_id == (second as u64));

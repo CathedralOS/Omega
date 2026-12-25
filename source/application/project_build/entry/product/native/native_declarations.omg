@@ -1,6 +1,7 @@
 // native_binding_declarations.rs::resolve_boundary_requirement_in_syntax.
 // A returned native request names one boundary requirement in its selected
 // Product file. These symbols are valid only within that checked page.
+use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use host/bindings/installed_requests.omg as installed;
 use product/native/native_imports.omg as native;
 use product/product_imports.omg as deferred;
@@ -25,6 +26,7 @@ public data Selection [copy] {
 // the current page and package on every lookup, even for the same alias.
 public machine select(
     session: @|installed|::Session,
+    act_bufs: @|tickets|::ActivationBuffers,
     index: u64,
     build: @|custody|::SourceFile,
     resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -54,6 +56,7 @@ public machine select(
             mutable request: |authored|::EntryImports;
             let result: |deferred|::Selection = |native|::select(
                 session,
+                act_bufs,
                 index,
                 build,
                 build_pool,

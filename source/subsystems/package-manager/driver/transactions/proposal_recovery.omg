@@ -122,7 +122,7 @@ data BuildInputsOutcome [copy] {
     entry_count: u64;
 }
 
-data PrefixCheckOutcome [copy] {
+public data PrefixCheckOutcome [copy] {
     nested: bool8;
     next_depth: u64;
 }
@@ -597,6 +597,41 @@ machine read_refresh(
                 key_count: 0u64,
                 keys_offset: 0u64
             }
+    }
+}
+
+public machine unwind_prefix_stack_slice(
+    proposal_bytes: @[u8],
+    prefix_stack: @[TextSpan],
+    stack_depth: u64,
+    current_path: @[u8]
+) -> PrefixCheckOutcome
+    requires stack_depth <= prefix_stack.length
+    terminates by stack_depth {
+    transition stack_depth == 0u64 {
+        true -> PrefixCheckOutcome { nested: false, next_depth: 0u64 },
+        false -> {
+            let top_span: TextSpan = prefix_stack[stack_depth - 1u64];
+            let top_start: u64 = top_span.start;
+            let top_length: u64 = top_span.length;
+            transition top_start <= proposal_bytes.length && top_length <= proposal_bytes.length - top_start {
+                false -> unwind_prefix_stack_slice(proposal_bytes, prefix_stack, stack_depth - 1u64, current_path),
+                true -> {
+                    let top_path: @[u8] = @proposal_bytes[top_start..top_start + top_length];
+                    transition top_path.length < current_path.length && bytes_start_with_loop(current_path, top_path, 0u64) {
+                        true -> {
+                            let following_byte: u8 = current_path[top_path.length];
+                            transition {
+                                following_byte == SLASH_BYTE -> PrefixCheckOutcome { nested: true, next_depth: stack_depth },
+                                following_byte < SLASH_BYTE -> PrefixCheckOutcome { nested: false, next_depth: stack_depth },
+                                _ -> unwind_prefix_stack_slice(proposal_bytes, prefix_stack, stack_depth - 1u64, current_path)
+                            }
+                        },
+                        false -> unwind_prefix_stack_slice(proposal_bytes, prefix_stack, stack_depth - 1u64, current_path)
+                    }
+                }
+            }
+        }
     }
 }
 

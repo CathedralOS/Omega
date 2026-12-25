@@ -266,6 +266,140 @@ machine subject_probe_contains(
     }
 }
 
+public machine members_subset_with_caller_slots(
+    members: @[|ft|::FactSubjectIdentity],
+    req_start: u64,
+    req_end: u64,
+    cand_start: u64,
+    cand_end: u64,
+    slots: @mutable [u16]
+) -> bool8
+    requires req_start <= req_end && req_end <= members.length && cand_start <= cand_end && cand_end <= members.length {
+    let cand_len: u64 = cand_end - cand_start;
+    match slots.length > 0u64 && (slots.length & (slots.length - 1u64)) == 0u64 && cand_len <= 65534u64 && cand_len <= slots.length {
+        true -> {
+            let mask: u64 = slots.length - 1u64;
+            clear_u16_slots(slots, 0u64);
+            subject_probe_build_unbounded(members, cand_start, cand_end, cand_start, slots, mask);
+            check_idx_unbounded(members, req_start, req_end, cand_start, cand_end, @slots[..], mask)
+        },
+        false -> scan_linear(members, req_start, req_end, cand_start, cand_end)
+    }
+
+    machine clear_u16_slots(
+        slots: @mutable [u16],
+        index: u64
+    )
+        requires index <= slots.length
+        terminates by slots.length - index {
+        transition index < slots.length {
+            false -> {},
+            true -> {
+                slots[index] = 0u16;
+                clear_u16_slots(slots, index + 1u64)
+            }
+        }
+    }
+
+    machine subject_probe_build_unbounded(
+        members: @[|ft|::FactSubjectIdentity],
+        cand_lo: u64,
+        cand_hi: u64,
+        cursor: u64,
+        slots: @mutable [u16],
+        mask: u64
+    )
+        requires cand_lo <= cursor
+            && cursor <= cand_hi
+            && cand_hi <= members.length
+            && slots.length > 0u64
+            && mask == slots.length - 1u64
+            && cand_hi - cand_lo <= 65534u64
+        terminates by cand_hi - cursor {
+        transition cursor < cand_hi {
+            false -> {},
+            true -> {
+                let rel: u64 = cursor - cand_lo;
+                match rel <= 65534u64 {
+                    false -> {},
+                    true -> {
+                        let entry_tag: u16 = (rel as u16) + 1u16;
+                        let start: u64 = hash_subject_slot(members[cursor], mask);
+                        place_slot(slots, mask, start, entry_tag, 0u64);
+                        subject_probe_build_unbounded(members, cand_lo, cand_hi, cursor + 1u64, slots, mask)
+                    }
+                }
+            }
+        }
+
+        machine place_slot(
+            slots: @mutable [u16],
+            mask: u64,
+            slot: u64,
+            tag: u16,
+            probes: u64
+        )
+            requires slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length && probes <= slots.length
+            terminates by slots.length - probes {
+            transition probes < slots.length {
+                false -> {},
+                true ->
+                    match slots[slot] == 0u16 {
+                        true -> {
+                            slots[slot] = tag;
+                        },
+                        false -> place_slot(slots, mask, (slot + 1u64) & mask, tag, probes + 1u64)
+                    }
+            }
+        }
+    }
+
+    machine check_idx_unbounded(
+        members: @[|ft|::FactSubjectIdentity],
+        req_index: u64,
+        req_limit: u64,
+        cand_lo: u64,
+        cand_hi: u64,
+        slots: @[u16],
+        mask: u64
+    ) -> bool8
+        requires req_index <= req_limit
+            && req_limit <= members.length
+            && cand_lo <= cand_hi
+            && cand_hi <= members.length
+            && slots.length > 0u64
+            && mask == slots.length - 1u64
+        terminates by req_limit - req_index {
+        transition req_index < req_limit {
+            true ->
+                match subject_probe_contains(members, cand_lo, cand_hi, slots, mask, members[req_index]) {
+                    true -> check_idx_unbounded(members, req_index + 1u64, req_limit, cand_lo, cand_hi, slots, mask),
+                    false -> false
+                },
+            false -> true
+        }
+    }
+
+    machine scan_linear(
+        members: @[|ft|::FactSubjectIdentity],
+        req_index: u64,
+        req_limit: u64,
+        cand_lo: u64,
+        cand_hi: u64
+    ) -> bool8
+        requires req_index <= req_limit && req_limit <= members.length && cand_lo <= cand_hi && cand_hi <= members.length
+        terminates by req_limit - req_index {
+        transition req_index < req_limit {
+            true ->
+                match slice_contains_subject(members, cand_lo, cand_hi, members[req_index]) {
+                    true -> scan_linear(members, req_index + 1u64, req_limit, cand_lo, cand_hi),
+                    false -> false
+                },
+            false -> true
+        }
+    }
+}
+
 machine members_subset_with_slots(
     members: @[|ft|::FactSubjectIdentity],
     req_start: u64,

@@ -15,15 +15,18 @@ public data Selection [copy] {
 
 public machine select(
     plan: @|planner|::ValidatedBuildPlan,
+    plan_buffers: @|planner|::DynamicPlanBuffers,
     input: @|imports|::EntryImports,
     index: u64
 ) -> Selection {
     let count: u64 = plan.dependency_count;
     let size: u64 = plan.normalized_pool_len;
     let used: u64 = input.used;
+    let plan_deps: @[|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_slice(plan_buffers);
+    let plan_text: @[u8] = |planner|::plan_text_slice(plan_buffers);
     transition {
         plan.status != |planner|::PLAN_OK || plan.product_kind != |planner|::PRODUCT_KIND_INTERPRETED_BUILD -> Selection::Invalid,
-        count > plan.resolved_dependencies.length || size > plan.normalized_pool.length -> Selection::Invalid,
+        count > plan_deps.length || size > plan_text.length -> Selection::Invalid,
         input.capture_only || input.entry_length != 0 || index >= input.package_count || input.package_count > input.packages.length || used > input.paths.length ->
             Selection::Invalid,
         _ -> {
@@ -41,7 +44,7 @@ public machine select(
                         !|declarations|::project_name_is_valid(alias) || |bytes|::bytes_equal(alias, "omega") -> Selection::Invalid,
                         !|declarations|::source_snapshot_relative_is_canonical(member, false) -> Selection::Invalid,
                         member.length <= 4 || !|bytes|::bytes_equal(@member[member.length - 4..], ".omg") -> Selection::Invalid,
-                        _ -> lookup(@plan.resolved_dependencies[..count], @plan.normalized_pool[..size], alias, request, 0, Selection::Missing)
+                        _ -> lookup(@plan_deps[..count], @plan_text[..size], alias, request, 0, Selection::Missing)
                     }
                 }
             }

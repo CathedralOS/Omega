@@ -22,6 +22,7 @@ public machine requires_providers(
 
 public machine matches_closed_bundles(
     plan: @|planner|::ValidatedBuildPlan,
+    plan_buffers: @|planner|::DynamicPlanBuffers,
     host: @|requests|::Host,
     work: @|children|::Workspace,
     library: [u8; 32],
@@ -30,14 +31,15 @@ public machine matches_closed_bundles(
 ) -> bool8 {
     let count: u64 = plan.dependency_count;
     let used: u64 = plan.normalized_pool_len;
+    let plan_deps: @[|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_slice(plan_buffers);
+    let plan_text: @[u8] = |planner|::plan_text_slice(plan_buffers);
     transition {
         plan.status != |planner|::PLAN_OK || plan.product_kind != |planner|::PRODUCT_KIND_INTERPRETED_BUILD -> false,
         count == 0 || count != plan.bundled_dependency_count || plan.path_dependency_count != 0 || plan.service_count != 0 -> false,
         !work.checked || work.pending != count || count > work.markers.length || count > work.prepared.length || work.used > work.names.length -> false,
         host.registrations.awaiting.found || host.registrations.product_count != count || host.registrations.count != count -> false,
-        count > host.dependencies.length || host.used > host.text.length || count > plan.resolved_dependencies.length || used > plan.normalized_pool.length ->
-            false,
-        _ -> compare(@plan.resolved_dependencies[..count], @plan.normalized_pool[..used], host, work, library, bytes, inventory, 0)
+        count > host.dependencies.length || host.used > host.text.length || count > plan_deps.length || used > plan_text.length -> false,
+        _ -> compare(@plan_deps[..count], @plan_text[..used], host, work, library, bytes, inventory, 0)
     }
 }
 

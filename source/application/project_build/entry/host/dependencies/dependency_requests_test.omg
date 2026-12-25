@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use host/bundled/bundled_query_identity.omg as query;
 use {build_evaluation_activation}/project_and_providers.omg as project;
 use {build_host_requests}/workspace_catalogs.omg as paths;
@@ -20,6 +21,7 @@ public trait DependencyRequestTests {
     machine run(
         buffers: @mutable |fixtures|::Buffers
     )
+        reaches |os_vm|::OsPageMemory
         terminates?
         crashes? Trap;
 }
@@ -27,6 +29,7 @@ public trait DependencyRequestTests {
 machine check(
     condition: bool8
 )
+    reaches |os_vm|::OsPageMemory
     crashes? Trap {
     transition condition {
         true -> {},
@@ -109,6 +112,7 @@ public machine test_bundled_and_path_requests_retain_evaluated_bytes(
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies DependencyRequestTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     mutable host: |adapter|::Host;
@@ -149,12 +153,13 @@ public machine test_registration_retains_issued_service_closure(
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies DependencyRequestTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     mutable host: |adapter|::Host;
     stage(@mutable host, @mutable buffers.vm);
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: 41, .. };
-    |tickets|::begin(@mutable host.roots, owner, |tickets|::Receiver { root: 7, record_type: 7 });
+    |tickets|::begin(@mutable host.roots, @mutable buffers.session_buffers.activation, owner, |tickets|::Receiver { root: 7, record_type: 7 });
     host.roots.catalog.count = 2;
     host.roots.catalog.services[0] = |sets|::ServiceNode { identity_index: 3, .. };
     host.roots.catalog.services[1] = |sets|::ServiceNode { identity_index: 5, parent_count: 1, .. };
@@ -266,6 +271,7 @@ public machine test_git_selection_and_revoked_arguments(
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies DependencyRequestTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     mutable host: |adapter|::Host;
@@ -292,6 +298,7 @@ public machine test_reject_substituted_receiver_or_request(
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies DependencyRequestTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     mutable host: |adapter|::Host;
@@ -415,6 +422,7 @@ public machine test_bundled_acquisition_uses_the_issued_name_and_preserves_alias
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies DependencyRequestTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     mutable host: |adapter|::Host;
@@ -479,6 +487,7 @@ public machine test_bundled_acquisition_rejects_stale_markers_and_other_sources(
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies DependencyRequestTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     mutable host: |adapter|::Host;
@@ -500,6 +509,7 @@ public machine test_aud5_delegated_network_programs_and_remaps_require_parent_gr
     buffers: @mutable |fixtures|::Buffers
 )
     satisfies DependencyRequestTests::run
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     mutable host: |adapter|::Host;

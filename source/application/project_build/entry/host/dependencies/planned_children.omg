@@ -1,6 +1,7 @@
 // Transfer a complete set of bundled and local Product requests before the command
 // reuses the interpreter or its child buffers. The request owns the locator.
 // The issuer owns an explicit alias and the selected child owns its default.
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {build_host_requests}/workspace_catalogs.omg as paths;
 use host/dependencies/dependency_ceilings.omg as ceilings;
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
@@ -14,14 +15,17 @@ use {wire}/record_views.omg as views;
 public machine apply(
     host: @|requests|::Host,
     work: @mutable |children|::Workspace,
-    manifest: @mutable |planner|::ParsedBuildManifest
-) -> |children|::Result {
+    manifest: @mutable |planner|::ParsedBuildManifest,
+    manifest_buffers: @mutable |planner|::DynamicManifestBuffers
+) -> |children|::Result
+    reaches |os_vm|::OsPageMemory {
     let start: u64 = manifest.text_len;
     let before: u64 = manifest.dependency_count;
     let prior_services: u64 = manifest.service_count;
+    let text_cap: u64 = |planner|::manifest_text_slice(manifest_buffers).length;
     let result: |children|::Result = match {
         manifest.dependency_count != 0 || prior_services != 0 || manifest.has_invalid_dependency -> |children|::Result::InvalidRegistration,
-        manifest.has_capacity_overflow || start > manifest.text_pool.length -> |children|::Result::Capacity,
+        manifest.has_capacity_overflow || start > text_cap -> |children|::Result::Capacity,
         _ -> {
             let checked: |children|::Result = |children|::check(host, work);
             match checked {
@@ -31,7 +35,7 @@ public machine apply(
                     match {
                         count > host.dependencies.length || count > work.bindings.length || used > host.text.length || names > work.names.length ->
                             |children|::Result::Capacity,
-                        _ -> append(host, @host.dependencies[..count], work, @host.text[..used], @work.names[..names], manifest, 0)
+                        _ -> append(host, @host.dependencies[..count], work, @host.text[..used], @work.names[..names], manifest, manifest_buffers, 0)
                     }
                 },
                 _ -> checked
@@ -59,13 +63,15 @@ machine append(
     issued: @[u8],
     names: @[u8],
     manifest: @mutable |planner|::ParsedBuildManifest,
+    manifest_buffers: @mutable |planner|::DynamicManifestBuffers,
     i: u64
 ) -> |children|::Result
     requires i <= rows.length
+    reaches |os_vm|::OsPageMemory
     terminates by rows.length - i {
     transition {
         i == rows.length -> |children|::Result::Checked { count: i },
-        i >= manifest.dependencies.length -> |children|::Result::Capacity,
+        i >= work.bindings.length || i >= work.keys.length -> |children|::Result::Capacity,
         _ -> {
             let binding: |staged|::SuccessorBinding = work.bindings[i];
             let locator: |views|::FieldSpan = rows[i].locator;
@@ -84,24 +90,38 @@ machine append(
                     };
                     let source: @[u8] = @issued[locator.offset..locator.offset + locator.length];
                     let result: |children|::Result = match binding.explicit {
-                        true -> store(manifest, kind, source, issued, alias),
-                        false -> store(manifest, kind, source, names, alias)
+                        true -> store(manifest, manifest_buffers, kind, source, issued, alias),
+                        false -> store(manifest, manifest_buffers, kind, source, names, alias)
                     };
                     let transferred: |children|::Result = match result in |children|::Result::Retained {
                         false -> result,
                         true -> {
-                            manifest.dependencies[i].identity = work.keys[i];
-                            transfer_reach(host, rows[i], i, manifest)
+                            set_dep_identity(manifest_buffers, i, work.keys[i]);
+                            transfer_reach(host, rows[i], i, manifest, manifest_buffers)
                         }
                     };
                     transition transferred in |children|::Result::Retained {
                         false -> transferred,
-                        true -> append(host, rows, work, issued, names, manifest, i + 1)
+                        true -> append(host, rows, work, issued, names, manifest, manifest_buffers, i + 1)
                     }
                 }
             }
         }
     }
+}
+
+machine set_dep_identity(
+    manifest_buffers: @mutable |planner|::DynamicManifestBuffers,
+    slot: u64,
+    identity: |planner|::DependencyIdentity
+) {
+    let deps_mut: @mutable [|planner|::ManifestDependencyRow] = |planner|::manifest_deps_mut(manifest_buffers);
+    match slot < deps_mut.length {
+        true -> {
+            deps_mut[slot].identity = identity;
+        },
+        false -> {}
+    };
 }
 
 // Only a returned activation can contribute services. The catalog owns
@@ -111,8 +131,10 @@ machine transfer_reach(
     host: @|requests|::Host,
     row: |requests|::Dependency,
     dependency: u64,
-    manifest: @mutable |planner|::ParsedBuildManifest
-) -> |children|::Result {
+    manifest: @mutable |planner|::ParsedBuildManifest,
+    manifest_buffers: @mutable |planner|::DynamicManifestBuffers
+) -> |children|::Result
+    reaches |os_vm|::OsPageMemory {
     let used: u64 = host.roots.service_bytes;
     let owner: |tickets|::Owner = host.roots.owner;
     transition {
@@ -130,6 +152,7 @@ machine transfer_reach(
                 @host.deferred[row.deferred_start..row.deferred_start + row.deferred_count],
                 dependency,
                 manifest,
+                manifest_buffers,
                 row.service_count +| row.deferred_count,
                 0
             )
@@ -143,10 +166,12 @@ machine copy_reach(
     deferred: @[|paths|::PathSpan],
     dependency: u64,
     manifest: @mutable |planner|::ParsedBuildManifest,
+    manifest_buffers: @mutable |planner|::DynamicManifestBuffers,
     count: u64,
     index: u64
 ) -> |children|::Result
     requires index <= count
+    reaches |os_vm|::OsPageMemory
     terminates by count - index {
     transition {
         index == count -> |children|::Result::Retained,
@@ -159,8 +184,9 @@ machine copy_reach(
             };
             transition {
                 name.len == 0 || name.offset > pool.length || name.len > pool.length - name.offset -> |children|::Result::InvalidRegistration,
-                !|planner|::manifest_add_service(manifest, dependency, @pool[name.offset..name.offset + name.len], pending) -> |children|::Result::Capacity,
-                _ -> copy_reach(host, pool, declared, deferred, dependency, manifest, count, index + 1)
+                !|planner|::manifest_add_service(manifest, manifest_buffers, dependency, @pool[name.offset..name.offset + name.len], pending) ->
+                    |children|::Result::Capacity,
+                _ -> copy_reach(host, pool, declared, deferred, dependency, manifest, manifest_buffers, count, index + 1)
             }
         }
     }
@@ -170,16 +196,19 @@ machine copy_reach(
 // locator would lose a package's declared name.
 machine store(
     manifest: @mutable |planner|::ParsedBuildManifest,
+    manifest_buffers: @mutable |planner|::DynamicManifestBuffers,
     kind: u8,
     locator: @[u8],
     pool: @[u8],
     alias: |views|::FieldSpan
-) -> |children|::Result {
+) -> |children|::Result
+    reaches |os_vm|::OsPageMemory {
     transition {
         alias.length == 0 || alias.offset > pool.length || alias.length > pool.length - alias.offset -> |children|::Result::InvalidRegistration,
         _ -> {
             transition |planner|::manifest_add_dependency(
                     manifest,
+                    manifest_buffers,
                     kind,
                     |declarations|::PURPOSE_PRODUCT,
                     locator,

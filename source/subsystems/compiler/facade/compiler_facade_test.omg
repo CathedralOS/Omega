@@ -18,9 +18,11 @@ use {psi_artifact_codec}/inspection/scalar_inspection.omg;
 use {omega_arena}/csr_table.omg as csr;
 use {omega_arena}/epoch_marks.omg as em;
 use {psi_artifact_wire}/delta_admission.omg as delta;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public trait CompilerFacadeTests {
     machine run()
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -1170,18 +1172,22 @@ machine copy_artifact_bytes(
 
 machine init_valid_application_manifest(
     manifest: @mutable |manifest_planner|::ParsedBuildManifest,
+    manifest_buffers: @mutable |manifest_planner|::DynamicManifestBuffers,
     product_name: @[u8]
 )
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     |manifest_planner|::manifest_init(manifest);
+    |manifest_planner|::clear_dynamic_manifest_buffers(manifest_buffers);
     manifest.free_build_machine_count = 1u64;
     manifest.product_count = 1u64;
     manifest.product_kind = |manifest_planner|::PRODUCT_KIND_APPLICATION;
-    let name_append: |manifest_planner|::TextAppendResult = |manifest_planner|::manifest_append_text(manifest, product_name);
+    let name_append: |manifest_planner|::TextAppendResult = |manifest_planner|::manifest_append_text(manifest, manifest_buffers, product_name);
     require_true(name_append.ok);
     manifest.product_name = name_append.span;
     require_true(|manifest_planner|::manifest_add_dependency(
         manifest,
+        manifest_buffers,
         |manifest_planner|::DEP_SOURCE_BUNDLED,
         |build_dep_graph|::PURPOSE_PRODUCT,
         "system",
@@ -1343,49 +1349,72 @@ public machine test_canonical_build_plan_and_package_graph_twins(
     crashes? Trap {
     let plan_request: |manifest_planner|::BuildPlanRequest = |manifest_planner|::default_plan_request();
 
-    // Positive: valid application manifest plans cleanly for Linux x86-64.
-    init_valid_application_manifest(@mutable buffers.parsed_manifest, "omega_sample_app");
-    let valid_plan: |facade|::FacadeBuildPlanResult = |facade|::plan_build_request(
-        @buffers.parsed_manifest,
-        "source/sample/build.omg",
-        "linux_x86_64",
-        plan_request,
-        @mutable buffers.build_plan
-    );
-    require_true(valid_plan.ok);
-    require_true(valid_plan.outcome.kind == |outcome|::OUTCOME_COMPLETE);
-    require_true(valid_plan.halt_value == 0u8);
-    require_true(valid_plan.plan_status == |manifest_planner|::PLAN_OK);
-    require_true(valid_plan.selected_target_profile == |backend_target_profile|::PROFILE_LINUX_X64);
-    require_true(valid_plan.dependency_count == 1u64);
+    match |manifest_planner|::allocate_dynamic_manifest_buffers() {
+        |manifest_planner|::DynamicManifestBuffersOutcome::Failed -> {
+            crash Trap;
+        },
+        |manifest_planner|::DynamicManifestBuffersOutcome::Ok { buffers as manifest_buffers } -> {
+            match |manifest_planner|::allocate_dynamic_plan_buffers() {
+                |manifest_planner|::DynamicPlanBuffersOutcome::Failed -> {
+                    |manifest_planner|::release_dynamic_manifest_buffers(move manifest_buffers);
+                    crash Trap;
+                },
+                |manifest_planner|::DynamicPlanBuffersOutcome::Ok { buffers as plan_buffers } -> {
+                    // Positive: valid application manifest plans cleanly for Linux x86-64.
+                    init_valid_application_manifest(@mutable buffers.parsed_manifest, @mutable manifest_buffers, "omega_sample_app");
+                    let valid_plan: |facade|::FacadeBuildPlanResult = |facade|::plan_build_request(
+                        @buffers.parsed_manifest,
+                        @manifest_buffers,
+                        "source/sample/build.omg",
+                        "linux_x86_64",
+                        plan_request,
+                        @mutable buffers.build_plan,
+                        @mutable plan_buffers
+                    );
+                    require_true(valid_plan.ok);
+                    require_true(valid_plan.outcome.kind == |outcome|::OUTCOME_COMPLETE);
+                    require_true(valid_plan.halt_value == 0u8);
+                    require_true(valid_plan.plan_status == |manifest_planner|::PLAN_OK);
+                    require_true(valid_plan.selected_target_profile == |backend_target_profile|::PROFILE_LINUX_X64);
+                    require_true(valid_plan.dependency_count == 1u64);
 
-    // Negative twin 1: malformed manifest fails closed with OUTCOME_REJECT.
-    buffers.parsed_manifest.has_malformed_statement = true;
-    let malformed_plan: |facade|::FacadeBuildPlanResult = |facade|::plan_build_request(
-        @buffers.parsed_manifest,
-        "source/sample/build.omg",
-        "linux_x86_64",
-        plan_request,
-        @mutable buffers.build_plan
-    );
-    require_true(!malformed_plan.ok);
-    require_true(malformed_plan.outcome.kind == |outcome|::OUTCOME_REJECT);
-    require_true(malformed_plan.halt_value == 1u8);
-    require_true(malformed_plan.plan_status == |manifest_planner|::PLAN_ERR_SYNTAX_OR_MALFORMED);
+                    // Negative twin 1: malformed manifest fails closed with OUTCOME_REJECT.
+                    buffers.parsed_manifest.has_malformed_statement = true;
+                    let malformed_plan: |facade|::FacadeBuildPlanResult = |facade|::plan_build_request(
+                        @buffers.parsed_manifest,
+                        @manifest_buffers,
+                        "source/sample/build.omg",
+                        "linux_x86_64",
+                        plan_request,
+                        @mutable buffers.build_plan,
+                        @mutable plan_buffers
+                    );
+                    require_true(!malformed_plan.ok);
+                    require_true(malformed_plan.outcome.kind == |outcome|::OUTCOME_REJECT);
+                    require_true(malformed_plan.halt_value == 1u8);
+                    require_true(malformed_plan.plan_status == |manifest_planner|::PLAN_ERR_SYNTAX_OR_MALFORMED);
 
-    // Negative twin 2: unknown target fails closed with UnselectedDeploymentTarget.
-    init_valid_application_manifest(@mutable buffers.parsed_manifest, "omega_sample_app");
-    let bad_target_plan: |facade|::FacadeBuildPlanResult = |facade|::plan_build_request(
-        @buffers.parsed_manifest,
-        "source/sample/build.omg",
-        "mars_riscv64",
-        plan_request,
-        @mutable buffers.build_plan
-    );
-    require_true(!bad_target_plan.ok);
-    require_true(bad_target_plan.outcome.kind == |outcome|::OUTCOME_REJECT);
-    require_true(bad_target_plan.plan_status == |manifest_planner|::PLAN_ERR_INVALID_TARGET);
-    require_true(bad_target_plan.diagnostic.refusal_kind == |outcome|::REFUSAL_KIND_DRIVER_UNSELECTED_DEPLOYMENT_TARGET);
+                    // Negative twin 2: unknown target fails closed with UnselectedDeploymentTarget.
+                    init_valid_application_manifest(@mutable buffers.parsed_manifest, @mutable manifest_buffers, "omega_sample_app");
+                    let bad_target_plan: |facade|::FacadeBuildPlanResult = |facade|::plan_build_request(
+                        @buffers.parsed_manifest,
+                        @manifest_buffers,
+                        "source/sample/build.omg",
+                        "mars_riscv64",
+                        plan_request,
+                        @mutable buffers.build_plan,
+                        @mutable plan_buffers
+                    );
+                    require_true(!bad_target_plan.ok);
+                    require_true(bad_target_plan.outcome.kind == |outcome|::OUTCOME_REJECT);
+                    require_true(bad_target_plan.plan_status == |manifest_planner|::PLAN_ERR_INVALID_TARGET);
+                    require_true(bad_target_plan.diagnostic.refusal_kind == |outcome|::REFUSAL_KIND_DRIVER_UNSELECTED_DEPLOYMENT_TARGET);
+                    |manifest_planner|::release_dynamic_plan_buffers(move plan_buffers);
+                    |manifest_planner|::release_dynamic_manifest_buffers(move manifest_buffers);
+                }
+            };
+        }
+    };
 
     // Positive + negative twin 3: acyclic vs cyclic 3-package dependency graph.
     let digest_root: |build_dep_graph|::PackageKeyDigest = make_graph_package_digest("facade_root");
@@ -1496,83 +1525,108 @@ public machine test_canonical_end_to_end_planned_psi_to_native_elf_pe_macho(
     let plan_request: |manifest_planner|::BuildPlanRequest = |manifest_planner|::default_plan_request();
     let accepted_consent: |facade|::RuntimeConsentDecision = evaluate_sample_runtime_consent(true);
     require_true(!|outcome|::diagnostic_is_error(|facade|::evaluate_runtime_consent_decision(accepted_consent)));
-    init_valid_application_manifest(@mutable buffers.parsed_manifest, "facade_e2e_app");
+    match |manifest_planner|::allocate_dynamic_manifest_buffers() {
+        |manifest_planner|::DynamicManifestBuffersOutcome::Failed -> {
+            crash Trap;
+        },
+        |manifest_planner|::DynamicManifestBuffersOutcome::Ok { buffers as manifest_buffers } -> {
+            match |manifest_planner|::allocate_dynamic_plan_buffers() {
+                |manifest_planner|::DynamicPlanBuffersOutcome::Failed -> {
+                    |manifest_planner|::release_dynamic_manifest_buffers(move manifest_buffers);
+                    crash Trap;
+                },
+                |manifest_planner|::DynamicPlanBuffersOutcome::Ok { buffers as plan_buffers } -> {
+                    init_valid_application_manifest(@mutable buffers.parsed_manifest, @mutable manifest_buffers, "facade_e2e_app");
 
-    // 1. End-to-end planned compilation -> Linux x86-64 static ELF64 executable.
-    let elf_plan: |facade|::FacadeBuildPlanResult = |facade|::plan_build_request(
-        @buffers.parsed_manifest,
-        "source/sample/build.omg",
-        "linux_x86_64",
-        plan_request,
-        @mutable buffers.build_plan
-    );
-    require_true(elf_plan.ok && |facade|::admit_saved_psi_target(elf_plan.selected_target_profile, true));
-    let elf_compile: |canonical_native|::CanonicalNativeResult = |bridge|::compile_saved_psi(
-        @buffers.artifact_bytes[..artifact_length],
-        |bridge|::saved_psi_request(elf_plan.selected_target_profile),
-        @mutable buffers.emission,
-        @mutable buffers.image_output[..],
-        @mutable buffers.ids[..],
-        @mutable buffers.inspection
-    );
-    require_true(elf_compile.admitted);
-    require_true(elf_compile.target_profile == |backend_target_profile|::PROFILE_LINUX_X64);
-    require_true(elf_compile.object_format == |backend_target_profile|::FMT_ELF);
-    require_true(elf_compile.architecture == |backend_target_profile|::ARCH_X86_64);
-    require_true(elf_compile.entry_machine_id == 1u64 && elf_compile.abstract_operation_count == 3u64);
-    require_true(elf_compile.text_file_offset == 65536u64 && elf_compile.text_byte_length > 0u64 && elf_compile.text_byte_length <= 4096u64);
-    require_true(elf_compile.image_byte_length >= elf_compile.text_file_offset + elf_compile.text_byte_length);
-    require_true(|psi_closed|::digest32_eq(@elf_compile.program_fingerprint, @published.fingerprint));
-    // Verify ELF64 magic bytes ("\x7fELF").
-    require_true(buffers.image_output[0u64] == 127u8 && buffers.image_output[1u64] == 69u8 && buffers.image_output[2u64] == 76u8 && buffers.image_output[3u64] == 70u8);
+                    // 1. End-to-end planned compilation -> Linux x86-64 static ELF64 executable.
+                    let elf_plan: |facade|::FacadeBuildPlanResult = |facade|::plan_build_request(
+                        @buffers.parsed_manifest,
+                        @manifest_buffers,
+                        "source/sample/build.omg",
+                        "linux_x86_64",
+                        plan_request,
+                        @mutable buffers.build_plan,
+                        @mutable plan_buffers
+                    );
+                    require_true(elf_plan.ok && |facade|::admit_saved_psi_target(elf_plan.selected_target_profile, true));
+                    let elf_compile: |canonical_native|::CanonicalNativeResult = |bridge|::compile_saved_psi(
+                        @buffers.artifact_bytes[..artifact_length],
+                        |bridge|::saved_psi_request(elf_plan.selected_target_profile),
+                        @mutable buffers.emission,
+                        @mutable buffers.image_output[..],
+                        @mutable buffers.ids[..],
+                        @mutable buffers.inspection
+                    );
+                    require_true(elf_compile.admitted);
+                    require_true(elf_compile.target_profile == |backend_target_profile|::PROFILE_LINUX_X64);
+                    require_true(elf_compile.object_format == |backend_target_profile|::FMT_ELF);
+                    require_true(elf_compile.architecture == |backend_target_profile|::ARCH_X86_64);
+                    require_true(elf_compile.entry_machine_id == 1u64 && elf_compile.abstract_operation_count == 3u64);
+                    require_true(elf_compile.text_file_offset == 65536u64 && elf_compile.text_byte_length > 0u64 && elf_compile.text_byte_length <= 4096u64);
+                    require_true(elf_compile.image_byte_length >= elf_compile.text_file_offset + elf_compile.text_byte_length);
+                    require_true(|psi_closed|::digest32_eq(@elf_compile.program_fingerprint, @published.fingerprint));
+                    // Verify ELF64 magic bytes ("\x7fELF").
+                    require_true(buffers.image_output[0u64] == 127u8 && buffers.image_output[1u64] == 69u8 && buffers.image_output[2u64] == 76u8
+                        && buffers.image_output[3u64] == 70u8);
 
-    // 2. End-to-end planned compilation -> Windows x86-64 PE32+ executable.
-    let pe_plan: |facade|::FacadeBuildPlanResult = |facade|::plan_build_request(
-        @buffers.parsed_manifest,
-        "source/sample/build.omg",
-        "windows_x86_64",
-        plan_request,
-        @mutable buffers.build_plan
-    );
-    require_true(pe_plan.ok && |facade|::admit_saved_psi_target(pe_plan.selected_target_profile, true));
-    let pe_compile: |canonical_native|::CanonicalNativeResult = |bridge|::compile_saved_psi(
-        @buffers.artifact_bytes[..artifact_length],
-        |bridge|::saved_psi_request(pe_plan.selected_target_profile),
-        @mutable buffers.emission,
-        @mutable buffers.image_output[..],
-        @mutable buffers.ids[..],
-        @mutable buffers.inspection
-    );
-    require_true(pe_compile.admitted);
-    require_true(pe_compile.object_format == |backend_target_profile|::FMT_COFF);
-    require_true(pe_compile.image_byte_length >= 1024u64);
-    require_true(|psi_closed|::digest32_eq(@pe_compile.program_fingerprint, @published.fingerprint));
-    // Verify DOS ("MZ") and PE ("PE\0\0") headers.
-    require_true(buffers.image_output[0u64] == 77u8 && buffers.image_output[1u64] == 90u8);
-    require_true(buffers.image_output[128u64] == 80u8 && buffers.image_output[129u64] == 69u8 && buffers.image_output[130u64] == 0u8 && buffers.image_output[131u64] == 0u8);
+                    // 2. End-to-end planned compilation -> Windows x86-64 PE32+ executable.
+                    let pe_plan: |facade|::FacadeBuildPlanResult = |facade|::plan_build_request(
+                        @buffers.parsed_manifest,
+                        @manifest_buffers,
+                        "source/sample/build.omg",
+                        "windows_x86_64",
+                        plan_request,
+                        @mutable buffers.build_plan,
+                        @mutable plan_buffers
+                    );
+                    require_true(pe_plan.ok && |facade|::admit_saved_psi_target(pe_plan.selected_target_profile, true));
+                    let pe_compile: |canonical_native|::CanonicalNativeResult = |bridge|::compile_saved_psi(
+                        @buffers.artifact_bytes[..artifact_length],
+                        |bridge|::saved_psi_request(pe_plan.selected_target_profile),
+                        @mutable buffers.emission,
+                        @mutable buffers.image_output[..],
+                        @mutable buffers.ids[..],
+                        @mutable buffers.inspection
+                    );
+                    require_true(pe_compile.admitted);
+                    require_true(pe_compile.object_format == |backend_target_profile|::FMT_COFF);
+                    require_true(pe_compile.image_byte_length >= 1024u64);
+                    require_true(|psi_closed|::digest32_eq(@pe_compile.program_fingerprint, @published.fingerprint));
+                    // Verify DOS ("MZ") and PE ("PE\0\0") headers.
+                    require_true(buffers.image_output[0u64] == 77u8 && buffers.image_output[1u64] == 90u8);
+                    require_true(buffers.image_output[128u64] == 80u8 && buffers.image_output[129u64] == 69u8 && buffers.image_output[130u64] == 0u8
+                        && buffers.image_output[131u64] == 0u8);
 
-    // 3. End-to-end planned compilation -> macOS ARM64 signed Mach-O executable.
-    let macho_plan: |facade|::FacadeBuildPlanResult = |facade|::plan_build_request(
-        @buffers.parsed_manifest,
-        "source/sample/build.omg",
-        "macos_arm64",
-        plan_request,
-        @mutable buffers.build_plan
-    );
-    require_true(macho_plan.ok && |facade|::admit_saved_psi_target(macho_plan.selected_target_profile, true));
-    let macho_compile: |canonical_native|::CanonicalNativeResult = |bridge|::compile_saved_psi(
-        @buffers.artifact_bytes[..artifact_length],
-        |bridge|::saved_psi_request(macho_plan.selected_target_profile),
-        @mutable buffers.emission,
-        @mutable buffers.image_output[..],
-        @mutable buffers.ids[..],
-        @mutable buffers.inspection
-    );
-    require_true(macho_compile.admitted);
-    require_true(macho_compile.object_format == |backend_target_profile|::FMT_MACHO);
-    require_true(macho_compile.architecture == |backend_target_profile|::ARCH_AARCH64);
-    require_true(macho_compile.image_byte_length > 0u64);
-    require_true(|psi_closed|::digest32_eq(@macho_compile.program_fingerprint, @published.fingerprint));
+                    // 3. End-to-end planned compilation -> macOS ARM64 signed Mach-O executable.
+                    let macho_plan: |facade|::FacadeBuildPlanResult = |facade|::plan_build_request(
+                        @buffers.parsed_manifest,
+                        @manifest_buffers,
+                        "source/sample/build.omg",
+                        "macos_arm64",
+                        plan_request,
+                        @mutable buffers.build_plan,
+                        @mutable plan_buffers
+                    );
+                    require_true(macho_plan.ok && |facade|::admit_saved_psi_target(macho_plan.selected_target_profile, true));
+                    let macho_compile: |canonical_native|::CanonicalNativeResult = |bridge|::compile_saved_psi(
+                        @buffers.artifact_bytes[..artifact_length],
+                        |bridge|::saved_psi_request(macho_plan.selected_target_profile),
+                        @mutable buffers.emission,
+                        @mutable buffers.image_output[..],
+                        @mutable buffers.ids[..],
+                        @mutable buffers.inspection
+                    );
+                    require_true(macho_compile.admitted);
+                    require_true(macho_compile.object_format == |backend_target_profile|::FMT_MACHO);
+                    require_true(macho_compile.architecture == |backend_target_profile|::ARCH_AARCH64);
+                    require_true(macho_compile.image_byte_length > 0u64);
+                    require_true(|psi_closed|::digest32_eq(@macho_compile.program_fingerprint, @published.fingerprint));
+                    |manifest_planner|::release_dynamic_plan_buffers(move plan_buffers);
+                    |manifest_planner|::release_dynamic_manifest_buffers(move manifest_buffers);
+                }
+            };
+        }
+    };
     // Verify Mach-O 64-bit little-endian magic (0xFEEDFACF = 4277009103u32).
     require_true(read_little_endian_u32(@buffers.image_output[..], 0u64) == 4277009103u32);
     // Verify CPU_TYPE_ARM64 (0x0100000C = 16777228u32) at header offset 4.

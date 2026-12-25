@@ -96,10 +96,12 @@ machine allocate_query_buffers(
 
 machine refuse(
     execution: @mutable |activation|::InterpreterWorkspace,
-    vm: @mutable |storage|::InterpreterState
-) -> |receiver|::Invocation {
+    vm: @mutable |storage|::InterpreterState,
+    session_buffers: @mutable |installed|::SessionBuffers
+) -> |receiver|::Invocation
+    reaches |vm|::OsPageMemory {
     vm.waiting.call.available = false;
-    |installed|::clear(@mutable execution.dependencies);
+    |installed|::clear(@mutable execution.dependencies, session_buffers);
     |receiver|::Invocation::InvalidPublication { reason: 42u8 }
 }
 
@@ -161,7 +163,8 @@ machine answer(
     work: @mutable Workspace,
     product: @mutable |frontend|::Stage03Workspace,
     execution: @mutable |activation|::InterpreterWorkspace,
-    vm: @mutable |storage|::InterpreterState
+    vm: @mutable |storage|::InterpreterState,
+    session_buffers: @mutable |installed|::SessionBuffers
 ) -> |receiver|::Invocation
     reaches |vm|::OsPageMemory
     terminates? {
@@ -182,7 +185,8 @@ machine answer(
         work,
         product,
         execution,
-        vm
+        vm,
+        session_buffers
     )
 }
 
@@ -202,16 +206,17 @@ machine answer_with_typed_pages(
     work: @mutable Workspace,
     product: @mutable |frontend|::Stage03Workspace,
     execution: @mutable |activation|::InterpreterWorkspace,
-    vm: @mutable |storage|::InterpreterState
+    vm: @mutable |storage|::InterpreterState,
+    session_buffers: @mutable |installed|::SessionBuffers
 ) -> |receiver|::Invocation
     reaches |vm|::OsPageMemory
     terminates? {
     transition joined {
-        |pages|::Pages::Refused -> refuse(execution, vm),
+        |pages|::Pages::Refused -> refuse(execution, vm, session_buffers),
         |pages|::Pages::Joined { build, member, used } -> {
             transition {
-                used > scratch_pool.length || scratch.prepared.file_count == 0 || typed_pages.length == 0 -> refuse(execution, vm),
-                length == 0 || length > execution.product_text.length || length > work.source.name.length -> refuse(execution, vm),
+                used > scratch_pool.length || scratch.prepared.file_count == 0 || typed_pages.length == 0 -> refuse(execution, vm, session_buffers),
+                length == 0 || length > execution.product_text.length || length > work.source.name.length -> refuse(execution, vm, session_buffers),
                 _ -> {
                     match work.source.activation == 0 {
                         true -> {
@@ -238,7 +243,8 @@ machine answer_with_typed_pages(
                         work,
                         product,
                         execution,
-                        vm
+                        vm,
+                        session_buffers
                     );
                     res
                 }
@@ -262,12 +268,13 @@ machine resume_local_query(
     work: @mutable Workspace,
     product: @mutable |frontend|::Stage03Workspace,
     execution: @mutable |activation|::InterpreterWorkspace,
-    vm: @mutable |storage|::InterpreterState
+    vm: @mutable |storage|::InterpreterState,
+    session_buffers: @mutable |installed|::SessionBuffers
 ) -> |receiver|::Invocation
     reaches |vm|::OsPageMemory
     terminates? {
     transition allocate_query_buffers() {
-        QueryBuffersOutcome::Failed -> refuse(execution, vm),
+        QueryBuffersOutcome::Failed -> refuse(execution, vm, session_buffers),
         QueryBuffersOutcome::Ok { buffers as owned_bufs } -> {
             mutable bufs: QueryBuffers = move owned_bufs;
             let next: |engine|::RecordStart = |answered|::resume(
@@ -292,6 +299,7 @@ machine resume_local_query(
                 artifact,
                 |build_publication|::sites(publication),
                 @mutable execution.dependencies,
+                session_buffers,
                 activation_id,
                 serial,
                 next,
@@ -324,7 +332,8 @@ machine drive_step(
     work: @mutable Workspace,
     product: @mutable |frontend|::Stage03Workspace,
     execution: @mutable |activation|::InterpreterWorkspace,
-    vm: @mutable |storage|::InterpreterState
+    vm: @mutable |storage|::InterpreterState,
+    session_buffers: @mutable |installed|::SessionBuffers
 ) -> |receiver|::Invocation
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
@@ -334,7 +343,7 @@ machine drive_step(
     let entry: u64 = execution.published_entry;
     let written: u64 = execution.published_length;
     transition scratch_slabs.scratch.length == 0 {
-        true -> refuse(execution, vm),
+        true -> refuse(execution, vm, session_buffers),
         false -> {
             let selection: |inputs|::Request = |inputs|::request(
                 entry,
@@ -371,7 +380,8 @@ machine drive_step(
                 work,
                 product,
                 execution,
-                vm
+                vm,
+                session_buffers
             )
         }
     }
@@ -401,7 +411,8 @@ machine drive_step_with_additional(
     work: @mutable Workspace,
     product: @mutable |frontend|::Stage03Workspace,
     execution: @mutable |activation|::InterpreterWorkspace,
-    vm: @mutable |storage|::InterpreterState
+    vm: @mutable |storage|::InterpreterState,
+    session_buffers: @mutable |installed|::SessionBuffers
 ) -> |receiver|::Invocation
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
@@ -409,13 +420,15 @@ machine drive_step_with_additional(
     crashes? Trap
     crashes? Abort {
     transition selection {
-        |inputs|::Request::Refused -> refuse(execution, vm),
+        |inputs|::Request::Refused -> refuse(execution, vm, session_buffers),
         |inputs|::Request::Local { serial as issued, source_id as file,.. } -> {
             transition {
                 issued != serial || id == 0 || id != execution.dependencies.last_activation || serial != execution.dependencies.query_serial ->
-                    refuse(execution, vm),
-                written == 0 || written > artifact.length || entry == 0 || length == 0 || length > execution.product_text.length -> refuse(execution, vm),
-                scratch_slabs.scratch.length == 0 || file >= build.files.length || build.prepared.byte_count > build_pool.length -> refuse(execution, vm),
+                    refuse(execution, vm, session_buffers),
+                written == 0 || written > artifact.length || entry == 0 || length == 0 || length > execution.product_text.length ->
+                    refuse(execution, vm, session_buffers),
+                scratch_slabs.scratch.length == 0 || file >= build.files.length || build.prepared.byte_count > build_pool.length ->
+                    refuse(execution, vm, session_buffers),
                 _ -> {
                     match subject.path_len == 0 {
                         true -> blocks? |subject|::retain(inventory, prefix, subject, subject_bytes),
@@ -423,7 +436,7 @@ machine drive_step_with_additional(
                     };
                     transition {
                         work.source.activation == 0 && !blocks? prepare(@work.imports, subject, @subject_bytes[..], inventory, scratch, scratch_slabs, product) ->
-                            refuse(execution, vm),
+                            refuse(execution, vm, session_buffers),
                         _ -> {
                             let joined: |pages|::Pages = |pages|::join(
                                 root,
@@ -452,7 +465,8 @@ machine drive_step_with_additional(
                                         work,
                                         product,
                                         execution,
-                                        vm
+                                        vm,
+                                        session_buffers
                                     ),
                                 false -> {
                                     transition scratch_slabs.scratch.length == 0 || !|packed|::read(
@@ -460,7 +474,7 @@ machine drive_step_with_additional(
                                             file - 1,
                                             @mutable scratch_slabs.scratch[0].parsed
                                         ) {
-                                        true -> refuse(execution, vm),
+                                        true -> refuse(execution, vm, session_buffers),
                                         false ->
                                             answer_with_typed_pages(
                                                 id,
@@ -478,7 +492,8 @@ machine drive_step_with_additional(
                                                 work,
                                                 product,
                                                 execution,
-                                                vm
+                                                vm,
+                                                session_buffers
                                             )
                                     }
                                 }
@@ -508,7 +523,8 @@ machine drive_loop(
     work: @mutable Workspace,
     product: @mutable |frontend|::Stage03Workspace,
     execution: @mutable |activation|::InterpreterWorkspace,
-    vm: @mutable |storage|::InterpreterState
+    vm: @mutable |storage|::InterpreterState,
+    session_buffers: @mutable |installed|::SessionBuffers
 ) -> |receiver|::Invocation
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
@@ -537,7 +553,8 @@ machine drive_loop(
                 work,
                 product,
                 execution,
-                vm
+                vm,
+                session_buffers
             );
             blocks? drive_loop(
                 next,
@@ -556,7 +573,8 @@ machine drive_loop(
                 work,
                 product,
                 execution,
-                vm
+                vm,
+                session_buffers
             )
         },
         _ -> result
@@ -580,7 +598,8 @@ machine drive_with_product(
     work: @mutable Workspace,
     slots: @mutable [|frontend|::Stage03Workspace],
     execution: @mutable |activation|::InterpreterWorkspace,
-    vm: @mutable |storage|::InterpreterState
+    vm: @mutable |storage|::InterpreterState,
+    session_buffers: @mutable |installed|::SessionBuffers
 ) -> |receiver|::Invocation
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
@@ -588,7 +607,7 @@ machine drive_with_product(
     crashes? Trap
     crashes? Abort {
     transition slots.length > 0 {
-        false -> refuse(execution, vm),
+        false -> refuse(execution, vm, session_buffers),
         true ->
             blocks? drive_loop(
                 result,
@@ -607,7 +626,8 @@ machine drive_with_product(
                 work,
                 @mutable slots[0],
                 execution,
-                vm
+                vm,
+                session_buffers
             )
     }
 }
@@ -628,7 +648,8 @@ public machine drive(
     scratch_slabs: @mutable |slab_views|::PageSlabs,
     work: @mutable Workspace,
     execution: @mutable |activation|::InterpreterWorkspace,
-    vm: @mutable |storage|::InterpreterState
+    vm: @mutable |storage|::InterpreterState,
+    session_buffers: @mutable |installed|::SessionBuffers
 ) -> |receiver|::Invocation
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     blocks?
@@ -639,7 +660,7 @@ public machine drive(
         false -> result,
         true -> {
             transition |page_slabs|::allocate_stage03() {
-                |page_slabs|::Stage03Allocation::Failed -> refuse(execution, vm),
+                |page_slabs|::Stage03Allocation::Failed -> refuse(execution, vm, session_buffers),
                 |page_slabs|::Stage03Allocation::Ready { storage as owned } -> {
                     mutable storage: |vm_pages|::PageBuffer<|frontend|::Stage03Workspace> = move owned;
                     let final_result: |receiver|::Invocation = blocks? drive_with_product(
@@ -659,7 +680,8 @@ public machine drive(
                         work,
                         |vm_pages|::as_mut_slice::<|frontend|::Stage03Workspace>(@mutable storage),
                         execution,
-                        vm
+                        vm,
+                        session_buffers
                     );
                     |page_slabs|::release_stage03(move storage);
                     final_result

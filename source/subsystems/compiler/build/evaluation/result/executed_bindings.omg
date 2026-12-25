@@ -2,11 +2,121 @@
 // space for the next compilation. Own only the paths the Build executed.
 use {build_evaluation_host_results}/binding_tickets.omg as tickets;
 use {compiler_facade_build_inputs}/binding_names.omg as symbols;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public data Executed {
     names: |symbols|::NamePool;
     rows: [|tickets|::Request; 512];
     count: u64;
+}
+
+public data DynamicExecuted [linear] {
+    names: |symbols|::NamePool;
+    rows: |dynamic_buffer|::DynamicBuffer<|tickets|::Request>;
+}
+
+public data DynamicExecutedOutcome {
+    case Ok(executed: DynamicExecuted);
+    case Failed;
+}
+
+public machine allocate_dynamic(
+    initial_rows: u64
+) -> DynamicExecutedOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dynamic_buffer|::allocate::<|tickets|::Request>(initial_rows) {
+        |dynamic_buffer|::CreateOutcome::Failed -> DynamicExecutedOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } ->
+            DynamicExecutedOutcome::Ok {
+                executed: DynamicExecuted { names: |symbols|::NamePool { .. }, rows: move buffer }
+            }
+    }
+}
+
+public machine release_dynamic(
+    executed: DynamicExecuted
+)
+    reaches |vm|::OsPageMemory {
+    let { names as _, rows } = move executed;
+    |dynamic_buffer|::release::<|tickets|::Request>(move rows);
+}
+
+public machine clear_dynamic(
+    output: @mutable DynamicExecuted
+)
+    reaches none {
+    |dynamic_buffer|::clear::<|tickets|::Request>(@mutable output.rows);
+    |symbols|::clear(@mutable output.names);
+}
+
+public machine retain_dynamic(
+    host: @|tickets|::Activation,
+    owner: |tickets|::Owner,
+    bytes: @[u8],
+    starts: @[u32],
+    lengths: @[u16],
+    count: u32,
+    byte_len: u32,
+    output: @mutable DynamicExecuted
+) -> bool8
+    reaches |vm|::OsPageMemory {
+    clear_dynamic(output);
+    transition {
+        !|tickets|::returned_to(host, owner) -> false,
+        host.root_count > host.roots.length || host.committed > host.executed.length -> false,
+        !|dynamic_buffer|::resize_zeroed_in_place::<|tickets|::Request>(@mutable output.rows, host.committed) -> false,
+        !collect_dynamic(host, bytes, starts, lengths, count, byte_len, output, 0u64) -> {
+            clear_dynamic(output);
+            false
+        },
+        _ -> true
+    }
+
+    machine collect_dynamic(
+        host: @|tickets|::Activation,
+        bytes: @[u8],
+        starts: @[u32],
+        lengths: @[u16],
+        count: u32,
+        byte_len: u32,
+        output: @mutable DynamicExecuted,
+        cursor: u64
+    ) -> bool8
+        requires cursor <= host.committed
+        reaches none
+        terminates by host.committed - cursor {
+        transition {
+            cursor == host.committed -> true,
+            cursor >= host.executed.length -> false,
+            _ -> {
+                let index: u64 = host.executed[cursor];
+                transition index >= host.root_count || index >= host.roots.length {
+                    true -> false,
+                    false -> {
+                        mutable row: |tickets|::Request = host.roots[index];
+                        let slot: @[u8] = |symbols|::indexed_path(bytes, starts, lengths, count, byte_len, row.slot);
+                        let implementation: @[u8] = |symbols|::indexed_path(bytes, starts, lengths, count, byte_len, row.implementation);
+                        transition slot.length == 0u64 || implementation.length == 0u64 {
+                            true -> false,
+                            false -> {
+                                row.slot = |symbols|::intern_name(@mutable output.names, slot);
+                                row.implementation = |symbols|::intern_name(@mutable output.names, implementation);
+                                let rows: @mutable [|tickets|::Request] = |dynamic_buffer|::as_mut_slice::<|tickets|::Request>(@mutable output.rows);
+                                transition cursor < rows.length && row.slot != 0u32 && row.implementation != 0u32 {
+                                    false -> false,
+                                    true -> {
+                                        rows[cursor] = row;
+                                        collect_dynamic(host, bytes, starts, lengths, count, byte_len, output, cursor + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 public machine path(

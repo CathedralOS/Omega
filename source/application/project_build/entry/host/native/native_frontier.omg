@@ -24,6 +24,7 @@ public machine validate(
     companion: @|source|::Companions,
     entry: u64,
     session: @|installed|::Session,
+    buffers: @|installed|::SessionBuffers,
     result: |receiver|::Invocation,
     resolved: @|facts|::Publication,
     typed: @|lowered|::LoweredTypes
@@ -47,9 +48,10 @@ public machine validate(
         !same_owner(owner, session.native.owner) || !same_owner(owner, session.host.native_bindings.owner) -> false,
         typed.symbol_count != (resolved.symbol_count as u64) || typed.selection_count > typed.selections.length -> false,
         count == 0 || count != session.host.roots.native_sites || count != session.host.native_bindings.count -> false,
-        count > session.native.formations.length || count > session.host.native_bindings.selections.length || pairs > session.host.roots.pairs.length -> false,
+        count > session.native.formations.length || count > session.host.native_bindings.selections.length || pairs > |tickets|::pairs_slice(@buffers.activation).length ->
+            false,
         calls == 0 || calls > companion.calls.length || session.call_count > session.calls.length -> false,
-        session.native.count != session.host.roots.native_count || session.native.count > session.native.rows.length || session.native.count > session.host.roots.native_rows.length ->
+        session.native.count != session.host.roots.native_count || session.native.count > session.native.rows.length || session.native.count > |tickets|::native_slice(@buffers.activation).length ->
             false,
         _ -> {
             // ordinary checks the entire mixed roster, removing only the
@@ -60,11 +62,12 @@ public machine validate(
                 operation_id: first.operation_id,
                 boundary_id: first.boundary_id
             };
+            let pairs_view: @[|tickets|::Pair] = |tickets|::pairs_slice(@buffers.activation);
             mutable pending: [bool8; |publish|::BUILD_MAX_CALL_SITES];
-            |roster|::ordinary(companion, @session.calls[..session.call_count], site) == 1 && walk(
+            pairs <= pairs_view.length && |roster|::ordinary(companion, @session.calls[..session.call_count], site) == 1 && walk(
                 @companion.calls[..calls],
                 @companion.native_names,
-                @session.host.roots.pairs[..pairs],
+                @pairs_view[..pairs],
                 session,
                 resolved,
                 typed,
@@ -73,7 +76,7 @@ public machine validate(
                 0,
                 0,
                 0
-            ) && executions(session, 0)
+            ) && executions(session, buffers, 0)
         }
     }
 }
@@ -274,15 +277,17 @@ machine walk(
 // Both copies of an executed declaration use the returned name pool.
 machine executions(
     session: @|installed|::Session,
+    buffers: @|installed|::SessionBuffers,
     cursor: u64
 ) -> bool8
     requires cursor <= session.native.count
     terminates by session.native.count - cursor {
+    let native_rows: @[|tickets|::Native] = |tickets|::native_slice(@buffers.activation);
     transition {
         cursor == session.native.count -> true,
-        cursor >= session.native.rows.length || cursor >= session.host.roots.native_rows.length -> false,
+        cursor >= session.native.rows.length || cursor >= native_rows.length -> false,
         _ -> {
-            let event: |tickets|::Native = session.host.roots.native_rows[cursor];
+            let event: |tickets|::Native = native_rows[cursor];
             let slot: u64 = session.native.rows[cursor].formation;
             transition {
                 slot != event.index || slot >= session.native.formation_count || slot >= session.native.formations.length -> false,
@@ -292,7 +297,7 @@ machine executions(
                     transition {
                         !same_declaration(declaration, session.native.rows[cursor].declaration) -> false,
                         declaration.operand.subject.name != session.native.rows[cursor].declaration.operand.subject.name -> false,
-                        _ -> executions(session, cursor + 1)
+                        _ -> executions(session, buffers, cursor + 1)
                     }
                 }
             }

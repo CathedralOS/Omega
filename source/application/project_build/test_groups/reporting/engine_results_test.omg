@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use reporting/comparison_diagnostic_test.omg as messages;
 use reporting/engine_results.omg as results;
 use reporting/comparison_diagnostic.omg as diagnostic;
@@ -9,6 +10,7 @@ use {build_evaluation_host_results}/group_streams.omg as streams;
 
 public trait EngineResultTests {
     machine run()
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -46,14 +48,38 @@ machine outcome(
     compare: bool8,
     psi: |results|::Psi,
     native: |results|::Native
-) -> |diagnostic|::Failure {
-    mutable expected: |streams|::Expectations;
-    |streams|::clear(@mutable expected);
-    |results|::judge(@expected, 0, plan, compare, |targets|::PROFILE_LINUX_X64, |targets|::PROFILE_LINUX_X64, psi, native, "42", "", "99", "")
+) -> |diagnostic|::Failure
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition |streams|::allocate(4u64, 16u64) {
+        |streams|::ExpectationsOutcome::Failed -> {
+            crash Trap;
+        },
+        |streams|::ExpectationsOutcome::Ok { expectations } -> {
+            mutable expected: |streams|::Expectations = move expectations;
+            let result: |diagnostic|::Failure = |results|::judge(
+                @expected,
+                0,
+                plan,
+                compare,
+                |targets|::PROFILE_LINUX_X64,
+                |targets|::PROFILE_LINUX_X64,
+                psi,
+                native,
+                "42",
+                "",
+                "99",
+                ""
+            );
+            |streams|::release(move expected);
+            result
+        }
+    }
 }
 
 public machine only_comparison_requires_equal_observations()
     satisfies EngineResultTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let plan: |engine_plan|::Plan = |engine_plan|::Plan { psi: true, native: true, .. };
     check(outcome(plan, false, returned(), observed(0i32)) in |diagnostic|::Failure::None);
@@ -66,6 +92,7 @@ public machine only_comparison_requires_equal_observations()
 
 public machine optional_does_not_hide_a_started_failure()
     satisfies EngineResultTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let plan: |engine_plan|::Plan = |engine_plan|::Plan { psi: true, native: true, .. };
     check(outcome(plan, false, returned(), |results|::Native::SpawnFailed) in |diagnostic|::Failure::None);
@@ -90,6 +117,7 @@ public machine optional_does_not_hide_a_started_failure()
 
 public machine native_only_checks_authored_bytes()
     satisfies EngineResultTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let plan: |engine_plan|::Plan = |engine_plan|::Plan { native: true, .. };
     check(outcome(plan, false, |results|::Psi::Disabled, observed(0i32)) in |diagnostic|::Failure::None);
@@ -97,28 +125,36 @@ public machine native_only_checks_authored_bytes()
         outcome(plan, false, |results|::Psi::Disabled, |results|::Native::SpawnFailed),
         "not run on native: could not start executable; not run on Psi interpreter: explicitly disabled by the Build group"
     );
-    mutable expected: |streams|::Expectations;
-    |streams|::clear(@mutable expected);
-    check(|streams|::set(@mutable expected, 0, |streams|::STDOUT, "42"));
-    let mismatch: |diagnostic|::Failure = |results|::judge(
-        @expected,
-        0,
-        plan,
-        false,
-        |targets|::PROFILE_LINUX_X64,
-        |targets|::PROFILE_LINUX_X64,
-        |results|::Psi::Disabled,
-        observed(0i32),
-        "",
-        "",
-        "99",
-        ""
-    );
-    check(mismatch in |diagnostic|::Failure::Expectations);
+    transition |streams|::allocate(4u64, 16u64) {
+        |streams|::ExpectationsOutcome::Failed -> {
+            crash Trap;
+        },
+        |streams|::ExpectationsOutcome::Ok { expectations } -> {
+            mutable expected: |streams|::Expectations = move expectations;
+            check(|streams|::set(@mutable expected, 0, |streams|::STDOUT, "42"));
+            let mismatch: |diagnostic|::Failure = |results|::judge(
+                @expected,
+                0,
+                plan,
+                false,
+                |targets|::PROFILE_LINUX_X64,
+                |targets|::PROFILE_LINUX_X64,
+                |results|::Psi::Disabled,
+                observed(0i32),
+                "",
+                "",
+                "99",
+                ""
+            );
+            |streams|::release(move expected);
+            check(mismatch in |diagnostic|::Failure::Expectations);
+        }
+    }
 }
 
 public machine required_and_disabled_engines_stay_distinct()
     satisfies EngineResultTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let must: |engine_plan|::Plan = |engine_plan|::Plan { psi: true, native: true, native_required: true, .. };
     |messages|::verify(
@@ -136,6 +172,7 @@ public machine required_and_disabled_engines_stay_distinct()
 
 public machine missing_required_native_preserves_the_psi_result()
     satisfies EngineResultTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let required: |engine_plan|::Plan = |engine_plan|::Plan { psi: true, native_required: true, .. };
     let optional: |engine_plan|::Plan = |engine_plan|::Plan { psi: true, .. };
@@ -166,6 +203,7 @@ public machine missing_required_native_preserves_the_psi_result()
 
 public machine comparison_keeps_a_psi_result_when_native_is_disabled()
     satisfies EngineResultTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let plan: |engine_plan|::Plan = |engine_plan|::Plan { psi: true, native_disabled: true, .. };
     let trap: |results|::Psi = |results|::Psi::Ran {
@@ -183,6 +221,7 @@ public machine comparison_keeps_a_psi_result_when_native_is_disabled()
 
 public machine comparison_keeps_a_native_result_when_psi_is_disabled()
     satisfies EngineResultTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let plan: |engine_plan|::Plan = |engine_plan|::Plan { native: true, .. };
     |messages|::verify(

@@ -16,6 +16,8 @@ use {compiler_source_to_psi}/driver/source_batch/entry/entry_vocabulary.omg as v
 use {compiler_source_to_psi}/driver/source_batch/entry/entry_projection.omg as projection;
 use {psi_artifact_codec}/publication/canonical_publish.omg as publisher;
 use {psi_artifact_codec}/publication/sections/entries/entry_signatures.omg as signatures;
+use {system}/virtual_memory/dynamic_buffer.omg;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 // The contract inventory and its calling vocabulary page can be reused
 // when several targets select policies from the same installed sources.
@@ -23,6 +25,84 @@ public data InstalledSources {
     contracts: |seed|::EntryContractSeeds;
     bytes: [u8; 204800];
     calling_page: |syntax|::ParsedText;
+}
+
+public data DynamicInstalledSources [linear] {
+    contracts: |seed|::EntryContractSeeds;
+    bytes: |dynamic_buffer|::DynamicBuffer<u8>;
+    calling_page: |syntax|::ParsedText;
+}
+
+public data DynamicInstalledSourcesOutcome {
+    case Ok(sources: DynamicInstalledSources);
+    case Failed;
+}
+
+public machine allocate_dynamic_installed_sources(
+    initial_bytes: u64
+) -> DynamicInstalledSourcesOutcome
+    reaches |vm|::OsPageMemory {
+    transition |dynamic_buffer|::allocate::<u8>(initial_bytes) {
+        |dynamic_buffer|::CreateOutcome::Failed -> DynamicInstalledSourcesOutcome::Failed,
+        |dynamic_buffer|::CreateOutcome::Ok { buffer } ->
+            DynamicInstalledSourcesOutcome::Ok {
+                sources: DynamicInstalledSources {
+                    contracts: |seed|::EntryContractSeeds { .. },
+                    bytes: move buffer,
+                    calling_page: |syntax|::ParsedText { .. }
+                }
+            }
+    }
+}
+
+public machine release_dynamic_installed_sources(
+    sources: DynamicInstalledSources
+)
+    reaches |vm|::OsPageMemory {
+    let { contracts as _, bytes, calling_page as _ } = move sources;
+    |dynamic_buffer|::release::<u8>(move bytes);
+}
+
+public machine append_dynamic_installed_target(
+    slot: |targets|::EntrySlotInfo,
+    sources: @mutable DynamicInstalledSources,
+    generation: u32,
+    workspace: @mutable InstalledProjection,
+    input: @mutable |publisher|::CanonicalPublishInput
+) -> bool8
+    reaches |vm|::OsPageMemory
+    crashes? Trap {
+    transition |publisher|::program_target_available(input, |targets|::profile_target_name(slot.owner)) {
+        false -> false,
+        true -> {
+            let source_bytes: @[u8] = |dynamic_buffer|::as_slice::<u8>(@sources.bytes);
+            let binding: |vocabulary|::Binding = project_installed_entry(
+                slot,
+                @sources.contracts,
+                source_bytes,
+                generation,
+                @mutable workspace.candidates,
+                @mutable workspace.surface,
+                @mutable sources.calling_page,
+                @mutable workspace.helpers,
+                @mutable workspace.storage,
+                @mutable workspace.names
+            );
+            transition binding in |vocabulary|::Binding::Bound {
+                false -> false,
+                true ->
+                    append_projection(
+                        slot,
+                        generation,
+                        workspace.surface.selection,
+                        @workspace.names,
+                        @workspace.surface,
+                        @mutable workspace.helpers.policy,
+                        input
+                    )
+            }
+        }
+    }
 }
 
 public data InstalledProjection {
@@ -42,6 +122,7 @@ public machine append_installed_target(
     workspace: @mutable InstalledProjection,
     input: @mutable |publisher|::CanonicalPublishInput
 ) -> bool8
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     transition |publisher|::program_target_available(input, |targets|::profile_target_name(slot.owner)) {
         false -> false,
@@ -162,6 +243,7 @@ public machine project_installed_entry(
     storage: @mutable |storage_parent|::Page,
     names: @mutable |identity|::Names
 ) -> |vocabulary|::Binding
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     |plans|::clear_shapes(helpers);
     |identity|::clear(names);
@@ -348,7 +430,8 @@ machine retain_selected(
     storage: @|storage_parent|::Page,
     generation: u32,
     names: @mutable |identity|::Names
-) -> bool8 {
+) -> bool8
+    reaches |vm|::OsPageMemory {
     let index: u64 = workspace.file_index;
     let shapes_start: u64 = shapes.source.offset;
     let shapes_size: u64 = shapes.source.length;

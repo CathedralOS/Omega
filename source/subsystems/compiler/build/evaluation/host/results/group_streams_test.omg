@@ -1,7 +1,9 @@
 use group_streams.omg as streams;
+use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public trait StreamSettingsTests {
     machine run()
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -19,60 +21,91 @@ machine check(
 
 public machine test_binary_expectations_follow_registration_and_stream()
     satisfies StreamSettingsTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable expected: |streams|::Expectations;
-    let binary: [u8; 3] = [255, 0, 128];
-    check(!|streams|::configured(@expected, 4));
-    check(|streams|::matches(@expected, 4, 1, "unchecked"));
-    check(|streams|::set(@mutable expected, 4, 2, @binary[..]));
-    check(|streams|::set(@mutable expected, 0, 1, "out"));
-    check(|streams|::set(@mutable expected, 4, 1, ""));
-    check(|streams|::configured(@expected, 4));
-    check(!|streams|::configured(@expected, 3));
-    check(|streams|::matches(@expected, 0, 2, "unchecked"));
-    check(|streams|::matches(@expected, 4, 2, @binary[..]));
-    check(!|streams|::matches(@expected, 4, 2, "abc"));
-    check(|streams|::matches(@expected, 4, 1, ""));
-    check(!|streams|::matches(@expected, 4, 1, "x"));
-    check(|streams|::valid_for(@expected, 5));
-    check(!|streams|::valid_for(@expected, 4));
-    |streams|::clear(@mutable expected);
-    check(|streams|::valid_for(@expected, 0));
-    check(|streams|::set(@mutable expected, 511, 2, "last"));
-    check(!|streams|::configured(@expected, 0));
-    check(!|streams|::configured(@expected, 4));
-    check(|streams|::matches(@expected, 511, 2, "last"));
+    transition |streams|::allocate(4u64, 16u64) {
+        |streams|::ExpectationsOutcome::Failed -> {
+            crash Trap;
+        },
+        |streams|::ExpectationsOutcome::Ok { expectations } -> {
+            mutable expected: |streams|::Expectations = move expectations;
+            let binary: [u8; 3] = [255, 0, 128];
+            check(!|streams|::configured(@expected, 4u64));
+            check(|streams|::matches(@expected, 4u64, 1u64, "unchecked"));
+            check(|streams|::set(@mutable expected, 4u64, 2u64, @binary[..]));
+            check(|streams|::set(@mutable expected, 0u64, 1u64, "out"));
+            check(|streams|::set(@mutable expected, 4u64, 1u64, ""));
+            check(|streams|::configured(@expected, 4u64));
+            check(!|streams|::configured(@expected, 3u64));
+            check(|streams|::matches(@expected, 0u64, 2u64, "unchecked"));
+            check(|streams|::matches(@expected, 4u64, 2u64, @binary[..]));
+            check(!|streams|::matches(@expected, 4u64, 2u64, "abc"));
+            check(|streams|::matches(@expected, 4u64, 1u64, ""));
+            check(!|streams|::matches(@expected, 4u64, 1u64, "x"));
+            check(|streams|::valid_for(@expected, 5u64));
+            check(!|streams|::valid_for(@expected, 4u64));
+            |streams|::clear(@mutable expected);
+            check(|streams|::valid_for(@expected, 0u64));
+            check(|streams|::set(@mutable expected, 511u64, 2u64, "last"));
+            check(!|streams|::configured(@expected, 0u64));
+            check(!|streams|::configured(@expected, 4u64));
+            check(|streams|::matches(@expected, 511u64, 2u64, "last"));
+            |streams|::release(move expected);
+        }
+    }
 }
 
 public machine test_overlapping_replacements_reclaim_bytes_and_preserve_other_groups()
     satisfies StreamSettingsTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable expected: |streams|::Expectations;
-    check(|streams|::set(@mutable expected, 0, 1, "a"));
-    check(|streams|::set(@mutable expected, 0, 2, "abcdef"));
-    check(|streams|::set(@mutable expected, 2, 1, "123"));
-    check(|streams|::set(@mutable expected, 0, 1, "new"));
-    check(|streams|::matches(@expected, 0, 2, "abcdef"));
-    check(|streams|::set(@mutable expected, 0, 2, "ab"));
-    check(|streams|::set(@mutable expected, 0, 1, ""));
-    check(|streams|::matches(@expected, 0, 1, ""));
-    check(|streams|::matches(@expected, 0, 2, "ab"));
-    check(|streams|::matches(@expected, 2, 1, "123"));
-    check(expected.used == 5 && |streams|::valid_for(@expected, 3));
+    transition |streams|::allocate(4u64, 16u64) {
+        |streams|::ExpectationsOutcome::Failed -> {
+            crash Trap;
+        },
+        |streams|::ExpectationsOutcome::Ok { expectations } -> {
+            mutable expected: |streams|::Expectations = move expectations;
+            check(|streams|::set(@mutable expected, 0u64, 1u64, "a"));
+            check(|streams|::set(@mutable expected, 0u64, 2u64, "abcdef"));
+            check(|streams|::set(@mutable expected, 2u64, 1u64, "123"));
+            check(|streams|::set(@mutable expected, 0u64, 1u64, "new"));
+            check(|streams|::matches(@expected, 0u64, 2u64, "abcdef"));
+            check(|streams|::set(@mutable expected, 0u64, 2u64, "ab"));
+            check(|streams|::set(@mutable expected, 0u64, 1u64, ""));
+            check(|streams|::matches(@expected, 0u64, 1u64, ""));
+            check(|streams|::matches(@expected, 0u64, 2u64, "ab"));
+            check(|streams|::matches(@expected, 2u64, 1u64, "123"));
+            check(|streams|::bytes_slice(@expected).length == 5u64 && |streams|::valid_for(@expected, 3u64));
+            |streams|::release(move expected);
+        }
+    }
 }
 
 public machine test_invalid_set_keeps_prior_expectations()
     satisfies StreamSettingsTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
-    mutable expected: |streams|::Expectations;
-    mutable full: [u8; |streams|::MAX_BYTES];
-    check(|streams|::set(@mutable expected, 0, 1, "a"));
-    check(|streams|::set(@mutable expected, 1, 2, "b"));
-    check(!|streams|::set(@mutable expected, 512, 1, "bad"));
-    check(!|streams|::set(@mutable expected, 0, 0, "bad"));
-    check(!|streams|::set(@mutable expected, 0, 3, "bad"));
-    check(!|streams|::set(@mutable expected, 0, 1, @full[..]));
-    check(|streams|::matches(@expected, 0, 1, "a"));
-    check(|streams|::matches(@expected, 1, 2, "b"));
-    check(!|streams|::matches(@expected, 0, 0, ""));
+    transition |streams|::allocate(4u64, 16u64) {
+        |streams|::ExpectationsOutcome::Failed -> {
+            crash Trap;
+        },
+        |streams|::ExpectationsOutcome::Ok { expectations } -> {
+            mutable expected: |streams|::Expectations = move expectations;
+            check(|streams|::set(@mutable expected, 0u64, 1u64, "a"));
+            check(|streams|::set(@mutable expected, 1u64, 2u64, "b"));
+            check(!|streams|::set(@mutable expected, 0u64, 0u64, "bad"));
+            check(!|streams|::set(@mutable expected, 0u64, 3u64, "bad"));
+            check(|streams|::matches(@expected, 0u64, 1u64, "a"));
+            check(|streams|::matches(@expected, 1u64, 2u64, "b"));
+            check(!|streams|::matches(@expected, 0u64, 0u64, ""));
+            // Exceeding legacy 512-group cap now succeeds seamlessly.
+            let binary: [u8; 3] = [255, 0, 128];
+            check(|streams|::set(@mutable expected, 600u64, 2u64, @binary[..]));
+            check(|streams|::configured(@expected, 600u64));
+            check(|streams|::matches(@expected, 600u64, 2u64, @binary[..]));
+            check(|streams|::valid_for(@expected, 601u64));
+            check(!|streams|::valid_for(@expected, 600u64));
+            |streams|::release(move expected);
+        }
+    }
 }

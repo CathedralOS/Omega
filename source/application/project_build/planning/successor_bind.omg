@@ -22,6 +22,7 @@ use project_build/inputs/slab_views.omg as page_slabs;
 // selects source pages only. Execution still needs provider admission.
 public machine bind(
     plan: @|planner|::ValidatedBuildPlan,
+    plan_buffers: @|planner|::DynamicPlanBuffers,
     children: @|children|::Workspace,
     catalog: |libraries|::Catalog,
     bytes: @[u8],
@@ -34,10 +35,10 @@ public machine bind(
     crashes? Trap {
     let admitted: bool8 = match catalog {
         |libraries|::Catalog::Request -> true,
-        |libraries|::Catalog::Installed { digest } -> |supply|::matches_closed_bundles(plan, host, children, digest, bytes, entries)
+        |libraries|::Catalog::Installed { digest } -> |supply|::matches_closed_bundles(plan, plan_buffers, host, children, digest, bytes, entries)
     };
     match admitted {
-        true -> project(plan, children, catalog, bytes, entries, entry, inputs, slabs),
+        true -> project(plan, plan_buffers, children, catalog, bytes, entries, entry, inputs, slabs),
         false -> |pages|::Result::Refused
     }
 }
@@ -90,6 +91,7 @@ machine mark_deferred(
 
 machine project(
     plan: @|planner|::ValidatedBuildPlan,
+    plan_buffers: @|planner|::DynamicPlanBuffers,
     children: @|children|::Workspace,
     catalog: |libraries|::Catalog,
     bytes: @[u8],
@@ -118,6 +120,7 @@ machine project(
             mark_deferred(entry, @slabs.additional[..], @mutable slabs.scratch[0].parsed, @inputs.requests, @mutable deferred[..], 0);
             let installed: |pages|::Result = |pages|::bind_with_deferred(
                 plan,
+                plan_buffers,
                 children,
                 @inputs.requests,
                 catalog,

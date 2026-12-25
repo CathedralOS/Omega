@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {compiler_facade}/publication/build_publication.omg;
 use {build_entry}/activation/group_catalog.omg;
 // Reuse the interpreter workspace only after consuming the returned plan.
@@ -39,8 +40,10 @@ public machine start(
     arguments: @|capture|::BuildArguments,
     workspace: @mutable InterpreterWorkspace,
     dec_scratch: @mutable [u8],
-    vm: @mutable |storage|::InterpreterState
+    vm: @mutable |storage|::InterpreterState,
+    session_buffers: @mutable |installed|::SessionBuffers
 ) -> |receiver|::Invocation
+    reaches |os_vm|::OsPageMemory
     terminates? {
     // Build arguments belong to the root invocation alone. Neither the
     // spans nor their packed backing enter a child or successor receiver.
@@ -54,7 +57,7 @@ public machine start(
     };
     workspace.published_entry = 0;
     workspace.published_length = 0;
-    |installed|::clear(@mutable workspace.dependencies);
+    |installed|::clear(@mutable workspace.dependencies, session_buffers);
     transition {
         written == 0 || written > artifact.length || machine_id == 0 -> |receiver|::Invocation::InvalidPublication { reason: 30u8 },
         count > arguments.spans.length || used > arguments.bytes.length -> |receiver|::Invocation::Capacity,
@@ -76,6 +79,7 @@ public machine start(
                 machine_id as u64,
                 |build_publication|::sites(publication),
                 @mutable workspace.dependencies,
+                session_buffers,
                 @arguments.spans[..count],
                 @arguments.bytes[..used],
                 INVOCATION_WORK,
@@ -93,13 +97,20 @@ public machine start(
 public machine apply_named_product(
     result: |receiver|::Invocation,
     workspace: @InterpreterWorkspace,
-    manifest: @mutable |planner|::ParsedBuildManifest
-) -> bool8 {
+    manifest: @mutable |planner|::ParsedBuildManifest,
+    manifest_buffers: @mutable |planner|::DynamicManifestBuffers
+) -> bool8
+    reaches |os_vm|::OsPageMemory {
     transition result {
         |receiver|::Invocation::Completed { destination,.. } ->
             match destination {
                 |product|::Destination::Named { length,.. } ->
-                    length > 0 && length <= workspace.product_text.length && |returned_plan|::apply(result, @workspace.product_text[..], manifest),
+                    length > 0 && length <= workspace.product_text.length && |returned_plan|::apply(
+                        result,
+                        @workspace.product_text[..],
+                        manifest,
+                        manifest_buffers
+                    ),
                 _ -> false
             },
         _ -> false

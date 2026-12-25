@@ -83,10 +83,11 @@ machine first(
         |streams|::View::Invalid -> Difference::Invalid,
         |streams|::View::Omitted -> Difference::Equal,
         |streams|::View::Present { start, length } -> {
+            let expected_bytes: @[u8] = |streams|::bytes_slice(expected);
             transition {
-                start > expected.bytes.length || length > expected.bytes.length - start -> Difference::Invalid,
+                start > expected_bytes.length || length > expected_bytes.length - start -> Difference::Invalid,
                 _ -> {
-                    let wanted: @[u8] = @expected.bytes[start..start + length];
+                    let wanted: @[u8] = @expected_bytes[start..start + length];
                     let diff: |files|::ByteDiff = |assess|::first_byte_difference(wanted, actual);
                     match diff.differs {
                         false -> Difference::Equal,

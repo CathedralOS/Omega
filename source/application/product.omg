@@ -45,7 +45,8 @@ machine build(
         builder,
         |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/evaluation/host/bindings/native-bindings" })
     );
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/manifest-planner" }));
+    let vm_reach: [BoundaryServiceReference; 1] = [Build::service::<|vm|::OsPageMemory>(builder)];
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/manifest-planner" }), @vm_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/settings" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/publication" }));
     let facade_dep: DependencyDescription = |dependency|::from_source(Source::Path { location: "../subsystems/compiler/facade" });
@@ -121,9 +122,13 @@ machine build(
     );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/package-manager/source-acquisition" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/evaluation/result" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/evaluation/host/results" }));
+    _ = |dependency|::add(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/evaluation/host/results" }), @vm_reach[..]);
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/planning" }));
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/planning/registered-tests" }));
+    _ = |dependency|::add(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../subsystems/compiler/build/planning/registered-tests" }),
+        @vm_reach[..]
+    );
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/compiler/psi-to-code/targets/target" }));
     _ = Build::dependency(
         builder,

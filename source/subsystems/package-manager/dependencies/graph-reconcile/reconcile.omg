@@ -243,6 +243,129 @@ machine validate_aliases_indexed_loop(
     }
 }
 
+public machine validate_alias_uniqueness_with_slots(
+    inputs: @[AliasInput],
+    input_count: u64,
+    selected_names: @[u32],
+    selected_count: u64,
+    slots: @mutable [u16]
+) -> AliasValidationResult
+    requires input_count <= inputs.length
+    requires selected_count <= selected_names.length {
+    match input_count != selected_count {
+        true ->
+            AliasValidationResult {
+                status: ALIAS_ERR_COUNT_MISMATCH,
+                first_occurrence: input_count,
+                conflicting_occurrence: selected_count,
+                dup_alias_id: 0u32
+            },
+        false ->
+            match input_count <= 1u64 {
+                true -> AliasValidationResult {
+                        status: ALIAS_OK,
+                        first_occurrence: 0u64,
+                        conflicting_occurrence: 0u64,
+                        dup_alias_id: 0u32
+                    },
+                false ->
+                    match input_count > 12u64 && slots.length > 0u64 && (slots.length & (slots.length - 1u64)) == 0u64 && input_count <= 65534u64
+                            && input_count <= slots.length {
+                        true -> {
+                            clear_slots_slice(slots, 0u64);
+                            probe_all_slices(inputs, selected_names, 0u64, input_count, slots, slots.length - 1u64)
+                        },
+                        false -> validate_aliases_loop(inputs, selected_names, 0u64, input_count)
+                    }
+            }
+    }
+
+    machine clear_slots_slice(
+        slots: @mutable [u16],
+        index: u64
+    )
+        requires index <= slots.length
+        terminates by slots.length - index {
+        transition index < slots.length {
+            false -> {},
+            true -> {
+                slots[index] = 0u16;
+                clear_slots_slice(slots, index + 1u64)
+            }
+        }
+    }
+
+    machine insert_slot_slice(
+        inputs: @[AliasInput],
+        selected_names: @[u32],
+        idx: u64,
+        count: u64,
+        alias_id: u32,
+        slots: @mutable [u16],
+        mask: u64,
+        slot: u64,
+        steps_left: u64
+    ) -> u64
+        requires count <= inputs.length && count <= selected_names.length && count <= 65534u64 && idx < count
+        requires slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length
+        terminates by steps_left {
+        transition steps_left == 0u64 {
+            true -> NONE_IDX,
+            false -> {
+                let entry: u16 = slots[slot];
+                match entry == 0u16 {
+                    true -> {
+                        slots[slot] = (idx as u16) + 1u16;
+                        NONE_IDX
+                    },
+                    false -> {
+                        let prior: u64 = (entry - 1u16) as u64;
+                        match prior < count && resolve_alias_id(inputs[prior], selected_names[prior]) == alias_id {
+                            true -> prior,
+                            false -> insert_slot_slice(inputs, selected_names, idx, count, alias_id, slots, mask, (slot + 1u64) & mask, steps_left - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine probe_all_slices(
+        inputs: @[AliasInput],
+        selected_names: @[u32],
+        idx: u64,
+        count: u64,
+        slots: @mutable [u16],
+        mask: u64
+    ) -> AliasValidationResult
+        requires count <= inputs.length && count <= selected_names.length && count <= 65534u64 && idx <= count
+        requires slots.length > 0u64 && mask == slots.length - 1u64
+        terminates by count - idx {
+        transition idx >= count {
+            true -> AliasValidationResult {
+                    status: ALIAS_OK,
+                    first_occurrence: 0u64,
+                    conflicting_occurrence: 0u64,
+                    dup_alias_id: 0u32
+                },
+            false -> {
+                let alias_id: u32 = resolve_alias_id(inputs[idx], selected_names[idx]);
+                let start: u64 = (((alias_id as u64) * 2654435761u64) >> 4u64) & mask;
+                let prior: u64 = insert_slot_slice(inputs, selected_names, idx, count, alias_id, slots, mask, start, slots.length);
+                match prior != NONE_IDX {
+                    true -> AliasValidationResult {
+                            status: ALIAS_ERR_DUPLICATE,
+                            first_occurrence: prior,
+                            conflicting_occurrence: idx,
+                            dup_alias_id: alias_id
+                        },
+                    false -> probe_all_slices(inputs, selected_names, idx + 1u64, count, slots, mask)
+                }
+            }
+        }
+    }
+}
+
 public machine validate_alias_uniqueness(
     inputs: @[AliasInput],
     input_count: u64,

@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as vm;
 use filesystem/file_result.omg;
 use filesystem/filesystem_and_bindings_dispatch.omg;
 use filesystem/network_and_files.omg;
@@ -8,6 +9,7 @@ use service_catalog.omg as hr_sc;
 
 public trait BuildEvaluationHostResultsTests {
     machine run()
+        reaches |vm|::OsPageMemory
         crashes? Trap;
 }
 
@@ -26,6 +28,7 @@ machine require_true(
 
 public machine test_file_result_admission_and_error_dispatch()
     satisfies BuildEvaluationHostResultsTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let full_error_cases: [|file_result|::ErrorKindCaseCandidate; 11] = [
         |file_result|::ErrorKindCaseCandidate {
@@ -115,6 +118,7 @@ public machine test_file_result_admission_and_error_dispatch()
 
 public machine test_program_result_shape_and_byte_views()
     satisfies BuildEvaluationHostResultsTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let candidates: [|program_result|::LauncherCaseCandidate; 4] = [
         |program_result|::LauncherCaseCandidate {
@@ -163,6 +167,7 @@ public machine test_program_result_shape_and_byte_views()
 
 public machine test_host_network_datagrams_and_program_input_budget()
     satisfies BuildEvaluationHostResultsTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let valid_cases: [|network_and_files|::DatagramCaseCandidate; 3] = [
         |network_and_files|::DatagramCaseCandidate {
@@ -210,6 +215,7 @@ public machine test_host_network_datagrams_and_program_input_budget()
 
 public machine test_host_filesystem_and_bindings_dispatch()
     satisfies BuildEvaluationHostResultsTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     let fs_actions: [u8; 3] = [
         |filesystem_and_bindings_dispatch|::FS_ACTION_READ_FILE,
@@ -300,6 +306,7 @@ public machine test_host_filesystem_and_bindings_dispatch()
 
 public machine test_program_installation_admission_delegation_and_dispatch()
     satisfies BuildEvaluationHostResultsTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. Pre-entry ProgramInstallation::admit (`programs/admission.rs`).
     let imports: [u32; 2] = [10u32, 20u32];
@@ -544,12 +551,22 @@ public machine test_program_installation_admission_delegation_and_dispatch()
 
 public machine test_empty_activation_and_host_result_classification()
     satisfies BuildEvaluationHostResultsTests::run
+    reaches |vm|::OsPageMemory
     crashes? Trap {
     // 1. binding_tickets + service_catalog
     mutable act: |hr_bt|::Activation;
     act.count = 0u64;
-    |hr_bt|::discard_unissued_pairs(@mutable act, 0u64);
-    require_true(act.count == 0u64);
+    match |hr_bt|::allocate_activation_buffers() {
+        |hr_bt|::ActivationBuffersOutcome::Failed -> {
+            crash Trap;
+        },
+        |hr_bt|::ActivationBuffersOutcome::Ok { buffers as allocated_buffers } -> {
+            mutable buffers: |hr_bt|::ActivationBuffers = move allocated_buffers;
+            |hr_bt|::discard_unissued_pairs(@mutable act, @mutable buffers, 0u64);
+            |hr_bt|::release_activation_buffers(move buffers);
+            require_true(act.count == 0u64);
+        }
+    };
     mutable cat: |hr_sc|::Catalog;
     cat.count = 0u64;
     require_true(|hr_sc|::identity(@cat, 1u64) == 0u32);

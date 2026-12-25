@@ -1,3 +1,4 @@
+use {build_evaluation_host_results}/group_streams.omg;
 use {application_test_groups}/admission/product_pages.omg;
 // The command has admitted, discovered and reported the test plan.
 // Own only the captures and the lifetime of their storage here.
@@ -34,7 +35,8 @@ public machine execute<'a>(
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
     work_budget: u64,
-    execution: @mutable |activation|::InterpreterWorkspace
+    execution: @mutable |activation|::InterpreterWorkspace,
+    groups_streams: @|group_streams|::Expectations
 ) -> |test_entries|::GroupRunResult
     reaches |vm|::OsPageMemory
     terminates?
@@ -59,7 +61,8 @@ public machine execute<'a>(
                 publication,
                 artifact,
                 work_budget,
-                execution
+                execution,
+                groups_streams
             );
             |vm_pages|::release_plain::<PsiStreams>(move storage);
             result
@@ -81,7 +84,8 @@ machine execute_with_streams<'a>(
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8],
     work_budget: u64,
-    execution: @mutable |activation|::InterpreterWorkspace
+    execution: @mutable |activation|::InterpreterWorkspace,
+    groups_streams: @|group_streams|::Expectations
 ) -> |test_entries|::GroupRunResult
     reaches |vm|::OsPageMemory
     terminates?
@@ -98,6 +102,7 @@ machine execute_with_streams<'a>(
                     let outcome: |test_entries|::GroupRunResult = |test_entries|::execute_plan(
                         report,
                         @execution.dependencies,
+                        groups_streams,
                         roster,
                         input,
                         @pages_pool[start..start + len],

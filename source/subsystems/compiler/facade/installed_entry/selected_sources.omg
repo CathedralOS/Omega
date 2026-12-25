@@ -5,12 +5,16 @@ use {build_inputs_package_selection_and_generated}/entry_contract_seed.omg as se
 use {build_inputs_package_selection_and_generated}/package_selection_and_contracts.omg as contracts;
 use {backend_target}/target_profile.omg as targets;
 
-public machine count(
+public machine count_with_scratch(
     implicit: bool8,
     build_files: u64,
     product_files: u64,
     imports: @|catalog|::EntryImports,
-    selected: @|contracts|::EntryContractSelection
+    selected: @|contracts|::EntryContractSelection,
+    roots: @mutable [|catalog|::Occurrence],
+    active: @mutable [bool8],
+    expanded: @mutable [bool8],
+    edges: @mutable [|catalog|::Occurrence]
 ) -> u64 {
     mutable defaults: |contracts|::EntryContractSelection;
     let build: u64 = match implicit {
@@ -29,19 +33,39 @@ public machine count(
         build == 0 || product_files == 0 || mask == 0 || imports.count > imports.edges.length -> 0,
         _ -> {
             let firmware: bool8 = (mask & |contracts|::contract_bit(|contracts|::CONTRACT_UEFI_X64)) != 0;
-            mutable roots: [|catalog|::Occurrence; |catalog|::IMPORT_CAPACITY + |catalog|::FILE_COUNT];
-            let end: u64 = collect(imports, firmware, @mutable roots[..], 0, 0);
+            let end: u64 = collect(imports, firmware, roots, 0, 0);
             mutable chosen: |catalog|::SelectionHeader;
-            mutable active: [bool8; |catalog|::FILE_COUNT];
-            mutable expanded: [bool8; |catalog|::FILE_COUNT];
-            mutable edges: [|catalog|::Occurrence; |catalog|::IMPORT_CAPACITY + |catalog|::FILE_COUNT];
             let header: |catalog|::EntryImportsHeader = |catalog|::EntryImportsHeader { count: end, .. };
-            match |catalog|::closure_slices(header, @roots[..], 0, @mutable chosen, @mutable active[..], @mutable edges[..], @mutable expanded[..], true) {
+            match |catalog|::closure_slices(header, roots, 0, @mutable chosen, active, edges, expanded, true) {
                 true -> build +| product_files +| |seed|::selected_file_count(mask) +| chosen.additional,
                 false -> 0
             }
         }
     }
+}
+
+public machine count(
+    implicit: bool8,
+    build_files: u64,
+    product_files: u64,
+    imports: @|catalog|::EntryImports,
+    selected: @|contracts|::EntryContractSelection
+) -> u64 {
+    mutable roots: [|catalog|::Occurrence; |catalog|::IMPORT_CAPACITY + |catalog|::FILE_COUNT];
+    mutable active: [bool8; |catalog|::FILE_COUNT];
+    mutable expanded: [bool8; |catalog|::FILE_COUNT];
+    mutable edges: [|catalog|::Occurrence; |catalog|::IMPORT_CAPACITY + |catalog|::FILE_COUNT];
+    count_with_scratch(
+        implicit,
+        build_files,
+        product_files,
+        imports,
+        selected,
+        @mutable roots[..],
+        @mutable active[..],
+        @mutable expanded[..],
+        @mutable edges[..]
+    )
 }
 
 // The physical entry imports calling.omg (and entry_shapes.omg for hosted

@@ -1,6 +1,7 @@
 // Application bridge for build/evaluation/activation/activation.rs::instantiate.
 // The caller selects and authorizes a compiled Build before supplying its
 // bound machine and fingerprint. The saved program path stays separate.
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {build_evaluation_activation}/arguments.omg;
 use {build_evaluation_activation}/project_and_providers.omg as project;
 use {build_evaluation_activation}/proof_policy.omg as policy;
@@ -195,6 +196,7 @@ public machine invoke_compiled_build(
     selected: u64,
     companion: @|source|::Companions,
     session: @mutable |installed|::Session,
+    buffers: @mutable |installed|::SessionBuffers,
     spans: @[|views|::FieldSpan],
     bytes: @[u8],
     work_budget: u64,
@@ -205,8 +207,9 @@ public machine invoke_compiled_build(
     vm: @mutable |storage|::InterpreterState,
     product_text: @mutable [u8]
 ) -> Invocation
+    reaches |os_vm|::OsPageMemory
     terminates? {
-    let install_code: u8 = |installed|::install_reason(companion, selected, @fingerprint, session);
+    let install_code: u8 = |installed|::install_reason(companion, selected, @fingerprint, session, buffers);
     transition install_code == 0u8 {
         false -> Invocation::InvalidPublication { reason: install_code },
         true -> {
@@ -216,6 +219,7 @@ public machine invoke_compiled_build(
                 selected,
                 companion,
                 session,
+                buffers,
                 spans,
                 bytes,
                 work_budget,
@@ -226,7 +230,7 @@ public machine invoke_compiled_build(
                 vm,
                 product_text
             );
-            retain(session, result, @product_text[..], vm)
+            retain(session, buffers, result, @product_text[..], vm)
         }
     }
 }
@@ -237,6 +241,7 @@ machine launch(
     selected: u64,
     companion: @|source|::Companions,
     session: @mutable |installed|::Session,
+    buffers: @mutable |installed|::SessionBuffers,
     spans: @[|views|::FieldSpan],
     bytes: @[u8],
     work_budget: u64,
@@ -247,6 +252,7 @@ machine launch(
     vm: @mutable |storage|::InterpreterState,
     product_text: @mutable [u8]
 ) -> Invocation
+    reaches |os_vm|::OsPageMemory
     terminates? {
     match |inspection|::read_for_execution(artifact, |closed|::default_load_limits(), identities, declaration_scratch, metadata, tables) {
         |inspection|::ModuleInspection::Module { summary } -> {
@@ -313,6 +319,7 @@ machine launch(
                                     let started: bool8 = |selections|::start(
                                         companion,
                                         @mutable session.host,
+                                        @mutable buffers.activation,
                                         step,
                                         @summary,
                                         tables,
@@ -331,7 +338,7 @@ machine launch(
                                             )
                                     };
                                     session.proof_path = initial.proof_path;
-                                    advance(artifact, companion, session, ready, summary, identities, tables, vm, product_text)
+                                    advance(artifact, companion, session, buffers, ready, summary, identities, tables, vm, product_text)
                                 }
                             }
                         },
@@ -350,6 +357,7 @@ machine advance(
     artifact: @[u8],
     companion: @|source|::Companions,
     session: @mutable |installed|::Session,
+    buffers: @mutable |installed|::SessionBuffers,
     step: |engine|::RecordStart,
     summary: |inspection|::ModuleSummary,
     identities: @[|prefix|::IdentitySlot],
@@ -357,6 +365,7 @@ machine advance(
     vm: @mutable |storage|::InterpreterState,
     product_text: @mutable [u8]
 ) -> Invocation
+    reaches |os_vm|::OsPageMemory
     terminates? {
     let count: u64 = session.call_count;
     let start: u64 = summary.sections.semantic_start;
@@ -373,6 +382,7 @@ machine advance(
             let result: |engine|::RecordStart = |selections|::drive(
                 companion,
                 @mutable session.host,
+                @mutable buffers.activation,
                 artifact,
                 semantic,
                 @identities[..names],
@@ -399,10 +409,10 @@ machine advance(
                         !(completed in Invocation::Completed) -> completed,
                         !|providers|::retain(companion, @session.host.roots, session.last_activation, invocation.root_id, receiver, @mutable session.providers) ->
                             Invocation::InvalidPublication { reason: 25u8 },
-                        !|groups|::retain(companion, @session.host.roots, session.last_activation, invocation.root_id, receiver, @mutable session.groups) ->
+                        !|groups|::retain(companion, @session.host.roots, @buffers.activation.streams, session.last_activation, invocation.root_id, receiver, @mutable session.groups, @mutable buffers.groups_streams) ->
                             Invocation::InvalidPublication { reason: 26u8 },
-                        !|native|::retain(companion, @session.host.roots, @session.host.native_bindings, session.last_activation, invocation.root_id, receiver, @mutable session.native) -> {
-                            |installed|::clear(session);
+                        !|native|::retain(companion, @session.host.roots, @buffers.activation, @session.host.native_bindings, session.last_activation, invocation.root_id, receiver, @mutable session.native) -> {
+                            |installed|::clear(session, buffers);
                             Invocation::InvalidPublication { reason: 27u8 }
                         },
                         _ -> completed
@@ -455,6 +465,7 @@ machine same_product(
 
 machine retain(
     session: @mutable |installed|::Session,
+    buffers: @mutable |installed|::SessionBuffers,
     result: Invocation,
     text: @[u8],
     vm: @mutable |storage|::InterpreterState
@@ -498,7 +509,7 @@ machine retain(
         Invocation::Query { .. } -> {},
         _ -> {
             vm.waiting.call.available = false;
-            |installed|::clear(session);
+            |installed|::clear(session, buffers);
         }
     };
     outcome
@@ -510,6 +521,7 @@ public machine after_query(
     artifact: @[u8],
     companion: @|source|::Companions,
     session: @mutable |installed|::Session,
+    buffers: @mutable |installed|::SessionBuffers,
     activation: u64,
     serial: u64,
     next: |engine|::RecordStart,
@@ -518,6 +530,7 @@ public machine after_query(
     vm: @mutable |storage|::InterpreterState,
     product_text: @mutable [u8]
 ) -> Invocation
+    reaches |os_vm|::OsPageMemory
     terminates? {
     let consumed: bool8 = match next {
         |engine|::RecordStart::Requested { call } -> vm.waiting.call.available && call.serial == vm.waiting.serial && call.serial > serial,
@@ -535,7 +548,7 @@ public machine after_query(
             vm.waiting.call.available = false;
             Invocation::InvalidPublication { reason: 28u8 }
         },
-        true -> advance(artifact, companion, session, next, summary, identities, tables, vm, product_text)
+        true -> advance(artifact, companion, session, buffers, next, summary, identities, tables, vm, product_text)
     };
-    retain(session, outcome, @product_text[..], vm)
+    retain(session, buffers, outcome, @product_text[..], vm)
 }

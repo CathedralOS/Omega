@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {compiler_facade}/publication/build_publication.omg;
 // Pure bundled-query evaluation shared by standalone Alpha builds and hosted builds.
 use {omega_interpreter}/memory/storage.omg;
@@ -57,10 +58,12 @@ public data Workspace {
 public machine stop(
     execution: @mutable |activation|::InterpreterWorkspace,
     vm: @mutable |storage|::InterpreterState,
+    session_buffers: @mutable |installed|::SessionBuffers,
     why: |receiver|::Invocation
-) -> |receiver|::Invocation {
+) -> |receiver|::Invocation
+    reaches |os_vm|::OsPageMemory {
     vm.waiting.call.available = false;
-    |installed|::clear(@mutable execution.dependencies);
+    |installed|::clear(@mutable execution.dependencies, session_buffers);
     why
 }
 
@@ -90,16 +93,33 @@ public machine answer_captured<'bytes, 'members>(
     directory: |pages|::Directory<'bytes, 'members>,
     execution: @mutable |activation|::InterpreterWorkspace,
     vm: @mutable |storage|::InterpreterState,
+    session_buffers: @mutable |installed|::SessionBuffers,
     work_slabs: @mutable |slabs|::PageSlabs
 ) -> |receiver|::Invocation
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     // Keep the query workspace in a separate frame from its backing pages.
     mutable work: Workspace;
     mutable product: |frontend|::Stage03Workspace;
-    transition drive(paused, entry, artifact, publication, roots, inputs, input_slabs, directory, execution, vm, @mutable work, work_slabs, @mutable product) {
+    transition drive(
+            paused,
+            entry,
+            artifact,
+            publication,
+            roots,
+            inputs,
+            input_slabs,
+            directory,
+            execution,
+            vm,
+            session_buffers,
+            @mutable work,
+            work_slabs,
+            @mutable product
+        ) {
         Progress::Finished { result } -> result,
-        Progress::Grow { .. } -> stop(execution, vm, |receiver|::Invocation::Capacity)
+        Progress::Grow { .. } -> stop(execution, vm, session_buffers, |receiver|::Invocation::Capacity)
     }
 }
 
@@ -114,22 +134,24 @@ public machine drive<'bytes, 'members>(
     directory: |pages|::Directory<'bytes, 'members>,
     execution: @mutable |activation|::InterpreterWorkspace,
     vm: @mutable |storage|::InterpreterState,
+    session_buffers: @mutable |installed|::SessionBuffers,
     work: @mutable Workspace,
     work_slabs: @mutable |slabs|::PageSlabs,
     product: @mutable |frontend|::Stage03Workspace
 ) -> Progress
+    reaches |os_vm|::OsPageMemory
     terminates?
     crashes? Trap {
     transition paused {
         |receiver|::Invocation::Query { activation as owner, serial, variant, length } -> {
             transition select_query(owner, serial, variant, length, entry, publication, roots, inputs, input_slabs, directory, execution, vm, work, work_slabs) {
-                Selection::Failed { reason } -> Progress::Finished { result: stop(execution, vm, reason) },
+                Selection::Failed { reason } -> Progress::Finished { result: stop(execution, vm, session_buffers, reason) },
                 Selection::Selected { query } -> {
                     let name: |custody|::TextSpan = query.name;
                     transition {
                         name.len == 0 || name.start > input_slabs.product_pool.length || name.len > input_slabs.product_pool.length - name.start ->
                             Progress::Finished {
-                                result: stop(execution, vm, |receiver|::Invocation::InvalidPublication { reason: 44u8 })
+                                result: stop(execution, vm, session_buffers, |receiver|::Invocation::InvalidPublication { reason: 44u8 })
                             },
                         _ -> {
                             transition check_once(
@@ -144,7 +166,7 @@ public machine drive<'bytes, 'members>(
                                 Attempt::Capacity -> Progress::Grow { paused: paused },
                                 Attempt::Refused ->
                                     Progress::Finished {
-                                        result: stop(execution, vm, |receiver|::Invocation::InvalidPublication { reason: 45u8 })
+                                        result: stop(execution, vm, session_buffers, |receiver|::Invocation::InvalidPublication { reason: 45u8 })
                                     },
                                 Attempt::Complete -> {
                                     let next: |receiver|::Invocation = reply_checked(
@@ -157,11 +179,27 @@ public machine drive<'bytes, 'members>(
                                         @input_slabs.additional[..],
                                         execution,
                                         vm,
+                                        session_buffers,
                                         work,
                                         work_slabs,
                                         product
                                     );
-                                    drive(next, entry, artifact, publication, roots, inputs, input_slabs, directory, execution, vm, work, work_slabs, product)
+                                    drive(
+                                        next,
+                                        entry,
+                                        artifact,
+                                        publication,
+                                        roots,
+                                        inputs,
+                                        input_slabs,
+                                        directory,
+                                        execution,
+                                        vm,
+                                        session_buffers,
+                                        work,
+                                        work_slabs,
+                                        product
+                                    )
                                 }
                             }
                         }
@@ -259,10 +297,12 @@ machine reply_checked(
     input_additional: @[|batch|::ParsedSource],
     execution: @mutable |activation|::InterpreterWorkspace,
     vm: @mutable |storage|::InterpreterState,
+    session_buffers: @mutable |installed|::SessionBuffers,
     work: @mutable Workspace,
     work_slabs: @mutable |slabs|::PageSlabs,
     product: @mutable |frontend|::Stage03Workspace
 ) -> |receiver|::Invocation
+    reaches |os_vm|::OsPageMemory
     terminates? {
     let id: u64 = query.id;
     let build: |custody|::SourceFile = query.build;
@@ -272,9 +312,25 @@ machine reply_checked(
         true -> {
             |tracked|::observe(entry, publication, execution, vm, @mutable work.trace);
             retain_pages(work, work_slabs, product);
-            reply(entry, artifact, publication, roots, build, member, used, execution, vm, work, work_slabs, product)
+            reply(entry, artifact, publication, roots, build, member, used, execution, vm, session_buffers, work, work_slabs, product)
         },
-        false -> reply_from_additional(id, entry, artifact, publication, input_additional, build, member, used, execution, vm, work, work_slabs, product)
+        false ->
+            reply_from_additional(
+                id,
+                entry,
+                artifact,
+                publication,
+                input_additional,
+                build,
+                member,
+                used,
+                execution,
+                vm,
+                session_buffers,
+                work,
+                work_slabs,
+                product
+            )
     };
     transition next {
         |receiver|::Invocation::Query { activation as issued, serial,.. } ->
@@ -282,9 +338,9 @@ machine reply_checked(
                 |receiver|::Invocation::Query { activation as prior, serial as consumed,.. } ->
                     match issued == prior && serial > consumed {
                         true -> next,
-                        false -> stop(execution, vm, |receiver|::Invocation::InvalidPublication { reason: 47u8 })
+                        false -> stop(execution, vm, session_buffers, |receiver|::Invocation::InvalidPublication { reason: 47u8 })
                     },
-                _ -> stop(execution, vm, |receiver|::Invocation::InvalidPublication { reason: 48u8 })
+                _ -> stop(execution, vm, session_buffers, |receiver|::Invocation::InvalidPublication { reason: 48u8 })
             },
         _ -> next
     }
@@ -301,14 +357,16 @@ machine reply_from_additional(
     used: u64,
     execution: @mutable |activation|::InterpreterWorkspace,
     vm: @mutable |storage|::InterpreterState,
+    session_buffers: @mutable |installed|::SessionBuffers,
     work: @mutable Workspace,
     work_slabs: @mutable |slabs|::PageSlabs,
     product: @mutable |frontend|::Stage03Workspace
 ) -> |receiver|::Invocation
+    reaches |os_vm|::OsPageMemory
     terminates? {
     let invalid: |receiver|::Invocation = |receiver|::Invocation::InvalidPublication { reason: 49u8 };
     transition work_slabs.scratch.length == 0 || id == 0 || !|packed|::read(input_additional, id - 1, @mutable work_slabs.scratch[0].parsed) {
-        true -> stop(execution, vm, invalid),
+        true -> stop(execution, vm, session_buffers, invalid),
         false ->
             reply_with_typed_pages(
                 entry,
@@ -320,6 +378,7 @@ machine reply_from_additional(
                 used,
                 execution,
                 vm,
+                session_buffers,
                 work,
                 @work_slabs.product_pool[..],
                 @work_slabs.typed_pages[..],
@@ -739,13 +798,15 @@ machine reply(
     used: u64,
     execution: @mutable |activation|::InterpreterWorkspace,
     vm: @mutable |storage|::InterpreterState,
+    session_buffers: @mutable |installed|::SessionBuffers,
     work: @mutable Workspace,
     work_slabs: @|slabs|::PageSlabs,
     product: @mutable |frontend|::Stage03Workspace
 ) -> |receiver|::Invocation
+    reaches |os_vm|::OsPageMemory
     terminates? {
     let typed_pages: @[|typing|::TypedPage] = @work_slabs.typed_pages[..];
-    reply_with_typed_pages(entry, artifact, publication, author, build, member, used, execution, vm, work, @work_slabs.product_pool[..], typed_pages, product)
+    reply_with_typed_pages(entry, artifact, publication, author, build, member, used, execution, vm, session_buffers, work, @work_slabs.product_pool[..], typed_pages, product)
 }
 
 machine reply_with_typed_pages(
@@ -758,14 +819,16 @@ machine reply_with_typed_pages(
     used: u64,
     execution: @mutable |activation|::InterpreterWorkspace,
     vm: @mutable |storage|::InterpreterState,
+    session_buffers: @mutable |installed|::SessionBuffers,
     work: @mutable Workspace,
     work_pool: @[u8],
     typed_pages: @[|typing|::TypedPage],
     product: @mutable |frontend|::Stage03Workspace
 ) -> |receiver|::Invocation
+    reaches |os_vm|::OsPageMemory
     terminates? {
     transition used <= work_pool.length && typed_pages.length > 0 {
-        false -> stop(execution, vm, |receiver|::Invocation::Capacity),
+        false -> stop(execution, vm, session_buffers, |receiver|::Invocation::Capacity),
         true -> {
             mutable source: |named|::NamedSource;
             source.activation = execution.dependencies.last_activation;
@@ -793,12 +856,13 @@ machine reply_with_typed_pages(
                 vm
             );
             transition outcome.reason != 0u8 {
-                true -> stop(execution, vm, |receiver|::Invocation::InvalidPublication { reason: 50u8 +| outcome.reason }),
+                true -> stop(execution, vm, session_buffers, |receiver|::Invocation::InvalidPublication { reason: 50u8 +| outcome.reason }),
                 false ->
                     |receiver|::after_query(
                         artifact,
                         |build_publication|::sites(publication),
                         @mutable execution.dependencies,
+                        session_buffers,
                         source.activation,
                         serial,
                         outcome.step,

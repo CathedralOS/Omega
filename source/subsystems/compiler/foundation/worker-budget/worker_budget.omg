@@ -12,6 +12,98 @@ public data PopTaskResult [copy] {
     task_id: u64;
 }
 
+public data WorkDequeState [copy] {
+    head: u64;
+    len: u64;
+}
+
+public machine deque_state_push_back(
+    state: @mutable WorkDequeState,
+    tasks: @mutable [u64],
+    task_id: u64
+) -> bool8 {
+    let cap: u64 = tasks.length;
+    match cap > 0u64 && state.len < cap && state.head < cap {
+        true -> {
+            let tail: u64 = match
+            state.len < cap - state.head {
+                true -> state.head + state.len, false -> state.len - (cap - state.head)
+            }
+            ;
+            match tail < tasks.length {
+                false -> false,
+                true -> {
+                    tasks[tail] = task_id;
+                    state.len = state.len + 1u64;
+                    true
+                }
+            }
+        },
+        false -> false
+    }
+}
+
+public machine deque_state_pop_front(
+    state: @mutable WorkDequeState,
+    tasks: @[u64]
+) -> PopTaskResult {
+    let cap: u64 = tasks.length;
+    match cap > 0u64 && state.len > 0u64 && state.head < cap {
+        true -> {
+            let id: u64 = tasks[state.head];
+            let next_head: u64 = match
+            state.head + 1u64 >= cap {
+                true -> 0u64, false -> state.head + 1u64
+            }
+            ;
+            state.head = next_head;
+            state.len = state.len - 1u64;
+            PopTaskResult { found: true, task_id: id }
+        },
+        false -> PopTaskResult { found: false, task_id: 0u64 }
+    }
+}
+
+public machine deque_state_pop_back(
+    state: @mutable WorkDequeState,
+    tasks: @[u64]
+) -> PopTaskResult {
+    let cap: u64 = tasks.length;
+    let head: u64 = state.head;
+    let len: u64 = state.len;
+    transition cap > 0u64 && len > 0u64 && len <= cap && head < cap {
+        false -> PopTaskResult { found: false, task_id: 0u64 },
+        true -> {
+            let offset: u64 = len - 1u64;
+            let rem: u64 = cap - head;
+            transition offset < rem {
+                true -> {
+                    let last: u64 = cap - (rem - offset);
+                    transition last < tasks.length {
+                        false -> PopTaskResult { found: false, task_id: 0u64 },
+                        true -> {
+                            let id: u64 = tasks[last];
+                            state.len = offset;
+                            PopTaskResult { found: true, task_id: id }
+                        }
+                    }
+                },
+                false -> {
+                    let last: u64 = offset - rem;
+                    transition last < tasks.length {
+                        false -> PopTaskResult { found: false, task_id: 0u64 },
+                        true -> {
+                            let id: u64 = tasks[last];
+                            state.len = offset;
+                            PopTaskResult { found: true, task_id: id }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 public data WorkDeque [copy] {
     head: u64;
     len: u64;

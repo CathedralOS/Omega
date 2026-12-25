@@ -1,3 +1,4 @@
+use {system}/virtual_memory/virtual_memory.omg as os_vm;
 use {lowered_program_names}/publication_facts.omg as facts;
 // The launcher has authenticated the source companion and module together.
 // Services and unsafe selections share the activation's tickets. Pair by
@@ -22,12 +23,14 @@ use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 
 public machine install(
     host: @mutable |tickets|::Activation,
+    buffers: @mutable |tickets|::ActivationBuffers,
     publication: @|source|::Companions,
     summary: @|inspection|::ModuleSummary,
     tables: @|catalog|::ModuleCatalogTables,
     semantic: @[u8],
     names: @[|prefix|::IdentitySlot]
-) -> bool8 {
+) -> bool8
+    reaches |os_vm|::OsPageMemory {
     let services: u64 = summary.counts.service_count;
     let parents: u64 = summary.counts.service_parent_count;
     let first: u64 = host.count;
@@ -40,10 +43,10 @@ public machine install(
         semantic.length != summary.sections.semantic_len || names.length != summary.identity_count -> false,
         services > tables.services.length || parents > tables.service_parents.length -> false,
         !|reflection|::load(@mutable host.catalog, @tables.services[..services], @tables.service_parents[..parents], summary.identity_count) -> false,
-        retain_names(host, semantic, names, 0) && pair(host, @publication.calls[..publication.count], @publication.service_names, 0, 0, 0) -> true,
+        retain_names(host, semantic, names, 0) && pair(host, buffers, @publication.calls[..publication.count], @publication.service_names, 0, 0, 0) -> true,
         _ -> {
             // Discard appended names and pairs together. Keep earlier bindings intact.
-            |tickets|::discard_unissued_pairs(host, first);
+            |tickets|::discard_unissued_pairs(host, buffers, first);
             host.service_bytes = prior_bytes;
             host.catalog.count = 0;
             host.catalog.parent_count = 0;
@@ -111,13 +114,15 @@ machine site(
 
 machine pair(
     host: @mutable |tickets|::Activation,
+    buffers: @mutable |tickets|::ActivationBuffers,
     calls: @[|source|::Call],
     names: @|facts|::NamePool,
     index: u64,
     prepared: u64,
     committed: u64
 ) -> bool8
-    requires index <= calls.length
+    requires index <= calls.length && prepared <= index && committed <= index
+    reaches |os_vm|::OsPageMemory
     terminates by calls.length - index {
     transition index == calls.length {
         true -> prepared == committed,
@@ -130,11 +135,10 @@ machine pair(
                 || (row.request in |source|::Request::EnableUnsafe) || (row.request in |source|::Request::SelectBoundaryAcceptance) || (row.request in |source|::Request::SelectRepresentation)
                 || (row.request in |source|::Request::SelectServiceAudit) || (row.request in |source|::Request::SelectServiceExclusion);
             transition {
-                prepare && prepared >= host.pairs.length -> false,
-                prepare -> pair(host, calls, names, index + 1, prepared + 1, committed),
-                !commit -> pair(host, calls, names, index + 1, prepared, committed),
-                committed >= host.pairs.length || !install_pair(host, calls, names, row) -> false,
-                _ -> pair(host, calls, names, index + 1, prepared, committed + 1)
+                prepare -> pair(host, buffers, calls, names, index + 1, prepared + 1, committed),
+                !commit -> pair(host, buffers, calls, names, index + 1, prepared, committed),
+                !install_pair(host, buffers, calls, names, row) -> false,
+                _ -> pair(host, buffers, calls, names, index + 1, prepared, committed + 1)
             }
         }
     }
@@ -142,14 +146,16 @@ machine pair(
 
 machine install_pair(
     host: @mutable |tickets|::Activation,
+    buffers: @mutable |tickets|::ActivationBuffers,
     calls: @[|source|::Call],
     names: @|facts|::NamePool,
     row: |source|::Call
-) -> bool8 {
+) -> bool8
+    reaches |os_vm|::OsPageMemory {
     let prepare: |tickets|::Site = preparation(calls, row, 0, |tickets|::Site { .. });
     transition row.request {
-        |source|::Request::DescribeService { occurrence, service } -> |tickets|::install_service(host, prepare, site(row), occurrence, service),
-        |source|::Request::EnableUnsafe { occurrence, atom } -> |tickets|::install_unsafe(host, prepare, site(row), occurrence, atom),
+        |source|::Request::DescribeService { occurrence, service } -> |tickets|::install_service(host, buffers, prepare, site(row), occurrence, service),
+        |source|::Request::EnableUnsafe { occurrence, atom } -> |tickets|::install_unsafe(host, buffers, prepare, site(row), occurrence, atom),
         |source|::Request::SelectBoundaryAcceptance { occurrence, operand } -> {
             let name: u64 = operand.subject.name as u64;
             transition {
@@ -163,6 +169,7 @@ machine install_pair(
                     let end: u64 = offset + size;
                     size != 0 && end <= (names.byte_len as u64) && end <= names.bytes.length && |tickets|::install_boundary_acceptance(
                         host,
+                        buffers,
                         prepare,
                         site(row),
                         occurrence,
@@ -184,6 +191,51 @@ machine install_pair(
                     let end: u64 = offset + size;
                     size != 0 && end <= (names.byte_len as u64) && end <= names.bytes.length && |tickets|::install_representation_selection(
                         host,
+                        buffers,
+                        prepare,
+                        site(row),
+                        occurrence,
+                        @names.bytes[offset..end]
+                    )
+                }
+            }
+        },
+        |source|::Request::SelectServiceAudit { occurrence, operand } -> {
+            let name: u64 = operand.subject.name as u64;
+            transition {
+                operand.source_span.source_id != 0 -> false,
+                name == 0 || name >(names.count as u64) || name > names.starts.length || name > names.lengths.length -> false,
+                operand.source_span.span.start >= operand.source_span.span.end || operand.source_span.span.end >= operand.subject.written.start -> false,
+                operand.subject.written.start >= operand.subject.written.end || operand.provider.name != 0 || operand.subject.applied -> false,
+                _ -> {
+                    let offset: u64 = names.starts[name - 1] as u64;
+                    let size: u64 = names.lengths[name - 1] as u64;
+                    let end: u64 = offset + size;
+                    size != 0 && end <= (names.byte_len as u64) && end <= names.bytes.length && |tickets|::install_service_audit(
+                        host,
+                        buffers,
+                        prepare,
+                        site(row),
+                        occurrence,
+                        @names.bytes[offset..end]
+                    )
+                }
+            }
+        },
+        |source|::Request::SelectServiceExclusion { occurrence, operand } -> {
+            let name: u64 = operand.subject.name as u64;
+            transition {
+                operand.source_span.source_id != 0 -> false,
+                name == 0 || name >(names.count as u64) || name > names.starts.length || name > names.lengths.length -> false,
+                operand.source_span.span.start >= operand.source_span.span.end || operand.source_span.span.end >= operand.subject.written.start -> false,
+                operand.subject.written.start >= operand.subject.written.end || operand.provider.name != 0 || operand.subject.applied -> false,
+                _ -> {
+                    let offset: u64 = names.starts[name - 1] as u64;
+                    let size: u64 = names.lengths[name - 1] as u64;
+                    let end: u64 = offset + size;
+                    size != 0 && end <= (names.byte_len as u64) && end <= names.bytes.length && |tickets|::install_service_exclusion(
+                        host,
+                        buffers,
                         prepare,
                         site(row),
                         occurrence,
@@ -210,6 +262,7 @@ machine install_pair(
                     let end: u64 = offset + size;
                     size != 0 && end <= (names.byte_len as u64) && end <= names.bytes.length && |tickets|::install_product_service(
                         host,
+                        buffers,
                         prepare,
                         site(row),
                         occurrence,
@@ -321,9 +374,11 @@ machine same_selection(
 // an occurrence, not a service ID. Zero is a valid first ticket.
 public machine describe(
     host: @mutable |tickets|::Activation,
+    buffers: @mutable |tickets|::ActivationBuffers,
     invocation: u64,
     vm: @|storage|::InterpreterState
-) -> |requests|::Reply {
+) -> |requests|::Reply
+    reaches |os_vm|::OsPageMemory {
     let call: |requests|::Pending = vm.waiting.call;
     let identity: u64 = match {
         !call.available || call.serial == 0 || call.serial != vm.waiting.serial -> 0,
@@ -344,7 +399,7 @@ public machine describe(
                 ticket: |storage|::tmp_scalar_at(vm, 0).val.lo,
                 structural_type: call.result_type
             };
-            match |tickets|::dispatch(host, owner, selected, argument) {
+            match |tickets|::dispatch(host, buffers, owner, selected, argument) {
                 |tickets|::Result::Service { opaque_identity } -> opaque_identity,
                 _ -> 0
             }

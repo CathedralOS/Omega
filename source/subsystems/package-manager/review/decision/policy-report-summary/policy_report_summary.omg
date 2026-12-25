@@ -861,6 +861,146 @@ machine all_in_indexed_set_loop(
     }
 }
 
+public machine validate_unsafe_dependency_edges_with_slots(
+    edge_targets: @[u64],
+    closure_packages: @[u64],
+    slots: @mutable [u16]
+) -> bool8 {
+    let sorted: bool8 = is_u64_non_decreasing(closure_packages, 0);
+    match !sorted && closure_packages.length > 12u64 && slots.length > 0u64 && (slots.length & (slots.length - 1u64)) == 0u64 && closure_packages.length <= 65534u64
+            && closure_packages.length <= slots.length {
+        true -> {
+            let mask: u64 = slots.length - 1u64;
+            clear_slots_slice(slots, 0u64);
+            build_set_slice(closure_packages, 0u64, slots, mask);
+            all_present_slice(edge_targets, 0u64, closure_packages, @slots[..], mask)
+        },
+        false -> all_targets_in_closure_loop(edge_targets, closure_packages, sorted, 0)
+    }
+
+    machine clear_slots_slice(
+        slots: @mutable [u16],
+        index: u64
+    )
+        requires index <= slots.length
+        terminates by slots.length - index {
+        transition index < slots.length {
+            false -> {},
+            true -> {
+                slots[index] = 0u16;
+                clear_slots_slice(slots, index + 1u64)
+            }
+        }
+    }
+
+    machine hash_slot(
+        value: u64,
+        mask: u64
+    ) -> u64
+        ensures result <= mask {
+        let mixed: u64 = (value *% 11400714819323198485u64) >> 48u64;
+        mixed & mask
+    }
+
+    machine insert_slot(
+        items: @[u64],
+        index: u64,
+        slots: @mutable [u16],
+        mask: u64,
+        slot: u64,
+        steps_left: u64
+    )
+        requires index < items.length && index <= 65534u64 && slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length
+        terminates by steps_left {
+        transition steps_left == 0u64 {
+            true -> {},
+            false -> {
+                let entry: u16 = slots[slot];
+                match entry == 0u16 {
+                    true -> {
+                        slots[slot] = (index as u16) + 1u16;
+                    },
+                    false -> {
+                        let prior: u64 = (entry - 1u16) as u64;
+                        match prior < items.length && items[prior] == items[index] {
+                            true -> {},
+                            false -> insert_slot(items, index, slots, mask, (slot + 1u64) & mask, steps_left - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine build_set_slice(
+        items: @[u64],
+        index: u64,
+        slots: @mutable [u16],
+        mask: u64
+    )
+        requires index <= items.length && items.length <= 65534u64 && slots.length > 0u64 && mask == slots.length - 1u64
+        terminates by items.length - index {
+        transition index < items.length {
+            false -> {},
+            true -> {
+                let start: u64 = hash_slot(items[index], mask);
+                insert_slot(items, index, slots, mask, start, slots.length);
+                build_set_slice(items, index + 1u64, slots, mask)
+            }
+        }
+    }
+
+    machine contains_slot(
+        items: @[u64],
+        slots: @[u16],
+        mask: u64,
+        query: u64,
+        slot: u64,
+        steps_left: u64
+    ) -> bool8
+        requires slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length
+        terminates by steps_left {
+        transition steps_left == 0u64 {
+            true -> false,
+            false -> {
+                let entry: u16 = slots[slot];
+                match entry == 0u16 {
+                    true -> false,
+                    false -> {
+                        let prior: u64 = (entry - 1u16) as u64;
+                        match prior < items.length && items[prior] == query {
+                            true -> true,
+                            false -> contains_slot(items, slots, mask, query, (slot + 1u64) & mask, steps_left - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine all_present_slice(
+        queries: @[u64],
+        index: u64,
+        items: @[u64],
+        slots: @[u16],
+        mask: u64
+    ) -> bool8
+        requires index <= queries.length && slots.length > 0u64 && mask == slots.length - 1u64
+        terminates by queries.length - index {
+        transition index < queries.length {
+            false -> true,
+            true -> {
+                let query: u64 = queries[index];
+                let start: u64 = hash_slot(query, mask);
+                match contains_slot(items, slots, mask, query, start, slots.length) {
+                    true -> all_present_slice(queries, index + 1u64, items, slots, mask),
+                    false -> false
+                }
+            }
+        }
+    }
+}
+
 public machine validate_unsafe_dependency_edges(
     edge_targets: @[u64],
     closure_packages: @[u64]
