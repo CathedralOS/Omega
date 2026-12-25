@@ -88,6 +88,112 @@ machine copy_service_rows(
     }
 }
 
+machine verify_package_catalog_stage(
+    catalog_types: @[|package_catalog|::TypeMeta],
+    catalog_schemas: @[|package_catalog|::PackageSchemaRow],
+    catalog_openings: @[|package_catalog|::PackageOpeningRow],
+    catalog_sites: @[|package_catalog|::PackageSiteRow],
+    catalog_witness_ids: @[u64],
+    catalog_opened_witnesses: @[u64],
+    catalog_subst_pairs: @[|package_catalog|::TypePair],
+    catalog_bindings: @mutable [|package_catalog|::TypePair],
+    catalog_op_checks: @[|package_catalog|::OperationCheckRow],
+    catalog_projected: @mutable [|package_catalog|::ProjectedOrigin]
+) -> |refusals|::Verification {
+    let catalog_status: u8 = |package_catalog|::validate_package_catalog(catalog_types, catalog_schemas, catalog_openings, catalog_sites, catalog_witness_ids);
+    match catalog_status != |package_catalog|::CAT_OK {
+        true -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_CATALOG_INVALID, catalog_status as u64),
+        false -> {
+            let subst_ok: bool8 = |package_catalog|::bind_witness_substitution(catalog_types, catalog_opened_witnesses, catalog_subst_pairs, catalog_bindings);
+            match !subst_ok {
+                true -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_WITNESS_SUBSTITUTION, 1u64),
+                false -> {
+                    let site_status: u8 = |package_catalog|::validate_package_sites(
+                        catalog_schemas,
+                        catalog_openings,
+                        catalog_sites,
+                        catalog_op_checks,
+                        catalog_projected
+                    );
+                    match site_status != |package_catalog|::SITE_OK {
+                        true -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_SITE_INVALID, site_status as u64),
+                        false -> |refusals|::Verification::Admitted
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_package_construction_and_field_paths_stage(
+    config: @PackageCatalogConstructionPathsScalarConfig,
+    construction_witnesses: @[u64],
+    construction_witness_resolved: @[bool8],
+    construction_abstract_types: @[u64],
+    construction_openings: @[|package_construction|::OpeningWitnessRow],
+    construction_declared_fields: @[|package_construction|::DeclaredFieldRow],
+    construction_supplied_inits: @[|package_construction|::SuppliedInitRow],
+    field_path_types: @[|package_field_paths|::TypeDecl],
+    field_path_fields: @[|package_field_paths|::FieldDecl],
+    field_path_active_public_scratch: @mutable [bool8],
+    field_path_work_scratch: @mutable [|package_field_paths|::WorkFrame],
+    field_path_pairs_scratch: @mutable [|package_field_paths|::PathPair],
+    field_path_pool_scratch: @mutable [|package_field_paths|::PathSeg],
+    field_path_array_quals: @[|package_field_paths|::ProjectedQual],
+    field_path_common_domains_scratch: @mutable [bool8],
+    field_path_index_domains_scratch: @mutable [bool8]
+) -> |refusals|::Verification
+    requires construction_witnesses.length == construction_witness_resolved.length {
+    let tuple_result: |package_construction|::WitnessCheckResult = |package_construction|::validate_witness_tuple(
+        config.construction_schema_witness_count,
+        construction_witnesses,
+        construction_witness_resolved,
+        construction_abstract_types,
+        construction_openings,
+        config.construction_machine_id
+    );
+    let fields_status: u8 = |package_construction|::validate_construction_fields(
+        construction_declared_fields,
+        construction_supplied_inits,
+        tuple_result.repacked_count > 0u64
+    );
+    let store_status: u8 = |package_checked_store|::validate_checked_store(config.construction_checked_store);
+    match {
+        tuple_result.status != |package_construction|::CONS_OK ->
+            |refusals|::refused(|refusals|::REFUSAL_PACKAGE_WITNESS_TUPLE_INVALID, tuple_result.status as u64),
+        fields_status != |package_construction|::CONS_OK -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_CONSTRUCTION_FIELDS_INVALID, fields_status as u64),
+        store_status != |package_checked_store|::STORE_OK -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_CHECKED_STORE_INVALID, store_status as u64),
+        _ -> {
+            let walk_result: |package_field_paths|::WalkResult = |package_field_paths|::compute_package_field_paths_with_scratch(
+                field_path_types,
+                field_path_fields,
+                config.field_path_actual_id,
+                config.field_path_public_id,
+                field_path_active_public_scratch,
+                field_path_work_scratch,
+                field_path_pairs_scratch,
+                field_path_pool_scratch
+            );
+            match !walk_result.ok || walk_result.pair_count == 0u64 {
+                true -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_FIELD_PATHS_INVALID, walk_result.pair_count),
+                false -> {
+                    let array_result: |package_field_paths|::ArraySelectSliceResult = |package_field_paths|::select_fixed_array_memberships_with_scratch(
+                        config.field_path_array_len,
+                        field_path_array_quals,
+                        config.field_path_domain_count,
+                        field_path_common_domains_scratch,
+                        field_path_index_domains_scratch
+                    );
+                    match !array_result.ok || !array_result.uniform {
+                        true -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_ARRAY_MEMBERSHIPS_INVALID, array_result.common_count),
+                        false -> |refusals|::Verification::Admitted
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Stages 1–3: Package catalog, witness substitution (`_with_scratch`), package
 // site claims (`_with_scratch`), package construction, and field paths / fixed-
 // array memberships (`_with_scratch`) over caller-owned slices.
@@ -101,10 +207,8 @@ public machine verify_catalog_construction_and_paths(
     catalog_opened_witnesses: @[u64],
     catalog_subst_pairs: @[|package_catalog|::TypePair],
     catalog_bindings: @mutable [|package_catalog|::TypePair],
-
     catalog_op_checks: @[|package_catalog|::OperationCheckRow],
     catalog_projected: @mutable [|package_catalog|::ProjectedOrigin],
-
     construction_witnesses: @[u64],
     construction_witness_resolved: @[bool8],
     construction_abstract_types: @[u64],
@@ -121,103 +225,42 @@ public machine verify_catalog_construction_and_paths(
     field_path_common_domains_scratch: @mutable [bool8],
     field_path_index_domains_scratch: @mutable [bool8]
 ) -> |refusals|::Verification {
-    transition construction_witnesses.length != construction_witness_resolved.length {
+    match construction_witnesses.length != construction_witness_resolved.length {
         true -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_CAPACITY_EXCEEDED, 1u64),
         false -> {
-            let catalog_status: u8 = |package_catalog|::validate_package_catalog(
+            let catalog_verdict: |refusals|::Verification = verify_package_catalog_stage(
                 catalog_types,
                 catalog_schemas,
                 catalog_openings,
                 catalog_sites,
-                catalog_witness_ids
+                catalog_witness_ids,
+                catalog_opened_witnesses,
+                catalog_subst_pairs,
+                catalog_bindings,
+                catalog_op_checks,
+                catalog_projected
             );
-            transition catalog_status != |package_catalog|::CAT_OK {
-                true -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_CATALOG_INVALID, catalog_status as u64),
-                false -> {
-                    let subst_ok: bool8 = |package_catalog|::bind_witness_substitution(
-                        catalog_types,
-                        catalog_opened_witnesses,
-                        catalog_subst_pairs,
-                        catalog_bindings
-                    );
-                    transition !subst_ok {
-                        true -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_WITNESS_SUBSTITUTION, 1u64),
-                        false -> {
-                            let site_status: u8 = |package_catalog|::validate_package_sites(
-                                catalog_schemas,
-                                catalog_openings,
-                                catalog_sites,
-                                catalog_op_checks,
-                                catalog_projected
-                            );
-                            transition site_status != |package_catalog|::SITE_OK {
-                                true -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_SITE_INVALID, site_status as u64),
-                                false -> {
-                                    let tuple_result: |package_construction|::WitnessCheckResult = |package_construction|::validate_witness_tuple(
-                                        config.construction_schema_witness_count,
-                                        construction_witnesses,
-                                        construction_witness_resolved,
-                                        construction_abstract_types,
-                                        construction_openings,
-                                        config.construction_machine_id
-                                    );
-                                    transition tuple_result.status != |package_construction|::CONS_OK {
-                                        true -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_WITNESS_TUPLE_INVALID, tuple_result.status as u64),
-                                        false -> {
-                                            let fields_status: u8 = |package_construction|::validate_construction_fields(
-                                                construction_declared_fields,
-                                                construction_supplied_inits,
-                                                tuple_result.repacked_count > 0u64
-                                            );
-                                            transition fields_status != |package_construction|::CONS_OK {
-                                                true -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_CONSTRUCTION_FIELDS_INVALID, fields_status as u64),
-                                                false -> {
-                                                    let store_status: u8 = |package_checked_store|::validate_checked_store(config.construction_checked_store);
-                                                    transition store_status != |package_checked_store|::STORE_OK {
-                                                        true -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_CHECKED_STORE_INVALID, store_status as u64),
-                                                        false -> {
-                                                            let walk_result: |package_field_paths|::WalkResult = |package_field_paths|::compute_package_field_paths_with_scratch(
-                                                                field_path_types,
-                                                                field_path_fields,
-                                                                config.field_path_actual_id,
-                                                                config.field_path_public_id,
-                                                                field_path_active_public_scratch,
-                                                                field_path_work_scratch,
-                                                                field_path_pairs_scratch,
-                                                                field_path_pool_scratch
-                                                            );
-                                                            transition !walk_result.ok || walk_result.pair_count == 0u64 {
-                                                                true ->
-                                                                    |refusals|::refused(|refusals|::REFUSAL_PACKAGE_FIELD_PATHS_INVALID, walk_result.pair_count),
-                                                                false -> {
-                                                                    let array_result: |package_field_paths|::ArraySelectSliceResult = |package_field_paths|::select_fixed_array_memberships_with_scratch(
-                                                                        config.field_path_array_len,
-                                                                        field_path_array_quals,
-                                                                        config.field_path_domain_count,
-                                                                        field_path_common_domains_scratch,
-                                                                        field_path_index_domains_scratch
-                                                                    );
-                                                                    transition !array_result.ok || !array_result.uniform {
-                                                                        true ->
-                                                                            |refusals|::refused(
-                                                                                |refusals|::REFUSAL_PACKAGE_ARRAY_MEMBERSHIPS_INVALID,
-                                                                                array_result.common_count
-                                                                            ),
-                                                                        false -> |refusals|::Verification::Admitted
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            match catalog_verdict {
+                |refusals|::Verification::Refused { reason } -> |refusals|::Verification::Refused { reason: reason },
+                |refusals|::Verification::Admitted ->
+                    verify_package_construction_and_field_paths_stage(
+                        config,
+                        construction_witnesses,
+                        construction_witness_resolved,
+                        construction_abstract_types,
+                        construction_openings,
+                        construction_declared_fields,
+                        construction_supplied_inits,
+                        field_path_types,
+                        field_path_fields,
+                        field_path_active_public_scratch,
+                        field_path_work_scratch,
+                        field_path_pairs_scratch,
+                        field_path_pool_scratch,
+                        field_path_array_quals,
+                        field_path_common_domains_scratch,
+                        field_path_index_domains_scratch
+                    )
             }
         }
     }
@@ -236,101 +279,184 @@ public machine verify_opening_restoration_and_owned(
     owned_seen_scratch: @mutable [bool8]
 ) -> |refusals|::Verification {
     let proj_result: |package_opening|::ProjectionCheckResult = |package_opening|::validate_package_projection(config.opening_projection);
-    transition !proj_result.ok {
-        true -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_OPENING_PROJECTION_DENIED, proj_result.projected_kind as u64),
+    let arg_result: |package_opening|::InvocationArgResult = |package_opening|::validate_opened_invocation_arg(config.opening_invocation_arg);
+    let witness_preserved: bool8 = |package_versions|::preserves_package_witness_op(config.opening_witness_preserve_op);
+    let version_preserved: bool8 = |package_versions|::same_block_between_preserves_version(
+        config.opening_same_block,
+        config.opening_read_ordinal,
+        config.opening_use_ordinal,
+        opening_between_ops
+    );
+    let _needs_opening: bool8 = |restoration_fields|::field_needs_opening(config.restoration_field_opening);
+    let access_status: u8 = |restoration_fields|::check_field_accesses(
+        config.restoration_schemas_empty,
+        config.restoration_is_release_ref_hidden_field,
+        config.restoration_event_kind,
+        config.restoration_has_checked_store_type,
+        restoration_storage_uses
+    );
+    let homes_resolved: bool8 = |restoration_homes|::resolve_local_mutable_field_homes(
+        config.restoration_schemas_empty,
+        config.restoration_path_empty,
+        config.restoration_has_hidden_member,
+        config.restoration_member_access,
+        config.restoration_member_has_runtime_index,
+        config.restoration_member_record,
+        restoration_establish_sites
+    );
+    let writes_resolved: bool8 = |restoration_homes|::local_call_write_origins_resolved(
+        config.restoration_schemas_empty,
+        config.restoration_path_ends_with_referent,
+        config.restoration_carrier_has_field_tail,
+        config.restoration_location_root,
+        restoration_call_write_args,
+        config.restoration_homes_found,
+        config.restoration_any_home_runtime_index
+    );
+    let write_source: |package_owned|::WriteSource = |package_owned|::classify_owned_write(config.owned_write_spec);
+    match {
+        !proj_result.ok -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_OPENING_PROJECTION_DENIED, proj_result.projected_kind as u64),
+        !arg_result.ok -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_OPENING_INVOCATION_ARG_DENIED, arg_result.role as u64),
+        !witness_preserved -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_WITNESS_NOT_PRESERVED, 1u64),
+        !version_preserved -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_VERSION_NOT_PRESERVED, config.opening_use_ordinal as u64),
+        access_status != |restoration_fields|::ACCESS_CHECK_OK -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_FIELD_ACCESS_UNOPENED, access_status as u64),
+        !homes_resolved -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_RESTORATION_HOMES_UNRESOLVED, config.restoration_member_record),
+        !writes_resolved -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_RESTORATION_WRITE_ORIGINS_UNRESOLVED, config.restoration_location_root),
+        write_source.kind == |package_owned|::WRITE_NONE -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_OWNED_WRITE_UNCLASSIFIED, 1u64),
+        _ -> {
+            let origin: |package_owned|::OwnedOriginResult = |package_owned|::trace_owned_origin_with_scratch(
+                true,
+                owned_reach_links,
+                config.owned_place_count,
+                config.owned_cut_count,
+                config.owned_start_place,
+                config.owned_start_cut,
+                owned_seen_scratch
+            );
+            match !origin.found || origin.opening_index != config.owned_expected_opening_index {
+                true -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_OWNED_ORIGIN_UNTRACEABLE, origin.opening_index),
+                false -> |refusals|::Verification::Admitted
+            }
+        }
+    }
+}
+
+machine verify_package_witnesses_stage(
+    config: @PackageWitnessesAndSupplyScalarConfig,
+    witness_schemas: @[|package_witnesses|::SchemaRow],
+    witness_openings: @[|package_witnesses|::OpeningRow],
+    witness_pool: @[u64],
+    witness_occurrences_scratch: @mutable [|package_witnesses|::WitnessOccurrence],
+    witness_types_scratch: @mutable [u64],
+    witness_states_scratch: @mutable [|package_witnesses|::OpeningWitnessState],
+    witness_observations_scratch: @mutable [|package_witnesses|::AnchorObservation],
+    witness_opened_list: @[u64],
+    witness_known_types: @[u64],
+    witness_required_params: @[u64],
+    witness_supplied_params: @[u64],
+    witness_bindings_scratch: @mutable [|package_witnesses|::WitnessBinding]
+) -> |refusals|::Verification {
+    let build_result: |package_witnesses|::WitnessBuildResult = |package_witnesses|::build_witness_binders(
+        witness_schemas,
+        witness_openings,
+        witness_pool,
+        witness_occurrences_scratch,
+        witness_types_scratch,
+        witness_states_scratch,
+        witness_observations_scratch
+    );
+    match build_result.error_code != |package_witnesses|::ERR_OK {
+        true -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_WITNESS_BINDERS_INVALID, build_result.error_code),
         false -> {
-            let arg_result: |package_opening|::InvocationArgResult = |package_opening|::validate_opened_invocation_arg(config.opening_invocation_arg);
-            transition !arg_result.ok {
-                true -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_OPENING_INVOCATION_ARG_DENIED, arg_result.role as u64),
+            let use_status: u64 = |package_witnesses|::check_witness_use(
+                witness_states_scratch,
+                witness_observations_scratch,
+                witness_openings.length,
+                config.witness_use_opening_index,
+                config.witness_use_operation_id,
+                config.witness_use_copy_observed
+            );
+            match use_status != |package_witnesses|::ERR_OK {
+                true -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_WITNESS_USE_INVALID, use_status),
                 false -> {
-                    let witness_preserved: bool8 = |package_versions|::preserves_package_witness_op(config.opening_witness_preserve_op);
-                    transition !witness_preserved {
-                        true -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_WITNESS_NOT_PRESERVED, 1u64),
-                        false -> {
-                            let version_preserved: bool8 = |package_versions|::same_block_between_preserves_version(
-                                config.opening_same_block,
-                                config.opening_read_ordinal,
-                                config.opening_use_ordinal,
-                                opening_between_ops
-                            );
-                            transition !version_preserved {
-                                true -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_VERSION_NOT_PRESERVED, config.opening_use_ordinal as u64),
-                                false -> {
-                                    let _needs_opening: bool8 = |restoration_fields|::field_needs_opening(config.restoration_field_opening);
-                                    let access_status: u8 = |restoration_fields|::check_field_accesses(
-                                        config.restoration_schemas_empty,
-                                        config.restoration_is_release_ref_hidden_field,
-                                        config.restoration_event_kind,
-                                        config.restoration_has_checked_store_type,
-                                        restoration_storage_uses
-                                    );
-                                    transition access_status != |restoration_fields|::ACCESS_CHECK_OK {
-                                        true -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_FIELD_ACCESS_UNOPENED, access_status as u64),
-                                        false -> {
-                                            let homes_resolved: bool8 = |restoration_homes|::resolve_local_mutable_field_homes(
-                                                config.restoration_schemas_empty,
-                                                config.restoration_path_empty,
-                                                config.restoration_has_hidden_member,
-                                                config.restoration_member_access,
-                                                config.restoration_member_has_runtime_index,
-                                                config.restoration_member_record,
-                                                restoration_establish_sites
-                                            );
-                                            transition !homes_resolved {
-                                                true ->
-                                                    |refusals|::refused(
-                                                        |refusals|::REFUSAL_PACKAGE_RESTORATION_HOMES_UNRESOLVED,
-                                                        config.restoration_member_record
-                                                    ),
-                                                false -> {
-                                                    let writes_resolved: bool8 = |restoration_homes|::local_call_write_origins_resolved(
-                                                        config.restoration_schemas_empty,
-                                                        config.restoration_path_ends_with_referent,
-                                                        config.restoration_carrier_has_field_tail,
-                                                        config.restoration_location_root,
-                                                        restoration_call_write_args,
-                                                        config.restoration_homes_found,
-                                                        config.restoration_any_home_runtime_index
-                                                    );
-                                                    transition !writes_resolved {
-                                                        true ->
-                                                            |refusals|::refused(
-                                                                |refusals|::REFUSAL_PACKAGE_RESTORATION_WRITE_ORIGINS_UNRESOLVED,
-                                                                config.restoration_location_root
-                                                            ),
-                                                        false -> {
-                                                            let write_source: |package_owned|::WriteSource = |package_owned|::classify_owned_write(config.owned_write_spec);
-                                                            transition write_source.kind == |package_owned|::WRITE_NONE {
-                                                                true -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_OWNED_WRITE_UNCLASSIFIED, 1u64),
-                                                                false -> {
-                                                                    let origin: |package_owned|::OwnedOriginResult = |package_owned|::trace_owned_origin_with_scratch(
-                                                                        true,
-                                                                        owned_reach_links,
-                                                                        config.owned_place_count,
-                                                                        config.owned_cut_count,
-                                                                        config.owned_start_place,
-                                                                        config.owned_start_cut,
-                                                                        owned_seen_scratch
-                                                                    );
-                                                                    transition !origin.found || origin.opening_index != config.owned_expected_opening_index {
-                                                                        true ->
-                                                                            |refusals|::refused(
-                                                                                |refusals|::REFUSAL_PACKAGE_OWNED_ORIGIN_UNTRACEABLE,
-                                                                                origin.opening_index
-                                                                            ),
-                                                                        false -> |refusals|::Verification::Admitted
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    let bind_result: |package_witnesses|::CallableBindResult = |package_witnesses|::bind_opened_witnesses(
+                        witness_opened_list,
+                        witness_known_types,
+                        witness_required_params,
+                        witness_supplied_params,
+                        witness_bindings_scratch
+                    );
+                    let witness_store_status: u64 = |package_witnesses|::validate_package_store(config.witness_store_check);
+                    match {
+                        !bind_result.admitted -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_OPENED_WITNESS_BINDING_DENIED, bind_result.binding_count),
+                        witness_store_status != |package_witnesses|::ERR_OK ->
+                            |refusals|::refused(|refusals|::REFUSAL_PACKAGE_WITNESS_STORE_INVALID, witness_store_status),
+                        _ -> |refusals|::Verification::Admitted
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_supply_contracts_and_owned_stage(
+    config: @PackageWitnessesAndSupplyScalarConfig,
+    supply_services: @[|supply_services|::ServiceDeclRow],
+    supply_call_edges: @[|supply_services|::CallEdgeRow],
+    supply_machine_initial_rows: @[u64],
+    supply_service_reach_rows_scratch: @mutable [u64],
+    supply_conformances: @[|supply_issuance|::ConformanceRow],
+    supply_candidates: @[|supply_issuance|::ProviderCandidateRow],
+    supply_formal_rows: @[|supply_package_issuance|::FormalParamRow],
+    supply_owned_nodes: @[|supply_owned|::OwnedOriginNode],
+    supply_owned_seen_scratch: @mutable [bool8]
+) -> |refusals|::Verification
+    requires supply_machine_initial_rows.length <= supply_service_reach_rows_scratch.length {
+    let hierarchy_status: u8 = |supply_services|::validate_service_hierarchy(supply_services, supply_services.length);
+    let mask_status: u8 = |supply_services|::validate_service_contract_mask(supply_services, supply_services.length, config.supply_contract_mask);
+    match {
+        hierarchy_status != |supply_services|::BS_OK -> |refusals|::refused(|refusals|::REFUSAL_SUPPLY_SERVICE_HIERARCHY_INVALID, hierarchy_status as u64),
+        mask_status != |supply_services|::BS_OK -> |refusals|::refused(|refusals|::REFUSAL_SUPPLY_CONTRACT_MASK_INVALID, mask_status as u64),
+        _ -> {
+            copy_service_rows(supply_machine_initial_rows, supply_machine_initial_rows.length, supply_service_reach_rows_scratch, 0u64);
+            let propagate_status: u8 = |supply_services|::propagate_body_service_reaches(
+                supply_call_edges,
+                supply_call_edges.length,
+                supply_service_reach_rows_scratch,
+                supply_machine_initial_rows.length
+            );
+            let issuance_authorized: bool8 = |supply_issuance|::issuer_route_authorizes(
+                config.supply_declaration,
+                config.supply_issuance_route,
+                supply_conformances,
+                supply_conformances.length,
+                supply_candidates,
+                supply_candidates.length
+            );
+            let route_authorized: bool8 = |supply_package_issuance|::issuer_route_authorizes(config.supply_route_check);
+            let formal_status: u64 = |supply_package_issuance|::validate_formal_places_mapping(
+                supply_formal_rows,
+                supply_formal_rows.length,
+                config.supply_result_place,
+                config.supply_boundary_result_type,
+                config.supply_actual_result_type
+            );
+            match {
+                propagate_status != |supply_services|::BS_OK -> |refusals|::refused(|refusals|::REFUSAL_SUPPLY_CONTRACT_MASK_INVALID, propagate_status as u64),
+                !issuance_authorized ->
+                    |refusals|::refused(|refusals|::REFUSAL_SUPPLY_ISSUANCE_UNAUTHORIZED, config.supply_issuance_route.issuer_declaration_id as u64),
+                !route_authorized -> |refusals|::refused(|refusals|::REFUSAL_SUPPLY_ISSUER_ROUTE_UNAUTHORIZED, config.supply_route_check.route_kind),
+                formal_status != 0u64 -> |refusals|::refused(|refusals|::REFUSAL_SUPPLY_FORMAL_PLACES_INVALID, formal_status),
+                _ -> {
+                    let owned_origin: |supply_owned|::OwnedOriginResult = |supply_owned|::follow_owned_origin_with_scratch(
+                        supply_owned_nodes,
+                        supply_owned_nodes.length,
+                        config.supply_owned_start_place,
+                        supply_owned_seen_scratch
+                    );
+                    match !owned_origin.found {
+                        true -> |refusals|::refused(|refusals|::REFUSAL_SUPPLY_OWNED_ORIGIN_UNTRACEABLE, config.supply_owned_start_place),
+                        false -> |refusals|::Verification::Admitted
                     }
                 }
             }
@@ -366,147 +492,39 @@ public machine verify_witnesses_and_supply(
     supply_owned_nodes: @[|supply_owned|::OwnedOriginNode],
     supply_owned_seen_scratch: @mutable [bool8]
 ) -> |refusals|::Verification {
-    transition supply_machine_initial_rows.length > supply_service_reach_rows_scratch.length {
+    match supply_machine_initial_rows.length > supply_service_reach_rows_scratch.length {
         true -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_CAPACITY_EXCEEDED, 3u64),
         false -> {
-            let build_result: |package_witnesses|::WitnessBuildResult = |package_witnesses|::build_witness_binders(
+            let witness_verdict: |refusals|::Verification = verify_package_witnesses_stage(
+                config,
                 witness_schemas,
                 witness_openings,
                 witness_pool,
                 witness_occurrences_scratch,
                 witness_types_scratch,
                 witness_states_scratch,
-                witness_observations_scratch
+                witness_observations_scratch,
+                witness_opened_list,
+                witness_known_types,
+                witness_required_params,
+                witness_supplied_params,
+                witness_bindings_scratch
             );
-            transition build_result.error_code != |package_witnesses|::ERR_OK {
-                true -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_WITNESS_BINDERS_INVALID, build_result.error_code),
-                false -> {
-                    let use_status: u64 = |package_witnesses|::check_witness_use(
-                        witness_states_scratch,
-                        witness_observations_scratch,
-                        witness_openings.length,
-                        config.witness_use_opening_index,
-                        config.witness_use_operation_id,
-                        config.witness_use_copy_observed
-                    );
-                    transition use_status != |package_witnesses|::ERR_OK {
-                        true -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_WITNESS_USE_INVALID, use_status),
-                        false -> {
-                            let bind_result: |package_witnesses|::CallableBindResult = |package_witnesses|::bind_opened_witnesses(
-                                witness_opened_list,
-                                witness_known_types,
-                                witness_required_params,
-                                witness_supplied_params,
-                                witness_bindings_scratch
-                            );
-                            transition !bind_result.admitted {
-                                true -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_OPENED_WITNESS_BINDING_DENIED, bind_result.binding_count),
-                                false -> {
-                                    let witness_store_status: u64 = |package_witnesses|::validate_package_store(config.witness_store_check);
-                                    transition witness_store_status != |package_witnesses|::ERR_OK {
-                                        true -> |refusals|::refused(|refusals|::REFUSAL_PACKAGE_WITNESS_STORE_INVALID, witness_store_status),
-                                        false -> {
-                                            let hierarchy_status: u8 = |supply_services|::validate_service_hierarchy(supply_services, supply_services.length);
-                                            transition hierarchy_status != |supply_services|::BS_OK {
-                                                true -> |refusals|::refused(|refusals|::REFUSAL_SUPPLY_SERVICE_HIERARCHY_INVALID, hierarchy_status as u64),
-                                                false -> {
-                                                    let mask_status: u8 = |supply_services|::validate_service_contract_mask(
-                                                        supply_services,
-                                                        supply_services.length,
-                                                        config.supply_contract_mask
-                                                    );
-                                                    transition mask_status != |supply_services|::BS_OK {
-                                                        true -> |refusals|::refused(|refusals|::REFUSAL_SUPPLY_CONTRACT_MASK_INVALID, mask_status as u64),
-                                                        false -> {
-                                                            copy_service_rows(
-                                                                supply_machine_initial_rows,
-                                                                supply_machine_initial_rows.length,
-                                                                supply_service_reach_rows_scratch,
-                                                                0u64
-                                                            );
-                                                            let propagate_status: u8 = |supply_services|::propagate_body_service_reaches(
-                                                                supply_call_edges,
-                                                                supply_call_edges.length,
-                                                                supply_service_reach_rows_scratch,
-                                                                supply_machine_initial_rows.length
-                                                            );
-                                                            transition propagate_status != |supply_services|::BS_OK {
-                                                                true ->
-                                                                    |refusals|::refused(
-                                                                        |refusals|::REFUSAL_SUPPLY_CONTRACT_MASK_INVALID,
-                                                                        propagate_status as u64
-                                                                    ),
-                                                                false -> {
-                                                                    let issuance_authorized: bool8 = |supply_issuance|::issuer_route_authorizes(
-                                                                        config.supply_declaration,
-                                                                        config.supply_issuance_route,
-                                                                        supply_conformances,
-                                                                        supply_conformances.length,
-                                                                        supply_candidates,
-                                                                        supply_candidates.length
-                                                                    );
-                                                                    transition !issuance_authorized {
-                                                                        true ->
-                                                                            |refusals|::refused(
-                                                                                |refusals|::REFUSAL_SUPPLY_ISSUANCE_UNAUTHORIZED,
-                                                                                config.supply_issuance_route.issuer_declaration_id as u64
-                                                                            ),
-                                                                        false -> {
-                                                                            let route_authorized: bool8 = |supply_package_issuance|::issuer_route_authorizes(config.supply_route_check);
-                                                                            transition !route_authorized {
-                                                                                true ->
-                                                                                    |refusals|::refused(
-                                                                                        |refusals|::REFUSAL_SUPPLY_ISSUER_ROUTE_UNAUTHORIZED,
-                                                                                        config.supply_route_check.route_kind
-                                                                                    ),
-                                                                                false -> {
-                                                                                    let formal_status: u64 = |supply_package_issuance|::validate_formal_places_mapping(
-                                                                                        supply_formal_rows,
-                                                                                        supply_formal_rows.length,
-                                                                                        config.supply_result_place,
-                                                                                        config.supply_boundary_result_type,
-                                                                                        config.supply_actual_result_type
-                                                                                    );
-                                                                                    transition formal_status != 0u64 {
-                                                                                        true ->
-                                                                                            |refusals|::refused(
-                                                                                                |refusals|::REFUSAL_SUPPLY_FORMAL_PLACES_INVALID,
-                                                                                                formal_status
-                                                                                            ),
-                                                                                        false -> {
-                                                                                            let owned_origin: |supply_owned|::OwnedOriginResult = |supply_owned|::follow_owned_origin_with_scratch(
-                                                                                                supply_owned_nodes,
-                                                                                                supply_owned_nodes.length,
-                                                                                                config.supply_owned_start_place,
-                                                                                                supply_owned_seen_scratch
-                                                                                            );
-                                                                                            transition !owned_origin.found {
-                                                                                                true ->
-                                                                                                    |refusals|::refused(
-                                                                                                        |refusals|::REFUSAL_SUPPLY_OWNED_ORIGIN_UNTRACEABLE,
-                                                                                                        config.supply_owned_start_place
-                                                                                                    ),
-                                                                                                false -> |refusals|::Verification::Admitted
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            match witness_verdict {
+                |refusals|::Verification::Refused { reason } -> |refusals|::Verification::Refused { reason: reason },
+                |refusals|::Verification::Admitted ->
+                    verify_supply_contracts_and_owned_stage(
+                        config,
+                        supply_services,
+                        supply_call_edges,
+                        supply_machine_initial_rows,
+                        supply_service_reach_rows_scratch,
+                        supply_conformances,
+                        supply_candidates,
+                        supply_formal_rows,
+                        supply_owned_nodes,
+                        supply_owned_seen_scratch
+                    )
             }
         }
     }

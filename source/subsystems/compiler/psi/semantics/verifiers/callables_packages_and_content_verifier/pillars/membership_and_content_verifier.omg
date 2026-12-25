@@ -90,6 +90,149 @@ machine validate_callback_bindings_loop(
     }
 }
 
+machine verify_membership_contracts_stage(
+    config: @MembershipClusterScalarConfig,
+    contract_domains: @[|membership_contracts|::DomainCarrier],
+    contract_scalar_from: @[u64],
+    contract_scalar_to: @[u64],
+    contract_bound_path_scratch: @mutable [u64],
+    contract_mutable_pairs: @[|membership_contracts|::MutableParamPair],
+    contract_whole_pool: @[u64],
+    contract_proj_quals: @[|membership_contracts|::ProjectedQual],
+    contract_path_segs: @[|membership_contracts|::PathSeg],
+    contract_restored_facts_scratch: @mutable [|membership_contracts|::EmittedFact]
+) -> |refusals|::Verification {
+    let bound_result: |membership_contracts|::BindResultOut = |membership_contracts|::bind_result(config.contract_formal_result, config.contract_actual_result);
+    match !bound_result.ok {
+        true -> |refusals|::refused(|refusals|::REFUSAL_MEMBERSHIP_RESULT_BINDING_INVALID, 1u64),
+        false -> {
+            let bound_fact: |membership_contracts|::BoundFactOut = |membership_contracts|::bind_membership_fact(
+                bound_result.binding,
+                config.contract_fact_row,
+                contract_domains,
+                config.contract_resolved_tip_carrier,
+                contract_scalar_from,
+                contract_scalar_to,
+                contract_bound_path_scratch
+            );
+            match !bound_fact.ok {
+                true -> |refusals|::refused(|refusals|::REFUSAL_MEMBERSHIP_FACT_BINDING_INVALID, config.contract_fact_row.domain_id),
+                false -> {
+                    let restored_count: u64 = |membership_contracts|::restore_mutable_borrow_facts(
+                        contract_mutable_pairs,
+                        contract_whole_pool,
+                        contract_proj_quals,
+                        contract_path_segs,
+                        contract_restored_facts_scratch
+                    );
+                    match contract_mutable_pairs.length > 0u64 && restored_count == 0u64 {
+                        true -> |refusals|::refused(|refusals|::REFUSAL_MEMBERSHIP_MUTABLE_RESTORE_EMPTY, 0u64),
+                        false -> |refusals|::Verification::Admitted
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_membership_promises_stage(
+    config: @MembershipClusterScalarConfig,
+    promise_domains: @[|membership_promises|::DomainDecl],
+    promise_required_facts: @[|membership_promises|::RefinementFact],
+    promise_selected_explicit: @[|membership_promises|::RefinementFact],
+    promise_selected_declared: @[|membership_promises|::RefinementFact],
+    promise_domain_edges: @[|membership_promises|::DomainEdge],
+    promise_visited_scratch: @mutable [u64]
+) -> |refusals|::Verification {
+    let issuer_establishes: bool8 = |membership_promises|::exact_issuer_establishes_result(
+        promise_domains,
+        config.promise_machine_id,
+        config.promise_result_spec,
+        config.promise_candidate
+    );
+    match !issuer_establishes {
+        true -> |refusals|::refused(|refusals|::REFUSAL_MEMBERSHIP_PROMISE_UNESTABLISHED, config.promise_candidate.domain_id),
+        false -> {
+            let refinement_res: |membership_promises|::RefinementCheckResult = |membership_promises|::check_normal_membership_refinement_into(
+                promise_required_facts,
+                promise_selected_explicit,
+                promise_selected_declared,
+                promise_domain_edges,
+                promise_visited_scratch
+            );
+            match !refinement_res.ok || !refinement_res.holds {
+                true -> |refusals|::refused(|refusals|::REFUSAL_MEMBERSHIP_REFINEMENT_VIOLATED, 1u64),
+                false -> {
+                    let supplies_res: |membership_promises|::DomainSupplyResult = |membership_promises|::domain_supplies_into(
+                        promise_domain_edges,
+                        |membership_promises|::DOM_STRUCTURAL,
+                        config.promise_actual_domain_id,
+                        config.promise_required_domain_id,
+                        promise_visited_scratch
+                    );
+                    match !supplies_res.ok || !supplies_res.supplies {
+                        true -> |refusals|::refused(|refusals|::REFUSAL_MEMBERSHIP_DOMAIN_UNSUPPLIED, config.promise_required_domain_id),
+                        false -> |refusals|::Verification::Admitted
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_membership_state_and_validation_stage(
+    config: @MembershipClusterScalarConfig,
+    state_dep_pool: @[|membership_state|::DepItem],
+    state_writes: @[|membership_state|::LocPath],
+    validation_roster: @[|membership_validation|::RosterRow],
+    validation_domains: @[|membership_validation|::DomainDeclRow]
+) -> |refusals|::Verification {
+    let transported: |membership_state|::TransportedLoc = |membership_state|::loc_transported(
+        config.state_location,
+        config.state_source_location,
+        config.state_destination_location
+    );
+    let own_carrier_ok: bool8 = |membership_state|::rewrites_only_own_carrier(
+        config.state_destination_location,
+        config.state_referent_location,
+        config.state_written_location
+    );
+    let transfer_survives: bool8 = |membership_state|::accept_transfer_survives(
+        config.state_destination_location,
+        config.state_fact_entry.deps_known,
+        config.state_fact_entry.deps_mask,
+        state_dep_pool,
+        !config.state_unknown_writes,
+        state_writes
+    );
+    let fact_survives: bool8 = |membership_state|::fact_survives_invalidation(
+        config.state_fact_entry,
+        state_dep_pool,
+        config.state_unknown_writes,
+        state_writes
+    );
+    let roster_ok: bool8 = |membership_validation|::validate_roster_canonical(validation_roster);
+    let domains_dense: bool8 = |membership_validation|::structural_domains_are_dense(validation_domains);
+    match {
+        !transported.ok -> |refusals|::refused(|refusals|::REFUSAL_MEMBERSHIP_STATE_TRANSPORT_FAILED, config.state_location.root as u64),
+        !own_carrier_ok -> |refusals|::refused(|refusals|::REFUSAL_MEMBERSHIP_STATE_CARRIER_ESCAPE, config.state_written_location.root as u64),
+        !transfer_survives || !fact_survives -> |refusals|::refused(|refusals|::REFUSAL_MEMBERSHIP_STATE_INVALIDATED, config.state_fact_entry.domain_id as u64),
+        !roster_ok -> |refusals|::refused(|refusals|::REFUSAL_MEMBERSHIP_ROSTER_NON_CANONICAL, validation_roster.length),
+        !domains_dense -> |refusals|::refused(|refusals|::REFUSAL_MEMBERSHIP_DOMAINS_NOT_DENSE, validation_domains.length),
+        _ -> {
+            let lookup: |membership_validation|::DomainLookup = |membership_validation|::unique_structural_domain(
+                validation_domains,
+                domains_dense,
+                config.validation_target_domain_id
+            );
+            match !lookup.found {
+                true -> |refusals|::refused(|refusals|::REFUSAL_MEMBERSHIP_DOMAIN_LOOKUP_FAILED, config.validation_target_domain_id),
+                false -> |refusals|::Verification::Admitted
+            }
+        }
+    }
+}
+
 // Stages 1–4: Membership contracts, membership promises (`check_normal_membership_refinement_into`
 // and `domain_supplies_into`), membership state transport/invalidation, and
 // membership validation over caller-owned slices.
@@ -115,156 +258,121 @@ public machine verify_membership_cluster(
     validation_roster: @[|membership_validation|::RosterRow],
     validation_domains: @[|membership_validation|::DomainDeclRow]
 ) -> |refusals|::Verification {
-    let bound_result: |membership_contracts|::BindResultOut = |membership_contracts|::bind_result(config.contract_formal_result, config.contract_actual_result);
-    transition !bound_result.ok {
-        true -> |refusals|::refused(|refusals|::REFUSAL_MEMBERSHIP_RESULT_BINDING_INVALID, 1u64),
-        false -> {
-            let bound_fact: |membership_contracts|::BoundFactOut = |membership_contracts|::bind_membership_fact(
-                bound_result.binding,
-                config.contract_fact_row,
-                contract_domains,
-                config.contract_resolved_tip_carrier,
-                contract_scalar_from,
-                contract_scalar_to,
-                contract_bound_path_scratch
+    let contracts_verdict: |refusals|::Verification = verify_membership_contracts_stage(
+        config,
+        contract_domains,
+        contract_scalar_from,
+        contract_scalar_to,
+        contract_bound_path_scratch,
+        contract_mutable_pairs,
+        contract_whole_pool,
+        contract_proj_quals,
+        contract_path_segs,
+        contract_restored_facts_scratch
+    );
+    match contracts_verdict {
+        |refusals|::Verification::Refused { reason } -> |refusals|::Verification::Refused { reason: reason },
+        |refusals|::Verification::Admitted -> {
+            let promises_verdict: |refusals|::Verification = verify_membership_promises_stage(
+                config,
+                promise_domains,
+                promise_required_facts,
+                promise_selected_explicit,
+                promise_selected_declared,
+                promise_domain_edges,
+                promise_visited_scratch
             );
-            transition !bound_fact.ok {
-                true -> |refusals|::refused(|refusals|::REFUSAL_MEMBERSHIP_FACT_BINDING_INVALID, config.contract_fact_row.domain_id),
-                false -> {
-                    let restored_count: u64 = |membership_contracts|::restore_mutable_borrow_facts(
-                        contract_mutable_pairs,
-                        contract_whole_pool,
-                        contract_proj_quals,
-                        contract_path_segs,
-                        contract_restored_facts_scratch
-                    );
-                    transition contract_mutable_pairs.length > 0u64 && restored_count == 0u64 {
-                        true -> |refusals|::refused(|refusals|::REFUSAL_MEMBERSHIP_MUTABLE_RESTORE_EMPTY, 0u64),
-                        false -> {
-                            let issuer_establishes: bool8 = |membership_promises|::exact_issuer_establishes_result(
-                                promise_domains,
-                                config.promise_machine_id,
-                                config.promise_result_spec,
-                                config.promise_candidate
-                            );
-                            transition !issuer_establishes {
-                                true -> |refusals|::refused(|refusals|::REFUSAL_MEMBERSHIP_PROMISE_UNESTABLISHED, config.promise_candidate.domain_id),
-                                false -> {
-                                    let refinement_res: |membership_promises|::RefinementCheckResult = |membership_promises|::check_normal_membership_refinement_into(
-                                        promise_required_facts,
-                                        promise_selected_explicit,
-                                        promise_selected_declared,
-                                        promise_domain_edges,
-                                        promise_visited_scratch
-                                    );
-                                    transition !refinement_res.ok || !refinement_res.holds {
-                                        true -> |refusals|::refused(|refusals|::REFUSAL_MEMBERSHIP_REFINEMENT_VIOLATED, 1u64),
-                                        false -> {
-                                            let supplies_res: |membership_promises|::DomainSupplyResult = |membership_promises|::domain_supplies_into(
-                                                promise_domain_edges,
-                                                |membership_promises|::DOM_STRUCTURAL,
-                                                config.promise_actual_domain_id,
-                                                config.promise_required_domain_id,
-                                                promise_visited_scratch
-                                            );
-                                            transition !supplies_res.ok || !supplies_res.supplies {
-                                                true -> |refusals|::refused(|refusals|::REFUSAL_MEMBERSHIP_DOMAIN_UNSUPPLIED, config.promise_required_domain_id),
-                                                false -> {
-                                                    let transported: |membership_state|::TransportedLoc = |membership_state|::loc_transported(
-                                                        config.state_location,
-                                                        config.state_source_location,
-                                                        config.state_destination_location
-                                                    );
-                                                    transition !transported.ok {
-                                                        true ->
-                                                            |refusals|::refused(
-                                                                |refusals|::REFUSAL_MEMBERSHIP_STATE_TRANSPORT_FAILED,
-                                                                config.state_location.root as u64
-                                                            ),
-                                                        false -> {
-                                                            let own_carrier_ok: bool8 = |membership_state|::rewrites_only_own_carrier(
-                                                                config.state_destination_location,
-                                                                config.state_referent_location,
-                                                                config.state_written_location
-                                                            );
-                                                            transition !own_carrier_ok {
-                                                                true ->
-                                                                    |refusals|::refused(
-                                                                        |refusals|::REFUSAL_MEMBERSHIP_STATE_CARRIER_ESCAPE,
-                                                                        config.state_written_location.root as u64
-                                                                    ),
-                                                                false -> {
-                                                                    let transfer_survives: bool8 = |membership_state|::accept_transfer_survives(
-                                                                        config.state_destination_location,
-                                                                        config.state_fact_entry.deps_known,
-                                                                        config.state_fact_entry.deps_mask,
-                                                                        state_dep_pool,
-                                                                        !config.state_unknown_writes,
-                                                                        state_writes
-                                                                    );
-                                                                    let fact_survives: bool8 = |membership_state|::fact_survives_invalidation(
-                                                                        config.state_fact_entry,
-                                                                        state_dep_pool,
-                                                                        config.state_unknown_writes,
-                                                                        state_writes
-                                                                    );
-                                                                    transition !transfer_survives || !fact_survives {
-                                                                        true ->
-                                                                            |refusals|::refused(
-                                                                                |refusals|::REFUSAL_MEMBERSHIP_STATE_INVALIDATED,
-                                                                                config.state_fact_entry.domain_id as u64
-                                                                            ),
-                                                                        false -> {
-                                                                            let roster_ok: bool8 = |membership_validation|::validate_roster_canonical(validation_roster);
-                                                                            transition !roster_ok {
-                                                                                true ->
-                                                                                    |refusals|::refused(
-                                                                                        |refusals|::REFUSAL_MEMBERSHIP_ROSTER_NON_CANONICAL,
-                                                                                        validation_roster.length
-                                                                                    ),
-                                                                                false -> {
-                                                                                    let domains_dense: bool8 = |membership_validation|::structural_domains_are_dense(validation_domains);
-                                                                                    transition !domains_dense {
-                                                                                        true ->
-                                                                                            |refusals|::refused(
-                                                                                                |refusals|::REFUSAL_MEMBERSHIP_DOMAINS_NOT_DENSE,
-                                                                                                validation_domains.length
-                                                                                            ),
-                                                                                        false -> {
-                                                                                            let lookup: |membership_validation|::DomainLookup = |membership_validation|::unique_structural_domain(
-                                                                                                validation_domains,
-                                                                                                domains_dense,
-                                                                                                config.validation_target_domain_id
-                                                                                            );
-                                                                                            transition !lookup.found {
-                                                                                                true ->
-                                                                                                    |refusals|::refused(
-                                                                                                        |refusals|::REFUSAL_MEMBERSHIP_DOMAIN_LOOKUP_FAILED,
-                                                                                                        config.validation_target_domain_id
-                                                                                                    ),
-                                                                                                false -> |refusals|::Verification::Admitted
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            match promises_verdict {
+                |refusals|::Verification::Refused { reason } -> |refusals|::Verification::Refused { reason: reason },
+                |refusals|::Verification::Admitted ->
+                    verify_membership_state_and_validation_stage(config, state_dep_pool, state_writes, validation_roster, validation_domains)
             }
         }
+    }
+}
+
+machine verify_content_intervals_and_quotients_stage(
+    config: @ContentQuotientsForwardingScalarConfig,
+    interval_inputs: @[|content_intervals|::HalfOpenInterval],
+    interval_outputs: @[|content_intervals|::HalfOpenInterval],
+    opacity_nodes: @[|quotient_opacity|::QuotientTypeNode],
+    opacity_edges: @[u64],
+    opacity_visited_scratch: @mutable [bool8],
+    opacity_stack_scratch: @mutable [u64]
+) -> |refusals|::Verification {
+    let capacity_bad: bool8 = opacity_nodes.length == 0u64 || opacity_visited_scratch.length < opacity_nodes.length || opacity_stack_scratch.length < opacity_nodes.length;
+    let disjoint_ok: bool8 = |content_intervals|::intervals_pairwise_disjoint(interval_outputs);
+    let conserved_ok: bool8 = |content_intervals|::interval_partition_conserved(interval_inputs, interval_outputs);
+    let rep_ok: bool8 = |quotient_reps|::validate_quotient_rep_row(config.quotient_rep_check);
+    let carrier_ok: bool8 = |quotient_reps|::validate_quotient_carrier_node(
+        config.quotient_carrier_owns_linear,
+        config.quotient_carrier_is_unrestricted,
+        config.quotient_carrier_has_nominal_cleanup,
+        config.quotient_carrier_descriptor_cleanup,
+        config.quotient_carrier_no_code_affine_cleanup,
+        config.quotient_carrier_kind,
+        config.quotient_carrier_has_custody_field
+    );
+    match {
+        capacity_bad -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_CAPACITY_EXCEEDED, 2u64),
+        !disjoint_ok -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_INTERVALS_OVERLAP, interval_outputs.length),
+        !conserved_ok -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_PARTITION_UNCONSERVED, interval_outputs.length),
+        !rep_ok -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_QUOTIENT_REP_INVALID, config.quotient_rep_check.quotient_id),
+        !carrier_ok -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_QUOTIENT_CARRIER_INVALID, config.quotient_carrier_kind),
+        _ -> {
+            let seg_allowed: bool8 = |quotient_opacity|::quotient_projection_segment_allowed(
+                opacity_nodes,
+                opacity_edges,
+                true,
+                config.opacity_source_id,
+                config.opacity_segment_kind,
+                config.opacity_view_target_id,
+                @mutable opacity_visited_scratch[..opacity_nodes.length],
+                opacity_stack_scratch
+            );
+            let window_ok: bool8 = |quotient_opacity|::quotient_window_valid(opacity_nodes, true, config.opacity_window_tip_id);
+            let op_status: u8 = |quotient_opacity|::validate_quotient_operation(config.opacity_op_spec);
+            let case_status: u8 = |quotient_opacity|::validate_quotient_case_terminator(config.opacity_case_has_tip, config.opacity_case_tip_is_opaque);
+            match {
+                !seg_allowed -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_QUOTIENT_PROJECTION_LEAK, config.opacity_source_id),
+                !window_ok -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_QUOTIENT_WINDOW_INVALID, config.opacity_window_tip_id),
+                op_status != |quotient_opacity|::ERR_OK -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_QUOTIENT_OP_LEAK, op_status as u64),
+                case_status != |quotient_opacity|::ERR_OK -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_QUOTIENT_CASE_LEAK, case_status as u64),
+                _ -> |refusals|::Verification::Admitted
+            }
+        }
+    }
+}
+
+machine verify_content_forwarding_and_shape_stage(
+    config: @ContentQuotientsForwardingScalarConfig,
+    forwarding_entry_claims: @[|content_forwarding|::EntryClaimRow],
+    forwarding_ops: @[|content_forwarding|::ForwardingOp],
+    forwarding_blocks: @[|content_forwarding|::ForwardingBlockTerm],
+    shape_parent_operands: @[|content_shape|::OperandArg],
+    shape_inherited_memberships: @[|content_shape|::PathMembership],
+    shape_derived_memberships: @[|content_shape|::PathMembership],
+    shape_declared_memberships: @[|content_shape|::PathMembership]
+) -> |refusals|::Verification {
+    let forwarding_outcome: |content_forwarding|::ForwardingOutcome = |content_forwarding|::check_forwarding_body(
+        config.forwarding_law,
+        config.forwarding_result_place,
+        config.forwarding_formal_is_owned,
+        forwarding_entry_claims,
+        forwarding_ops,
+        forwarding_blocks
+    );
+    let disjoint_operands: bool8 = |content_shape|::validate_disjoint_owned_operands(
+        config.shape_source_operand,
+        shape_parent_operands,
+        config.shape_result_place
+    );
+    let memberships_ok: bool8 = |content_shape|::validate_result_memberships(shape_inherited_memberships, shape_derived_memberships, shape_declared_memberships);
+    match {
+        !forwarding_outcome.ok -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_FORWARDING_BODY_DENIED, forwarding_outcome.code),
+        !disjoint_operands -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_OWNED_OPERANDS_OVERLAP, config.shape_source_operand.place),
+        !memberships_ok -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_RESULT_MEMBERSHIP_INVALID, shape_declared_memberships.length),
+        _ -> |refusals|::Verification::Admitted
     }
 }
 
@@ -286,134 +394,139 @@ public machine verify_content_quotients_and_forwarding(
     shape_derived_memberships: @[|content_shape|::PathMembership],
     shape_declared_memberships: @[|content_shape|::PathMembership]
 ) -> |refusals|::Verification {
-    transition opacity_nodes.length == 0u64 || opacity_visited_scratch.length < opacity_nodes.length || opacity_stack_scratch.length < opacity_nodes.length {
-        true -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_CAPACITY_EXCEEDED, 2u64),
+    let quotients_verdict: |refusals|::Verification = verify_content_intervals_and_quotients_stage(
+        config,
+        interval_inputs,
+        interval_outputs,
+        opacity_nodes,
+        opacity_edges,
+        opacity_visited_scratch,
+        opacity_stack_scratch
+    );
+    match quotients_verdict {
+        |refusals|::Verification::Refused { reason } -> |refusals|::Verification::Refused { reason: reason },
+        |refusals|::Verification::Admitted ->
+            verify_content_forwarding_and_shape_stage(
+                config,
+                forwarding_entry_claims,
+                forwarding_ops,
+                forwarding_blocks,
+                shape_parent_operands,
+                shape_inherited_memberships,
+                shape_derived_memberships,
+                shape_declared_memberships
+            )
+    }
+}
+
+machine verify_closed_conformances_stage(
+    config: @ClosedConformancesPredicatesReachScalarConfig,
+    conformance_param_kinds: @[u8],
+    conformance_expected_args: @[u64],
+    conformance_rows: @[|closed_conformances|::SchemaRowSummary]
+) -> |refusals|::Verification {
+    let class_status: u32 = |closed_conformances|::validate_schema_classification(
+        config.conformance_schema_kind,
+        config.conformance_lifetime_param_count,
+        conformance_param_kinds,
+        config.conformance_has_closure,
+        conformance_expected_args
+    );
+    let coverage_status: u32 = |closed_conformances|::validate_schema_row_coverage(
+        config.conformance_schema_kind,
+        config.conformance_schema_id,
+        config.conformance_expected_realization,
+        conformance_expected_args,
+        conformance_rows
+    );
+    let purity_status: u32 = |closed_conformances|::validate_clause_contract_purity(config.conformance_clause_purity);
+    let effects_status: u32 = |closed_conformances|::validate_selected_effects_match(config.conformance_selected_effects);
+    match {
+        class_status != |closed_conformances|::ERR_OK -> |refusals|::refused(|refusals|::REFUSAL_CLOSED_SCHEMA_CLASSIFICATION_INVALID, class_status as u64),
+        coverage_status != |closed_conformances|::ERR_OK -> |refusals|::refused(|refusals|::REFUSAL_CLOSED_SCHEMA_COVERAGE_INVALID, coverage_status as u64),
+        purity_status != |closed_conformances|::ERR_OK -> |refusals|::refused(|refusals|::REFUSAL_CLOSED_CLAUSE_IMPURE, purity_status as u64),
+        effects_status != |closed_conformances|::ERR_OK -> |refusals|::refused(|refusals|::REFUSAL_CLOSED_EFFECTS_MISMATCH, effects_status as u64),
+        _ -> |refusals|::Verification::Admitted
+    }
+}
+
+machine verify_closed_predicates_stage(
+    config: @ClosedConformancesPredicatesReachScalarConfig,
+    predicate_props: @[|predicate_budget|::PropNode],
+    predicate_prop_children: @[u32],
+    predicate_scalars: @[|predicate_budget|::ScalarNode],
+    predicate_maths: @[|predicate_budget|::MathNode],
+    predicate_contents: @[|predicate_budget|::ContentNode],
+    predicate_content_children: @[u32],
+    predicate_wide: @[|bignum|::BigInt],
+    predicate_float_rows: @[|predicate_ieee|::FloatMeaningRow],
+    predicate_work_stack_scratch: @mutable [|predicate_budget|::BudgetWorkItem],
+    predicate_val_stack_scratch: @mutable [|bignum|::BigInt],
+    predicate_float_scratch: @mutable [|bignum|::ExactFloat]
+) -> |refusals|::Verification {
+    mutable budget: |predicate_budget|::PredicateBudget = |predicate_budget|::budget_new();
+    let budget_ok: bool8 = |predicate_budget|::budget_charge_proposition(
+        @mutable budget,
+        predicate_props,
+        predicate_prop_children,
+        predicate_scalars,
+        predicate_maths,
+        predicate_contents,
+        predicate_content_children,
+        predicate_work_stack_scratch,
+        config.predicate_root_id
+    );
+    match !budget_ok {
+        true -> |refusals|::refused(|refusals|::REFUSAL_CLOSED_PREDICATE_BUDGET_EXCEEDED, config.predicate_root_id as u64),
         false -> {
-            let disjoint_ok: bool8 = |content_intervals|::intervals_pairwise_disjoint(interval_outputs);
-            transition !disjoint_ok {
-                true -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_INTERVALS_OVERLAP, interval_outputs.length),
-                false -> {
-                    let conserved_ok: bool8 = |content_intervals|::interval_partition_conserved(interval_inputs, interval_outputs);
-                    transition !conserved_ok {
-                        true -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_PARTITION_UNCONSERVED, interval_outputs.length),
-                        false -> {
-                            let rep_ok: bool8 = |quotient_reps|::validate_quotient_rep_row(config.quotient_rep_check);
-                            transition !rep_ok {
-                                true -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_QUOTIENT_REP_INVALID, config.quotient_rep_check.quotient_id),
-                                false -> {
-                                    let carrier_ok: bool8 = |quotient_reps|::validate_quotient_carrier_node(
-                                        config.quotient_carrier_owns_linear,
-                                        config.quotient_carrier_is_unrestricted,
-                                        config.quotient_carrier_has_nominal_cleanup,
-                                        config.quotient_carrier_descriptor_cleanup,
-                                        config.quotient_carrier_no_code_affine_cleanup,
-                                        config.quotient_carrier_kind,
-                                        config.quotient_carrier_has_custody_field
-                                    );
-                                    transition !carrier_ok {
-                                        true -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_QUOTIENT_CARRIER_INVALID, config.quotient_carrier_kind),
-                                        false -> {
-                                            let seg_allowed: bool8 = |quotient_opacity|::quotient_projection_segment_allowed(
-                                                opacity_nodes,
-                                                opacity_edges,
-                                                true,
-                                                config.opacity_source_id,
-                                                config.opacity_segment_kind,
-                                                config.opacity_view_target_id,
-                                                @mutable opacity_visited_scratch[..opacity_nodes.length],
-                                                opacity_stack_scratch
-                                            );
-                                            transition !seg_allowed {
-                                                true -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_QUOTIENT_PROJECTION_LEAK, config.opacity_source_id),
-                                                false -> {
-                                                    let window_ok: bool8 = |quotient_opacity|::quotient_window_valid(
-                                                        opacity_nodes,
-                                                        true,
-                                                        config.opacity_window_tip_id
-                                                    );
-                                                    transition !window_ok {
-                                                        true ->
-                                                            |refusals|::refused(
-                                                                |refusals|::REFUSAL_CONTENT_QUOTIENT_WINDOW_INVALID,
-                                                                config.opacity_window_tip_id
-                                                            ),
-                                                        false -> {
-                                                            let op_status: u8 = |quotient_opacity|::validate_quotient_operation(config.opacity_op_spec);
-                                                            transition op_status != |quotient_opacity|::ERR_OK {
-                                                                true -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_QUOTIENT_OP_LEAK, op_status as u64),
-                                                                false -> {
-                                                                    let case_status: u8 = |quotient_opacity|::validate_quotient_case_terminator(
-                                                                        config.opacity_case_has_tip,
-                                                                        config.opacity_case_tip_is_opaque
-                                                                    );
-                                                                    transition case_status != |quotient_opacity|::ERR_OK {
-                                                                        true ->
-                                                                            |refusals|::refused(
-                                                                                |refusals|::REFUSAL_CONTENT_QUOTIENT_CASE_LEAK,
-                                                                                case_status as u64
-                                                                            ),
-                                                                        false -> {
-                                                                            let forwarding_outcome: |content_forwarding|::ForwardingOutcome = |content_forwarding|::check_forwarding_body(
-                                                                                config.forwarding_law,
-                                                                                config.forwarding_result_place,
-                                                                                config.forwarding_formal_is_owned,
-                                                                                forwarding_entry_claims,
-                                                                                forwarding_ops,
-                                                                                forwarding_blocks
-                                                                            );
-                                                                            transition !forwarding_outcome.ok {
-                                                                                true ->
-                                                                                    |refusals|::refused(
-                                                                                        |refusals|::REFUSAL_CONTENT_FORWARDING_BODY_DENIED,
-                                                                                        forwarding_outcome.code
-                                                                                    ),
-                                                                                false -> {
-                                                                                    let disjoint_operands: bool8 = |content_shape|::validate_disjoint_owned_operands(
-                                                                                        config.shape_source_operand,
-                                                                                        shape_parent_operands,
-                                                                                        config.shape_result_place
-                                                                                    );
-                                                                                    transition !disjoint_operands {
-                                                                                        true ->
-                                                                                            |refusals|::refused(
-                                                                                                |refusals|::REFUSAL_CONTENT_OWNED_OPERANDS_OVERLAP,
-                                                                                                config.shape_source_operand.place
-                                                                                            ),
-                                                                                        false -> {
-                                                                                            let memberships_ok: bool8 = |content_shape|::validate_result_memberships(
-                                                                                                shape_inherited_memberships,
-                                                                                                shape_derived_memberships,
-                                                                                                shape_declared_memberships
-                                                                                            );
-                                                                                            transition !memberships_ok {
-                                                                                                true ->
-                                                                                                    |refusals|::refused(
-                                                                                                        |refusals|::REFUSAL_CONTENT_RESULT_MEMBERSHIP_INVALID,
-                                                                                                        shape_declared_memberships.length
-                                                                                                    ),
-                                                                                                false -> |refusals|::Verification::Admitted
-                                                                                            }
-                                                                                        }
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            mutable evaluator: |predicate_integer|::ClosedIntegerEvaluator = |predicate_integer|::evaluator_new();
+            let guard_result: |closed_predicates|::GuardResult = |closed_predicates|::closed_guard(
+                predicate_props,
+                predicate_prop_children,
+                predicate_scalars,
+                predicate_maths,
+                predicate_wide,
+                predicate_val_stack_scratch,
+                predicate_float_rows,
+                predicate_float_scratch,
+                @mutable evaluator,
+                config.predicate_root_id
+            );
+            match guard_result.status != |predicate_integer|::EVAL_OK || guard_result.truth != |predicate_ieee|::TRI_TRUE {
+                true -> |refusals|::refused(|refusals|::REFUSAL_CLOSED_PREDICATE_UNCLOSED_OR_FALSE, guard_result.truth as u64),
+                false -> |refusals|::Verification::Admitted
             }
         }
+    }
+}
+
+machine verify_closed_reach_stage(
+    config: @ClosedConformancesPredicatesReachScalarConfig,
+    reach_telescope_kinds: @[u8],
+    reach_telescope_params: @[|closed_reach|::TelescopeParam],
+    reach_services: @[|closed_reach|::ServiceDecl],
+    reach_parent_ids: @[u64],
+    reach_service_row: @[u64],
+    reach_callback_bindings: @[|closed_reach|::CallbackBinding],
+    reach_dependencies: @[u64],
+    reach_occurrences: @[u64]
+) -> |refusals|::Verification {
+    let telescope_status: u8 = |closed_reach|::validate_telescope(reach_telescope_kinds, reach_telescope_params);
+    let service_row_status: u8 = |closed_reach|::validate_service_row(reach_services, reach_parent_ids, reach_service_row, 0u64, reach_service_row.length);
+    let callback_status: u8 = validate_callback_bindings_loop(reach_callback_bindings, 0u64);
+    let union_result: |closed_reach|::ReachUnionResult = |closed_reach|::evaluate_reach_union_with_occurrences(
+        config.reach_concrete_mask,
+        reach_dependencies,
+        reach_callback_bindings,
+        reach_occurrences,
+        config.reach_published_ceiling_mask
+    );
+    match {
+        telescope_status != |closed_reach|::CR_OK -> |refusals|::refused(|refusals|::REFUSAL_CLOSED_REACH_TELESCOPE_INVALID, telescope_status as u64),
+        service_row_status != |closed_reach|::CR_OK -> |refusals|::refused(|refusals|::REFUSAL_CLOSED_REACH_SERVICE_ROW_INVALID, service_row_status as u64),
+        callback_status != |closed_reach|::CR_OK -> |refusals|::refused(|refusals|::REFUSAL_CLOSED_REACH_CALLBACK_EXCEEDS_BOUND, callback_status as u64),
+        union_result.status != |closed_reach|::CR_OK -> |refusals|::refused(|refusals|::REFUSAL_CLOSED_REACH_UNION_EXCEEDS_CEILING, union_result.status as u64),
+        _ -> |refusals|::Verification::Admitted
     }
 }
 
@@ -446,139 +559,46 @@ public machine verify_closed_conformances_predicates_and_reach(
     reach_dependencies: @[u64],
     reach_occurrences: @[u64]
 ) -> |refusals|::Verification {
-    transition (config.predicate_root_id as u64) >= predicate_props.length {
+    match (config.predicate_root_id as u64) >= predicate_props.length {
         true -> |refusals|::refused(|refusals|::REFUSAL_CONTENT_CAPACITY_EXCEEDED, 3u64),
         false -> {
-            let class_status: u32 = |closed_conformances|::validate_schema_classification(
-                config.conformance_schema_kind,
-                config.conformance_lifetime_param_count,
+            let conformances_verdict: |refusals|::Verification = verify_closed_conformances_stage(
+                config,
                 conformance_param_kinds,
-                config.conformance_has_closure,
-                conformance_expected_args
+                conformance_expected_args,
+                conformance_rows
             );
-            transition class_status != |closed_conformances|::ERR_OK {
-                true -> |refusals|::refused(|refusals|::REFUSAL_CLOSED_SCHEMA_CLASSIFICATION_INVALID, class_status as u64),
-                false -> {
-                    let coverage_status: u32 = |closed_conformances|::validate_schema_row_coverage(
-                        config.conformance_schema_kind,
-                        config.conformance_schema_id,
-                        config.conformance_expected_realization,
-                        conformance_expected_args,
-                        conformance_rows
+            match conformances_verdict {
+                |refusals|::Verification::Refused { reason } -> |refusals|::Verification::Refused { reason: reason },
+                |refusals|::Verification::Admitted -> {
+                    let predicates_verdict: |refusals|::Verification = verify_closed_predicates_stage(
+                        config,
+                        predicate_props,
+                        predicate_prop_children,
+                        predicate_scalars,
+                        predicate_maths,
+                        predicate_contents,
+                        predicate_content_children,
+                        predicate_wide,
+                        predicate_float_rows,
+                        predicate_work_stack_scratch,
+                        predicate_val_stack_scratch,
+                        predicate_float_scratch
                     );
-                    transition coverage_status != |closed_conformances|::ERR_OK {
-                        true -> |refusals|::refused(|refusals|::REFUSAL_CLOSED_SCHEMA_COVERAGE_INVALID, coverage_status as u64),
-                        false -> {
-                            let purity_status: u32 = |closed_conformances|::validate_clause_contract_purity(config.conformance_clause_purity);
-                            transition purity_status != |closed_conformances|::ERR_OK {
-                                true -> |refusals|::refused(|refusals|::REFUSAL_CLOSED_CLAUSE_IMPURE, purity_status as u64),
-                                false -> {
-                                    let effects_status: u32 = |closed_conformances|::validate_selected_effects_match(config.conformance_selected_effects);
-                                    transition effects_status != |closed_conformances|::ERR_OK {
-                                        true -> |refusals|::refused(|refusals|::REFUSAL_CLOSED_EFFECTS_MISMATCH, effects_status as u64),
-                                        false -> {
-                                            mutable budget: |predicate_budget|::PredicateBudget = |predicate_budget|::budget_new();
-                                            let budget_ok: bool8 = |predicate_budget|::budget_charge_proposition(
-                                                @mutable budget,
-                                                predicate_props,
-                                                predicate_prop_children,
-                                                predicate_scalars,
-                                                predicate_maths,
-                                                predicate_contents,
-                                                predicate_content_children,
-                                                predicate_work_stack_scratch,
-                                                config.predicate_root_id
-                                            );
-                                            transition !budget_ok {
-                                                true ->
-                                                    |refusals|::refused(|refusals|::REFUSAL_CLOSED_PREDICATE_BUDGET_EXCEEDED, config.predicate_root_id as u64),
-                                                false -> {
-                                                    mutable evaluator: |predicate_integer|::ClosedIntegerEvaluator = |predicate_integer|::evaluator_new();
-                                                    let guard_result: |closed_predicates|::GuardResult = |closed_predicates|::closed_guard(
-                                                        predicate_props,
-                                                        predicate_prop_children,
-                                                        predicate_scalars,
-                                                        predicate_maths,
-                                                        predicate_wide,
-                                                        predicate_val_stack_scratch,
-                                                        predicate_float_rows,
-                                                        predicate_float_scratch,
-                                                        @mutable evaluator,
-                                                        config.predicate_root_id
-                                                    );
-                                                    transition guard_result.status != |predicate_integer|::EVAL_OK || guard_result.truth != |predicate_ieee|::TRI_TRUE {
-                                                        true ->
-                                                            |refusals|::refused(
-                                                                |refusals|::REFUSAL_CLOSED_PREDICATE_UNCLOSED_OR_FALSE,
-                                                                guard_result.truth as u64
-                                                            ),
-                                                        false -> {
-                                                            let telescope_status: u8 = |closed_reach|::validate_telescope(
-                                                                reach_telescope_kinds,
-                                                                reach_telescope_params
-                                                            );
-                                                            transition telescope_status != |closed_reach|::CR_OK {
-                                                                true ->
-                                                                    |refusals|::refused(
-                                                                        |refusals|::REFUSAL_CLOSED_REACH_TELESCOPE_INVALID,
-                                                                        telescope_status as u64
-                                                                    ),
-                                                                false -> {
-                                                                    let service_row_status: u8 = |closed_reach|::validate_service_row(
-                                                                        reach_services,
-                                                                        reach_parent_ids,
-                                                                        reach_service_row,
-                                                                        0u64,
-                                                                        reach_service_row.length
-                                                                    );
-                                                                    transition service_row_status != |closed_reach|::CR_OK {
-                                                                        true ->
-                                                                            |refusals|::refused(
-                                                                                |refusals|::REFUSAL_CLOSED_REACH_SERVICE_ROW_INVALID,
-                                                                                service_row_status as u64
-                                                                            ),
-                                                                        false -> {
-                                                                            let callback_status: u8 = validate_callback_bindings_loop(
-                                                                                reach_callback_bindings,
-                                                                                0u64
-                                                                            );
-                                                                            transition callback_status != |closed_reach|::CR_OK {
-                                                                                true ->
-                                                                                    |refusals|::refused(
-                                                                                        |refusals|::REFUSAL_CLOSED_REACH_CALLBACK_EXCEEDS_BOUND,
-                                                                                        callback_status as u64
-                                                                                    ),
-                                                                                false -> {
-                                                                                    let union_result: |closed_reach|::ReachUnionResult = |closed_reach|::evaluate_reach_union_with_occurrences(
-                                                                                        config.reach_concrete_mask,
-                                                                                        reach_dependencies,
-                                                                                        reach_callback_bindings,
-                                                                                        reach_occurrences,
-                                                                                        config.reach_published_ceiling_mask
-                                                                                    );
-                                                                                    transition union_result.status != |closed_reach|::CR_OK {
-                                                                                        true ->
-                                                                                            |refusals|::refused(
-                                                                                                |refusals|::REFUSAL_CLOSED_REACH_UNION_EXCEEDS_CEILING,
-                                                                                                union_result.status as u64
-                                                                                            ),
-                                                                                        false -> |refusals|::Verification::Admitted
-                                                                                    }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                    match predicates_verdict {
+                        |refusals|::Verification::Refused { reason } -> |refusals|::Verification::Refused { reason: reason },
+                        |refusals|::Verification::Admitted ->
+                            verify_closed_reach_stage(
+                                config,
+                                reach_telescope_kinds,
+                                reach_telescope_params,
+                                reach_services,
+                                reach_parent_ids,
+                                reach_service_row,
+                                reach_callback_bindings,
+                                reach_dependencies,
+                                reach_occurrences
+                            )
                     }
                 }
             }
