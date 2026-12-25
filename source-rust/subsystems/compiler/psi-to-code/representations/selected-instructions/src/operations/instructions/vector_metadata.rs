@@ -208,6 +208,7 @@ impl SelectedInstructionKind {
             | Self::PackedFromGpr64ZeroExtend
             | Self::PackedToGpr64
             | Self::PackedHighToGpr64
+            | Self::PackedLaneToGpr { .. }
             | Self::PackedMovemaskU8x16Reg
             | Self::PackedMovemaskU32x4Reg
             | Self::PackedMovemaskU64x2Reg
@@ -338,6 +339,7 @@ impl SelectedInstructionKind {
             | Self::PackedConvertF32x4ToF16x4Reg
             | Self::PackedConvertF32x4ToI32x4SaturatingReg
             | Self::PackedMulAddI32x4Reg
+            | Self::PackedMulSubI32x4Reg
             | Self::PackedMulAddI16x8Reg
             | Self::PackedMulSubI16x8Reg
             | Self::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. }

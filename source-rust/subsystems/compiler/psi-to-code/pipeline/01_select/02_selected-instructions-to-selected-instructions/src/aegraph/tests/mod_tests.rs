@@ -1448,6 +1448,122 @@ fn aegraph_fuses_vector_mls_sqshrun_and_tracks_vec_register_pressure() {
     selected_instructions::compaction::renumber_function(&mut func);
     selected_instructions::verify_selected_function_invariants(&func).unwrap();
 
+    // Also verify i32x4 mul + sub fuses to PackedMulSubI32x4Reg (`mls.4s`).
+    let mul32_key = keys.packed_mul_i32x4_reg.unwrap();
+    let sub32_key = keys.packed_sub_i32x4_reg.unwrap();
+    let mul32_row = env.constraint(mul32_key).unwrap();
+    let sub32_row = env.constraint(sub32_key).unwrap();
+    let insts32 = vec![
+        SelectedInstruction {
+            id: SelectedInstructionId(0),
+            kind: SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
+            constraint: load_vec_key,
+            operands: make_operands(load_vec_row, &[VirtualRegisterId(0), VirtualRegisterId(1)])
+                .into(),
+            implicit_uses: (load_vec_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (load_vec_row.implicit_defs.as_slice()).into(),
+            clobbers: (load_vec_row.clobbers.as_slice()).into(),
+            provenance: SelectedInstructionProvenance::default(),
+        },
+        SelectedInstruction {
+            id: SelectedInstructionId(1),
+            kind: SelectedInstructionKind::PackedLoad128 { byte_offset: 16 },
+            constraint: load_vec_key,
+            operands: make_operands(load_vec_row, &[VirtualRegisterId(0), VirtualRegisterId(2)])
+                .into(),
+            implicit_uses: (load_vec_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (load_vec_row.implicit_defs.as_slice()).into(),
+            clobbers: (load_vec_row.clobbers.as_slice()).into(),
+            provenance: SelectedInstructionProvenance::default(),
+        },
+        SelectedInstruction {
+            id: SelectedInstructionId(2),
+            kind: SelectedInstructionKind::PackedLoad128 { byte_offset: 32 },
+            constraint: load_vec_key,
+            operands: make_operands(load_vec_row, &[VirtualRegisterId(0), VirtualRegisterId(3)])
+                .into(),
+            implicit_uses: (load_vec_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (load_vec_row.implicit_defs.as_slice()).into(),
+            clobbers: (load_vec_row.clobbers.as_slice()).into(),
+            provenance: SelectedInstructionProvenance::default(),
+        },
+        SelectedInstruction {
+            id: SelectedInstructionId(3),
+            kind: SelectedInstructionKind::PackedMulI32x4Reg,
+            constraint: mul32_key,
+            operands: make_operands(
+                mul32_row,
+                &[
+                    VirtualRegisterId(1),
+                    VirtualRegisterId(2),
+                    VirtualRegisterId(4),
+                ],
+            )
+            .into(),
+            implicit_uses: (mul32_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (mul32_row.implicit_defs.as_slice()).into(),
+            clobbers: (mul32_row.clobbers.as_slice()).into(),
+            provenance: SelectedInstructionProvenance::default(),
+        },
+        SelectedInstruction {
+            id: SelectedInstructionId(4),
+            kind: SelectedInstructionKind::PackedSubI32x4Reg,
+            constraint: sub32_key,
+            operands: make_operands(
+                sub32_row,
+                &[
+                    VirtualRegisterId(3),
+                    VirtualRegisterId(4),
+                    VirtualRegisterId(5),
+                ],
+            )
+            .into(),
+            implicit_uses: (sub32_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (sub32_row.implicit_defs.as_slice()).into(),
+            clobbers: (sub32_row.clobbers.as_slice()).into(),
+            provenance: SelectedInstructionProvenance::default(),
+        },
+        SelectedInstruction {
+            id: SelectedInstructionId(5),
+            kind: SelectedInstructionKind::PackedToGpr64,
+            constraint: to_gpr_key,
+            operands: make_operands(to_gpr_row, &[VirtualRegisterId(5), VirtualRegisterId(6)])
+                .into(),
+            implicit_uses: (to_gpr_row.implicit_uses.as_slice()).into(),
+            implicit_defs: (to_gpr_row.implicit_defs.as_slice()).into(),
+            clobbers: (to_gpr_row.clobbers.as_slice()).into(),
+            provenance: SelectedInstructionProvenance::default(),
+        },
+    ];
+    let (mut func32, env32, keys32, _) =
+        build_single_block_fn(target, 1, 6, insts32, VirtualRegisterId(6));
+    let contracts32 = Arc::make_mut(&mut func32.contracts);
+    for vr in &mut contracts32.virtual_registers {
+        if (1..=5).contains(&vr.id.0) {
+            vr.class = vec128_class;
+            vr.scalar_type =
+                ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 128).unwrap());
+        }
+    }
+    assert!(
+        optimize_function_aegraph(&mut func32, &env32, &keys32, gpr64_class, None),
+        "expected SIMD mls.4s fusion on AArch64"
+    );
+    let kinds32: Vec<_> = func32.blocks[0]
+        .instructions
+        .iter()
+        .map(|instruction| instruction.kind)
+        .collect();
+    assert!(
+        kinds32.contains(&SelectedInstructionKind::PackedMulSubI32x4Reg),
+        "expected PackedMulSubI32x4Reg (mls.4s), got {kinds32:?}"
+    );
+    assert!(!kinds32.contains(&SelectedInstructionKind::PackedMulI32x4Reg));
+    assert!(!kinds32.contains(&SelectedInstructionKind::PackedSubI32x4Reg));
+    selected_instructions::compaction::prune_dead_metadata(&mut func32);
+    selected_instructions::compaction::renumber_function(&mut func32);
+    selected_instructions::verify_selected_function_invariants(&func32).unwrap();
+
     // Also verify vector Sethi-Ullman DP tracks vec_regs_needed independently of GPRs.
     let mut eg = AeGraph::with_capacity(16);
     let va = eg.add(ENode::ExternalVec(VirtualRegisterId(0)));

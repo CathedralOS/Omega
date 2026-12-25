@@ -14272,3 +14272,239 @@ fn fuse_packed_reg_ops_fuses_aarch64_mla_mls_with_scratch_clobbers_and_multi_def
         "fixed view pinned to clobbered scratch register q28 must refuse fusion"
     );
 }
+
+#[derive(Clone, Copy)]
+enum MulSubI32x4Shape {
+    /// `sub.4s(accumulator, mul.4s(input, factor))`: the fusable `mls.4s` form.
+    ProductIsSubtrahend,
+    /// `sub.4s(mul.4s(input, factor), accumulator)`: `mls` cannot express it.
+    ProductIsMinuend,
+    /// The product also feeds a second subtraction, so it must stay materialized.
+    ProductHasTwoUses,
+    /// A factor is redefined between the multiply and the subtraction.
+    FactorRedefinedBetween,
+}
+
+fn build_mul_sub_i32x4_function(
+    environment: &register_environment::ValidatedTargetRegisterEnvironment,
+    shape: MulSubI32x4Shape,
+) -> SelectedFunction {
+    let keys = environment.selected_keys();
+    let mul_key = keys.packed_mul_i32x4_reg.unwrap();
+    let sub_key = keys.packed_sub_i32x4_reg.unwrap();
+    let copy_key = keys.packed_copy_128_reg.unwrap();
+    let mul_row = environment.constraint(mul_key).unwrap();
+    let sub_row = environment.constraint(sub_key).unwrap();
+    let copy_row = environment.constraint(copy_key).unwrap();
+    let vector_class = mul_row.operands[0].class;
+    let operand = |row: &register_model::RegisterInstructionConstraint,
+                   operand_index: usize,
+                   register: VirtualRegisterId| SelectedOperand {
+        operand: row.operands[operand_index].operand,
+        virtual_register: register,
+        access: row.operands[operand_index].access,
+        class: row.operands[operand_index].class,
+        fixed_view: row.operands[operand_index].fixed_view,
+        tied_to: row.operands[operand_index].tied_to,
+        early_clobber: row.operands[operand_index].early_clobber,
+    };
+    let instruction = |id: u32,
+                       kind: SelectedInstructionKind,
+                       constraint: register_model::RegisterConstraintKey,
+                       row: &register_model::RegisterInstructionConstraint,
+                       registers: &[VirtualRegisterId]| SelectedInstruction {
+        id: SelectedInstructionId(id),
+        kind,
+        constraint,
+        operands: registers
+            .iter()
+            .enumerate()
+            .map(|(operand_index, &register)| operand(row, operand_index, register))
+            .collect::<Vec<_>>()
+            .into(),
+        implicit_uses: Default::default(),
+        implicit_defs: Default::default(),
+        clobbers: (row.clobbers.as_slice()).into(),
+        provenance: SelectedInstructionProvenance::default(),
+    };
+    let input = VirtualRegisterId(0);
+    let factor = VirtualRegisterId(1);
+    let accumulator = VirtualRegisterId(2);
+    let product = VirtualRegisterId(3);
+    let difference = VirtualRegisterId(4);
+    let second_difference = VirtualRegisterId(5);
+    let mut instructions = vec![instruction(
+        0,
+        SelectedInstructionKind::PackedMulI32x4Reg,
+        mul_key,
+        mul_row,
+        &[input, factor, product],
+    )];
+    if matches!(shape, MulSubI32x4Shape::FactorRedefinedBetween) {
+        instructions.push(instruction(
+            10,
+            SelectedInstructionKind::PackedCopy128Reg,
+            copy_key,
+            copy_row,
+            &[accumulator, factor],
+        ));
+    }
+    let (minuend, subtrahend) = match shape {
+        MulSubI32x4Shape::ProductIsMinuend => (product, accumulator),
+        MulSubI32x4Shape::ProductIsSubtrahend
+        | MulSubI32x4Shape::ProductHasTwoUses
+        | MulSubI32x4Shape::FactorRedefinedBetween => (accumulator, product),
+    };
+    instructions.push(instruction(
+        1,
+        SelectedInstructionKind::PackedSubI32x4Reg,
+        sub_key,
+        sub_row,
+        &[minuend, subtrahend, difference],
+    ));
+    if matches!(shape, MulSubI32x4Shape::ProductHasTwoUses) {
+        instructions.push(instruction(
+            2,
+            SelectedInstructionKind::PackedSubI32x4Reg,
+            sub_key,
+            sub_row,
+            &[input, product, second_difference],
+        ));
+    }
+    let virtual_registers: Vec<VirtualRegister> = (0u32..6)
+        .map(|register_index| VirtualRegister {
+            id: VirtualRegisterId(register_index),
+            class: vector_class,
+            scalar_type: ScalarType::Integer(
+                semantic_vocabulary::IntegerType::new(
+                    semantic_vocabulary::IntegerSign::Unsigned,
+                    128,
+                )
+                .unwrap(),
+            ),
+            origin: VirtualRegisterOrigin::EntryParameter {
+                parameter_index: register_index as usize,
+                source_value: ValueId::new(u64::from(register_index) + 1).unwrap(),
+            },
+            definition_site: None,
+            entry_fixed_view: None,
+        })
+        .collect();
+    SelectedFunction {
+        contracts: Arc::new(SelectedFunctionContracts {
+            structural_block_parameters: Vec::new(),
+            machine: semantic_vocabulary::MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: TerminalPsiProvenance::default(),
+            structural: None,
+            local_storage_slots: Vec::new(),
+            outgoing_arguments: Vec::new(),
+            calls: Vec::new(),
+            normalized_foreign_calls: Vec::new(),
+            memory_accesses: Vec::new(),
+            boundary_settlements: Vec::new(),
+            virtual_registers,
+        }),
+        entry_block: SelectedBlockId(0),
+        blocks: SelectedBlocks::from(vec![SelectedBlock {
+            id: SelectedBlockId(0),
+            origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
+            instructions,
+            terminator: SelectedTerminator::Return {
+                instruction: SelectedInstruction {
+                    id: SelectedInstructionId(9),
+                    kind: SelectedInstructionKind::ReturnUnit,
+                    constraint: keys.return_unit,
+                    operands: Default::default(),
+                    implicit_uses: Default::default(),
+                    implicit_defs: Default::default(),
+                    clobbers: Default::default(),
+                    provenance: SelectedInstructionProvenance::default(),
+                },
+                psi_return_edge: EdgeId::new(1).unwrap(),
+            },
+        }]),
+    }
+}
+
+#[test]
+fn fuse_packed_reg_ops_fuses_aarch64_mls_4s_only_for_single_use_subtrahend_products() {
+    let environment =
+        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
+            .unwrap();
+    let packed_keys = PackedRegKeys::from_keys(&environment.selected_keys(), &environment).unwrap();
+    let kinds_after = |shape: MulSubI32x4Shape| {
+        let mut function = build_mul_sub_i32x4_function(&environment, shape);
+        let changed =
+            super::cleanup::fuse_packed_reg_ops(&mut function, &environment, &packed_keys, |_| {
+                false
+            });
+        let kinds: Vec<SelectedInstructionKind> = function.blocks[0]
+            .instructions
+            .iter()
+            .map(|instruction| instruction.kind)
+            .collect();
+        (changed, kinds, function)
+    };
+
+    let (changed, kinds, function) = kinds_after(MulSubI32x4Shape::ProductIsSubtrahend);
+    assert!(changed, "mul.4s + sub.4s must fuse: {kinds:?}");
+    assert!(
+        kinds.contains(&SelectedInstructionKind::PackedMulSubI32x4Reg),
+        "expected PackedMulSubI32x4Reg (mls.4s), got {kinds:?}"
+    );
+    let fused = function.blocks[0]
+        .instructions
+        .iter()
+        .find(|instruction| instruction.kind == SelectedInstructionKind::PackedMulSubI32x4Reg)
+        .unwrap();
+    let fused_registers: Vec<VirtualRegisterId> = fused
+        .operands
+        .iter()
+        .map(|operand| operand.virtual_register)
+        .collect();
+    // (lhs, rhs, minuend, destination) = (input, factor, accumulator, difference).
+    assert_eq!(
+        fused_registers,
+        [
+            VirtualRegisterId(0),
+            VirtualRegisterId(1),
+            VirtualRegisterId(2),
+            VirtualRegisterId(4)
+        ]
+    );
+
+    for shape in [
+        MulSubI32x4Shape::ProductIsMinuend,
+        MulSubI32x4Shape::ProductHasTwoUses,
+        MulSubI32x4Shape::FactorRedefinedBetween,
+    ] {
+        let (_, kinds, _) = kinds_after(shape);
+        assert!(
+            !kinds.contains(&SelectedInstructionKind::PackedMulSubI32x4Reg),
+            "fusion must fail closed, got {kinds:?}"
+        );
+        assert!(kinds.contains(&SelectedInstructionKind::PackedMulI32x4Reg));
+    }
+
+    // x86-64 has no `mls.4s`; the pass leaves the pair untouched there.
+    let x86_environment =
+        register_environment::baseline_target_register_environment(NativeTarget::linux_x64())
+            .unwrap();
+    let x86_packed_keys =
+        PackedRegKeys::from_keys(&x86_environment.selected_keys(), &x86_environment).unwrap();
+    let mut x86_function =
+        build_mul_sub_i32x4_function(&x86_environment, MulSubI32x4Shape::ProductIsSubtrahend);
+    super::cleanup::fuse_packed_reg_ops(
+        &mut x86_function,
+        &x86_environment,
+        &x86_packed_keys,
+        |_| false,
+    );
+    assert!(
+        x86_function.blocks[0]
+            .instructions
+            .iter()
+            .all(|instruction| instruction.kind != SelectedInstructionKind::PackedMulSubI32x4Reg)
+    );
+}

@@ -181,6 +181,31 @@ pub(crate) fn read(
                     return normalize_storage_load(builder, definition, output);
                 }
             }
+            if spec.chunk_bytes == 16
+                && let Some(lane) = constant_lane_extract(
+                    builder,
+                    definition.scalar_type,
+                    shape.byte_size,
+                    offset_in_chunk,
+                )
+            {
+                let output = builder.register(
+                    definition.value,
+                    definition.definition_site,
+                    definition.scalar_type,
+                )?;
+                builder.emit(
+                    lane.kind,
+                    lane.constraint,
+                    &[chunk_reg, output],
+                    operation_provenance(row, vec![definition.value]),
+                )?;
+                return if lane.canonical {
+                    Ok(output)
+                } else {
+                    normalize_storage_load(builder, definition, output)
+                };
+            }
             let slot = selected_instructions::LocalStorageSlotId::Boundary {
                 operation: row.operation,
             };
@@ -651,6 +676,59 @@ fn read_from_fragments(
     let provenance = operation_provenance(row, vec![definition.value]);
     builder.emit_copy_i64(bits, output, provenance)?;
     normalize_storage_load(builder, definition, output)
+}
+
+/// A register-to-register read of one constant lane from a 128-bit
+/// register-resident `VectorSsaPlan` chunk.
+struct ConstantLaneExtract {
+    kind: SelectedInstructionKind,
+    constraint: register_model::RegisterConstraintKey,
+    /// The extract already yields the canonical 64-bit carrier (`smov` of a
+    /// signed lane of the same width), so no storage-load normalization follows.
+    canonical: bool,
+}
+
+/// Chooses an AArch64 `umov` / `smov` lane extract for a scalar read at
+/// `offset_in_chunk` of a 16-byte vector chunk, replacing the per-read
+/// 128-bit stack spill and narrow reload (a store-to-load forwarding stall on
+/// every lane). `None` keeps the staged-slot path: other architectures, lane
+/// widths other than 1, 2, 4, or 8 bytes, unaligned or straddling offsets, and
+/// callable values all refuse here.
+fn constant_lane_extract(
+    builder: &Builder<'_>,
+    scalar: semantic_vocabulary::ClosedScalarType,
+    lane_bytes: u32,
+    offset_in_chunk: u32,
+) -> Option<ConstantLaneExtract> {
+    if builder.environment.target().architecture != target::Architecture::Aarch64 {
+        return None;
+    }
+    let constraint = builder.constraints.packed_to_gpr64?;
+    if !matches!(lane_bytes, 1 | 2 | 4 | 8)
+        || !offset_in_chunk.is_multiple_of(lane_bytes)
+        || offset_in_chunk.checked_add(lane_bytes)? > 16
+    {
+        return None;
+    }
+    let sign_extend = match scalar {
+        semantic_vocabulary::ClosedScalarType::Integer(integer) => {
+            lane_bytes < 8
+                && integer.sign() == IntegerSign::Signed
+                && u32::from(integer.bits()) == lane_bytes * 8
+        }
+        semantic_vocabulary::ClosedScalarType::BooleanBits(_)
+        | semantic_vocabulary::ClosedScalarType::IeeeFloat(_) => false,
+        semantic_vocabulary::ClosedScalarType::Callable(_) => return None,
+    };
+    Some(ConstantLaneExtract {
+        kind: SelectedInstructionKind::PackedLaneToGpr {
+            lane_bytes: u8::try_from(lane_bytes).ok()?,
+            lane_index: u8::try_from(offset_in_chunk / lane_bytes).ok()?,
+            sign_extend,
+        },
+        constraint,
+        canonical: sign_extend,
+    })
 }
 
 fn needs_storage_load_normalization(scalar: semantic_vocabulary::ClosedScalarType) -> bool {

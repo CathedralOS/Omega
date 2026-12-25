@@ -56,7 +56,8 @@ pub(crate) struct TargetRewriteCaps {
     /// Whether 128-bit `PackedMulAddI16x8Reg` / `PackedMulSubI16x8Reg` (`mla.8h` / `mls.8h`)
     /// is available as a single fused instruction (AArch64).
     pub(crate) has_vec_mul_add_i16x8: bool,
-    /// Whether 128-bit `PackedMulAddI32x4Reg` (`mla.4s`) is available as a single fused op (AArch64).
+    /// Whether 128-bit `PackedMulAddI32x4Reg` / `PackedMulSubI32x4Reg` (`mla.4s` / `mls.4s`)
+    /// is available as a single fused op (AArch64).
     pub(crate) has_vec_mul_add_i32x4: bool,
     /// Whether `PackedShiftRightNarrowI16x8ToU8x8UnsignedSaturatingReg` (`sqshrun.8b`) is available (AArch64).
     pub(crate) has_vec_sra_narrow_u8x8: bool,
@@ -1428,6 +1429,22 @@ fn collect_node_rewrites(
             if graph.is_vec_zero(right) {
                 unions.push((class, left));
             }
+            // `mls.4s` shares `mla.4s`'s register row; wrapping i32 lanes make
+            // `minuend - lhs * rhs` bit-exact with the unfused pair.
+            if caps.has_vec_mul_add_i32x4 {
+                for &child_node_id in graph.class_nodes(right) {
+                    if let ENode::VecMulI32x4(mul_left, mul_right) = graph.node(child_node_id) {
+                        equivs.push((
+                            class,
+                            ENode::VecMulSubI32x4 {
+                                lhs: mul_left,
+                                rhs: mul_right,
+                                minuend: left,
+                            },
+                        ));
+                    }
+                }
+            }
         }
 
         ENode::VecMulI32x4(left, right) => {
@@ -1439,6 +1456,12 @@ fn collect_node_rewrites(
         ENode::VecMulAddI32x4 { lhs, rhs, addend } => {
             if graph.is_vec_zero(lhs) || graph.is_vec_zero(rhs) {
                 unions.push((class, addend));
+            }
+        }
+
+        ENode::VecMulSubI32x4 { lhs, rhs, minuend } => {
+            if graph.is_vec_zero(lhs) || graph.is_vec_zero(rhs) {
+                unions.push((class, minuend));
             }
         }
 

@@ -7159,3 +7159,148 @@ fn multi_word_neon_macro_ops_never_clobber_live_inputs_or_undeclared_registers()
         }
     }
 }
+
+#[test]
+fn packed_lane_to_gpr_encodes_umov_and_smov_and_refuses_impossible_lanes() {
+    let p = phys();
+    // Words cross-checked against the system assembler (`clang -arch arm64`).
+    for (lane_bytes, lane_index, sign_extend, names, word) in [
+        (2_u8, 3_u8, false, &["q0", "x1"][..], 0x0e0e_3c01_u32), // umov w1, v0.h[3]
+        (1, 15, true, &["q5", "x2"], 0x4e1f_2ca2),               // smov x2, v5.b[15]
+        (8, 1, false, &["q7", "x3"], 0x4e18_3ce3),               // umov x3, v7.d[1]
+        (4, 2, true, &["q1", "x4"], 0x4e14_2c24),                // smov x4, v1.s[2]
+        (4, 3, false, &["q2", "x5"], 0x0e1c_3c45),               // umov w5, v2.s[3]
+        (1, 0, false, &["q9", "x6"], 0x0e01_3d26),               // umov w6, v9.b[0]
+        (2, 7, true, &["q3", "x7"], 0x4e1e_2c67),                // smov x7, v3.h[7]
+    ] {
+        let kind = Kind::PackedLaneToGpr {
+            lane_bytes,
+            lane_index,
+            sign_extend,
+        };
+        let ops = vs(p, names);
+        let expected = word.to_le_bytes();
+        let encoded =
+            encode_aarch64_selected_form(p, kind, key(Fam::PackedLaneToGpr), &ops).unwrap();
+        assert_eq!(encoded.bytes(), expected.as_slice(), "{kind:?}");
+        assert_eq!(
+            validate_aarch64_selected_form_encoding(
+                p,
+                kind,
+                key(Fam::PackedLaneToGpr),
+                &ops,
+                &expected
+            )
+            .unwrap(),
+            encoded
+        );
+        for bit in 0..32 {
+            let mut mutated = expected;
+            mutated[bit / 8] ^= 1 << (bit % 8);
+            assert!(
+                validate_aarch64_selected_form_encoding(
+                    p,
+                    kind,
+                    key(Fam::PackedLaneToGpr),
+                    &ops,
+                    &mutated,
+                )
+                .is_err(),
+                "{kind:?} accepted a flipped bit {bit}"
+            );
+        }
+    }
+    // Lanes outside the 16-byte register, unsupported widths, and a 64-bit
+    // sign extension (no `smov x, v.d[k]` exists) all refuse.
+    for (lane_bytes, lane_index, sign_extend) in [
+        (1_u8, 16_u8, false),
+        (2, 8, false),
+        (4, 4, true),
+        (8, 2, false),
+        (8, 0, true),
+        (3, 0, false),
+        (16, 0, false),
+    ] {
+        assert_eq!(
+            encode_aarch64_selected_form(
+                p,
+                Kind::PackedLaneToGpr {
+                    lane_bytes,
+                    lane_index,
+                    sign_extend,
+                },
+                key(Fam::PackedLaneToGpr),
+                &vs(p, &["q0", "x1"]),
+            ),
+            Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch),
+            "lane_bytes={lane_bytes} lane_index={lane_index} sign_extend={sign_extend}"
+        );
+    }
+    let valid = Kind::PackedLaneToGpr {
+        lane_bytes: 2,
+        lane_index: 1,
+        sign_extend: false,
+    };
+    assert_eq!(
+        encode_aarch64_selected_form(p, valid, key(Fam::PackedLaneToGpr), &vs(p, &["x0", "q1"])),
+        Err(Aarch64SelectedFormEncodingError::EncodedFormMismatch)
+    );
+    assert_eq!(
+        encode_aarch64_selected_form(p, valid, key(Fam::PackedLaneToGpr), &vs(p, &["q0"])),
+        Err(Aarch64SelectedFormEncodingError::OperandCountMismatch)
+    );
+    assert_eq!(
+        encode_aarch64_selected_form(p, valid, key(Fam::PackedToGpr64), &vs(p, &["q0", "x1"])),
+        Err(Aarch64SelectedFormEncodingError::AlternativeMismatch)
+    );
+}
+
+#[test]
+fn packed_mul_sub_i32x4_encodes_mls_4s() {
+    let p = phys();
+    // mls.4s v2, v0, v1 (d == c: single 4-byte instruction, assembler word 0x6ea1_9402)
+    let tied = vs(p, &["q0", "q1", "q2", "q2"]);
+    let encoded = encode_aarch64_selected_form(
+        p,
+        Kind::PackedMulSubI32x4Reg,
+        key(Fam::PackedMulSubI32x4Reg),
+        &tied,
+    )
+    .unwrap();
+    assert_eq!(encoded.bytes(), 0x6ea1_9402_u32.to_le_bytes());
+    assert_eq!(
+        validate_aarch64_selected_form_encoding(
+            p,
+            Kind::PackedMulSubI32x4Reg,
+            key(Fam::PackedMulSubI32x4Reg),
+            &tied,
+            encoded.bytes(),
+        )
+        .unwrap(),
+        encoded
+    );
+    // The multiply-add family key must not validate the multiply-subtract form.
+    assert_eq!(
+        encode_aarch64_selected_form(
+            p,
+            Kind::PackedMulSubI32x4Reg,
+            key(Fam::PackedMulAddI32x4Reg),
+            &tied,
+        ),
+        Err(Aarch64SelectedFormEncodingError::AlternativeMismatch)
+    );
+    // d == a: mov v31, vc; mls v31, va, vb; mov vd, v31 (12 bytes).
+    let aliased = vs(p, &["q0", "q1", "q2", "q0"]);
+    let encoded_alias = encode_aarch64_selected_form(
+        p,
+        Kind::PackedMulSubI32x4Reg,
+        key(Fam::PackedMulSubI32x4Reg),
+        &aliased,
+    )
+    .unwrap();
+    let expected_alias: Vec<u8> = [0x4ea2_1c5f_u32, 0x6ea1_941f_u32, 0x4ebf_1fe0_u32]
+        .into_iter()
+        .flat_map(u32::to_le_bytes)
+        .collect();
+    assert_eq!(encoded_alias.bytes(), expected_alias.as_slice());
+}

@@ -10,6 +10,7 @@ use super::*;
 ///
 /// The AArch64 forms include:
 /// - `PackedMulI32x4Reg(a, b) + PackedAddU32x4Reg(c, prod)` -> `PackedMulAddI32x4Reg(a, b, c)` (`mla.4s`)
+/// - `PackedMulI32x4Reg(a, b) + PackedSubI32x4Reg(c, prod)` -> `PackedMulSubI32x4Reg(a, b, c)` (`mls.4s`)
 /// - `PackedMulI16x8Reg(a, b) + PackedAddI16x8Reg(c, prod)` -> `PackedMulAddI16x8Reg(a, b, c)` (`mla.8h`)
 /// - `PackedMulI16x8Reg(a, b) + PackedSubI16x8Reg(c, prod)` -> `PackedMulSubI16x8Reg(a, b, c)` (`mls.8h`)
 /// - `2x PackedWidenU8x8ToI16x8Reg + PackedAddI16x8Reg` -> `PackedWidenAddU8x8ToI16x8Reg` (`uaddl.8h`)
@@ -673,6 +674,53 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                                 inst.operands = make_operands(
                                     row,
                                     &[first_factor, second_factor, lhs, destination],
+                                )
+                                .into();
+                                inst.implicit_uses = (row.implicit_uses.as_slice()).into();
+                                inst.implicit_defs = (row.implicit_defs.as_slice()).into();
+                                inst.clobbers = (row.clobbers.as_slice()).into();
+                            }
+                            transfer_producers(&mut block.instructions, &[mul_idx], i_idx);
+                            changed = true;
+                        }
+                    }
+                }
+                // `sub.4s(minuend, mul.4s(lhs, rhs))` -> `mls.4s`. Wrapping i32 lanes make the
+                // fused form bit-exact. Only the subtrahend may be the product: `mls` computes
+                // `minuend - lhs * rhs`, never `lhs * rhs - minuend`. Float `fmul` + `fsub`
+                // never reach this arm because fusing them would skip an intermediate rounding.
+                SelectedInstructionKind::PackedSubI32x4Reg if is_aarch64 && op_len == 3 => {
+                    if let (Some(key), Some(row)) = (fma_key, fma_row)
+                        && row.operands[0].class == op_class
+                    {
+                        let (minuend, subtrahend, destination) = {
+                            let inst = &block.instructions[i_idx];
+                            (
+                                inst.operands[0].virtual_register,
+                                inst.operands[1].virtual_register,
+                                inst.operands[2].virtual_register,
+                            )
+                        };
+                        if let Some(&(mul_idx, first_factor, second_factor)) =
+                            mul_defs.get(subtrahend.0)
+                            && !origin_index.has_other(block.instructions[i_idx].id, destination)
+                            && !registers_redefined_between(
+                                &block.instructions,
+                                mul_idx,
+                                i_idx,
+                                &[first_factor, second_factor],
+                            )
+                            && clobbers_safe_at(block, i_idx, &row.clobbers)
+                            && can_transfer_producers(&block.instructions, &[mul_idx], i_idx)
+                        {
+                            {
+                                let inst = &mut block.instructions[i_idx];
+                                rehomed_origins.push((destination, inst.id, 3));
+                                inst.kind = SelectedInstructionKind::PackedMulSubI32x4Reg;
+                                inst.constraint = key;
+                                inst.operands = make_operands(
+                                    row,
+                                    &[first_factor, second_factor, minuend, destination],
                                 )
                                 .into();
                                 inst.implicit_uses = (row.implicit_uses.as_slice()).into();

@@ -1607,6 +1607,7 @@ fn encoded_effects(
         | S::PackedBroadcastGpr
         | S::PackedToGpr64
         | S::PackedHighToGpr64
+        | S::PackedLaneToGpr
         | S::Float64ToVector128
         | S::Vector128ToFloat64
         | S::CopyFloat64
@@ -1711,6 +1712,7 @@ fn encoded_effects(
         S::PackedFmaF32x4Reg
         | S::PackedFmaF64x2Reg
         | S::PackedMulAddI32x4Reg
+        | S::PackedMulSubI32x4Reg
         | S::PackedMulAddI16x8Reg
         | S::PackedMulSubI16x8Reg
         | S::PackedWidenMulAddU8x8ToU16x8Reg
@@ -2459,6 +2461,7 @@ fn size(semantic: MachineSemanticKind, has_dotprod: bool) -> MachineSizeKnowledg
         MachineSemanticKind::PackedFmaF32x4Reg
         | MachineSemanticKind::PackedFmaF64x2Reg
         | MachineSemanticKind::PackedMulAddI32x4Reg
+        | MachineSemanticKind::PackedMulSubI32x4Reg
         | MachineSemanticKind::PackedMulAddI16x8Reg
         | MachineSemanticKind::PackedMulSubI16x8Reg
         | MachineSemanticKind::PackedWidenMulAddU8x8ToU16x8Reg

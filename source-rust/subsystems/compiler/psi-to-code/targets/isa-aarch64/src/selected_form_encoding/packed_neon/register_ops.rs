@@ -540,6 +540,31 @@ pub(super) fn encode(
                 Trap::NeverV1,
             ))
         }
+        Kind::PackedLaneToGpr {
+            lane_bytes,
+            lane_index,
+            sign_extend,
+        } => {
+            check_alt(physical, alternative, Fam::PackedLaneToGpr)?;
+            let &[src_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let source = resolve_vec(physical, src_id)?;
+            let destination = resolve_gpr(physical, dst_id)?;
+            let word = lane_to_gpr_word(lane_bytes, lane_index, sign_extend)
+                .ok_or(Error::EncodedFormMismatch)?
+                | (u32::from(source) << 5)
+                | u32::from(destination);
+            Ok(make_encoded(
+                &[word],
+                operands,
+                vec![0],
+                vec![1],
+                ScratchRegisters::vectors(0, 0),
+                MemEff::NoneV1,
+                Trap::NeverV1,
+            ))
+        }
         Kind::CountOnesU64 | Kind::CountOnesU32 => {
             let is_64 = matches!(kind, Kind::CountOnesU64);
             let family = if is_64 {
@@ -1191,6 +1216,7 @@ pub(super) fn encode(
         Kind::PackedFmaF32x4Reg
         | Kind::PackedFmaF64x2Reg
         | Kind::PackedMulAddI32x4Reg
+        | Kind::PackedMulSubI32x4Reg
         | Kind::PackedMulAddI16x8Reg
         | Kind::PackedMulSubI16x8Reg
         | Kind::PackedWidenMulAddU8x8ToU16x8Reg
@@ -1201,6 +1227,7 @@ pub(super) fn encode(
             #[allow(clippy::wildcard_enum_match_arm)]
             let (fam, acc_op) = match kind {
                 Kind::PackedMulAddI32x4Reg => (Fam::PackedMulAddI32x4Reg, 0x4ea0_9400_u32), // mla vd.4s, va.4s, vb.4s
+                Kind::PackedMulSubI32x4Reg => (Fam::PackedMulSubI32x4Reg, 0x6ea0_9400_u32), // mls vd.4s, va.4s, vb.4s
                 Kind::PackedMulAddI16x8Reg => (Fam::PackedMulAddI16x8Reg, 0x4e60_9400_u32), // mla vd.8h, va.8h, vb.8h
                 Kind::PackedMulSubI16x8Reg => (Fam::PackedMulSubI16x8Reg, 0x6e60_9400_u32), // mls vd.8h, va.8h, vb.8h
                 Kind::PackedWidenMulAddI16x4ToI32x4Reg => {
@@ -2593,4 +2620,42 @@ fn pick_clmul_scratch_register(preferred_seed: u8, forbidden: &[u8]) -> Result<u
         }
     }
     Err(Error::EncodedFormMismatch)
+}
+
+/// Returns the `umov` / `smov` opcode word, without register fields, that copies
+/// lane `lane_index` of a `lane_bytes`-wide 128-bit vector arrangement into a GPR.
+///
+/// `umov wD, vN.{b,h,s}[k]` zero-extends into the full 64-bit register,
+/// `umov xD, vN.d[k]` copies a doubleword, and `smov xD, vN.{b,h,s}[k]`
+/// sign-extends to 64 bits. There is no sign-extending doubleword form, and the
+/// lane must lie inside the 16-byte register; both cases refuse.
+pub(crate) const fn lane_to_gpr_word(
+    lane_bytes: u8,
+    lane_index: u8,
+    sign_extend: bool,
+) -> Option<u32> {
+    // imm5 places a one-hot size marker below the lane index:
+    // xxxx1 = byte, xxx10 = halfword, xx100 = word, x1000 = doubleword.
+    let (size_marker, index_shift) = match lane_bytes {
+        1 => (0b0_0001_u32, 1_u32),
+        2 => (0b0_0010, 2),
+        4 => (0b0_0100, 3),
+        8 => (0b0_1000, 4),
+        _ => return None,
+    };
+    if (lane_index as u32) * (lane_bytes as u32) >= 16 || (sign_extend && lane_bytes == 8) {
+        return None;
+    }
+    let imm5 = size_marker | ((lane_index as u32) << index_shift);
+    // UMOV: 0 Q 0 01110000 imm5 0 0111 1 Rn Rd; SMOV: ... 0 0101 1 Rn Rd.
+    // Q selects the 64-bit destination: required for `umov x` (doubleword lane)
+    // and for every 64-bit sign extension.
+    let base = if sign_extend {
+        0x4e00_2c00_u32
+    } else if lane_bytes == 8 {
+        0x4e00_3c00
+    } else {
+        0x0e00_3c00
+    };
+    Some(base | (imm5 << 16))
 }

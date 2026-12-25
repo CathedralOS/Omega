@@ -665,6 +665,7 @@ fn encoded_effects(
         | Semantic::PackedBroadcastGpr256
         | Semantic::PackedToGpr64
         | Semantic::PackedHighToGpr64
+        | Semantic::PackedLaneToGpr
         | Semantic::PackedMovemaskU8x16Reg
         | Semantic::PackedMovemaskU8x32Reg
         | Semantic::PackedMovemaskU32x4Reg
@@ -869,6 +870,7 @@ fn encoded_effects(
         }
         Semantic::PackedFmaF32x4Reg
         | Semantic::PackedFmaF64x2Reg
+        | Semantic::PackedMulSubI32x4Reg
         | Semantic::PackedMulAddI32x4Reg => plain(vec![0, 1, 2], vec![3]),
         Semantic::PackedMulAddI16x8Reg
         | Semantic::PackedMulSubI16x8Reg
@@ -1321,6 +1323,7 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedCmpF32x8Reg => crate::encoder_resolved(5, Some(6)),
         Semantic::PackedFmaF32x4Reg
         | Semantic::PackedFmaF64x2Reg
+        | Semantic::PackedMulSubI32x4Reg
         | Semantic::PackedMulAddI32x4Reg => crate::encoder_resolved(5, Some(10)),
         Semantic::PackedMulAddI16x8Reg | Semantic::PackedMulSubI16x8Reg => {
             crate::encoder_resolved(8, Some(12))
@@ -1379,7 +1382,9 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedAbsI16x8Reg
         | Semantic::PackedAbsI8x16Reg
         | Semantic::PackedAbsI32x4Reg => Size::ExactBytes(5),
-        Semantic::PackedHighToGpr64 => Size::ExactBytes(6),
+        // x86-64 never selects `PackedLaneToGpr` and its encoder refuses it; the
+        // declared size mirrors a VEX `vpextr*` so the catalog stays total.
+        Semantic::PackedHighToGpr64 | Semantic::PackedLaneToGpr => Size::ExactBytes(6),
         Semantic::PackedFromGpr64Pair => Size::ExactBytes(11),
         Semantic::PackedBroadcastGpr => crate::encoder_resolved(9, Some(21)),
         Semantic::PackedBroadcastGpr256 => Size::ExactBytes(10),

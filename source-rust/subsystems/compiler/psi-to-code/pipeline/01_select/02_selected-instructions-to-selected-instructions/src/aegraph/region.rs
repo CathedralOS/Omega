@@ -701,6 +701,17 @@ pub(super) fn optimize_pure_region_with_lanes(
                 baseline_cycles = baseline_cycles.saturating_add(model.node_latency(node));
                 graph.add(node)
             }
+            SelectedInstructionKind::PackedMulSubI32x4Reg => {
+                let lhs =
+                    get_or_external(&mut graph, register_to_class, inst.operands[0].virtual_register);
+                let rhs =
+                    get_or_external(&mut graph, register_to_class, inst.operands[1].virtual_register);
+                let minuend =
+                    get_or_external(&mut graph, register_to_class, inst.operands[2].virtual_register);
+                let node = ENode::VecMulSubI32x4 { lhs, rhs, minuend };
+                baseline_cycles = baseline_cycles.saturating_add(model.node_latency(node));
+                graph.add(node)
+            }
             SelectedInstructionKind::PackedAddF32x4Reg => {
                 let left = get_or_external(&mut graph, register_to_class, inst.operands[0].virtual_register);
                 let right = get_or_external(&mut graph, register_to_class, inst.operands[1].virtual_register);

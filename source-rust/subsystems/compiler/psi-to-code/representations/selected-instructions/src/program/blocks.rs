@@ -472,6 +472,7 @@ impl BlockEntry {
                     | crate::SelectedInstructionKind::PackedFmaF32x4Reg
                     | crate::SelectedInstructionKind::PackedFmaF64x2Reg
                     | crate::SelectedInstructionKind::PackedMulAddI32x4Reg
+                    | crate::SelectedInstructionKind::PackedMulSubI32x4Reg
                     | crate::SelectedInstructionKind::PackedMulAddI16x8Reg
                     | crate::SelectedInstructionKind::PackedMulSubI16x8Reg
                     | crate::SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg

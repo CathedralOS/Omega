@@ -296,6 +296,12 @@ pub(crate) enum ENode {
         rhs: EClassId,
         addend: EClassId,
     },
+    /// 128-bit `i32x4` fused multiply-subtract: `minuend - (lhs * rhs)` (`mls.4s`).
+    VecMulSubI32x4 {
+        lhs: EClassId,
+        rhs: EClassId,
+        minuend: EClassId,
+    },
     /// 128-bit `f32x4` lane addition with ordered NaN operands.
     VecAddF32x4(EClassId, EClassId),
     /// 128-bit `f32x4` lane subtraction (`lhs - rhs`).
@@ -400,6 +406,7 @@ impl ENode {
             | Self::VecSubI32x4(..)
             | Self::VecMulI32x4(..)
             | Self::VecMulAddI32x4 { .. }
+            | Self::VecMulSubI32x4 { .. }
             | Self::VecAddF32x4(..)
             | Self::VecSubF32x4(..)
             | Self::VecMulF32x4(..)
@@ -472,6 +479,7 @@ impl ENode {
             | Self::VecSubI32x4(..)
             | Self::VecMulI32x4(..)
             | Self::VecMulAddI32x4 { .. }
+            | Self::VecMulSubI32x4 { .. }
             | Self::VecXorU32x4(..)
             | Self::VecAndU32x4(..)
             | Self::VecOrU32x4(..)
@@ -555,7 +563,8 @@ impl ENode {
             Self::Madd { lhs, rhs, addend }
             | Self::VecMulAddI16x8 { lhs, rhs, addend }
             | Self::VecMulAddI32x4 { lhs, rhs, addend } => ([lhs, rhs, addend], 3),
-            Self::VecMulSubI16x8 { lhs, rhs, minuend } => ([lhs, rhs, minuend], 3),
+            Self::VecMulSubI16x8 { lhs, rhs, minuend }
+            | Self::VecMulSubI32x4 { lhs, rhs, minuend } => ([lhs, rhs, minuend], 3),
             Self::VecFmaF32x4 { lhs, rhs, acc } | Self::VecFmaF64x2 { lhs, rhs, acc } => {
                 ([lhs, rhs, acc], 3)
             }
@@ -696,6 +705,14 @@ impl ENode {
                     lhs: first,
                     rhs: second,
                     addend: find(addend),
+                }
+            }
+            Self::VecMulSubI32x4 { lhs, rhs, minuend } => {
+                let (first, second) = order_pair(lhs, rhs);
+                Self::VecMulSubI32x4 {
+                    lhs: first,
+                    rhs: second,
+                    minuend: find(minuend),
                 }
             }
             // Two NaNs can have different payloads. Keep the same operand
@@ -963,6 +980,12 @@ impl ENode {
                 mix(u64::from(lhs.0));
                 mix(u64::from(rhs.0));
                 mix(u64::from(addend.0));
+            }
+            Self::VecMulSubI32x4 { lhs, rhs, minuend } => {
+                mix(58);
+                mix(u64::from(lhs.0));
+                mix(u64::from(rhs.0));
+                mix(u64::from(minuend.0));
             }
             Self::VecAddF32x4(left, right) => {
                 mix(36);
@@ -2169,6 +2192,33 @@ impl AeGraph {
                 let product_high = product1.max(product2).max(product3).max(product4);
                 let low = product_low.checked_add(addend_range.min)?;
                 let high = product_high.checked_add(addend_range.max)?;
+                lane32(
+                    (product_low >= i32_carrier.min
+                        && product_high <= i32_carrier.max
+                        && low >= i32_carrier.min
+                        && high <= i32_carrier.max)
+                        .then(|| ValueRange::new(low, high))
+                        .flatten(),
+                )
+            }
+            ENode::VecMulSubI32x4 { lhs, rhs, minuend } => {
+                let (lhs_range, rhs_range, minuend_range) = (
+                    self.value_range_for_lane(lhs, VectorLaneWidth::Lane32)?,
+                    self.value_range_for_lane(rhs, VectorLaneWidth::Lane32)?,
+                    self.value_range_for_lane(minuend, VectorLaneWidth::Lane32)?,
+                );
+                let i32_carrier = ValueRange {
+                    min: i128::from(i32::MIN),
+                    max: i128::from(i32::MAX),
+                };
+                let product1 = lhs_range.min.checked_mul(rhs_range.min)?;
+                let product2 = lhs_range.min.checked_mul(rhs_range.max)?;
+                let product3 = lhs_range.max.checked_mul(rhs_range.min)?;
+                let product4 = lhs_range.max.checked_mul(rhs_range.max)?;
+                let product_low = product1.min(product2).min(product3).min(product4);
+                let product_high = product1.max(product2).max(product3).max(product4);
+                let low = minuend_range.min.checked_sub(product_high)?;
+                let high = minuend_range.max.checked_sub(product_low)?;
                 lane32(
                     (product_low >= i32_carrier.min
                         && product_high <= i32_carrier.max

@@ -83,6 +83,7 @@ pub(crate) fn function_has_packed_op(function: &SelectedFunction) -> bool {
                         | SelectedInstructionKind::PackedStore128 { .. }
                         | SelectedInstructionKind::PackedToGpr64
                         | SelectedInstructionKind::PackedHighToGpr64
+                        | SelectedInstructionKind::PackedLaneToGpr { .. }
                         | SelectedInstructionKind::PackedMovemaskU8x16Reg
                         | SelectedInstructionKind::PackedMovemaskU8x32Reg
                         | SelectedInstructionKind::PackedMovemaskU32x4Reg

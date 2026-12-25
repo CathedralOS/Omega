@@ -266,6 +266,7 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedBroadcastGpr { .. }
         | SelectedInstructionKind::PackedToGpr64
         | SelectedInstructionKind::PackedHighToGpr64
+        | SelectedInstructionKind::PackedLaneToGpr { .. }
         | SelectedInstructionKind::PackedMovemaskU8x16Reg
         | SelectedInstructionKind::PackedMovemaskU8x32Reg
         | SelectedInstructionKind::PackedMovemaskU32x4Reg
@@ -398,6 +399,7 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedConvertF32x4ToF16x4Reg
         | SelectedInstructionKind::PackedConvertF32x4ToI32x4SaturatingReg
         | SelectedInstructionKind::PackedMulAddI32x4Reg
+        | SelectedInstructionKind::PackedMulSubI32x4Reg
         | SelectedInstructionKind::PackedMulAddI16x8Reg
         | SelectedInstructionKind::PackedMulSubI16x8Reg
         | SelectedInstructionKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. }

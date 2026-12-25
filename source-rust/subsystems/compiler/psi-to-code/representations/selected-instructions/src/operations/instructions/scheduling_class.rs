@@ -818,6 +818,7 @@ impl SelectedInstructionKind {
             | Self::PackedSdotAddI8x16ToI32x4Reg
             | Self::PackedUsdotAddU8I8x16ToI32x4Reg => Class::VecMlaI16,
             Self::PackedMulAddI32x4Reg => Class::VecMlaI32,
+            Self::PackedMulSubI32x4Reg => Class::VecMlaI32,
 
             // Vector floating-point operations.
             Self::PackedAddF32x4
@@ -1009,6 +1010,7 @@ impl SelectedInstructionKind {
             | Self::PackedBroadcastGpr { .. }
             | Self::PackedToGpr64
             | Self::PackedHighToGpr64
+            | Self::PackedLaneToGpr { .. }
             | Self::PackedMovemaskU8x16Reg
             | Self::PackedMovemaskU8x32Reg
             | Self::PackedMovemaskU32x4Reg

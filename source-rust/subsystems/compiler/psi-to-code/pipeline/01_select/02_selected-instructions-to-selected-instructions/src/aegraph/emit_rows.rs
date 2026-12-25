@@ -465,7 +465,7 @@ impl<'env> EmitRows<'env> {
                 Some((_, row)) => row,
                 None => return false,
             },
-            ENode::VecMulAddI32x4 { .. } => {
+            ENode::VecMulAddI32x4 { .. } | ENode::VecMulSubI32x4 { .. } => {
                 if self.arch != Architecture::Aarch64 {
                     return false;
                 }
@@ -944,6 +944,18 @@ impl<'env> EmitRows<'env> {
                     key,
                     row,
                     &[resolve(lhs)?, resolve(rhs)?, resolve(addend)?, destination],
+                )
+            }
+            ENode::VecMulSubI32x4 { lhs, rhs, minuend } => {
+                if self.arch != Architecture::Aarch64 {
+                    return None;
+                }
+                let (key, row) = self.vec.fma_f32x4?;
+                make(
+                    SelectedInstructionKind::PackedMulSubI32x4Reg,
+                    key,
+                    row,
+                    &[resolve(lhs)?, resolve(rhs)?, resolve(minuend)?, destination],
                 )
             }
             ENode::VecAddF32x4(left, right) => {

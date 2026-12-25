@@ -827,6 +827,15 @@ pub enum SelectedInstructionKind {
     },
     PackedToGpr64,
     PackedHighToGpr64,
+    /// Copies one constant-index lane of a 128-bit vector register into a
+    /// general register (`umov` / `smov` on AArch64). `lane_bytes` is 1, 2, 4,
+    /// or 8 and `lane_index * lane_bytes < 16`; `sign_extend` selects the
+    /// sign-extending form, which exists only for 1-, 2-, and 4-byte lanes.
+    PackedLaneToGpr {
+        lane_bytes: u8,
+        lane_index: u8,
+        sign_extend: bool,
+    },
     PackedMovemaskU8x16Reg,
     PackedMovemaskU8x32Reg,
     PackedMovemaskU32x4Reg,
@@ -990,6 +999,7 @@ pub enum SelectedInstructionKind {
     PackedConvertF32x4ToF16x4Reg,
     PackedConvertF32x4ToI32x4SaturatingReg,
     PackedMulAddI32x4Reg,
+    PackedMulSubI32x4Reg,
     PackedMulAddI16x8Reg,
     PackedMulSubI16x8Reg,
     PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg {
@@ -1971,6 +1981,7 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedBroadcastGpr { .. }
             | $crate::SelectedInstructionKind::PackedToGpr64
             | $crate::SelectedInstructionKind::PackedHighToGpr64
+            | $crate::SelectedInstructionKind::PackedLaneToGpr { .. }
             | $crate::SelectedInstructionKind::PackedMovemaskU8x16Reg
             | $crate::SelectedInstructionKind::PackedMovemaskU8x32Reg
             | $crate::SelectedInstructionKind::PackedMovemaskU32x4Reg
@@ -2107,6 +2118,7 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedConvertF32x4ToF16x4Reg
             | $crate::SelectedInstructionKind::PackedConvertF32x4ToI32x4SaturatingReg
             | $crate::SelectedInstructionKind::PackedMulAddI32x4Reg
+            | $crate::SelectedInstructionKind::PackedMulSubI32x4Reg
             | $crate::SelectedInstructionKind::PackedMulAddI16x8Reg
             | $crate::SelectedInstructionKind::PackedMulSubI16x8Reg
             | $crate::SelectedInstructionKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg {

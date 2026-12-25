@@ -1431,6 +1431,7 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         }
         SelectedInstructionKind::PackedToGpr64 => MachineSemanticKind::PackedToGpr64,
         SelectedInstructionKind::PackedHighToGpr64 => MachineSemanticKind::PackedHighToGpr64,
+        SelectedInstructionKind::PackedLaneToGpr { .. } => MachineSemanticKind::PackedLaneToGpr,
         SelectedInstructionKind::PackedMovemaskU8x16Reg => {
             MachineSemanticKind::PackedMovemaskU8x16Reg
         }
@@ -1691,6 +1692,7 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
             MachineSemanticKind::PackedConvertF32x4ToI32x4SaturatingReg
         }
         SelectedInstructionKind::PackedMulAddI32x4Reg => MachineSemanticKind::PackedMulAddI32x4Reg,
+        SelectedInstructionKind::PackedMulSubI32x4Reg => MachineSemanticKind::PackedMulSubI32x4Reg,
         SelectedInstructionKind::PackedMulAddI16x8Reg => MachineSemanticKind::PackedMulAddI16x8Reg,
         SelectedInstructionKind::PackedMulSubI16x8Reg => MachineSemanticKind::PackedMulSubI16x8Reg,
         SelectedInstructionKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. } => {
