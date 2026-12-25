@@ -561,5 +561,12 @@ public machine test_wired_all_boolean_value_and_conversion_entrypoints()
 
     mutable op: |ir|::AbstractOperationEntry;
     mutable prog: |selected|::SelectedInstructionProgram;
-    assert_true(|cmp|::select_comparison(@op, 1u64, @mutable prog) == |selected|::SELECT_REFUSAL_INVALID_COMPARE);
+    mutable si_f: [|selected|::SelectedFunctionEntry; |selected|::MAX_SELECTED_FUNCTIONS];
+    mutable si_b: [|selected|::SelectedBlockEntry; |selected|::MAX_SELECTED_BLOCKS];
+    mutable si_i: [|selected|::SelectedInstructionEntry; |selected|::MAX_SELECTED_INSTRUCTIONS];
+    mutable si_t: [|selected|::SelectedTerminatorEntry; |selected|::MAX_SELECTED_BLOCKS];
+    mutable si_tr: [|selected|::TrappingInteger; |selected|::MAX_SELECTED_TRAPPING];
+    mutable si_av: [u64; |selected|::MAX_SELECTED_INSTRUCTIONS];
+    mutable si_ap: [u16; |selected|::MAX_SELECTED_INSTRUCTIONS];
+    assert_true(|cmp|::select_comparison(@op, 1u64, @mutable prog, @mutable si_f[..], @mutable si_b[..], @mutable si_i[..], @mutable si_t[..], @mutable si_tr[..], @mutable si_av[..], @mutable si_ap[..]) == |selected|::SELECT_REFUSAL_INVALID_COMPARE);
 }

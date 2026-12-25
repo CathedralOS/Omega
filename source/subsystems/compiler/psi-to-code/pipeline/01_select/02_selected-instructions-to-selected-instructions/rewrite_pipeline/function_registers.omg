@@ -137,11 +137,13 @@ public machine for_function(
                     max_u64((inst.source_left_vreg as u64), (inst.source_right_vreg as u64))
                 );
                 let span: |selected_ir|::CallArgumentSpan = inst.arguments;
+                let arg_start: u64 = span.start as u64;
+                let arg_count: u64 = span.count as u64;
                 transition {
                     span.count == 0 -> scan_insts(prog, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, cursor + 1, limit, next_acc),
-                    !|selected_ir|::contains_arguments(@prog.arguments, si_arg_vregs, span) -> LIMIT,
+                    !(|selected_ir|::contains_arguments(@prog.arguments, si_arg_vregs, span) && arg_start <= si_arg_vregs.length && arg_count <= si_arg_vregs.length - arg_start) -> LIMIT,
                     _ -> {
-                        let high: u64 = arguments(@si_arg_vregs[(span.start as u64)..(span.start as u64) + (span.count as u64)], 0, next_acc);
+                        let high: u64 = arguments(@si_arg_vregs[arg_start..arg_start + arg_count], 0, next_acc);
                         scan_insts(prog, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, cursor + 1, limit, high)
                     }
                 }

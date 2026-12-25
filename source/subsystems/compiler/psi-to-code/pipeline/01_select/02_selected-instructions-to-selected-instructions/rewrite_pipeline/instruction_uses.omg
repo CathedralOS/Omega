@@ -217,8 +217,10 @@ machine index_instructions(
                         false -> {},
                         true -> {
                             let span: |selected_ir|::CallArgumentSpan = inst.arguments;
-                            match |selected_ir|::contains_arguments(@program.arguments, si_arg_vregs, span) {
-                                true -> mark_call_arguments(trace, u_used, u_pend, @si_arg_vregs[(span.start as u64)..(span.start as u64) + (span.count as u64)], 0),
+                            let arg_start: u64 = span.start as u64;
+                            let arg_count: u64 = span.count as u64;
+                            match |selected_ir|::contains_arguments(@program.arguments, si_arg_vregs, span) && arg_start <= si_arg_vregs.length && arg_count <= si_arg_vregs.length - arg_start {
+                                true -> mark_call_arguments(trace, u_used, u_pend, @si_arg_vregs[arg_start..arg_start + arg_count], 0),
                                 false -> {
                                     trace.invalid = true;
                                 }

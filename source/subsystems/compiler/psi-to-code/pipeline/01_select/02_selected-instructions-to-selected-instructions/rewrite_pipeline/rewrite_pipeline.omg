@@ -427,7 +427,7 @@ machine rewrite_block_instructions_loop(
                                 true ->
                                     |a64fuse|::rewrite_call_arguments(
                                         tracks, bv_defined,
-                                        si_arg_vregs[(span.start as u64)..(span.start as u64) + (span.count as u64)],
+                                        @mutable si_arg_vregs[(span.start as u64)..(span.start as u64) + (span.count as u64)],
                                         0
                                     ),
                                 false -> {}
@@ -3529,7 +3529,7 @@ machine pack_instructions(
     transition count <= si_instructions.length && blocks <= si_blocks.length {
         false -> |ctrack|::record_rewrite_refusal(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN, blocks),
         true ->
-            match |packing|::pack(si_blocks[..blocks], si_instructions[..count]) {
+            match |packing|::pack(@mutable si_blocks[..blocks], @mutable si_instructions[..count]) {
                 |packing|::Result::Invalid { block } -> |ctrack|::record_rewrite_refusal(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, |selected_ir|::REWRITE_REFUSAL_INVALID_SPAN, block),
                 |packing|::Result::Packed { count as live } -> {
                     program.instruction_count = live;

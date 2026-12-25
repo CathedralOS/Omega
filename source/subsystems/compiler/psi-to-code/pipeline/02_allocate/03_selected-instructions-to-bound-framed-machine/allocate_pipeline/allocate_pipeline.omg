@@ -1829,6 +1829,7 @@ machine scan_reverse(
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && remaining <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start
     terminates by remaining {
     transition remaining > 0u64 {
         false -> {
@@ -1842,6 +1843,9 @@ machine scan_reverse(
         },
         true -> {
             let idx: u64 = start + (remaining - 1u64);
+            transition idx < si_instructions.length {
+                false -> {},
+                true -> {
             let op: u8 = si_instructions[idx].opcode;
             let destination: u64 = (si_instructions[idx].destination_vreg as u64);
             let high: u64 = (si_instructions[idx].high_result_vreg as u64);
@@ -1979,6 +1983,8 @@ machine scan_reverse(
                 false -> {}
             };
             scan_reverse(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, word, block, start, remaining - 1u64, through | reads, kills | written, emit)
+                }
+            }
         }
     }
 }
@@ -3716,7 +3722,7 @@ public machine allocate_with_state(
                                     },
                                     false ->
                                         first <= bf_arg_rows.length && count <= bf_arg_rows.length - first && offset <= si_arg_vregs.length
-                                            && count <= si_arg_vregs.length - offset && place_inputs(
+                                            && count <= si_arg_vregs.length - offset && offset <= si_arg_param_bits.length && count <= si_arg_param_bits.length - offset && place_inputs(
                                             out_prog.abi,
                                             |bound_ir|::argument_bank(out_prog.scalar_calls, src.target_arch, inst.result_storage_bytes != 0),
                                             is_call_op,
@@ -3981,18 +3987,23 @@ public machine allocate_with_state(
                 },
             _ -> {
                 let func: @|selected_ir|::SelectedFunctionEntry = @si_functions[func_index];
-                transition func.blocks_len == 0u64 || func.blocks_start > src.block_count || func.blocks_len > src.block_count - func.blocks_start
-                        || func.blocks_start > |selected_ir|::MAX_SELECTED_BLOCKS || func.blocks_len > |selected_ir|::MAX_SELECTED_BLOCKS - func.blocks_start {
+                let func_blocks_start: u64 = func.blocks_start;
+                let func_blocks_len: u64 = func.blocks_len;
+                let func_entry_block_id: u64 = func.entry_block_id;
+                let func_parameter_count: u64 = func.parameter_count;
+                let func_indirect_result: bool8 = func.indirect_result;
+                transition func_blocks_len == 0u64 || func_blocks_start > src.block_count || func_blocks_len > src.block_count - func_blocks_start
+                        || func_blocks_start > |selected_ir|::MAX_SELECTED_BLOCKS || func_blocks_len > |selected_ir|::MAX_SELECTED_BLOCKS - func_blocks_start {
                     true -> AllocStepResult {
                             status: |bound_ir|::ALLOC_REFUSAL_INVALID_SPAN,
                             site: func_index
                         },
                     false -> {
                         init_vreg_state(selected_abi, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters);
-                        state.indirect_result = func.indirect_result;
+                        state.indirect_result = func_indirect_result;
                         state.hidden_result_register = |bound_ir|::indirect_result_register(out_prog.scalar_calls, src.target_arch);
                         state.spills = |bound_ir|::spill_registers(src.target_arch);
-                        state.graph.dense_base = dense_span_base(src, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, func.blocks_start, func.blocks_len);
+                        state.graph.dense_base = dense_span_base(src, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, func_blocks_start, func_blocks_len);
                         let capacity: u64 = |bound_ir|::MAX_PARAMETERS;
                         let p_ok: bool8 = func.parameter_count <= capacity && parameter_inputs(
                             func,
@@ -4003,11 +4014,11 @@ public machine allocate_with_state(
                         transition !p_ok {
                             true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_CAPACITY, site: func_index },
                             false -> {
-                                let live_res: AllocStepResult = collect_function_domains(src, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, func.blocks_start, 0u64, func.blocks_len, capacity, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters);
+                                let live_res: AllocStepResult = collect_function_domains(src, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, func_blocks_start, 0u64, func_blocks_len, capacity, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters);
                                 transition live_res.status != |bound_ir|::ALLOC_OK {
                                     true -> live_res,
                                     false -> {
-                                        state.graph.entry = block_index(src, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, func.blocks_start, func.blocks_len, func.entry_block_id, state.graph.dense_base);
+                                        state.graph.entry = block_index(src, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, func_blocks_start, func_blocks_len, func_entry_block_id, state.graph.dense_base);
                                         let domains: u64 = state.problem.domain_count;
                                         let active: u64 = active_words(domains);
                                         state.prev_active_words = active;

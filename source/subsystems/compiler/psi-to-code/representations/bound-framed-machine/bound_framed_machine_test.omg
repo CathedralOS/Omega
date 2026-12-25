@@ -253,14 +253,15 @@ public machine test_bound_entries()
 
     // Frame alignment helper accepts aligned frames, rejects unaligned frames, and fails closed when function_count overflows capacity.
     mutable prog: |bfp|::BoundFramedMachineProgram;
+    mutable bf_fns: [|bfp|::BoundFunctionEntry; 4];
     prog.function_count = 1u64;
-    prog.functions[0u64].frame_size_bytes = 32u64;
-    require_true(|bfp|::bound_program_frames_aligned_16(@prog));
-    prog.functions[0u64].frame_size_bytes = 24u64;
-    require_true(!|bfp|::bound_program_frames_aligned_16(@prog));
-    prog.functions[0u64].frame_size_bytes = 32u64;
+    bf_fns[0u64].frame_size_bytes = 32u64;
+    require_true(|bfp|::bound_program_frames_aligned_16(@prog, @bf_fns[..]));
+    bf_fns[0u64].frame_size_bytes = 24u64;
+    require_true(!|bfp|::bound_program_frames_aligned_16(@prog, @bf_fns[..]));
+    bf_fns[0u64].frame_size_bytes = 32u64;
     prog.function_count = |bfp|::MAX_BOUND_FUNCTIONS + 1u64;
-    require_true(!|bfp|::bound_program_frames_aligned_16(@prog));
+    require_true(!|bfp|::bound_program_frames_aligned_16(@prog, @bf_fns[..]));
 }
 
 public machine test_wired_all_bound_framed_machine_entrypoints()
@@ -278,7 +279,8 @@ public machine test_wired_all_bound_framed_machine_entrypoints()
     require_true(|bfm|::bound_function_body_is_valid(body, @no_acts[..]));
 
     mutable prog: |bfp|::BoundFramedMachineProgram;
-    require_true(|bfp|::bound_program_frames_aligned_16(@prog));
+    mutable bf_fns2: [|bfp|::BoundFunctionEntry; 1];
+    require_true(|bfp|::bound_program_frames_aligned_16(@prog, @bf_fns2[..]));
 
     mutable call: |ent|::BoundFixedActivationCall;
     require_true(!|ent|::bound_fixed_activation_is_valid(call));

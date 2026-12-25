@@ -312,7 +312,7 @@ machine sweep_blocks(
             transition first <= |ir|::MAX_SELECTED_INSTRUCTIONS && len <= |ir|::MAX_SELECTED_INSTRUCTIONS - first {
                 false -> false,
                 true -> {
-                    sweep(si_instructions[first..first + len], len, blocks[i].live_out);
+                    sweep(@mutable si_instructions[first..first + len], len, blocks[i].live_out);
                     sweep_blocks(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, start, blocks, i + 1)
                 }
             }

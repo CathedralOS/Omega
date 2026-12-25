@@ -500,7 +500,7 @@ machine plan_module_signatures(
     index: u64,
     cursor: u64
 ) -> u8
-    requires val_type_pool.length == MAX_VAL_TYPES && func_types.length == MAX_FUNCTIONS + 2 && index <= program.function_count && program.function_count <= MAX_FUNCTIONS && cursor <= MAX_VAL_TYPES
+    requires val_type_pool.length == MAX_VAL_TYPES && func_types.length == MAX_FUNCTIONS + 2 && index <= program.function_count && program.function_count <= MAX_FUNCTIONS && cursor <= MAX_VAL_TYPES && ab_functions.length >= MAX_FUNCTIONS
     terminates by program.function_count - index {
     transition index < program.function_count {
         false -> {
@@ -603,7 +603,7 @@ machine bind_function_locals(
     clear_bindings(bindings, 0u64);
     mutable plan: FunctionBindingsPlan = FunctionBindingsPlan { status: WASM_COMPILE_OK, next_locals_cursor: locals_start, .. };
     transition {
-        !|ir|::scalar_type_span_valid(@program.scalar_types, ab_types, f.signature.scalar_params) || pstart > ab_types.length || params > ab_types.length - pstart || count == 0 || start > ab_blocks.length || count > ab_blocks.length - start ->
+        !|ir|::scalar_type_span_valid(@program.scalar_types, ab_types, f.signature.scalar_params) || pstart > ab_types.length || params > ab_types.length - pstart || count == 0 || start > ab_blocks.length || count > ab_blocks.length - start || start > |ir|::MAX_ABSTRACT_BLOCKS || count > |ir|::MAX_ABSTRACT_BLOCKS - start ->
             FunctionBindingsPlan { status: WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE, .. },
         !parameters(@ab_types[pstart..pstart + params], @mutable plan, locals_pool, bindings, 0) || !bind_blocks(program, ab_functions, ab_blocks, ab_terminators, ab_operations, ab_bindings, ab_arguments, ab_types, start, start + count, @mutable plan, locals_pool, bindings) ->
             FunctionBindingsPlan { status: WASM_COMPILE_ERR_CAPACITY_EXCEEDED, .. },
@@ -687,9 +687,10 @@ machine bind_function_locals(
     ) -> bool8
         requires locals_pool.length == MAX_LOCALS_POOL && bindings.length == |ir|::MAX_ABSTRACT_VREGS && i <= end && end <= |ir|::MAX_ABSTRACT_BLOCKS
         terminates by end - i {
-        transition i < end {
-            false -> true,
-            true -> {
+        transition {
+            i >= end -> true,
+            i >= ab_blocks.length || i >= ab_terminators.length -> false,
+            _ -> {
                 let block: |ir|::AbstractBlockEntry = ab_blocks[i];
                 let edges: |ir|::ScalarSuccessors = ab_terminators[i].scalar_edges;
                 let base: u64 = block.operations_start as u64;
@@ -1918,7 +1919,7 @@ machine lower_one_machine_to_wasm(
     a_loops: @mutable [|stackifier|::ScopeSpan],
     a_forwards: @mutable [|stackifier|::ScopeSpan]
 ) -> LowerFunctionResult
-    requires func_types.length == MAX_FUNCTIONS + 2 && val_type_pool.length == MAX_VAL_TYPES && locals_pool.length == MAX_LOCALS_POOL && ops_pool.length >= MAX_OPS_POOL && bindings.length == |ir|::MAX_ABSTRACT_VREGS && edge_copies.length == MAX_ARGUMENTS && stack_vals.length == MAX_ARGUMENTS && ctrl_frames.length >= MAX_OPS_POOL + 1 && flow_pos.length == |ir|::MAX_ABSTRACT_BLOCKS && flow_rows.length == |ir|::MAX_ABSTRACT_BLOCKS && flow_scopes.length == |ir|::MAX_ABSTRACT_BLOCKS * 2 && machine_index < MAX_FUNCTIONS && program.function_count <= MAX_FUNCTIONS && locals_start <= MAX_LOCALS_POOL && ops_start <= MAX_OPS_POOL
+    requires func_types.length == MAX_FUNCTIONS + 2 && val_type_pool.length == MAX_VAL_TYPES && locals_pool.length == MAX_LOCALS_POOL && ops_pool.length >= MAX_OPS_POOL && bindings.length == |ir|::MAX_ABSTRACT_VREGS && edge_copies.length == MAX_ARGUMENTS && stack_vals.length == MAX_ARGUMENTS && ctrl_frames.length >= MAX_OPS_POOL + 1 && flow_pos.length == |ir|::MAX_ABSTRACT_BLOCKS && flow_rows.length == |ir|::MAX_ABSTRACT_BLOCKS && flow_scopes.length == |ir|::MAX_ABSTRACT_BLOCKS * 2 && machine_index < MAX_FUNCTIONS && program.function_count <= MAX_FUNCTIONS && ab_functions.length >= MAX_FUNCTIONS && locals_start <= MAX_LOCALS_POOL && ops_start <= MAX_OPS_POOL
     ensures result.next_locals_cursor <= MAX_LOCALS_POOL && result.next_ops_cursor <= MAX_OPS_POOL {
     let f: |ir|::AbstractFunctionEntry = ab_functions[machine_index];
     mutable flow_hdr: LocalFlowPlan;
@@ -1931,7 +1932,7 @@ machine lower_one_machine_to_wasm(
     let plan: FunctionBindingsPlan = bind_function_locals(program, ab_functions, ab_blocks, ab_terminators, ab_operations, ab_bindings, ab_arguments, ab_types, f, flow_hdr.header.dispatch, locals_start, locals_pool, bindings);
     let scope: FunctionRange = FunctionRange { first: first, count: count, locals: plan.binding_count };
     transition {
-        !ready || reachable == 0 || reachable > |ir|::MAX_ABSTRACT_BLOCKS || reachable > count ->
+        !ready || reachable == 0 || reachable > |ir|::MAX_ABSTRACT_BLOCKS || count > |ir|::MAX_ABSTRACT_BLOCKS || reachable > count ->
             LowerFunctionResult { status: WASM_COMPILE_ERR_UNSUPPORTED_CONTROL_FLOW, .. },
         plan.status != WASM_COMPILE_OK -> LowerFunctionResult { status: plan.status, .. },
         plan.next_locals_cursor > MAX_LOCALS_POOL || plan.next_locals_cursor < locals_start || plan.binding_count > MAX_LOCAL_VALUES ->
@@ -2022,7 +2023,7 @@ machine lower_blocks(
     let index: u64 = function.first +| row.offset;
     transition {
         cursor > MAX_OPS_POOL || offset == flow.header.count || offset == function.count -> emitted(cursor),
-        offset >= |ir|::MAX_ABSTRACT_BLOCKS || row.offset >= function.count || index >= |ir|::MAX_ABSTRACT_BLOCKS ->
+        offset >= |ir|::MAX_ABSTRACT_BLOCKS || row.offset >= function.count || index >= |ir|::MAX_ABSTRACT_BLOCKS || index >= ab_blocks.length || index >= ab_terminators.length ->
             OpCursorResult { status: WASM_COMPILE_ERR_UNSUPPORTED_CONTROL_FLOW, .. },
         _ -> {
             let block: |ir|::AbstractBlockEntry = ab_blocks[index];
@@ -2577,7 +2578,7 @@ machine verify_program_shadow_stack_wcsu(
     )
         requires count <= MAX_FUNCTIONS && fn_idx <= count && adj.length >= MAX_FUNCTIONS * MAX_FUNCTIONS
         terminates by count - fn_idx {
-        transition fn_idx >= count {
+        transition fn_idx >= count || fn_idx >= ab_functions.length {
             true -> {},
             false -> {
                 let f: |ir|::AbstractFunctionEntry = ab_functions[fn_idx];
@@ -2964,7 +2965,7 @@ public machine emit_program(
     |wasm_ids|::flat_id_map_reset(@mutable workspace.machine_func_map);
     transition {
         export_name_bytes.length == 0 || export_name_bytes.length > 256 -> failed_module(WASM_COMPILE_ERR_INVALID_EXPORT_NAME, |validator|::VALIDATE_OK),
-        !summary.admitted || summary.target_arch != |ir|::TARGET_ARCH_WASM || summary.function_count == 0 || summary.function_count > MAX_FUNCTIONS ->
+        !summary.admitted || summary.target_arch != |ir|::TARGET_ARCH_WASM || summary.function_count == 0 || summary.function_count > MAX_FUNCTIONS || ab_functions.length < MAX_FUNCTIONS ->
             failed_module(WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE, |validator|::VALIDATE_OK),
         _ -> {
             match alloc_core_buffers() {
@@ -2991,7 +2992,7 @@ machine emit_program_with_core(
     wasm_output: @mutable [u8],
     core_bufs: WasmCoreBuffers
 ) -> CompiledWasmModule
-    requires summary.function_count > 0 && summary.function_count <= MAX_FUNCTIONS
+    requires summary.function_count > 0 && summary.function_count <= MAX_FUNCTIONS && ab_functions.length >= MAX_FUNCTIONS
     reaches |vm|::OsPageMemory {
     match alloc_flow_buffers() {
         FlowAllocOutcome::Failed -> {
@@ -3020,7 +3021,8 @@ machine emit_program_bound(
     flow_bufs_in: WasmFlowBuffers
 ) -> CompiledWasmModule
     requires summary.function_count > 0 && summary.function_count <= MAX_FUNCTIONS
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+    requires ab_functions.length >= MAX_FUNCTIONS {
     mutable core_bufs: WasmCoreBuffers = move core_bufs_in;
     mutable flow_bufs: WasmFlowBuffers = move flow_bufs_in;
     let func_types: @mutable [|module_codec|::WasmFuncTypeSpan] = |dyn|::as_mut_slice::<|module_codec|::WasmFuncTypeSpan>(@mutable core_bufs.func_types);
@@ -3232,6 +3234,7 @@ machine lower_all_machines_loop(
         && flow_scopes.length == |ir|::MAX_ABSTRACT_BLOCKS * 2
         && machine_count <= MAX_FUNCTIONS
         && summary.function_count <= MAX_FUNCTIONS
+        && ab_functions.length >= MAX_FUNCTIONS
         && machine_index <= machine_count
         && locals_cursor <= MAX_LOCALS_POOL
         && ops_cursor <= MAX_OPS_POOL

@@ -995,23 +995,23 @@ machine call_parameters(
     widths: @mutable [u16]
 ) -> bool8 {
     let row: CalleeLookup = lookup_callee(functions, function_count, callee_functions, machine_id);
-    let types_pool: @|abstract_ir|::ScalarTypePool = match row.use_input_types {
-        true -> callee_types,
-        false -> scalar_types
-    };
-    let types_bytes: @[u8] = match row.use_input_types {
-        true -> callee_type_bytes,
-        false -> scalar_type_bytes
-    };
     let start: u64 = row.param_span.start as u64;
     let count: u64 = row.param_span.count as u64;
-    transition row.found && |abstract_ir|::scalar_type_span_valid(types_pool, types_bytes, row.param_span) && count == widths.length && |lowering|::scalar_call_arity(
-            count,
-            0u64,
-            widths.length
-        ) {
-        true -> fill(@types_bytes[start..start + count], widths, 0),
-        false -> false
+    transition !row.found || count != widths.length || !|lowering|::scalar_call_arity(count, 0u64, widths.length) {
+        true -> false,
+        false ->
+            match row.use_input_types {
+                true ->
+                    match |abstract_ir|::scalar_type_span_valid(callee_types, callee_type_bytes, row.param_span) {
+                        true -> fill(@callee_type_bytes[start..start + count], widths, 0),
+                        false -> false
+                    },
+                false ->
+                    match |abstract_ir|::scalar_type_span_valid(scalar_types, scalar_type_bytes, row.param_span) {
+                        true -> fill(@scalar_type_bytes[start..start + count], widths, 0),
+                        false -> false
+                    }
+            }
     }
 
     machine fill(
@@ -1054,21 +1054,28 @@ machine result_layout(
     fields: u64
 ) -> |record|::Layout {
     let row: CalleeLookup = lookup_callee(functions, function_count, callee_functions, machine_id);
-    let types_pool: @|abstract_ir|::ScalarTypePool = match row.use_input_types {
-        true -> callee_types,
-        false -> scalar_types
-    };
-    let types_bytes: @[u8] = match row.use_input_types {
-        true -> callee_type_bytes,
-        false -> scalar_type_bytes
-    };
     let rf_start: u64 = row.result_span.start as u64;
     let rf_count: u64 = row.result_span.count as u64;
     let missing: |record|::Layout = |record|::Layout { .. };
-    transition row.found && row.result_structural_type != 0 && fields == rf_count && |abstract_ir|::scalar_type_span_valid(types_pool, types_bytes, row.result_span) {
+    let valid_span: bool8 = match row.use_input_types {
+        true -> |abstract_ir|::scalar_type_span_valid(callee_types, callee_type_bytes, row.result_span),
+        false -> |abstract_ir|::scalar_type_span_valid(scalar_types, scalar_type_bytes, row.result_span)
+    };
+    transition row.found && row.result_structural_type != 0 && fields == rf_count && valid_span {
         false -> missing,
         true -> {
-            mutable plan: |record|::Layout = |record|::layout(@types_bytes[rf_start..rf_start + rf_count]);
+            mutable plan: |record|::Layout = match row.use_input_types {
+                true ->
+                    match rf_start <= callee_type_bytes.length && rf_count <= callee_type_bytes.length - rf_start {
+                        true -> |record|::layout(@callee_type_bytes[rf_start..rf_start + rf_count]),
+                        false -> missing
+                    },
+                false ->
+                    match rf_start <= scalar_type_bytes.length && rf_count <= scalar_type_bytes.length - rf_start {
+                        true -> |record|::layout(@scalar_type_bytes[rf_start..rf_start + rf_count]),
+                        false -> missing
+                    }
+            };
             match admitted_entry {
                 |publication|::AdmittedEntry::Published { entry } -> {
                     let placement: |abi|::IntegerResult = |abi|::integer_result(entry.target_profile, plan.bytes);
@@ -1791,11 +1798,11 @@ machine select_single_operation(
                                                                                                             callee_functions,
                                                                                                             callee_types, callee_type_bytes,
                                                                                                             operation.call_target_id,
-                                                                                                            si_arg_param_bits[first..first + arg_count]
+                                                                                                            @mutable si_arg_param_bits[first..first + arg_count]
                                                                                                         )) && check_call_args_defined(
                                                                                                             state,
                                                                                                             @arg_values[start..start + arg_count],
-                                                                                                            si_arg_vregs[first..first + arg_count],
+                                                                                                            @mutable si_arg_vregs[first..first + arg_count],
                                                                                                             0
                                                                                                         , b_use_owner, b_defined, b_count_block, b_use_counts) {
                                                                                                         false ->
@@ -2491,11 +2498,12 @@ machine select_block_terminator(
                                                                         true -> {
                                                                             let offset: u64 = fused.new_len - 1;
                                                                             let cmp: |branch_fuse|::InstNode = scratch.branch_nodes[offset];
-                                                                            match cmp.src0 < MAX_TRACKED_VREGS && cmp.src1 < MAX_TRACKED_VREGS {
+                                                                            let patch_idx: u64 = block_start +| offset;
+                                                                            match cmp.src0 < MAX_TRACKED_VREGS && cmp.src1 < MAX_TRACKED_VREGS && patch_idx < si_instructions.length {
                                                                                 true -> {
-                                                                                    si_instructions[block_start + offset].source_left_vreg = (cmp.src0) as u16;
-                                                                                    si_instructions[block_start + offset].source_right_vreg = (cmp.src1) as u16;
-                                                                                    si_instructions[block_start + offset].immediate_value = cmp.imm_value;
+                                                                                    si_instructions[patch_idx].source_left_vreg = (cmp.src0) as u16;
+                                                                                    si_instructions[patch_idx].source_right_vreg = (cmp.src1) as u16;
+                                                                                    si_instructions[patch_idx].immediate_value = cmp.imm_value;
                                                                                 },
                                                                                 false -> {}
                                                                             };

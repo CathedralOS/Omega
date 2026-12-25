@@ -71,11 +71,14 @@ machine discover(
             let function: |ir|::AdmittedFunctionInput = src_functions[index];
             let end: u64 = function.blocks_start +| function.blocks_len;
             rows[index].incoming = rows[index].incoming || function.machine_id == source.entry_machine_id || (rows[index].group as u64) == 0u64;
-            transition {
-                end == 0u64 || end > src_blocks.length -> FOLD_INVALID,
-                (end - 1u64) >= src_blocks.length -> FOLD_INVALID,
-                operation >= (src_blocks[end - 1u64].operations_start as u64) +| (src_blocks[end - 1u64].operations_len as u64) ->
-                    discover(source, src_functions, src_blocks, src_operations, src_arguments, src_bindings, src_evidence_indices, src_evidence_rows, src_scalar_types, rows, index + 1u64, operation),
+            transition end == 0u64 || end > src_blocks.length {
+                true -> FOLD_INVALID,
+                false -> {
+                    let last_block_index: u64 = end -| 1u64;
+                    transition {
+                        last_block_index >= src_blocks.length -> FOLD_INVALID,
+                        operation >= (src_blocks[last_block_index].operations_start as u64) +| (src_blocks[last_block_index].operations_len as u64) ->
+                            discover(source, src_functions, src_blocks, src_operations, src_arguments, src_bindings, src_evidence_indices, src_evidence_rows, src_scalar_types, rows, index + 1u64, operation),
                 operation >= src_operations.length -> FOLD_INVALID,
                 _ -> {
                     let item: |ir|::AdmittedOpInput = src_operations[operation];
@@ -92,6 +95,8 @@ machine discover(
                             }
                         }
                     }
+                }
+            }
                 }
             }
         }

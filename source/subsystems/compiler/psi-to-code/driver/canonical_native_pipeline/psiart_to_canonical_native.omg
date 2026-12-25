@@ -437,12 +437,15 @@ machine emit_inspected_program(
             let ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput] = |dyn|::as_mut_slice(@mutable ad_bufs.ad_fns);
             let ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput] = |dyn|::as_mut_slice(@mutable ad_bufs.ad_blks);
             let ad_ops: @mutable [|abstract_ir|::AdmittedOpInput] = |dyn|::as_mut_slice(@mutable ad_bufs.ad_ops);
-            let res: |driver|::CanonicalNativeResult = emit_inspected_program_with_ad(
-                selected_profile, optimizations, imports, program, parameters, operations, arguments,
-                input_program,
-                ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops,
-                pipeline_workspace, image_output
-            );
+            let res: |driver|::CanonicalNativeResult = match ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
+                false -> failed_bridge(BRIDGE_ERR_INVALID_PSIART, 0, selected_profile),
+                true -> emit_inspected_program_with_ad(
+                    selected_profile, optimizations, imports, program, parameters, operations, arguments,
+                    input_program,
+                    ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops,
+                    pipeline_workspace, image_output
+                )
+            };
             ad_release(move ad_bufs);
             res
         }
@@ -469,6 +472,7 @@ machine emit_inspected_program_with_ad(
     pipeline: @mutable |driver|::CanonicalNativeWorkspace,
     output: @mutable [u8]
 ) -> |driver|::CanonicalNativeResult
+    requires ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
     reaches |vm|::OsPageMemory {
     mutable declarations: |publication|::ExternalImportTable = imports.table;
     transition program.blocks.count <= program.blocks.rows.length && |admission|::complete_imports(
@@ -542,10 +546,13 @@ machine compile_saved_psi_wasm_with_bufs(
                             let ad_fns: @mutable [|abstract_ir|::AdmittedFunctionInput] = |dyn|::as_mut_slice(@mutable ad_bufs.ad_fns);
                             let ad_blks: @mutable [|abstract_ir|::AdmittedBlockInput] = |dyn|::as_mut_slice(@mutable ad_bufs.ad_blks);
                             let ad_ops: @mutable [|abstract_ir|::AdmittedOpInput] = |dyn|::as_mut_slice(@mutable ad_bufs.ad_ops);
-                            let lowered: |admitted_bridge|::BlockTranslationStatus = |admitted_bridge|::lower_input(
-                                request.selected_profile, @mutable scratch.summary, declarations, parameters, operations, arguments,
-                                @mutable workspace.input_program, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops
-                            );
+                            let lowered: |admitted_bridge|::BlockTranslationStatus = match ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_blks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS && ad_fns.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
+                                false -> |admitted_bridge|::BlockTranslationStatus { ok: false, error_code: BRIDGE_ERR_INVALID_PSIART, error_site: 0u64, .. },
+                                true -> |admitted_bridge|::lower_input(
+                                    request.selected_profile, @mutable scratch.summary, declarations, parameters, operations, arguments,
+                                    @mutable workspace.input_program, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops
+                                )
+                            };
                             let res: |driver|::CanonicalNativeResult = match lowered.ok {
                                 false -> failed_bridge(lowered.error_code, lowered.error_site, request.selected_profile),
                                 true -> |driver|::run_wasm_pipeline(@workspace.input_program, @ad_types[..], @ad_bindings[..], @ad_args[..], @ad_ev_idx[..], @ad_ev_rows[..], @ad_fns[..], @ad_blks[..], @ad_ops[..], request.selected_profile, wasm_workspace, image_output)

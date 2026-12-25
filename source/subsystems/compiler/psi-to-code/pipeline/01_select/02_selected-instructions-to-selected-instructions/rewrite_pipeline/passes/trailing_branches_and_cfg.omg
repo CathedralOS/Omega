@@ -452,11 +452,13 @@ machine block_insts_read_vreg(
             let inst: @|selected_ir|::SelectedInstructionEntry = @si_instructions[cursor];
             let is_call_op: bool8 = inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL;
             let span: |selected_ir|::CallArgumentSpan = inst.arguments;
-            let reads_call: bool8 = is_call_op && (!|selected_ir|::contains_arguments(@program.arguments, si_arg_vregs, span) || call_reads(
-                @si_arg_vregs[(span.start as u64)..(span.start as u64) + (span.count as u64)],
-                target_vreg,
-                0
-            ));
+            let arg_start: u64 = span.start as u64;
+            let arg_count: u64 = span.count as u64;
+            let arg_ok: bool8 = |selected_ir|::contains_arguments(@program.arguments, si_arg_vregs, span) && arg_start <= si_arg_vregs.length && arg_count <= si_arg_vregs.length - arg_start;
+            let reads_call: bool8 = is_call_op && match arg_ok {
+                false -> true,
+                true -> call_reads(@si_arg_vregs[arg_start..arg_start + arg_count], target_vreg, 0)
+            };
             let reads_left: bool8 = |operands|::opcode_reads_left_operand(inst.opcode) && (inst.source_left_vreg as u64) == target_vreg;
             let reads_right: bool8 = |operands|::opcode_reads_right_operand(inst.opcode) && (inst.source_right_vreg as u64) == target_vreg;
             transition reads_call || reads_left || reads_right {
@@ -822,8 +824,10 @@ machine build_use_counts_for_range(
                 match op == |selected_ir|::SEL_OP_CALL_DIRECT || op == |selected_ir|::SEL_OP_CALL_EXTERNAL {
                     true -> {
                         let span: |selected_ir|::CallArgumentSpan = inst.arguments;
-                        match |selected_ir|::contains_arguments(@program.arguments, si_arg_vregs, span) {
-                            true -> scan_call_args(@si_arg_vregs[(span.start as u64)..(span.start as u64) + (span.count as u64)], 0u64, counts, uc_inst, uc_term, uc_dirty, uc_mark),
+                        let arg_start: u64 = span.start as u64;
+                        let arg_count: u64 = span.count as u64;
+                        match |selected_ir|::contains_arguments(@program.arguments, si_arg_vregs, span) && arg_start <= si_arg_vregs.length && arg_count <= si_arg_vregs.length - arg_start {
+                            true -> scan_call_args(@si_arg_vregs[arg_start..arg_start + arg_count], 0u64, counts, uc_inst, uc_term, uc_dirty, uc_mark),
                             false -> {
                                 counts.built = false;
                             }

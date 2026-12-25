@@ -893,6 +893,170 @@ machine bt_alloc_7(bt_functions: |dyn|::DynamicBuffer<|abstract_ir|::AbstractFun
     }
 }
 
+machine run_alpha_with_bf_si(
+    workspace: @mutable AlphaNativeWorkspace,
+    ad_types: @[u8],
+    ad_bindings: @[|abstract_ir|::ScalarBinding],
+    ad_args: @[u32],
+    ad_ev_idx: @[u16],
+    ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+    ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @[|abstract_ir|::AdmittedOpInput],
+    bt_functions: @mutable [|abstract_ir|::AbstractFunctionEntry],
+    bt_blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+    bt_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+    bt_operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    bt_arguments: @mutable [u32],
+    bt_bindings: @mutable [|abstract_ir|::ScalarBinding],
+    bt_facts: @mutable [|proof|::AcceptedObligationFactRecord],
+    bt_types: @mutable [u8],
+    sym_buf: @mutable |dyn|::DynamicBuffer<|alpha|::AlphaPackageSymbol>,
+    patch_buf: @mutable |dyn|::DynamicBuffer<|alpha|::AlphaCallPatch>,
+    selections: |selections|::OptimizationSelections,
+    image_output: @mutable [u8],
+    limit: u64,
+    total: u64
+) -> AlphaNativeResult
+    requires limit <= total && total <= workspace.input_program.function_count
+    reaches |vm|::OsPageMemory {
+    match alloc_bounddynbufs() {
+        BoundDynAlloc::Failed -> failed_alpha(STAGE_ALLOCATE, |bound_ir|::ALLOC_REFUSAL_CAPACITY, 0u64),
+        BoundDynAlloc::Ok { bufs as bf_raw } -> {
+            mutable bf_b: BoundDynBufs = move bf_raw;
+            let r: AlphaNativeResult = run_alpha_with_si(
+                workspace,
+                @mutable bf_b,
+                ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops,
+                bt_functions, bt_blocks, bt_terminators, bt_operations, bt_arguments, bt_bindings, bt_facts, bt_types,
+                sym_buf, patch_buf,
+                selections, image_output, limit, total
+            );
+            release_bounddynbufs(move bf_b);
+            r
+        }
+    }
+}
+
+machine run_alpha_with_si(
+    workspace: @mutable AlphaNativeWorkspace,
+    bf_b: @mutable BoundDynBufs,
+    ad_types: @[u8],
+    ad_bindings: @[|abstract_ir|::ScalarBinding],
+    ad_args: @[u32],
+    ad_ev_idx: @[u16],
+    ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+    ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @[|abstract_ir|::AdmittedOpInput],
+    bt_functions: @mutable [|abstract_ir|::AbstractFunctionEntry],
+    bt_blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+    bt_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+    bt_operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    bt_arguments: @mutable [u32],
+    bt_bindings: @mutable [|abstract_ir|::ScalarBinding],
+    bt_facts: @mutable [|proof|::AcceptedObligationFactRecord],
+    bt_types: @mutable [u8],
+    sym_buf: @mutable |dyn|::DynamicBuffer<|alpha|::AlphaPackageSymbol>,
+    patch_buf: @mutable |dyn|::DynamicBuffer<|alpha|::AlphaCallPatch>,
+    selections: |selections|::OptimizationSelections,
+    image_output: @mutable [u8],
+    limit: u64,
+    total: u64
+) -> AlphaNativeResult
+    requires limit <= total && total <= workspace.input_program.function_count
+    reaches |vm|::OsPageMemory {
+    match alloc_selecteddynbufs() {
+        SelectedDynAlloc::Failed -> failed_alpha(STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_CAPACITY, 0u64),
+        SelectedDynAlloc::Ok { bufs as si_raw } -> {
+            mutable si_b: SelectedDynBufs = move si_raw;
+            let sr: AlphaNativeResult = run_alpha_checked_slices(
+                workspace,
+                |dyn|::as_mut_slice::<|bound_ir|::BoundFunctionEntry>(@mutable bf_b.functions),
+                |dyn|::as_mut_slice::<|bound_ir|::ParameterMove>(@mutable bf_b.parameter_moves),
+                |dyn|::as_mut_slice::<|bound_ir|::BoundBlockEntry>(@mutable bf_b.blocks),
+                |dyn|::as_mut_slice::<|bound_ir|::BoundInstructionEntry>(@mutable bf_b.instructions),
+                |dyn|::as_mut_slice::<|bound_ir|::BoundTerminatorEntry>(@mutable bf_b.terminators),
+                |dyn|::as_mut_slice::<|bound_ir|::TrappingInteger>(@mutable bf_b.trapping),
+                |dyn|::as_mut_slice::<|bound_ir|::CallArgument>(@mutable bf_b.arg_rows),
+                |dyn|::as_mut_slice::<|selected_ir|::SelectedFunctionEntry>(@mutable si_b.functions),
+                |dyn|::as_mut_slice::<|selected_ir|::SelectedBlockEntry>(@mutable si_b.blocks),
+                |dyn|::as_mut_slice::<|selected_ir|::SelectedInstructionEntry>(@mutable si_b.instructions),
+                |dyn|::as_mut_slice::<|selected_ir|::SelectedTerminatorEntry>(@mutable si_b.terminators),
+                |dyn|::as_mut_slice::<|selected_ir|::TrappingInteger>(@mutable si_b.trapping),
+                |dyn|::as_mut_slice::<u64>(@mutable si_b.arg_vregs),
+                |dyn|::as_mut_slice::<u16>(@mutable si_b.arg_param_bits),
+                ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops,
+                bt_functions, bt_blocks, bt_terminators, bt_operations, bt_arguments, bt_bindings, bt_facts, bt_types,
+                sym_buf, patch_buf,
+                selections, image_output, limit, total
+            );
+            release_selecteddynbufs(move si_b);
+            sr
+        }
+    }
+}
+
+machine run_alpha_checked_slices(
+    workspace: @mutable AlphaNativeWorkspace,
+    s_bf_fn: @mutable [|bound_ir|::BoundFunctionEntry],
+    s_bf_pm: @mutable [|bound_ir|::ParameterMove],
+    s_bf_bl: @mutable [|bound_ir|::BoundBlockEntry],
+    s_bf_in: @mutable [|bound_ir|::BoundInstructionEntry],
+    s_bf_tm: @mutable [|bound_ir|::BoundTerminatorEntry],
+    s_bf_tr: @mutable [|bound_ir|::TrappingInteger],
+    s_bf_ar: @mutable [|bound_ir|::CallArgument],
+    s_si_fn: @mutable [|selected_ir|::SelectedFunctionEntry],
+    s_si_bl: @mutable [|selected_ir|::SelectedBlockEntry],
+    s_si_in: @mutable [|selected_ir|::SelectedInstructionEntry],
+    s_si_tm: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    s_si_tr: @mutable [|selected_ir|::TrappingInteger],
+    s_si_av: @mutable [u64],
+    s_si_ap: @mutable [u16],
+    ad_types: @[u8],
+    ad_bindings: @[|abstract_ir|::ScalarBinding],
+    ad_args: @[u32],
+    ad_ev_idx: @[u16],
+    ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+    ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @[|abstract_ir|::AdmittedOpInput],
+    bt_functions: @mutable [|abstract_ir|::AbstractFunctionEntry],
+    bt_blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+    bt_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+    bt_operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    bt_arguments: @mutable [u32],
+    bt_bindings: @mutable [|abstract_ir|::ScalarBinding],
+    bt_facts: @mutable [|proof|::AcceptedObligationFactRecord],
+    bt_types: @mutable [u8],
+    sym_buf: @mutable |dyn|::DynamicBuffer<|alpha|::AlphaPackageSymbol>,
+    patch_buf: @mutable |dyn|::DynamicBuffer<|alpha|::AlphaCallPatch>,
+    selections: |selections|::OptimizationSelections,
+    image_output: @mutable [u8],
+    limit: u64,
+    total: u64
+) -> AlphaNativeResult
+    requires limit <= total && total <= workspace.input_program.function_count
+    reaches |vm|::OsPageMemory {
+    transition {
+        !(s_bf_fn.length == |bound_ir|::MAX_BOUND_FUNCTIONS && s_bf_pm.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS && s_bf_bl.length == |bound_ir|::MAX_BOUND_BLOCKS && s_bf_in.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS && s_bf_tm.length == |bound_ir|::MAX_BOUND_BLOCKS && s_bf_tr.length == |bound_ir|::MAX_BOUND_TRAPPING && s_bf_ar.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS) ->
+            failed_alpha(STAGE_ALLOCATE, |bound_ir|::ALLOC_REFUSAL_CAPACITY, 0u64),
+        !(s_si_fn.length == |selected_ir|::MAX_SELECTED_FUNCTIONS && s_si_bl.length == |selected_ir|::MAX_SELECTED_BLOCKS && s_si_in.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS && s_si_tm.length == |selected_ir|::MAX_SELECTED_BLOCKS && s_si_tr.length == |selected_ir|::MAX_SELECTED_TRAPPING && s_si_av.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS && s_si_ap.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS) ->
+            failed_alpha(STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_CAPACITY, 0u64),
+        _ ->
+            compile_alpha_batches(
+                workspace,
+                s_bf_fn, s_bf_pm, s_bf_bl, s_bf_in, s_bf_tm, s_bf_tr, s_bf_ar,
+                s_si_fn, s_si_bl, s_si_in, s_si_tm, s_si_tr, s_si_av, s_si_ap,
+                ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops,
+                bt_functions, bt_blocks, bt_terminators, bt_operations, bt_arguments, bt_bindings, bt_facts, bt_types,
+                |dyn|::as_mut_slice::<|alpha|::AlphaPackageSymbol>(sym_buf),
+                |dyn|::as_mut_slice::<|alpha|::AlphaCallPatch>(patch_buf),
+                selections, image_output, 0u64, limit, total, total
+            )
+    }
+}
+
 machine compile_alpha_batches(
     workspace: @mutable AlphaNativeWorkspace,
     bf_functions: @mutable [|bound_ir|::BoundFunctionEntry],
@@ -1200,54 +1364,13 @@ machine compile_psiart_v4_to_alpha_with_bufs(
                                                 |dyn|::GrowOutcome::Ok { buffer as patch_ok } -> {
                                                     mutable sym_buf: |dyn|::DynamicBuffer<|alpha|::AlphaPackageSymbol> = move sym_ok;
                                                     mutable patch_buf: |dyn|::DynamicBuffer<|alpha|::AlphaCallPatch> = move patch_ok;
-                                                    let alpha_res: AlphaNativeResult = match alloc_bounddynbufs() {
-                                                        BoundDynAlloc::Failed -> failed_alpha(STAGE_ALLOCATE, |bound_ir|::ALLOC_REFUSAL_CAPACITY, 0u64),
-                                                        BoundDynAlloc::Ok { bufs as bf_raw } -> {
-                                                            mutable bf_b: BoundDynBufs = move bf_raw;
-                                                            let s_bf_fn: @mutable [|bound_ir|::BoundFunctionEntry] = |dyn|::as_mut_slice::<|bound_ir|::BoundFunctionEntry>(@mutable bf_b.functions);
-                                                            let s_bf_pm: @mutable [|bound_ir|::ParameterMove] = |dyn|::as_mut_slice::<|bound_ir|::ParameterMove>(@mutable bf_b.parameter_moves);
-                                                            let s_bf_bl: @mutable [|bound_ir|::BoundBlockEntry] = |dyn|::as_mut_slice::<|bound_ir|::BoundBlockEntry>(@mutable bf_b.blocks);
-                                                            let s_bf_in: @mutable [|bound_ir|::BoundInstructionEntry] = |dyn|::as_mut_slice::<|bound_ir|::BoundInstructionEntry>(@mutable bf_b.instructions);
-                                                            let s_bf_tm: @mutable [|bound_ir|::BoundTerminatorEntry] = |dyn|::as_mut_slice::<|bound_ir|::BoundTerminatorEntry>(@mutable bf_b.terminators);
-                                                            let s_bf_tr: @mutable [|bound_ir|::TrappingInteger] = |dyn|::as_mut_slice::<|bound_ir|::TrappingInteger>(@mutable bf_b.trapping);
-                                                            let s_bf_ar: @mutable [|bound_ir|::CallArgument] = |dyn|::as_mut_slice::<|bound_ir|::CallArgument>(@mutable bf_b.arg_rows);
-                                                            let r: AlphaNativeResult = match s_bf_fn.length == |bound_ir|::MAX_BOUND_FUNCTIONS && s_bf_pm.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS && s_bf_bl.length == |bound_ir|::MAX_BOUND_BLOCKS && s_bf_in.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS && s_bf_tm.length == |bound_ir|::MAX_BOUND_BLOCKS && s_bf_tr.length == |bound_ir|::MAX_BOUND_TRAPPING && s_bf_ar.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
-                                                                false -> failed_alpha(STAGE_ALLOCATE, |bound_ir|::ALLOC_REFUSAL_CAPACITY, 0u64),
-                                                                true -> match alloc_selecteddynbufs() {
-                                                                    SelectedDynAlloc::Failed -> failed_alpha(STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_CAPACITY, 0u64),
-                                                                    SelectedDynAlloc::Ok { bufs as si_raw } -> {
-                                                                        mutable si_b: SelectedDynBufs = move si_raw;
-                    let s_si_fn: @mutable [|selected_ir|::SelectedFunctionEntry] = |dyn|::as_mut_slice::<|selected_ir|::SelectedFunctionEntry>(@mutable si_b.functions);
-                    let s_si_bl: @mutable [|selected_ir|::SelectedBlockEntry] = |dyn|::as_mut_slice::<|selected_ir|::SelectedBlockEntry>(@mutable si_b.blocks);
-                    let s_si_in: @mutable [|selected_ir|::SelectedInstructionEntry] = |dyn|::as_mut_slice::<|selected_ir|::SelectedInstructionEntry>(@mutable si_b.instructions);
-                    let s_si_tm: @mutable [|selected_ir|::SelectedTerminatorEntry] = |dyn|::as_mut_slice::<|selected_ir|::SelectedTerminatorEntry>(@mutable si_b.terminators);
-                    let s_si_tr: @mutable [|selected_ir|::TrappingInteger] = |dyn|::as_mut_slice::<|selected_ir|::TrappingInteger>(@mutable si_b.trapping);
-                    let s_si_av: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable si_b.arg_vregs);
-                    let s_si_ap: @mutable [u16] = |dyn|::as_mut_slice::<u16>(@mutable si_b.arg_param_bits);
-                                                                        let sr: AlphaNativeResult = match s_si_fn.length == |selected_ir|::MAX_SELECTED_FUNCTIONS && s_si_bl.length == |selected_ir|::MAX_SELECTED_BLOCKS && s_si_in.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS && s_si_tm.length == |selected_ir|::MAX_SELECTED_BLOCKS && s_si_tr.length == |selected_ir|::MAX_SELECTED_TRAPPING && s_si_av.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS && s_si_ap.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
-                                                                            false -> failed_alpha(STAGE_SELECT, |selected_ir|::SELECT_REFUSAL_CAPACITY, 0u64),
-                                                                            true -> compile_alpha_batches(workspace, s_bf_fn, s_bf_pm, s_bf_bl, s_bf_in, s_bf_tm, s_bf_tr, s_bf_ar, s_si_fn, s_si_bl, s_si_in, s_si_tm, s_si_tr, s_si_av, s_si_ap,
+                                                    let alpha_res: AlphaNativeResult = run_alpha_with_bf_si(
+                                                        workspace,
                                                         @ad_types[..], @ad_bindings[..], @ad_args[..], @ad_ev_idx[..], @ad_ev_rows[..], @ad_fns[..], @ad_blks[..], @ad_ops[..],
                                                         bt_functions, bt_blocks, bt_terminators, bt_operations, bt_arguments, bt_bindings, bt_facts, bt_types,
-                                                        |dyn|::as_mut_slice::<|alpha|::AlphaPackageSymbol>(@mutable sym_buf),
-                                                        |dyn|::as_mut_slice::<|alpha|::AlphaCallPatch>(@mutable patch_buf),
-                                                        selections,
-                                                        image_output,
-                                                        0u64,
-                                                        limit,
-                                                        total,
-                                                        total
-                                                    )
-                                                                        };
-                                                                        release_selecteddynbufs(move si_b);
-                                                                        sr
-                                                                    }
-                                                                }
-                                                            };
-                                                            release_bounddynbufs(move bf_b);
-                                                            r
-                                                        }
-                                                    };
+                                                        @mutable sym_buf, @mutable patch_buf,
+                                                        selections, image_output, limit, total
+                                                    );
                                                     |dyn|::release::<|alpha|::AlphaCallPatch>(move patch_buf);
                                                     |dyn|::release::<|alpha|::AlphaPackageSymbol>(move sym_buf);
                                                     alpha_res

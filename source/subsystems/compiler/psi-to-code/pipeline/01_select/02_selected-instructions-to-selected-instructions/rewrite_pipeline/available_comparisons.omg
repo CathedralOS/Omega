@@ -423,7 +423,7 @@ machine solve(
                         slot > targets.length || (arms as u64) > targets.length - slot || arms > 2 -> false,
                         _ -> {
                             mutable output: Condition = a_input[local];
-                            transfer(state, a_defs, si_instructions[first..first + len], 0, local, @mutable output, false);
+                            transfer(state, a_defs, @mutable si_instructions[first..first + len], 0, local, @mutable output, false);
                             transition {
                                 arms >= 1 && slot < targets.length && !offer(state, a_reached, a_input, a_queue, targets[slot] as u64, spans.length, @output) -> false,
                                 arms == 2 && slot + 1 < targets.length && !offer(state, a_reached, a_input, a_queue, targets[slot + 1] as u64, spans.length, @output) -> false,
@@ -483,7 +483,7 @@ machine visit_blocks(
                         },
                         true -> {
                             mutable facts: Condition = a_input[local];
-                            transfer(state, a_defs, si_instructions[first..first + len], 0, local, @mutable facts, true);
+                            transfer(state, a_defs, @mutable si_instructions[first..first + len], 0, local, @mutable facts, true);
                         }
                     };
                     visit_blocks(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, start, count, state, a_defs, a_reached, a_input, local + 1, publish)

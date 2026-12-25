@@ -1045,10 +1045,10 @@ machine batch_end(
                             start,
                             cursor + 1u64,
                             limit,
-                            used_blocks + fn_blocks,
-                            used_ops + usage.ops,
-                            used_bindings + usage.bindings,
-                            used_args + usage.args,
+                            used_blocks +| fn_blocks,
+                            used_ops +| usage.ops,
+                            used_bindings +| usage.bindings,
+                            used_args +| usage.args,
                             fn_count + 1u64
                         ),
                     false ->
@@ -1431,7 +1431,85 @@ machine compile_batches_dynamic(
             },
         CanonicalEmitAllocOutcome::Ok { buffers as raw_bufs } -> {
             mutable bufs: CanonicalEmitBuffers = move raw_bufs;
-            mutable result: CanonicalNativeResult = match alloc_bounddynbufs() {
+            mutable result: CanonicalNativeResult = run_with_canonical_emit_bufs(
+                input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops,
+                selected_profile, selections, workspace,
+                si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits,
+                bt_functions, bt_blocks, bt_terminators, bt_operations, bt_arguments, bt_bindings, bt_facts, bt_types,
+                @mutable bufs,
+                image_output, first, limit, front, instructions, registers, frames, remaining
+            );
+            // Alpha emits a tape. The other register targets must produce
+            // a checked executable containing the final, relocated text.
+            match result.admitted && selected_profile != |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP && (result.target_profile != selected_profile
+                    || !verify_native_executable(result, |dyn|::as_slice::<u8>(@bufs.text_bytes), @image_output[..])) {
+                true -> {
+                    workspace.completed = AllocationSummary { .. };
+                    result = CanonicalNativeResult {
+                        failed_stage: STAGE_EMIT,
+                        status_code: |stage04_emit|::EMIT_REFUSAL_IMAGE_EMISSION,
+                        entry_machine_id: input.entry_machine_id,
+                        machine_count: input.function_count,
+                        target_profile: selected_profile,
+                        ..
+                    };
+                },
+                false -> {}
+            };
+            release_canonical_emit_buffers(move bufs);
+            result
+        }
+    }
+}
+
+machine run_with_canonical_emit_bufs(
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    ad_types: @[u8],
+    ad_bindings: @[|abstract_ir|::ScalarBinding],
+    ad_args: @[u32],
+    ad_ev_idx: @[u16],
+    ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+    ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @[|abstract_ir|::AdmittedOpInput],
+    selected_profile: u8,
+    selections: |selections|::OptimizationSelections,
+    workspace: @mutable CanonicalNativeWorkspace,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
+    bt_functions: @mutable [|abstract_ir|::AbstractFunctionEntry],
+    bt_blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+    bt_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+    bt_operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    bt_arguments: @mutable [u32],
+    bt_bindings: @mutable [|abstract_ir|::ScalarBinding],
+    bt_facts: @mutable [|proof|::AcceptedObligationFactRecord],
+    bt_types: @mutable [u8],
+    bufs: @mutable CanonicalEmitBuffers,
+    image_output: @mutable [u8],
+    first: u64,
+    limit: u64,
+    front: |front_half|::FrontHalfPipelineResult,
+    instructions: u64,
+    registers: u64,
+    frames: u64,
+    remaining: u64
+) -> CanonicalNativeResult
+    requires first <= limit && limit <= input.function_count
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    reaches |vm|::OsPageMemory {
+    match alloc_bounddynbufs() {
         BoundDynAlloc::Failed -> CanonicalNativeResult {
             admitted: false,
             failed_stage: STAGE_ALLOCATE,
@@ -1441,22 +1519,148 @@ machine compile_batches_dynamic(
         },
         BoundDynAlloc::Ok { bufs as bf_raw } -> {
             mutable bf_b: BoundDynBufs = move bf_raw;
-            let s_bf_fn: @mutable [|bound_ir|::BoundFunctionEntry] = |dyn|::as_mut_slice::<|bound_ir|::BoundFunctionEntry>(@mutable bf_b.functions);
-            let s_bf_pm: @mutable [|bound_ir|::ParameterMove] = |dyn|::as_mut_slice::<|bound_ir|::ParameterMove>(@mutable bf_b.parameter_moves);
-            let s_bf_bl: @mutable [|bound_ir|::BoundBlockEntry] = |dyn|::as_mut_slice::<|bound_ir|::BoundBlockEntry>(@mutable bf_b.blocks);
-            let s_bf_in: @mutable [|bound_ir|::BoundInstructionEntry] = |dyn|::as_mut_slice::<|bound_ir|::BoundInstructionEntry>(@mutable bf_b.instructions);
-            let s_bf_tm: @mutable [|bound_ir|::BoundTerminatorEntry] = |dyn|::as_mut_slice::<|bound_ir|::BoundTerminatorEntry>(@mutable bf_b.terminators);
-            let s_bf_tr: @mutable [|bound_ir|::TrappingInteger] = |dyn|::as_mut_slice::<|bound_ir|::TrappingInteger>(@mutable bf_b.trapping);
-            let s_bf_ar: @mutable [|bound_ir|::CallArgument] = |dyn|::as_mut_slice::<|bound_ir|::CallArgument>(@mutable bf_b.arg_rows);
-            let r: CanonicalNativeResult = match s_bf_fn.length == |bound_ir|::MAX_BOUND_FUNCTIONS && s_bf_pm.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS && s_bf_bl.length == |bound_ir|::MAX_BOUND_BLOCKS && s_bf_in.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS && s_bf_tm.length == |bound_ir|::MAX_BOUND_BLOCKS && s_bf_tr.length == |bound_ir|::MAX_BOUND_TRAPPING && s_bf_ar.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
-                false -> CanonicalNativeResult {
-                    admitted: false,
-                    failed_stage: STAGE_ALLOCATE,
-                    status_code: |bound_ir|::ALLOC_REFUSAL_CAPACITY,
-                    target_profile: selected_profile,
-                    ..
-                },
-                true -> compile_batches(
+            let r: CanonicalNativeResult = call_compile_batches_checked(
+                input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops,
+                selected_profile, selections, workspace,
+                si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits,
+                bt_functions, bt_blocks, bt_terminators, bt_operations, bt_arguments, bt_bindings, bt_facts, bt_types,
+                @mutable bf_b, bufs,
+                image_output, first, limit, front, instructions, registers, frames, remaining
+            );
+            release_bounddynbufs(move bf_b);
+            r
+        }
+    }
+}
+
+machine call_compile_batches_checked(
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    ad_types: @[u8],
+    ad_bindings: @[|abstract_ir|::ScalarBinding],
+    ad_args: @[u32],
+    ad_ev_idx: @[u16],
+    ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+    ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @[|abstract_ir|::AdmittedOpInput],
+    selected_profile: u8,
+    selections: |selections|::OptimizationSelections,
+    workspace: @mutable CanonicalNativeWorkspace,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
+    bt_functions: @mutable [|abstract_ir|::AbstractFunctionEntry],
+    bt_blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+    bt_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+    bt_operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    bt_arguments: @mutable [u32],
+    bt_bindings: @mutable [|abstract_ir|::ScalarBinding],
+    bt_facts: @mutable [|proof|::AcceptedObligationFactRecord],
+    bt_types: @mutable [u8],
+    bf_b: @mutable BoundDynBufs,
+    bufs: @mutable CanonicalEmitBuffers,
+    image_output: @mutable [u8],
+    first: u64,
+    limit: u64,
+    front: |front_half|::FrontHalfPipelineResult,
+    instructions: u64,
+    registers: u64,
+    frames: u64,
+    remaining: u64
+) -> CanonicalNativeResult
+    requires first <= limit && limit <= input.function_count
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    reaches |vm|::OsPageMemory {
+    let s_bf_fn: @mutable [|bound_ir|::BoundFunctionEntry] = |dyn|::as_mut_slice::<|bound_ir|::BoundFunctionEntry>(@mutable bf_b.functions);
+    let s_bf_pm: @mutable [|bound_ir|::ParameterMove] = |dyn|::as_mut_slice::<|bound_ir|::ParameterMove>(@mutable bf_b.parameter_moves);
+    let s_bf_bl: @mutable [|bound_ir|::BoundBlockEntry] = |dyn|::as_mut_slice::<|bound_ir|::BoundBlockEntry>(@mutable bf_b.blocks);
+    let s_bf_in: @mutable [|bound_ir|::BoundInstructionEntry] = |dyn|::as_mut_slice::<|bound_ir|::BoundInstructionEntry>(@mutable bf_b.instructions);
+    let s_bf_tm: @mutable [|bound_ir|::BoundTerminatorEntry] = |dyn|::as_mut_slice::<|bound_ir|::BoundTerminatorEntry>(@mutable bf_b.terminators);
+    let s_bf_tr: @mutable [|bound_ir|::TrappingInteger] = |dyn|::as_mut_slice::<|bound_ir|::TrappingInteger>(@mutable bf_b.trapping);
+    let s_bf_ar: @mutable [|bound_ir|::CallArgument] = |dyn|::as_mut_slice::<|bound_ir|::CallArgument>(@mutable bf_b.arg_rows);
+    call_compile_batches_checked_inner(
+        input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops,
+        selected_profile, selections, workspace,
+        s_bf_fn, s_bf_pm, s_bf_bl, s_bf_in, s_bf_tm, s_bf_tr, s_bf_ar,
+        si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits,
+        bt_functions, bt_blocks, bt_terminators, bt_operations, bt_arguments, bt_bindings, bt_facts, bt_types,
+        bufs, image_output, first, limit, front, instructions, registers, frames, remaining
+    )
+}
+
+machine call_compile_batches_checked_inner(
+    input: @|abstract_ir|::AdmittedNativeInputProgram,
+    ad_types: @[u8],
+    ad_bindings: @[|abstract_ir|::ScalarBinding],
+    ad_args: @[u32],
+    ad_ev_idx: @[u16],
+    ad_ev_rows: @[|abstract_ir|::IntegerEvidence],
+    ad_fns: @[|abstract_ir|::AdmittedFunctionInput],
+    ad_blks: @[|abstract_ir|::AdmittedBlockInput],
+    ad_ops: @[|abstract_ir|::AdmittedOpInput],
+    selected_profile: u8,
+    selections: |selections|::OptimizationSelections,
+    workspace: @mutable CanonicalNativeWorkspace,
+    s_bf_fn: @mutable [|bound_ir|::BoundFunctionEntry],
+    s_bf_pm: @mutable [|bound_ir|::ParameterMove],
+    s_bf_bl: @mutable [|bound_ir|::BoundBlockEntry],
+    s_bf_in: @mutable [|bound_ir|::BoundInstructionEntry],
+    s_bf_tm: @mutable [|bound_ir|::BoundTerminatorEntry],
+    s_bf_tr: @mutable [|bound_ir|::TrappingInteger],
+    s_bf_ar: @mutable [|bound_ir|::CallArgument],
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
+    bt_functions: @mutable [|abstract_ir|::AbstractFunctionEntry],
+    bt_blocks: @mutable [|abstract_ir|::AbstractBlockEntry],
+    bt_terminators: @mutable [|abstract_ir|::AbstractTerminatorEntry],
+    bt_operations: @mutable [|abstract_ir|::AbstractOperationEntry],
+    bt_arguments: @mutable [u32],
+    bt_bindings: @mutable [|abstract_ir|::ScalarBinding],
+    bt_facts: @mutable [|proof|::AcceptedObligationFactRecord],
+    bt_types: @mutable [u8],
+    bufs: @mutable CanonicalEmitBuffers,
+    image_output: @mutable [u8],
+    first: u64,
+    limit: u64,
+    front: |front_half|::FrontHalfPipelineResult,
+    instructions: u64,
+    registers: u64,
+    frames: u64,
+    remaining: u64
+) -> CanonicalNativeResult
+    requires first <= limit && limit <= input.function_count
+    requires si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+    requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+    requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+    reaches |vm|::OsPageMemory {
+    transition s_bf_fn.length == |bound_ir|::MAX_BOUND_FUNCTIONS && s_bf_pm.length == |bound_ir|::MAX_BOUND_FUNCTIONS * |bound_ir|::MAX_PARAMETERS && s_bf_bl.length == |bound_ir|::MAX_BOUND_BLOCKS && s_bf_in.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS && s_bf_tm.length == |bound_ir|::MAX_BOUND_BLOCKS && s_bf_tr.length == |bound_ir|::MAX_BOUND_TRAPPING && s_bf_ar.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
+        false -> CanonicalNativeResult {
+            admitted: false,
+            failed_stage: STAGE_ALLOCATE,
+            status_code: |bound_ir|::ALLOC_REFUSAL_CAPACITY,
+            target_profile: selected_profile,
+            ..
+        },
+        true -> compile_batches(
                 input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops,
                 selected_profile,
                 selections,
@@ -1489,32 +1693,6 @@ machine compile_batches_dynamic(
                 frames,
                 remaining
             )
-
-            };
-            release_bounddynbufs(move bf_b);
-            r
-        }
-    };
-            // Alpha emits a tape. The other register targets must produce
-            // a checked executable containing the final, relocated text.
-            match result.admitted && selected_profile != |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP && (result.target_profile != selected_profile
-                    || !verify_native_executable(result, |dyn|::as_slice::<u8>(@bufs.text_bytes), @image_output[..])) {
-                true -> {
-                    workspace.completed = AllocationSummary { .. };
-                    result = CanonicalNativeResult {
-                        failed_stage: STAGE_EMIT,
-                        status_code: |stage04_emit|::EMIT_REFUSAL_IMAGE_EMISSION,
-                        entry_machine_id: input.entry_machine_id,
-                        machine_count: input.function_count,
-                        target_profile: selected_profile,
-                        ..
-                    };
-                },
-                false -> {}
-            };
-            release_canonical_emit_buffers(move bufs);
-            result
-        }
     }
 }
 
