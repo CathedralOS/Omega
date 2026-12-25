@@ -3,6 +3,7 @@
 
 use abstraction.omg;
 use declarations_and_search.omg as ds;
+use search.omg;
 
 // ---------------------------------------------------------------------------
 // Section 4: Finite-sum equality rules (`finite_sum.rs`) & product identity
@@ -326,7 +327,7 @@ machine prove_same_constructor_single_case(
             },
         true -> {
             mutable empty_licenses: [|ds|::OperationLicense; 1];
-            let left_member: |ds|::EqualitySearchResult = |ds|::run_search_equality_local(
+            let left_member: |ds|::EqualitySearchResult = |search|::run_search_equality_local(
                 nodes,
                 left_bit.next_len,
                 boolean_carrier,
@@ -358,7 +359,7 @@ machine prove_same_constructor_single_case(
                                 met_term: |abstraction|::NO_TERM
                             },
                         true -> {
-                            let right_member: |ds|::EqualitySearchResult = |ds|::run_search_equality_local(
+                            let right_member: |ds|::EqualitySearchResult = |search|::run_search_equality_local(
                                 nodes,
                                 right_bit.next_len,
                                 boolean_carrier,
@@ -581,7 +582,7 @@ machine prove_case_test_bits_step(
                             },
                         true -> {
                             mutable empty_licenses: [|ds|::OperationLicense; 1];
-                            let bit_proved: |ds|::EqualitySearchResult = |ds|::run_search_equality_local(
+                            let bit_proved: |ds|::EqualitySearchResult = |search|::run_search_equality_local(
                                 nodes,
                                 right_bit.next_len,
                                 boolean_carrier,

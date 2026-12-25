@@ -7,6 +7,7 @@ use rearrangement.omg;
 use declarations_and_search.omg as equality_core;
 use finite_sum.omg;
 use product_identity.omg as product_id;
+use search.omg;
 use equality.omg as eq_ep;
 
 public trait DeclarationsAndSearchTests {
@@ -827,8 +828,8 @@ public machine test_plug_occurs_order_first_rewrite_and_quantified_instances()
     nodes[9u64] = make_lambda_node(5u64, 8u64);
 
     // Proper subterm check (`occurs`).
-    assert_true(|equality_core|::occurs_proper_subterm(@nodes[..], 10u64, 1u64, 3u64));
-    assert_true(!|equality_core|::occurs_proper_subterm(@nodes[..], 10u64, 1u64, 1u64));
+    assert_true(|search|::occurs_proper_subterm(@nodes[..], 10u64, 1u64, 3u64));
+    assert_true(!|search|::occurs_proper_subterm(@nodes[..], 10u64, 1u64, 1u64));
 
     mutable order_stack: [|equality_core|::OrderPair; 64];
     mutable rw_stack: [|equality_core|::RewriteWalkFrame; 64];
@@ -836,14 +837,14 @@ public machine test_plug_occurs_order_first_rewrite_and_quantified_instances()
     mutable eq_stack: [|abstraction|::EqPair; 64];
 
     // Term size and total lexicographic order (`larger`).
-    assert_true(|equality_core|::is_larger_term_slice(@nodes[..], 10u64, 3u64, 1u64, @mutable order_stack[..]));
-    assert_true(|equality_core|::is_larger_term_slice(@nodes[..], 10u64, 2u64, 1u64, @mutable order_stack[..]));
-    assert_true(!|equality_core|::is_larger_term_slice(@nodes[..], 10u64, 1u64, 2u64, @mutable order_stack[..]));
+    assert_true(|search|::is_larger_term_slice(@nodes[..], 10u64, 3u64, 1u64, @mutable order_stack[..]));
+    assert_true(|search|::is_larger_term_slice(@nodes[..], 10u64, 2u64, 1u64, @mutable order_stack[..]));
+    assert_true(!|search|::is_larger_term_slice(@nodes[..], 10u64, 1u64, 2u64, @mutable order_stack[..]));
 
     // `find_first_rewrite_slice` matches outside binders (`f(a)`) and skips inside lambda body (`lam Two. f(a)`).
     let rules: [|equality_core|::EqualityRule; 1] = [|equality_core|::EqualityRule { carrier: 5u64, from_term: 1u64, to_term: 2u64, proof_id: 1u64 }];
     mutable slots_out: [u8; 8];
-    let matched_outside: |equality_core|::RewriteMatch = |equality_core|::find_first_rewrite_slice(
+    let matched_outside: |equality_core|::RewriteMatch = |search|::find_first_rewrite_slice(
         @nodes[..],
         10u64,
         @rules[..],
@@ -855,7 +856,7 @@ public machine test_plug_occurs_order_first_rewrite_and_quantified_instances()
     assert_true(matched_outside.found && matched_outside.slot_count == 1u64 && slots_out[0u64] == 1u8);
 
     mutable skipped_slots: [u8; 8];
-    let skipped_under_binder: |equality_core|::RewriteMatch = |equality_core|::find_first_rewrite_slice(
+    let skipped_under_binder: |equality_core|::RewriteMatch = |search|::find_first_rewrite_slice(
         @nodes[..],
         10u64,
         @rules[..],
@@ -867,7 +868,7 @@ public machine test_plug_occurs_order_first_rewrite_and_quantified_instances()
     assert_true(!skipped_under_binder.found);
 
     // `apply_slot_rewrite_slice` rewrites `f(a)` at slot [1] to `f(b)`.
-    let rewritten: |abstraction|::ArenaWriteResult = |equality_core|::apply_slot_rewrite_slice(
+    let rewritten: |abstraction|::ArenaWriteResult = |search|::apply_slot_rewrite_slice(
         @mutable nodes[..],
         10u64,
         3u64,
@@ -886,7 +887,7 @@ public machine test_plug_occurs_order_first_rewrite_and_quantified_instances()
     ];
     let quantified: [|equality_core|::QuantifiedCitation; 1] = [|equality_core|::QuantifiedCitation { proof_handle: 0u64, domain_type: 5u64, codomain_is_pi: false, codomain_domain_type: |abstraction|::NO_TERM }];
     mutable instances_out: [u64; 8];
-    let inst_res: |equality_core|::InstantiationResult = |equality_core|::instantiate_quantified_citations(
+    let inst_res: |equality_core|::InstantiationResult = |search|::instantiate_quantified_citations(
         @mutable nodes[..],
         rewritten.next_len,
         @subterms[..],
@@ -973,7 +974,7 @@ public machine test_bounded_congruence_transitivity_ac_search_and_completion()
     mutable order_stack: [|equality_core|::OrderPair; 64];
 
     // 1. Bidirectional transitivity + congruence under lambda binder: lam Two. f(a) == lam Two. f(d).
-    let under_binder: |equality_core|::EqualitySearchResult = |equality_core|::search_equality_bounded_slice(
+    let under_binder: |equality_core|::EqualitySearchResult = |search|::search_equality_bounded_slice(
         @mutable nodes[..],
         15u64,
         5u64,
@@ -997,7 +998,7 @@ public machine test_bounded_congruence_transitivity_ac_search_and_completion()
 
     // 2. Non-embedding filter handles `a = add(a, zero)` without infinite self-expansion.
     let self_embed_rules: [|equality_core|::EqualityRule; 1] = [|equality_core|::EqualityRule { carrier: 5u64, from_term: 1u64, to_term: 14u64, proof_id: 10u64 }];
-    let proved_unit: |equality_core|::EqualitySearchResult = |equality_core|::search_equality_bounded_slice(
+    let proved_unit: |equality_core|::EqualitySearchResult = |search|::search_equality_bounded_slice(
         @mutable nodes[..],
         under_binder.next_node_count,
         5u64,
@@ -1020,7 +1021,7 @@ public machine test_bounded_congruence_transitivity_ac_search_and_completion()
     assert_true(proved_unit.status == |equality_core|::SEARCH_STATUS_PROVED);
 
     // 3. Budget exhaustion triggers SEARCH_STATUS_BUDGET with BUDGET_LIMIT_SEARCH_STEPS.
-    let budget_hit: |equality_core|::EqualitySearchResult = |equality_core|::search_equality_bounded_slice(
+    let budget_hit: |equality_core|::EqualitySearchResult = |search|::search_equality_bounded_slice(
         @mutable nodes[..],
         proved_unit.next_node_count,
         5u64,
@@ -1044,7 +1045,7 @@ public machine test_bounded_congruence_transitivity_ac_search_and_completion()
     assert_true(budget_hit.budget_limit.kind == |equality_core|::BUDGET_LIMIT_SEARCH_STEPS);
 
     // 4. Ground Knuth-Bendix completion proves `f(a) == f(d)` from chain rules.
-    let completed: |equality_core|::EqualitySearchResult = |equality_core|::complete_equality_bounded_slice(
+    let completed: |equality_core|::EqualitySearchResult = |search|::complete_equality_bounded_slice(
         @mutable nodes[..],
         budget_hit.next_node_count,
         5u64,
@@ -1084,7 +1085,7 @@ public machine test_bounded_congruence_transitivity_ac_search_and_completion()
             nodes[base_index + 7u64] = make_apply_node(base_index + 6u64, base_index + 5u64);
 
             let ac_licenses: [|equality_core|::OperationLicense; 1] = [|equality_core|::OperationLicense { operation: 10u64, carrier: 5u64, has_associates: true, associates_law: 0u64, left_nested_first: true, has_commutes: true, commutes_law: 0u64 }];
-            let ac_proved: |equality_core|::EqualitySearchResult = |equality_core|::search_equality_bounded_slice(
+            let ac_proved: |equality_core|::EqualitySearchResult = |search|::search_equality_bounded_slice(
                 @mutable nodes[..],
                 base_index + 8u64,
                 5u64,
@@ -1121,7 +1122,7 @@ public machine test_bounded_congruence_transitivity_ac_search_and_completion()
                     let cmp_citations: [|equality_core|::EqualityRule; 1] = [|equality_core|::EqualityRule { carrier: 5u64, from_term: bridge_base + 3u64, to_term: bridge_base + 1u64, proof_id: 99u64 }];
                     let comparisons: [|equality_core|::IntegerComparisonSpec; 1] = [|equality_core|::IntegerComparisonSpec { integer_type: make_int_scalar(true, 64u64, false), left_term: 1u64, right_term: 2u64, applied_term: bridge_base + 3u64 }];
                     mutable bridged_out: [|equality_core|::EqualityRule; 8];
-                    let bridged: |equality_core|::IntegerBridgeResult = |equality_core|::collect_integer_bridge_rules(
+                    let bridged: |equality_core|::IntegerBridgeResult = |search|::collect_integer_bridge_rules(
                         @mutable nodes[..],
                         bridge_base + 4u64,
                         5u64,
@@ -1419,7 +1420,7 @@ public machine test_licensed_multi_attempt_and_expansion_budget()
 
     // 1. With index_expansion_terms = 2, expanding mul over add (3 summands) hits BUDGET_LIMIT_INDEX_EXPANSION_TERMS.
     let dist_mul_over_add: [|rearrangement|::DistributionLaw; 1] = [|rearrangement|::DistributionLaw { outer_op: 1u64, inner_op: 0u64, from_left: true, product_first: true }];
-    let over_budget: |equality_core|::EqualitySearchResult = |equality_core|::prove_equality_licensed_slice(
+    let over_budget: |equality_core|::EqualitySearchResult = |search|::prove_equality_licensed_slice(
         @mutable nodes[..],
         16u64,
         0u64,
@@ -1444,7 +1445,7 @@ public machine test_licensed_multi_attempt_and_expansion_budget()
 
     // 2. Irrelevant distribution (outer_op = unused_op = 7) is skipped cleanly and returns NO_PROOF.
     let dist_unused: [|rearrangement|::DistributionLaw; 1] = [|rearrangement|::DistributionLaw { outer_op: 7u64, inner_op: 0u64, from_left: true, product_first: true }];
-    let skipped_res: |equality_core|::EqualitySearchResult = |equality_core|::prove_equality_licensed_slice(
+    let skipped_res: |equality_core|::EqualitySearchResult = |search|::prove_equality_licensed_slice(
         @mutable nodes[..],
         over_budget.next_node_count,
         0u64,

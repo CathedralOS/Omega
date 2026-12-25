@@ -5,6 +5,7 @@
 use abstraction.omg;
 use declarations_and_search.omg as ds;
 use finite_sum.omg as fs;
+use search.omg;
 
 // ---------------------------------------------------------------------------
 // Record product identity decomposition & quotient soundness fallback
@@ -348,7 +349,7 @@ machine prove_product_field_step(
                                         next_proof_steps: proof_steps_total
                                     },
                                 true -> {
-                                    let direct: |ds|::EqualitySearchResult = |ds|::run_search_equality_local(
+                                    let direct: |ds|::EqualitySearchResult = |search|::run_search_equality_local(
                                         nodes,
                                         right_field.next_len,
                                         0u64,
@@ -596,7 +597,7 @@ public machine prove_identity_with_decomposition_slice(
     requires sum_count <= sums.length
     requires total_sum_case_count <= sum_cases.length
     ensures result.next_node_count <= nodes.length {
-    let direct: |ds|::EqualitySearchResult = |ds|::run_search_equality_local(
+    let direct: |ds|::EqualitySearchResult = |search|::run_search_equality_local(
         nodes,
         node_count,
         carrier_term,
