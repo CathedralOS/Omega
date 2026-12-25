@@ -930,3 +930,163 @@ public machine test_unbounded_requirement_table_and_visited_handle_set_slices()
         }
     }
 }
+
+public machine test_prepare_external_providers_indexed_and_fail_closed_capacity()
+    satisfies Stage05SupplyPackagesAndProvidersTests::run
+    crashes? Trap {
+    // 1. select_native_provider fails closed with err_capacity() instead of silently dropping.
+    let zs: |pkg|::SymbolKey = |pkg|::sym_key(0u32, 0u32);
+    mutable tiny_sel: [|pkg|::SymbolKey; 1] = [zs];
+    mutable tiny_sel_count: u64 = 0u64;
+    let m0: |prov|::NativeProviderMachine = base_native_machine(|pkg|::sym_key(100u32, 1u32), |pkg|::sym_key(200u32, 1u32), false);
+    let m1: |prov|::NativeProviderMachine = base_native_machine(|pkg|::sym_key(101u32, 1u32), |pkg|::sym_key(201u32, 1u32), false);
+    assert_true(|prov|::select_native_provider(@m0, @mutable tiny_sel[..], @mutable tiny_sel_count) == |prov|::prov_ok());
+    assert_true(tiny_sel_count == 1u64);
+    assert_true(|prov|::select_native_provider(@m1, @mutable tiny_sel[..], @mutable tiny_sel_count) == |prov|::err_capacity());
+    assert_true(tiny_sel_count == 1u64);
+
+    // 2. Positive: indexed preparation handles 12 providers (> legacy 8-row cap), deduplicates duplicate
+    // machines, and preserves boundary IDs >= 1_000_000 without silent truncation.
+    mutable machines: [|prov|::NativeProviderMachine; 13];
+    mutable selected: [|pkg|::SymbolKey; 12];
+    mutable boundaries: [|prov|::BoundaryEntry; 12];
+    seed_twelve_providers(@mutable machines[..], @mutable selected[..], @mutable boundaries[..], 0u64);
+    // Duplicate of machine 0 must deduplicate cleanly without producing a 13th row.
+    machines[12u64] = machines[0u64];
+
+    mutable out_rows: [|prov|::ExternalProviderRow; 16];
+    mutable sel_slots: [u64; 31];
+    mutable bnd_req_slots: [u64; 31];
+    mutable bnd_mach_slots: [u64; 31];
+    mutable row_pair_slots: [u64; 37];
+    mutable row_src_slots: [u64; 37];
+    mutable prepared: bool8 = false;
+    let ok_res: |prov|::PrepareProvidersSliceResult = |entrypoints|::prepare_external_providers_indexed(
+        @mutable prepared,
+        @machines[..],
+        13u64,
+        @selected[..],
+        12u64,
+        @boundaries[..],
+        12u64,
+        @mutable out_rows[..],
+        @mutable sel_slots[..],
+        @mutable bnd_req_slots[..],
+        @mutable bnd_mach_slots[..],
+        @mutable row_pair_slots[..],
+        @mutable row_src_slots[..]
+    );
+    assert_true(ok_res.status == |prov|::prov_ok() && ok_res.row_count == 12u64);
+    verify_twelve_rows(@out_rows[..], 0u64);
+
+    // 3. Negative twins:
+    // (a) Legacy 8-row prepare_external_providers fails closed with err_capacity() on >8 rows instead of dropping.
+    mutable legacy_prepared: bool8 = false;
+    let legacy_overflow: |prov|::PrepareProvidersResult = |prov|::prepare_external_providers(
+        @mutable legacy_prepared,
+        @machines[..],
+        12u64,
+        @selected[..],
+        12u64,
+        @boundaries[..],
+        12u64
+    );
+    assert_true(legacy_overflow.status == |prov|::err_capacity() && legacy_overflow.row_count == 0u64);
+
+    // (b) Undersized output slice in prepare_external_providers_indexed fails closed with err_capacity().
+    mutable short_rows: [|prov|::ExternalProviderRow; 8];
+    mutable short_prepared: bool8 = false;
+    let short_res: |prov|::PrepareProvidersSliceResult = |entrypoints|::prepare_external_providers_indexed(
+        @mutable short_prepared,
+        @machines[..],
+        12u64,
+        @selected[..],
+        12u64,
+        @boundaries[..],
+        12u64,
+        @mutable short_rows[..],
+        @mutable sel_slots[..],
+        @mutable bnd_req_slots[..],
+        @mutable bnd_mach_slots[..],
+        @mutable row_pair_slots[..],
+        @mutable row_src_slots[..]
+    );
+    assert_true(short_res.status == |entrypoints|::err_provider_capacity() && short_res.row_count == 0u64);
+
+    // (c) Undersized index slots fail closed without flipping already_prepared.
+    mutable tiny_slots: [u64; 4];
+    mutable untouched_prepared: bool8 = false;
+    let slot_err: |prov|::PrepareProvidersSliceResult = |entrypoints|::prepare_external_providers_indexed(
+        @mutable untouched_prepared,
+        @machines[..],
+        12u64,
+        @selected[..],
+        12u64,
+        @boundaries[..],
+        12u64,
+        @mutable out_rows[..],
+        @mutable tiny_slots[..],
+        @mutable bnd_req_slots[..],
+        @mutable bnd_mach_slots[..],
+        @mutable row_pair_slots[..],
+        @mutable row_src_slots[..]
+    );
+    assert_true(slot_err.status == |entrypoints|::err_provider_capacity() && !untouched_prepared);
+
+    // (d) Double prepare fails closed with err_already_prepared().
+    let dup_res: |prov|::PrepareProvidersSliceResult = |entrypoints|::prepare_external_providers_indexed(
+        @mutable prepared,
+        @machines[..],
+        12u64,
+        @selected[..],
+        12u64,
+        @boundaries[..],
+        12u64,
+        @mutable out_rows[..],
+        @mutable sel_slots[..],
+        @mutable bnd_req_slots[..],
+        @mutable bnd_mach_slots[..],
+        @mutable row_pair_slots[..],
+        @mutable row_src_slots[..]
+    );
+    assert_true(dup_res.status == |prov|::err_already_prepared() && dup_res.row_count == 0u64);
+
+    machine seed_twelve_providers(
+        machines: @mutable [|prov|::NativeProviderMachine],
+        selected: @mutable [|pkg|::SymbolKey],
+        boundaries: @mutable [|prov|::BoundaryEntry],
+        index: u64
+    )
+        requires machines.length >= 12u64 && selected.length >= 12u64 && boundaries.length >= 12u64 && index <= 12u64
+        terminates by 12u64 - index {
+        transition index < 12u64 {
+            false -> {},
+            true -> {
+                let sym: |pkg|::SymbolKey = |pkg|::sym_key(1000u32 + index as u32, 1u32);
+                let req: |pkg|::SymbolKey = |pkg|::sym_key(2000u32 + index as u32, 1u32);
+                machines[index] = base_native_machine(sym, req, false);
+                selected[index] = sym;
+                boundaries[index] = |prov|::BoundaryEntry { id: 2000000u64 + index, is_machine_kind: true, source: sym };
+                seed_twelve_providers(machines, selected, boundaries, index + 1u64)
+            }
+        }
+    }
+
+    machine verify_twelve_rows(
+        rows: @[|prov|::ExternalProviderRow],
+        index: u64
+    )
+        requires rows.length >= 12u64 && index <= 12u64
+        crashes? Trap
+        terminates by 12u64 - index {
+        transition index < 12u64 {
+            false -> {},
+            true -> {
+                let expected_sym: |pkg|::SymbolKey = |pkg|::sym_key(1000u32 + index as u32, 1u32);
+                assert_true(|pkg|::sym_key_eq(rows[index].source, expected_sym));
+                assert_true(rows[index].has_boundary && rows[index].boundary_id == 2000000u64 + index);
+                verify_twelve_rows(rows, index + 1u64)
+            }
+        }
+    }
+}
