@@ -37,6 +37,7 @@ fn saved_analysis_uses_the_same_target_catalog_as_source() {
         match profile.platform_family() {
             TargetPlatformFamily::Linux
             | TargetPlatformFamily::Macos
+            | TargetPlatformFamily::Ios
             | TargetPlatformFamily::Windows => {
                 assert!(output.status.success(), "{name}: {output:?}");
                 assert!(

@@ -5516,7 +5516,7 @@ machine profile_to_layout_family(
     transition {
         profile == |targets|::PROFILE_LINUX_X64 || profile == |targets|::PROFILE_LINUX_ARM64 || profile == |targets|::PROFILE_LINUX_RISCV64 ->
             |layout|::TARGET_LINUX,
-        profile == |targets|::PROFILE_MACOS_X64 || profile == |targets|::PROFILE_MACOS_ARM64 -> |layout|::TARGET_MACOS,
+        profile == |targets|::PROFILE_MACOS_X64 || profile == |targets|::PROFILE_MACOS_ARM64 || |targets|::profile_is_ios(profile) -> |layout|::TARGET_MACOS,
         profile == |targets|::PROFILE_WINDOWS_X64 || profile == |targets|::PROFILE_WINDOWS_ARM64 -> |layout|::TARGET_WINDOWS,
         _ -> 0u8
     }

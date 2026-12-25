@@ -776,13 +776,13 @@ public machine entry() crashes? Trap {
         enable_inlining: false,
         source: r#"machine fill_window(window: @mutable [i64], base: i64) terminates? {
     walk(window, 0u64, base)
-    machine walk(window: @mutable [i64], index: u64, base: i64) requires index <= window.len terminates? {
-        transition index < window.len {
+    machine walk(window: @mutable [i64], index: u64, base: i64) requires index <= window.length terminates? {
+        transition index < window.length {
             true -> step(window, index, base),
             false -> {}
         }
     }
-    machine step(window: @mutable [i64], index: u64, base: i64) requires index < window.len terminates? {
+    machine step(window: @mutable [i64], index: u64, base: i64) requires index < window.length terminates? {
         let offset: i64 = ((index & 0x7fffu64) as i64) *% 3i64;
         window[index] = base +% offset;
         transition { _ -> walk(window, index + 1u64, base) }
@@ -791,13 +791,13 @@ public machine entry() crashes? Trap {
 
 machine sum_slice(values: @[i64]) -> i64 terminates? {
     walk(values, 0u64, 0i64)
-    machine walk(values: @[i64], index: u64, acc: i64) -> i64 requires index <= values.len terminates? {
-        transition index < values.len {
+    machine walk(values: @[i64], index: u64, acc: i64) -> i64 requires index <= values.length terminates? {
+        transition index < values.length {
             true -> step(values, index, acc),
             false -> acc
         }
     }
-    machine step(values: @[i64], index: u64, acc: i64) -> i64 requires index < values.len terminates? {
+    machine step(values: @[i64], index: u64, acc: i64) -> i64 requires index < values.length terminates? {
         let next_acc: i64 = acc +% values[index];
         transition { _ -> walk(values, index + 1u64, next_acc) }
     }
@@ -1119,7 +1119,7 @@ machine fourteen_args(
         int_sum: int_sum,
         unsigned_mix: unsigned_mix,
         fp_sum: fp_sum,
-        byte_count: bytes.len
+        byte_count: bytes.length
     }
 }
 
@@ -1305,13 +1305,13 @@ public machine entry() crashes? Trap terminates? {
         enable_inlining: false,
         source: r#"machine fnv_mix(bytes: @[u8], seed: u64) -> u64 terminates? {
     walk(bytes, 0u64, seed)
-    machine walk(bytes: @[u8], index: u64, hash: u64) -> u64 requires index <= bytes.len terminates? {
-        transition index < bytes.len {
+    machine walk(bytes: @[u8], index: u64, hash: u64) -> u64 requires index <= bytes.length terminates? {
+        transition index < bytes.length {
             true -> step(bytes, index, hash),
             false -> hash
         }
     }
-    machine step(bytes: @[u8], index: u64, hash: u64) -> u64 requires index < bytes.len terminates? {
+    machine step(bytes: @[u8], index: u64, hash: u64) -> u64 requires index < bytes.length terminates? {
         let next_hash: u64 = (hash ^ (bytes[index] as u64)) *% 0x0000_0100_0000_01b3u64;
         transition { _ -> walk(bytes, index + 1u64, next_hash) }
     }
