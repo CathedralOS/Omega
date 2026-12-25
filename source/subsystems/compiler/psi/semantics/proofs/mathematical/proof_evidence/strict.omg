@@ -1,0 +1,290 @@
+// Lift non-dependent proof evidence contexts and conclusions into `Squash` propositions,
+// prepend closed hypotheses, and compose with assumption abstraction.
+// Mirrors `source-rust/subsystems/compiler/psi/semantics/proofs/mathematical/proof_evidence/strict.rs::strict_and_abstract_proof_evidence`.
+
+use proof_evidence/abstraction.omg;
+use proof_evidence/postorder.omg;
+use typing/strict_and_conversion.omg as strict_conv;
+use {psi_mathematical_term_arena}/reduction/terms_and_whnf.omg as tw;
+
+public const STRICT_ABS_OK: u8 = 0u8;
+public const STRICT_ABS_STAGE_STRICT: u8 = 1u8;
+public const STRICT_ABS_STAGE_ABSTRACTION: u8 = 2u8;
+
+public data StrictAndAbstractResult [copy] {
+    stage: u8;
+    status: u8;
+    offending_index: u64;
+    next_len: u32;
+    context_len: u64;
+    term: u32;
+    expected: u32;
+    budget: |tw|::Budget;
+}
+
+// Lift `proof_evidence` to Strict (`Squash`) premises and conclusion via
+// `strict_and_conversion::strict_proof_evidence_lift`, prepend closed `hypotheses`,
+// plan abstraction bindings for `selected`, rewrite the lifted term and context,
+// and quantify the lifted conclusion via `abstraction::quantify_declaration_parameters`.
+public machine strict_and_abstract_proof_evidence(
+    nodes: @mutable [|tw|::TermNode],
+    node_len: u32,
+    decls: @[|tw|::Declaration],
+    context: @[u32],
+    term: u32,
+    expected: u32,
+    hypotheses: @[u32],
+    selected: @[u32],
+    out_context: @mutable [u32],
+    budget: |tw|::Budget,
+    context_visits: @mutable [|strict_conv|::ContextVisit],
+    out_bindings: @mutable [|abstraction|::AbsBinding],
+    dependencies: @mutable [bool8],
+    marks: @mutable [|postorder|::Mark],
+    pending: @mutable [|postorder|::Visit],
+    order: @mutable [|postorder|::Ordered],
+    work: @mutable [|abstraction|::RewriteWork],
+    values: @mutable [u32]
+) -> StrictAndAbstractResult {
+    match hypotheses.length > out_context.length || context.length > out_context.length - hypotheses.length {
+        true ->
+            StrictAndAbstractResult {
+                stage: STRICT_ABS_STAGE_STRICT,
+                status: |strict_conv|::STRICT_ERR_CONTEXT_OVERFLOW,
+                offending_index: 0u64,
+                next_len: node_len,
+                context_len: 0u64,
+                term: term,
+                expected: expected,
+                budget: budget
+            },
+        false -> {
+            let hyp_len: u64 = hypotheses.length;
+            let total_context: u64 = hyp_len + context.length;
+            let lifted: |strict_conv|::StrictLiftResult = |strict_conv|::strict_proof_evidence_lift(
+                nodes,
+                node_len,
+                context,
+                term,
+                expected,
+                @mutable out_context[hyp_len..total_context],
+                budget,
+                context_visits
+            );
+            match lifted.status != |strict_conv|::STRICT_OK {
+                true ->
+                    StrictAndAbstractResult {
+                        stage: STRICT_ABS_STAGE_STRICT,
+                        status: lifted.status,
+                        offending_index: lifted.failed_premise,
+                        next_len: lifted.next_len,
+                        context_len: 0u64,
+                        term: lifted.term,
+                        expected: lifted.expected,
+                        budget: lifted.budget
+                    },
+                false -> {
+                    copy_hypotheses(hypotheses, @mutable out_context[0u64..hyp_len], 0u64);
+                    let plan: |abstraction|::BindingPlanResult = |abstraction|::plan_abstraction_bindings(
+                        @nodes[..],
+                        lifted.next_len,
+                        decls,
+                        selected,
+                        out_bindings,
+                        dependencies,
+                        marks,
+                        pending,
+                        order,
+                        lifted.budget.remaining_steps as u64
+                    );
+                    match plan.status != |abstraction|::ABS_OK {
+                        true ->
+                            StrictAndAbstractResult {
+                                stage: STRICT_ABS_STAGE_ABSTRACTION,
+                                status: plan.status,
+                                offending_index: plan.offending_decl as u64,
+                                next_len: lifted.next_len,
+                                context_len: total_context,
+                                term: lifted.term,
+                                expected: lifted.expected,
+                                budget: lifted.budget
+                            },
+                        false -> {
+                            let rewritten_expected: |abstraction|::RewriteResult = |abstraction|::quantify_declaration_parameters(
+                                nodes,
+                                lifted.next_len,
+                                decls,
+                                selected,
+                                lifted.expected,
+                                lifted.budget,
+                                out_bindings,
+                                work,
+                                values
+                            );
+                            match {
+                                rewritten_expected.status != |abstraction|::ABS_OK ->
+                                    StrictAndAbstractResult {
+                                        stage: STRICT_ABS_STAGE_ABSTRACTION,
+                                        status: rewritten_expected.status,
+                                        offending_index: rewritten_expected.offending_decl as u64,
+                                        next_len: rewritten_expected.next_len,
+                                        context_len: total_context,
+                                        term: lifted.term,
+                                        expected: rewritten_expected.handle,
+                                        budget: rewritten_expected.budget
+                                    },
+                                decls.length > out_bindings.length || selected.length > 4294967295u64 || total_context > 4294967295u64 ->
+                                    StrictAndAbstractResult {
+                                        stage: STRICT_ABS_STAGE_ABSTRACTION,
+                                        status: |abstraction|::ABS_ERR_DEPTH_OVERFLOW,
+                                        offending_index: 0u64,
+                                        next_len: rewritten_expected.next_len,
+                                        context_len: total_context,
+                                        term: lifted.term,
+                                        expected: rewritten_expected.handle,
+                                        budget: rewritten_expected.budget
+                                    },
+                                _ -> {
+                                    let term_scope: |abstraction|::AbsScope = |abstraction|::AbsScope {
+                                        available: selected.length as u32,
+                                        context: total_context as u32,
+                                        depth: 0u32
+                                    };
+                                    let rewritten_term: |abstraction|::RewriteResult = |abstraction|::rewrite_abstracted_term(
+                                        nodes,
+                                        rewritten_expected.next_len,
+                                        @out_bindings[0u64..decls.length],
+                                        lifted.term,
+                                        term_scope,
+                                        rewritten_expected.budget,
+                                        work,
+                                        values
+                                    );
+                                    match rewritten_term.status != |abstraction|::ABS_OK {
+                                        true ->
+                                            StrictAndAbstractResult {
+                                                stage: STRICT_ABS_STAGE_ABSTRACTION,
+                                                status: rewritten_term.status,
+                                                offending_index: rewritten_term.offending_decl as u64,
+                                                next_len: rewritten_term.next_len,
+                                                context_len: total_context,
+                                                term: rewritten_term.handle,
+                                                expected: rewritten_expected.handle,
+                                                budget: rewritten_term.budget
+                                            },
+                                        false ->
+                                            rewrite_context_entries(
+                                                nodes,
+                                                rewritten_term.next_len,
+                                                @out_bindings[0u64..decls.length],
+                                                selected.length as u32,
+                                                @mutable out_context[0u64..total_context],
+                                                rewritten_term.handle,
+                                                rewritten_expected.handle,
+                                                0u64,
+                                                rewritten_term.budget,
+                                                work,
+                                                values
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine copy_hypotheses(
+        source: @[u32],
+        destination: @mutable [u32],
+        index: u64
+    )
+        requires source.length == destination.length && index <= source.length
+        terminates by source.length - index {
+        transition index < source.length {
+            true -> {
+                destination[index] = source[index];
+                copy_hypotheses(source, destination, index + 1u64)
+            },
+            false -> {}
+        }
+    }
+
+    machine rewrite_context_entries(
+        nodes: @mutable [|tw|::TermNode],
+        current_len: u32,
+        bindings: @[|abstraction|::AbsBinding],
+        available: u32,
+        context_slice: @mutable [u32],
+        rewritten_term: u32,
+        rewritten_expected: u32,
+        entry_index: u64,
+        budget: |tw|::Budget,
+        work: @mutable [|abstraction|::RewriteWork],
+        values: @mutable [u32]
+    ) -> StrictAndAbstractResult
+        requires entry_index <= context_slice.length && context_slice.length <= 4294967295u64
+        terminates by context_slice.length - entry_index {
+        transition entry_index < context_slice.length {
+            false ->
+                StrictAndAbstractResult {
+                    stage: STRICT_ABS_OK,
+                    status: |abstraction|::ABS_OK,
+                    offending_index: 0u64,
+                    next_len: current_len,
+                    context_len: context_slice.length,
+                    term: rewritten_term,
+                    expected: rewritten_expected,
+                    budget: budget
+                },
+            true -> {
+                let entry_scope: |abstraction|::AbsScope = |abstraction|::AbsScope {
+                    available: available,
+                    context: entry_index as u32,
+                    depth: 0u32
+                };
+                let rewritten_entry: |abstraction|::RewriteResult = |abstraction|::rewrite_abstracted_term(
+                    nodes,
+                    current_len,
+                    bindings,
+                    context_slice[entry_index],
+                    entry_scope,
+                    budget,
+                    work,
+                    values
+                );
+                match rewritten_entry.status != |abstraction|::ABS_OK {
+                    true ->
+                        StrictAndAbstractResult {
+                            stage: STRICT_ABS_STAGE_ABSTRACTION,
+                            status: rewritten_entry.status,
+                            offending_index: rewritten_entry.offending_decl as u64,
+                            next_len: rewritten_entry.next_len,
+                            context_len: context_slice.length,
+                            term: rewritten_term,
+                            expected: rewritten_expected,
+                            budget: rewritten_entry.budget
+                        },
+                    false -> {
+                        context_slice[entry_index] = rewritten_entry.handle;
+                        rewrite_context_entries(
+                            nodes,
+                            rewritten_entry.next_len,
+                            bindings,
+                            available,
+                            context_slice,
+                            rewritten_term,
+                            rewritten_expected,
+                            entry_index + 1u64,
+                            rewritten_entry.budget,
+                            work,
+                            values
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

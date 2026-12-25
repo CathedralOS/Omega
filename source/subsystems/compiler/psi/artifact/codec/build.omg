@@ -8,6 +8,7 @@ use inspection/observation_operations_test.omg as observation_tests;
 use inspection/callable_inputs_test.omg as forwarded;
 use inspection/call_components_test.omg as chains;
 use inspection/module_psi_report_test.omg as mrtest;
+use inspection/module_psi_report_extended_test.omg as mrext;
 use publication/synchronization_test.omg as synctest;
 use publication/providers/provider_selections_test.omg as selected;
 use publication/providers/provider_candidates_test.omg as candidates;
@@ -62,6 +63,7 @@ machine build(
     _ = builder.tests.group::<|forwarded|::CallableInputTests::run>();
     _ = builder.tests.group::<|chains|::CallComponentTests::run, |chains|::with_call_chain_bufs>();
     _ = builder.tests.group::<|mrtest|::ModuleReportTests::run, |mrtest|::with_module_report_bufs>();
+    _ = builder.tests.group::<|mrext|::ExtendedModuleReportTests::run>();
     _ = builder.tests.group::<|synctest|::SynchronizationTests::run>();
     _ = builder.tests.group::<|selected|::ProviderSelectionTests::run, |ctest|::with_publish_bufs>();
     _ = builder.tests.group::<|candidates|::ProviderCandidateTests::run, |ctest|::with_publish_bufs>();

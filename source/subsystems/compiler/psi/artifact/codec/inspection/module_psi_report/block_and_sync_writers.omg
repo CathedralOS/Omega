@@ -3,12 +3,10 @@ use inspection/module_psi_report/format_primitives.omg as fmt;
 use inspection/module_psi_report/contract_scanners.omg as scan;
 use inspection/module_psi_report/declaration_writers.omg as decl_w;
 use inspection/module_psi_report/operation_writers.omg as op_w;
+use inspection/module_psi_report/term_and_prop_writers.omg as term_w;
 use {psi_declaration_encoding}/wire.omg;
 use {psi_declaration_encoding}/error.omg as codec;
-use {psi_declaration_encoding}/declarations/places.omg;
 use {psi_declaration_encoding}/tags.omg;
-use {psi_declaration_encoding}/terms/integer_term_leaves.omg as leaves;
-use {psi_declaration_encoding}/terms/integer_values.omg as integers;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 use {psi_artifact_wire}/codecs/sections/structure/module_catalog.omg as catalog;
 use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as structural;
@@ -374,9 +372,9 @@ machine write_case_successors_debug(
                         |fmt|::write_slice(cursor, destination, "), case: StructuralCaseId(");
                         |fmt|::write_u64(cursor, destination, case_id.value);
                         |fmt|::write_slice(cursor, destination, "), payload_fields: ");
-                        |op_w|::write_prefixed_id_list_debug(cursor, destination, reader, bytes, "StructuralFieldId(");
+                        |term_w|::write_prefixed_id_list_debug(cursor, destination, reader, bytes, "StructuralFieldId(");
                         |fmt|::write_slice(cursor, destination, ", structural_arguments: ");
-                        |op_w|::write_structural_arguments_debug(cursor, destination, reader, bytes);
+                        |term_w|::write_structural_arguments_debug(cursor, destination, reader, bytes);
                         |fmt|::write_slice(cursor, destination, ", cleanup_actions: ");
                         |op_w|::write_cleanup_actions_debug(cursor, destination, reader, bytes);
                         |fmt|::write_slice(cursor, destination, " }");
@@ -384,71 +382,6 @@ machine write_case_successors_debug(
                     }
                 }
             }
-        }
-    }
-}
-
-// A crash site stores a list of proposition tables. Accept leaf comparisons
-// only when the proposition and both scalar terms each have a single row.
-machine write_crash_operand(
-    cursor: @mutable |fmt|::ReportCursor,
-    out: @mutable [u8],
-    reader: @mutable |wire|::WireReader,
-    bytes: @[u8]
-) {
-    let tag: |wire|::ReadU8Result = |leaves|::read_leaf_tag(reader, bytes);
-    match {
-        tag.status != |codec|::CODEC_OK -> {
-            cursor.ok = false;
-        },
-        tag.value == 1u8 -> {
-            let value: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-            let scalar: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, bytes);
-            match value.status == |codec|::CODEC_OK && scalar.status == |codec|::CODEC_OK {
-                true -> {
-                    |fmt|::write_slice(cursor, out, "Value { id: ValueId(");
-                    |fmt|::write_u64(cursor, out, value.value);
-                    |fmt|::write_slice(cursor, out, "), scalar_type: ");
-                    |decl_w|::write_scalar_type(cursor, out, scalar.value);
-                    |fmt|::write_slice(cursor, out, " }");
-                },
-                false -> {
-                    cursor.ok = false;
-                }
-            };
-        },
-        tag.value == 2u8 -> {
-            let value: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
-            match value.status == |codec|::CODEC_OK {
-                true -> {
-                    |fmt|::write_slice(cursor, out, "Boolean(");
-                    |fmt|::write_bool(cursor, out, value.value);
-                    |fmt|::write_slice(cursor, out, ")");
-                },
-                false -> {
-                    cursor.ok = false;
-                }
-            };
-        },
-        tag.value == |leaves|::LITERAL -> {
-            let scalar: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(reader, bytes);
-            mutable integer: |integers|::IntegerValue;
-            let status: u8 = |integers|::read_value(reader, bytes, @mutable integer);
-            match scalar.status == |codec|::CODEC_OK && status == |codec|::CODEC_OK {
-                true -> {
-                    |fmt|::write_slice(cursor, out, "Integer { scalar_type: ");
-                    |decl_w|::write_integer_type(cursor, out, scalar.value);
-                    |fmt|::write_slice(cursor, out, ", value: ");
-                    |decl_w|::write_integer_value(cursor, out, integer);
-                    |fmt|::write_slice(cursor, out, " }");
-                },
-                false -> {
-                    cursor.ok = false;
-                }
-            };
-        },
-        _ -> {
-            cursor.ok = false;
         }
     }
 }
@@ -464,45 +397,14 @@ machine write_crash_guards(
     transition remaining > 0u64 && cursor.ok {
         false -> {},
         true -> {
-            let tag: |wire|::ReadU8Result = |leaves|::read_leaf_tag(reader, bytes);
-            transition tag.status == |codec|::CODEC_OK {
-                false -> {
-                    cursor.ok = false;
-                },
-                true -> {
-                    |fmt|::write_slice(cursor, out, "CrashPredicateTerm(");
-                    match {
-                        tag.value == 1u8 -> |fmt|::write_slice(cursor, out, "Truth"),
-                        tag.value == 2u8 -> |fmt|::write_slice(cursor, out, "Falsehood"),
-                        tag.value == 4u8 || tag.value == 5u8 || tag.value == 6u8 -> {
-                            let operator: @[u8] = match tag.value {
-                                4u8 -> "Equal(",
-                                5u8 -> "LessThan(",
-                                _ -> "LessOrEqual("
-                            };
-                            |fmt|::write_slice(cursor, out, operator);
-                            write_crash_operand(cursor, out, reader, bytes);
-                            match cursor.ok {
-                                true -> {
-                                    |fmt|::write_slice(cursor, out, ", ");
-                                    write_crash_operand(cursor, out, reader, bytes);
-                                },
-                                false -> {}
-                            };
-                            |fmt|::write_slice(cursor, out, ")");
-                        },
-                        _ -> {
-                            cursor.ok = false;
-                        }
-                    };
-                    |fmt|::write_slice(cursor, out, ")");
-                    match remaining > 1u64 {
-                        true -> |fmt|::write_slice(cursor, out, ", "),
-                        false -> {}
-                    };
-                    write_crash_guards(cursor, out, reader, bytes, remaining - 1u64)
-                }
-            }
+            |fmt|::write_slice(cursor, out, "CrashPredicateTerm(");
+            |term_w|::write_proposition_table_debug(cursor, out, reader, bytes);
+            |fmt|::write_slice(cursor, out, ")");
+            match remaining > 1u64 {
+                true -> |fmt|::write_slice(cursor, out, ", "),
+                false -> {}
+            };
+            write_crash_guards(cursor, out, reader, bytes, remaining - 1u64)
         }
     }
 }
@@ -535,7 +437,7 @@ machine write_crash_terminator(
             write_crash_guards(cursor, out, reader, bytes, guards.value);
             |fmt|::write_slice(cursor, out, "], frontier_lower_bound: ");
             match cursor.ok {
-                true -> |op_w|::write_prefixed_id_list_debug(cursor, out, reader, bytes, "ClaimId("),
+                true -> |term_w|::write_prefixed_id_list_debug(cursor, out, reader, bytes, "ClaimId("),
                 false -> {}
             };
             |fmt|::write_slice(cursor, out, " }");
@@ -615,13 +517,13 @@ machine write_block_terminator(
                             |fmt|::write_slice(cursor, out, "), target: BlockId(");
                             |fmt|::write_u64(cursor, out, target_id.value);
                             |fmt|::write_slice(cursor, out, "), arguments: ");
-                            |op_w|::write_prefixed_id_list_debug(cursor, out, reader, bytes, "ValueId(");
+                            |term_w|::write_prefixed_id_list_debug(cursor, out, reader, bytes, "ValueId(");
                             |fmt|::write_slice(cursor, out, ", erased_arguments: ");
-                            |op_w|::write_empty_counted_list_or_fail(cursor, out, reader, bytes);
+                            |term_w|::write_scalar_term_list_debug(cursor, out, reader, bytes);
                             |fmt|::write_slice(cursor, out, ", erased_proof_arguments: ");
-                            |op_w|::write_empty_counted_list_or_fail(cursor, out, reader, bytes);
+                            |term_w|::write_proof_term_list_debug(cursor, out, reader, bytes);
                             |fmt|::write_slice(cursor, out, ", structural_arguments: ");
-                            |op_w|::write_structural_arguments_debug(cursor, out, reader, bytes);
+                            |term_w|::write_structural_arguments_debug(cursor, out, reader, bytes);
                             |fmt|::write_slice(cursor, out, ", cleanup_actions: ");
                             |op_w|::write_cleanup_actions_debug(cursor, out, reader, bytes);
                             |fmt|::write_slice(cursor, out, " }");
@@ -682,13 +584,13 @@ machine write_block_terminator(
                             |fmt|::write_slice(cursor, out, "), boundary: BoundaryMachineId(");
                             |fmt|::write_u64(cursor, out, b_id.value);
                             |fmt|::write_slice(cursor, out, "), kind: ProcessExit, arguments: ");
-                            |op_w|::write_prefixed_id_list_debug(cursor, out, reader, bytes, "ValueId(");
+                            |term_w|::write_prefixed_id_list_debug(cursor, out, reader, bytes, "ValueId(");
                             |fmt|::write_slice(cursor, out, ", structural_arguments: ");
-                            |op_w|::write_structural_arguments_debug(cursor, out, reader, bytes);
+                            |term_w|::write_structural_arguments_debug(cursor, out, reader, bytes);
                             |fmt|::write_slice(cursor, out, ", requirement_obligations: ");
-                            |op_w|::write_prefixed_id_list_debug(cursor, out, reader, bytes, "ObligationId(");
+                            |term_w|::write_prefixed_id_list_debug(cursor, out, reader, bytes, "ObligationId(");
                             |fmt|::write_slice(cursor, out, ", frontier_lower_bound: ");
-                            |op_w|::write_prefixed_id_list_debug(cursor, out, reader, bytes, "ClaimId(");
+                            |term_w|::write_prefixed_id_list_debug(cursor, out, reader, bytes, "ClaimId(");
                             |fmt|::write_slice(cursor, out, " }");
                         }
                     };
@@ -713,6 +615,164 @@ machine write_block_terminator(
                             |fmt|::write_slice(cursor, out, ", cleanup_actions: ");
                             |op_w|::write_cleanup_actions_debug(cursor, out, reader, bytes);
                             |fmt|::write_slice(cursor, out, " }");
+                        }
+                    };
+                },
+                19u8 -> {
+                    let edge_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+                    let reach_flag: |wire|::ReadBoolResult = match edge_id.status == |codec|::CODEC_OK {
+                        true -> |wire|::read_bool(reader, bytes),
+                        false -> |wire|::ReadBoolResult { status: edge_id.status, value: false }
+                    };
+                    let reach_val: |wire|::ReadU32Result = match reach_flag.status == |codec|::CODEC_OK {
+                        true ->
+                            match reach_flag.value {
+                                true -> |wire|::read_u32(reader, bytes),
+                                false -> |wire|::ReadU32Result { status: |codec|::CODEC_OK, value: 0u32 }
+                            },
+                        false -> |wire|::ReadU32Result { status: reach_flag.status, value: 0u32 }
+                    };
+                    let contract_flag: |wire|::ReadBoolResult = match reach_val.status == |codec|::CODEC_OK {
+                        true -> |wire|::read_bool(reader, bytes),
+                        false -> |wire|::ReadBoolResult { status: reach_val.status, value: false }
+                    };
+                    let contract_val: |wire|::ReadU64Result = match contract_flag.status == |codec|::CODEC_OK {
+                        true ->
+                            match contract_flag.value {
+                                true -> |wire|::read_id(reader, bytes),
+                                false -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 0u64 }
+                            },
+                        false -> |wire|::ReadU64Result { status: contract_flag.status, value: 0u64 }
+                    };
+                    let callee: |wire|::ReadU64Result = match contract_val.status == |codec|::CODEC_OK {
+                        true -> |wire|::read_id(reader, bytes),
+                        false -> |wire|::ReadU64Result { status: contract_val.status, value: 0u64 }
+                    };
+                    match callee.status == |codec|::CODEC_OK {
+                        false -> {
+                            cursor.ok = false;
+                        },
+                        true -> {
+                            |fmt|::write_slice(cursor, out, "InvokeNoNormal { edge: EdgeId(");
+                            |fmt|::write_u64(cursor, out, edge_id.value);
+                            |fmt|::write_slice(cursor, out, "), static_reach_binding: ");
+                            match reach_flag.value {
+                                false -> |fmt|::write_slice(cursor, out, "None"),
+                                true -> {
+                                    |fmt|::write_slice(cursor, out, "Some(");
+                                    |fmt|::write_u64(cursor, out, reach_val.value as u64);
+                                    |fmt|::write_slice(cursor, out, ")");
+                                }
+                            };
+                            |fmt|::write_slice(cursor, out, ", required_contract: ");
+                            match contract_flag.value {
+                                false -> |fmt|::write_slice(cursor, out, "None"),
+                                true -> {
+                                    |fmt|::write_slice(cursor, out, "Some(ContractId(");
+                                    |fmt|::write_u64(cursor, out, contract_val.value);
+                                    |fmt|::write_slice(cursor, out, "))");
+                                }
+                            };
+                            |fmt|::write_slice(cursor, out, ", callee: MachineId(");
+                            |fmt|::write_u64(cursor, out, callee.value);
+                            |fmt|::write_slice(cursor, out, "), arguments: ");
+                            |term_w|::write_prefixed_id_list_debug(cursor, out, reader, bytes, "ValueId(");
+                            |fmt|::write_slice(cursor, out, ", erased_arguments: ");
+                            |term_w|::write_scalar_term_list_debug(cursor, out, reader, bytes);
+                            |fmt|::write_slice(cursor, out, ", erased_proof_arguments: ");
+                            |term_w|::write_proof_term_list_debug(cursor, out, reader, bytes);
+                            |fmt|::write_slice(cursor, out, ", structural_arguments: ");
+                            |term_w|::write_structural_arguments_debug(cursor, out, reader, bytes);
+                            |fmt|::write_slice(cursor, out, ", claim_transfers: ");
+                            |term_w|::write_claim_transfers_debug(cursor, out, reader, bytes);
+                            |fmt|::write_slice(cursor, out, ", requirement_obligations: ");
+                            |term_w|::write_prefixed_id_list_debug(cursor, out, reader, bytes, "ObligationId(");
+                            |fmt|::write_slice(cursor, out, ", crash_continuations: ");
+                            |term_w|::write_crash_routes_debug(cursor, out, reader, bytes);
+                            |fmt|::write_slice(cursor, out, " }");
+                        }
+                    };
+                },
+                20u8 -> {
+                    let edge_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+                    let source: |wire|::ReadU64Result = match edge_id.status == |codec|::CODEC_OK {
+                        true -> |wire|::read_id(reader, bytes),
+                        false -> |wire|::ReadU64Result { status: edge_id.status, value: 0u64 }
+                    };
+                    match source.status == |codec|::CODEC_OK {
+                        false -> {
+                            cursor.ok = false;
+                        },
+                        true -> {
+                            |fmt|::write_slice(cursor, out, "EliminateEmpty { edge: EdgeId(");
+                            |fmt|::write_u64(cursor, out, edge_id.value);
+                            |fmt|::write_slice(cursor, out, "), source: PlaceId(");
+                            |fmt|::write_u64(cursor, out, source.value);
+                            |fmt|::write_slice(cursor, out, "), path: ");
+                            |decl_w|::write_structural_path_debug(cursor, out, reader, bytes, |fmt|::PATH_MODE_OPERAND);
+                            |fmt|::write_slice(cursor, out, " }");
+                        }
+                    };
+                },
+                21u8 -> {
+                    let edge_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+                    let machine_control: |wire|::ReadU64Result = match edge_id.status == |codec|::CODEC_OK {
+                        true -> |wire|::read_id(reader, bytes),
+                        false -> |wire|::ReadU64Result { status: edge_id.status, value: 0u64 }
+                    };
+                    let interrupt_control: |wire|::ReadU64Result = match machine_control.status == |codec|::CODEC_OK {
+                        true -> |wire|::read_id(reader, bytes),
+                        false -> |wire|::ReadU64Result { status: machine_control.status, value: 0u64 }
+                    };
+                    let kind_tag: |wire|::ReadU8Result = match interrupt_control.status == |codec|::CODEC_OK {
+                        true -> |wire|::read_u8(reader, bytes),
+                        false -> |wire|::ReadU8Result { status: interrupt_control.status, value: 0u8 }
+                    };
+                    match kind_tag.status == |codec|::CODEC_OK && kind_tag.value <= 3u8 {
+                        false -> {
+                            cursor.ok = false;
+                        },
+                        true -> {
+                            |fmt|::write_slice(cursor, out, "PrivilegeExit { edge: EdgeId(");
+                            |fmt|::write_u64(cursor, out, edge_id.value);
+                            |fmt|::write_slice(cursor, out, "), machine_control: ServiceId(");
+                            |fmt|::write_u64(cursor, out, machine_control.value);
+                            |fmt|::write_slice(cursor, out, "), interrupt_control: ServiceId(");
+                            |fmt|::write_u64(cursor, out, interrupt_control.value);
+                            |fmt|::write_slice(cursor, out, "), kind: ");
+                            match kind_tag.value {
+                                0u8 -> |fmt|::write_slice(cursor, out, "InterruptReturn"),
+                                1u8 -> |fmt|::write_slice(cursor, out, "SystemReturn"),
+                                2u8 -> |fmt|::write_slice(cursor, out, "InterruptReturnFullContext"),
+                                _ -> |fmt|::write_slice(cursor, out, "SystemReturnFullContext")
+                            };
+                            |fmt|::write_slice(cursor, out, ", operands: ");
+                            |term_w|::write_prefixed_id_list_debug(cursor, out, reader, bytes, "ValueId(");
+                            let restored_flag: |wire|::ReadBoolResult = match cursor.ok {
+                                true -> |wire|::read_bool(reader, bytes),
+                                false -> |wire|::ReadBoolResult {
+                                        status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
+                                        value: false
+                                    }
+                            };
+                            let expects_restored: bool8 = kind_tag.value == 2u8 || kind_tag.value == 3u8;
+                            match restored_flag.status == |codec|::CODEC_OK && restored_flag.value == expects_restored {
+                                false -> {
+                                    cursor.ok = false;
+                                },
+                                true -> {
+                                    |fmt|::write_slice(cursor, out, ", restored_registers: ");
+                                    match restored_flag.value {
+                                        false -> |fmt|::write_slice(cursor, out, "None"),
+                                        true -> {
+                                            |fmt|::write_slice(cursor, out, "Some(");
+                                            |term_w|::write_structural_argument_debug(cursor, out, reader, bytes);
+                                            |fmt|::write_slice(cursor, out, ")");
+                                        }
+                                    };
+                                    |fmt|::write_slice(cursor, out, " }");
+                                }
+                            };
                         }
                     };
                 },
@@ -797,7 +857,7 @@ machine write_block_structural_parameters(
                         |fmt|::write_slice(cursor, destination, ", access: ");
                         |decl_w|::write_structural_access(cursor, destination, access.value);
                         |fmt|::write_slice(cursor, destination, ", qualifications: ");
-                        |op_w|::write_prefixed_id_list_debug(cursor, destination, reader, bytes, "StructuralDomainId(");
+                        |term_w|::write_prefixed_id_list_debug(cursor, destination, reader, bytes, "StructuralDomainId(");
                         |fmt|::write_slice(cursor, destination, ", projected_qualifications: ");
                         |op_w|::write_path_qualifications_debug(cursor, destination, reader, bytes);
                         |fmt|::write_slice(cursor, destination, ", additional_input_qualifications: ");

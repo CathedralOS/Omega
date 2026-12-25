@@ -1,5 +1,6 @@
 use {omega}/build/dependency.omg;
 use psi_semantics_proofs_test.omg as pf_tests;
+use inhabitation_test.omg as inh_tests;
 
 machine build(
     builder: @mutable BuildPlan
@@ -24,4 +25,5 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "membership_facts/state" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "membership_facts/validation" }));
     _ = builder.tests.group::<|pf_tests|::PsiSemanticsProofsTests::run>();
+    _ = builder.tests.group::<|inh_tests|::InhabitationTests::run>();
 }

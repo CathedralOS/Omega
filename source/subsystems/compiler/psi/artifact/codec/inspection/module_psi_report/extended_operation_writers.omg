@@ -1,0 +1,1695 @@
+// Extended `OperationKind` report writers for `module_psi_report`:
+// - Floats (44, 45, 65, 99), ScalarRepresentationView (101, 102), IntegerBitOp (155), CpuSupports (159)
+// - SIMD packed ops (142, 143, 148, 149, 153, 156) with exact selector names & range-checked immediates
+// - Atomics (93, 131, 119) with canonical `OnceCustody` validation
+// - Register/GDT/TSS/Segment/FxState (121, 126, 133-137, 154) with service-authority checks
+// - Activation claims (127-130), CallMachine (139), SelectMachine (138), Address/Layout/Borrow/Upgrade
+// - Byte-sequence and element-view ops (58-60, 81, 86, 92, 95-97, 100, 104-106, 112, 144)
+// Fails closed on retired, unassigned, or unknown operation and sub-operation tags.
+
+use inspection/module_psi_report/format_primitives.omg as fmt;
+use inspection/module_psi_report/contract_scanners.omg as scan;
+use inspection/module_psi_report/declaration_writers.omg as decl_w;
+use inspection/module_psi_report/term_and_prop_writers.omg as term_w;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/tags.omg;
+use {psi_artifact_wire}/codecs/storage/atomic_operations/atomic_operations.omg as atomic_wire;
+
+// ---- Packed SIMD operation name tables (matching wire_fields.rs 1:1) -------
+
+machine write_packed_int_binary_op(
+    cursor: @mutable |fmt|::ReportCursor,
+    out: @mutable [u8],
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) {
+    let sel_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    match sel_result.status == |codec|::CODEC_OK {
+        false -> {
+            cursor.ok = false;
+        },
+        true -> {
+            let selector: u8 = sel_result.value;
+            match {
+                selector == 2u8 -> {
+                    let start: u64 = reader.offset;
+                    match start <= bytes.length && 8u64 <= bytes.length - start {
+                        false -> {
+                            cursor.ok = false;
+                        },
+                        true -> {
+                            reader.offset = start + 8u64;
+                            |fmt|::write_slice(cursor, out, "ShuffleI16x8 { lanes: [");
+                            write_lanes(cursor, out, bytes, start, 0u64);
+                            |fmt|::write_slice(cursor, out, "] }");
+                        }
+                    }
+                },
+                selector == 67u8 || selector == 148u8 -> {
+                    let count_res: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+                    match count_res.status == |codec|::CODEC_OK && count_res.value < 16u8 {
+                        false -> {
+                            cursor.ok = false;
+                        },
+                        true -> {
+                            match selector == 67u8 {
+                                true -> |fmt|::write_slice(cursor, out, "AlignRightBytesU8x16 { count: "),
+                                false -> |fmt|::write_slice(cursor, out, "AlignRightBytesU8x32 { count: ")
+                            };
+                            |fmt|::write_u64(cursor, out, count_res.value as u64);
+                            |fmt|::write_slice(cursor, out, " }");
+                        }
+                    }
+                },
+                selector == 149u8 -> {
+                    let imm_res: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+                    match imm_res.status == |codec|::CODEC_OK {
+                        false -> {
+                            cursor.ok = false;
+                        },
+                        true -> {
+                            |fmt|::write_slice(cursor, out, "Permute2x128I16x16 { imm: ");
+                            |fmt|::write_u64(cursor, out, imm_res.value as u64);
+                            |fmt|::write_slice(cursor, out, " }");
+                        }
+                    }
+                },
+                _ -> write_packed_int_binary_unit_name(cursor, out, selector)
+            }
+        }
+    }
+
+    machine write_lanes(
+        cursor: @mutable |fmt|::ReportCursor,
+        destination: @mutable [u8],
+        bytes: @[u8],
+        start: u64,
+        lane_index: u64
+    )
+        requires lane_index <= 8u64
+        terminates by 8u64 - lane_index {
+        transition lane_index == 8u64 || !cursor.ok {
+            true -> {},
+            false -> {
+                match start <= bytes.length && lane_index < bytes.length - start {
+                    false -> {
+                        cursor.ok = false;
+                    },
+                    true -> {
+                        let lane: u8 = bytes[start + lane_index];
+                        match lane < 16u8 {
+                            false -> {
+                                cursor.ok = false;
+                            },
+                            true -> {
+                                match lane_index > 0u64 {
+                                    true -> |fmt|::write_slice(cursor, destination, ", "),
+                                    false -> {}
+                                };
+                                |fmt|::write_u64(cursor, destination, lane as u64);
+                                write_lanes(cursor, destination, bytes, start, lane_index + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine write_packed_int_binary_unit_name(
+    cursor: @mutable |fmt|::ReportCursor,
+    out: @mutable [u8],
+    selector: u8
+) {
+    match selector {
+        0u8 -> |fmt|::write_slice(cursor, out, "WrappingAddI16x8"),
+        1u8 -> |fmt|::write_slice(cursor, out, "WrappingSubI16x8"),
+        3u8 -> |fmt|::write_slice(cursor, out, "WrappingAddU8x16"),
+        4u8 -> |fmt|::write_slice(cursor, out, "MinI16x8"),
+        5u8 -> |fmt|::write_slice(cursor, out, "CmpGtI16x8"),
+        6u8 -> |fmt|::write_slice(cursor, out, "BitAndI16x8"),
+        7u8 -> |fmt|::write_slice(cursor, out, "BitAndNotI16x8"),
+        8u8 -> |fmt|::write_slice(cursor, out, "WrappingAddU32x4"),
+        9u8 -> |fmt|::write_slice(cursor, out, "UdotU8x16ToU32x4"),
+        10u8 -> |fmt|::write_slice(cursor, out, "BitXorU64x2"),
+        11u8 -> |fmt|::write_slice(cursor, out, "ClmulStepU64x2"),
+        12u8 -> |fmt|::write_slice(cursor, out, "AbsDiffI16x8"),
+        13u8 -> |fmt|::write_slice(cursor, out, "WrappingMulI16x8"),
+        14u8 -> |fmt|::write_slice(cursor, out, "ShuffleBytesU8x16"),
+        15u8 -> |fmt|::write_slice(cursor, out, "BitOrU8x16"),
+        16u8 -> |fmt|::write_slice(cursor, out, "WrappingAddI32x4"),
+        17u8 -> |fmt|::write_slice(cursor, out, "WrappingMulI32x4"),
+        18u8 -> |fmt|::write_slice(cursor, out, "WrappingSubI32x4"),
+        19u8 -> |fmt|::write_slice(cursor, out, "PackI32x4PairToI16x8Saturating"),
+        20u8 -> |fmt|::write_slice(cursor, out, "ConcatU8x8"),
+        21u8 -> |fmt|::write_slice(cursor, out, "NarrowPairI16x8ToU8x16Saturating"),
+        22u8 -> |fmt|::write_slice(cursor, out, "CmpEqU8x16"),
+        23u8 -> |fmt|::write_slice(cursor, out, "CmpGtI8x16"),
+        24u8 -> |fmt|::write_slice(cursor, out, "BitAndU8x16"),
+        25u8 -> |fmt|::write_slice(cursor, out, "BitAndU32x4"),
+        26u8 -> |fmt|::write_slice(cursor, out, "BitAndNotU32x4"),
+        27u8 -> |fmt|::write_slice(cursor, out, "BitXorU32x4"),
+        28u8 -> |fmt|::write_slice(cursor, out, "BitOrU32x4"),
+        29u8 -> |fmt|::write_slice(cursor, out, "UnpackLowDoublewordsU32x4"),
+        30u8 -> |fmt|::write_slice(cursor, out, "UnpackHighDoublewordsU32x4"),
+        31u8 -> |fmt|::write_slice(cursor, out, "UnpackLowQuadwordsU32x4"),
+        32u8 -> |fmt|::write_slice(cursor, out, "UnpackHighQuadwordsU32x4"),
+        33u8 -> |fmt|::write_slice(cursor, out, "WrappingSubU8x16"),
+        34u8 -> |fmt|::write_slice(cursor, out, "MinU8x16"),
+        35u8 -> |fmt|::write_slice(cursor, out, "MaxU8x16"),
+        36u8 -> |fmt|::write_slice(cursor, out, "CmpEqU32x4"),
+        37u8 -> |fmt|::write_slice(cursor, out, "CmpGtI32x4"),
+        38u8 -> |fmt|::write_slice(cursor, out, "MulHighI16x8"),
+        39u8 -> |fmt|::write_slice(cursor, out, "MulHighRoundScaleI16x8"),
+        40u8 -> |fmt|::write_slice(cursor, out, "WrappingAddU64x2"),
+        41u8 -> |fmt|::write_slice(cursor, out, "WrappingSubU64x2"),
+        42u8 -> |fmt|::write_slice(cursor, out, "MaxI16x8"),
+        43u8 -> |fmt|::write_slice(cursor, out, "CmpEqI16x8"),
+        44u8 -> |fmt|::write_slice(cursor, out, "WrappingSubU32x4"),
+        45u8 -> |fmt|::write_slice(cursor, out, "SaturatingAddU8x16"),
+        46u8 -> |fmt|::write_slice(cursor, out, "SaturatingSubU8x16"),
+        47u8 -> |fmt|::write_slice(cursor, out, "SaturatingAddI8x16"),
+        48u8 -> |fmt|::write_slice(cursor, out, "SaturatingSubI8x16"),
+        49u8 -> |fmt|::write_slice(cursor, out, "SaturatingAddI16x8"),
+        50u8 -> |fmt|::write_slice(cursor, out, "SaturatingSubI16x8"),
+        51u8 -> |fmt|::write_slice(cursor, out, "SaturatingAddU16x8"),
+        52u8 -> |fmt|::write_slice(cursor, out, "SaturatingSubU16x8"),
+        53u8 -> |fmt|::write_slice(cursor, out, "MinI8x16"),
+        54u8 -> |fmt|::write_slice(cursor, out, "MaxI8x16"),
+        55u8 -> |fmt|::write_slice(cursor, out, "MinU16x8"),
+        56u8 -> |fmt|::write_slice(cursor, out, "MaxU16x8"),
+        57u8 -> |fmt|::write_slice(cursor, out, "MinI32x4"),
+        58u8 -> |fmt|::write_slice(cursor, out, "MaxI32x4"),
+        59u8 -> |fmt|::write_slice(cursor, out, "MinU32x4"),
+        60u8 -> |fmt|::write_slice(cursor, out, "MaxU32x4"),
+        61u8 -> |fmt|::write_slice(cursor, out, "AvgU8x16"),
+        62u8 -> |fmt|::write_slice(cursor, out, "AvgU16x8"),
+        63u8 -> |fmt|::write_slice(cursor, out, "MulHighU16x8"),
+        64u8 -> |fmt|::write_slice(cursor, out, "MulAddWordsToI32x4"),
+        65u8 -> |fmt|::write_slice(cursor, out, "CmpEqU64x2"),
+        66u8 -> |fmt|::write_slice(cursor, out, "CmpGtI64x2"),
+        68u8 -> |fmt|::write_slice(cursor, out, "UnpackLowDoublewordsI32x4"),
+        69u8 -> |fmt|::write_slice(cursor, out, "UnpackHighDoublewordsI32x4"),
+        70u8 -> |fmt|::write_slice(cursor, out, "UnpackLowQuadwordsI32x4"),
+        71u8 -> |fmt|::write_slice(cursor, out, "UnpackHighQuadwordsI32x4"),
+        72u8 -> |fmt|::write_slice(cursor, out, "BitAndI32x4"),
+        73u8 -> |fmt|::write_slice(cursor, out, "BitAndNotI32x4"),
+        74u8 -> |fmt|::write_slice(cursor, out, "BitOrI32x4"),
+        75u8 -> |fmt|::write_slice(cursor, out, "BitXorI32x4"),
+        76u8 -> |fmt|::write_slice(cursor, out, "BitOrI16x8"),
+        77u8 -> |fmt|::write_slice(cursor, out, "BitXorI16x8"),
+        78u8 -> |fmt|::write_slice(cursor, out, "BitAndU16x8"),
+        79u8 -> |fmt|::write_slice(cursor, out, "BitAndNotU16x8"),
+        80u8 -> |fmt|::write_slice(cursor, out, "BitOrU16x8"),
+        81u8 -> |fmt|::write_slice(cursor, out, "BitXorU16x8"),
+        82u8 -> |fmt|::write_slice(cursor, out, "BitAndI8x16"),
+        83u8 -> |fmt|::write_slice(cursor, out, "BitAndNotI8x16"),
+        84u8 -> |fmt|::write_slice(cursor, out, "BitOrI8x16"),
+        85u8 -> |fmt|::write_slice(cursor, out, "BitXorI8x16"),
+        86u8 -> |fmt|::write_slice(cursor, out, "BitAndNotU8x16"),
+        87u8 -> |fmt|::write_slice(cursor, out, "AvgU8x8"),
+        88u8 -> |fmt|::write_slice(cursor, out, "WidenAddU8x8ToI16x8"),
+        89u8 -> |fmt|::write_slice(cursor, out, "WidenAddLowU8x16ToI16x8"),
+        90u8 -> |fmt|::write_slice(cursor, out, "WidenAddHighU8x16ToI16x8"),
+        91u8 -> |fmt|::write_slice(cursor, out, "WidenMulU8x8ToU16x8"),
+        92u8 -> |fmt|::write_slice(cursor, out, "WrappingAddI16x16"),
+        93u8 -> |fmt|::write_slice(cursor, out, "WrappingSubI16x16"),
+        94u8 -> |fmt|::write_slice(cursor, out, "MulAddWordsI16x16ToI32x8"),
+        95u8 -> |fmt|::write_slice(cursor, out, "WrappingAddI32x8"),
+        96u8 -> |fmt|::write_slice(cursor, out, "WrappingSubI32x8"),
+        97u8 -> |fmt|::write_slice(cursor, out, "WrappingMulI32x8"),
+        98u8 -> |fmt|::write_slice(cursor, out, "PackI32x8PairToI16x16Saturating"),
+        99u8 -> |fmt|::write_slice(cursor, out, "NarrowPairI16x16ToU8x32Saturating"),
+        100u8 -> |fmt|::write_slice(cursor, out, "WrappingAddU8x32"),
+        101u8 -> |fmt|::write_slice(cursor, out, "WrappingSubU8x32"),
+        102u8 -> |fmt|::write_slice(cursor, out, "BitXorU8x32"),
+        103u8 -> |fmt|::write_slice(cursor, out, "BitAndU8x32"),
+        104u8 -> |fmt|::write_slice(cursor, out, "BitOrU8x32"),
+        105u8 -> |fmt|::write_slice(cursor, out, "MinU8x32"),
+        106u8 -> |fmt|::write_slice(cursor, out, "MaxU8x32"),
+        107u8 -> |fmt|::write_slice(cursor, out, "EqualU8x32"),
+        108u8 -> |fmt|::write_slice(cursor, out, "UnpackLowWordsInLanesI16x16"),
+        109u8 -> |fmt|::write_slice(cursor, out, "UnpackHighWordsInLanesI16x16"),
+        110u8 -> |fmt|::write_slice(cursor, out, "PackI32x8PairInLanesToI16x16Saturating"),
+        111u8 -> |fmt|::write_slice(cursor, out, "UnpackLowDoublewordsInLanesI16x16"),
+        112u8 -> |fmt|::write_slice(cursor, out, "UnpackHighDoublewordsInLanesI16x16"),
+        113u8 -> |fmt|::write_slice(cursor, out, "UnpackLowQuadwordsInLanesI16x16"),
+        114u8 -> |fmt|::write_slice(cursor, out, "UnpackHighQuadwordsInLanesI16x16"),
+        115u8 -> |fmt|::write_slice(cursor, out, "NarrowPairInLanesI16x16ToU8x32Saturating"),
+        116u8 -> |fmt|::write_slice(cursor, out, "CmpGeU16x8"),
+        117u8 -> |fmt|::write_slice(cursor, out, "CmpGtU16x8"),
+        118u8 -> |fmt|::write_slice(cursor, out, "SubHalvingU16x8"),
+        119u8 -> |fmt|::write_slice(cursor, out, "ShiftLanesI16x8"),
+        120u8 -> |fmt|::write_slice(cursor, out, "ShiftLanesU16x8"),
+        121u8 -> |fmt|::write_slice(cursor, out, "BroadcastPairI16x4ToI16x16"),
+        122u8 -> |fmt|::write_slice(cursor, out, "ConcatPairU8x16ToU8x32"),
+        123u8 -> |fmt|::write_slice(cursor, out, "WrappingMulI16x16"),
+        124u8 -> |fmt|::write_slice(cursor, out, "MulHighRoundScaleI16x16"),
+        125u8 -> |fmt|::write_slice(cursor, out, "UnpackLowDwordsInLanesI32x8"),
+        126u8 -> |fmt|::write_slice(cursor, out, "UnpackHighDwordsInLanesI32x8"),
+        127u8 -> |fmt|::write_slice(cursor, out, "UnpackLowBytesInLanesU8x32"),
+        128u8 -> |fmt|::write_slice(cursor, out, "UnpackHighBytesInLanesU8x32"),
+        129u8 -> |fmt|::write_slice(cursor, out, "UnpackLowWordsInLanesU8x32"),
+        130u8 -> |fmt|::write_slice(cursor, out, "UnpackHighWordsInLanesU8x32"),
+        131u8 -> |fmt|::write_slice(cursor, out, "ShuffleBytesU8x32"),
+        132u8 -> |fmt|::write_slice(cursor, out, "MaxI32x8"),
+        133u8 -> |fmt|::write_slice(cursor, out, "BitAndI32x8"),
+        134u8 -> |fmt|::write_slice(cursor, out, "BitOrI32x8"),
+        135u8 -> |fmt|::write_slice(cursor, out, "PermuteVarI32x8"),
+        136u8 -> |fmt|::write_slice(cursor, out, "MinI16x16"),
+        137u8 -> |fmt|::write_slice(cursor, out, "MaxI16x16"),
+        138u8 -> |fmt|::write_slice(cursor, out, "BitOrI16x16"),
+        139u8 -> |fmt|::write_slice(cursor, out, "MinI32x8"),
+        140u8 -> |fmt|::write_slice(cursor, out, "CmpGtI16x16"),
+        141u8 -> |fmt|::write_slice(cursor, out, "BitAndI16x16"),
+        142u8 -> |fmt|::write_slice(cursor, out, "BitAndNotI16x16"),
+        143u8 -> |fmt|::write_slice(cursor, out, "AbsDiffI16x16"),
+        144u8 -> |fmt|::write_slice(cursor, out, "ConcatPairI16x8ToI16x16"),
+        145u8 -> |fmt|::write_slice(cursor, out, "MulHighI16x16"),
+        146u8 -> |fmt|::write_slice(cursor, out, "MulAddBytesU8x16I8x16SaturatingToI16x8"),
+        147u8 -> |fmt|::write_slice(cursor, out, "MulAddBytesU8x32I8x32SaturatingToI16x16"),
+        150u8 -> |fmt|::write_slice(cursor, out, "UnpackLowBytesU8x16"),
+        151u8 -> |fmt|::write_slice(cursor, out, "UnpackHighBytesU8x16"),
+        152u8 -> |fmt|::write_slice(cursor, out, "UnpackLowWordsU8x16"),
+        153u8 -> |fmt|::write_slice(cursor, out, "UnpackHighWordsU8x16"),
+        154u8 -> |fmt|::write_slice(cursor, out, "UnpackLowDoublewordsU8x16"),
+        155u8 -> |fmt|::write_slice(cursor, out, "UnpackHighDoublewordsU8x16"),
+        156u8 -> |fmt|::write_slice(cursor, out, "UnpackLowQuadwordsU8x16"),
+        157u8 -> |fmt|::write_slice(cursor, out, "UnpackHighQuadwordsU8x16"),
+        158u8 -> |fmt|::write_slice(cursor, out, "SaturatingAddU8x32"),
+        159u8 -> |fmt|::write_slice(cursor, out, "SaturatingSubU8x32"),
+        160u8 -> |fmt|::write_slice(cursor, out, "ConcatPairI32x4ToI32x8"),
+        161u8 -> |fmt|::write_slice(cursor, out, "SaturatingAddI8x32"),
+        162u8 -> |fmt|::write_slice(cursor, out, "SaturatingSubI8x32"),
+        163u8 -> |fmt|::write_slice(cursor, out, "MinI8x32"),
+        164u8 -> |fmt|::write_slice(cursor, out, "MaxI8x32"),
+        165u8 -> |fmt|::write_slice(cursor, out, "CmpGtI8x32"),
+        166u8 -> |fmt|::write_slice(cursor, out, "BitAndNotU8x32"),
+        167u8 -> |fmt|::write_slice(cursor, out, "WrappingAddU16x16"),
+        168u8 -> |fmt|::write_slice(cursor, out, "WrappingSubU16x16"),
+        169u8 -> |fmt|::write_slice(cursor, out, "WrappingMulU16x16"),
+        170u8 -> |fmt|::write_slice(cursor, out, "SaturatingAddU16x16"),
+        171u8 -> |fmt|::write_slice(cursor, out, "SaturatingSubU16x16"),
+        172u8 -> |fmt|::write_slice(cursor, out, "MinU16x16"),
+        173u8 -> |fmt|::write_slice(cursor, out, "MaxU16x16"),
+        174u8 -> |fmt|::write_slice(cursor, out, "CmpEqU16x16"),
+        175u8 -> |fmt|::write_slice(cursor, out, "BitAndU16x16"),
+        176u8 -> |fmt|::write_slice(cursor, out, "BitOrU16x16"),
+        177u8 -> |fmt|::write_slice(cursor, out, "BitXorU16x16"),
+        178u8 -> |fmt|::write_slice(cursor, out, "WrappingAddI64x4"),
+        179u8 -> |fmt|::write_slice(cursor, out, "WrappingSubI64x4"),
+        180u8 -> |fmt|::write_slice(cursor, out, "CmpEqI64x4"),
+        181u8 -> |fmt|::write_slice(cursor, out, "CmpGtI64x4"),
+        182u8 -> |fmt|::write_slice(cursor, out, "BitAndI64x4"),
+        183u8 -> |fmt|::write_slice(cursor, out, "BitOrI64x4"),
+        184u8 -> |fmt|::write_slice(cursor, out, "BitXorI64x4"),
+        185u8 -> |fmt|::write_slice(cursor, out, "WrappingAddU16x32"),
+        186u8 -> |fmt|::write_slice(cursor, out, "WrappingSubU16x32"),
+        187u8 -> |fmt|::write_slice(cursor, out, "WrappingMulU16x32"),
+        188u8 -> |fmt|::write_slice(cursor, out, "SaturatingAddU16x32"),
+        189u8 -> |fmt|::write_slice(cursor, out, "SaturatingSubU16x32"),
+        190u8 -> |fmt|::write_slice(cursor, out, "MinU16x32"),
+        191u8 -> |fmt|::write_slice(cursor, out, "MaxU16x32"),
+        192u8 -> |fmt|::write_slice(cursor, out, "BitAndU16x32"),
+        193u8 -> |fmt|::write_slice(cursor, out, "BitOrU16x32"),
+        194u8 -> |fmt|::write_slice(cursor, out, "BitXorU16x32"),
+        195u8 -> |fmt|::write_slice(cursor, out, "WrappingAddI64x8"),
+        196u8 -> |fmt|::write_slice(cursor, out, "WrappingSubI64x8"),
+        197u8 -> |fmt|::write_slice(cursor, out, "BitAndI64x8"),
+        198u8 -> |fmt|::write_slice(cursor, out, "BitOrI64x8"),
+        199u8 -> |fmt|::write_slice(cursor, out, "BitXorI64x8"),
+        200u8 -> |fmt|::write_slice(cursor, out, "WrappingAddI8x64"),
+        201u8 -> |fmt|::write_slice(cursor, out, "WrappingSubI8x64"),
+        202u8 -> |fmt|::write_slice(cursor, out, "SaturatingAddI8x64"),
+        203u8 -> |fmt|::write_slice(cursor, out, "SaturatingSubI8x64"),
+        204u8 -> |fmt|::write_slice(cursor, out, "MinI8x64"),
+        205u8 -> |fmt|::write_slice(cursor, out, "MaxI8x64"),
+        206u8 -> |fmt|::write_slice(cursor, out, "BitAndI8x64"),
+        207u8 -> |fmt|::write_slice(cursor, out, "BitOrI8x64"),
+        208u8 -> |fmt|::write_slice(cursor, out, "BitXorI8x64"),
+        _ -> {
+            cursor.ok = false;
+        }
+    }
+}
+
+machine write_packed_count_op(
+    cursor: @mutable |fmt|::ReportCursor,
+    out: @mutable [u8],
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    name: @[u8],
+    exclusive_limit: u8
+) {
+    let count_res: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    match count_res.status == |codec|::CODEC_OK && count_res.value < exclusive_limit {
+        false -> {
+            cursor.ok = false;
+        },
+        true -> {
+            |fmt|::write_slice(cursor, out, name);
+            |fmt|::write_slice(cursor, out, " { count: ");
+            |fmt|::write_u64(cursor, out, count_res.value as u64);
+            |fmt|::write_slice(cursor, out, " }");
+        }
+    }
+}
+
+machine write_packed_int_unary_op(
+    cursor: @mutable |fmt|::ReportCursor,
+    out: @mutable [u8],
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) {
+    let sel_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    match sel_result.status == |codec|::CODEC_OK {
+        false -> {
+            cursor.ok = false;
+        },
+        true -> {
+            let selector: u8 = sel_result.value;
+            match selector {
+                0u8 -> write_packed_count_op(cursor, out, reader, bytes, "ShiftRightArithmeticI16x8", 16u8),
+                7u8 -> write_packed_count_op(cursor, out, reader, bytes, "ShiftRightArithmeticI32x4", 32u8),
+                15u8 -> write_packed_count_op(cursor, out, reader, bytes, "RoundingShiftRightArithmeticI32x4", 32u8),
+                20u8 -> write_packed_count_op(cursor, out, reader, bytes, "ShiftLeftU32x4", 32u8),
+                21u8 -> write_packed_count_op(cursor, out, reader, bytes, "ShiftRightLogicalU32x4", 32u8),
+                23u8 -> write_packed_count_op(cursor, out, reader, bytes, "ShiftLeftI16x8", 16u8),
+                24u8 -> write_packed_count_op(cursor, out, reader, bytes, "ShiftRightLogicalI16x8", 16u8),
+                25u8 -> write_packed_count_op(cursor, out, reader, bytes, "ShiftLeftU64x2", 64u8),
+                26u8 -> write_packed_count_op(cursor, out, reader, bytes, "ShiftRightLogicalU64x2", 64u8),
+                29u8 -> write_packed_count_op(cursor, out, reader, bytes, "ShiftLeftBytesU8x16", 16u8),
+                30u8 -> write_packed_count_op(cursor, out, reader, bytes, "ShiftRightBytesU8x16", 16u8),
+                31u8 -> {
+                    let control_res: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+                    match control_res.status == |codec|::CODEC_OK {
+                        false -> {
+                            cursor.ok = false;
+                        },
+                        true -> {
+                            |fmt|::write_slice(cursor, out, "ShuffleU32x4 { control: ");
+                            |fmt|::write_u64(cursor, out, control_res.value as u64);
+                            |fmt|::write_slice(cursor, out, " }");
+                        }
+                    }
+                },
+                32u8 -> write_packed_count_op(cursor, out, reader, bytes, "ShiftLeftI32x4", 32u8),
+                33u8 -> write_packed_count_op(cursor, out, reader, bytes, "ShiftRightLogicalI32x4", 32u8),
+                36u8 -> write_packed_count_op(cursor, out, reader, bytes, "RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating", 9u8),
+                37u8 -> write_packed_count_op(cursor, out, reader, bytes, "ShiftRightArithmeticI16x16", 16u8),
+                38u8 -> write_packed_count_op(cursor, out, reader, bytes, "ShiftRightArithmeticI32x8", 32u8),
+                41u8 -> write_packed_count_op(cursor, out, reader, bytes, "RoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturating", 9u8),
+                71u8 -> write_packed_count_op(cursor, out, reader, bytes, "ShiftRightLogicalI32x8", 32u8),
+                73u8 -> write_packed_count_op(cursor, out, reader, bytes, "ShiftLeftI16x16", 16u8),
+                86u8 -> write_packed_count_op(cursor, out, reader, bytes, "ShiftRightLogicalI16x16", 16u8),
+                _ -> write_packed_int_unary_unit_name(cursor, out, selector)
+            }
+        }
+    }
+}
+
+machine write_packed_int_unary_unit_name(
+    cursor: @mutable |fmt|::ReportCursor,
+    out: @mutable [u8],
+    selector: u8
+) {
+    match selector {
+        1u8 -> |fmt|::write_slice(cursor, out, "WidenU8x8ToI16x8"),
+        2u8 -> |fmt|::write_slice(cursor, out, "NarrowI16x8ToU8x8Saturating"),
+        3u8 -> |fmt|::write_slice(cursor, out, "LoadI16x4ZeroExtend"),
+        4u8 -> |fmt|::write_slice(cursor, out, "WidenU8x4ToI16x8"),
+        5u8 -> |fmt|::write_slice(cursor, out, "NarrowI16x8ToU8x4Saturating"),
+        6u8 -> |fmt|::write_slice(cursor, out, "AbsI16x8"),
+        8u8 -> |fmt|::write_slice(cursor, out, "WidenI16x4ToI32x4"),
+        9u8 -> |fmt|::write_slice(cursor, out, "NarrowI32x4ToI16x4Saturating"),
+        10u8 -> |fmt|::write_slice(cursor, out, "Deinterleave3U8x16"),
+        11u8 -> |fmt|::write_slice(cursor, out, "Interleave3U8x16"),
+        12u8 -> |fmt|::write_slice(cursor, out, "Deinterleave4U8x16"),
+        13u8 -> |fmt|::write_slice(cursor, out, "Interleave4U8x16"),
+        14u8 -> |fmt|::write_slice(cursor, out, "WidenDupU8x4ToI16x8"),
+        16u8 -> |fmt|::write_slice(cursor, out, "WidenLowI16x8ToI32x4"),
+        17u8 -> |fmt|::write_slice(cursor, out, "WidenHighI16x8ToI32x4"),
+        18u8 -> |fmt|::write_slice(cursor, out, "Interleave4U8x8"),
+        19u8 -> |fmt|::write_slice(cursor, out, "MovemaskU8x16"),
+        22u8 -> |fmt|::write_slice(cursor, out, "LoadLeU32x4"),
+        27u8 -> |fmt|::write_slice(cursor, out, "AbsI8x16"),
+        28u8 -> |fmt|::write_slice(cursor, out, "AbsI32x4"),
+        34u8 -> |fmt|::write_slice(cursor, out, "MovemaskU32x4"),
+        35u8 -> |fmt|::write_slice(cursor, out, "MovemaskU64x2"),
+        39u8 -> |fmt|::write_slice(cursor, out, "WidenU8x16ToI16x16"),
+        40u8 -> |fmt|::write_slice(cursor, out, "WidenI16x8ToI32x8"),
+        42u8 -> |fmt|::write_slice(cursor, out, "ReduceAddU8x16"),
+        43u8 -> |fmt|::write_slice(cursor, out, "ReduceMinU8x16"),
+        44u8 -> |fmt|::write_slice(cursor, out, "ReduceMaxU8x16"),
+        45u8 -> |fmt|::write_slice(cursor, out, "ReduceAddI16x8"),
+        46u8 -> |fmt|::write_slice(cursor, out, "ReduceMinI16x8"),
+        47u8 -> |fmt|::write_slice(cursor, out, "ReduceMaxI16x8"),
+        48u8 -> |fmt|::write_slice(cursor, out, "ReduceMinU16x8"),
+        49u8 -> |fmt|::write_slice(cursor, out, "ReduceMaxU16x8"),
+        50u8 -> |fmt|::write_slice(cursor, out, "ReduceAddI32x4"),
+        51u8 -> |fmt|::write_slice(cursor, out, "ReduceMinI32x4"),
+        52u8 -> |fmt|::write_slice(cursor, out, "ReduceMaxI32x4"),
+        53u8 -> |fmt|::write_slice(cursor, out, "ReduceMinU32x4"),
+        54u8 -> |fmt|::write_slice(cursor, out, "ReduceMaxU32x4"),
+        55u8 -> |fmt|::write_slice(cursor, out, "LoadLeI16x8"),
+        56u8 -> |fmt|::write_slice(cursor, out, "StoreLeI16x8"),
+        57u8 -> |fmt|::write_slice(cursor, out, "LoadLeU16x8"),
+        58u8 -> |fmt|::write_slice(cursor, out, "StoreLeU16x8"),
+        59u8 -> |fmt|::write_slice(cursor, out, "LoadLeI32x4"),
+        60u8 -> |fmt|::write_slice(cursor, out, "StoreLeI32x4"),
+        61u8 -> |fmt|::write_slice(cursor, out, "StoreLeU32x4"),
+        62u8 -> |fmt|::write_slice(cursor, out, "CastU16x8ToI16x8"),
+        63u8 -> |fmt|::write_slice(cursor, out, "CastI16x8ToU16x8"),
+        64u8 -> |fmt|::write_slice(cursor, out, "CastU32x4ToI32x4"),
+        65u8 -> |fmt|::write_slice(cursor, out, "CastI32x4ToU32x4"),
+        66u8 -> |fmt|::write_slice(cursor, out, "WidenLowInLanesU8x32ToI16x16"),
+        67u8 -> |fmt|::write_slice(cursor, out, "WidenHighInLanesU8x32ToI16x16"),
+        68u8 -> |fmt|::write_slice(cursor, out, "LowHalfU8x32"),
+        69u8 -> |fmt|::write_slice(cursor, out, "HighHalfU8x32"),
+        70u8 -> |fmt|::write_slice(cursor, out, "WidenU8x8ToI32x8"),
+        72u8 -> |fmt|::write_slice(cursor, out, "BitcastI32x8ToU8x32"),
+        74u8 -> |fmt|::write_slice(cursor, out, "BitcastI16x16ToU8x32"),
+        75u8 -> |fmt|::write_slice(cursor, out, "LoadLeI32x8"),
+        76u8 -> |fmt|::write_slice(cursor, out, "CastU64x2ToU8x16"),
+        77u8 -> |fmt|::write_slice(cursor, out, "CastU8x16ToU64x2"),
+        78u8 -> |fmt|::write_slice(cursor, out, "LowHalfI16x16"),
+        79u8 -> |fmt|::write_slice(cursor, out, "HighHalfI16x16"),
+        80u8 -> |fmt|::write_slice(cursor, out, "LowHalfI32x8"),
+        81u8 -> |fmt|::write_slice(cursor, out, "HighHalfI32x8"),
+        82u8 -> |fmt|::write_slice(cursor, out, "AbsI8x32"),
+        83u8 -> |fmt|::write_slice(cursor, out, "BitcastI8x32ToU8x32"),
+        84u8 -> |fmt|::write_slice(cursor, out, "BitcastU8x32ToI8x32"),
+        85u8 -> |fmt|::write_slice(cursor, out, "MovemaskU8x32"),
+        87u8 -> |fmt|::write_slice(cursor, out, "BitcastU8x32ToI16x16"),
+        _ -> {
+            cursor.ok = false;
+        }
+    }
+}
+
+machine write_packed_int_ternary_op(
+    cursor: @mutable |fmt|::ReportCursor,
+    out: @mutable [u8],
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) {
+    let sel_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    match {
+        sel_result.status != |codec|::CODEC_OK -> {
+            cursor.ok = false;
+        },
+        sel_result.value == 0u8 -> |fmt|::write_slice(cursor, out, "TableLookup2U8x16"),
+        sel_result.value == 1u8 -> |fmt|::write_slice(cursor, out, "MulAddI16x8"),
+        sel_result.value == 2u8 -> |fmt|::write_slice(cursor, out, "MulSubI16x8"),
+        sel_result.value == 3u8 -> |fmt|::write_slice(cursor, out, "WidenMulAddU8x8ToU16x8"),
+        sel_result.value == 4u8 -> |fmt|::write_slice(cursor, out, "UdotAddU8x16ToU32x4"),
+        sel_result.value == 5u8 -> |fmt|::write_slice(cursor, out, "SdotAddI8x16ToI32x4"),
+        sel_result.value == 6u8 -> |fmt|::write_slice(cursor, out, "UsdotAddU8I8x16ToI32x4"),
+        sel_result.value == 7u8 -> |fmt|::write_slice(cursor, out, "SdotAddI8x32ToI32x8"),
+        sel_result.value == 8u8 -> |fmt|::write_slice(cursor, out, "UsdotAddU8I8x32ToI32x8"),
+        sel_result.value == 9u8 -> |fmt|::write_slice(cursor, out, "UsdotAddU8I8x64ToI32x16"),
+        _ -> {
+            cursor.ok = false;
+        }
+    }
+}
+
+machine write_packed_float_unary_op(
+    cursor: @mutable |fmt|::ReportCursor,
+    out: @mutable [u8],
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) {
+    let sel_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    match sel_result.status == |codec|::CODEC_OK {
+        false -> {
+            cursor.ok = false;
+        },
+        true ->
+            match sel_result.value {
+                0u8 -> |fmt|::write_slice(cursor, out, "SplatF32x8"),
+                1u8 -> |fmt|::write_slice(cursor, out, "HsumF32x8"),
+                2u8 -> |fmt|::write_slice(cursor, out, "SqrtF32x4"),
+                3u8 -> |fmt|::write_slice(cursor, out, "SqrtF64x2"),
+                4u8 -> |fmt|::write_slice(cursor, out, "ConvertI32x4ToF32x4"),
+                5u8 -> |fmt|::write_slice(cursor, out, "ConvertF32x4ToI32x4Saturating"),
+                6u8 -> |fmt|::write_slice(cursor, out, "NegF32x4"),
+                7u8 -> {
+                    let control_res: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+                    match control_res.status == |codec|::CODEC_OK {
+                        false -> {
+                            cursor.ok = false;
+                        },
+                        true -> {
+                            |fmt|::write_slice(cursor, out, "ShuffleF32x4 { control: ");
+                            |fmt|::write_u64(cursor, out, control_res.value as u64);
+                            |fmt|::write_slice(cursor, out, " }");
+                        }
+                    }
+                },
+                8u8 -> |fmt|::write_slice(cursor, out, "AbsF32x4"),
+                9u8 -> |fmt|::write_slice(cursor, out, "AbsF64x2"),
+                10u8 -> |fmt|::write_slice(cursor, out, "NegF64x2"),
+                11u8 -> |fmt|::write_slice(cursor, out, "HsumF32x4"),
+                12u8 -> |fmt|::write_slice(cursor, out, "HminF32x4"),
+                13u8 -> |fmt|::write_slice(cursor, out, "HmaxF32x4"),
+                14u8 -> |fmt|::write_slice(cursor, out, "HsumF64x2"),
+                15u8 -> |fmt|::write_slice(cursor, out, "HminF64x2"),
+                16u8 -> |fmt|::write_slice(cursor, out, "HmaxF64x2"),
+                17u8 -> |fmt|::write_slice(cursor, out, "LoadLeF32x4"),
+                18u8 -> |fmt|::write_slice(cursor, out, "StoreLeF32x4"),
+                19u8 -> |fmt|::write_slice(cursor, out, "LoadLeF64x2"),
+                20u8 -> |fmt|::write_slice(cursor, out, "StoreLeF64x2"),
+                21u8 -> |fmt|::write_slice(cursor, out, "ConvertF16x4ToF32x4"),
+                22u8 -> |fmt|::write_slice(cursor, out, "ConvertF32x4ToF16x4"),
+                23u8 -> |fmt|::write_slice(cursor, out, "ConvertF16x8ToF32x8"),
+                24u8 -> |fmt|::write_slice(cursor, out, "ConvertF32x8ToF16x8"),
+                25u8 -> |fmt|::write_slice(cursor, out, "ConvertF32x8ToI32x8Saturating"),
+                26u8 -> |fmt|::write_slice(cursor, out, "ConvertI32x8ToF32x8"),
+                27u8 -> |fmt|::write_slice(cursor, out, "LowHalfF32x8"),
+                28u8 -> |fmt|::write_slice(cursor, out, "HighHalfF32x8"),
+                29u8 -> |fmt|::write_slice(cursor, out, "NegF32x8"),
+                _ -> {
+                    cursor.ok = false;
+                }
+            }
+    }
+}
+
+machine write_packed_float_binary_op(
+    cursor: @mutable |fmt|::ReportCursor,
+    out: @mutable [u8],
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) {
+    let sel_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    match sel_result.status == |codec|::CODEC_OK {
+        false -> {
+            cursor.ok = false;
+        },
+        true ->
+            match sel_result.value {
+                0u8 -> |fmt|::write_slice(cursor, out, "AddF32x4"),
+                1u8 -> |fmt|::write_slice(cursor, out, "SubF32x4"),
+                2u8 -> |fmt|::write_slice(cursor, out, "MulF32x4"),
+                4u8 -> |fmt|::write_slice(cursor, out, "AddF32x8"),
+                5u8 -> |fmt|::write_slice(cursor, out, "SubF32x8"),
+                6u8 -> |fmt|::write_slice(cursor, out, "MulF32x8"),
+                8u8 -> |fmt|::write_slice(cursor, out, "DivF32x4"),
+                9u8 -> |fmt|::write_slice(cursor, out, "AddF64x2"),
+                10u8 -> |fmt|::write_slice(cursor, out, "SubF64x2"),
+                11u8 -> |fmt|::write_slice(cursor, out, "MulF64x2"),
+                12u8 -> |fmt|::write_slice(cursor, out, "DivF64x2"),
+                13u8 -> |fmt|::write_slice(cursor, out, "CmpEqF32x4"),
+                14u8 -> |fmt|::write_slice(cursor, out, "CmpLtF32x4"),
+                15u8 -> |fmt|::write_slice(cursor, out, "CmpLeF32x4"),
+                16u8 -> |fmt|::write_slice(cursor, out, "CmpEqF64x2"),
+                17u8 -> |fmt|::write_slice(cursor, out, "CmpLtF64x2"),
+                18u8 -> |fmt|::write_slice(cursor, out, "CmpLeF64x2"),
+                19u8 -> |fmt|::write_slice(cursor, out, "MinF32x4"),
+                20u8 -> |fmt|::write_slice(cursor, out, "MaxF32x4"),
+                21u8 -> |fmt|::write_slice(cursor, out, "MinF64x2"),
+                22u8 -> |fmt|::write_slice(cursor, out, "MaxF64x2"),
+                23u8 -> |fmt|::write_slice(cursor, out, "MinF32x8"),
+                24u8 -> |fmt|::write_slice(cursor, out, "MaxF32x8"),
+                25u8 -> |fmt|::write_slice(cursor, out, "AddF32x16"),
+                26u8 -> |fmt|::write_slice(cursor, out, "MulF32x16"),
+                27u8 -> |fmt|::write_slice(cursor, out, "ConcatPairF32x4ToF32x8"),
+                28u8 -> |fmt|::write_slice(cursor, out, "CmpEqF32x8"),
+                29u8 -> |fmt|::write_slice(cursor, out, "CmpLtF32x8"),
+                30u8 -> |fmt|::write_slice(cursor, out, "CmpLeF32x8"),
+                // Retired tags 3, 7 and unknown tags fail closed.
+                _ -> {
+                    cursor.ok = false;
+                }
+            }
+    }
+}
+
+machine write_packed_float_ternary_op(
+    cursor: @mutable |fmt|::ReportCursor,
+    out: @mutable [u8],
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) {
+    let sel_result: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    match sel_result.status == |codec|::CODEC_OK {
+        false -> {
+            cursor.ok = false;
+        },
+        true ->
+            match sel_result.value {
+                0u8 -> |fmt|::write_slice(cursor, out, "FmaF32x4"),
+                3u8 -> |fmt|::write_slice(cursor, out, "FmaF32x8"),
+                5u8 -> |fmt|::write_slice(cursor, out, "FmaF64x2"),
+                6u8 -> |fmt|::write_slice(cursor, out, "BitSelectF32x4"),
+                7u8 -> |fmt|::write_slice(cursor, out, "FmaF32x16"),
+                8u8 -> |fmt|::write_slice(cursor, out, "BitSelectF32x8"),
+                // Retired tags 1, 2, 4 and unknown tags fail closed.
+                _ -> {
+                    cursor.ok = false;
+                }
+            }
+    }
+}
+
+// ---- Atomic & register access helpers --------------------------------------
+
+machine write_memory_ordering_debug(
+    cursor: @mutable |fmt|::ReportCursor,
+    out: @mutable [u8],
+    ordering_tag: u8
+) {
+    match ordering_tag {
+        |atomic_wire|::TAG_ORD_NO_ORDERING -> |fmt|::write_slice(cursor, out, "NoOrdering"),
+        |atomic_wire|::TAG_ORD_RECEIVE -> |fmt|::write_slice(cursor, out, "Receive"),
+        |atomic_wire|::TAG_ORD_PUBLISH -> |fmt|::write_slice(cursor, out, "Publish"),
+        |atomic_wire|::TAG_ORD_RECEIVE_PUBLISH -> |fmt|::write_slice(cursor, out, "ReceivePublish"),
+        |atomic_wire|::TAG_ORD_GLOBAL_ORDER -> |fmt|::write_slice(cursor, out, "GlobalOrder"),
+        _ -> {
+            cursor.ok = false;
+        }
+    }
+}
+
+machine write_atomic_access_op(
+    cursor: @mutable |fmt|::ReportCursor,
+    out: @mutable [u8],
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    has_resident_obligation: bool8
+) {
+    let resident_obl: |wire|::ReadU64Result = match has_resident_obligation {
+        true -> |wire|::read_id(reader, bytes),
+        false -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 0u64 }
+    };
+    let place: |wire|::ReadU64Result = match resident_obl.status == |codec|::CODEC_OK {
+        true -> |wire|::read_id(reader, bytes),
+        false -> |wire|::ReadU64Result { status: resident_obl.status, value: 0u64 }
+    };
+    match place.status == |codec|::CODEC_OK {
+        false -> {
+            cursor.ok = false;
+        },
+        true -> {
+            |fmt|::write_slice(cursor, out, "AtomicAccess { place: PlaceId(");
+            |fmt|::write_u64(cursor, out, place.value);
+            |fmt|::write_slice(cursor, out, "), path: ");
+            |decl_w|::write_structural_path_debug(cursor, out, reader, bytes, |fmt|::PATH_MODE_OPERAND);
+            |fmt|::write_slice(cursor, out, ", event: ");
+            let event_res: |atomic_wire|::DecodeAtomicEvent = match cursor.ok {
+                true -> |atomic_wire|::decode_atomic_event(bytes, reader.offset),
+                false ->
+                    |atomic_wire|::DecodeAtomicEvent {
+                        code: |atomic_wire|::ERR_INVALID_TAG,
+                        offset: reader.offset,
+                        value: |atomic_wire|::AtomicEventRecord {
+                            tag: 0u8,
+                            rmw_op: 0u8,
+                            custody: |atomic_wire|::OnceCustodyRecord { attempt: 0u8, observation: 0u8, outcome_identity: 0u8 },
+                            value_a: 0u64,
+                            value_b: 0u64,
+                            ordering_a: 0u8,
+                            ordering_b: 0u8
+                        }
+                    }
+            };
+            match event_res.code == |atomic_wire|::OK {
+                false -> {
+                    cursor.ok = false;
+                },
+                true -> {
+                    reader.offset = event_res.offset;
+                    let event: |atomic_wire|::AtomicEventRecord = event_res.value;
+                    match event.tag {
+                        |atomic_wire|::TAG_EVENT_LOAD -> {
+                            |fmt|::write_slice(cursor, out, "Load { ordering: ");
+                            write_memory_ordering_debug(cursor, out, event.ordering_a);
+                            |fmt|::write_slice(cursor, out, " }");
+                        },
+                        |atomic_wire|::TAG_EVENT_STORE -> {
+                            |fmt|::write_slice(cursor, out, "Store { value: ValueId(");
+                            |fmt|::write_u64(cursor, out, event.value_a);
+                            |fmt|::write_slice(cursor, out, "), ordering: ");
+                            write_memory_ordering_debug(cursor, out, event.ordering_a);
+                            |fmt|::write_slice(cursor, out, " }");
+                        },
+                        |atomic_wire|::TAG_EVENT_RMW -> {
+                            |fmt|::write_slice(cursor, out, "ReadModifyWrite { operation: ");
+                            match event.rmw_op {
+                                |atomic_wire|::TAG_RMW_FETCH_ADD -> |fmt|::write_slice(cursor, out, "FetchAdd"),
+                                |atomic_wire|::TAG_RMW_FETCH_SUB -> |fmt|::write_slice(cursor, out, "FetchSub"),
+                                |atomic_wire|::TAG_RMW_FETCH_AND -> |fmt|::write_slice(cursor, out, "FetchAnd"),
+                                |atomic_wire|::TAG_RMW_FETCH_OR -> |fmt|::write_slice(cursor, out, "FetchOr"),
+                                |atomic_wire|::TAG_RMW_FETCH_XOR -> |fmt|::write_slice(cursor, out, "FetchXor"),
+                                _ -> {
+                                    cursor.ok = false;
+                                }
+                            };
+                            |fmt|::write_slice(cursor, out, ", operand: ValueId(");
+                            |fmt|::write_u64(cursor, out, event.value_a);
+                            |fmt|::write_slice(cursor, out, "), ordering: ");
+                            write_memory_ordering_debug(cursor, out, event.ordering_a);
+                            |fmt|::write_slice(cursor, out, " }");
+                        },
+                        |atomic_wire|::TAG_EVENT_SWAP -> {
+                            |fmt|::write_slice(cursor, out, "Swap { value: ValueId(");
+                            |fmt|::write_u64(cursor, out, event.value_a);
+                            |fmt|::write_slice(cursor, out, "), ordering: ");
+                            write_memory_ordering_debug(cursor, out, event.ordering_a);
+                            |fmt|::write_slice(cursor, out, " }");
+                        },
+                        |atomic_wire|::TAG_EVENT_COMPARE_EXCHANGE -> {
+                            |fmt|::write_slice(cursor, out, "CompareExchange { expected: ValueId(");
+                            |fmt|::write_u64(cursor, out, event.value_a);
+                            |fmt|::write_slice(cursor, out, "), replacement: ValueId(");
+                            |fmt|::write_u64(cursor, out, event.value_b);
+                            |fmt|::write_slice(cursor, out, "), success: ");
+                            write_memory_ordering_debug(cursor, out, event.ordering_a);
+                            |fmt|::write_slice(cursor, out, ", failure: ");
+                            write_memory_ordering_debug(cursor, out, event.ordering_b);
+                            |fmt|::write_slice(cursor, out, " }");
+                        },
+                        |atomic_wire|::TAG_EVENT_COMPARE_EXCHANGE_ONCE -> {
+                            |fmt|::write_slice(cursor, out, "CompareExchangeOnce { custody: { attempt: ");
+                            match event.custody.attempt {
+                                |atomic_wire|::TAG_ATTEMPT_DECISIVE -> |fmt|::write_slice(cursor, out, "Decisive"),
+                                |atomic_wire|::TAG_ATTEMPT_SINGLE_ATTEMPT -> |fmt|::write_slice(cursor, out, "SingleAttempt"),
+                                _ -> {
+                                    cursor.ok = false;
+                                }
+                            };
+                            |fmt|::write_slice(cursor, out, ", observation: ");
+                            match event.custody.observation {
+                                |atomic_wire|::TAG_OBSERVATION_OBSERVING -> |fmt|::write_slice(cursor, out, "Observing"),
+                                |atomic_wire|::TAG_OBSERVATION_NON_OBSERVING -> |fmt|::write_slice(cursor, out, "NonObserving"),
+                                _ -> {
+                                    cursor.ok = false;
+                                }
+                            };
+                            |fmt|::write_slice(cursor, out, ", outcome_identity: ");
+                            match event.custody.outcome_identity {
+                                |atomic_wire|::TAG_OUTCOME_COMPARE_EXCHANGE -> |fmt|::write_slice(cursor, out, "AtomicCompareExchangeOutcome"),
+                                |atomic_wire|::TAG_OUTCOME_COMPARE_EXCHANGE_ONCE -> |fmt|::write_slice(cursor, out, "AtomicCompareExchangeOnceOutcome"),
+                                |atomic_wire|::TAG_OUTCOME_TRY_EXCHANGE -> |fmt|::write_slice(cursor, out, "AtomicTryExchangeOutcome"),
+                                |atomic_wire|::TAG_OUTCOME_TRY_EXCHANGE_ONCE -> |fmt|::write_slice(cursor, out, "AtomicTryExchangeOnceOutcome"),
+                                _ -> {
+                                    cursor.ok = false;
+                                }
+                            };
+                            |fmt|::write_slice(cursor, out, " }, expected: ValueId(");
+                            |fmt|::write_u64(cursor, out, event.value_a);
+                            |fmt|::write_slice(cursor, out, "), replacement: ValueId(");
+                            |fmt|::write_u64(cursor, out, event.value_b);
+                            |fmt|::write_slice(cursor, out, "), success: ");
+                            write_memory_ordering_debug(cursor, out, event.ordering_a);
+                            |fmt|::write_slice(cursor, out, ", failure: ");
+                            write_memory_ordering_debug(cursor, out, event.ordering_b);
+                            |fmt|::write_slice(cursor, out, " }");
+                        },
+                        _ -> {
+                            cursor.ok = false;
+                        }
+                    };
+                    |fmt|::write_slice(cursor, out, ", resident_obligation: ");
+                    |term_w|::write_optional_obligation_debug(cursor, out, has_resident_obligation, resident_obl.value);
+                    |fmt|::write_slice(cursor, out, " }");
+                }
+            }
+        }
+    }
+}
+
+machine system_register_name(
+    register_id: u8
+) -> @[u8] {
+    match register_id {
+        0u8 -> "SctlrEl1",
+        1u8 -> "TcrEl1",
+        2u8 -> "Ttbr0El1",
+        3u8 -> "Ttbr1El1",
+        4u8 -> "MairEl1",
+        5u8 -> "VbarEl1",
+        6u8 -> "TpidrEl1",
+        7u8 -> "EsrEl1",
+        8u8 -> "FarEl1",
+        9u8 -> "Rflags",
+        10u8 -> "Control(Cr0)",
+        11u8 -> "Control(Cr2)",
+        12u8 -> "Control(Cr3)",
+        13u8 -> "Control(Cr4)",
+        _ -> ""
+    }
+}
+
+machine system_register_writable(
+    register_id: u8
+) -> bool8 {
+    register_id <= 6u8 || register_id == 10u8 || register_id == 12u8 || register_id == 13u8
+}
+
+machine write_register_access_op(
+    cursor: @mutable |fmt|::ReportCursor,
+    out: @mutable [u8],
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    has_service: bool8
+) {
+    let service_res: |wire|::ReadU64Result = match has_service {
+        true -> |wire|::read_id(reader, bytes),
+        false -> |wire|::ReadU64Result { status: |codec|::CODEC_OK, value: 0u64 }
+    };
+    let catalog_res: |wire|::ReadU16Result = match service_res.status == |codec|::CODEC_OK {
+        true -> |wire|::read_u16(reader, bytes),
+        false -> |wire|::ReadU16Result { status: service_res.status, value: 0u16 }
+    };
+    match catalog_res.status == |codec|::CODEC_OK {
+        false -> {
+            cursor.ok = false;
+        },
+        true -> {
+            let catalog_tag: u16 = catalog_res.value;
+            let service_req: u8 = match {
+                catalog_tag == 9u16 || catalog_tag == 0x303u16 -> 0u8,
+                catalog_tag >= 0x500u16 && catalog_tag <= 0x508u16 -> 0u8,
+                catalog_tag <= 13u16 -> 1u8,
+                catalog_tag >= 0x100u16 && catalog_tag <= 0x10du16 && system_register_writable((catalog_tag & 0xffu16) as u8) -> 1u8,
+                catalog_tag >= 0x200u16 && catalog_tag <= 0x205u16 -> 1u8,
+                catalog_tag >= 0x300u16 && catalog_tag <= 0x302u16 -> 1u8,
+                catalog_tag >= 0x400u16 && catalog_tag <= 0x403u16 -> 1u8,
+                catalog_tag >= 0x700u16 && catalog_tag <= 0x7ffu16 -> 1u8,
+                _ -> 2u8
+            };
+            let auth_ok: bool8 = match {
+                service_req == 0u8 -> !has_service,
+                service_req == 1u8 -> has_service,
+                _ -> false
+            };
+            match auth_ok {
+                false -> {
+                    cursor.ok = false;
+                },
+                true -> {
+                    |fmt|::write_slice(cursor, out, "RegisterAccess { service: ");
+                    match has_service {
+                        false -> |fmt|::write_slice(cursor, out, "None"),
+                        true -> {
+                            |fmt|::write_slice(cursor, out, "Some(ServiceId(");
+                            |fmt|::write_u64(cursor, out, service_res.value);
+                            |fmt|::write_slice(cursor, out, "))");
+                        }
+                    };
+                    |fmt|::write_slice(cursor, out, ", event: ");
+                    match {
+                        catalog_tag >= 0x700u16 && catalog_tag <= 0x7ffu16 -> {
+                            |fmt|::write_slice(cursor, out, "SoftwareInterrupt { vector: ");
+                            |fmt|::write_u64(cursor, out, (catalog_tag & 0xffu16) as u64);
+                            |fmt|::write_slice(cursor, out, " }");
+                        },
+                        catalog_tag == 0x506u16 -> |fmt|::write_slice(cursor, out, "CpuPause"),
+                        catalog_tag == 0x507u16 || catalog_tag == 0x508u16 -> {
+                            |term_w|::write_operand_id(cursor, out, reader, bytes, "PrefetchRead { source: PlaceId(");
+                            |fmt|::write_slice(cursor, out, ", streaming: ");
+                            |fmt|::write_bool(cursor, out, catalog_tag == 0x508u16);
+                            |fmt|::write_slice(cursor, out, " }");
+                        },
+                        catalog_tag == 0x400u16 -> |fmt|::write_slice(cursor, out, "ProcessorHalt"),
+                        catalog_tag == 0x401u16 -> |fmt|::write_slice(cursor, out, "InterruptControl { kind: Disable }"),
+                        catalog_tag == 0x402u16 -> |fmt|::write_slice(cursor, out, "InterruptControl { kind: Enable }"),
+                        catalog_tag == 0x403u16 -> |fmt|::write_slice(cursor, out, "SwapGsBase"),
+                        catalog_tag == 0x500u16 -> |fmt|::write_slice(cursor, out, "MemoryFence { kind: Load }"),
+                        catalog_tag == 0x501u16 -> |fmt|::write_slice(cursor, out, "MemoryFence { kind: Store }"),
+                        catalog_tag == 0x502u16 -> |fmt|::write_slice(cursor, out, "MemoryFence { kind: Full }"),
+                        catalog_tag == 0x503u16 -> |fmt|::write_slice(cursor, out, "MemoryFence { kind: Aarch64Load }"),
+                        catalog_tag == 0x504u16 -> |fmt|::write_slice(cursor, out, "MemoryFence { kind: Aarch64Store }"),
+                        catalog_tag == 0x505u16 -> |fmt|::write_slice(cursor, out, "MemoryFence { kind: Aarch64Full }"),
+                        catalog_tag == 0x200u16 -> {
+                            |term_w|::write_operand_id(cursor, out, reader, bytes, "PortRead { port: ValueId(");
+                            |fmt|::write_slice(cursor, out, " }");
+                        },
+                        catalog_tag == 0x201u16 -> {
+                            |term_w|::write_operand_id(cursor, out, reader, bytes, "PortWrite { port: ValueId(");
+                            |term_w|::write_operand_id(cursor, out, reader, bytes, ", value: ValueId(");
+                            |fmt|::write_slice(cursor, out, " }");
+                        },
+                        catalog_tag == 0x202u16 -> {
+                            |term_w|::write_operand_id(cursor, out, reader, bytes, "PortRead16 { port: ValueId(");
+                            |fmt|::write_slice(cursor, out, " }");
+                        },
+                        catalog_tag == 0x203u16 -> {
+                            |term_w|::write_operand_id(cursor, out, reader, bytes, "PortWrite16 { port: ValueId(");
+                            |term_w|::write_operand_id(cursor, out, reader, bytes, ", value: ValueId(");
+                            |fmt|::write_slice(cursor, out, " }");
+                        },
+                        catalog_tag == 0x204u16 -> {
+                            |term_w|::write_operand_id(cursor, out, reader, bytes, "PortRead32 { port: ValueId(");
+                            |fmt|::write_slice(cursor, out, " }");
+                        },
+                        catalog_tag == 0x205u16 -> {
+                            |term_w|::write_operand_id(cursor, out, reader, bytes, "PortWrite32 { port: ValueId(");
+                            |term_w|::write_operand_id(cursor, out, reader, bytes, ", value: ValueId(");
+                            |fmt|::write_slice(cursor, out, " }");
+                        },
+                        catalog_tag == 0x300u16 -> {
+                            |term_w|::write_operand_id(cursor, out, reader, bytes, "ModelSpecificRead { index: ValueId(");
+                            |fmt|::write_slice(cursor, out, " }");
+                        },
+                        catalog_tag == 0x301u16 -> {
+                            |term_w|::write_operand_id(cursor, out, reader, bytes, "ModelSpecificWrite { index: ValueId(");
+                            |term_w|::write_operand_id(cursor, out, reader, bytes, ", value: ValueId(");
+                            |fmt|::write_slice(cursor, out, " }");
+                        },
+                        catalog_tag == 0x302u16 -> {
+                            |term_w|::write_operand_id(cursor, out, reader, bytes, "ModelSpecificEntryWrite { index: ValueId(");
+                            |term_w|::write_operand_id(cursor, out, reader, bytes, ", target: MachineId(");
+                            |fmt|::write_slice(cursor, out, " }");
+                        },
+                        catalog_tag == 0x303u16 -> |fmt|::write_slice(cursor, out, "TimeStampCounterRead"),
+                        catalog_tag <= 13u16 -> {
+                            let reg_name: @[u8] = system_register_name(catalog_tag as u8);
+                            |fmt|::write_slice(cursor, out, "Read { register: ");
+                            |fmt|::write_slice(cursor, out, reg_name);
+                            |fmt|::write_slice(cursor, out, " }");
+                        },
+                        catalog_tag >= 0x100u16 && catalog_tag <= 0x10du16 && system_register_writable((catalog_tag & 0xffu16) as u8) -> {
+                            let reg_name: @[u8] = system_register_name((catalog_tag & 0xffu16) as u8);
+                            |fmt|::write_slice(cursor, out, "Write { register: ");
+                            |fmt|::write_slice(cursor, out, reg_name);
+                            |term_w|::write_operand_id(cursor, out, reader, bytes, ", value: ValueId(");
+                            |fmt|::write_slice(cursor, out, " }");
+                        },
+                        _ -> {
+                            cursor.ok = false;
+                        }
+                    };
+                    |fmt|::write_slice(cursor, out, " }");
+                }
+            }
+        }
+    }
+}
+
+machine write_byte_sequence_operand_debug(
+    cursor: @mutable |fmt|::ReportCursor,
+    out: @mutable [u8],
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8]
+) {
+    let op_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+    match {
+        op_tag.status != |codec|::CODEC_OK -> {
+            cursor.ok = false;
+        },
+        op_tag.value == 2u8 -> {
+            |fmt|::write_slice(cursor, out, "Whole { source: ");
+            |term_w|::write_structural_argument_debug(cursor, out, reader, bytes);
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", length: ValueId(");
+            |fmt|::write_slice(cursor, out, " }");
+        },
+        op_tag.value == 1u8 -> {
+            |fmt|::write_slice(cursor, out, "Field { source: ");
+            |term_w|::write_structural_argument_debug(cursor, out, reader, bytes);
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", field: StructuralFieldId(");
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", length: ValueId(");
+            |fmt|::write_slice(cursor, out, " }");
+        },
+        // Retired tag 0 and unknown operand tags fail closed.
+        _ -> {
+            cursor.ok = false;
+        }
+    }
+}
+
+machine write_element_view_read_op(
+    cursor: @mutable |fmt|::ReportCursor,
+    out: @mutable [u8],
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    projected_element: bool8
+) {
+    let raw_place: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
+    match raw_place.status == |codec|::CODEC_OK {
+        false -> {
+            cursor.ok = false;
+        },
+        true -> {
+            |fmt|::write_slice(cursor, out, "ElementViewRead { source: ");
+            match raw_place.value != 0u64 {
+                true -> {
+                    |fmt|::write_slice(cursor, out, "StructuralArgument { place: PlaceId(");
+                    |fmt|::write_u64(cursor, out, raw_place.value);
+                    |fmt|::write_slice(cursor, out, "), path: [], access: SharedBorrow }");
+                },
+                false -> {
+                    let arg_count: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+                    match arg_count.status == |codec|::CODEC_OK && arg_count.value == 1u32 {
+                        false -> {
+                            cursor.ok = false;
+                        },
+                        true -> {
+                            let place: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
+                            let access: |wire|::ReadU8Result = match place.status == |codec|::CODEC_OK {
+                                true -> |scan|::read_access_wire(reader, bytes),
+                                false -> |wire|::ReadU8Result { status: place.status, value: 0u8 }
+                            };
+                            match access.status == |codec|::CODEC_OK && access.value == |tags|::ACCESS_SHARED_BORROW {
+                                false -> {
+                                    cursor.ok = false;
+                                },
+                                true -> {
+                                    |fmt|::write_slice(cursor, out, "StructuralArgument { place: PlaceId(");
+                                    |fmt|::write_u64(cursor, out, place.value);
+                                    |fmt|::write_slice(cursor, out, "), path: ");
+                                    |term_w|::write_nonempty_structural_path_debug(cursor, out, reader, bytes);
+                                    |fmt|::write_slice(cursor, out, ", access: SharedBorrow }");
+                                }
+                            }
+                        }
+                    }
+                }
+            };
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", index: ValueId(");
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", length: ValueId(");
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", obligation: ObligationId(");
+            match projected_element {
+                false -> |fmt|::write_slice(cursor, out, ", path: [] }"),
+                true -> {
+                    |fmt|::write_slice(cursor, out, ", path: ");
+                    |term_w|::write_nonempty_structural_path_debug(cursor, out, reader, bytes);
+                    |fmt|::write_slice(cursor, out, " }");
+                }
+            }
+        }
+    }
+}
+
+machine write_byte_view_field_store(
+    cursor: @mutable |fmt|::ReportCursor,
+    out: @mutable [u8],
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    has_obligation: bool8
+) {
+    |term_w|::write_operand_id(cursor, out, reader, bytes, "StructuralByteViewFieldStore { destination: PlaceId(");
+    |fmt|::write_slice(cursor, out, ", path: ");
+    |decl_w|::write_structural_path_debug(cursor, out, reader, bytes, |fmt|::PATH_MODE_OPERAND);
+    let field_res: |wire|::ReadU64Result = match cursor.ok {
+        true -> |wire|::read_u64(reader, bytes),
+        false -> |wire|::ReadU64Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u64 }
+    };
+    match field_res.status == |codec|::CODEC_OK {
+        false -> {
+            cursor.ok = false;
+        },
+        true -> {
+            |fmt|::write_slice(cursor, out, ", field: ");
+            match field_res.value == 0u64 {
+                true -> |fmt|::write_slice(cursor, out, "None"),
+                false -> {
+                    |fmt|::write_slice(cursor, out, "Some(StructuralFieldId(");
+                    |fmt|::write_u64(cursor, out, field_res.value);
+                    |fmt|::write_slice(cursor, out, "))");
+                }
+            };
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", source: PlaceId(");
+            |fmt|::write_slice(cursor, out, ", predicate_obligation: ");
+            match has_obligation {
+                false -> |fmt|::write_slice(cursor, out, "None"),
+                true -> {
+                    |term_w|::write_operand_id(cursor, out, reader, bytes, "Some(ObligationId(");
+                    |fmt|::write_slice(cursor, out, ")");
+                }
+            };
+            |fmt|::write_slice(cursor, out, " }");
+        }
+    }
+}
+
+machine write_scalar_representation_view(
+    cursor: @mutable |fmt|::ReportCursor,
+    out: @mutable [u8],
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    has_obligation: bool8
+) {
+    |term_w|::write_operand_id(cursor, out, reader, bytes, "ScalarRepresentationView { operand: ValueId(");
+    |fmt|::write_slice(cursor, out, ", landing_obligation: ");
+    match has_obligation {
+        false -> |fmt|::write_slice(cursor, out, "None"),
+        true -> {
+            |term_w|::write_operand_id(cursor, out, reader, bytes, "Some(ObligationId(");
+            |fmt|::write_slice(cursor, out, ")");
+        }
+    };
+    |fmt|::write_slice(cursor, out, " }");
+}
+
+machine write_extended_op_kind(
+    cursor: @mutable |fmt|::ReportCursor,
+    out: @mutable [u8],
+    reader: @mutable |wire|::WireReader,
+    bytes: @[u8],
+    op_tag: u8
+) {
+    match op_tag {
+        37u8 -> {
+            |term_w|::write_operand_id(cursor, out, reader, bytes, "EstablishTrivialAffineLocal { destination: PlaceId(");
+            |fmt|::write_slice(cursor, out, " }");
+        },
+        44u8 -> {
+            |fmt|::write_slice(cursor, out, "IeeeFloatConstant { value: ");
+            |term_w|::write_ieee_float_value_debug(cursor, out, reader, bytes);
+            |fmt|::write_slice(cursor, out, " }");
+        },
+        45u8 -> {
+            |term_w|::write_operand_id(cursor, out, reader, bytes, "NearestIeeeFloatFusedMultiplyAdd { left: ValueId(");
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", right: ValueId(");
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", addend: ValueId(");
+            |fmt|::write_slice(cursor, out, " }");
+        },
+        58u8 -> {
+            |term_w|::write_operand_id(cursor, out, reader, bytes, "StructuralByteSequenceFieldStore { destination: PlaceId(");
+            |fmt|::write_slice(cursor, out, ", path: ");
+            |decl_w|::write_structural_path_debug(cursor, out, reader, bytes, |fmt|::PATH_MODE_OPERAND);
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", field: StructuralFieldId(");
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", source: PlaceId(");
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", length: ValueId(");
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", obligation: ObligationId(");
+            |fmt|::write_slice(cursor, out, " }");
+        },
+        59u8 -> {
+            |term_w|::write_operand_id(cursor, out, reader, bytes, "StructuralByteSequenceFieldLength { source: PlaceId(");
+            |fmt|::write_slice(cursor, out, ", path: ");
+            |decl_w|::write_structural_path_debug(cursor, out, reader, bytes, |fmt|::PATH_MODE_OPERAND);
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", field: StructuralFieldId(");
+            |fmt|::write_slice(cursor, out, " }");
+        },
+        60u8 -> {
+            |term_w|::write_operand_id(cursor, out, reader, bytes, "StructuralByteSequenceFieldByteStore { destination: PlaceId(");
+            |fmt|::write_slice(cursor, out, ", path: ");
+            |decl_w|::write_structural_path_debug(cursor, out, reader, bytes, |fmt|::PATH_MODE_OPERAND);
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", field: StructuralFieldId(");
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", index: ValueId(");
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", value: ValueId(");
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", length: ValueId(");
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", obligation: ObligationId(");
+            |fmt|::write_slice(cursor, out, " }");
+        },
+        65u8 -> {
+            let cmp_res: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            match cmp_res.status == |codec|::CODEC_OK {
+                false -> {
+                    cursor.ok = false;
+                },
+                true -> {
+                    |fmt|::write_slice(cursor, out, "IeeeFloatCompare { comparison: ");
+                    match cmp_res.value {
+                        0u8 -> |fmt|::write_slice(cursor, out, "Equal"),
+                        1u8 -> |fmt|::write_slice(cursor, out, "NotEqual"),
+                        2u8 -> |fmt|::write_slice(cursor, out, "Less"),
+                        3u8 -> |fmt|::write_slice(cursor, out, "LessOrEqual"),
+                        4u8 -> |fmt|::write_slice(cursor, out, "Greater"),
+                        5u8 -> |fmt|::write_slice(cursor, out, "GreaterOrEqual"),
+                        _ -> {
+                            cursor.ok = false;
+                        }
+                    };
+                    |term_w|::write_operand_id(cursor, out, reader, bytes, ", left: ValueId(");
+                    |term_w|::write_operand_id(cursor, out, reader, bytes, ", right: ValueId(");
+                    |fmt|::write_slice(cursor, out, " }");
+                }
+            }
+        },
+        81u8 -> write_element_view_read_op(cursor, out, reader, bytes, false),
+        86u8 -> {
+            |term_w|::write_operand_id(cursor, out, reader, bytes, "StructuralByteSequenceFieldRead { source: PlaceId(");
+            |fmt|::write_slice(cursor, out, ", path: ");
+            |decl_w|::write_structural_path_debug(cursor, out, reader, bytes, |fmt|::PATH_MODE_OPERAND);
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", field: StructuralFieldId(");
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", index: ValueId(");
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", length: ValueId(");
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", obligation: ObligationId(");
+            |fmt|::write_slice(cursor, out, " }");
+        },
+        92u8 -> write_element_view_read_op(cursor, out, reader, bytes, true),
+        93u8 -> write_atomic_access_op(cursor, out, reader, bytes, false),
+        95u8 -> {
+            |fmt|::write_slice(cursor, out, "EstablishByteSequenceConcatenation { left: ");
+            write_byte_sequence_operand_debug(cursor, out, reader, bytes);
+            |fmt|::write_slice(cursor, out, ", right: ");
+            write_byte_sequence_operand_debug(cursor, out, reader, bytes);
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", capacity_obligation: ObligationId(");
+            |fmt|::write_slice(cursor, out, " }");
+        },
+        96u8 -> {
+            |term_w|::write_operand_id(cursor, out, reader, bytes, "ByteSequenceStore { destination: PlaceId(");
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", source: PlaceId(");
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", length: ValueId(");
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", obligation: ObligationId(");
+            |fmt|::write_slice(cursor, out, " }");
+        },
+        97u8 -> {
+            |fmt|::write_slice(cursor, out, "ElementViewWrite { destination: ");
+            |term_w|::write_structural_argument_debug(cursor, out, reader, bytes);
+            |fmt|::write_slice(cursor, out, ", path: ");
+            |decl_w|::write_structural_path_debug(cursor, out, reader, bytes, |fmt|::PATH_MODE_OPERAND);
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", index: ValueId(");
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", value: ValueId(");
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", length: ValueId(");
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", obligation: ObligationId(");
+            |fmt|::write_slice(cursor, out, " }");
+        },
+        99u8 -> {
+            let policy_res: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            match {
+                policy_res.status != |codec|::CODEC_OK -> {
+                    cursor.ok = false;
+                },
+                policy_res.value == 1u8 -> {
+                    |term_w|::write_operand_id(cursor, out, reader, bytes, "FloatResultPolicy { policy: Trapping { raw_result: ValueId(");
+                    |fmt|::write_slice(cursor, out, " } }");
+                },
+                policy_res.value == 4u8 -> {
+                    |term_w|::write_operand_id(cursor, out, reader, bytes, "FloatResultPolicy { policy: Saturating { raw_result: ValueId(");
+                    |term_w|::write_operand_id(cursor, out, reader, bytes, ", eligible: ValueId(");
+                    |fmt|::write_slice(cursor, out, " } }");
+                },
+                _ -> {
+                    cursor.ok = false;
+                }
+            }
+        },
+        100u8 -> write_byte_view_field_store(cursor, out, reader, bytes, false),
+        106u8 -> write_byte_view_field_store(cursor, out, reader, bytes, true),
+        101u8 -> write_scalar_representation_view(cursor, out, reader, bytes, false),
+        102u8 -> write_scalar_representation_view(cursor, out, reader, bytes, true),
+        104u8 -> {
+            |fmt|::write_slice(cursor, out, "ByteSequencePredicate { operand: ");
+            write_byte_sequence_operand_debug(cursor, out, reader, bytes);
+            let pred_res: |wire|::ReadU8Result = match cursor.ok {
+                true -> |wire|::read_u8(reader, bytes),
+                false -> |wire|::ReadU8Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u8 }
+            };
+            match pred_res.status == |codec|::CODEC_OK {
+                false -> {
+                    cursor.ok = false;
+                },
+                true -> {
+                    |fmt|::write_slice(cursor, out, ", predicate: ");
+                    |term_w|::write_byte_sequence_predicate_debug(cursor, out, pred_res.value);
+                    |fmt|::write_slice(cursor, out, " }");
+                }
+            }
+        },
+        105u8 -> {
+            |fmt|::write_slice(cursor, out, "ByteSequenceEqual { left: ");
+            write_byte_sequence_operand_debug(cursor, out, reader, bytes);
+            |fmt|::write_slice(cursor, out, ", right: ");
+            write_byte_sequence_operand_debug(cursor, out, reader, bytes);
+            |fmt|::write_slice(cursor, out, " }");
+        },
+        112u8 -> {
+            |fmt|::write_slice(cursor, out, "ElementViewLength { source: ");
+            |term_w|::write_structural_argument_debug(cursor, out, reader, bytes);
+            |fmt|::write_slice(cursor, out, " }");
+        },
+        119u8 -> {
+            let ord_res: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            match ord_res.status == |codec|::CODEC_OK {
+                false -> {
+                    cursor.ok = false;
+                },
+                true -> {
+                    |fmt|::write_slice(cursor, out, "AtomicFence { ordering: ");
+                    match ord_res.value {
+                        |atomic_wire|::TAG_FENCE_RECEIVE -> |fmt|::write_slice(cursor, out, "Receive"),
+                        |atomic_wire|::TAG_FENCE_PUBLISH -> |fmt|::write_slice(cursor, out, "Publish"),
+                        |atomic_wire|::TAG_FENCE_RECEIVE_PUBLISH -> |fmt|::write_slice(cursor, out, "ReceivePublish"),
+                        _ -> {
+                            cursor.ok = false;
+                        }
+                    };
+                    |fmt|::write_slice(cursor, out, " }");
+                }
+            }
+        },
+        120u8 -> {
+            |fmt|::write_slice(cursor, out, "EstablishAccessReference { source: ");
+            |term_w|::write_structural_argument_debug(cursor, out, reader, bytes);
+            let flag_res: |wire|::ReadU8Result = match cursor.ok {
+                true -> |wire|::read_u8(reader, bytes),
+                false -> |wire|::ReadU8Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u8 }
+            };
+            match {
+                flag_res.status != |codec|::CODEC_OK -> {
+                    cursor.ok = false;
+                },
+                flag_res.value == 0u8 -> |fmt|::write_slice(cursor, out, ", resident: None }"),
+                flag_res.value == 1u8 -> {
+                    |term_w|::write_operand_id(cursor, out, reader, bytes, ", resident: Some(ResidentReferenceSource { base: StructuralFieldId(");
+                    |term_w|::write_operand_id(cursor, out, reader, bytes, ", length: StructuralFieldId(");
+                    |term_w|::write_operand_id(cursor, out, reader, bytes, ", granted: StructuralDomainId(");
+                    |term_w|::write_operand_id(cursor, out, reader, bytes, ", resident: StructuralDomainId(");
+                    |fmt|::write_slice(cursor, out, " }) }");
+                },
+                _ -> {
+                    cursor.ok = false;
+                }
+            }
+        },
+        121u8 -> write_register_access_op(cursor, out, reader, bytes, true),
+        122u8 -> {
+            |term_w|::write_operand_id(cursor, out, reader, bytes, "EstablishNativeCodeLayout { machine: MachineId(");
+            |fmt|::write_slice(cursor, out, " }");
+        },
+        123u8 -> {
+            |fmt|::write_slice(cursor, out, "StorageAddress { source: ");
+            |term_w|::write_structural_argument_debug(cursor, out, reader, bytes);
+            |fmt|::write_slice(cursor, out, " }");
+        },
+        125u8 -> {
+            let src_count: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
+            match src_count.status == |codec|::CODEC_OK && src_count.value == 1u32 {
+                false -> {
+                    cursor.ok = false;
+                },
+                true -> {
+                    |fmt|::write_slice(cursor, out, "TransformContent { source: ");
+                    |term_w|::write_structural_argument_debug(cursor, out, reader, bytes);
+                    |fmt|::write_slice(cursor, out, ", parents: ");
+                    |term_w|::write_structural_arguments_debug(cursor, out, reader, bytes);
+                    |fmt|::write_slice(cursor, out, ", derivations: ");
+                    |term_w|::write_content_transformations_debug(cursor, out, reader, bytes);
+                    |fmt|::write_slice(cursor, out, " }");
+                }
+            }
+        },
+        126u8 -> write_register_access_op(cursor, out, reader, bytes, false),
+        127u8 -> {
+            |term_w|::write_u64_field(cursor, out, reader, bytes, "EstablishActivationClaim { bound: ");
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", committed: ValueId(");
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", backing_type: StructuralTypeId(");
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", established_case: StructuralCaseId(");
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", rejected_case: StructuralCaseId(");
+            |fmt|::write_slice(cursor, out, " }");
+        },
+        128u8 -> {
+            |fmt|::write_slice(cursor, out, "ReleaseActivationClaim { source: ");
+            |term_w|::write_structural_argument_debug(cursor, out, reader, bytes);
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", claim: ClaimId(");
+            |fmt|::write_slice(cursor, out, " }");
+        },
+        129u8 -> {
+            |fmt|::write_slice(cursor, out, "SplitActivationClaim { source: ");
+            |term_w|::write_structural_argument_debug(cursor, out, reader, bytes);
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", claim: ClaimId(");
+            |term_w|::write_u64_field(cursor, out, reader, bytes, ", bound_at: ");
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", committed_at: ValueId(");
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", covered_case: StructuralCaseId(");
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", rejected_case: StructuralCaseId(");
+            |fmt|::write_slice(cursor, out, " }");
+        },
+        130u8 -> {
+            |fmt|::write_slice(cursor, out, "MergeActivationClaim { lower: ");
+            |term_w|::write_structural_argument_debug(cursor, out, reader, bytes);
+            |fmt|::write_slice(cursor, out, ", upper: ");
+            |term_w|::write_structural_argument_debug(cursor, out, reader, bytes);
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", lower_claim: ClaimId(");
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", upper_claim: ClaimId(");
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", covered_case: StructuralCaseId(");
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", rejected_case: StructuralCaseId(");
+            |fmt|::write_slice(cursor, out, " }");
+        },
+        131u8 -> write_atomic_access_op(cursor, out, reader, bytes, true),
+        132u8 -> {
+            |term_w|::write_operand_id(cursor, out, reader, bytes, "ReadScalarApplication { application: ScalarApplicationId(");
+            |fmt|::write_slice(cursor, out, " }");
+        },
+        133u8 -> {
+            |term_w|::write_operand_id(cursor, out, reader, bytes, "GlobalDescriptorTable { service: ServiceId(");
+            let op_res: |wire|::ReadU8Result = match cursor.ok {
+                true -> |wire|::read_u8(reader, bytes),
+                false -> |wire|::ReadU8Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u8 }
+            };
+            match {
+                op_res.status != |codec|::CODEC_OK -> {
+                    cursor.ok = false;
+                },
+                op_res.value == 0u8 -> |fmt|::write_slice(cursor, out, ", operation: Store, source: "),
+                op_res.value == 1u8 -> |fmt|::write_slice(cursor, out, ", operation: Load, source: "),
+                _ -> {
+                    cursor.ok = false;
+                }
+            };
+            |term_w|::write_structural_argument_debug(cursor, out, reader, bytes);
+            |fmt|::write_slice(cursor, out, " }");
+        },
+        134u8 -> {
+            |term_w|::write_operand_id(cursor, out, reader, bytes, "ActivateTaskRegister { service: ServiceId(");
+            let entries_res: |wire|::ReadU16Result = match cursor.ok {
+                true -> |wire|::read_u16(reader, bytes),
+                false -> |wire|::ReadU16Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u16 }
+            };
+            match entries_res.status == |codec|::CODEC_OK {
+                false -> {
+                    cursor.ok = false;
+                },
+                true -> {
+                    |fmt|::write_slice(cursor, out, ", entries: ");
+                    |fmt|::write_u64(cursor, out, entries_res.value as u64);
+                    |fmt|::write_slice(cursor, out, ", gdt: ");
+                    |term_w|::write_structural_argument_debug(cursor, out, reader, bytes);
+                    |fmt|::write_slice(cursor, out, ", task_state: ");
+                    |term_w|::write_structural_argument_debug(cursor, out, reader, bytes);
+                    |term_w|::write_operand_id(cursor, out, reader, bytes, ", selector: ValueId(");
+                    |fmt|::write_slice(cursor, out, ", scratch: ");
+                    |term_w|::write_structural_argument_debug(cursor, out, reader, bytes);
+                    |fmt|::write_slice(cursor, out, " }");
+                }
+            }
+        },
+        135u8 -> {
+            |term_w|::write_operand_id(cursor, out, reader, bytes, "ReadTaskRegister { service: ServiceId(");
+            |fmt|::write_slice(cursor, out, " }");
+        },
+        136u8 -> {
+            |term_w|::write_operand_id(cursor, out, reader, bytes, "ReloadSegmentDescriptors { service: ServiceId(");
+            let entries_res: |wire|::ReadU16Result = match cursor.ok {
+                true -> |wire|::read_u16(reader, bytes),
+                false -> |wire|::ReadU16Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u16 }
+            };
+            let kind_res: |wire|::ReadU8Result = match entries_res.status == |codec|::CODEC_OK {
+                true -> |wire|::read_u8(reader, bytes),
+                false -> |wire|::ReadU8Result { status: entries_res.status, value: 0u8 }
+            };
+            match kind_res.status == |codec|::CODEC_OK && (kind_res.value == 0u8 || kind_res.value == 1u8) {
+                false -> {
+                    cursor.ok = false;
+                },
+                true -> {
+                    |fmt|::write_slice(cursor, out, ", entries: ");
+                    |fmt|::write_u64(cursor, out, entries_res.value as u64);
+                    |fmt|::write_slice(cursor, out, ", kind: ");
+                    match kind_res.value == 0u8 {
+                        true -> |fmt|::write_slice(cursor, out, "Code"),
+                        false -> |fmt|::write_slice(cursor, out, "Data")
+                    };
+                    |fmt|::write_slice(cursor, out, ", gdt: ");
+                    |term_w|::write_structural_argument_debug(cursor, out, reader, bytes);
+                    |term_w|::write_operand_id(cursor, out, reader, bytes, ", selector: ValueId(");
+                    |fmt|::write_slice(cursor, out, ", scratch: ");
+                    |term_w|::write_structural_argument_debug(cursor, out, reader, bytes);
+                    |fmt|::write_slice(cursor, out, " }");
+                }
+            }
+        },
+        137u8 -> {
+            |term_w|::write_operand_id(cursor, out, reader, bytes, "ReadSegmentSelector { service: ServiceId(");
+            let reg_res: |wire|::ReadU8Result = match cursor.ok {
+                true -> |wire|::read_u8(reader, bytes),
+                false -> |wire|::ReadU8Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u8 }
+            };
+            match reg_res.status == |codec|::CODEC_OK {
+                false -> {
+                    cursor.ok = false;
+                },
+                true -> {
+                    |fmt|::write_slice(cursor, out, ", register: ");
+                    match reg_res.value {
+                        0u8 -> |fmt|::write_slice(cursor, out, "Code"),
+                        1u8 -> |fmt|::write_slice(cursor, out, "Data"),
+                        2u8 -> |fmt|::write_slice(cursor, out, "Extra"),
+                        3u8 -> |fmt|::write_slice(cursor, out, "Stack"),
+                        4u8 -> |fmt|::write_slice(cursor, out, "Fs"),
+                        5u8 -> |fmt|::write_slice(cursor, out, "Gs"),
+                        _ -> {
+                            cursor.ok = false;
+                        }
+                    };
+                    |fmt|::write_slice(cursor, out, " }");
+                }
+            }
+        },
+        138u8 -> {
+            |term_w|::write_operand_id(cursor, out, reader, bytes, "SelectMachine { descriptor: MachineDescriptorId(");
+            |fmt|::write_slice(cursor, out, " }");
+        },
+        139u8 -> {
+            |term_w|::write_operand_id(cursor, out, reader, bytes, "CallMachine { callee: ValueId(");
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", contract: CallableContractId(");
+            |fmt|::write_slice(cursor, out, ", arguments: ");
+            |term_w|::write_prefixed_id_list_debug(cursor, out, reader, bytes, "ValueId(");
+            |fmt|::write_slice(cursor, out, ", erased_arguments: ");
+            |term_w|::write_scalar_term_list_debug(cursor, out, reader, bytes);
+            |fmt|::write_slice(cursor, out, ", erased_proof_arguments: ");
+            |term_w|::write_proof_term_list_debug(cursor, out, reader, bytes);
+            |fmt|::write_slice(cursor, out, ", structural_arguments: ");
+            |term_w|::write_structural_arguments_debug(cursor, out, reader, bytes);
+            |fmt|::write_slice(cursor, out, ", claim_transfers: ");
+            |term_w|::write_claim_transfers_debug(cursor, out, reader, bytes);
+            |fmt|::write_slice(cursor, out, ", requirement_obligations: ");
+            |term_w|::write_prefixed_id_list_debug(cursor, out, reader, bytes, "ObligationId(");
+            |fmt|::write_slice(cursor, out, ", crash_continuations: ");
+            |term_w|::write_crash_routes_debug(cursor, out, reader, bytes);
+            |fmt|::write_slice(cursor, out, " }");
+        },
+        140u8 -> {
+            |fmt|::write_slice(cursor, out, "DecomposeStructuralValue { subject: ");
+            |term_w|::write_structural_argument_debug(cursor, out, reader, bytes);
+            |fmt|::write_slice(cursor, out, " }");
+        },
+        141u8 -> {
+            |fmt|::write_slice(cursor, out, "StorageAlignment { source: ");
+            |term_w|::write_structural_argument_debug(cursor, out, reader, bytes);
+            |fmt|::write_slice(cursor, out, " }");
+        },
+        142u8 -> {
+            |fmt|::write_slice(cursor, out, "PackedIntegerBinary { operation: ");
+            write_packed_int_binary_op(cursor, out, reader, bytes);
+            |fmt|::write_slice(cursor, out, ", left: ");
+            |term_w|::write_structural_argument_debug(cursor, out, reader, bytes);
+            |fmt|::write_slice(cursor, out, ", right: ");
+            |term_w|::write_structural_argument_debug(cursor, out, reader, bytes);
+            |fmt|::write_slice(cursor, out, " }");
+        },
+        143u8 -> {
+            |fmt|::write_slice(cursor, out, "PackedIntegerUnary { operation: ");
+            write_packed_int_unary_op(cursor, out, reader, bytes);
+            |fmt|::write_slice(cursor, out, ", source: ");
+            |term_w|::write_structural_argument_debug(cursor, out, reader, bytes);
+            |fmt|::write_slice(cursor, out, " }");
+        },
+        144u8 -> {
+            |fmt|::write_slice(cursor, out, "ElementViewFixedArray { source: ");
+            |term_w|::write_structural_argument_debug(cursor, out, reader, bytes);
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", length: ValueId(");
+            |term_w|::write_u64_field(cursor, out, reader, bytes, ", extent: ");
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", obligation: ObligationId(");
+            |fmt|::write_slice(cursor, out, " }");
+        },
+        145u8 -> {
+            |term_w|::write_operand_id(cursor, out, reader, bytes, "BorrowAt { address: ValueId(");
+            |fmt|::write_slice(cursor, out, ", element_count: None }");
+        },
+        146u8 -> {
+            |fmt|::write_slice(cursor, out, "UpgradeMutability { source: ");
+            |term_w|::write_structural_argument_debug(cursor, out, reader, bytes);
+            |fmt|::write_slice(cursor, out, " }");
+        },
+        148u8 -> {
+            |fmt|::write_slice(cursor, out, "PackedFloatBinary { operation: ");
+            write_packed_float_binary_op(cursor, out, reader, bytes);
+            |fmt|::write_slice(cursor, out, ", left: ");
+            |term_w|::write_structural_argument_debug(cursor, out, reader, bytes);
+            |fmt|::write_slice(cursor, out, ", right: ");
+            |term_w|::write_structural_argument_debug(cursor, out, reader, bytes);
+            |fmt|::write_slice(cursor, out, " }");
+        },
+        149u8 -> {
+            |fmt|::write_slice(cursor, out, "PackedFloatTernary { operation: ");
+            write_packed_float_ternary_op(cursor, out, reader, bytes);
+            |fmt|::write_slice(cursor, out, ", a: ");
+            |term_w|::write_structural_argument_debug(cursor, out, reader, bytes);
+            |fmt|::write_slice(cursor, out, ", b: ");
+            |term_w|::write_structural_argument_debug(cursor, out, reader, bytes);
+            |fmt|::write_slice(cursor, out, ", c: ");
+            |term_w|::write_structural_argument_debug(cursor, out, reader, bytes);
+            |fmt|::write_slice(cursor, out, " }");
+        },
+        150u8 -> {
+            |term_w|::write_operand_id(cursor, out, reader, bytes, "MachineAddress { machine: MachineId(");
+            |fmt|::write_slice(cursor, out, " }");
+        },
+        153u8 -> {
+            |fmt|::write_slice(cursor, out, "PackedFloatUnary { operation: ");
+            write_packed_float_unary_op(cursor, out, reader, bytes);
+            |fmt|::write_slice(cursor, out, ", source: ");
+            |term_w|::write_structural_argument_debug(cursor, out, reader, bytes);
+            |fmt|::write_slice(cursor, out, " }");
+        },
+        154u8 -> {
+            let op_res: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            match {
+                op_res.status != |codec|::CODEC_OK -> {
+                    cursor.ok = false;
+                },
+                op_res.value == 0u8 -> |fmt|::write_slice(cursor, out, "FxState { operation: Save, source: "),
+                op_res.value == 1u8 -> |fmt|::write_slice(cursor, out, "FxState { operation: Restore, source: "),
+                _ -> {
+                    cursor.ok = false;
+                }
+            };
+            |term_w|::write_structural_argument_debug(cursor, out, reader, bytes);
+            |fmt|::write_slice(cursor, out, " }");
+        },
+        155u8 -> {
+            let op_res: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
+            match op_res.status == |codec|::CODEC_OK {
+                false -> {
+                    cursor.ok = false;
+                },
+                true -> {
+                    |fmt|::write_slice(cursor, out, "IntegerBitOp { operation: ");
+                    match op_res.value {
+                        0u8 -> |fmt|::write_slice(cursor, out, "TrailingZeros"),
+                        1u8 -> |fmt|::write_slice(cursor, out, "LeadingZeros"),
+                        2u8 -> |fmt|::write_slice(cursor, out, "SwapBytes"),
+                        3u8 -> |fmt|::write_slice(cursor, out, "CountOnes"),
+                        _ -> {
+                            cursor.ok = false;
+                        }
+                    };
+                    |term_w|::write_operand_id(cursor, out, reader, bytes, ", operand: ValueId(");
+                    |fmt|::write_slice(cursor, out, " }");
+                }
+            }
+        },
+        156u8 -> {
+            |fmt|::write_slice(cursor, out, "PackedIntegerTernary { operation: ");
+            write_packed_int_ternary_op(cursor, out, reader, bytes);
+            |fmt|::write_slice(cursor, out, ", a: ");
+            |term_w|::write_structural_argument_debug(cursor, out, reader, bytes);
+            |fmt|::write_slice(cursor, out, ", b: ");
+            |term_w|::write_structural_argument_debug(cursor, out, reader, bytes);
+            |fmt|::write_slice(cursor, out, ", c: ");
+            |term_w|::write_structural_argument_debug(cursor, out, reader, bytes);
+            |fmt|::write_slice(cursor, out, " }");
+        },
+        158u8 -> {
+            |term_w|::write_operand_id(cursor, out, reader, bytes, "BorrowAt { address: ValueId(");
+            |term_w|::write_operand_id(cursor, out, reader, bytes, ", element_count: Some(ValueId(");
+            |fmt|::write_slice(cursor, out, ") }");
+        },
+        159u8 -> {
+            |fmt|::write_slice(cursor, out, "CpuSupports { feature: ");
+            |term_w|::write_cpu_feature_debug(cursor, out, reader, bytes);
+            |fmt|::write_slice(cursor, out, " }");
+        },
+        // Retired (51, 55-57, 61, 63, 67, 73, 74, 76, 80, 82, 87), unassigned, and unknown tags fail closed.
+        _ -> {
+            cursor.ok = false;
+        }
+    }
+}

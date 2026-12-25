@@ -1,0 +1,433 @@
+// Positive and negative tests for `inhabitation.omg`.
+use inhabitation.omg as inh;
+
+public trait InhabitationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool8
+)
+    crashes? Trap {
+    match condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_observed_storage_and_predicates()
+    satisfies InhabitationTests::run
+    crashes? Trap {
+    let field_and_case: [|inh|::PathSegment; 2] = [
+        |inh|::PathSegment { kind: |inh|::SEG_FIELD, id: 10u64, index: 0u64 },
+        |inh|::PathSegment { kind: |inh|::SEG_CASE, id: 20u64, index: 0u64 }
+    ];
+    let field_only: [|inh|::PathSegment; 1] = [|inh|::PathSegment { kind: |inh|::SEG_FIELD, id: 10u64, index: 0u64 }];
+    assert_true(|inh|::observed_storage_path_len(@field_and_case[..]) == 1u64);
+    assert_true(|inh|::observed_storage_path_len(@field_only[..]) == 1u64);
+
+    let pred_nodes: [|inh|::PredNode; 5] = [
+        |inh|::PredNode { tag: |inh|::PRED_FALSEHOOD, .. },
+        |inh|::PredNode {
+            tag: |inh|::PRED_LESS_THAN,
+            left: |inh|::ScalarLiteral { kind: |inh|::LITERAL_UNSIGNED, unsigned_value: 5u128, .. },
+            right: |inh|::ScalarLiteral { kind: |inh|::LITERAL_UNSIGNED, unsigned_value: 3u128, .. },
+            ..
+        },
+        |inh|::PredNode {
+            tag: |inh|::PRED_CASE_MEMBERSHIP,
+            subject_root: 1u64,
+            subject_path_empty: true,
+            case_id: 100u64,
+            ..
+        },
+        |inh|::PredNode {
+            tag: |inh|::PRED_DISJUNCTION,
+            child_start: 0u32,
+            child_count: 2u32,
+            ..
+        },
+        |inh|::PredNode { tag: |inh|::PRED_OTHER, .. }
+    ];
+    let pred_children: [u32; 2] = [4u32, 0u32];
+    let root_false: [u32; 1] = [1u32];
+    let root_case: [u32; 1] = [2u32];
+    let root_unknown_disj: [u32; 1] = [3u32];
+    assert_true(|inh|::predicates_are_false(@pred_nodes[..], @pred_children[..], @root_false[..], 16u64));
+    assert_true(!|inh|::predicates_are_false(@pred_nodes[..], @pred_children[..], @root_unknown_disj[..], 16u64));
+    assert_true(|inh|::predicates_exclude_case(@pred_nodes[..], @pred_children[..], @root_case[..], 1u64, 101u64, 16u64));
+    assert_true(!|inh|::predicates_exclude_case(@pred_nodes[..], @pred_children[..], @root_case[..], 1u64, 100u64, 16u64));
+    assert_true(!|inh|::predicates_exclude_case(@pred_nodes[..], @pred_children[..], @root_case[..], 2u64, 101u64, 16u64));
+}
+
+public machine test_propagation_path_queries_rollback_and_external_erasure()
+    satisfies InhabitationTests::run
+    crashes? Trap {
+    // Type 1: uninhabited record (require Falsehood)
+    // Type 2: inhabited record (no requires)
+    // Type 3: sum with 2 cases (case 10 holds field of type 1 -> excluded; case 20 excluded by requires `self in case 10`) -> proved empty!
+    // Type 4: record wrapping sparse type 10? First test dense 1..=5, then extend with sparse 10!
+    // Type 4: fixed array [type 3; 2] -> proved empty via reverse propagation!
+    // Type 5: fixed array [type 1; 0] -> NOT empty (zero-length array emits no element edge)!
+    // Type 10: record containing shared ref to type 3 -> NOT empty (ref emits no edge, but path through referent IS empty!)
+    let pred_nodes: [|inh|::PredNode; 2] = [
+        |inh|::PredNode { tag: |inh|::PRED_FALSEHOOD, .. },
+        |inh|::PredNode {
+            tag: |inh|::PRED_CASE_MEMBERSHIP,
+            subject_root: 99u64,
+            subject_path_empty: true,
+            case_id: 10u64,
+            ..
+        }
+    ];
+    let pred_children: [u32; 0] = [];
+    let require_roots: [u32; 2] = [0u32, 1u32];
+    let fields: [|inh|::StructuralFieldDecl; 3] = [
+        |inh|::StructuralFieldDecl {
+            identity: 50u64,
+            is_erased: false,
+            is_structural: true,
+            child_type_id: 1u64
+        },
+        |inh|::StructuralFieldDecl {
+            identity: 51u64,
+            is_erased: false,
+            is_structural: true,
+            child_type_id: 2u64
+        },
+        |inh|::StructuralFieldDecl {
+            identity: 52u64,
+            is_erased: true,
+            is_structural: true,
+            child_type_id: 1u64
+        }
+    ];
+    let cases: [|inh|::StructuralCaseDecl; 2] = [
+        |inh|::StructuralCaseDecl { id: 10u64, field_start: 0u32, field_count: 1u32 },
+        |inh|::StructuralCaseDecl { id: 20u64, field_start: 1u32, field_count: 1u32 }
+    ];
+    let decls: [|inh|::StructuralTypeDecl; 7] = [
+        |inh|::StructuralTypeDecl {
+            id: 1u64,
+            shape: |inh|::SHAPE_RECORD,
+            require_start: 0u32,
+            require_count: 1u32,
+            ..
+        },
+        |inh|::StructuralTypeDecl { id: 2u64, shape: |inh|::SHAPE_RECORD, .. },
+        |inh|::StructuralTypeDecl {
+            id: 3u64,
+            shape: |inh|::SHAPE_SUM,
+            case_start: 0u32,
+            case_count: 2u32,
+            require_start: 1u32,
+            require_count: 1u32,
+            ..
+        },
+        |inh|::StructuralTypeDecl {
+            id: 4u64,
+            shape: |inh|::SHAPE_FIXED_ARRAY,
+            has_literal_length: true,
+            array_length: 2u64,
+            element_type_id: 3u64,
+            ..
+        },
+        |inh|::StructuralTypeDecl {
+            id: 5u64,
+            shape: |inh|::SHAPE_FIXED_ARRAY,
+            has_literal_length: true,
+            array_length: 0u64,
+            element_type_id: 1u64,
+            ..
+        },
+        |inh|::StructuralTypeDecl {
+            id: 10u64,
+            shape: |inh|::SHAPE_REFERENCE,
+            referent_type_id: 3u64,
+            referent_access: |inh|::ACCESS_SHARED_BORROW,
+            ..
+        },
+        |inh|::StructuralTypeDecl {
+            id: 11u64,
+            shape: |inh|::SHAPE_REFERENCE,
+            referent_type_id: 3u64,
+            referent_access: |inh|::ACCESS_WRITE_ONLY_BORROW,
+            ..
+        }
+    ];
+    mutable state: |inh|::InhabitationState;
+    |inh|::inhabitation_init(@mutable state);
+    mutable sparse_ids: [u64; 8];
+    mutable type_entries: [|inh|::TypeEntry; 16];
+    mutable case_owners: [u64; 16];
+    mutable heads: [u64; 16];
+    mutable links: [|inh|::ReverseLink; 32];
+    mutable queue: [u64; 16];
+
+    let err: |inh|::InhabitationError = |inh|::inhabitation_extend(
+        @mutable state,
+        @decls[..],
+        @fields[..],
+        @cases[..],
+        @pred_nodes[..],
+        @pred_children[..],
+        @require_roots[..],
+        99u64,
+        16u64,
+        @mutable sparse_ids[..],
+        @mutable type_entries[..],
+        @mutable case_owners[..],
+        @mutable heads[..],
+        @mutable links[..],
+        @mutable queue[..]
+    );
+    assert_true(err.code == |inh|::INHAB_OK);
+    assert_true(|inh|::inhabitation_status(@state, @sparse_ids[..], @type_entries[..], 1u64) == |inh|::STATUS_PROVED_EMPTY);
+    assert_true(|inh|::inhabitation_status(@state, @sparse_ids[..], @type_entries[..], 2u64) == |inh|::STATUS_UNKNOWN);
+    assert_true(|inh|::inhabitation_status(@state, @sparse_ids[..], @type_entries[..], 3u64) == |inh|::STATUS_PROVED_EMPTY);
+    assert_true(|inh|::inhabitation_status(@state, @sparse_ids[..], @type_entries[..], 4u64) == |inh|::STATUS_PROVED_EMPTY);
+    assert_true(|inh|::inhabitation_status(@state, @sparse_ids[..], @type_entries[..], 5u64) == |inh|::STATUS_UNKNOWN);
+    assert_true(|inh|::inhabitation_status(@state, @sparse_ids[..], @type_entries[..], 10u64) == |inh|::STATUS_UNKNOWN);
+    assert_true(|inh|::inhabitation_status(@state, @sparse_ids[..], @type_entries[..], 999u64) == |inh|::STATUS_UNKNOWN);
+    assert_true(|inh|::inhabitation_case_status(@state, @sparse_ids[..], @type_entries[..], @case_owners[..], 3u64, 0u64) == |inh|::STATUS_PROVED_EMPTY);
+    assert_true(|inh|::inhabitation_case_status(@state, @sparse_ids[..], @type_entries[..], @case_owners[..], 3u64, 9u64) == |inh|::STATUS_UNKNOWN);
+
+    // Path queries: shared referent to empty type is empty; write-only referent and OOB index are unknown.
+    let ref_path: [|inh|::PathSegment; 1] = [|inh|::PathSegment { kind: |inh|::SEG_REFERENT,.. }];
+    let elem_in_bounds: [|inh|::PathSegment; 1] = [|inh|::PathSegment { kind: |inh|::SEG_FIXED_INDEX, index: 1u64,.. }];
+    let elem_oob: [|inh|::PathSegment; 1] = [|inh|::PathSegment { kind: |inh|::SEG_FIXED_INDEX, index: 2u64,.. }];
+    let case_field_path: [|inh|::PathSegment; 2] = [
+        |inh|::PathSegment { kind: |inh|::SEG_CASE, id: 10u64, .. },
+        |inh|::PathSegment { kind: |inh|::SEG_FIELD, id: 50u64, .. }
+    ];
+    let dynamic_path: [|inh|::PathSegment; 1] = [|inh|::PathSegment { kind: |inh|::SEG_ELEMENT,.. }];
+    assert_true(|inh|::inhabitation_declared_path_status(
+        @state,
+        @sparse_ids[..],
+        @type_entries[..],
+        @case_owners[..],
+        @decls[..],
+        @fields[..],
+        @cases[..],
+        10u64,
+        @ref_path[..]
+    ) == |inh|::STATUS_PROVED_EMPTY);
+    assert_true(|inh|::inhabitation_declared_path_status(
+        @state,
+        @sparse_ids[..],
+        @type_entries[..],
+        @case_owners[..],
+        @decls[..],
+        @fields[..],
+        @cases[..],
+        11u64,
+        @ref_path[..]
+    ) == |inh|::STATUS_UNKNOWN);
+    assert_true(|inh|::inhabitation_declared_path_status(
+        @state,
+        @sparse_ids[..],
+        @type_entries[..],
+        @case_owners[..],
+        @decls[..],
+        @fields[..],
+        @cases[..],
+        4u64,
+        @elem_in_bounds[..]
+    ) == |inh|::STATUS_PROVED_EMPTY);
+    assert_true(|inh|::inhabitation_declared_path_status(
+        @state,
+        @sparse_ids[..],
+        @type_entries[..],
+        @case_owners[..],
+        @decls[..],
+        @fields[..],
+        @cases[..],
+        4u64,
+        @elem_oob[..]
+    ) == |inh|::STATUS_UNKNOWN);
+    assert_true(|inh|::inhabitation_declared_path_status(
+        @state,
+        @sparse_ids[..],
+        @type_entries[..],
+        @case_owners[..],
+        @decls[..],
+        @fields[..],
+        @cases[..],
+        3u64,
+        @case_field_path[..]
+    ) == |inh|::STATUS_PROVED_EMPTY);
+    assert_true(|inh|::inhabitation_declared_path_status(
+        @state,
+        @sparse_ids[..],
+        @type_entries[..],
+        @case_owners[..],
+        @decls[..],
+        @fields[..],
+        @cases[..],
+        4u64,
+        @dynamic_path[..]
+    ) == |inh|::STATUS_UNKNOWN);
+
+    // Transactional rollback on unordered ID or missing child type leaves existing state intact.
+    let saved_count: u64 = state.type_count;
+    let saved_sparse: u64 = state.sparse_count;
+    let bad_order: [|inh|::StructuralTypeDecl; 8] = [
+        decls[0],
+        decls[1],
+        decls[2],
+        decls[3],
+        decls[4],
+        decls[5],
+        decls[6],
+        |inh|::StructuralTypeDecl { id: 10u64, shape: |inh|::SHAPE_RECORD, .. }
+    ];
+    let ord_err: |inh|::InhabitationError = |inh|::inhabitation_extend(
+        @mutable state,
+        @bad_order[..],
+        @fields[..],
+        @cases[..],
+        @pred_nodes[..],
+        @pred_children[..],
+        @require_roots[..],
+        99u64,
+        16u64,
+        @mutable sparse_ids[..],
+        @mutable type_entries[..],
+        @mutable case_owners[..],
+        @mutable heads[..],
+        @mutable links[..],
+        @mutable queue[..]
+    );
+    assert_true(ord_err.code == |inh|::INHAB_ERR_UNORDERED_IDENTITY && state.type_count == saved_count && state.sparse_count == saved_sparse);
+
+    let bad_fields: [|inh|::StructuralFieldDecl; 4] = [
+        fields[0],
+        fields[1],
+        fields[2],
+        |inh|::StructuralFieldDecl {
+            identity: 53u64,
+            is_erased: false,
+            is_structural: true,
+            child_type_id: 777u64
+        }
+    ];
+    let missing_child: [|inh|::StructuralTypeDecl; 8] = [
+        decls[0],
+        decls[1],
+        decls[2],
+        decls[3],
+        decls[4],
+        decls[5],
+        decls[6],
+        |inh|::StructuralTypeDecl {
+            id: 12u64,
+            shape: |inh|::SHAPE_RECORD,
+            field_start: 3u32,
+            field_count: 1u32,
+            ..
+        }
+    ];
+    let miss_err: |inh|::InhabitationError = |inh|::inhabitation_extend(
+        @mutable state,
+        @missing_child[..],
+        @bad_fields[..],
+        @cases[..],
+        @pred_nodes[..],
+        @pred_children[..],
+        @require_roots[..],
+        99u64,
+        16u64,
+        @mutable sparse_ids[..],
+        @mutable type_entries[..],
+        @mutable case_owners[..],
+        @mutable heads[..],
+        @mutable links[..],
+        @mutable queue[..]
+    );
+    assert_true(miss_err.code == |inh|::INHAB_ERR_MISSING_TYPE && state.type_count == saved_count && state.sparse_count == saved_sparse);
+
+    // external_result_is_erased: internal -> false, external empty -> true, external inhabited/missing -> error.
+    let ext_int: |inh|::ExternalResultCheck = |inh|::external_result_is_erased(
+        |inh|::COMPLETION_INTERNAL,
+        false,
+        0u64,
+        @decls[..],
+        @fields[..],
+        @cases[..],
+        @pred_nodes[..],
+        @pred_children[..],
+        @require_roots[..],
+        99u64,
+        16u64,
+        @mutable sparse_ids[..],
+        @mutable type_entries[..],
+        @mutable case_owners[..],
+        @mutable heads[..],
+        @mutable links[..],
+        @mutable queue[..]
+    );
+    assert_true(ext_int.ok && !ext_int.erased);
+    let ext_ok: |inh|::ExternalResultCheck = |inh|::external_result_is_erased(
+        |inh|::COMPLETION_EXTERNAL,
+        true,
+        3u64,
+        @decls[..],
+        @fields[..],
+        @cases[..],
+        @pred_nodes[..],
+        @pred_children[..],
+        @require_roots[..],
+        99u64,
+        16u64,
+        @mutable sparse_ids[..],
+        @mutable type_entries[..],
+        @mutable case_owners[..],
+        @mutable heads[..],
+        @mutable links[..],
+        @mutable queue[..]
+    );
+    assert_true(ext_ok.ok && ext_ok.erased);
+    let ext_bad: |inh|::ExternalResultCheck = |inh|::external_result_is_erased(
+        |inh|::COMPLETION_EXTERNAL,
+        true,
+        2u64,
+        @decls[..],
+        @fields[..],
+        @cases[..],
+        @pred_nodes[..],
+        @pred_children[..],
+        @require_roots[..],
+        99u64,
+        16u64,
+        @mutable sparse_ids[..],
+        @mutable type_entries[..],
+        @mutable case_owners[..],
+        @mutable heads[..],
+        @mutable links[..],
+        @mutable queue[..]
+    );
+    assert_true(!ext_bad.ok);
+    let ext_missing: |inh|::ExternalResultCheck = |inh|::external_result_is_erased(
+        |inh|::COMPLETION_EXTERNAL,
+        false,
+        0u64,
+        @decls[..],
+        @fields[..],
+        @cases[..],
+        @pred_nodes[..],
+        @pred_children[..],
+        @require_roots[..],
+        99u64,
+        16u64,
+        @mutable sparse_ids[..],
+        @mutable type_entries[..],
+        @mutable case_owners[..],
+        @mutable heads[..],
+        @mutable links[..],
+        @mutable queue[..]
+    );
+    assert_true(!ext_missing.ok);
+}
