@@ -121,7 +121,7 @@ machine encode_with_params(
     param_slots: @mutable [u32],
     physical_param_count: u64
 ) -> u64
-    requires physical_param_count <= param_slots.length
+    requires entries.count == 2 && physical_param_count <= param_slots.length
     reaches |vm|::OsPageMemory {
     mutable table: |ids|::ProviderIdentityTable;
     |ids|::provider_table_init(@mutable table);
@@ -291,7 +291,7 @@ machine write_method(
     params: @[u32]
 ) -> bool8 {
     let count: u64 = row.parameter_count;
-    transition count <= params.length {
+    transition count <= params.length && count <= 4294967295u64 {
         false -> false,
         true -> {
             let header: |method|::Header = |method|::Header {
