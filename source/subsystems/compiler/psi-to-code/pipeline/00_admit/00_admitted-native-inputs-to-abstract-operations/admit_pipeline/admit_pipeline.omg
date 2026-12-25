@@ -1508,7 +1508,7 @@ machine lower_function_blocks_loop(
                     && dest_blk < out_blocks.length && dest_blk < out_terminators.length && struct_params <= 4294967295u64 && ops_len <= 4294967295u64
                     && dest_op_start <= out_operations.length && ops_len <= out_operations.length - dest_op_start && dest_op_start <= 4294967295u64
                     && ops_start <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS && ops_len <= |abstract_ir|::MAX_ABSTRACT_OPERATIONS - ops_start {
-                false -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, block_cursor),
+                false -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN, block_cursor),
                 true -> {
                     let ops_status: u32 = lower_block_operations_loop(
                         machine_id,
@@ -1864,7 +1864,7 @@ machine lower_functions_with_index(
                                 false -> state.block_count
                             };
                             transition blocks_len > 0u64 && blocks_start < block_limit && blocks_len <= block_limit - blocks_start {
-                                false -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, function_cursor),
+                                false -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN, function_cursor),
                                 true -> {
                                     let blocks_end: u64 = blocks_start + blocks_len;
                                     match blocks_are_contiguous(
@@ -1973,7 +1973,7 @@ machine lower_functions_with_index(
                                                     blocks_start,
                                                     blocks_end
                                                 ) {
-                                                true -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, function_cursor),
+                                                true -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN, function_cursor),
                                                 false -> {
                                                     let lookup: BlockLookup = BlockLookup {
                                                         contiguous: false,
@@ -2206,7 +2206,7 @@ machine lower_functions_loop(
                                 false -> state.block_count
                             };
                             transition blocks_len > 0u64 && blocks_start < block_limit && blocks_len <= block_limit - blocks_start {
-                                false -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, function_cursor),
+                                false -> fail_state(state, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN, function_cursor),
                                 true -> {
                                     let blocks_end: u64 = blocks_start + blocks_len;
                                     match blocks_are_contiguous(
@@ -2494,7 +2494,7 @@ public machine validate_input_for_batches(
                 function_limit == 0 || block_limit == 0 || input.entry_machine_id == 0 ->
                     fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY, 0),
                 has_duplicate_machine_id(input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, function_limit) ->
-                    fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0),
+                    fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN, 0),
                 !find_input_entry_function(input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, input.entry_machine_id, function_limit) ->
                     fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY, input.entry_machine_id),
                 scope_arch == 255 || policy_arch == 255 -> fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH, 0),
@@ -2572,7 +2572,7 @@ public machine admit_batch(
                 function_limit > |abstract_ir|::MAX_ABSTRACT_FUNCTIONS || block_limit > |abstract_ir|::MAX_ABSTRACT_BLOCKS || operation_limit > |abstract_ir|::MAX_ABSTRACT_OPERATIONS || input.literals.count > input.literals.bytes.length ->
                     fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0),
                 first >= limit || limit > function_limit || limit - first > |abstract_ir|::MAX_BATCH_FUNCTIONS ->
-                    fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, first),
+                    fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN, first),
                 scope_arch == 255 || policy_arch == 255 -> fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH, 0),
                 _ -> {
                     let header_ready: bool8 = first > 0u64 && out_batch.entry_machine_id == input.entry_machine_id && out_batch.target_arch == input.target_arch
@@ -2705,7 +2705,7 @@ public machine admit_native_inputs_to_abstract_operations(
                 function_limit == 0 || block_limit == 0 || input.entry_machine_id == 0 ->
                     fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY, 0),
                 has_duplicate_machine_id(input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, function_limit) ->
-                    fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, 0),
+                    fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN, 0),
                 !find_input_entry_function(input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, input.entry_machine_id, function_limit) ->
                     fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_MISSING_ENTRY, input.entry_machine_id),
                 scope_arch == 255 || policy_arch == 255 -> fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_TARGET_MISMATCH, 0),
@@ -2759,7 +2759,7 @@ public machine admit_native_inputs_to_abstract_operations(
                             match {
                                 functions != |abstract_ir|::ADMIT_OK -> functions,
                                 state.argument_count != input.arguments.count ->
-                                    fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, input.arguments.count),
+                                    fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_INVALID_SPAN, input.arguments.count),
                                 state.binding_count != input.bindings.count ->
                                     fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_TERMINATOR, input.bindings.count),
                                 count > out_facts.length -> fail_state(@mutable state, |abstract_ir|::ADMIT_REFUSAL_CAPACITY, count),
