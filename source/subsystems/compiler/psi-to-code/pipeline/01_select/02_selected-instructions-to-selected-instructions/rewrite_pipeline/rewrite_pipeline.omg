@@ -367,6 +367,220 @@ machine is_plain_cmp_rr_fast(
     )))
 }
 
+// Collapse conditional branches whose taken and fallthrough edges already
+// target the same block directly into an unconditional `SEL_TERM_JUMP`.
+machine try_fold_same_target_branch(
+    term: @mutable |selected_ir|::SelectedTerminatorEntry,
+    fold_enabled: bool8
+) -> bool8 {
+    let kind: u8 = term.terminator_kind;
+    let is_branch: bool8 = kind == |selected_ir|::SEL_TERM_COND_BRANCH || kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH || kind == |selected_ir|::SEL_TERM_TEST_BIT_BRANCH;
+    transition fold_enabled && is_branch && term.taken_target_block == term.fallthrough_target_block {
+        false -> false,
+        true -> {
+            term.high_result_vreg = 0u64;
+            term.terminator_kind = |selected_ir|::SEL_TERM_JUMP;
+            term.condition_vreg = 0u64;
+            term.branch_condition_kind = 0u64;
+            term.fallthrough_target_block = 0u64;
+            term.inverted_condition_code = 0u8;
+            true
+        }
+    }
+}
+
+machine fuse_or_finish_cond_branch(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
+    block_cursor: u64,
+    start_pos: u64,
+    term: |selected_ir|::SelectedTerminatorEntry,
+    tracks: @mutable [|ctrack|::VregTrack],
+    bv_defined: @mutable [u16]
+)
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS
+        && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS
+        && si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+        && si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+        && si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+        && si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+        && si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && block_cursor < |selected_ir|::MAX_SELECTED_BLOCKS
+        && start_pos <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    match |branch_cfg|::try_fuse_trailing_cmp_mat_bool_branch(
+            program,
+            si_functions,
+            si_blocks,
+            si_instructions,
+            si_terminators,
+            si_trapping,
+            si_arg_vregs,
+            si_arg_param_bits,
+            block_cursor,
+            start_pos
+        ) {
+        true -> {},
+        false ->
+            |branch_cfg|::finish_conditional_branch(
+                program,
+                si_functions,
+                si_blocks,
+                si_instructions,
+                si_terminators,
+                si_trapping,
+                si_arg_vregs,
+                si_arg_param_bits,
+                block_cursor,
+                term,
+                tracks,
+                bv_defined
+            )
+    }
+}
+
+machine resolve_block_terminator(
+    program: @mutable |selected_ir|::SelectedInstructionProgram,
+    si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
+    si_blocks: @mutable [|selected_ir|::SelectedBlockEntry],
+    si_instructions: @mutable [|selected_ir|::SelectedInstructionEntry],
+    si_terminators: @mutable [|selected_ir|::SelectedTerminatorEntry],
+    si_trapping: @mutable [|selected_ir|::TrappingInteger],
+    si_arg_vregs: @mutable [u64],
+    si_arg_param_bits: @mutable [u16],
+    block_cursor: u64,
+    start_pos: u64,
+    term: |selected_ir|::SelectedTerminatorEntry,
+    is_cond_branch: bool8,
+    is_test_bit_branch: bool8,
+    constants: @mutable |ctrack|::ConstantTrackTable,
+    tracks: @mutable [|ctrack|::VregTrack],
+    bv_defined: @mutable [u16]
+)
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS
+        && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS
+        && si_functions.length == |selected_ir|::MAX_SELECTED_FUNCTIONS
+        && si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
+        && si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
+        && si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
+        && si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+        && block_cursor < |selected_ir|::MAX_SELECTED_BLOCKS
+        && start_pos <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    match try_fold_same_target_branch(@mutable si_terminators[block_cursor], constants.rules.fold_branches) {
+        true -> {
+            program.immediate_folds = |ctrack|::saturating_inc_u64(program.immediate_folds);
+        },
+        false -> {
+            let can_fold_const_branch: bool8 = constants.rules.fold_branches && term.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH && (term.branch_condition_kind == 2u64
+                || term.branch_condition_kind == 3u64) && term.condition_vreg < |ctrack|::MAX_REWRITE_VREGS && tracks[term.condition_vreg].known;
+            let can_fold_const_test_bit: bool8 = constants.rules.fold_branches && is_test_bit_branch && term.condition_vreg < |ctrack|::MAX_REWRITE_VREGS
+                && tracks[term.condition_vreg].known;
+            let can_fold_const_fused: bool8 = constants.rules.fold_branches && term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH
+                && constants.flags.known && |conditions|::valid(|conditions|::from_branch(term.branch_condition_kind));
+            match (can_fold_const_branch && term.condition_vreg < |ctrack|::MAX_REWRITE_VREGS) {
+                true -> {
+                    let cond_val: u64 = tracks[term.condition_vreg].values;
+                    let branch_taken: bool8 = match term.branch_condition_kind == 2u64 {
+                        true -> cond_val != 0u64,
+                        false -> cond_val == 0u64
+                    };
+                    let resolved_target: u64 = match branch_taken {
+                        true -> term.taken_target_block,
+                        false -> term.fallthrough_target_block
+                    };
+                    si_terminators[block_cursor] = |selected_ir|::SelectedTerminatorEntry {
+                        high_result_vreg: 0u64,
+                        terminator_kind: |selected_ir|::SEL_TERM_JUMP,
+                        condition_vreg: 0u64,
+                        branch_condition_kind: 0u64,
+                        taken_target_block: resolved_target,
+                        fallthrough_target_block: 0u64,
+                        inverted_condition_code: 0u8
+                    };
+                    program.immediate_folds = |ctrack|::saturating_inc_u64(program.immediate_folds);
+                },
+                false ->
+                    match (can_fold_const_test_bit && term.condition_vreg < |ctrack|::MAX_REWRITE_VREGS) {
+                        true -> {
+                            let cond_val: u64 = tracks[term.condition_vreg].values;
+                            let bit_pos: u64 = term.branch_condition_kind & 63u64;
+                            let want_nonzero: bool8 = (term.branch_condition_kind & 64u64) != 0u64;
+                            let bit_set: bool8 = ((cond_val >> bit_pos) & 1u64) != 0u64;
+                            let branch_taken: bool8 = bit_set == want_nonzero;
+                            let resolved_target: u64 = match branch_taken {
+                                true -> term.taken_target_block,
+                                false -> term.fallthrough_target_block
+                            };
+                            si_terminators[block_cursor] = |selected_ir|::SelectedTerminatorEntry {
+                                high_result_vreg: 0u64,
+                                terminator_kind: |selected_ir|::SEL_TERM_JUMP,
+                                condition_vreg: 0u64,
+                                branch_condition_kind: 0u64,
+                                taken_target_block: resolved_target,
+                                fallthrough_target_block: 0u64,
+                                inverted_condition_code: 0u8
+                            };
+                            program.immediate_folds = |ctrack|::saturating_inc_u64(program.immediate_folds);
+                        },
+                        false ->
+                            match (can_fold_const_fused) {
+                                true -> {
+                                    let branch_taken: bool8 = |conditions|::evaluate(
+                                        |conditions|::from_branch(term.branch_condition_kind),
+                                        constants.flags.left,
+                                        constants.flags.right
+                                    );
+                                    let resolved_target: u64 = match branch_taken {
+                                        true -> term.taken_target_block,
+                                        false -> term.fallthrough_target_block
+                                    };
+                                    si_terminators[block_cursor] = |selected_ir|::SelectedTerminatorEntry {
+                                        high_result_vreg: 0u64,
+                                        terminator_kind: |selected_ir|::SEL_TERM_JUMP,
+                                        condition_vreg: 0u64,
+                                        branch_condition_kind: 0u64,
+                                        taken_target_block: resolved_target,
+                                        fallthrough_target_block: 0u64,
+                                        inverted_condition_code: 0u8
+                                    };
+                                    program.immediate_folds = |ctrack|::saturating_inc_u64(program.immediate_folds);
+                                },
+                                false ->
+                                    match (constants.rules.scalar && is_cond_branch) {
+                                        true ->
+                                            fuse_or_finish_cond_branch(
+                                                program,
+                                                si_functions,
+                                                si_blocks,
+                                                si_instructions,
+                                                si_terminators,
+                                                si_trapping,
+                                                si_arg_vregs,
+                                                si_arg_param_bits,
+                                                block_cursor,
+                                                start_pos,
+                                                term,
+                                                tracks,
+                                                bv_defined
+                                            ),
+                                        false -> {}
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
 machine rewrite_block_instructions_loop(
     program: @mutable |selected_ir|::SelectedInstructionProgram,
     si_functions: @mutable [|selected_ir|::SelectedFunctionEntry],
@@ -960,9 +1174,11 @@ machine rewrite_block_instructions_loop(
                     let right: u64 = (inst.source_right_vreg as u64);
                     let immediate: u64 = inst.immediate_value;
                     // 0. Fold constant-to-constant expressions and self-cancellation identities in place.
+                    // Include standalone immediate identities (`0`, `1`, `ALL_ONES`, shift `0`)
+                    // so `constant_fold_and_bits` runs even before any prior known constant exists.
                     let might_fold: bool8 = !writes_flags && (constants.has_any_known || constants.has_any_imm_def || constants.has_any_rr_def
                         || constants.has_live_mat_bool || left == right || opcode == |selected_ir|::SEL_OP_CSEL || (opcode == |selected_ir|::SEL_OP_MAT_BOOL
-                        && constants.flags.known));
+                        && constants.flags.known) || immediate == 0u64 || immediate == 1u64 || immediate == |ctrack|::ALL_ONES_U64 || inst.shift_amount == 0u8);
                     let fold_outcome: |cfold|::ConstantFoldOutcome = match might_fold {
                         true -> |cfold|::try_fold_constant_or_self_cancel_flag_free(inst, constants, tracks, bv_defined),
                         false -> |cfold|::ConstantFoldOutcome { kind: 0u8, value: 0u64, copy_src: 0u64 }
@@ -2474,119 +2690,24 @@ machine rewrite_blocks_loop(
                                         block_cursor
                                     ),
                                 false -> {
-                                    let can_fold_const_branch: bool8 = constants.rules.fold_branches && term.terminator_kind == |selected_ir|::SEL_TERM_COND_BRANCH
-                                        && (term.branch_condition_kind == 2u64 || term.branch_condition_kind == 3u64) && term.condition_vreg < |ctrack|::MAX_REWRITE_VREGS
-                                        && tracks[term.condition_vreg].known;
-                                    let can_fold_const_test_bit: bool8 = constants.rules.fold_branches && is_test_bit_branch && term.condition_vreg < |ctrack|::MAX_REWRITE_VREGS
-                                        && tracks[term.condition_vreg].known;
-                                    let can_fold_const_fused: bool8 = constants.rules.fold_branches && term.terminator_kind == |selected_ir|::SEL_TERM_FUSED_CMP_BRANCH
-                                        && constants.flags.known && |conditions|::valid(|conditions|::from_branch(term.branch_condition_kind));
-                                    match (can_fold_const_branch && term.condition_vreg < |ctrack|::MAX_REWRITE_VREGS) {
-                                        true -> {
-                                            let cond_val: u64 = tracks[term.condition_vreg].values;
-                                            let branch_taken: bool8 = match term.branch_condition_kind == 2u64 {
-                                                true -> cond_val != 0u64,
-                                                false -> cond_val == 0u64
-                                            };
-                                            let resolved_target: u64 = match branch_taken {
-                                                true -> term.taken_target_block,
-                                                false -> term.fallthrough_target_block
-                                            };
-                                            si_terminators[block_cursor] = |selected_ir|::SelectedTerminatorEntry {
-                                                high_result_vreg: 0u64,
-                                                terminator_kind: |selected_ir|::SEL_TERM_JUMP,
-                                                condition_vreg: 0u64,
-                                                branch_condition_kind: 0u64,
-                                                taken_target_block: resolved_target,
-                                                fallthrough_target_block: 0u64,
-                                                inverted_condition_code: 0u8
-                                            };
-                                            program.immediate_folds = |ctrack|::saturating_inc_u64(program.immediate_folds);
-                                        },
-                                        false ->
-                                            match (can_fold_const_test_bit && term.condition_vreg < |ctrack|::MAX_REWRITE_VREGS) {
-                                                true -> {
-                                                    let cond_val: u64 = tracks[term.condition_vreg].values;
-                                                    let bit_pos: u64 = term.branch_condition_kind & 63u64;
-                                                    let want_nonzero: bool8 = (term.branch_condition_kind & 64u64) != 0u64;
-                                                    let bit_set: bool8 = ((cond_val >> bit_pos) & 1u64) != 0u64;
-                                                    let branch_taken: bool8 = bit_set == want_nonzero;
-                                                    let resolved_target: u64 = match branch_taken {
-                                                        true -> term.taken_target_block,
-                                                        false -> term.fallthrough_target_block
-                                                    };
-                                                    si_terminators[block_cursor] = |selected_ir|::SelectedTerminatorEntry {
-                                                        high_result_vreg: 0u64,
-                                                        terminator_kind: |selected_ir|::SEL_TERM_JUMP,
-                                                        condition_vreg: 0u64,
-                                                        branch_condition_kind: 0u64,
-                                                        taken_target_block: resolved_target,
-                                                        fallthrough_target_block: 0u64,
-                                                        inverted_condition_code: 0u8
-                                                    };
-                                                    program.immediate_folds = |ctrack|::saturating_inc_u64(program.immediate_folds);
-                                                },
-                                                false ->
-                                                    match (can_fold_const_fused) {
-                                                        true -> {
-                                                            let branch_taken: bool8 = |conditions|::evaluate(
-                                                                |conditions|::from_branch(term.branch_condition_kind),
-                                                                constants.flags.left,
-                                                                constants.flags.right
-                                                            );
-                                                            let resolved_target: u64 = match branch_taken {
-                                                                true -> term.taken_target_block,
-                                                                false -> term.fallthrough_target_block
-                                                            };
-                                                            si_terminators[block_cursor] = |selected_ir|::SelectedTerminatorEntry {
-                                                                high_result_vreg: 0u64,
-                                                                terminator_kind: |selected_ir|::SEL_TERM_JUMP,
-                                                                condition_vreg: 0u64,
-                                                                branch_condition_kind: 0u64,
-                                                                taken_target_block: resolved_target,
-                                                                fallthrough_target_block: 0u64,
-                                                                inverted_condition_code: 0u8
-                                                            };
-                                                            program.immediate_folds = |ctrack|::saturating_inc_u64(program.immediate_folds);
-                                                        },
-                                                        false ->
-                                                            match (constants.rules.scalar && is_cond_branch) {
-                                                                true -> {
-                                                                    match |branch_cfg|::try_fuse_trailing_cmp_mat_bool_branch(
-                                                                            program,
-                                                                            si_functions,
-                                                                            si_blocks,
-                                                                            si_instructions,
-                                                                            si_terminators,
-                                                                            si_trapping,
-                                                                            si_arg_vregs,
-                                                                            si_arg_param_bits,
-                                                                            block_cursor,
-                                                                            start_pos
-                                                                        ) {
-                                                                        true -> {},
-                                                                        false ->
-                                                                            |branch_cfg|::finish_conditional_branch(
-                                                                                program,
-                                                                                si_functions,
-                                                                                si_blocks,
-                                                                                si_instructions,
-                                                                                si_terminators,
-                                                                                si_trapping,
-                                                                                si_arg_vregs,
-                                                                                si_arg_param_bits,
-                                                                                block_cursor,
-                                                                                term,
-                                                                                tracks,
-                                                                                bv_defined
-                                                                            )
-                                                                    };
-                                                                },
-                                                                false -> {}
-                                                            }
-                                                    }
-                                            }
-                                    };
+                                    resolve_block_terminator(
+                                        program,
+                                        si_functions,
+                                        si_blocks,
+                                        si_instructions,
+                                        si_terminators,
+                                        si_trapping,
+                                        si_arg_vregs,
+                                        si_arg_param_bits,
+                                        block_cursor,
+                                        start_pos,
+                                        term,
+                                        is_cond_branch,
+                                        is_test_bit_branch,
+                                        constants,
+                                        tracks,
+                                        bv_defined
+                                    );
                                     rewrite_blocks_loop(
                                         program,
                                         si_functions,
