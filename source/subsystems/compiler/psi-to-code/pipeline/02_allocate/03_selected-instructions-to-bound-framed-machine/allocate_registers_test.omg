@@ -29,7 +29,7 @@ use {home_assignment}/constraints/prepared_conflicts.omg as s3_ha_pc;
 use {home_assignment}/constraints/preservation_preference.omg as s3_ha_pp;
 use {home_assignment}/constraints/same_home.omg as s3_ha_sh;
 use {home_assignment}/domain.omg as s3_ha_dm;
-use {home_assignment}/placement.omg as s3_ha_pl;
+use {home_assignment}/placement/preference.omg as s3_ha_pl;
 use {home_assignment}/solver/exact_home_solver.omg as s3_solver;
 use {post_allocation_manifest}/post_allocation_manifest.omg as s3_pam;
 use {post_allocation_opt}/plan.omg as s3_pao_plan;

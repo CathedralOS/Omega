@@ -11318,7 +11318,7 @@ fn foreign_register_arguments_follow_fixed_splits_and_spill_reloads() {
                 stack: target_vocabulary::NativeBindingStack::Hosted,
                 locator,
                 receipt: [1; 32],
-                requirement_identity: "Foreign::take_pair".to_owned(),
+                requirement_identity: "Foreign::take_pair".into(),
             },
         },
         scalar_arguments: arguments,

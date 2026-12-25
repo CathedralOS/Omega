@@ -24,6 +24,7 @@
 pub(crate) mod conflicts;
 pub(crate) mod domain;
 pub(crate) mod ipra;
+#[path = "placement/placement.rs"]
 pub(crate) mod placement;
 pub(crate) mod prepared_affinities;
 pub(crate) mod prepared_conflicts;

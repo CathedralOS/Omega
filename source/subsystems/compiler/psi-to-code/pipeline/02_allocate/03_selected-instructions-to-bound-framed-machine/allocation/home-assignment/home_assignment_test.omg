@@ -6,7 +6,9 @@ use constraints/preservation_preference.omg as pp;
 use constraints/same_home.omg as sh;
 use domain.omg as dm;
 use home_assignment.omg as hae;
-use placement.omg as pl;
+use placement/placement.omg as pl;
+use placement/preference.omg as pref;
+use placement/tree.omg as ptree;
 use production.omg;
 use solver/chordal_structure.omg as cs;
 use solver/exact_home_solver.omg as es;
@@ -44,32 +46,32 @@ public machine test_packed_selection_tree_mrv_degree_and_key_updates()
     // Domain 2: viable=2, deg=4, fp=20  (same viable=2 as 1, higher degree => wins first!)
     // Domain 3: viable=2, deg=4, fp=8   (same viable=2 & deg=4 as 2, smaller first_point => wins first!)
     let keys: [u64; 4] = [
-        |pl|::pack_selection_key(3u8, 2u16, 10u32, 0u16),
-        |pl|::pack_selection_key(2u8, 1u16, 5u32, 1u16),
-        |pl|::pack_selection_key(2u8, 4u16, 20u32, 2u16),
-        |pl|::pack_selection_key(2u8, 4u16, 8u32, 3u16)
+        |ptree|::pack_selection_key(3u8, 2u16, 10u32, 0u16),
+        |ptree|::pack_selection_key(2u8, 1u16, 5u32, 1u16),
+        |ptree|::pack_selection_key(2u8, 4u16, 20u32, 2u16),
+        |ptree|::pack_selection_key(2u8, 4u16, 8u32, 3u16)
     ];
     mutable tree: [u64; 8] = [
-        |pl|::PACKED_EMPTY,
-        |pl|::PACKED_EMPTY,
-        |pl|::PACKED_EMPTY,
-        |pl|::PACKED_EMPTY,
-        |pl|::PACKED_EMPTY,
-        |pl|::PACKED_EMPTY,
-        |pl|::PACKED_EMPTY,
-        |pl|::PACKED_EMPTY
+        |ptree|::PACKED_EMPTY,
+        |ptree|::PACKED_EMPTY,
+        |ptree|::PACKED_EMPTY,
+        |ptree|::PACKED_EMPTY,
+        |ptree|::PACKED_EMPTY,
+        |ptree|::PACKED_EMPTY,
+        |ptree|::PACKED_EMPTY,
+        |ptree|::PACKED_EMPTY
     ];
-    |pl|::tree_init(@keys[..], 4u64, @mutable tree[..]);
-    let p0: u64 = |pl|::tree_pop_first(4u64, @mutable tree[..]);
+    |ptree|::tree_init(@keys[..], 4u64, @mutable tree[..]);
+    let p0: u64 = |ptree|::tree_pop_first(4u64, @mutable tree[..]);
     // Decrease domain 0's viable count to 1 => must jump ahead of domain 2 and domain 1!
-    |pl|::tree_set_key(4u64, @mutable tree[..], 0u64, |pl|::pack_selection_key(1u8, 1u16, 10u32, 0u16));
-    let p1: u64 = |pl|::tree_pop_first(4u64, @mutable tree[..]);
+    |ptree|::tree_set_key(4u64, @mutable tree[..], 0u64, |ptree|::pack_selection_key(1u8, 1u16, 10u32, 0u16));
+    let p1: u64 = |ptree|::tree_pop_first(4u64, @mutable tree[..]);
     // Increase domain 2's key (lower degree 4 -> 0) => domain 1 (deg=1) now beats domain 2 (deg=0)!
-    |pl|::tree_set_key_increased(4u64, @mutable tree[..], 2u64, |pl|::pack_selection_key(2u8, 0u16, 20u32, 2u16));
-    let p2: u64 = |pl|::tree_pop_first(4u64, @mutable tree[..]);
-    let p3: u64 = |pl|::tree_pop_first(4u64, @mutable tree[..]);
-    let p4: u64 = |pl|::tree_pop_first(4u64, @mutable tree[..]);
-    require_ok(p0 == 3u64 && p1 == 0u64 && p2 == 1u64 && p3 == 2u64 && p4 == |pl|::POP_NONE);
+    |ptree|::tree_set_key_increased(4u64, @mutable tree[..], 2u64, |ptree|::pack_selection_key(2u8, 0u16, 20u32, 2u16));
+    let p2: u64 = |ptree|::tree_pop_first(4u64, @mutable tree[..]);
+    let p3: u64 = |ptree|::tree_pop_first(4u64, @mutable tree[..]);
+    let p4: u64 = |ptree|::tree_pop_first(4u64, @mutable tree[..]);
+    require_ok(p0 == 3u64 && p1 == 0u64 && p2 == 1u64 && p3 == 2u64 && p4 == |ptree|::POP_NONE);
 }
 
 public machine test_assign_homes_stranding_lookahead_avoids_spilling_neighbor()
@@ -82,28 +84,28 @@ public machine test_assign_homes_stranding_lookahead_avoids_spilling_neighbor()
         |pl|::DomainSpec {
             viable_mask: 3u64,
             first_point: 0u32,
-            affinity_partner: |pl|::NO_PARTNER
+            affinity_partner: |pref|::NO_PARTNER
         },
         |pl|::DomainSpec {
             viable_mask: 5u64,
             first_point: 1u32,
-            affinity_partner: |pl|::NO_PARTNER
+            affinity_partner: |pref|::NO_PARTNER
         },
         |pl|::DomainSpec {
             viable_mask: 3u64,
             first_point: 2u32,
-            affinity_partner: |pl|::NO_PARTNER
+            affinity_partner: |pref|::NO_PARTNER
         }
     ];
     let offsets: [u32; 4] = [0u32, 2u32, 4u32, 6u32];
     let neighbors: [u32; 6] = [1u32, 2u32, 0u32, 2u32, 0u32, 1u32];
-    let empty_views: [|pl|::PhysicalViewUnit; 0] = [];
+    let empty_views: [|pref|::PhysicalViewUnit; 0] = [];
     mutable active: [bool8; 3] = [false, false, false];
     mutable viable: [u64; 3] = [0u64, 0u64, 0u64];
     mutable degrees: [u16; 3] = [0u16, 0u16, 0u16];
     mutable init_keys: [u64; 3] = [0u64, 0u64, 0u64];
     mutable tree: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable homes: [u16; 3] = [|pl|::VIEW_NONE, |pl|::VIEW_NONE, |pl|::VIEW_NONE];
+    mutable homes: [u16; 3] = [|pref|::VIEW_NONE, |pref|::VIEW_NONE, |pref|::VIEW_NONE];
     let status: u32 = |pl|::assign_homes_packed_csr_into(
         @specs[..],
         @offsets[..],
@@ -126,17 +128,17 @@ public machine test_assign_homes_stranding_lookahead_avoids_spilling_neighbor()
         |pl|::DomainSpec {
             viable_mask: 1u64,
             first_point: 0u32,
-            affinity_partner: |pl|::NO_PARTNER
+            affinity_partner: |pref|::NO_PARTNER
         },
         |pl|::DomainSpec {
             viable_mask: 1u64,
             first_point: 1u32,
-            affinity_partner: |pl|::NO_PARTNER
+            affinity_partner: |pref|::NO_PARTNER
         }
     ];
     let u_offsets: [u32; 3] = [0u32, 1u32, 2u32];
     let u_neighbors: [u32; 2] = [1u32, 0u32];
-    mutable uncolorable_homes: [u16; 2] = [|pl|::VIEW_NONE, |pl|::VIEW_NONE];
+    mutable uncolorable_homes: [u16; 2] = [|pref|::VIEW_NONE, |pref|::VIEW_NONE];
     let bad_status: u32 = |pl|::assign_homes_packed_csr_into(
         @uncolorable[..],
         @u_offsets[..],
@@ -164,19 +166,19 @@ public machine test_assign_homes_affinity_coalescing_and_preservation_order()
         |pl|::DomainSpec {
             viable_mask: 5u64,
             first_point: 0u32,
-            affinity_partner: |pl|::NO_PARTNER
+            affinity_partner: |pref|::NO_PARTNER
         },
         |pl|::DomainSpec { viable_mask: 7u64, first_point: 5u32, affinity_partner: 0u32 }
     ];
     let offsets: [u32; 3] = [0u32, 0u32, 0u32];
     let neighbors: [u32; 0] = [];
-    let empty_views: [|pl|::PhysicalViewUnit; 0] = [];
+    let empty_views: [|pref|::PhysicalViewUnit; 0] = [];
     mutable active: [bool8; 2] = [false, false];
     mutable viable: [u64; 2] = [0u64, 0u64];
     mutable degrees: [u16; 2] = [0u16, 0u16];
     mutable init_keys: [u64; 2] = [0u64, 0u64];
     mutable tree: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable homes: [u16; 2] = [|pl|::VIEW_NONE, |pl|::VIEW_NONE];
+    mutable homes: [u16; 2] = [|pref|::VIEW_NONE, |pref|::VIEW_NONE];
     let status: u32 = |pl|::assign_homes_packed_csr_into(
         @specs[..],
         @offsets[..],
@@ -200,15 +202,15 @@ public machine test_x86_select_i64_coalesces_dst_with_when_false_or_when_true()
     crashes? Trap {
     // v0 (when_true), v1 (when_false) -> SelectI64 -> v2 (dst): v1 = r2 -> v2 picks r2.
     // v3 (when_true), v4 (when_false) -> SelectI64 -> v5 (dst): v3 = r1 (v4 unassigned) -> v5 picks r1.
-    let insts: [|pl|::TwoAddressInst; 2] = [
-        |pl|::TwoAddressInst {
-            kind: |pl|::TWO_ADDR_KIND_SELECT_I64,
+    let insts: [|pref|::TwoAddressInst; 2] = [
+        |pref|::TwoAddressInst {
+            kind: |pref|::TWO_ADDR_KIND_SELECT_I64,
             first_source_domain: 0u32,
             second_source_domain: 1u32,
             destination_domain: 2u32
         },
-        |pl|::TwoAddressInst {
-            kind: |pl|::TWO_ADDR_KIND_SELECT_I64,
+        |pref|::TwoAddressInst {
+            kind: |pref|::TWO_ADDR_KIND_SELECT_I64,
             first_source_domain: 3u32,
             second_source_domain: 4u32,
             destination_domain: 5u32
@@ -216,8 +218,8 @@ public machine test_x86_select_i64_coalesces_dst_with_when_false_or_when_true()
     ];
     let conflict_offsets: [u32; 7] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     let conflict_neighbors: [u32; 0] = [];
-    let zero_edge: |pl|::TwoAddressPreferenceEdge = |pl|::TwoAddressPreferenceEdge { source_domain: 0u32, destination_domain: 0u32, weight: 0u32 };
-    mutable edges: [|pl|::TwoAddressPreferenceEdge; 8] = [
+    let zero_edge: |pref|::TwoAddressPreferenceEdge = |pref|::TwoAddressPreferenceEdge { source_domain: 0u32, destination_domain: 0u32, weight: 0u32 };
+    mutable edges: [|pref|::TwoAddressPreferenceEdge; 8] = [
         zero_edge,
         zero_edge,
         zero_edge,
@@ -232,15 +234,15 @@ public machine test_x86_select_i64_coalesces_dst_with_when_false_or_when_true()
 
     let all_mask: u64 = 15u64; // views {0, 1, 2, 3}
     let homes: [u16; 6] = [
-        |pl|::VIEW_NONE,
+        |pref|::VIEW_NONE,
         2u16,
-        |pl|::VIEW_NONE,
+        |pref|::VIEW_NONE,
         1u16,
-        |pl|::VIEW_NONE,
-        |pl|::VIEW_NONE
+        |pref|::VIEW_NONE,
+        |pref|::VIEW_NONE
     ];
-    let v2_pref: u16 = |pl|::preferred_view_for_two_address_domain(2u32, all_mask, @homes[..], @edges[..], edge_count);
-    let v5_pref: u16 = |pl|::preferred_view_for_two_address_domain(5u32, all_mask, @homes[..], @edges[..], edge_count);
+    let v2_pref: u16 = |pref|::preferred_view_for_two_address_domain(2u32, all_mask, @homes[..], @edges[..], edge_count);
+    let v5_pref: u16 = |pref|::preferred_view_for_two_address_domain(5u32, all_mask, @homes[..], @edges[..], edge_count);
     require_ok(v2_pref == 2u16 && v5_pref == 1u16);
 }
 
@@ -641,25 +643,25 @@ public machine test_physical_requirement_validation_and_two_address_narrow_mask(
         |pl|::DomainSpec {
             viable_mask: 3u64,
             first_point: 0u32,
-            affinity_partner: |pl|::NO_PARTNER
+            affinity_partner: |pref|::NO_PARTNER
         },
         |pl|::DomainSpec {
             viable_mask: 3u64,
             first_point: 1u32,
-            affinity_partner: |pl|::NO_PARTNER
+            affinity_partner: |pref|::NO_PARTNER
         }
     ];
     let asym_offsets: [u32; 3] = [0u32, 1u32, 1u32];
     let asym_neighbors: [u32; 1] = [1u32];
     let self_offsets: [u32; 3] = [0u32, 1u32, 1u32];
     let self_neighbors: [u32; 1] = [0u32];
-    let empty_pl_views: [|pl|::PhysicalViewUnit; 0] = [];
+    let empty_pl_views: [|pref|::PhysicalViewUnit; 0] = [];
     mutable pl_active: [bool8; 2] = [false, false];
     mutable pl_viable: [u64; 2] = [0u64, 0u64];
     mutable pl_degrees: [u16; 2] = [0u16, 0u16];
     mutable pl_keys: [u64; 2] = [0u64, 0u64];
     mutable pl_tree: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable pl_homes: [u16; 2] = [|pl|::VIEW_NONE, |pl|::VIEW_NONE];
+    mutable pl_homes: [u16; 2] = [|pref|::VIEW_NONE, |pref|::VIEW_NONE];
     require_ok(|pl|::assign_homes_packed_csr_into(
         @pl_specs[..],
         @asym_offsets[..],
@@ -688,11 +690,11 @@ public machine test_physical_requirement_validation_and_two_address_narrow_mask(
         @mutable pl_homes[..]
     ) == |pl|::ASSIGN_NO_COMPATIBLE_HOME);
 
-    let oob_inst: [|pl|::TwoAddressInst; 1] = [|pl|::TwoAddressInst { kind: |pl|::TWO_ADDR_KIND_NON_COMMUTATIVE_INT, first_source_domain: 99u32, second_source_domain: 0u32, destination_domain: 1u32 }];
+    let oob_inst: [|pref|::TwoAddressInst; 1] = [|pref|::TwoAddressInst { kind: |pref|::TWO_ADDR_KIND_NON_COMMUTATIVE_INT, first_source_domain: 99u32, second_source_domain: 0u32, destination_domain: 1u32 }];
     let c_offsets: [u32; 3] = [0u32, 0u32, 0u32];
     let c_neighbors: [u32; 0] = [];
-    let ze: |pl|::TwoAddressPreferenceEdge = |pl|::TwoAddressPreferenceEdge { source_domain: 0u32, destination_domain: 0u32, weight: 0u32 };
-    mutable out_edges: [|pl|::TwoAddressPreferenceEdge; 2] = [ze, ze];
+    let ze: |pref|::TwoAddressPreferenceEdge = |pref|::TwoAddressPreferenceEdge { source_domain: 0u32, destination_domain: 0u32, weight: 0u32 };
+    mutable out_edges: [|pref|::TwoAddressPreferenceEdge; 2] = [ze, ze];
     require_ok(|pl|::collect_x86_64_two_address_preferences_csr(@oob_inst[..], @c_offsets[..], @c_neighbors[..], @mutable out_edges[..]) == 0u64);
 }
 
@@ -2411,27 +2413,27 @@ public machine test_aarch64_float_vector_bridge_cross_class_coalescing()
     //   view 2: q0  (VECTOR128 = class 2, base_unit = 0)
     //   view 3: q16 (VECTOR128 = class 2, base_unit = 16)
     //   view 4: unbacked view (has_base_unit = false)
-    let views: [|pl|::PhysicalViewUnit; 5] = [
-        |pl|::PhysicalViewUnit { class_id: 1u16, has_base_unit: true, base_unit: 0u16 },
-        |pl|::PhysicalViewUnit { class_id: 1u16, has_base_unit: true, base_unit: 16u16 },
-        |pl|::PhysicalViewUnit { class_id: 2u16, has_base_unit: true, base_unit: 0u16 },
-        |pl|::PhysicalViewUnit { class_id: 2u16, has_base_unit: true, base_unit: 16u16 },
-        |pl|::PhysicalViewUnit { class_id: 2u16, has_base_unit: false, base_unit: 0u16 }
+    let views: [|pref|::PhysicalViewUnit; 5] = [
+        |pref|::PhysicalViewUnit { class_id: 1u16, has_base_unit: true, base_unit: 0u16 },
+        |pref|::PhysicalViewUnit { class_id: 1u16, has_base_unit: true, base_unit: 16u16 },
+        |pref|::PhysicalViewUnit { class_id: 2u16, has_base_unit: true, base_unit: 0u16 },
+        |pref|::PhysicalViewUnit { class_id: 2u16, has_base_unit: true, base_unit: 16u16 },
+        |pref|::PhysicalViewUnit { class_id: 2u16, has_base_unit: false, base_unit: 0u16 }
     ];
 
     // Direct affinity_views_match checks.
-    require_ok(|pl|::affinity_views_match(@views[..], 0u16, 0u16));
-    require_ok(|pl|::affinity_views_match(@views[..], 2u16, 0u16));
-    require_ok(|pl|::affinity_views_match(@views[..], 0u16, 2u16));
-    require_ok(!|pl|::affinity_views_match(@views[..], 0u16, 1u16));
-    require_ok(!|pl|::affinity_views_match(@views[..], 2u16, 1u16));
-    require_ok(!|pl|::affinity_views_match(@views[..], 4u16, 0u16));
-    require_ok(!|pl|::affinity_views_match(@views[..], 9u16, 0u16));
+    require_ok(|pref|::affinity_views_match(@views[..], 0u16, 0u16));
+    require_ok(|pref|::affinity_views_match(@views[..], 2u16, 0u16));
+    require_ok(|pref|::affinity_views_match(@views[..], 0u16, 2u16));
+    require_ok(!|pref|::affinity_views_match(@views[..], 0u16, 1u16));
+    require_ok(!|pref|::affinity_views_match(@views[..], 2u16, 1u16));
+    require_ok(!|pref|::affinity_views_match(@views[..], 4u16, 0u16));
+    require_ok(!|pref|::affinity_views_match(@views[..], 9u16, 0u16));
 
     // matching_cross_class_view locates q0 (view 2) in {q0, q16} (mask 0b1100 = 12) for d0 (view 0).
-    require_ok(|pl|::matching_cross_class_view(@views[..], 0u16, 12u64) == 2u16);
-    require_ok(|pl|::matching_cross_class_view(@views[..], 1u16, 12u64) == 3u16);
-    require_ok(|pl|::matching_cross_class_view(@views[..], 0u16, 8u64) == |pl|::VIEW_NONE);
+    require_ok(|pref|::matching_cross_class_view(@views[..], 0u16, 12u64) == 2u16);
+    require_ok(|pref|::matching_cross_class_view(@views[..], 1u16, 12u64) == 3u16);
+    require_ok(|pref|::matching_cross_class_view(@views[..], 0u16, 8u64) == |pref|::VIEW_NONE);
 
     // Placement test mirroring AArch64 `store_f32`:
     //   Domain 0 (float arg): fixed to d0 (viable mask = 1 << 0 = 1).
@@ -2442,7 +2444,7 @@ public machine test_aarch64_float_vector_bridge_cross_class_coalescing()
         |pl|::DomainSpec {
             viable_mask: 1u64,
             first_point: 0u32,
-            affinity_partner: |pl|::NO_PARTNER
+            affinity_partner: |pref|::NO_PARTNER
         },
         |pl|::DomainSpec {
             viable_mask: 12u64,
@@ -2457,7 +2459,7 @@ public machine test_aarch64_float_vector_bridge_cross_class_coalescing()
     mutable degrees: [u16; 2] = [0u16, 0u16];
     mutable init_keys: [u64; 2] = [0u64, 0u64];
     mutable tree: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable homes_with_views: [u16; 2] = [|pl|::VIEW_NONE, |pl|::VIEW_NONE];
+    mutable homes_with_views: [u16; 2] = [|pref|::VIEW_NONE, |pref|::VIEW_NONE];
     let st_views: u32 = |pl|::assign_homes_packed_csr_into(
         @specs[..],
         @offsets[..],
@@ -2475,8 +2477,8 @@ public machine test_aarch64_float_vector_bridge_cross_class_coalescing()
     require_ok(st_views == |pl|::ASSIGN_OK && homes_with_views[0u64] == 0u16 && homes_with_views[1u64] == 2u16);
 
     // Negative twin: without cross-class view descriptors, q0 gets no affinity bonus and q16 (view 3) wins.
-    let empty_views: [|pl|::PhysicalViewUnit; 0] = [];
-    mutable homes_plain: [u16; 2] = [|pl|::VIEW_NONE, |pl|::VIEW_NONE];
+    let empty_views: [|pref|::PhysicalViewUnit; 0] = [];
+    mutable homes_plain: [u16; 2] = [|pref|::VIEW_NONE, |pref|::VIEW_NONE];
     let st_plain: u32 = |pl|::assign_homes_packed_csr_into(
         @specs[..],
         @offsets[..],
@@ -2560,9 +2562,9 @@ public machine test_wired_all_home_assignment_entrypoints()
     // 6. placement: packed selection key preserves domain index and cross-class affinity matching.
     let key: u64 = |hae|::ha_pack_selection_key(3u8, 2u16, 17u32, 9u16);
     require_ok(|hae|::ha_packed_key_domain_index(key) == 9u64);
-    let phys_views: [|pl|::PhysicalViewUnit; 2] = [
-        |pl|::PhysicalViewUnit { class_id: 1u16, has_base_unit: true, base_unit: 0u16 },
-        |pl|::PhysicalViewUnit { class_id: 2u16, has_base_unit: true, base_unit: 0u16 }
+    let phys_views: [|pref|::PhysicalViewUnit; 2] = [
+        |pref|::PhysicalViewUnit { class_id: 1u16, has_base_unit: true, base_unit: 0u16 },
+        |pref|::PhysicalViewUnit { class_id: 2u16, has_base_unit: true, base_unit: 0u16 }
     ];
     require_ok(|hae|::ha_affinity_views_match(@phys_views[..], 0u16, 1u16));
     require_ok(!|hae|::ha_affinity_views_match(@phys_views[..], 0u16, 9u16));
@@ -3508,7 +3510,7 @@ machine init_80_cliques_csr_loop(
             let member: u64 = idx % 4u64;
             let aff: u32 = match member == 0u64 && clique_base >= 4u64 {
                 true -> (clique_base - 4u64) as u32,
-                false -> |pl|::NO_PARTNER
+                false -> |pref|::NO_PARTNER
             };
             specs[idx] = |pl|::DomainSpec {
                 viable_mask: 15u64,
@@ -3561,11 +3563,11 @@ public machine test_unbounded_placement_csr_and_two_address_into()
     mutable neighbors: [u32; 240];
     init_80_cliques_csr_loop(@mutable specs[..], @mutable offsets[..], @mutable neighbors[..], 0u64);
 
-    let views: [|pl|::PhysicalViewUnit; 4] = [
-        |pl|::PhysicalViewUnit { class_id: 0u16, has_base_unit: true, base_unit: 0u16 },
-        |pl|::PhysicalViewUnit { class_id: 0u16, has_base_unit: true, base_unit: 1u16 },
-        |pl|::PhysicalViewUnit { class_id: 0u16, has_base_unit: true, base_unit: 2u16 },
-        |pl|::PhysicalViewUnit { class_id: 0u16, has_base_unit: true, base_unit: 3u16 }
+    let views: [|pref|::PhysicalViewUnit; 4] = [
+        |pref|::PhysicalViewUnit { class_id: 0u16, has_base_unit: true, base_unit: 0u16 },
+        |pref|::PhysicalViewUnit { class_id: 0u16, has_base_unit: true, base_unit: 1u16 },
+        |pref|::PhysicalViewUnit { class_id: 0u16, has_base_unit: true, base_unit: 2u16 },
+        |pref|::PhysicalViewUnit { class_id: 0u16, has_base_unit: true, base_unit: 3u16 }
     ];
     mutable active_scratch: [bool8; 80];
     mutable viable_scratch: [u64; 80];
@@ -3648,21 +3650,21 @@ public machine test_unbounded_placement_csr_and_two_address_into()
 
     // 2. Two-address preference collection over 80-domain CSR (> 64-bit mask cap).
     // Domain 79 conflicts with 76, 77, 78, and does not conflict with 68, 72, or 75.
-    let insts: [|pl|::TwoAddressInst; 2] = [
-        |pl|::TwoAddressInst {
-            kind: |pl|::TWO_ADDR_KIND_SELECT_I64,
+    let insts: [|pref|::TwoAddressInst; 2] = [
+        |pref|::TwoAddressInst {
+            kind: |pref|::TWO_ADDR_KIND_SELECT_I64,
             first_source_domain: 72u32,
             second_source_domain: 76u32,
             destination_domain: 79u32
         },
-        |pl|::TwoAddressInst {
-            kind: |pl|::TWO_ADDR_KIND_COMMUTATIVE_INT,
+        |pref|::TwoAddressInst {
+            kind: |pref|::TWO_ADDR_KIND_COMMUTATIVE_INT,
             first_source_domain: 68u32,
             second_source_domain: 75u32,
             destination_domain: 79u32
         }
     ];
-    mutable edges_out: [|pl|::TwoAddressPreferenceEdge; 8];
+    mutable edges_out: [|pref|::TwoAddressPreferenceEdge; 8];
     let emitted: u64 = |hae|::ha_collect_x86_64_two_address_preferences_csr(@insts[..], @offsets[..], @neighbors[..], @mutable edges_out[..]);
     require_ok(emitted == 3u64);
     require_ok(edges_out[0u64].source_domain == 72u32 && edges_out[0u64].destination_domain == 79u32 && edges_out[0u64].weight == 2u32);
@@ -3779,15 +3781,15 @@ public machine test_placement_entry_arg_hints_and_neighbor_stealing_avoidance()
     let conflict_neighbors: [u32; 8] = [4u32, 5u32, 3u32, 5u32, 6u32, 3u32, 4u32, 4u32];
 
     // 8 distinct GPR views (0..7 = x0..x7).
-    let views: [|pl|::PhysicalViewUnit; 8] = [
-        |pl|::PhysicalViewUnit { class_id: 0u16, has_base_unit: true, base_unit: 0u16 },
-        |pl|::PhysicalViewUnit { class_id: 0u16, has_base_unit: true, base_unit: 1u16 },
-        |pl|::PhysicalViewUnit { class_id: 0u16, has_base_unit: true, base_unit: 2u16 },
-        |pl|::PhysicalViewUnit { class_id: 0u16, has_base_unit: true, base_unit: 3u16 },
-        |pl|::PhysicalViewUnit { class_id: 0u16, has_base_unit: true, base_unit: 4u16 },
-        |pl|::PhysicalViewUnit { class_id: 0u16, has_base_unit: true, base_unit: 5u16 },
-        |pl|::PhysicalViewUnit { class_id: 0u16, has_base_unit: true, base_unit: 6u16 },
-        |pl|::PhysicalViewUnit { class_id: 0u16, has_base_unit: true, base_unit: 7u16 }
+    let views: [|pref|::PhysicalViewUnit; 8] = [
+        |pref|::PhysicalViewUnit { class_id: 0u16, has_base_unit: true, base_unit: 0u16 },
+        |pref|::PhysicalViewUnit { class_id: 0u16, has_base_unit: true, base_unit: 1u16 },
+        |pref|::PhysicalViewUnit { class_id: 0u16, has_base_unit: true, base_unit: 2u16 },
+        |pref|::PhysicalViewUnit { class_id: 0u16, has_base_unit: true, base_unit: 3u16 },
+        |pref|::PhysicalViewUnit { class_id: 0u16, has_base_unit: true, base_unit: 4u16 },
+        |pref|::PhysicalViewUnit { class_id: 0u16, has_base_unit: true, base_unit: 5u16 },
+        |pref|::PhysicalViewUnit { class_id: 0u16, has_base_unit: true, base_unit: 6u16 },
+        |pref|::PhysicalViewUnit { class_id: 0u16, has_base_unit: true, base_unit: 7u16 }
     ];
 
     mutable entry_masks: [u64; 7];
@@ -3820,7 +3822,7 @@ public machine test_placement_entry_arg_hints_and_neighbor_stealing_avoidance()
         |pl|::DomainSpec {
             viable_mask: 1u64,
             first_point: 0u32,
-            affinity_partner: |pl|::NO_PARTNER
+            affinity_partner: |pref|::NO_PARTNER
         },
         |pl|::DomainSpec {
             viable_mask: 255u64,
@@ -3840,17 +3842,17 @@ public machine test_placement_entry_arg_hints_and_neighbor_stealing_avoidance()
         |pl|::DomainSpec {
             viable_mask: 255u64,
             first_point: 4u32,
-            affinity_partner: |pl|::NO_PARTNER
+            affinity_partner: |pref|::NO_PARTNER
         },
         |pl|::DomainSpec {
             viable_mask: 255u64,
             first_point: 5u32,
-            affinity_partner: |pl|::NO_PARTNER
+            affinity_partner: |pref|::NO_PARTNER
         },
         |pl|::DomainSpec {
             viable_mask: 255u64,
             first_point: 6u32,
-            affinity_partner: |pl|::NO_PARTNER
+            affinity_partner: |pref|::NO_PARTNER
         }
     ];
     let st_x0: u32 = |hae|::ha_assign_homes_packed_csr_with_entry_views_into(
@@ -3892,7 +3894,7 @@ public machine test_placement_entry_arg_hints_and_neighbor_stealing_avoidance()
         |pl|::DomainSpec {
             viable_mask: 32u64,
             first_point: 0u32,
-            affinity_partner: |pl|::NO_PARTNER
+            affinity_partner: |pref|::NO_PARTNER
         },
         |pl|::DomainSpec {
             viable_mask: 255u64,
@@ -3912,17 +3914,17 @@ public machine test_placement_entry_arg_hints_and_neighbor_stealing_avoidance()
         |pl|::DomainSpec {
             viable_mask: 255u64,
             first_point: 4u32,
-            affinity_partner: |pl|::NO_PARTNER
+            affinity_partner: |pref|::NO_PARTNER
         },
         |pl|::DomainSpec {
             viable_mask: 255u64,
             first_point: 5u32,
-            affinity_partner: |pl|::NO_PARTNER
+            affinity_partner: |pref|::NO_PARTNER
         },
         |pl|::DomainSpec {
             viable_mask: 255u64,
             first_point: 6u32,
-            affinity_partner: |pl|::NO_PARTNER
+            affinity_partner: |pref|::NO_PARTNER
         }
     ];
     let st_x5: u32 = |hae|::ha_assign_homes_packed_csr_with_entry_views_into(
@@ -3949,7 +3951,7 @@ public machine test_placement_entry_arg_hints_and_neighbor_stealing_avoidance()
         |pl|::DomainSpec {
             viable_mask: 1u64,
             first_point: 0u32,
-            affinity_partner: |pl|::NO_PARTNER
+            affinity_partner: |pref|::NO_PARTNER
         },
         |pl|::DomainSpec {
             viable_mask: 255u64,
@@ -3969,17 +3971,17 @@ public machine test_placement_entry_arg_hints_and_neighbor_stealing_avoidance()
         |pl|::DomainSpec {
             viable_mask: 1u64,
             first_point: 4u32,
-            affinity_partner: |pl|::NO_PARTNER
+            affinity_partner: |pref|::NO_PARTNER
         },
         |pl|::DomainSpec {
             viable_mask: 255u64,
             first_point: 5u32,
-            affinity_partner: |pl|::NO_PARTNER
+            affinity_partner: |pref|::NO_PARTNER
         },
         |pl|::DomainSpec {
             viable_mask: 255u64,
             first_point: 6u32,
-            affinity_partner: |pl|::NO_PARTNER
+            affinity_partner: |pref|::NO_PARTNER
         }
     ];
     let marks_blk: u64 = |hae|::ha_propagate_entry_arg_views_csr(
@@ -4360,21 +4362,21 @@ machine verify_all_64_bitops_loop(
             let expected_bit: u16 = bit as u16;
             require_ok(|pp|::lowest_set_bit(single) == expected_bit);
             require_ok(|pp|::highest_set_bit(single) == expected_bit);
-            require_ok(|pl|::popcount_u64(single) == 1u8);
+            require_ok(|ptree|::popcount_u64(single) == 1u8);
             require_ok(|pc|::popcount64(single) == 1u16);
 
             let suffix: u64 = 18446744073709551615u64 <<% bit;
             let expected_suffix_pop: u64 = 64u64 - bit;
             require_ok(|pp|::lowest_set_bit(suffix) == expected_bit);
             require_ok(|pp|::highest_set_bit(suffix) == 63u16);
-            require_ok(|pl|::popcount_u64(suffix) == (expected_suffix_pop as u8));
+            require_ok(|ptree|::popcount_u64(suffix) == (expected_suffix_pop as u8));
             require_ok(|pc|::popcount64(suffix) == (expected_suffix_pop as u16));
 
             let prefix: u64 = 18446744073709551615u64 >>(63u64 - bit);
             let expected_prefix_pop: u64 = bit + 1u64;
             require_ok(|pp|::lowest_set_bit(prefix) == 0u16);
             require_ok(|pp|::highest_set_bit(prefix) == expected_bit);
-            require_ok(|pl|::popcount_u64(prefix) == (expected_prefix_pop as u8));
+            require_ok(|ptree|::popcount_u64(prefix) == (expected_prefix_pop as u8));
             require_ok(|pc|::popcount64(prefix) == (expected_prefix_pop as u16));
 
             verify_all_64_bitops_loop(bit + 1u64)
@@ -4389,17 +4391,17 @@ public machine test_allocation_swar_popcount_and_binary_search_bitscan()
     // Edge masks: zero, full, alternating, sparse multi-word patterns.
     require_ok(|pp|::lowest_set_bit(0u64) == |pp|::VIEW_INVALID);
     require_ok(|pp|::highest_set_bit(0u64) == |pp|::VIEW_INVALID);
-    require_ok(|pl|::popcount_u64(0u64) == 0u8);
+    require_ok(|ptree|::popcount_u64(0u64) == 0u8);
     require_ok(|pc|::popcount64(0u64) == 0u16);
 
     require_ok(|pp|::lowest_set_bit(18446744073709551615u64) == 0u16);
     require_ok(|pp|::highest_set_bit(18446744073709551615u64) == 63u16);
-    require_ok(|pl|::popcount_u64(18446744073709551615u64) == 64u8);
+    require_ok(|ptree|::popcount_u64(18446744073709551615u64) == 64u8);
     require_ok(|pc|::popcount64(18446744073709551615u64) == 64u16);
 
     require_ok(|pp|::lowest_set_bit(0xaaaaaaaaaaaaaaaau64) == 1u16);
     require_ok(|pp|::highest_set_bit(0x5555555555555555u64) == 62u16);
-    require_ok(|pl|::popcount_u64(0x5555555555555555u64) == 32u8);
+    require_ok(|ptree|::popcount_u64(0x5555555555555555u64) == 32u8);
     require_ok(|pc|::popcount64(0xaaaaaaaaaaaaaaaau64) == 32u16);
 
     verify_all_64_bitops_loop(0u64);
