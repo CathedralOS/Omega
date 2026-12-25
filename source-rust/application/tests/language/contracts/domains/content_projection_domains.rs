@@ -28,7 +28,10 @@ fn a_user_content_trait_keeps_its_declared_algebra() {
             "use {omega}/language/core/memory/measure.omg as algebra;",
             "trait Measure<Owner, A> { machine project(subject: @Owner) -> A; }",
         )
-        .replace("|algebra|::Measure", "Measure");
+        .replace("|algebra|::Measure", "Measure")
+        .replace("data Region", "public data Region")
+        .replace("domain Region::Owned;", "public domain Region::Owned;")
+        .replace("machine retain(", "public machine retain(");
     program::assert_silent_return(&source);
 }
 
@@ -208,10 +211,14 @@ fn a_conservation_law_keeps_the_promised_membership_of_a_rebuilt_result() {
 
 #[test]
 fn promising_content_membership_requires_a_qualified_returned_value() {
-    let promise = FIELD_PROJECTION.replace(
-        "-> Region in Owned { input }",
-        "-> Region ensures result in Owned { input as -Owned }",
-    );
+    let promise = FIELD_PROJECTION
+        .replace(
+            "-> Region in Owned { input }",
+            "-> Region ensures result in Owned { input as -Owned }",
+        )
+        .replace("data Region", "public data Region")
+        .replace("domain Region::Owned;", "public domain Region::Owned;")
+        .replace("machine retain(", "public machine retain(");
     program::assert_silent_return(&promise);
     let forged = promise.replace("input as -Owned", "Region { length: 0u64 }");
     let (output, report) = program::invoke(&forged, &["--check"]);

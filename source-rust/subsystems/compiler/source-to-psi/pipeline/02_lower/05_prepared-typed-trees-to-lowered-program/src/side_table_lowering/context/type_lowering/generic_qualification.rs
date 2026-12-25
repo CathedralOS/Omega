@@ -1528,14 +1528,10 @@ impl<'a> SideTableContext<'a> {
             {
                 return Err(unsupported());
             }
-            let arguments = self
-                .literal_arguments(constraint.arguments)
-                .ok_or_else(unsupported)?;
-            // A predicate-free marker (or refinement chain) has identity but no entry
+            // A predicate-free marker (or refinement chain), including const-indexed
+            // domains such as `Quantity<Units::KILOMETER>`, has identity but no entry
             // clauses. Use the same checked declarations and carrier as an explicit cast.
-            if arguments.is_empty()
-                && self.is_predicate_free_scalar_refinement(machine, definition)?
-            {
+            if self.is_predicate_free_scalar_refinement(machine, definition)? {
                 let instances = self.scalar_nominal_with_ancestors(
                     machine,
                     scalar,
@@ -1554,6 +1550,9 @@ impl<'a> SideTableContext<'a> {
                     continue;
                 }
             }
+            let arguments = self
+                .literal_arguments(constraint.arguments)
+                .ok_or_else(unsupported)?;
             let declaration = symbols::SymbolHandle::from_arena_index(symbol - 1);
             let instance = if let Some(application) =
                 self.scalar_applications.iter().find(|application| {

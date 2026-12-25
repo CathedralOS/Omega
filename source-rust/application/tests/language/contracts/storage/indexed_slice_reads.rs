@@ -6,7 +6,7 @@ const SOURCE: &str = r#"machine take(view: @[u8], i: u64) -> u8
 requires i < view.length
 requires view[i] == 47u8
 { view[i] }
-machine replace(view: @mutable [u8], i: u64)
+public machine replace(view: @mutable [u8], i: u64)
 requires i < view.length
 { view[i] = 0u8; }
 machine guarded(view: @mutable [u8], i: u64) -> u8
