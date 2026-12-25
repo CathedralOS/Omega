@@ -213,7 +213,6 @@
 80 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/subslice_and_concat/subslice_and_concat_lowering.omg
 80 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/views_literals_and_writes/byte_and_element_views_lowering.omg
 60 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/views_literals_and_writes/views_literals_and_writes_lowering.omg
-112 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/zero_fill_and_tags/zero_fill_and_tags_lowering.omg
 72 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/transport/auto_vectorize/auto_vectorize.omg
 56 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/transport/backings_and_params/transport_backings_and_params.omg
 92 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/transport/boolean_branch_fusion/boolean_branch_fusion.omg
