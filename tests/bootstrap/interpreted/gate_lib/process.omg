@@ -1616,7 +1616,7 @@ public machine reconstruct_beta_and_gamma(
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |proc_auth|::StandardOutput
     crashes? Trap
     crashes? Abort {
-    let script: @[u8] = ". \"$OMEGA_REPO_ROOT/tools/bootstrap/paths.sh\"; . \"$OMEGA_REPO_ROOT/tools/bootstrap/beta/artifact_env.sh\"; . \"$OMEGA_REPO_ROOT/tools/bootstrap/gamma/evaluator_env.sh\"; materialize_beta_compiler \"$1/beta-seed\"; \"$1/beta-seed\" < \"$OMEGA_PATH_BETA_COMPILER_SOURCE\" > \"$1/beta.tape\"; cmp \"$1/beta.tape\" \"$OMEGA_PATH_BETA_COMPILER_TAPE\"; stamp_seed \"$1/beta.tape\" \"$OMEGA_PATH_ALPHA/$ALPHA_SEED\" \"$1/beta\"; require_gamma_evaluator_identity; \"$1/beta\" < \"$OMEGA_PATH_GAMMA_EVALUATOR_SOURCE\" > \"$1/gamma.tape\"; cmp \"$1/gamma.tape\" \"$OMEGA_PATH_GAMMA_EVALUATOR_TAPE\"; stamp_seed \"$1/gamma.tape\" \"$OMEGA_PATH_ALPHA/$ALPHA_SEED\" \"$1/reference\"";
+    let script: @[u8] = ". \"$OMEGA_REPO_ROOT/tools/bootstrap/paths.sh\"; . \"$OMEGA_REPO_ROOT/tools/bootstrap/gamma/evaluator_env.sh\"; materialize_gamma_evaluator \"$1/reference\"";
     let is_windows: bool8 = blocks? |stamp|::detect_host_kind() == |stamp|::HOST_WINDOWS_X64;
     transition |byte_buffer|::buffer_open(work_dir.length +| 16u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> blocks? fail_reconstruct_blocking(),

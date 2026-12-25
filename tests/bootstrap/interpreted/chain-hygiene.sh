@@ -166,7 +166,11 @@ reject_changed_input() {
 
 reject_changed_input "$OMEGA_PATH_ALPHA/$ALPHA_SEED"
 reject_changed_input "$OMEGA_PATH_BETA_COMPILER_TAPE"
-reject_changed_input "$OMEGA_PATH_GAMMA_EVALUATOR_TAPE"
+reject_changed_input "$OMEGA_PATH_GAMMA_EVALUATOR_SOURCE"
+extra_tape=$FIXTURE_ROOT/bootstrap/gamma/interpreter/derived.tape
+printf 'unexpected' > "$extra_tape"
+expect_result rejected 'derived tape in the source tree' 'bootstrap tapes differ'
+rm -f "$extra_tape"
 reject_changed_input "$OMEGA_PATH_DELTA_COMPILER_DEVELOPMENT_ENTRY"
 reject_changed_input "$OMEGA_PATH_DELTA_LOWERING_PLAN_DRIVER"
 reject_changed_input "$OMEGA_PATH_EPSILON_EVALUATOR_ENTRY"

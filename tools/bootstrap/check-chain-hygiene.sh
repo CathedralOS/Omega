@@ -75,8 +75,6 @@ done
   fail "Beta compiler tape is absent"
 [ -f "$OMEGA_PATH_GAMMA_EVALUATOR_SOURCE" ] ||
   fail "Beta-written Gamma evaluator source is absent"
-[ -f "$OMEGA_PATH_GAMMA_EVALUATOR_TAPE" ] ||
-  fail "Gamma evaluator tape is absent"
 [ -f "$OMEGA_PATH_DELTA_COMPILER_SOURCE" ] ||
   fail "Gamma-authored staged Delta compiler entry is absent"
 [ -f "$OMEGA_PATH_DELTA_COMPILER_SOURCES" ] ||
@@ -274,13 +272,9 @@ require_omega_ocreq_entry_identity
 tapes=$(find "$OMEGA_PATH_BOOTSTRAP" -name '*.tape' ! -type d -print) ||
   fail "cannot inventory bootstrap tapes"
 tapes=$(printf '%s\n' "$tapes" | LC_ALL=C sort)
-expected_tapes="$OMEGA_PATH_BETA_COMPILER_TAPE
-$OMEGA_PATH_GAMMA_EVALUATOR_TAPE"
-[ "$tapes" = "$expected_tapes" ] ||
+[ "$tapes" = "$OMEGA_PATH_BETA_COMPILER_TAPE" ] ||
   fail "bootstrap tapes differ from bound edges: $tapes"
-for tape in "$OMEGA_PATH_BETA_COMPILER_TAPE" "$OMEGA_PATH_GAMMA_EVALUATOR_TAPE"; do
-  [ ! -L "$tape" ] || fail "bound tape is a symbolic link: $tape"
-done
+[ ! -L "$OMEGA_PATH_BETA_COMPILER_TAPE" ] || fail "bound tape is a symbolic link: $tapes"
 
 stale_paths=$(grep -RInE \
   --exclude-dir=target --exclude-dir=build \
