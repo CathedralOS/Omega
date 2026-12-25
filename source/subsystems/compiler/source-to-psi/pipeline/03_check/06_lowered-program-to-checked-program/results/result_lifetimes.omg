@@ -121,6 +121,51 @@ machine select_call_args(
     }
 }
 
+machine struct_init_dependencies(
+    program: @|lpir|::LoweredProgram,
+    work: @mutable BinderWorklist,
+    init: |lpir|::LoweredInst
+) -> bool8 {
+    let start: u64 = init.arg_a as u64;
+    let count: u64 = init.arg_b as u64;
+    let end: u64 = start +| count;
+    transition start > end || end > program.args.length || end >(program.arg_count as u64) {
+        true -> false,
+        false -> scan_fields(program, @program.args[start..end], work, 0u64)
+    }
+
+    machine scan_fields(
+        program: @|lpir|::LoweredProgram,
+        fields: @[u32],
+        work: @mutable BinderWorklist,
+        index: u64
+    ) -> bool8
+        requires index <= fields.length
+        terminates by fields.length - index {
+        transition index == fields.length {
+            true -> true,
+            false -> {
+                let field_val: u32 = fields[index];
+                let slot: u64 = (field_val as u64) -| 1u64;
+                transition field_val == 0u32 || slot >= (program.inst_count as u64) || slot >= program.insts.length {
+                    true -> false,
+                    false -> {
+                        let ref_free: bool8 = |value_storage|::reference_free(program, @program.types, program.insts[slot].type_id as u32);
+                        let pushed: bool8 = match ref_free {
+                            true -> true,
+                            false -> push_source(program, work, field_val)
+                        };
+                        transition pushed {
+                            true -> scan_fields(program, fields, work, index + 1u64),
+                            false -> false
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine boundary_call_dependencies(
     program: @|lpir|::LoweredProgram,
     work: @mutable BinderWorklist,
@@ -302,6 +347,7 @@ machine check_producer(
         inst.op == |lpir|::OP_CALL -> call_dependencies(program, work, inst),
         inst.op == |lpir|::OP_BOUNDARY_CALL -> boundary_call_dependencies(program, work, inst),
         inst.op == |lpir|::OP_COLLECTION_WINDOW || inst.op == |lpir|::OP_BORROW || inst.op == |lpir|::OP_FIELD_READ -> push_source(program, work, inst.arg_a),
+        inst.op == |lpir|::OP_STRUCT_INIT || inst.op == |lpir|::OP_CASE_INIT -> struct_init_dependencies(program, work, inst),
         inst.op == |lpir|::OP_BLOCK_PARAM -> block_param_dependencies(program, workspace, owner, work, id),
         inst.op == |lpir|::OP_PARAM || inst.op == |lpir|::OP_LOAD_LOCAL ->
             local_load_dependencies(program, workspace, owner, fallback_start, mask, work, id, inst.arg_a),

@@ -5044,22 +5044,45 @@ machine guarded_const_below_via_branch_length(
     }
 
     machine value_min_at_least(
+        program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
         verdict: @|cverdict|::CheckedProgramVerdict,
         val: u32,
         bound: u64
     ) -> bool8 {
         let vid: u64 = val as u64;
-        transition vid == 0u64 || vid > |cverdict|::MAX_CHECKED_VALUES || !|cverdict|::range_known_at(verdict, vid - 1u64) {
-            true -> false,
-            false -> {
+        let by_range: bool8 = match vid > 0u64 && vid <= |cverdict|::MAX_CHECKED_VALUES && |cverdict|::range_known_at(verdict, vid - 1u64) {
+            false -> false,
+            true -> {
                 let iv: |cverdict|::Interval = |cverdict|::value_range_at(verdict, vid - 1u64);
                 iv.known && iv.minimum >= (bound as i128) && iv.maximum >= iv.minimum
+            }
+        };
+        transition by_range {
+            true -> true,
+            false -> {
+                let p: u32 = |branch_bounds|::unique_immutable_init(program, val);
+                let pid: u64 = p as u64;
+                transition pid > 0u64 && pid <= program.insts.length && program.insts[pid - 1u64].op == |lpir|::OP_COLLECTION_LENGTH {
+                    false -> false,
+                    true -> {
+                        let col: u64 = program.insts[pid - 1u64].arg_a as u64;
+                        transition col > 0u64 && col <= program.insts.length {
+                            false -> false,
+                            true -> {
+                                let ext: |cverdict|::Interval = declared_length(facts, program.insts[col - 1u64].type_id as u32);
+                                ext.known && ext.minimum >= (bound as i128) && ext.maximum >= ext.minimum
+                            }
+                        }
+                    }
+                }
             }
         }
     }
 
     machine atom_proves_lower_bound(
         program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
         workspace: @|check_workspace|::MachineCheckWorkspace,
         verdict: @|cverdict|::CheckedProgramVerdict,
         op: u8,
@@ -5079,8 +5102,15 @@ machine guarded_const_below_via_branch_length(
                 let rhs_gt: bool8 = (yes && op == |lpir|::OP_LT) || (!yes && op == |lpir|::OP_GE);
                 let left_match: bool8 = same_u64_value(program, @workspace.history, lv, target);
                 let right_match: bool8 = same_u64_value(program, @workspace.history, rv, target);
-                (left_match && lhs_ge && value_min_at_least(verdict, rv, min_v)) || (left_match && lhs_gt && value_min_at_least(verdict, rv, min_v - 1u64))
-                    || (right_match && rhs_ge && value_min_at_least(verdict, lv, min_v)) || (right_match && rhs_gt && value_min_at_least(
+                (left_match && lhs_ge && value_min_at_least(program, facts, verdict, rv, min_v)) || (left_match && lhs_gt && value_min_at_least(
+                    program,
+                    facts,
+                    verdict,
+                    rv,
+                    min_v - 1u64
+                )) || (right_match && rhs_ge && value_min_at_least(program, facts, verdict, lv, min_v)) || (right_match && rhs_gt && value_min_at_least(
+                    program,
+                    facts,
                     verdict,
                     lv,
                     min_v - 1u64
@@ -5091,6 +5121,7 @@ machine guarded_const_below_via_branch_length(
 
     machine lower_worklist(
         program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
         workspace: @|check_workspace|::MachineCheckWorkspace,
         verdict: @|cverdict|::CheckedProgramVerdict,
         ids: @mutable [u32],
@@ -5109,17 +5140,17 @@ machine guarded_const_below_via_branch_length(
                 let p: u32 = |branch_bounds|::unique_immutable_init(program, vid);
                 let pid: u64 = p as u64;
                 transition pid == 0u64 || pid > program.insts.length {
-                    true -> lower_worklist(program, workspace, verdict, ids, yes, next_c, target, min_v, remaining - 1u64),
+                    true -> lower_worklist(program, facts, workspace, verdict, ids, yes, next_c, target, min_v, remaining - 1u64),
                     false -> {
                         let row: |lpir|::LoweredInst = program.insts[pid - 1u64];
                         transition {
                             ((row.op == |lpir|::OP_LOG_AND && yes) || (row.op == |lpir|::OP_LOG_OR && !yes)) && ids.length >= 2u64 && next_c <= ids.length - 2u64 -> {
                                 ids[next_c] = row.arg_a;
                                 ids[next_c + 1u64] = row.arg_b;
-                                lower_worklist(program, workspace, verdict, ids, yes, next_c + 2u64, target, min_v, remaining - 1u64)
+                                lower_worklist(program, facts, workspace, verdict, ids, yes, next_c + 2u64, target, min_v, remaining - 1u64)
                             },
-                            atom_proves_lower_bound(program, workspace, verdict, row.op, row.arg_a, row.arg_b, yes, target, min_v) -> true,
-                            _ -> lower_worklist(program, workspace, verdict, ids, yes, next_c, target, min_v, remaining - 1u64)
+                            atom_proves_lower_bound(program, facts, workspace, verdict, row.op, row.arg_a, row.arg_b, yes, target, min_v) -> true,
+                            _ -> lower_worklist(program, facts, workspace, verdict, ids, yes, next_c, target, min_v, remaining - 1u64)
                         }
                     }
                 }
@@ -5129,6 +5160,7 @@ machine guarded_const_below_via_branch_length(
 
     machine value_has_lower_bound(
         program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
         workspace: @|check_workspace|::MachineCheckWorkspace,
         verdict: @|cverdict|::CheckedProgramVerdict,
         block: u64,
@@ -5140,7 +5172,7 @@ machine guarded_const_below_via_branch_length(
         terminates by workspace.branches.length - slot {
         transition {
             min_v == 0u64 -> true,
-            slot == 0u64 && value_min_at_least(verdict, target, min_v) -> true,
+            slot == 0u64 && value_min_at_least(program, facts, verdict, target, min_v) -> true,
             slot >= workspace.branches.length || (slot >= workspace.dominators[block].positive.limit && slot >= workspace.dominators[block].negative.limit) ->
                 false,
             _ -> {
@@ -5155,15 +5187,15 @@ machine guarded_const_below_via_branch_length(
                                 mutable ids: [u32; 16];
                                 ids[0] = b.left_value;
                                 ids[1] = b.right_value;
-                                lower_worklist(program, workspace, verdict, @mutable ids[..], yes, 2u64, target, min_v, 32u64)
+                                lower_worklist(program, facts, workspace, verdict, @mutable ids[..], yes, 2u64, target, min_v, 32u64)
                             },
-                            false -> atom_proves_lower_bound(program, workspace, verdict, b.op, b.left_value, b.right_value, yes, target, min_v)
+                            false -> atom_proves_lower_bound(program, facts, workspace, verdict, b.op, b.left_value, b.right_value, yes, target, min_v)
                         }
                     }
                 };
                 transition hit {
                     true -> true,
-                    false -> value_has_lower_bound(program, workspace, verdict, block, target, min_v, slot + 1u64)
+                    false -> value_has_lower_bound(program, facts, workspace, verdict, block, target, min_v, slot + 1u64)
                 }
             }
         }
@@ -5193,10 +5225,10 @@ machine guarded_const_below_via_branch_length(
                 let rhs_lt: bool8 = (yes && op == |lpir|::OP_GT) || (!yes && op == |lpir|::OP_LE);
                 let rhs_le: bool8 = (yes && (op == |lpir|::OP_GE || op == |lpir|::OP_EQ)) || (!yes && (op == |lpir|::OP_LT || op == |lpir|::OP_NE));
                 transition {
-                    r_is_len && lhs_lt -> value_has_lower_bound(program, workspace, verdict, block, lv, need - 1u64, 0u64),
-                    r_is_len && lhs_le -> value_has_lower_bound(program, workspace, verdict, block, lv, need, 0u64),
-                    l_is_len && rhs_lt -> value_has_lower_bound(program, workspace, verdict, block, rv, need - 1u64, 0u64),
-                    l_is_len && rhs_le -> value_has_lower_bound(program, workspace, verdict, block, rv, need, 0u64),
+                    r_is_len && lhs_lt -> value_has_lower_bound(program, facts, workspace, verdict, block, lv, need - 1u64, 0u64),
+                    r_is_len && lhs_le -> value_has_lower_bound(program, facts, workspace, verdict, block, lv, need, 0u64),
+                    l_is_len && rhs_lt -> value_has_lower_bound(program, facts, workspace, verdict, block, rv, need - 1u64, 0u64),
+                    l_is_len && rhs_le -> value_has_lower_bound(program, facts, workspace, verdict, block, rv, need, 0u64),
                     _ -> false
                 }
             }

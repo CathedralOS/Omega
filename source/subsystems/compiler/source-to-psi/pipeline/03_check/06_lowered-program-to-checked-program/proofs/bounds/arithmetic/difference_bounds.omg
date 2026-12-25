@@ -15,6 +15,7 @@ public data DifferenceBound [copy] {
     upper_is_length: bool8;
     upper_range: |checks|::Interval;
     upper_val: u32;
+    upper_field: u32;
 }
 
 // Difference bounds need the identity of both addends. A field
@@ -263,9 +264,17 @@ machine call_bool_guard_difference_bound(
         subj: |ir|::GuardSubject
     ) -> bool8 {
         let unwrapped: u32 = |bounds|::unique_immutable_init(program, val_id);
-        let id: u64 = match unwrapped != 0u32 {
-            true -> unwrapped as u64,
-            false -> val_id as u64
+        let widened_base: u32 = match unwrapped != 0u32 {
+            true -> |bounds|::before_widening(program, facts, unwrapped),
+            false -> |bounds|::before_widening(program, facts, val_id)
+        };
+        let id: u64 = match widened_base != 0u32 {
+            true -> widened_base as u64,
+            false ->
+                match unwrapped != 0u32 {
+                    true -> unwrapped as u64,
+                    false -> val_id as u64
+                }
         };
         transition {
             val_id == 0u32 || arg_id == 0u32 || id == 0u64 || id > program.insts.length -> false,
@@ -374,7 +383,7 @@ machine call_bool_guard_difference_bound(
                     false -> DifferenceBound { .. },
                     true ->
                         match row.predicate {
-                            |ir|::ScalarGuard::DifferenceBound { value, lower, upper } if upper.field == 0u32 -> {
+                            |ir|::ScalarGuard::DifferenceBound { value, lower, upper } if upper.field == 0u32 || (upper.is_length && want_upper_local == 0u32) -> {
                                 let arg_v: u32 = call_arg(program, callee, call_inst, value.local);
                                 let arg_l: u32 = call_arg(program, callee, call_inst, lower.local);
                                 let arg_u: u32 = call_arg(program, callee, call_inst, upper.local);
@@ -395,7 +404,20 @@ machine call_bool_guard_difference_bound(
                                 ) && matches_call_subject(program, facts, history, b_val, arg_l, lower)));
                                 match pair_ok {
                                     false -> DifferenceBound { .. },
-                                    true -> build_upper_bound(program, facts, verdict, arg_u, upper.is_length, want_upper_local, want_upper_length)
+                                    true ->
+                                        match upper.field == 0u32 {
+                                            true -> build_upper_bound(program, facts, verdict, arg_u, upper.is_length, want_upper_local, want_upper_length),
+                                            false ->
+                                                DifferenceBound {
+                                                    proved: true,
+                                                    strict: false,
+                                                    upper_local: 0u32,
+                                                    upper_is_length: true,
+                                                    upper_range: |checks|::Interval { .. },
+                                                    upper_val: arg_u,
+                                                    upper_field: upper.field
+                                                }
+                                        }
                                 }
                             },
                             |ir|::ScalarGuard::DifferenceBound { .. } -> DifferenceBound { .. },
@@ -461,13 +483,15 @@ machine call_bool_guard_difference_bound(
         let upper_ok: bool8 = u_op.float_kind == |bounds|::FLOAT_NONE && u_op.delta == 0i128 && (want_upper_local == 0u32 || (u_op.local == want_upper_local
             && (!want_upper_length || u_is_len)));
         match upper_ok {
-            true -> DifferenceBound {
+            true ->
+                DifferenceBound {
                     proved: true,
                     strict: false,
                     upper_local: u_op.local,
                     upper_is_length: u_is_len,
                     upper_range: u_range,
-                    upper_val: arg_u
+                    upper_val: arg_u,
+                    upper_field: 0u32
                 },
             false -> DifferenceBound { .. }
         }
@@ -686,7 +710,8 @@ machine match_sub_edge(
                                             negative,
                                             u_op.range
                                         ),
-                                        upper_val: sub.arg_a
+                                        upper_val: sub.arg_a,
+                                        upper_field: 0u32
                                     },
                                 false -> DifferenceBound { .. }
                             }
@@ -772,7 +797,8 @@ machine match_sum_edge(
                                             negative,
                                             u_op.range
                                         ),
-                                        upper_val: upper_id
+                                        upper_val: upper_id,
+                                        upper_field: 0u32
                                     },
                                 false -> DifferenceBound { .. }
                             }
@@ -1629,7 +1655,8 @@ machine match_call_sub_arg(
                         upper_local: u_op.local,
                         upper_is_length: u_is_len,
                         upper_range: u_op.range,
-                        upper_val: sub.arg_a
+                        upper_val: sub.arg_a,
+                        upper_field: 0u32
                     }
             }
         }
@@ -1749,6 +1776,10 @@ machine merge_join_bounds(
                 upper_range: hull,
                 upper_val: match same_val {
                     true -> acc.upper_val,
+                    false -> 0u32
+                },
+                upper_field: match same_val && acc.upper_field == arm.upper_field {
+                    true -> acc.upper_field,
                     false -> 0u32
                 }
             }
@@ -2344,7 +2375,8 @@ machine check_eg_strict_row(
                                 upper_local: upper.local,
                                 upper_is_length: upper.is_length,
                                 upper_range: |checks|::unsigned_interval(0u64, 18446744073709551615u64),
-                                upper_val: 0u32
+                                upper_val: 0u32,
+                                upper_field: 0u32
                             },
                         false -> DifferenceBound { .. }
                     }
