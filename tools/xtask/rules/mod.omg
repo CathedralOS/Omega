@@ -4,6 +4,7 @@
 use bytes_core.omg as byte_helpers;
 use board_and_tasks.omg as board;
 use bootstrap_subset.omg as subset;
+use alpha_application.omg as alpha_application;
 use commit_metadata.omg as meta;
 use diff_hygiene.omg as hygiene;
 use dynamic_storage.omg as dyn;
@@ -1365,7 +1366,8 @@ machine run_full_checks(
         },
         |ratchet|::AllRatchetOutcome::Ok { counts as all_counts, interior_violations } -> {
             let v_after_ratchets: |dyn|::StringList = blocks? check_all_ratchet_baselines(repo_root, @all_counts, move interior_violations);
-            let v_after_subset: |dyn|::StringList = blocks? |subset|::bootstrap_subset_violations(repo_root, move v_after_ratchets);
+            let compiler_subset: |dyn|::StringList = blocks? |subset|::bootstrap_subset_violations(repo_root, move v_after_ratchets);
+            let v_after_subset: |dyn|::StringList = blocks? |alpha_application|::violations(repo_root, move compiler_subset);
             let dangling_outcome: DanglingCheckOutcome = blocks? check_dangling_baseline(repo_root, dangling, move v_after_subset);
             match dangling_outcome {
                 DanglingCheckOutcome::Failed { violations as f_v, error_message } -> {

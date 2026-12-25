@@ -4,6 +4,7 @@
 use audit_diff.omg as audit_mod;
 use board_and_tasks.omg as board;
 use bootstrap_subset.omg as subset;
+use alpha_application.omg as application;
 use bytes_core.omg as byte_helpers;
 use commit_metadata.omg as meta;
 use data_layout_ratchets.omg as layout;
@@ -1579,4 +1580,48 @@ public machine test_long_win32_workspace_root_246_chars_succeeds()
     |byte_helpers|::buffer_release(move deep_root_bytes);
     blocks? remove_tree(scratch_root);
     |byte_helpers|::buffer_release(move scratch);
+}
+
+public machine test_alpha_application_imports()
+    satisfies MemorySuite::run
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |vm_api|::OsPageMemory {
+    let first: |dyn|::StringList = push_string_item(new_list(), "app/build.omg");
+    let second: |dyn|::StringList = push_string_item(move first, "app/alpha_main.omg");
+    let third: |dyn|::StringList = push_string_item(move second, "app/nested/build.omg");
+    let fourth: |dyn|::StringList = push_string_item(move third, "app/nested/lib/entry.omg");
+    let fifth: |dyn|::StringList = push_string_item(move fourth, "app/nested/lib/other-file.omg");
+    let files: |dyn|::StringList = push_string_item(move fifth, "app/hosted.omg");
+    let manifest: |dyn|::StringList = |subset|::import_tokens("builder.product = BuildProduct::Package { name: \"inner\" };");
+    let packages: |dyn|::StringMap = |application|::register_package(@manifest, 0, 2, new_map());
+    |dyn|::string_list_release(move manifest);
+    let queue: |dyn|::StringMap = |application|::add(new_map(), "app/alpha_main.omg", 1);
+    let root: |dyn|::StringList = |subset|::import_tokens("// use hosted.omg;\nuse {inner}/lib/entry.omg as child; use {system}/unused.omg; let name = \"use hosted.omg;\";");
+    let reached: |dyn|::StringMap = |application|::imports(@files, @packages, "app/alpha_main.omg", @root, move queue);
+    |dyn|::string_list_release(move root);
+    require_eq_u64(reached.count, 2);
+    require_eq_u64(|dyn|::string_map_value(@reached, 1), 3);
+    let child: |dyn|::StringList = |subset|::import_tokens("use lib/other-file.omg; use lib/entry.omg; /* use hosted.omg; */ use missing.omg;");
+    let closure: |dyn|::StringMap = |application|::imports(@files, @packages, "app/nested/lib/entry.omg", @child, move reached);
+    |dyn|::string_list_release(move child);
+    require_eq_u64(closure.count, 4);
+    require_eq_u64(|dyn|::string_map_value(@closure, 2), 4);
+    require_eq_u64(|dyn|::string_map_value(@closure, 3), files.count);
+    |dyn|::string_map_release(move closure);
+    |dyn|::string_map_release(move packages);
+    |dyn|::string_list_release(move files);
+    let baseline: |dyn|::StringMap = |ratchet|::read_baseline("1 app/known.omg\n", new_map());
+    let known: |dyn|::StringList = |application|::check_file("app/known.omg", "data Item<T> { field: T; }", @baseline, new_list());
+    require_eq_u64(known.count, 0);
+    let growth: |dyn|::StringList = |application|::check_file("app/known.omg", "data Item<T> { field: T; } machine run<'a>() {}", @baseline, move known);
+    require_eq_u64(growth.count, 2);
+    let added: |dyn|::StringList = |application|::check_file("app/new.omg", "machine run<'a>() {}", @baseline, move growth);
+    require_eq_u64(added.count, 3);
+    let uses: |dyn|::StringList = |application|::check_file("source/application/new.omg", "machine f() { let store: |pages|::PageBuffer<u8> = make::<u8>(); }", @baseline, new_list());
+    require_eq_u64(uses.count, 2);
+    |dyn|::string_list_release(move uses);
+    |dyn|::string_list_release(move added);
+    |dyn|::string_map_release(move baseline);
 }

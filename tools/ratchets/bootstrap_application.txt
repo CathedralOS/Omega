@@ -1,0 +1,18 @@
+# Temporary per-file ceilings for subset diagnostics on the Alpha application import closure.
+# Reduce counts as declarations leave the closure. Files absent here start at zero.
+2 source/application/project_build/entry/activation/returned_product.omg
+10 source/application/project_build/entry/host/bindings/group_requests.omg
+1 source/application/project_build/entry/host/dependencies/dependency_requests.omg
+1 source/application/project_build/entry/host/dependencies/request_text.omg
+2 source/application/project_build/entry/host/native/native_function_fields.omg
+6 source/application/project_build/entry/product/product_imports.omg
+25 source/application/project_build/inputs/build_sources.omg
+8 source/application/project_build/inputs/host_target.omg
+2 source/application/project_build/inputs/slab_views.omg
+1 source/application/project_build/planning/bound_product.omg
+1 source/application/project_build/planning/local_build_imports.omg
+12 source/application/project_build/planning/project_plan.omg
+2 source/application/project_build/queries/bundled_view.omg
+4 source/application/project_build/queries/query_pages.omg
+4 source/application/project_build/queries/standalone_query.omg
+6 source/application/read_file.omg
