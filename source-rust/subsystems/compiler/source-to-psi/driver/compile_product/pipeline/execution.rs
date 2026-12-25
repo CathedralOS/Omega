@@ -533,8 +533,10 @@ pub(in super::super) fn compile_product_for_extent_target(
         semantic_arrival_requirement: &'a str,
         physical_entry:
             Option<prepared_typed_trees_to_lowered_program::side_table_lowering::PhysicalEntry>,
-        physical_parameters: Vec<(String, typed_trees::side_table::TypeId)>,
-        physical_result: Option<(String, typed_trees::side_table::TypeId)>,
+        physical_parameters:
+            Vec<prepared_typed_trees_to_lowered_program::side_table_lowering::PhysicalEntryType>,
+        physical_result:
+            Option<prepared_typed_trees_to_lowered_program::side_table_lowering::PhysicalEntryType>,
         physical_source_digest: [u8; 32],
         policy_symbol_id: Option<u32>,
         calling_origin: Option<terminal_check_tables::program::CallingOrigin>,

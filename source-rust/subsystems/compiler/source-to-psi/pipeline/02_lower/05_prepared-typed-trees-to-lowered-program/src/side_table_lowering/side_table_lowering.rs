@@ -118,8 +118,37 @@ pub struct SideTableLoweringInput<'a> {
     pub entry_specialization: Option<SpecId>,
 }
 
-/// The published type spelling and its Stage 03 identity.
-pub type PhysicalEntryType = (String, typed_trees::side_table::TypeId);
+/// Physical calling-ABI storage derived from a boundary declaration's Stage 03
+/// type when no provider-synthesized `BoundaryMachineDeclaration` supplies a
+/// full structural signature.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PhysicalArrivalStorage {
+    /// Direct integer/address primitive (`address`, `i32`, `i64`, `u32`, `u64`).
+    Scalar(typed_trees::side_table::TypeId),
+    /// Single-runtime-field transparent wrapper (e.g. `EfiImageHandle { raw: address }`)
+    /// carrying a supported integer/address scalar without altering surface formatting.
+    TransparentScalar(typed_trees::side_table::TypeId),
+    /// Thin pointer reference (`@T` where `T` is not a slice), passed as an address word.
+    ThinReference(terminal_psi::StructuralAccess),
+    /// Non-scalar physical type that requires a provider-synthesized boundary ABI.
+    Unsupported,
+}
+
+/// The published type spelling and its physical calling-ABI storage classification.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PhysicalEntryType {
+    pub name: String,
+    pub storage: PhysicalArrivalStorage,
+}
+
+impl PhysicalEntryType {
+    pub fn scalar(name: impl Into<String>, ty: typed_trees::side_table::TypeId) -> Self {
+        Self {
+            name: name.into(),
+            storage: PhysicalArrivalStorage::Scalar(ty),
+        }
+    }
+}
 
 /// Target entry-contract metadata attached to a side-table [`Elaboration`] so
 /// `TerminalModule::program_entry_contract`, `TerminalModule::service_schema`,

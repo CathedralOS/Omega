@@ -3,12 +3,12 @@
 use crate::compile_product::source_targets::SourceTarget;
 use diagnostics::{Diagnostic, DriverRefusalKind};
 use prepared_typed_trees_to_lowered_program::side_table_lowering::{
-    PhysicalEntry, SideTableCallingPolicySpec, calling_policy_spec_for_trait,
+    PhysicalEntry, PhysicalEntryType, SideTableCallingPolicySpec, calling_policy_spec_for_trait,
 };
 use symbol_resolved_trees::side_table::{ResolvedSideTable, SymbolId};
 use syntax_trees::item::{Item, ItemHandle};
 use syntax_trees::{DenseSyntaxIndex, SyntaxTrees};
-use typed_trees::side_table::{TypeId, TypedSideTable};
+use typed_trees::side_table::TypedSideTable;
 
 /// Source-free entry contract boundary schema selected from frozen
 /// `SyntaxTrees` and `ResolvedSideTable`.
@@ -24,8 +24,8 @@ pub struct SideTableEntryContractSchema {
 pub(crate) struct EntryParents {
     pub policy: Option<SideTableCallingPolicySpec>, // Unique `CallingPolicy` conformance declared in the entry contract's own source.
     pub arrival: Option<PhysicalEntry>, // Target-prefixed physical arrival requirement name, if declared.
-    pub parameters: Vec<(String, TypeId)>,
-    pub result: Option<(String, TypeId)>,
+    pub parameters: Vec<PhysicalEntryType>,
+    pub result: Option<PhysicalEntryType>,
 }
 
 impl SideTableEntryContractSchema {
@@ -151,7 +151,7 @@ impl SideTableEntryContractSchema {
                         return Err("ambiguous physical arrival");
                     }
                     (parents.parameters, parents.result) =
-                        method.physical_types(syntax, dense, typed)?;
+                        method.physical_types(syntax, dense, resolved, typed)?;
                 }
                 TypeReferenceNode::Generic { .. }
                 | TypeReferenceNode::Named(_)
