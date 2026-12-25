@@ -194,13 +194,17 @@ pub(crate) fn copy_extent<'a>(
             (endpoint, shape, offset, Vec::new())
         }
         abstract_operations::StructuralCopyPath::Ordinary(path) if path.is_empty() => {
-            let root_shape = if let Some(access) = occurrence_access
+            // Only arrival parameters use `formal_storage_shape` to distinguish
+            // borrowed `ElementView { access: None }` formals (16-byte views)
+            // from owned inline sequences (`OwnedSequenceLayout`). Operation
+            // results always live in their own `structural_shape` home.
+            let root_shape = if let Some(parameter) = function.arrival_parameter(source)
                 && types
                     .get(root_type)
                     .is_some_and(|decl| decl.shape.is_view_descriptor())
             {
                 types
-                    .formal_storage_shape(root_type, access)
+                    .formal_storage_shape(root_type, parameter.access)
                     .map_err(LoweringError::NativeStructuralLayout)?
             } else {
                 structural_shape(root_type, types)?

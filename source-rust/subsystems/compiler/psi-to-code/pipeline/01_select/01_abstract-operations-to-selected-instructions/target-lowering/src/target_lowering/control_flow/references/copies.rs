@@ -226,29 +226,18 @@ pub(crate) fn copied_leaves(
         if selected.is_none() && !indexes_element_view {
             return Err(LoweringError::unsupported_control_flow(function.machine));
         }
-        let mut matched_resident = false;
-        for ((_, path), original) in live.references.entries_for_first_key(&carrier) {
-            let Some(relative) = (if let Some(selected) = &selected {
-                selected.relative_path(path)
-            } else {
-                element_view_relative_path(&prefix, path)
-            }) else {
-                continue;
-            };
-            if relative.contains(&StructuralPathSegment::Referent) {
-                continue;
-            }
-            matched_resident = true;
-            let mut original = original.clone();
+        let mut record_candidate = |relative: &[StructuralPathSegment],
+                                    mut original: ReferenceStorage|
+         -> Result<(), LoweringError> {
             if let Some(package) = package
                 && (!relative.is_empty() || !package.open(&mut original))
             {
                 return Err(LoweringError::unsupported_control_flow(function.machine));
             }
             let carrier_type = leaf_type(types, result.structural_type, relative)
-                .ok_or(LoweringError::unsupported_control_flow(function.machine))?;
+                .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
             let expected_referent = leaf_referent(types, result.structural_type, relative)
-                .ok_or(LoweringError::unsupported_control_flow(function.machine))?;
+                .ok_or_else(|| LoweringError::unsupported_control_flow(function.machine))?;
             let packed_witness = types
                 .catalog()
                 .storage_inputs()
@@ -277,13 +266,58 @@ pub(crate) fn copied_leaves(
             candidates
                 .get_or_insert_with(relative.to_vec(), Vec::new)
                 .push(original);
+            Ok(())
+        };
+        let mut matched_resident = false;
+        for ((_, path), original) in live.references.entries_for_first_key(&carrier) {
+            let Some(relative) = (if let Some(selected) = &selected {
+                selected.relative_path(path)
+            } else {
+                element_view_relative_path(&prefix, path)
+            }) else {
+                continue;
+            };
+            if relative.contains(&StructuralPathSegment::Referent) {
+                continue;
+            }
+            matched_resident = true;
+            record_candidate(relative, original.clone())?;
+        }
+        let mut fallback_carrier = carrier;
+        let mut fallback_root = root;
+        let mut fallback_prefix = prefix.clone();
+        if !matched_resident
+            && indexes_element_view
+            && let Some((backing_place, combined)) =
+                resolve_local_element_view_backing(function, carrier, &prefix)
+        {
+            for ((_, stored_path), original) in
+                live.references.entries_for_first_key(&backing_place)
+            {
+                let Some(relative) = element_view_relative_path(&combined, stored_path) else {
+                    continue;
+                };
+                if relative.contains(&StructuralPathSegment::Referent) {
+                    continue;
+                }
+                matched_resident = true;
+                record_candidate(relative, original.clone())?;
+            }
+            if !matched_resident
+                && let Some(backing_root) = source_contract(function, live, backing_place)
+            {
+                fallback_carrier = backing_place;
+                fallback_root = backing_root;
+                fallback_prefix = combined;
+            }
         }
         if !matched_resident
             && indexes_element_view
-            && function.arrival_parameter(carrier).is_some()
+            && function.arrival_parameter(fallback_carrier).is_some()
         {
             let invalid = || LoweringError::unsupported_control_flow(function.machine);
-            let normalized_prefix = normalize_element_view_slot(types, root, &prefix);
+            let normalized_prefix =
+                normalize_element_view_slot(types, fallback_root, &fallback_prefix);
             let relative_paths =
                 leaf_paths(types, result.structural_type, 4096).ok_or_else(invalid)?;
             for relative in relative_paths.iter() {
@@ -294,7 +328,7 @@ pub(crate) fn copied_leaves(
                 let storage_referent =
                     leaf_referent(types, storage_type, relative).ok_or_else(invalid)?;
                 let mut original = ReferenceStorage {
-                    root: ReferenceRoot::incoming_contents(carrier, slot),
+                    root: ReferenceRoot::incoming_contents(fallback_carrier, slot),
                     carrier_type: storage_carrier,
                     referent: storage_referent,
                     placed: None,
@@ -367,6 +401,102 @@ fn prefix_indexes_element_view(
     saw_element_view
 }
 
+fn resolve_local_element_view_backing(
+    function: &optimization_unit::PsiOptimizationFunction,
+    start: PlaceId,
+    prefix: &[StructuralPathSegment],
+) -> Option<(PlaceId, Vec<StructuralPathSegment>)> {
+    resolve_local_element_view_backing_from(|| function.operations(), start, prefix)
+}
+
+fn resolve_local_element_view_backing_from<'a, I>(
+    operations: impl Fn() -> I,
+    start: PlaceId,
+    prefix: &[StructuralPathSegment],
+) -> Option<(PlaceId, Vec<StructuralPathSegment>)>
+where
+    I: IntoIterator<Item = &'a AbstractOperation>,
+{
+    let mut current = start;
+    let mut hops: Vec<(&'a [StructuralPathSegment], bool)> = Vec::new();
+    for _ in 0..16 {
+        let mut next: Option<(PlaceId, &'a [StructuralPathSegment], bool)> = None;
+        for operation in operations() {
+            let candidate = if let AbstractOperation::EstablishElementView {
+                destination,
+                source,
+                region,
+                ..
+            } = operation
+                && *destination == current
+                && *region == terminal_psi::ElementViewRegion::WholeCollection
+            {
+                let (trimmed, step_shifted) = match source.path.split_last() {
+                    Some((StructuralPathSegment::AllElements, head)) => (head, false),
+                    Some((StructuralPathSegment::FixedRange { .. }, head)) => (head, true),
+                    Some((
+                        StructuralPathSegment::Field(_)
+                        | StructuralPathSegment::Case(_)
+                        | StructuralPathSegment::FixedIndex(_)
+                        | StructuralPathSegment::RuntimeIndex { .. }
+                        | StructuralPathSegment::Referent
+                        | StructuralPathSegment::RepresentationView { .. },
+                        _,
+                    ))
+                    | None => (source.path.as_slice(), false),
+                };
+                Some((source.place, trimmed, step_shifted))
+            } else if let AbstractOperation::ElementViewSubslice { result, source, .. } = operation
+                && result.place == current
+            {
+                Some((source.place, source.path.as_slice(), true))
+            } else {
+                None
+            };
+            if let Some(candidate) = candidate {
+                if next.is_some() {
+                    return None;
+                }
+                next = Some(candidate);
+            }
+        }
+        let Some((place, segs, step_shifted)) = next else {
+            break;
+        };
+        if place == current {
+            return None;
+        }
+        hops.push((segs, step_shifted));
+        current = place;
+    }
+    if hops.is_empty() {
+        return None;
+    }
+    let mut combined = Vec::new();
+    let mut pending_shift = false;
+    for (segs, step_shifted) in hops.into_iter().rev() {
+        append_with_optional_shift(&mut combined, segs, &mut pending_shift);
+        pending_shift |= step_shifted;
+    }
+    append_with_optional_shift(&mut combined, prefix, &mut pending_shift);
+    Some((current, combined))
+}
+
+fn append_with_optional_shift(
+    out: &mut Vec<StructuralPathSegment>,
+    segments: &[StructuralPathSegment],
+    pending_shift: &mut bool,
+) {
+    for segment in segments {
+        if *pending_shift && matches!(segment, StructuralPathSegment::FixedIndex(_)) {
+            out.push(StructuralPathSegment::AllElements);
+            *pending_shift = false;
+        } else {
+            out.push(segment.clone());
+        }
+    }
+}
+
 fn element_view_relative_path<'stored>(
     prefix: &[StructuralPathSegment],
     stored: &'stored [StructuralPathSegment],
@@ -379,8 +509,13 @@ fn element_view_relative_path<'stored>(
                 || matches!(
                     (selected, resident),
                     (
-                        StructuralPathSegment::RuntimeIndex { .. },
+                        StructuralPathSegment::RuntimeIndex { .. }
+                            | StructuralPathSegment::AllElements,
                         StructuralPathSegment::FixedIndex(_)
+                    ) | (
+                        StructuralPathSegment::FixedIndex(_)
+                            | StructuralPathSegment::RuntimeIndex { .. },
+                        StructuralPathSegment::AllElements
                     )
                 )
         })
@@ -411,4 +546,139 @@ fn normalize_element_view_slot(
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::{ObligationId, OperationId, ValueId};
+    use terminal_psi::{
+        ElementViewRegion, StructuralAccess, StructuralArgument, StructuralMultiplicity,
+        StructuralOperationResult, TerminalIdentityIndex, TerminalIdentityTableBuilder,
+    };
+
+    fn place(raw: u64) -> PlaceId {
+        PlaceId::new(raw).unwrap()
+    }
+
+    fn field() -> TerminalIdentityIndex {
+        TerminalIdentityTableBuilder::default().intern("view")
+    }
+
+    fn result(destination: PlaceId) -> StructuralOperationResult {
+        StructuralOperationResult {
+            place: destination,
+            structural_type: StructuralTypeId::new(1).unwrap(),
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+            qualification_establishments: Vec::new(),
+            claims: Vec::new(),
+        }
+    }
+
+    fn establish_view(
+        destination: PlaceId,
+        source_place: PlaceId,
+        path: Vec<StructuralPathSegment>,
+    ) -> AbstractOperation {
+        AbstractOperation::EstablishElementView {
+            psi_operation: OperationId::new(1).unwrap(),
+            result: result(destination),
+            destination,
+            source: StructuralArgument {
+                place: source_place,
+                path,
+                access: StructuralAccess::SharedBorrow,
+            },
+            element: StructuralTypeId::new(2).unwrap(),
+            region: ElementViewRegion::WholeCollection,
+        }
+    }
+
+    fn subslice_view(
+        destination: PlaceId,
+        source_place: PlaceId,
+        path: Vec<StructuralPathSegment>,
+    ) -> AbstractOperation {
+        AbstractOperation::ElementViewSubslice {
+            psi_operation: OperationId::new(2).unwrap(),
+            result: result(destination),
+            source: StructuralArgument {
+                place: source_place,
+                path,
+                access: StructuralAccess::SharedBorrow,
+            },
+            start: ValueId::new(1).unwrap(),
+            end: ValueId::new(2).unwrap(),
+            length: ValueId::new(3).unwrap(),
+            obligation: ObligationId::new(1).unwrap(),
+        }
+    }
+
+    #[test]
+    fn resolves_unshifted_and_shifted_local_element_view_backings() {
+        let backing = place(1);
+        let full_view = place(2);
+        let sub_view = place(3);
+        let ops = [
+            establish_view(full_view, backing, vec![StructuralPathSegment::AllElements]),
+            subslice_view(sub_view, full_view, Vec::new()),
+        ];
+        let view_field = field();
+        let leaf_prefix = vec![
+            StructuralPathSegment::FixedIndex(0),
+            StructuralPathSegment::Field(view_field),
+        ];
+
+        assert_eq!(
+            resolve_local_element_view_backing_from(|| ops.iter(), full_view, &leaf_prefix),
+            Some((
+                backing,
+                vec![
+                    StructuralPathSegment::FixedIndex(0),
+                    StructuralPathSegment::Field(view_field),
+                ],
+            ))
+        );
+
+        let (resolved_place, shifted_prefix) =
+            resolve_local_element_view_backing_from(|| ops.iter(), sub_view, &leaf_prefix)
+                .expect("subslice view should trace back to backing");
+        assert_eq!(resolved_place, backing);
+        assert_eq!(
+            shifted_prefix,
+            vec![
+                StructuralPathSegment::AllElements,
+                StructuralPathSegment::Field(view_field),
+            ]
+        );
+        assert_eq!(
+            element_view_relative_path(
+                &shifted_prefix,
+                &[
+                    StructuralPathSegment::FixedIndex(1),
+                    StructuralPathSegment::Field(view_field),
+                ]
+            ),
+            Some(&[][..])
+        );
+    }
+
+    #[test]
+    fn ambiguous_local_element_view_definition_fails_closed() {
+        let ops = [
+            establish_view(place(2), place(1), vec![StructuralPathSegment::AllElements]),
+            establish_view(place(2), place(3), vec![StructuralPathSegment::AllElements]),
+        ];
+        assert_eq!(
+            resolve_local_element_view_backing_from(
+                || ops.iter(),
+                place(2),
+                &[StructuralPathSegment::FixedIndex(0)],
+            ),
+            None
+        );
+    }
 }
