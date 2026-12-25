@@ -264,8 +264,8 @@ machine test_literal_parser_and_malformed_packets(
         let bad_build_cap: bool8 = !accepts_word_mutation(baseline, 36u64, 2049u32);
         let bad_role: bool8 = !accepts_word_mutation(baseline, 48u64, 9u32);
         let bad_role_four: bool8 = !accepts_word_mutation(baseline, 48u64, 4u32);
-        truncated_ok && reserved_zero && purpose_rejected && bad_version_zero && bad_version_three && bad_pkg_cap && bad_edge_cap && bad_unit_cap && bad_entry_unit
-            && bad_entry_span && bad_arena_len && bad_build_cap && bad_role && bad_role_four
+        truncated_ok && reserved_zero && purpose_rejected && bad_version_zero && bad_version_three && bad_pkg_cap && bad_edge_cap && bad_unit_cap
+            && bad_entry_unit && bad_entry_span && bad_arena_len && bad_build_cap && bad_role && bad_role_four
     }
 
     machine accepts_word_mutation(
@@ -2245,7 +2245,11 @@ machine test_repository_capture_and_verify(
                         false -> fallback,
                         true -> {
                             let call_cursor: u64 = skip_ws(source, equals_advance.next_cursor);
-                            let call_advance: LiteralAdvance = advance_if_literal(source, call_cursor, "Build::dependency(");
+                            let build_dep_advance: LiteralAdvance = advance_if_literal(source, call_cursor, "Build::dependency(");
+                            let call_advance: LiteralAdvance = match build_dep_advance.matched {
+                                true -> build_dep_advance,
+                                false -> advance_if_literal(source, call_cursor, "|dependency|::add(")
+                            };
                             transition call_advance.matched {
                                 false -> fallback,
                                 true -> {
