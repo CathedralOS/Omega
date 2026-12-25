@@ -1,0 +1,551 @@
+// Round-trip wire decoder and negative fail-closed tests for middle `PSITERM\0`
+// slots 1-11 (`semantic_extension_tables_mid_{proofs,outputs}.omg`).
+// Decodes encoded bytes directly through `{psi_artifact_wire}` callable and
+// proof/conformance catalog decoders for exact byte-level parity.
+
+use {psi_artifact_wire}/codecs/sections/calling/callable_and_contract_catalog.omg as call_cat;
+use {psi_artifact_wire}/codecs/sections/contracts/proof_and_crash_catalog.omg as pc_cat;
+use {psi_declaration_encoding}/declarations/invocations.omg as decl_inv;
+use {psi_declaration_encoding}/declarations/places.omg as decl_places;
+use {psi_declaration_encoding}/declarations/structural_fields.omg as decl_fields;
+use {psi_declaration_encoding}/error.omg as decl_err;
+use publication/sections/tables/semantic_extension_tables.omg as ext;
+use publication/sections/tables/semantic_extension_tables_mid_outputs.omg as mid_out;
+use publication/sections/tables/semantic_extension_tables_mid_proofs.omg as mid_proofs;
+
+public trait SemanticExtensionMidTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool8
+)
+    crashes? Trap {
+    transition condition {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_digest(
+    seed: u8
+) -> [u8; 32] {
+    mutable out: [u8; 32];
+    fill(@mutable out[..], seed, 0u64);
+    out
+
+    machine fill(
+        dst: @mutable [u8],
+        seed: u8,
+        index: u64
+    )
+        requires dst.length == 32u64
+        requires index <= 32u64
+        terminates by 32u64 - index {
+        transition index >= 32u64 {
+            true -> {},
+            false -> {
+                dst[index] = seed;
+                fill(dst, seed, index + 1u64)
+            }
+        }
+    }
+}
+
+machine make_scalar_u32(
+) -> |decl_places|::ScalarTypeWire {
+    |decl_places|::ScalarTypeWire {
+        tag: |decl_places|::SCALAR_INTEGER,
+        sub_tag: |decl_places|::INT_WIRE_UNSIGNED,
+        width_bits: 32u16,
+        contract_id: 0u64
+    }
+}
+
+// Payload pool layout:
+//   0..4    = empty list count (0u32)
+//   4..42   = 38-byte Float ProjectionContract (all nonzero test pattern)
+//  42..46   = "name" (4 bytes)
+//  46..106  = 60-byte StaticRequirementDispatch prefix
+// 106..118  = 12-byte RecursiveCallSite statement bytes
+// 118..138  = 20-byte RecursiveCallSite expression bytes
+// 138..174  = 36-byte ReachArg machine payload
+// 174..182  = 8-byte ReachArg conformance payload
+// 182..186  = empty operand structural path (0u32)
+// 186..190  = "type" (4 bytes)
+machine fill_pool(
+    pool: @mutable [u8; 192]
+) {
+    pool[4u64] = 1u8;
+    pool[10u64] = 7u8;
+    pool[42u64] = 110u8;
+    pool[43u64] = 97u8;
+    pool[44u64] = 109u8;
+    pool[45u64] = 101u8;
+    pool[46u64] = 9u8;
+    pool[106u64] = 3u8;
+    pool[118u64] = 4u8;
+    pool[138u64] = 5u8;
+    pool[174u64] = 6u8;
+    pool[186u64] = 116u8;
+    pool[187u64] = 121u8;
+    pool[188u64] = 112u8;
+    pool[189u64] = 101u8;
+}
+
+machine test_slot1_envelopes(
+    pool: @[u8]
+) -> bool8 {
+    let empty_u32: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 0u64, len: 4u64 };
+    let svc_ids: [u64; 2] = [2u64, 5u64];
+    let bad_svc_ids: [u64; 2] = [5u64, 2u64];
+    let envs: [|mid_proofs|::DeclarationEnvelopeEntry; 1] = [|mid_proofs|::DeclarationEnvelopeEntry { contract_id: 7u64, service_reach_start: 0u64, service_reach_len: 2u64, invocations_raw: empty_u32, suspends: true, blocks: false, terminates: true, termination_premises_raw: empty_u32 }];
+    // Prepend 4 empty u32 headers (contracts, descriptors, machine/boundary envelopes).
+    mutable buf: [u8; 256];
+    let enc_res: |ext|::ExtensionWriteStatus = |mid_proofs|::encode_declaration_envelopes_section(@mutable buf[..], 16u64, @envs[..], @svc_ids[..], pool);
+    mutable out_c: [|call_cat|::CallableContractRow; 1];
+    mutable out_d: [|call_cat|::MachineDescriptorRow; 1];
+    mutable out_m: [|call_cat|::OptionalEnvelopeRow; 1];
+    mutable out_b: [|call_cat|::OptionalEnvelopeRow; 1];
+    mutable out_e: [|call_cat|::DeclarationEnvelopeRow; 2];
+    let dec: |call_cat|::CallableCatalogResult = |call_cat|::decode_callable_catalog(
+        @buf[..],
+        0u64,
+        @mutable out_c[..],
+        @mutable out_d[..],
+        @mutable out_m[..],
+        @mutable out_b[..],
+        @mutable out_e[..]
+    );
+    let trunc: |call_cat|::CallableCatalogResult = |call_cat|::decode_callable_catalog(
+        @buf[..30u64],
+        0u64,
+        @mutable out_c[..],
+        @mutable out_d[..],
+        @mutable out_m[..],
+        @mutable out_b[..],
+        @mutable out_e[..]
+    );
+    let bad_ord: |ext|::ExtensionWriteStatus = |mid_proofs|::encode_declaration_envelopes_section(@mutable buf[..], 0u64, @envs[..], @bad_svc_ids[..], pool);
+    enc_res.code == |ext|::EXT_OK && dec.status == |decl_err|::CODEC_OK && dec.declaration_envelope_count == 1u64 && dec.next == enc_res.next_pos
+        && out_e[0u64].contract_id == 7u64 && trunc.status != |decl_err|::CODEC_OK && bad_ord.code == |ext|::EXT_ERR_NON_CANONICAL_ORDER
+}
+
+machine test_slots2_3_floats(
+    pool: @[u8]
+) -> bool8 {
+    let ct_span: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 4u64, len: 38u64 };
+    let bad_ct: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 4u64, len: 10u64 };
+    let segs: [|mid_proofs|::FloatLeafSegmentEntry; 1] = [|mid_proofs|::FloatLeafSegmentEntry { tag: |decl_fields|::SEG_FIELD, target_id: 3u64, fixed_index: 0u64 }];
+    let ops: [|mid_proofs|::FloatAppOperandEntry; 2] = [
+        |mid_proofs|::FloatAppOperandEntry {
+            tag: |mid_proofs|::FLOAT_OPERAND_FORMAT,
+            format_tag: 2u8,
+            meaning_id: 0u32
+        },
+        |mid_proofs|::FloatAppOperandEntry {
+            tag: |mid_proofs|::FLOAT_OPERAND_MEANING,
+            format_tag: 0u8,
+            meaning_id: 0u32
+        }
+    ];
+    let projs: [|mid_proofs|::FloatMeaningProjectionEntry; 3] = [
+        |mid_proofs|::FloatMeaningProjectionEntry {
+            result_id: 0u32,
+            source_tag: |mid_proofs|::FLOAT_SRC_TRANSITIONAL,
+            transitional_input_id: 0u32,
+            format_tag: 2u8,
+            exact_bits: 0u64,
+            first_id: 0u64,
+            second_id: 0u64,
+            third_id: 0u64,
+            leaf_seg_start: 0u64,
+            leaf_seg_len: 0u64,
+            semantic_op_tag: 0u8,
+            semantic_fixed_code: 0u8,
+            semantic_sign_tag: 0u8,
+            semantic_width: 0u64,
+            catalog_version: 0u16,
+            commitment: make_digest(1u8),
+            operand_start: 0u64,
+            operand_len: 0u64,
+            operation_tag: |mid_proofs|::FLOAT_OP_MEANING64,
+            contract_bytes: ct_span
+        },
+        |mid_proofs|::FloatMeaningProjectionEntry {
+            result_id: 1u32,
+            source_tag: |mid_proofs|::FLOAT_SRC_STRUCTURAL_LEAF,
+            transitional_input_id: 0u32,
+            format_tag: 1u8,
+            exact_bits: 0u64,
+            first_id: 1u64,
+            second_id: 2u64,
+            third_id: 0u64,
+            leaf_seg_start: 0u64,
+            leaf_seg_len: 1u64,
+            semantic_op_tag: 0u8,
+            semantic_fixed_code: 0u8,
+            semantic_sign_tag: 0u8,
+            semantic_width: 0u64,
+            catalog_version: 0u16,
+            commitment: make_digest(2u8),
+            operand_start: 0u64,
+            operand_len: 0u64,
+            operation_tag: |mid_proofs|::FLOAT_OP_MEANING32,
+            contract_bytes: ct_span
+        },
+        |mid_proofs|::FloatMeaningProjectionEntry {
+            result_id: 2u32,
+            source_tag: |mid_proofs|::FLOAT_SRC_SEMANTIC_APP,
+            transitional_input_id: 0u32,
+            format_tag: 2u8,
+            exact_bits: 0u64,
+            first_id: 0u64,
+            second_id: 0u64,
+            third_id: 0u64,
+            leaf_seg_start: 0u64,
+            leaf_seg_len: 0u64,
+            semantic_op_tag: |mid_proofs|::FLOAT_SEM_FROM_INT,
+            semantic_fixed_code: 0u8,
+            semantic_sign_tag: 1u8,
+            semantic_width: 32u64,
+            catalog_version: 2u16,
+            commitment: make_digest(3u8),
+            operand_start: 0u64,
+            operand_len: 2u64,
+            operation_tag: |mid_proofs|::FLOAT_OP_MEANING64,
+            contract_bytes: ct_span
+        }
+    ];
+    let eqs: [|mid_proofs|::FloatMeaningEqualityEntry; 1] = [|mid_proofs|::FloatMeaningEqualityEntry { proposition_id: 0u32, left_value: 1u32, right_value: 2u32 }];
+    mutable buf: [u8; 512];
+    let p_res: |ext|::ExtensionWriteStatus = |mid_proofs|::encode_float_meaning_projections_section(
+        @mutable buf[..],
+        0u64,
+        @projs[..],
+        @segs[..],
+        @ops[..],
+        pool
+    );
+    let e_res: |ext|::ExtensionWriteStatus = |mid_proofs|::encode_float_meaning_equalities_section(@mutable buf[..], p_res.next_pos, @eqs[..]);
+    let dec: |pc_cat|::FloatMeaningCatalogResult = |pc_cat|::decode_float_meaning_catalogs(@buf[..], 0u64);
+    let trunc: |pc_cat|::FloatMeaningCatalogResult = |pc_cat|::decode_float_meaning_catalogs(@buf[..25u64], 0u64);
+
+    let bad_projs: [|mid_proofs|::FloatMeaningProjectionEntry; 1] = [|mid_proofs|::FloatMeaningProjectionEntry { result_id: 0u32, source_tag: |mid_proofs|::FLOAT_SRC_TRANSITIONAL, transitional_input_id: 5u32, format_tag: 2u8, exact_bits: 0u64, first_id: 0u64, second_id: 0u64, third_id: 0u64, leaf_seg_start: 0u64, leaf_seg_len: 0u64, semantic_op_tag: 0u8, semantic_fixed_code: 0u8, semantic_sign_tag: 0u8, semantic_width: 0u64, catalog_version: 0u16, commitment: make_digest(1u8), operand_start: 0u64, operand_len: 0u64, operation_tag: |mid_proofs|::FLOAT_OP_MEANING64, contract_bytes: bad_ct }];
+    let bad_eqs: [|mid_proofs|::FloatMeaningEqualityEntry; 1] = [|mid_proofs|::FloatMeaningEqualityEntry { proposition_id: 0u32, left_value: 3u32, right_value: 1u32 }];
+    let bad_p: |ext|::ExtensionWriteStatus = |mid_proofs|::encode_float_meaning_projections_section(
+        @mutable buf[..],
+        0u64,
+        @bad_projs[..],
+        @segs[..],
+        @ops[..],
+        pool
+    );
+    let bad_e: |ext|::ExtensionWriteStatus = |mid_proofs|::encode_float_meaning_equalities_section(@mutable buf[..], 0u64, @bad_eqs[..]);
+    p_res.code == |ext|::EXT_OK && e_res.code == |ext|::EXT_OK && dec.status == |decl_err|::CODEC_OK && dec.projection_count == 3u64 && dec.equality_count == 1u64
+        && dec.next_offset == e_res.next_pos && trunc.status != |decl_err|::CODEC_OK && bad_p.code == |ext|::EXT_ERR_INVALID_SPAN && bad_e.code == |ext|::EXT_ERR_NON_CANONICAL_ORDER
+}
+
+machine test_slots4_8_proof_decls(
+    pool: @[u8]
+) -> bool8 {
+    let name_txt: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 42u64, len: 4u64 };
+    let type_txt: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 186u64, len: 4u64 };
+    let empty_path: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 182u64, len: 4u64 };
+    let spans: [|ext|::ExtensionByteSpan; 1] = [type_txt];
+    let binders: [|mid_proofs|::PropositionBinderEntry; 2] = [
+        |mid_proofs|::PropositionBinderEntry {
+            name: name_txt,
+            kind_tag: |mid_proofs|::BINDER_TYPE,
+            const_type_identity: 0u32
+        },
+        |mid_proofs|::PropositionBinderEntry {
+            name: name_txt,
+            kind_tag: |mid_proofs|::BINDER_CONST,
+            const_type_identity: 3u32
+        }
+    ];
+    let prop_decls: [|mid_proofs|::PropositionDeclarationEntry; 1] = [|mid_proofs|::PropositionDeclarationEntry { declaration_id: 2u64, name: name_txt, binder_start: 0u64, binder_len: 2u64, param_type_start: 0u64, param_type_len: 1u64, evidence_tag: |mid_proofs|::PROP_EV_WITNESS, witness_text: name_txt }];
+    let erased: [u32; 1] = [0u32];
+    let vdecls: [|mid_proofs|::PredicateValueDeclEntry; 1] = [|mid_proofs|::PredicateValueDeclEntry { value_id: 4u64, scalar_type: make_scalar_u32(), qualification_set: 0u64 }];
+    let preds: [|mid_proofs|::ScalarPredicateDefEntry; 1] = [|mid_proofs|::ScalarPredicateDefEntry { declaration_identity: 1u32, erased_start: 0u64, erased_len: 1u64, param_start: 0u64, param_len: 1u64, body_tag: |mid_proofs|::PRED_BODY_ERASED_SLOT, proposition_raw: empty_path, erased_slot: 0u32 }];
+    let bad_preds: [|mid_proofs|::ScalarPredicateDefEntry; 1] = [|mid_proofs|::ScalarPredicateDefEntry { declaration_identity: 1u32, erased_start: 0u64, erased_len: 1u64, param_start: 0u64, param_len: 1u64, body_tag: |mid_proofs|::PRED_BODY_ERASED_SLOT, proposition_raw: empty_path, erased_slot: 1u32 }];
+    let reqs: [|mid_proofs|::EvidenceRequirementEntry; 1] = [|mid_proofs|::EvidenceRequirementEntry { declaring_trait: 2u32, arg_text_start: 0u64, arg_text_len: 1u64, requirement_identity: 3u32 }];
+    let iface: |mid_proofs|::EvidenceInterfaceEntry = |mid_proofs|::EvidenceInterfaceEntry {
+        trait_identity: 1u32,
+        arg_text_start: 0u64,
+        arg_text_len: 1u64,
+        requirement_start: 0u64,
+        requirement_len: 1u64
+    };
+    let bargs: [|mid_proofs|::BinderArgumentEntry; 1] = [|mid_proofs|::BinderArgumentEntry { kind_tag: |mid_proofs|::BINDER_MACHINE, is_projection: true, plain_index: 0u32, projection_term_id: 5u64, projection_requirement: reqs[0u64] }];
+    let prop_apps: [|mid_proofs|::PropositionApplicationEntry; 1] = [|mid_proofs|::PropositionApplicationEntry { application_id: 1u64, declaration_id: 2u64, binder_arg_start: 0u64, binder_arg_len: 1u64, arg_text_start: 0u64, arg_text_len: 1u64, has_interface: true, evidence_interface: iface }];
+    let ev_terms: [|mid_proofs|::EvidenceTermEntry; 1] = [|mid_proofs|::EvidenceTermEntry { term_id: 3u64, proposition_id: 4u64, evidence_interface: iface }];
+    let subjects: [|mid_proofs|::EvidenceSubjectEntry; 2] = [
+        |mid_proofs|::EvidenceSubjectEntry {
+            tag: |mid_proofs|::EV_SUBJ_PARAMETER,
+            argument_position: 0u32,
+            parameter_position: 1u32,
+            has_path: true,
+            path_raw: empty_path,
+            ordinal: 0u32
+        },
+        |mid_proofs|::EvidenceSubjectEntry {
+            tag: |mid_proofs|::EV_SUBJ_RESULT,
+            argument_position: 0u32,
+            parameter_position: 0u32,
+            has_path: false,
+            path_raw: empty_path,
+            ordinal: 2u32
+        }
+    ];
+    let lanes: [|mid_proofs|::EvidenceContractLaneEntry; 2] = [
+        |mid_proofs|::EvidenceContractLaneEntry {
+            owner_tag: |mid_proofs|::EV_OWNER_MACHINE,
+            owner_id: 1u64,
+            lane_kind: |mid_proofs|::EV_LANE_REQUIRES,
+            position: 0u32,
+            term_id: 3u64,
+            has_output_field: true,
+            output_field: name_txt,
+            subject_start: 0u64,
+            subject_len: 2u64
+        },
+        |mid_proofs|::EvidenceContractLaneEntry {
+            owner_tag: |mid_proofs|::EV_OWNER_MACHINE,
+            owner_id: 1u64,
+            lane_kind: |mid_proofs|::EV_LANE_ENSURES,
+            position: 0u32,
+            term_id: 3u64,
+            has_output_field: false,
+            output_field: name_txt,
+            subject_start: 0u64,
+            subject_len: 0u64
+        }
+    ];
+    mutable buf: [u8; 1024];
+    let w4: |ext|::ExtensionWriteStatus = |mid_proofs|::encode_proposition_declarations_section(
+        @mutable buf[..],
+        0u64,
+        @prop_decls[..],
+        @binders[..],
+        @spans[..],
+        pool
+    );
+    let w5: |ext|::ExtensionWriteStatus = |mid_proofs|::encode_scalar_predicate_definitions_section(
+        @mutable buf[..],
+        w4.next_pos,
+        @preds[..],
+        @erased[..],
+        @vdecls[..],
+        pool
+    );
+    let w6: |ext|::ExtensionWriteStatus = |mid_proofs|::encode_proposition_applications_section(
+        @mutable buf[..],
+        w5.next_pos,
+        @prop_apps[..],
+        @bargs[..],
+        @reqs[..],
+        @spans[..],
+        pool
+    );
+    let w7: |ext|::ExtensionWriteStatus = |mid_proofs|::encode_evidence_terms_section(@mutable buf[..], w6.next_pos, @ev_terms[..], @reqs[..], @spans[..], pool);
+    let w8: |ext|::ExtensionWriteStatus = |mid_proofs|::encode_evidence_contract_lanes_section(@mutable buf[..], w7.next_pos, @lanes[..], @subjects[..], pool);
+    let dec: |pc_cat|::ProofDeclarationsAndEvidenceResult = |pc_cat|::decode_proof_declarations_and_evidence(@buf[..], 0u64);
+    let bad_slot: |ext|::ExtensionWriteStatus = |mid_proofs|::encode_scalar_predicate_definitions_section(
+        @mutable buf[..],
+        0u64,
+        @bad_preds[..],
+        @erased[..],
+        @vdecls[..],
+        pool
+    );
+    w4.code == |ext|::EXT_OK && w5.code == |ext|::EXT_OK && w6.code == |ext|::EXT_OK && w7.code == |ext|::EXT_OK && w8.code == |ext|::EXT_OK && dec.status == |decl_err|::CODEC_OK
+        && dec.proposition_declaration_count == 1u64 && dec.scalar_predicate_count == 1u64 && dec.proposition_application_count == 1u64 && dec.evidence_term_count == 1u64
+        && dec.evidence_contract_lane_count == 2u64 && dec.next_offset == w8.next_pos && bad_slot.code == |ext|::EXT_ERR_INVALID_SPAN
+}
+
+machine test_slots9_11_outputs_and_conf(
+    pool: @[u8]
+) -> bool8 {
+    let name_txt: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 42u64, len: 4u64 };
+    let type_txt: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 186u64, len: 4u64 };
+    let dsp_prefix: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 46u64, len: 60u64 };
+    let site_stmt: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 106u64, len: 12u64 };
+    let site_expr: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 118u64, len: 20u64 };
+    let reach_mach: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 138u64, len: 36u64 };
+    let reach_conf: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 174u64, len: 8u64 };
+    let spans: [|ext|::ExtensionByteSpan; 1] = [type_txt];
+
+    // Slot 9: proof_output_calls
+    let ev_args: [|mid_out|::ProofOutputEvidenceArgEntry; 1] = [|mid_out|::ProofOutputEvidenceArgEntry { input_position: 0u32, callee_proposition: 1u64, source_id: 2u64, instantiated_proposition: 3u64 }];
+    let outs: [|mid_out|::ProofOutputEntry; 1] = [|mid_out|::ProofOutputEntry { output_position: 0u32, output_field: name_txt, callee_proposition: 2u64, has_callee_output: true, callee_output_id: 3u64, instantiated_proposition: 4u64, has_forwarded: true, forwarded_ordinal: 1u32, has_output_id: true, output_id: 5u64 }];
+    let calls: [|mid_out|::ProofOutputCallEntry; 1] = [|mid_out|::ProofOutputCallEntry { caller_id: 1u64, ordinal: 0u32, target_identity: 2u32, has_dispatch: true, dispatch_prefix_raw: dsp_prefix, dispatch_realization: 3u64, has_runtime_result: true, runtime_result_tag: |mid_out|::RUNTIME_RESULT_SCALAR, runtime_result_scalar: make_scalar_u32(), runtime_result_type_id: 0u64, has_runtime_call: true, runtime_call_site: |decl_inv|::InvocationSiteWire { tag: 0u8, identity: 7u64, action_ordinal: 0u32 }, runtime_call_target_tag: |mid_out|::CALLABLE_TARGET_RUNTIME, runtime_call_target_id: 8u64, runtime_call_boundary_id: 9u64, evidence_arg_start: 0u64, evidence_arg_len: 1u64, output_start: 0u64, output_len: 1u64 }];
+    mutable buf: [u8; 1024];
+    let w9: |ext|::ExtensionWriteStatus = |mid_out|::encode_proof_output_calls_section(@mutable buf[..], 0u64, @calls[..], @ev_args[..], @outs[..], pool);
+    let d9: |pc_cat|::ProofOutputCallsResult = |pc_cat|::decode_proof_output_calls(@buf[..], 0u64);
+    let ok9: bool8 = w9.code == |ext|::EXT_OK && d9.status == |decl_err|::CODEC_OK && d9.call_count == 1u64 && d9.next_offset == w9.next_pos;
+
+    // Slot 10: proof_recursive_components
+    let rfields: [|mid_out|::RecursiveFieldEntry; 1] = [|mid_out|::RecursiveFieldEntry { identity: 1u32, type_identity: 2u32 }];
+    let rtypes: [|mid_out|::RecursiveTypeEntry; 1] = [|mid_out|::RecursiveTypeEntry { type_identity: 2u32, field_start: 0u64, field_len: 1u64 }];
+    let rmems: [|mid_out|::RecursiveMemberEntry; 1] = [|mid_out|::RecursiveMemberEntry { contract_id: 3u64, first_index: 0u32, second_index: 1u32 }];
+    let redges: [|mid_out|::RecursiveEdgeEntry; 2] = [
+        |mid_out|::RecursiveEdgeEntry {
+            caller_id: 1u64,
+            callee_id: 2u64,
+            site_tag: |mid_out|::REC_SITE_EXPRESSION,
+            site_bytes: site_expr,
+            lane_tag: 0u8,
+            path_text_start: 0u64,
+            path_text_len: 1u64
+        },
+        |mid_out|::RecursiveEdgeEntry {
+            caller_id: 2u64,
+            callee_id: 1u64,
+            site_tag: |mid_out|::REC_SITE_TRANSITION,
+            site_bytes: site_stmt,
+            lane_tag: |mid_out|::REC_LANE_CONTINUATION,
+            path_text_start: 0u64,
+            path_text_len: 0u64
+        }
+    ];
+    let comps: [|mid_out|::RecursiveComponentEntry; 1] = [|mid_out|::RecursiveComponentEntry { ranking_tag: |mid_out|::RANKING_SUBTERM_CYCLES, rank_type_identity: 2u32, type_start: 0u64, type_len: 1u64, member_start: 0u64, member_len: 1u64, edge_start: 0u64, edge_len: 2u64 }];
+    let w10: |ext|::ExtensionWriteStatus = |mid_out|::encode_proof_recursive_components_section(
+        @mutable buf[..],
+        0u64,
+        @comps[..],
+        @rtypes[..],
+        @rfields[..],
+        @rmems[..],
+        @redges[..],
+        @spans[..],
+        pool
+    );
+    let d10: |pc_cat|::ProofRecursiveComponentsResult = |pc_cat|::decode_proof_recursive_components(@buf[..], 0u64);
+    let ok10: bool8 = w10.code == |ext|::EXT_OK && d10.status == |decl_err|::CODEC_OK && d10.component_count == 1u64 && d10.next_offset == w10.next_pos;
+
+    // Slot 11: closed_conformance_applications
+    let tel: [|mid_out|::ConformanceTelescopeEntry; 1] = [|mid_out|::ConformanceTelescopeEntry { parameter_text: name_txt, kind_tag: |mid_out|::CONF_PARAM_LIFETIME, argument_text: type_txt }];
+    let ccall: [|mid_out|::ConformanceCallableEntry; 1] = [|mid_out|::ConformanceCallableEntry { source_identity: 1u32, target_tag: 1u8, target_id: 2u64, result_tag: |mid_out|::CONF_RESULT_SCALAR, result_scalar: make_scalar_u32(), result_type_id: 0u64 }];
+    let tuple_u32s: [u32; 2] = [1u32, 2u32];
+    let tuples: [|mid_out|::ConformanceTupleSlice; 1] = [|mid_out|::ConformanceTupleSlice { start: 0u64, len: 2u64 }];
+    let cschemas: [|mid_out|::ConformanceSchemaEntry; 1] = [|mid_out|::ConformanceSchemaEntry { requirement_declaration: 1u32, declaring_trait_identity: 2u32, public_requirement_identity: 3u32, requirement_identity: 4u32, realization_identity: 5u32, definition_bytes: name_txt, kind_tag: |mid_out|::CONF_SCHEMA_OPEN, lifetime_param_count: 1u32, param_kinds_bytes: type_txt, has_finite_tuples: true, tuple_start: 0u64, tuple_len: 1u64 }];
+    let rargs: [|mid_out|::ConformanceReachArgEntry; 3] = [
+        |mid_out|::ConformanceReachArgEntry {
+            tag: |mid_out|::REACH_ARG_TYPE,
+            simple_identity: 2u32,
+            payload_raw: name_txt
+        },
+        |mid_out|::ConformanceReachArgEntry {
+            tag: |mid_out|::REACH_ARG_MACHINE,
+            simple_identity: 0u32,
+            payload_raw: reach_mach
+        },
+        |mid_out|::ConformanceReachArgEntry {
+            tag: |mid_out|::REACH_ARG_CONFORMANCE,
+            simple_identity: 0u32,
+            payload_raw: reach_conf
+        }
+    ];
+    let sapps: [|mid_out|::ConformanceStaticAppEntry; 1] = [|mid_out|::ConformanceStaticAppEntry { public_requirement_identity: 3u32, realization_identity: 5u32, source_callable_identity: 1u32, target_tag: 2u8, target_id: 4u64, has_commitment: true, commitment: make_digest(7u8), reach_arg_start: 0u64, reach_arg_len: 3u64 }];
+    let trows: [|mid_out|::ConformanceTableRowEntry; 1] = [|mid_out|::ConformanceTableRowEntry { requirement_declaration: 1u32, declaring_trait_identity: 2u32, public_requirement_identity: 3u32, family_start: 0u64, family_len: 2u64, requirement_identity: 4u32, realization_identity: 5u32, has_callable_identity: true, callable_identity: 6u32 }];
+    let capps: [|mid_out|::ClosedConformanceAppEntry; 2] = [
+        |mid_out|::ClosedConformanceAppEntry {
+            owner: 1u64,
+            declaration_identity: 2u32,
+            telescope_start: 0u64,
+            telescope_len: 1u64,
+            trait_identity: 3u32,
+            lifetime_arg_start: 0u64,
+            lifetime_arg_len: 1u64,
+            trait_arg_start: 0u64,
+            trait_arg_len: 1u64,
+            callable_start: 0u64,
+            callable_len: 1u64,
+            schema_start: 0u64,
+            schema_len: 1u64,
+            static_app_start: 0u64,
+            static_app_len: 1u64,
+            table_row_start: 0u64,
+            table_row_len: 1u64,
+            report_fingerprint: 10u64,
+            commitment: make_digest(8u8)
+        },
+        |mid_out|::ClosedConformanceAppEntry {
+            owner: 1u64,
+            declaration_identity: 2u32,
+            telescope_start: 0u64,
+            telescope_len: 0u64,
+            trait_identity: 3u32,
+            lifetime_arg_start: 0u64,
+            lifetime_arg_len: 0u64,
+            trait_arg_start: 0u64,
+            trait_arg_len: 0u64,
+            callable_start: 0u64,
+            callable_len: 0u64,
+            schema_start: 0u64,
+            schema_len: 0u64,
+            static_app_start: 0u64,
+            static_app_len: 0u64,
+            table_row_start: 0u64,
+            table_row_len: 0u64,
+            report_fingerprint: 20u64,
+            commitment: make_digest(9u8)
+        }
+    ];
+    let w11: |ext|::ExtensionWriteStatus = |mid_out|::encode_closed_conformance_applications_section(
+        @mutable buf[..],
+        0u64,
+        @capps[..],
+        @tel[..],
+        @ccall[..],
+        @cschemas[..],
+        @tuples[..],
+        @tuple_u32s[..],
+        @sapps[..],
+        @rargs[..],
+        @trows[..],
+        @spans[..],
+        pool
+    );
+    mutable out_rows: [|pc_cat|::ClosedConformanceApplicationRow; 2];
+    let d11: |pc_cat|::ClosedConformanceCatalogResult = |pc_cat|::decode_closed_conformance_catalog(@buf[..], 0u64, @mutable out_rows[..]);
+    let bad_capps: [|mid_out|::ClosedConformanceAppEntry; 2] = [capps[1u64], capps[0u64]];
+    let bad_w11: |ext|::ExtensionWriteStatus = |mid_out|::encode_closed_conformance_applications_section(
+        @mutable buf[..],
+        0u64,
+        @bad_capps[..],
+        @tel[..],
+        @ccall[..],
+        @cschemas[..],
+        @tuples[..],
+        @tuple_u32s[..],
+        @sapps[..],
+        @rargs[..],
+        @trows[..],
+        @spans[..],
+        pool
+    );
+    // Verify short-buffer check for `mid_eleven_bytes` (min 44 bytes).
+    mutable short_43: [u8; 43];
+    let rej_43: |ext|::ExtensionWriteStatus = |ext|::copy_encoded_sections(@mutable buf[..], 0u64, @short_43[..], 44u64);
+    let ok11: bool8 = w11.code == |ext|::EXT_OK && d11.status == |decl_err|::CODEC_OK && d11.application_count == 2u64 && d11.next_offset == w11.next_pos
+        && out_rows[0u64].report_fingerprint == 10u64 && out_rows[1u64].report_fingerprint == 20u64 && bad_w11.code == |ext|::EXT_ERR_NON_CANONICAL_ORDER
+        && rej_43.code == |ext|::EXT_ERR_TRAILING_OR_TRUNCATED;
+    ok9 && ok10 && ok11
+}
+
+machine run_all_mid_tests()
+    satisfies SemanticExtensionMidTests::run
+    crashes? Trap {
+    mutable pool: [u8; 192];
+    fill_pool(@mutable pool);
+    require_true(test_slot1_envelopes(@pool[..]));
+    require_true(test_slots2_3_floats(@pool[..]));
+    require_true(test_slots4_8_proof_decls(@pool[..]));
+    require_true(test_slots9_11_outputs_and_conf(@pool[..]));
+}

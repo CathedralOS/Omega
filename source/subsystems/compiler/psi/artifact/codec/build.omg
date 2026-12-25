@@ -14,6 +14,7 @@ use publication/transfer_tables_test.omg as ttt;
 use publication/sections/tables/semantic_extension_tables_test.omg as ext_tests;
 use publication/sections/tables/semantic_extension_tables_extra_test.omg as ext_extra_tests;
 use publication/sections/tables/semantic_extension_tables_prelude_test.omg as ext_prelude_tests;
+use publication/sections/tables/semantic_extension_tables_mid_test.omg as ext_mid_tests;
 use publication/providers/provider_selections_test.omg as selected;
 use publication/providers/provider_candidates_test.omg as candidates;
 use publication/scratch_reuse_test.omg as scratch_reuse;
@@ -75,6 +76,7 @@ machine build(
     _ = builder.tests.group::<|ext_tests|::SemanticExtensionTablesTests::run>();
     _ = builder.tests.group::<|ext_extra_tests|::SemanticExtensionAccessAndTailTests::run>();
     _ = builder.tests.group::<|ext_prelude_tests|::SemanticExtensionPreludeTests::run>();
+    _ = builder.tests.group::<|ext_mid_tests|::SemanticExtensionMidTests::run>();
     _ = builder.tests.group::<|selected|::ProviderSelectionTests::run, |ctest|::with_publish_bufs>();
     _ = builder.tests.group::<|candidates|::ProviderCandidateTests::run, |ctest|::with_publish_bufs>();
     _ = builder.tests.group::<|scratch_reuse|::PublicationScratchReuseTests::run, |ctest|::with_publish_bufs>();

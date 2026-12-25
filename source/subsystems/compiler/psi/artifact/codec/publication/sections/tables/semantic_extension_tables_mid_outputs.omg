@@ -1,0 +1,1678 @@
+// Dynamic-slice encoders for middle `PSITERM\0` slots 9-11 (`semantic_sections.omg`
+// `w15`, Slice B-4):
+//   9. `proof_output_calls`
+//  10. `proof_recursive_components`
+//  11. `closed_conformance_applications`
+// Mirrors `proof_output_wire.rs`, `recursive_component_wire.rs`, and
+// `closed_conformance_wire.rs`.
+
+use {psi_declaration_encoding}/declarations/invocations.omg as decl_inv;
+use {psi_declaration_encoding}/declarations/places.omg as decl_places;
+use {psi_declaration_encoding}/error.omg as decl_err;
+use {psi_declaration_encoding}/wire.omg as decl_wire;
+use publication/sections/tables/semantic_extension_tables.omg as ext;
+use publication/sections/tables/semantic_extension_tables_mid_proofs.omg as mid_proofs;
+use publication/sections/tables/semantic_extension_tables_prelude_theorems.omg as pre_thm;
+
+public const RUNTIME_RESULT_UNIT: u8 = 0u8;
+public const RUNTIME_RESULT_SCALAR: u8 = 1u8;
+public const RUNTIME_RESULT_NO_NORMAL: u8 = 2u8;
+public const RUNTIME_RESULT_STRUCTURAL: u8 = 3u8;
+
+public const CALLABLE_TARGET_MACHINE: u8 = 1u8;
+public const CALLABLE_TARGET_RUNTIME: u8 = 2u8;
+
+public const RANKING_SUBTERM: u8 = 1u8;
+public const RANKING_SUBTERM_CYCLES: u8 = 2u8;
+public const REC_SITE_STATEMENT: u8 = 1u8;
+public const REC_SITE_EXPRESSION: u8 = 2u8;
+public const REC_SITE_TRANSITION: u8 = 3u8;
+public const REC_LANE_TARGET: u8 = 1u8;
+public const REC_LANE_CONTINUATION: u8 = 2u8;
+
+public const CONF_PARAM_LIFETIME: u8 = 1u8;
+public const CONF_PARAM_MACHINE: u8 = 4u8;
+public const CONF_RESULT_UNIT: u8 = 1u8;
+public const CONF_RESULT_SCALAR: u8 = 2u8;
+public const CONF_RESULT_STRUCTURAL: u8 = 3u8;
+public const CONF_SCHEMA_NONGENERIC: u8 = 1u8;
+public const CONF_SCHEMA_OPEN: u8 = 3u8;
+public const REACH_ARG_TYPE: u8 = 0u8;
+public const REACH_ARG_CONST: u8 = 1u8;
+public const REACH_ARG_PROPOSITION: u8 = 2u8;
+public const REACH_ARG_MACHINE: u8 = 3u8;
+public const REACH_ARG_CONFORMANCE: u8 = 4u8;
+
+// Slot 9: `proof_output_calls`
+
+public data ProofOutputEvidenceArgEntry [copy] {
+    input_position: u32;
+    callee_proposition: u64;
+    source_id: u64;
+    instantiated_proposition: u64;
+}
+
+public data ProofOutputEntry [copy] {
+    output_position: u32;
+    output_field: |ext|::ExtensionByteSpan;
+    callee_proposition: u64;
+    has_callee_output: bool8;
+    callee_output_id: u64;
+    instantiated_proposition: u64;
+    has_forwarded: bool8;
+    forwarded_ordinal: u32;
+    has_output_id: bool8;
+    output_id: u64;
+}
+
+public data ProofOutputCallEntry [copy] {
+    caller_id: u64;
+    ordinal: u32;
+    target_identity: u32;
+    has_dispatch: bool8;
+    dispatch_prefix_raw: |ext|::ExtensionByteSpan;
+    dispatch_realization: u64;
+    has_runtime_result: bool8;
+    runtime_result_tag: u8;
+    runtime_result_scalar: |decl_places|::ScalarTypeWire;
+    runtime_result_type_id: u64;
+    has_runtime_call: bool8;
+    runtime_call_site: |decl_inv|::InvocationSiteWire;
+    runtime_call_target_tag: u8;
+    runtime_call_target_id: u64;
+    runtime_call_boundary_id: u64;
+    evidence_arg_start: u64;
+    evidence_arg_len: u64;
+    output_start: u64;
+    output_len: u64;
+}
+
+// Slot 10: `proof_recursive_components`
+
+public data RecursiveFieldEntry [copy] {
+    identity: u32;
+    type_identity: u32;
+}
+
+public data RecursiveTypeEntry [copy] {
+    type_identity: u32;
+    field_start: u64;
+    field_len: u64;
+}
+
+public data RecursiveMemberEntry [copy] {
+    contract_id: u64;
+    first_index: u32;
+    second_index: u32;
+}
+
+public data RecursiveEdgeEntry [copy] {
+    caller_id: u64;
+    callee_id: u64;
+    site_tag: u8;
+    site_bytes: |ext|::ExtensionByteSpan;
+    lane_tag: u8;
+    path_text_start: u64;
+    path_text_len: u64;
+}
+
+public data RecursiveComponentEntry [copy] {
+    ranking_tag: u8;
+    rank_type_identity: u32;
+    type_start: u64;
+    type_len: u64;
+    member_start: u64;
+    member_len: u64;
+    edge_start: u64;
+    edge_len: u64;
+}
+
+// Slot 11: `closed_conformance_applications`
+
+public data ConformanceTelescopeEntry [copy] {
+    parameter_text: |ext|::ExtensionByteSpan;
+    kind_tag: u8;
+    argument_text: |ext|::ExtensionByteSpan;
+}
+
+public data ConformanceCallableEntry [copy] {
+    source_identity: u32;
+    target_tag: u8;
+    target_id: u64;
+    result_tag: u8;
+    result_scalar: |decl_places|::ScalarTypeWire;
+    result_type_id: u64;
+}
+
+public data ConformanceTupleSlice [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data ConformanceSchemaEntry [copy] {
+    requirement_declaration: u32;
+    declaring_trait_identity: u32;
+    public_requirement_identity: u32;
+    requirement_identity: u32;
+    realization_identity: u32;
+    definition_bytes: |ext|::ExtensionByteSpan;
+    kind_tag: u8;
+    lifetime_param_count: u32;
+    param_kinds_bytes: |ext|::ExtensionByteSpan;
+    has_finite_tuples: bool8;
+    tuple_start: u64;
+    tuple_len: u64;
+}
+
+public data ConformanceReachArgEntry [copy] {
+    tag: u8;
+    simple_identity: u32;
+    payload_raw: |ext|::ExtensionByteSpan;
+}
+
+public data ConformanceStaticAppEntry [copy] {
+    public_requirement_identity: u32;
+    realization_identity: u32;
+    source_callable_identity: u32;
+    target_tag: u8;
+    target_id: u64;
+    has_commitment: bool8;
+    commitment: [u8; 32];
+    reach_arg_start: u64;
+    reach_arg_len: u64;
+}
+
+public data ConformanceTableRowEntry [copy] {
+    requirement_declaration: u32;
+    declaring_trait_identity: u32;
+    public_requirement_identity: u32;
+    family_start: u64;
+    family_len: u64;
+    requirement_identity: u32;
+    realization_identity: u32;
+    has_callable_identity: bool8;
+    callable_identity: u32;
+}
+
+public data ClosedConformanceAppEntry [copy] {
+    owner: u64;
+    declaration_identity: u32;
+    telescope_start: u64;
+    telescope_len: u64;
+    trait_identity: u32;
+    lifetime_arg_start: u64;
+    lifetime_arg_len: u64;
+    trait_arg_start: u64;
+    trait_arg_len: u64;
+    callable_start: u64;
+    callable_len: u64;
+    schema_start: u64;
+    schema_len: u64;
+    static_app_start: u64;
+    static_app_len: u64;
+    table_row_start: u64;
+    table_row_len: u64;
+    report_fingerprint: u64;
+    commitment: [u8; 32];
+}
+
+// ============================================================================
+// Slot 9: `proof_output_calls`
+// ============================================================================
+
+machine write_invocation_site_checked(
+    out: @mutable [u8],
+    offset: u64,
+    site: |decl_inv|::InvocationSiteWire
+) -> |ext|::ExtensionWriteStatus {
+    mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: offset, role: 0u8 };
+    let status: u8 = |decl_inv|::encode_invocation_site(@mutable writer, out, site);
+    match {
+        status == |decl_err|::CODEC_OK -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: writer.offset },
+        status == |decl_err|::CODEC_ERR_UNEXPECTED_END -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_BUFFER_TOO_SMALL, next_pos: offset },
+        status == |decl_err|::CODEC_ERR_MALFORMED_STRUCTURAL -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_ZERO_IDENTITY, next_pos: offset },
+        _ -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_TAG, next_pos: offset }
+    }
+}
+
+public machine encode_proof_output_calls_section(
+    out: @mutable [u8],
+    offset: u64,
+    calls: @[ProofOutputCallEntry],
+    evidence_args: @[ProofOutputEvidenceArgEntry],
+    outputs: @[ProofOutputEntry],
+    payload_pool: @[u8]
+) -> |ext|::ExtensionWriteStatus {
+    match calls.length > 4294967295u64 {
+        true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_COUNT_OVERFLOW, next_pos: offset },
+        false -> {
+            let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, calls.length as u32);
+            match hdr.code == |ext|::EXT_OK {
+                true -> write_rows(out, hdr.next_pos, calls, evidence_args, outputs, payload_pool, 0u64, 0u64, 0u32),
+                false -> hdr
+            }
+        }
+    }
+
+    machine write_ev_args(
+        out: @mutable [u8],
+        cursor: u64,
+        evidence_args: @[ProofOutputEvidenceArgEntry],
+        start: u64,
+        count: u64
+    ) -> |ext|::ExtensionWriteStatus {
+        match start <= evidence_args.length {
+            false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
+            true ->
+                match count <= evidence_args.length - start {
+                    false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
+                    true ->
+                        match count <= 4294967295u64 {
+                            false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_COUNT_OVERFLOW, next_pos: cursor },
+                            true -> {
+                                let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, cursor, count as u32);
+                                match hdr.code == |ext|::EXT_OK {
+                                    true -> write_ev_arg_loop(out, hdr.next_pos, evidence_args, start, count, 0u64),
+                                    false -> hdr
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine write_ev_arg_loop(
+        out: @mutable [u8],
+        cursor: u64,
+        evidence_args: @[ProofOutputEvidenceArgEntry],
+        start: u64,
+        count: u64,
+        index: u64
+    ) -> |ext|::ExtensionWriteStatus
+        requires start <= evidence_args.length
+        requires count <= evidence_args.length - start
+        requires index <= count
+        terminates by count - index {
+        transition index >= count {
+            true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
+            false -> {
+                let entry: ProofOutputEvidenceArgEntry = evidence_args[start + index];
+                let p_res: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, cursor, entry.input_position);
+                let c_res: |ext|::ExtensionWriteStatus = match p_res.code == |ext|::EXT_OK {
+                    true -> |ext|::write_id_checked(out, p_res.next_pos, entry.callee_proposition),
+                    false -> p_res
+                };
+                let s_res: |ext|::ExtensionWriteStatus = match c_res.code == |ext|::EXT_OK {
+                    true -> |ext|::write_id_checked(out, c_res.next_pos, entry.source_id),
+                    false -> c_res
+                };
+                let i_res: |ext|::ExtensionWriteStatus = match s_res.code == |ext|::EXT_OK {
+                    true -> |ext|::write_id_checked(out, s_res.next_pos, entry.instantiated_proposition),
+                    false -> s_res
+                };
+                match i_res.code == |ext|::EXT_OK {
+                    true -> write_ev_arg_loop(out, i_res.next_pos, evidence_args, start, count, index + 1u64),
+                    false -> i_res
+                }
+            }
+        }
+    }
+
+    machine write_outputs(
+        out: @mutable [u8],
+        cursor: u64,
+        outputs: @[ProofOutputEntry],
+        start: u64,
+        count: u64,
+        payload_pool: @[u8]
+    ) -> |ext|::ExtensionWriteStatus {
+        match start <= outputs.length {
+            false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
+            true ->
+                match count <= outputs.length - start {
+                    false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
+                    true ->
+                        match count <= 4294967295u64 {
+                            false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_COUNT_OVERFLOW, next_pos: cursor },
+                            true -> {
+                                let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, cursor, count as u32);
+                                match hdr.code == |ext|::EXT_OK {
+                                    true -> write_output_loop(out, hdr.next_pos, outputs, start, count, 0u64, payload_pool),
+                                    false -> hdr
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine write_output_loop(
+        out: @mutable [u8],
+        cursor: u64,
+        outputs: @[ProofOutputEntry],
+        start: u64,
+        count: u64,
+        index: u64,
+        payload_pool: @[u8]
+    ) -> |ext|::ExtensionWriteStatus
+        requires start <= outputs.length
+        requires count <= outputs.length - start
+        requires index <= count
+        terminates by count - index {
+        transition index >= count {
+            true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
+            false -> {
+                let entry: ProofOutputEntry = outputs[start + index];
+                match (entry.output_position as u64) != index {
+                    true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_NON_CANONICAL_ORDER, next_pos: cursor },
+                    false -> {
+                        let op: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, cursor, entry.output_position);
+                        let fl: |ext|::ExtensionWriteStatus = match op.code == |ext|::EXT_OK {
+                            true -> |ext|::write_length_prefixed_bytes(out, op.next_pos, payload_pool, entry.output_field),
+                            false -> op
+                        };
+                        let cp: |ext|::ExtensionWriteStatus = match fl.code == |ext|::EXT_OK {
+                            true -> |ext|::write_id_checked(out, fl.next_pos, entry.callee_proposition),
+                            false -> fl
+                        };
+                        let co: |ext|::ExtensionWriteStatus = match cp.code == |ext|::EXT_OK {
+                            true -> |ext|::write_optional_id_checked(out, cp.next_pos, entry.has_callee_output, entry.callee_output_id),
+                            false -> cp
+                        };
+                        let ip: |ext|::ExtensionWriteStatus = match co.code == |ext|::EXT_OK {
+                            true -> |ext|::write_id_checked(out, co.next_pos, entry.instantiated_proposition),
+                            false -> co
+                        };
+                        let fw: |ext|::ExtensionWriteStatus = match ip.code == |ext|::EXT_OK {
+                            true -> |mid_proofs|::write_optional_u32(out, ip.next_pos, entry.has_forwarded, entry.forwarded_ordinal),
+                            false -> ip
+                        };
+                        let oi: |ext|::ExtensionWriteStatus = match fw.code == |ext|::EXT_OK {
+                            true -> |ext|::write_optional_id_checked(out, fw.next_pos, entry.has_output_id, entry.output_id),
+                            false -> fw
+                        };
+                        match oi.code == |ext|::EXT_OK {
+                            true -> write_output_loop(out, oi.next_pos, outputs, start, count, index + 1u64, payload_pool),
+                            false -> oi
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_rows(
+        out: @mutable [u8],
+        cursor: u64,
+        calls: @[ProofOutputCallEntry],
+        evidence_args: @[ProofOutputEvidenceArgEntry],
+        outputs: @[ProofOutputEntry],
+        payload_pool: @[u8],
+        index: u64,
+        prev_caller: u64,
+        prev_ordinal: u32
+    ) -> |ext|::ExtensionWriteStatus
+        requires index <= calls.length
+        terminates by calls.length - index {
+        transition index >= calls.length {
+            true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
+            false -> {
+                let entry: ProofOutputCallEntry = calls[index];
+                let ordered: bool8 = index == 0u64 || entry.caller_id > prev_caller || (entry.caller_id == prev_caller && entry.ordinal > prev_ordinal);
+                match !ordered {
+                    true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_NON_CANONICAL_ORDER, next_pos: cursor },
+                    false -> {
+                        let cid: |ext|::ExtensionWriteStatus = |ext|::write_id_checked(out, cursor, entry.caller_id);
+                        let ord: |ext|::ExtensionWriteStatus = match cid.code == |ext|::EXT_OK {
+                            true -> |ext|::write_u32_checked(out, cid.next_pos, entry.ordinal),
+                            false -> cid
+                        };
+                        let tgt: |ext|::ExtensionWriteStatus = match ord.code == |ext|::EXT_OK {
+                            true -> |ext|::write_u32_checked(out, ord.next_pos, entry.target_identity),
+                            false -> ord
+                        };
+                        let dsp: |ext|::ExtensionWriteStatus = match tgt.code == |ext|::EXT_OK {
+                            true -> write_opt_dispatch(out, tgt.next_pos, entry, payload_pool),
+                            false -> tgt
+                        };
+                        let rr: |ext|::ExtensionWriteStatus = match dsp.code == |ext|::EXT_OK {
+                            true -> write_opt_runtime_result(out, dsp.next_pos, entry),
+                            false -> dsp
+                        };
+                        let rc: |ext|::ExtensionWriteStatus = match rr.code == |ext|::EXT_OK {
+                            true -> write_opt_runtime_call(out, rr.next_pos, entry),
+                            false -> rr
+                        };
+                        let ea: |ext|::ExtensionWriteStatus = match rc.code == |ext|::EXT_OK {
+                            true -> write_ev_args(out, rc.next_pos, evidence_args, entry.evidence_arg_start, entry.evidence_arg_len),
+                            false -> rc
+                        };
+                        let ot: |ext|::ExtensionWriteStatus = match ea.code == |ext|::EXT_OK {
+                            true -> write_outputs(out, ea.next_pos, outputs, entry.output_start, entry.output_len, payload_pool),
+                            false -> ea
+                        };
+                        match ot.code == |ext|::EXT_OK {
+                            true -> write_rows(out, ot.next_pos, calls, evidence_args, outputs, payload_pool, index + 1u64, entry.caller_id, entry.ordinal),
+                            false -> ot
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_opt_dispatch(
+        out: @mutable [u8],
+        cursor: u64,
+        entry: ProofOutputCallEntry,
+        payload_pool: @[u8]
+    ) -> |ext|::ExtensionWriteStatus {
+        match entry.has_dispatch {
+            false -> |ext|::write_byte_checked(out, cursor, 0u8),
+            true -> {
+                let fl: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, cursor, 1u8);
+                let px: |ext|::ExtensionWriteStatus = match fl.code == |ext|::EXT_OK {
+                    true -> |mid_proofs|::write_fixed_raw_span(out, fl.next_pos, payload_pool, entry.dispatch_prefix_raw, 60u64),
+                    false -> fl
+                };
+                match px.code == |ext|::EXT_OK {
+                    true -> |ext|::write_id_checked(out, px.next_pos, entry.dispatch_realization),
+                    false -> px
+                }
+            }
+        }
+    }
+
+    machine write_opt_runtime_result(
+        out: @mutable [u8],
+        cursor: u64,
+        entry: ProofOutputCallEntry
+    ) -> |ext|::ExtensionWriteStatus {
+        match entry.has_runtime_result {
+            false -> |ext|::write_byte_checked(out, cursor, 0u8),
+            true -> {
+                let fl: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, cursor, 1u8);
+                match {
+                    fl.code != |ext|::EXT_OK -> fl,
+                    entry.runtime_result_tag == RUNTIME_RESULT_UNIT || entry.runtime_result_tag == RUNTIME_RESULT_NO_NORMAL ->
+                        |ext|::write_byte_checked(out, fl.next_pos, entry.runtime_result_tag),
+                    entry.runtime_result_tag == RUNTIME_RESULT_SCALAR -> {
+                        let tg: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, fl.next_pos, RUNTIME_RESULT_SCALAR);
+                        match tg.code == |ext|::EXT_OK {
+                            true -> |pre_thm|::write_scalar_type_checked(out, tg.next_pos, entry.runtime_result_scalar),
+                            false -> tg
+                        }
+                    },
+                    entry.runtime_result_tag == RUNTIME_RESULT_STRUCTURAL -> {
+                        let tg: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, fl.next_pos, RUNTIME_RESULT_STRUCTURAL);
+                        match tg.code == |ext|::EXT_OK {
+                            true -> |ext|::write_id_checked(out, tg.next_pos, entry.runtime_result_type_id),
+                            false -> tg
+                        }
+                    },
+                    _ -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_TAG, next_pos: fl.next_pos }
+                }
+            }
+        }
+    }
+
+    machine write_opt_runtime_call(
+        out: @mutable [u8],
+        cursor: u64,
+        entry: ProofOutputCallEntry
+    ) -> |ext|::ExtensionWriteStatus {
+        match entry.has_runtime_call {
+            false -> |ext|::write_byte_checked(out, cursor, 0u8),
+            true -> {
+                let fl: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, cursor, 1u8);
+                let st: |ext|::ExtensionWriteStatus = match fl.code == |ext|::EXT_OK {
+                    true -> write_invocation_site_checked(out, fl.next_pos, entry.runtime_call_site),
+                    false -> fl
+                };
+                match {
+                    st.code != |ext|::EXT_OK -> st,
+                    entry.runtime_call_target_tag == CALLABLE_TARGET_MACHINE -> {
+                        let tg: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, st.next_pos, CALLABLE_TARGET_MACHINE);
+                        match tg.code == |ext|::EXT_OK {
+                            true -> |ext|::write_id_checked(out, tg.next_pos, entry.runtime_call_target_id),
+                            false -> tg
+                        }
+                    },
+                    entry.runtime_call_target_tag == CALLABLE_TARGET_RUNTIME -> {
+                        let tg: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, st.next_pos, CALLABLE_TARGET_RUNTIME);
+                        let ct: |ext|::ExtensionWriteStatus = match tg.code == |ext|::EXT_OK {
+                            true -> |ext|::write_id_checked(out, tg.next_pos, entry.runtime_call_target_id),
+                            false -> tg
+                        };
+                        match ct.code == |ext|::EXT_OK {
+                            true -> |ext|::write_id_checked(out, ct.next_pos, entry.runtime_call_boundary_id),
+                            false -> ct
+                        }
+                    },
+                    _ -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_TAG, next_pos: st.next_pos }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Slot 10: `proof_recursive_components`
+// ============================================================================
+
+public machine encode_proof_recursive_components_section(
+    out: @mutable [u8],
+    offset: u64,
+    components: @[RecursiveComponentEntry],
+    rec_types: @[RecursiveTypeEntry],
+    rec_fields: @[RecursiveFieldEntry],
+    rec_members: @[RecursiveMemberEntry],
+    rec_edges: @[RecursiveEdgeEntry],
+    text_spans: @[|ext|::ExtensionByteSpan],
+    payload_pool: @[u8]
+) -> |ext|::ExtensionWriteStatus {
+    match components.length > 4294967295u64 {
+        true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_COUNT_OVERFLOW, next_pos: offset },
+        false -> {
+            let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, components.length as u32);
+            match hdr.code == |ext|::EXT_OK {
+                true -> write_rows(out, hdr.next_pos, components, rec_types, rec_fields, rec_members, rec_edges, text_spans, payload_pool, 0u64),
+                false -> hdr
+            }
+        }
+    }
+
+    machine write_fields(
+        out: @mutable [u8],
+        cursor: u64,
+        rec_fields: @[RecursiveFieldEntry],
+        start: u64,
+        count: u64
+    ) -> |ext|::ExtensionWriteStatus {
+        match start <= rec_fields.length {
+            false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
+            true ->
+                match count <= rec_fields.length - start {
+                    false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
+                    true ->
+                        match count <= 4294967295u64 {
+                            false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_COUNT_OVERFLOW, next_pos: cursor },
+                            true -> {
+                                let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, cursor, count as u32);
+                                match hdr.code == |ext|::EXT_OK {
+                                    true -> write_field_loop(out, hdr.next_pos, rec_fields, start, count, 0u64),
+                                    false -> hdr
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine write_field_loop(
+        out: @mutable [u8],
+        cursor: u64,
+        rec_fields: @[RecursiveFieldEntry],
+        start: u64,
+        count: u64,
+        index: u64
+    ) -> |ext|::ExtensionWriteStatus
+        requires start <= rec_fields.length
+        requires count <= rec_fields.length - start
+        requires index <= count
+        terminates by count - index {
+        transition index >= count {
+            true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
+            false -> {
+                let entry: RecursiveFieldEntry = rec_fields[start + index];
+                let a_res: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, cursor, entry.identity);
+                let b_res: |ext|::ExtensionWriteStatus = match a_res.code == |ext|::EXT_OK {
+                    true -> |ext|::write_u32_checked(out, a_res.next_pos, entry.type_identity),
+                    false -> a_res
+                };
+                match b_res.code == |ext|::EXT_OK {
+                    true -> write_field_loop(out, b_res.next_pos, rec_fields, start, count, index + 1u64),
+                    false -> b_res
+                }
+            }
+        }
+    }
+
+    machine write_types(
+        out: @mutable [u8],
+        cursor: u64,
+        rec_types: @[RecursiveTypeEntry],
+        rec_fields: @[RecursiveFieldEntry],
+        start: u64,
+        count: u64
+    ) -> |ext|::ExtensionWriteStatus {
+        match start <= rec_types.length {
+            false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
+            true ->
+                match count <= rec_types.length - start {
+                    false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
+                    true ->
+                        match count <= 4294967295u64 {
+                            false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_COUNT_OVERFLOW, next_pos: cursor },
+                            true -> {
+                                let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, cursor, count as u32);
+                                match hdr.code == |ext|::EXT_OK {
+                                    true -> write_type_loop(out, hdr.next_pos, rec_types, rec_fields, start, count, 0u64),
+                                    false -> hdr
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine write_type_loop(
+        out: @mutable [u8],
+        cursor: u64,
+        rec_types: @[RecursiveTypeEntry],
+        rec_fields: @[RecursiveFieldEntry],
+        start: u64,
+        count: u64,
+        index: u64
+    ) -> |ext|::ExtensionWriteStatus
+        requires start <= rec_types.length
+        requires count <= rec_types.length - start
+        requires index <= count
+        terminates by count - index {
+        transition index >= count {
+            true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
+            false -> {
+                let entry: RecursiveTypeEntry = rec_types[start + index];
+                let tid: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, cursor, entry.type_identity);
+                let fld: |ext|::ExtensionWriteStatus = match tid.code == |ext|::EXT_OK {
+                    true -> write_fields(out, tid.next_pos, rec_fields, entry.field_start, entry.field_len),
+                    false -> tid
+                };
+                match fld.code == |ext|::EXT_OK {
+                    true -> write_type_loop(out, fld.next_pos, rec_types, rec_fields, start, count, index + 1u64),
+                    false -> fld
+                }
+            }
+        }
+    }
+
+    machine write_members(
+        out: @mutable [u8],
+        cursor: u64,
+        rec_members: @[RecursiveMemberEntry],
+        start: u64,
+        count: u64
+    ) -> |ext|::ExtensionWriteStatus {
+        match start <= rec_members.length {
+            false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
+            true ->
+                match count <= rec_members.length - start {
+                    false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
+                    true ->
+                        match count <= 4294967295u64 {
+                            false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_COUNT_OVERFLOW, next_pos: cursor },
+                            true -> {
+                                let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, cursor, count as u32);
+                                match hdr.code == |ext|::EXT_OK {
+                                    true -> write_member_loop(out, hdr.next_pos, rec_members, start, count, 0u64),
+                                    false -> hdr
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine write_member_loop(
+        out: @mutable [u8],
+        cursor: u64,
+        rec_members: @[RecursiveMemberEntry],
+        start: u64,
+        count: u64,
+        index: u64
+    ) -> |ext|::ExtensionWriteStatus
+        requires start <= rec_members.length
+        requires count <= rec_members.length - start
+        requires index <= count
+        terminates by count - index {
+        transition index >= count {
+            true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
+            false -> {
+                let entry: RecursiveMemberEntry = rec_members[start + index];
+                let cid: |ext|::ExtensionWriteStatus = |ext|::write_id_checked(out, cursor, entry.contract_id);
+                let i1: |ext|::ExtensionWriteStatus = match cid.code == |ext|::EXT_OK {
+                    true -> |ext|::write_u32_checked(out, cid.next_pos, entry.first_index),
+                    false -> cid
+                };
+                let i2: |ext|::ExtensionWriteStatus = match i1.code == |ext|::EXT_OK {
+                    true -> |ext|::write_u32_checked(out, i1.next_pos, entry.second_index),
+                    false -> i1
+                };
+                match i2.code == |ext|::EXT_OK {
+                    true -> write_member_loop(out, i2.next_pos, rec_members, start, count, index + 1u64),
+                    false -> i2
+                }
+            }
+        }
+    }
+
+    machine write_edges(
+        out: @mutable [u8],
+        cursor: u64,
+        rec_edges: @[RecursiveEdgeEntry],
+        start: u64,
+        count: u64,
+        text_spans: @[|ext|::ExtensionByteSpan],
+        payload_pool: @[u8]
+    ) -> |ext|::ExtensionWriteStatus {
+        match start <= rec_edges.length {
+            false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
+            true ->
+                match count <= rec_edges.length - start {
+                    false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
+                    true ->
+                        match count <= 4294967295u64 {
+                            false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_COUNT_OVERFLOW, next_pos: cursor },
+                            true -> {
+                                let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, cursor, count as u32);
+                                match hdr.code == |ext|::EXT_OK {
+                                    true -> write_edge_loop(out, hdr.next_pos, rec_edges, start, count, 0u64, text_spans, payload_pool),
+                                    false -> hdr
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine write_edge_loop(
+        out: @mutable [u8],
+        cursor: u64,
+        rec_edges: @[RecursiveEdgeEntry],
+        start: u64,
+        count: u64,
+        index: u64,
+        text_spans: @[|ext|::ExtensionByteSpan],
+        payload_pool: @[u8]
+    ) -> |ext|::ExtensionWriteStatus
+        requires start <= rec_edges.length
+        requires count <= rec_edges.length - start
+        requires index <= count
+        terminates by count - index {
+        transition index >= count {
+            true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
+            false -> {
+                let entry: RecursiveEdgeEntry = rec_edges[start + index];
+                let cr: |ext|::ExtensionWriteStatus = |ext|::write_id_checked(out, cursor, entry.caller_id);
+                let ce: |ext|::ExtensionWriteStatus = match cr.code == |ext|::EXT_OK {
+                    true -> |ext|::write_id_checked(out, cr.next_pos, entry.callee_id),
+                    false -> cr
+                };
+                let st: |ext|::ExtensionWriteStatus = match {
+                    ce.code != |ext|::EXT_OK -> ce,
+                    entry.site_tag == REC_SITE_STATEMENT -> {
+                        let tg: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, ce.next_pos, REC_SITE_STATEMENT);
+                        match tg.code == |ext|::EXT_OK {
+                            true -> |mid_proofs|::write_fixed_raw_span(out, tg.next_pos, payload_pool, entry.site_bytes, 12u64),
+                            false -> tg
+                        }
+                    },
+                    entry.site_tag == REC_SITE_EXPRESSION -> {
+                        let tg: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, ce.next_pos, REC_SITE_EXPRESSION);
+                        match tg.code == |ext|::EXT_OK {
+                            true -> |mid_proofs|::write_fixed_raw_span(out, tg.next_pos, payload_pool, entry.site_bytes, 20u64),
+                            false -> tg
+                        }
+                    },
+                    entry.site_tag == REC_SITE_TRANSITION -> {
+                        match entry.lane_tag != REC_LANE_TARGET && entry.lane_tag != REC_LANE_CONTINUATION {
+                            true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_TAG, next_pos: ce.next_pos },
+                            false -> {
+                                let tg: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, ce.next_pos, REC_SITE_TRANSITION);
+                                let bd: |ext|::ExtensionWriteStatus = match tg.code == |ext|::EXT_OK {
+                                    true -> |mid_proofs|::write_fixed_raw_span(out, tg.next_pos, payload_pool, entry.site_bytes, 12u64),
+                                    false -> tg
+                                };
+                                match bd.code == |ext|::EXT_OK {
+                                    true -> |ext|::write_byte_checked(out, bd.next_pos, entry.lane_tag),
+                                    false -> bd
+                                }
+                            }
+                        }
+                    },
+                    _ -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_TAG, next_pos: ce.next_pos }
+                };
+                let pt: |ext|::ExtensionWriteStatus = match st.code == |ext|::EXT_OK {
+                    true -> |mid_proofs|::write_string_span_list(out, st.next_pos, text_spans, entry.path_text_start, entry.path_text_len, payload_pool),
+                    false -> st
+                };
+                match pt.code == |ext|::EXT_OK {
+                    true -> write_edge_loop(out, pt.next_pos, rec_edges, start, count, index + 1u64, text_spans, payload_pool),
+                    false -> pt
+                }
+            }
+        }
+    }
+
+    machine write_rows(
+        out: @mutable [u8],
+        cursor: u64,
+        components: @[RecursiveComponentEntry],
+        rec_types: @[RecursiveTypeEntry],
+        rec_fields: @[RecursiveFieldEntry],
+        rec_members: @[RecursiveMemberEntry],
+        rec_edges: @[RecursiveEdgeEntry],
+        text_spans: @[|ext|::ExtensionByteSpan],
+        payload_pool: @[u8],
+        index: u64
+    ) -> |ext|::ExtensionWriteStatus
+        requires index <= components.length
+        terminates by components.length - index {
+        transition index >= components.length {
+            true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
+            false -> {
+                let entry: RecursiveComponentEntry = components[index];
+                match entry.ranking_tag != RANKING_SUBTERM && entry.ranking_tag != RANKING_SUBTERM_CYCLES {
+                    true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_TAG, next_pos: cursor },
+                    false -> {
+                        let rk: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, cursor, entry.ranking_tag);
+                        let ri: |ext|::ExtensionWriteStatus = match rk.code == |ext|::EXT_OK {
+                            true -> |ext|::write_u32_checked(out, rk.next_pos, entry.rank_type_identity),
+                            false -> rk
+                        };
+                        let ty: |ext|::ExtensionWriteStatus = match ri.code == |ext|::EXT_OK {
+                            true -> write_types(out, ri.next_pos, rec_types, rec_fields, entry.type_start, entry.type_len),
+                            false -> ri
+                        };
+                        let mb: |ext|::ExtensionWriteStatus = match ty.code == |ext|::EXT_OK {
+                            true -> write_members(out, ty.next_pos, rec_members, entry.member_start, entry.member_len),
+                            false -> ty
+                        };
+                        let ed: |ext|::ExtensionWriteStatus = match mb.code == |ext|::EXT_OK {
+                            true -> write_edges(out, mb.next_pos, rec_edges, entry.edge_start, entry.edge_len, text_spans, payload_pool),
+                            false -> mb
+                        };
+                        match ed.code == |ext|::EXT_OK {
+                            true ->
+                                write_rows(out, ed.next_pos, components, rec_types, rec_fields, rec_members, rec_edges, text_spans, payload_pool, index + 1u64),
+                            false -> ed
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Slot 11: `closed_conformance_applications`
+// ============================================================================
+
+public machine encode_closed_conformance_applications_section(
+    out: @mutable [u8],
+    offset: u64,
+    applications: @[ClosedConformanceAppEntry],
+    telescopes: @[ConformanceTelescopeEntry],
+    callables: @[ConformanceCallableEntry],
+    schemas: @[ConformanceSchemaEntry],
+    tuples: @[ConformanceTupleSlice],
+    tuple_u32s: @[u32],
+    static_apps: @[ConformanceStaticAppEntry],
+    reach_args: @[ConformanceReachArgEntry],
+    table_rows: @[ConformanceTableRowEntry],
+    text_spans: @[|ext|::ExtensionByteSpan],
+    payload_pool: @[u8]
+) -> |ext|::ExtensionWriteStatus {
+    match applications.length > 4294967295u64 {
+        true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_COUNT_OVERFLOW, next_pos: offset },
+        false -> {
+            let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, applications.length as u32);
+            match hdr.code == |ext|::EXT_OK {
+                true ->
+                    write_apps(
+                        out,
+                        hdr.next_pos,
+                        applications,
+                        telescopes,
+                        callables,
+                        schemas,
+                        tuples,
+                        tuple_u32s,
+                        static_apps,
+                        reach_args,
+                        table_rows,
+                        text_spans,
+                        payload_pool,
+                        0u64,
+                        0u64,
+                        0u32,
+                        0u64
+                    ),
+                false -> hdr
+            }
+        }
+    }
+
+    machine write_u32_slice(
+        out: @mutable [u8],
+        cursor: u64,
+        values: @[u32],
+        start: u64,
+        count: u64
+    ) -> |ext|::ExtensionWriteStatus {
+        match start <= values.length {
+            false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
+            true ->
+                match count <= values.length - start {
+                    false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
+                    true ->
+                        match count <= 4294967295u64 {
+                            false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_COUNT_OVERFLOW, next_pos: cursor },
+                            true -> {
+                                let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, cursor, count as u32);
+                                match hdr.code == |ext|::EXT_OK {
+                                    true -> write_u32_loop(out, hdr.next_pos, values, start, count, 0u64),
+                                    false -> hdr
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine write_u32_loop(
+        out: @mutable [u8],
+        cursor: u64,
+        values: @[u32],
+        start: u64,
+        count: u64,
+        index: u64
+    ) -> |ext|::ExtensionWriteStatus
+        requires start <= values.length
+        requires count <= values.length - start
+        requires index <= count
+        terminates by count - index {
+        transition index >= count {
+            true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
+            false -> {
+                let res: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, cursor, values[start + index]);
+                match res.code == |ext|::EXT_OK {
+                    true -> write_u32_loop(out, res.next_pos, values, start, count, index + 1u64),
+                    false -> res
+                }
+            }
+        }
+    }
+
+    machine write_target_callable(
+        out: @mutable [u8],
+        cursor: u64,
+        tag: u8,
+        target_id: u64
+    ) -> |ext|::ExtensionWriteStatus {
+        match tag == 1u8 || tag == 2u8 {
+            false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_TAG, next_pos: cursor },
+            true -> {
+                let tg: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, cursor, tag);
+                match tg.code == |ext|::EXT_OK {
+                    true -> |ext|::write_id_checked(out, tg.next_pos, target_id),
+                    false -> tg
+                }
+            }
+        }
+    }
+
+    machine write_telescopes(
+        out: @mutable [u8],
+        cursor: u64,
+        telescopes: @[ConformanceTelescopeEntry],
+        start: u64,
+        count: u64,
+        payload_pool: @[u8]
+    ) -> |ext|::ExtensionWriteStatus {
+        match start <= telescopes.length {
+            false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
+            true ->
+                match count <= telescopes.length - start {
+                    false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
+                    true ->
+                        match count <= 4294967295u64 {
+                            false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_COUNT_OVERFLOW, next_pos: cursor },
+                            true -> {
+                                let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, cursor, count as u32);
+                                match hdr.code == |ext|::EXT_OK {
+                                    true -> write_tel_loop(out, hdr.next_pos, telescopes, start, count, 0u64, payload_pool),
+                                    false -> hdr
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine write_tel_loop(
+        out: @mutable [u8],
+        cursor: u64,
+        telescopes: @[ConformanceTelescopeEntry],
+        start: u64,
+        count: u64,
+        index: u64,
+        payload_pool: @[u8]
+    ) -> |ext|::ExtensionWriteStatus
+        requires start <= telescopes.length
+        requires count <= telescopes.length - start
+        requires index <= count
+        terminates by count - index {
+        transition index >= count {
+            true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
+            false -> {
+                let entry: ConformanceTelescopeEntry = telescopes[start + index];
+                match entry.kind_tag < CONF_PARAM_LIFETIME || entry.kind_tag > CONF_PARAM_MACHINE {
+                    true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_TAG, next_pos: cursor },
+                    false -> {
+                        let p_res: |ext|::ExtensionWriteStatus = |ext|::write_length_prefixed_bytes(out, cursor, payload_pool, entry.parameter_text);
+                        let k_res: |ext|::ExtensionWriteStatus = match p_res.code == |ext|::EXT_OK {
+                            true -> |ext|::write_byte_checked(out, p_res.next_pos, entry.kind_tag),
+                            false -> p_res
+                        };
+                        let a_res: |ext|::ExtensionWriteStatus = match k_res.code == |ext|::EXT_OK {
+                            true -> |ext|::write_length_prefixed_bytes(out, k_res.next_pos, payload_pool, entry.argument_text),
+                            false -> k_res
+                        };
+                        match a_res.code == |ext|::EXT_OK {
+                            true -> write_tel_loop(out, a_res.next_pos, telescopes, start, count, index + 1u64, payload_pool),
+                            false -> a_res
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_callables(
+        out: @mutable [u8],
+        cursor: u64,
+        callables: @[ConformanceCallableEntry],
+        start: u64,
+        count: u64
+    ) -> |ext|::ExtensionWriteStatus {
+        match start <= callables.length {
+            false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
+            true ->
+                match count <= callables.length - start {
+                    false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
+                    true ->
+                        match count <= 4294967295u64 {
+                            false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_COUNT_OVERFLOW, next_pos: cursor },
+                            true -> {
+                                let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, cursor, count as u32);
+                                match hdr.code == |ext|::EXT_OK {
+                                    true -> write_call_loop(out, hdr.next_pos, callables, start, count, 0u64),
+                                    false -> hdr
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine write_call_loop(
+        out: @mutable [u8],
+        cursor: u64,
+        callables: @[ConformanceCallableEntry],
+        start: u64,
+        count: u64,
+        index: u64
+    ) -> |ext|::ExtensionWriteStatus
+        requires start <= callables.length
+        requires count <= callables.length - start
+        requires index <= count
+        terminates by count - index {
+        transition index >= count {
+            true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
+            false -> {
+                let entry: ConformanceCallableEntry = callables[start + index];
+                let si: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, cursor, entry.source_identity);
+                let tc: |ext|::ExtensionWriteStatus = match si.code == |ext|::EXT_OK {
+                    true -> write_target_callable(out, si.next_pos, entry.target_tag, entry.target_id),
+                    false -> si
+                };
+                let rs: |ext|::ExtensionWriteStatus = match {
+                    tc.code != |ext|::EXT_OK -> tc,
+                    entry.result_tag == CONF_RESULT_UNIT -> |ext|::write_byte_checked(out, tc.next_pos, CONF_RESULT_UNIT),
+                    entry.result_tag == CONF_RESULT_SCALAR -> {
+                        let tg: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, tc.next_pos, CONF_RESULT_SCALAR);
+                        match tg.code == |ext|::EXT_OK {
+                            true -> |pre_thm|::write_scalar_type_checked(out, tg.next_pos, entry.result_scalar),
+                            false -> tg
+                        }
+                    },
+                    entry.result_tag == CONF_RESULT_STRUCTURAL -> {
+                        let tg: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, tc.next_pos, CONF_RESULT_STRUCTURAL);
+                        match tg.code == |ext|::EXT_OK {
+                            true -> |ext|::write_id_checked(out, tg.next_pos, entry.result_type_id),
+                            false -> tg
+                        }
+                    },
+                    _ -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_TAG, next_pos: tc.next_pos }
+                };
+                match rs.code == |ext|::EXT_OK {
+                    true -> write_call_loop(out, rs.next_pos, callables, start, count, index + 1u64),
+                    false -> rs
+                }
+            }
+        }
+    }
+
+    machine write_schemas(
+        out: @mutable [u8],
+        cursor: u64,
+        schemas: @[ConformanceSchemaEntry],
+        tuples: @[ConformanceTupleSlice],
+        tuple_u32s: @[u32],
+        start: u64,
+        count: u64,
+        payload_pool: @[u8]
+    ) -> |ext|::ExtensionWriteStatus {
+        match start <= schemas.length {
+            false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
+            true ->
+                match count <= schemas.length - start {
+                    false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
+                    true ->
+                        match count <= 4294967295u64 {
+                            false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_COUNT_OVERFLOW, next_pos: cursor },
+                            true -> {
+                                let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, cursor, count as u32);
+                                match hdr.code == |ext|::EXT_OK {
+                                    true -> write_schema_loop(out, hdr.next_pos, schemas, tuples, tuple_u32s, start, count, 0u64, payload_pool),
+                                    false -> hdr
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine write_opt_tuples(
+        out: @mutable [u8],
+        cursor: u64,
+        present: bool8,
+        tuples: @[ConformanceTupleSlice],
+        tuple_u32s: @[u32],
+        start: u64,
+        count: u64
+    ) -> |ext|::ExtensionWriteStatus {
+        match present {
+            false -> |ext|::write_byte_checked(out, cursor, 0u8),
+            true ->
+                match start <= tuples.length {
+                    false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
+                    true ->
+                        match count <= tuples.length - start {
+                            false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
+                            true ->
+                                match count <= 4294967295u64 {
+                                    false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_COUNT_OVERFLOW, next_pos: cursor },
+                                    true -> {
+                                        let fl: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, cursor, 1u8);
+                                        let hdr: |ext|::ExtensionWriteStatus = match fl.code == |ext|::EXT_OK {
+                                            true -> |ext|::write_u32_checked(out, fl.next_pos, count as u32),
+                                            false -> fl
+                                        };
+                                        match hdr.code == |ext|::EXT_OK {
+                                            true -> write_tuple_loop(out, hdr.next_pos, tuples, tuple_u32s, start, count, 0u64),
+                                            false -> hdr
+                                        }
+                                    }
+                                }
+                        }
+                }
+        }
+    }
+
+    machine write_tuple_loop(
+        out: @mutable [u8],
+        cursor: u64,
+        tuples: @[ConformanceTupleSlice],
+        tuple_u32s: @[u32],
+        start: u64,
+        count: u64,
+        index: u64
+    ) -> |ext|::ExtensionWriteStatus
+        requires start <= tuples.length
+        requires count <= tuples.length - start
+        requires index <= count
+        terminates by count - index {
+        transition index >= count {
+            true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
+            false -> {
+                let slice_spec: ConformanceTupleSlice = tuples[start + index];
+                let res: |ext|::ExtensionWriteStatus = write_u32_slice(out, cursor, tuple_u32s, slice_spec.start, slice_spec.len);
+                match res.code == |ext|::EXT_OK {
+                    true -> write_tuple_loop(out, res.next_pos, tuples, tuple_u32s, start, count, index + 1u64),
+                    false -> res
+                }
+            }
+        }
+    }
+
+    machine write_schema_loop(
+        out: @mutable [u8],
+        cursor: u64,
+        schemas: @[ConformanceSchemaEntry],
+        tuples: @[ConformanceTupleSlice],
+        tuple_u32s: @[u32],
+        start: u64,
+        count: u64,
+        index: u64,
+        payload_pool: @[u8]
+    ) -> |ext|::ExtensionWriteStatus
+        requires start <= schemas.length
+        requires count <= schemas.length - start
+        requires index <= count
+        terminates by count - index {
+        transition index >= count {
+            true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
+            false -> {
+                let entry: ConformanceSchemaEntry = schemas[start + index];
+                match entry.kind_tag < CONF_SCHEMA_NONGENERIC || entry.kind_tag > CONF_SCHEMA_OPEN {
+                    true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_TAG, next_pos: cursor },
+                    false -> {
+                        let r0: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, cursor, entry.requirement_declaration);
+                        let r1: |ext|::ExtensionWriteStatus = match r0.code == |ext|::EXT_OK {
+                            true -> |ext|::write_u32_checked(out, r0.next_pos, entry.declaring_trait_identity),
+                            false -> r0
+                        };
+                        let r2: |ext|::ExtensionWriteStatus = match r1.code == |ext|::EXT_OK {
+                            true -> |ext|::write_u32_checked(out, r1.next_pos, entry.public_requirement_identity),
+                            false -> r1
+                        };
+                        let r3: |ext|::ExtensionWriteStatus = match r2.code == |ext|::EXT_OK {
+                            true -> |ext|::write_u32_checked(out, r2.next_pos, entry.requirement_identity),
+                            false -> r2
+                        };
+                        let r4: |ext|::ExtensionWriteStatus = match r3.code == |ext|::EXT_OK {
+                            true -> |ext|::write_u32_checked(out, r3.next_pos, entry.realization_identity),
+                            false -> r3
+                        };
+                        let df: |ext|::ExtensionWriteStatus = match r4.code == |ext|::EXT_OK {
+                            true -> |ext|::write_length_prefixed_bytes(out, r4.next_pos, payload_pool, entry.definition_bytes),
+                            false -> r4
+                        };
+                        let kd: |ext|::ExtensionWriteStatus = match df.code == |ext|::EXT_OK {
+                            true -> |ext|::write_byte_checked(out, df.next_pos, entry.kind_tag),
+                            false -> df
+                        };
+                        let lp: |ext|::ExtensionWriteStatus = match kd.code == |ext|::EXT_OK {
+                            true -> |ext|::write_u32_checked(out, kd.next_pos, entry.lifetime_param_count),
+                            false -> kd
+                        };
+                        let pk: |ext|::ExtensionWriteStatus = match lp.code == |ext|::EXT_OK {
+                            true -> |ext|::write_length_prefixed_bytes(out, lp.next_pos, payload_pool, entry.param_kinds_bytes),
+                            false -> lp
+                        };
+                        let ft: |ext|::ExtensionWriteStatus = match pk.code == |ext|::EXT_OK {
+                            true -> write_opt_tuples(out, pk.next_pos, entry.has_finite_tuples, tuples, tuple_u32s, entry.tuple_start, entry.tuple_len),
+                            false -> pk
+                        };
+                        match ft.code == |ext|::EXT_OK {
+                            true -> write_schema_loop(out, ft.next_pos, schemas, tuples, tuple_u32s, start, count, index + 1u64, payload_pool),
+                            false -> ft
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine write_reach_args(
+        out: @mutable [u8],
+        cursor: u64,
+        reach_args: @[ConformanceReachArgEntry],
+        start: u64,
+        count: u64,
+        payload_pool: @[u8]
+    ) -> |ext|::ExtensionWriteStatus {
+        match start <= reach_args.length {
+            false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
+            true ->
+                match count <= reach_args.length - start {
+                    false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
+                    true ->
+                        match count <= 4294967295u64 {
+                            false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_COUNT_OVERFLOW, next_pos: cursor },
+                            true -> {
+                                let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, cursor, count as u32);
+                                match hdr.code == |ext|::EXT_OK {
+                                    true -> write_reach_loop(out, hdr.next_pos, reach_args, start, count, 0u64, payload_pool),
+                                    false -> hdr
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine write_reach_loop(
+        out: @mutable [u8],
+        cursor: u64,
+        reach_args: @[ConformanceReachArgEntry],
+        start: u64,
+        count: u64,
+        index: u64,
+        payload_pool: @[u8]
+    ) -> |ext|::ExtensionWriteStatus
+        requires start <= reach_args.length
+        requires count <= reach_args.length - start
+        requires index <= count
+        terminates by count - index {
+        transition index >= count {
+            true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
+            false -> {
+                let entry: ConformanceReachArgEntry = reach_args[start + index];
+                let res: |ext|::ExtensionWriteStatus = match {
+                    entry.tag == REACH_ARG_TYPE || entry.tag == REACH_ARG_CONST || entry.tag == REACH_ARG_PROPOSITION -> {
+                        let tg: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, cursor, entry.tag);
+                        match tg.code == |ext|::EXT_OK {
+                            true -> |ext|::write_u32_checked(out, tg.next_pos, entry.simple_identity),
+                            false -> tg
+                        }
+                    },
+                    entry.tag == REACH_ARG_MACHINE -> {
+                        let tg: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, cursor, REACH_ARG_MACHINE);
+                        match tg.code == |ext|::EXT_OK {
+                            true -> |mid_proofs|::write_fixed_raw_span(out, tg.next_pos, payload_pool, entry.payload_raw, 36u64),
+                            false -> tg
+                        }
+                    },
+                    entry.tag == REACH_ARG_CONFORMANCE -> {
+                        let tg: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, cursor, REACH_ARG_CONFORMANCE);
+                        match tg.code == |ext|::EXT_OK {
+                            true -> |mid_proofs|::write_fixed_raw_span(out, tg.next_pos, payload_pool, entry.payload_raw, 8u64),
+                            false -> tg
+                        }
+                    },
+                    _ -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_TAG, next_pos: cursor }
+                };
+                match res.code == |ext|::EXT_OK {
+                    true -> write_reach_loop(out, res.next_pos, reach_args, start, count, index + 1u64, payload_pool),
+                    false -> res
+                }
+            }
+        }
+    }
+
+    machine write_static_apps(
+        out: @mutable [u8],
+        cursor: u64,
+        static_apps: @[ConformanceStaticAppEntry],
+        reach_args: @[ConformanceReachArgEntry],
+        start: u64,
+        count: u64,
+        payload_pool: @[u8]
+    ) -> |ext|::ExtensionWriteStatus {
+        match start <= static_apps.length {
+            false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
+            true ->
+                match count <= static_apps.length - start {
+                    false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
+                    true ->
+                        match count <= 4294967295u64 {
+                            false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_COUNT_OVERFLOW, next_pos: cursor },
+                            true -> {
+                                let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, cursor, count as u32);
+                                match hdr.code == |ext|::EXT_OK {
+                                    true -> write_static_loop(out, hdr.next_pos, static_apps, reach_args, start, count, 0u64, payload_pool),
+                                    false -> hdr
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine write_static_loop(
+        out: @mutable [u8],
+        cursor: u64,
+        static_apps: @[ConformanceStaticAppEntry],
+        reach_args: @[ConformanceReachArgEntry],
+        start: u64,
+        count: u64,
+        index: u64,
+        payload_pool: @[u8]
+    ) -> |ext|::ExtensionWriteStatus
+        requires start <= static_apps.length
+        requires count <= static_apps.length - start
+        requires index <= count
+        terminates by count - index {
+        transition index >= count {
+            true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
+            false -> {
+                let entry: ConformanceStaticAppEntry = static_apps[start + index];
+                let r0: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, cursor, entry.public_requirement_identity);
+                let r1: |ext|::ExtensionWriteStatus = match r0.code == |ext|::EXT_OK {
+                    true -> |ext|::write_u32_checked(out, r0.next_pos, entry.realization_identity),
+                    false -> r0
+                };
+                let r2: |ext|::ExtensionWriteStatus = match r1.code == |ext|::EXT_OK {
+                    true -> |ext|::write_u32_checked(out, r1.next_pos, entry.source_callable_identity),
+                    false -> r1
+                };
+                let tc: |ext|::ExtensionWriteStatus = match r2.code == |ext|::EXT_OK {
+                    true -> write_target_callable(out, r2.next_pos, entry.target_tag, entry.target_id),
+                    false -> r2
+                };
+                let cm: |ext|::ExtensionWriteStatus = match {
+                    tc.code != |ext|::EXT_OK -> tc,
+                    !entry.has_commitment -> |ext|::write_byte_checked(out, tc.next_pos, 0u8),
+                    _ -> {
+                        let fl: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, tc.next_pos, 1u8);
+                        match fl.code == |ext|::EXT_OK {
+                            true -> |ext|::write_digest32(out, fl.next_pos, entry.commitment),
+                            false -> fl
+                        }
+                    }
+                };
+                let ra: |ext|::ExtensionWriteStatus = match cm.code == |ext|::EXT_OK {
+                    true -> write_reach_args(out, cm.next_pos, reach_args, entry.reach_arg_start, entry.reach_arg_len, payload_pool),
+                    false -> cm
+                };
+                match ra.code == |ext|::EXT_OK {
+                    true -> write_static_loop(out, ra.next_pos, static_apps, reach_args, start, count, index + 1u64, payload_pool),
+                    false -> ra
+                }
+            }
+        }
+    }
+
+    machine write_table_rows(
+        out: @mutable [u8],
+        cursor: u64,
+        table_rows: @[ConformanceTableRowEntry],
+        tuple_u32s: @[u32],
+        start: u64,
+        count: u64
+    ) -> |ext|::ExtensionWriteStatus {
+        match start <= table_rows.length {
+            false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
+            true ->
+                match count <= table_rows.length - start {
+                    false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
+                    true ->
+                        match count <= 4294967295u64 {
+                            false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_COUNT_OVERFLOW, next_pos: cursor },
+                            true -> {
+                                let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, cursor, count as u32);
+                                match hdr.code == |ext|::EXT_OK {
+                                    true -> write_table_row_loop(out, hdr.next_pos, table_rows, tuple_u32s, start, count, 0u64),
+                                    false -> hdr
+                                }
+                            }
+                        }
+                }
+        }
+    }
+
+    machine write_table_row_loop(
+        out: @mutable [u8],
+        cursor: u64,
+        table_rows: @[ConformanceTableRowEntry],
+        tuple_u32s: @[u32],
+        start: u64,
+        count: u64,
+        index: u64
+    ) -> |ext|::ExtensionWriteStatus
+        requires start <= table_rows.length
+        requires count <= table_rows.length - start
+        requires index <= count
+        terminates by count - index {
+        transition index >= count {
+            true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
+            false -> {
+                let entry: ConformanceTableRowEntry = table_rows[start + index];
+                let r0: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, cursor, entry.requirement_declaration);
+                let r1: |ext|::ExtensionWriteStatus = match r0.code == |ext|::EXT_OK {
+                    true -> |ext|::write_u32_checked(out, r0.next_pos, entry.declaring_trait_identity),
+                    false -> r0
+                };
+                let r2: |ext|::ExtensionWriteStatus = match r1.code == |ext|::EXT_OK {
+                    true -> |ext|::write_u32_checked(out, r1.next_pos, entry.public_requirement_identity),
+                    false -> r1
+                };
+                let fm: |ext|::ExtensionWriteStatus = match r2.code == |ext|::EXT_OK {
+                    true -> write_u32_slice(out, r2.next_pos, tuple_u32s, entry.family_start, entry.family_len),
+                    false -> r2
+                };
+                let r3: |ext|::ExtensionWriteStatus = match fm.code == |ext|::EXT_OK {
+                    true -> |ext|::write_u32_checked(out, fm.next_pos, entry.requirement_identity),
+                    false -> fm
+                };
+                let r4: |ext|::ExtensionWriteStatus = match r3.code == |ext|::EXT_OK {
+                    true -> |ext|::write_u32_checked(out, r3.next_pos, entry.realization_identity),
+                    false -> r3
+                };
+                let ci: |ext|::ExtensionWriteStatus = match r4.code == |ext|::EXT_OK {
+                    true -> |mid_proofs|::write_optional_u32(out, r4.next_pos, entry.has_callable_identity, entry.callable_identity),
+                    false -> r4
+                };
+                match ci.code == |ext|::EXT_OK {
+                    true -> write_table_row_loop(out, ci.next_pos, table_rows, tuple_u32s, start, count, index + 1u64),
+                    false -> ci
+                }
+            }
+        }
+    }
+
+    machine write_apps(
+        out: @mutable [u8],
+        cursor: u64,
+        applications: @[ClosedConformanceAppEntry],
+        telescopes: @[ConformanceTelescopeEntry],
+        callables: @[ConformanceCallableEntry],
+        schemas: @[ConformanceSchemaEntry],
+        tuples: @[ConformanceTupleSlice],
+        tuple_u32s: @[u32],
+        static_apps: @[ConformanceStaticAppEntry],
+        reach_args: @[ConformanceReachArgEntry],
+        table_rows: @[ConformanceTableRowEntry],
+        text_spans: @[|ext|::ExtensionByteSpan],
+        payload_pool: @[u8],
+        index: u64,
+        prev_owner: u64,
+        prev_decl: u32,
+        prev_fp: u64
+    ) -> |ext|::ExtensionWriteStatus
+        requires index <= applications.length
+        terminates by applications.length - index {
+        transition index >= applications.length {
+            true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
+            false -> {
+                let entry: ClosedConformanceAppEntry = applications[index];
+                let tie_ok: bool8 = entry.owner != prev_owner || entry.declaration_identity != prev_decl || entry.report_fingerprint > prev_fp;
+                let order_ok: bool8 = index == 0u64 || (entry.owner >= prev_owner && tie_ok);
+                match !order_ok {
+                    true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_NON_CANONICAL_ORDER, next_pos: cursor },
+                    false -> {
+                        let own: |ext|::ExtensionWriteStatus = |ext|::write_id_checked(out, cursor, entry.owner);
+                        let dcl: |ext|::ExtensionWriteStatus = match own.code == |ext|::EXT_OK {
+                            true -> |ext|::write_u32_checked(out, own.next_pos, entry.declaration_identity),
+                            false -> own
+                        };
+                        let tel: |ext|::ExtensionWriteStatus = match dcl.code == |ext|::EXT_OK {
+                            true -> write_telescopes(out, dcl.next_pos, telescopes, entry.telescope_start, entry.telescope_len, payload_pool),
+                            false -> dcl
+                        };
+                        let trt: |ext|::ExtensionWriteStatus = match tel.code == |ext|::EXT_OK {
+                            true -> |ext|::write_u32_checked(out, tel.next_pos, entry.trait_identity),
+                            false -> tel
+                        };
+                        let la: |ext|::ExtensionWriteStatus = match trt.code == |ext|::EXT_OK {
+                            true ->
+                                |mid_proofs|::write_string_span_list(
+                                    out,
+                                    trt.next_pos,
+                                    text_spans,
+                                    entry.lifetime_arg_start,
+                                    entry.lifetime_arg_len,
+                                    payload_pool
+                                ),
+                            false -> trt
+                        };
+                        let ta: |ext|::ExtensionWriteStatus = match la.code == |ext|::EXT_OK {
+                            true -> |mid_proofs|::write_string_span_list(out, la.next_pos, text_spans, entry.trait_arg_start, entry.trait_arg_len, payload_pool),
+                            false -> la
+                        };
+                        let cl: |ext|::ExtensionWriteStatus = match ta.code == |ext|::EXT_OK {
+                            true -> write_callables(out, ta.next_pos, callables, entry.callable_start, entry.callable_len),
+                            false -> ta
+                        };
+                        let sc: |ext|::ExtensionWriteStatus = match cl.code == |ext|::EXT_OK {
+                            true -> write_schemas(out, cl.next_pos, schemas, tuples, tuple_u32s, entry.schema_start, entry.schema_len, payload_pool),
+                            false -> cl
+                        };
+                        let sa: |ext|::ExtensionWriteStatus = match sc.code == |ext|::EXT_OK {
+                            true -> write_static_apps(out, sc.next_pos, static_apps, reach_args, entry.static_app_start, entry.static_app_len, payload_pool),
+                            false -> sc
+                        };
+                        let tr: |ext|::ExtensionWriteStatus = match sa.code == |ext|::EXT_OK {
+                            true -> write_table_rows(out, sa.next_pos, table_rows, tuple_u32s, entry.table_row_start, entry.table_row_len),
+                            false -> sa
+                        };
+                        let fp: |ext|::ExtensionWriteStatus = match tr.code == |ext|::EXT_OK {
+                            true -> |ext|::write_u64_checked(out, tr.next_pos, entry.report_fingerprint),
+                            false -> tr
+                        };
+                        let cm: |ext|::ExtensionWriteStatus = match fp.code == |ext|::EXT_OK {
+                            true -> |ext|::write_digest32(out, fp.next_pos, entry.commitment),
+                            false -> fp
+                        };
+                        match cm.code == |ext|::EXT_OK {
+                            true ->
+                                write_apps(
+                                    out,
+                                    cm.next_pos,
+                                    applications,
+                                    telescopes,
+                                    callables,
+                                    schemas,
+                                    tuples,
+                                    tuple_u32s,
+                                    static_apps,
+                                    reach_args,
+                                    table_rows,
+                                    text_spans,
+                                    payload_pool,
+                                    index + 1u64,
+                                    entry.owner,
+                                    entry.declaration_identity,
+                                    entry.report_fingerprint
+                                ),
+                            false -> cm
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
