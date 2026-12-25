@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/slice.omg as slice_ops;
 /*
 Compiler/foundation/semantic-records/dependency_reach.omg:
 1:1 Omega port of `DependencyReach` from
@@ -41,43 +42,7 @@ machine compare_bytes(
     right: @[u8]
 ) -> i8
     reaches none {
-    compare_at(left, right, 0u64)
-
-    machine compare_at(
-        left: @[u8],
-        right: @[u8],
-        byte_index: u64
-    ) -> i8
-        requires byte_index <= left.length && byte_index <= right.length
-        reaches none
-        terminates by left.length - byte_index {
-        transition byte_index < left.length && byte_index < right.length {
-            true -> {
-                let left_byte: u8 = left[byte_index];
-                let right_byte: u8 = right[byte_index];
-                transition left_byte < right_byte {
-                    true -> -1i8,
-                    false -> {
-                        transition left_byte > right_byte {
-                            true -> 1i8,
-                            false -> compare_at(left, right, byte_index + 1u64)
-                        }
-                    }
-                }
-            },
-            false -> {
-                transition left.length < right.length {
-                    true -> -1i8,
-                    false -> {
-                        transition left.length > right.length {
-                            true -> 1i8,
-                            false -> 0i8
-                        }
-                    }
-                }
-            }
-        }
-    }
+    |slice_ops|::bytes_compare(left, right)
 }
 
 const SPAN_CMP_INVALID: i8 = 2i8;

@@ -100,7 +100,7 @@ public machine detect_native_target(
         crashes? Trap
         crashes? Abort {
         let machine_args: [@[u8]; 1] = ["-m"];
-        let uname_result: |process_lib|::ProcessRunResult = blocks? |process_lib|::invoke_command("uname", @machine_args[..], 10u64);
+        let uname_result: |process_lib|::ProcessRunResult = blocks? |process_lib|::invoke_command("/usr/bin/uname", @machine_args[..], 10u64);
         let output_storage: @[u8] = |pages|::as_slice::<u8>(@uname_result.stdout_buffer.run);
         let is_x86_64: bool8 = check_x86_64_prefix(
             uname_result.ok && uname_result.exited && uname_result.exit_code == 0u32,
@@ -532,72 +532,12 @@ public machine frame_ocreq_request(
         crashes? Trap
         crashes? Abort {
         let filled_c: [u8; 32] = [
-            67u8,
-            67u8,
-            67u8,
-            67u8,
-            67u8,
-            67u8,
-            67u8,
-            67u8,
-            67u8,
-            67u8,
-            67u8,
-            67u8,
-            67u8,
-            67u8,
-            67u8,
-            67u8,
-            67u8,
-            67u8,
-            67u8,
-            67u8,
-            67u8,
-            67u8,
-            67u8,
-            67u8,
-            67u8,
-            67u8,
-            67u8,
-            67u8,
-            67u8,
-            67u8,
-            67u8,
-            67u8
+            67u8, 67u8, 67u8, 67u8, 67u8, 67u8, 67u8, 67u8, 67u8, 67u8, 67u8, 67u8, 67u8, 67u8, 67u8, 67u8, 67u8, 67u8, 67u8, 67u8, 67u8, 67u8, 67u8, 67u8,
+            67u8, 67u8, 67u8, 67u8, 67u8, 67u8, 67u8, 67u8
         ];
         let filled_d: [u8; 32] = [
-            68u8,
-            68u8,
-            68u8,
-            68u8,
-            68u8,
-            68u8,
-            68u8,
-            68u8,
-            68u8,
-            68u8,
-            68u8,
-            68u8,
-            68u8,
-            68u8,
-            68u8,
-            68u8,
-            68u8,
-            68u8,
-            68u8,
-            68u8,
-            68u8,
-            68u8,
-            68u8,
-            68u8,
-            68u8,
-            68u8,
-            68u8,
-            68u8,
-            68u8,
-            68u8,
-            68u8,
-            68u8
+            68u8, 68u8, 68u8, 68u8, 68u8, 68u8, 68u8, 68u8, 68u8, 68u8, 68u8, 68u8, 68u8, 68u8, 68u8, 68u8, 68u8, 68u8, 68u8, 68u8, 68u8, 68u8, 68u8, 68u8,
+            68u8, 68u8, 68u8, 68u8, 68u8, 68u8, 68u8, 68u8
         ];
         transition |buffer_lib|::buffer_push_u32_le(move buffer, 1u32) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
@@ -660,34 +600,7 @@ public machine frame_ocreq_request(
         crashes? Trap
         crashes? Abort {
         let empty_fields_and_meta: [u8; 28] = [
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            0u8,
-            2u8,
-            0u8,
-            0u8,
-            0u8,
-            1u8,
-            0u8,
-            0u8,
-            0u8,
-            2u8,
-            0u8,
-            0u8,
-            0u8
+            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 2u8, 0u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8, 2u8, 0u8, 0u8, 0u8
         ];
         transition |buffer_lib|::buffer_push_slice(move buffer, @empty_fields_and_meta[..]) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
@@ -796,7 +709,7 @@ public machine realize_native_executable(
                                         true -> {
                                             let sign_args: [@[u8]; 6] = ["-f", "-s", "-", "-i", "gamma", executable_path];
                                             let sign_result: |process_lib|::ProcessRunResult = blocks? |process_lib|::invoke_command(
-                                                "codesign",
+                                                "/usr/bin/codesign",
                                                 @sign_args[..],
                                                 60u64
                                             );
@@ -853,13 +766,14 @@ public machine execute_alpha_tape_vm(
     crashes? Trap
     crashes? Abort {
     transition |pages|::allocate_zeroed::<AlphaVmPool>(1u64) {
-        |pages|::ZeroedAllocation::Failed -> AlphaVmOutcome {
-            ok: false,
-            exit_code: 1u32,
-            signaled: false,
-            signal_number: 0u32,
-            stdout_buffer: open_empty_output()
-        },
+        |pages|::ZeroedAllocation::Failed ->
+            AlphaVmOutcome {
+                ok: false,
+                exit_code: 1u32,
+                signaled: false,
+                signal_number: 0u32,
+                stdout_buffer: open_empty_output()
+            },
         |pages|::ZeroedAllocation::Ready { storage } -> {
             let initial_buffer: |buffer_lib|::ByteBuffer = open_empty_output();
             run_vm_on_storage(move storage, tape_bytes, stdin_bytes, move initial_buffer)

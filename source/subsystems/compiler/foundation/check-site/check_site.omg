@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/slice.omg as slice_ops;
 // `CompilerCheckSite`: source location of an internal compiler custody or shape
 // check. Ported 1:1 from `source-rust/subsystems/compiler/foundation/check-site/check_site.rs`.
 //
@@ -24,17 +25,8 @@ machine equal_file_bytes(
     byte_index: u64,
     count: u64
 ) -> bool8
-    requires byte_index <= count && count <= left_slice.length && count <= bytes.length
-    terminates by count - byte_index {
-    transition byte_index < count {
-        true -> {
-            transition left_slice[byte_index] != bytes[byte_index] {
-                true -> false,
-                false -> equal_file_bytes(left_slice, bytes, byte_index + 1u64, count)
-            }
-        },
-        false -> true
-    }
+    requires byte_index <= count && count <= left_slice.length && count <= bytes.length {
+    |slice_ops|::bytes_equal(@left_slice[byte_index..count], @bytes[byte_index..count])
 }
 
 machine append_bytes_slice(
@@ -44,15 +36,15 @@ machine append_bytes_slice(
     src_index: u64
 ) -> u64
     requires position <= out.length && src_index <= source.length
-    ensures result <= out.length
-    terminates by source.length - src_index {
-    transition src_index < source.length && position < out.length {
-        true -> {
-            out[position] = source[src_index];
-            append_bytes_slice(out, position + 1u64, source, src_index + 1u64)
-        },
-        false -> position
-    }
+    ensures result <= out.length {
+    let available: u64 = out.length - position;
+    let remaining: u64 = source.length - src_index;
+    let count: u64 = match remaining <= available {
+        true -> remaining,
+        false -> available
+    };
+    _ = |slice_ops|::copy_bytes_range(source, out, src_index, position, count);
+    position + count
 }
 
 machine append_byte_slice(

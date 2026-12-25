@@ -1,3 +1,4 @@
+use {omega}/language/core/collections/byte_observation.omg as byte_obs;
 // Compiler build-input identity rules and Cargo output filtering ported from
 // `source-rust/subsystems/compiler/foundation/compiler-identity/{identity.rs,build.rs,cargo_outputs.rs}`.
 //
@@ -51,48 +52,22 @@ public machine compiler_identity_equals(
     left: @CompilerIdentity,
     right: @CompilerIdentity
 ) -> bool8 {
-    cmp_bytes(@left.bytes, @right.bytes, 0u64)
-
-    machine cmp_bytes(
-        first_value: @[u8; 32],
-        second_value: @[u8; 32],
-        byte_index: u64
-    ) -> bool8
-        requires byte_index <= COMPILER_IDENTITY_BYTES
-        terminates by COMPILER_IDENTITY_BYTES - byte_index {
-        transition byte_index < COMPILER_IDENTITY_BYTES {
-            true -> {
-                transition first_value[byte_index] != second_value[byte_index] {
-                    true -> false,
-                    false -> cmp_bytes(first_value, second_value, byte_index + 1u64)
-                }
-            },
-            false -> true
-        }
-    }
+    let left_bytes: @[u8] = @left.bytes[..];
+    let right_bytes: @[u8] = @right.bytes[..];
+    |byte_obs|::load_u64_le(left_bytes, 0u64) == |byte_obs|::load_u64_le(right_bytes, 0u64) && |byte_obs|::load_u64_le(left_bytes, 8u64) == |byte_obs|::load_u64_le(
+        right_bytes,
+        8u64
+    ) && |byte_obs|::load_u64_le(left_bytes, 16u64) == |byte_obs|::load_u64_le(right_bytes, 16u64) && |byte_obs|::load_u64_le(left_bytes, 24u64) == |byte_obs|::load_u64_le(
+        right_bytes,
+        24u64
+    )
 }
 
 public machine compiler_identity_is_zero(
     id: @CompilerIdentity
 ) -> bool8 {
-    all_zero(@id.bytes, 0u64)
-
-    machine all_zero(
-        first_value: @[u8; 32],
-        byte_index: u64
-    ) -> bool8
-        requires byte_index <= COMPILER_IDENTITY_BYTES
-        terminates by COMPILER_IDENTITY_BYTES - byte_index {
-        transition byte_index < COMPILER_IDENTITY_BYTES {
-            true -> {
-                transition first_value[byte_index] != 0u8 {
-                    true -> false,
-                    false -> all_zero(first_value, byte_index + 1u64)
-                }
-            },
-            false -> true
-        }
-    }
+    let bytes: @[u8] = @id.bytes[..];
+    (|byte_obs|::load_u64_le(bytes, 0u64) | |byte_obs|::load_u64_le(bytes, 8u64) | |byte_obs|::load_u64_le(bytes, 16u64) | |byte_obs|::load_u64_le(bytes, 24u64)) == 0u64
 }
 
 // Normalizes Windows path separators (`\`) to POSIX (`/`) in place across any

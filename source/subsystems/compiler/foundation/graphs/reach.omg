@@ -3,6 +3,8 @@
 // Mirrors `source-rust/subsystems/compiler/foundation/graphs/src/reach.rs` 1:1
 // in the self-host Omega subset with zero heap allocations.
 
+use numerics/slice_ordering.omg as slice_ord;
+
 public const REACH_DEP_NONE: u32 = 4294967295u32; // Sentinel representing `None` dependency.
 
 public const REACH_OK: u8 = 0u8;
@@ -85,14 +87,28 @@ machine csr_sort_range_u32_step(
     end: u64,
     cursor: u64
 )
-    requires start <= cursor && cursor <= end && end <= buffer.length
-    terminates by end - cursor {
-    transition cursor == end {
-        true -> {},
-        false -> {
-            let key: u32 = buffer[cursor];
-            csr_insert_u32_step(buffer, start, cursor, key);
-            csr_sort_range_u32_step(buffer, start, end, cursor + 1u64)
+    requires start <= cursor && cursor <= end && end <= buffer.length {
+    let range_length: u64 = end - start;
+    transition cursor == start && range_length > 16u64 {
+        true -> |slice_ord|::heapsort_u32_prefix(@mutable buffer[start..end], range_length),
+        false -> insertion_sort_step(buffer, start, end, cursor)
+    }
+
+    machine insertion_sort_step(
+        buffer: @mutable [u32],
+        start: u64,
+        end: u64,
+        cursor: u64
+    )
+        requires start <= cursor && cursor <= end && end <= buffer.length
+        terminates by end - cursor {
+        transition cursor == end {
+            true -> {},
+            false -> {
+                let key: u32 = buffer[cursor];
+                csr_insert_u32_step(buffer, start, cursor, key);
+                insertion_sort_step(buffer, start, end, cursor + 1u64)
+            }
         }
     }
 }

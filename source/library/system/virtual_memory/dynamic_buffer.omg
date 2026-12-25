@@ -162,19 +162,14 @@ machine round_capacity_to_page(
     stride: u64
 ) -> u64
     reaches none {
-    transition stride == 0u64 {
+    transition stride == 0u64 || requested > MAX_U64 / stride {
         true -> 0u64,
         false -> {
-            let product: CheckedProduct = checked_mul_accum(requested, stride, requested, stride, 0u64);
-            transition product.ok {
-                false -> 0u64,
-                true -> {
-                    let rounded_bytes: u64 = |vm|::page_round_up_4k(product.total);
-                    transition rounded_bytes == 0u64 || rounded_bytes < product.total {
-                        true -> 0u64,
-                        false -> max_u64(requested, rounded_bytes / stride)
-                    }
-                }
+            let total_bytes: u64 = requested *% stride;
+            let rounded_bytes: u64 = |vm|::page_round_up_4k(total_bytes);
+            transition rounded_bytes == 0u64 || rounded_bytes < total_bytes {
+                true -> 0u64,
+                false -> max_u64(requested, rounded_bytes / stride)
             }
         }
     }

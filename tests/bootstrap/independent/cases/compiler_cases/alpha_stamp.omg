@@ -146,22 +146,7 @@ public machine format_sha256_hex(
 )
     reaches none {
     let hex_digits: [u8; 16] = [
-        48u8,
-        49u8,
-        50u8,
-        51u8,
-        52u8,
-        53u8,
-        54u8,
-        55u8,
-        56u8,
-        57u8,
-        97u8,
-        98u8,
-        99u8,
-        100u8,
-        101u8,
-        102u8
+        48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 56u8, 57u8, 97u8, 98u8, 99u8, 100u8, 101u8, 102u8
     ];
     hex_loop(digest, @hex_digits, hex_out, 0u64);
 
@@ -485,7 +470,7 @@ public machine stamp_seed(
             stdout: |cp|::StreamMode::Null,
             stderr: |cp|::StreamMode::Null
         };
-        transition blocks? |cp|::ConsoleProcessService::spawn("codesign", @args[..], "", @no_env[..], stdio) {
+        transition blocks? |cp|::ConsoleProcessService::spawn("/usr/bin/codesign", @args[..], "", @no_env[..], stdio) {
             |cp|::SpawnOutcome::Error { .. } -> StampOutcome::Failed { cache: move cache },
             |cp|::SpawnOutcome::Ok { child } -> {
                 let |cp|::SpawnedChild {

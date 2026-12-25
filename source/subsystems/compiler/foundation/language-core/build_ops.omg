@@ -1,3 +1,5 @@
+use {omega}/language/core/collections/slice.omg as slice_ops;
+
 // 1:1 port of `source-rust/subsystems/compiler/foundation/language-core/src/build/{protocol.rs,operations.rs}`.
 // Build selection protocol operations and authored Build operations.
 
@@ -101,25 +103,7 @@ machine bytes_eq(
     bytes: @[u8]
 ) -> bool8
     reaches none {
-    transition left_slice.length != bytes.length {
-        true -> false,
-        false -> cmp(left_slice, bytes, 0u64)
-    }
-
-    machine cmp(
-        left_slice: @[u8],
-        bytes: @[u8],
-        index: u64
-    ) -> bool8
-        requires left_slice.length == bytes.length, index <= left_slice.length
-        reaches none
-        terminates by left_slice.length - index {
-        transition {
-            index >= left_slice.length -> true,
-            left_slice[index] != bytes[index] -> false,
-            _ -> cmp(left_slice, bytes, index + 1u64)
-        }
-    }
+    |slice_ops|::bytes_equal(left_slice, bytes)
 }
 
 public machine build_op_all_at(
