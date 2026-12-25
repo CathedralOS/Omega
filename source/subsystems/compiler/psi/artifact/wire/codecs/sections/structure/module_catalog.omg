@@ -942,6 +942,205 @@ data MiddleStagesResult [copy] {
     failure: ModuleCatalogResult;
 }
 
+machine decode_access_stage_small(
+    bytes: @[u8],
+    section_offset: u64,
+    tables: @mutable ModuleCatalogTables,
+    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
+    calling_policy_requests: @mutable [|access_calling|::CallingPolicyRequestRow]
+) -> |access_calling|::AccessAndCallingCatalogsResult {
+    mutable calling_signatures: [|access_calling|::CallingSignatureRow; 32];
+    |access_calling|::decode_access_and_calling_catalogs(
+        bytes,
+        section_offset,
+        @mutable tables.access_view_plans[..],
+        @mutable tables.access_lifecycle_plans[..],
+        @mutable tables.access_view_inputs[..],
+        @mutable tables.reborrow_restored_call_uses[..],
+        boundary_machines,
+        @mutable calling_signatures[..],
+        calling_abi_signatures,
+        calling_policy_requests
+    )
+}
+
+machine decode_access_stage_medium(
+    bytes: @[u8],
+    section_offset: u64,
+    tables: @mutable ModuleCatalogTables,
+    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
+    calling_policy_requests: @mutable [|access_calling|::CallingPolicyRequestRow]
+) -> |access_calling|::AccessAndCallingCatalogsResult {
+    mutable calling_signatures: [|access_calling|::CallingSignatureRow; 1024];
+    |access_calling|::decode_access_and_calling_catalogs(
+        bytes,
+        section_offset,
+        @mutable tables.access_view_plans[..],
+        @mutable tables.access_lifecycle_plans[..],
+        @mutable tables.access_view_inputs[..],
+        @mutable tables.reborrow_restored_call_uses[..],
+        boundary_machines,
+        @mutable calling_signatures[..],
+        calling_abi_signatures,
+        calling_policy_requests
+    )
+}
+
+machine decode_access_stage_large(
+    bytes: @[u8],
+    section_offset: u64,
+    tables: @mutable ModuleCatalogTables,
+    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
+    calling_policy_requests: @mutable [|access_calling|::CallingPolicyRequestRow]
+) -> |access_calling|::AccessAndCallingCatalogsResult {
+    mutable calling_signatures: [|access_calling|::CallingSignatureRow; MAX_MACHINES];
+    |access_calling|::decode_access_and_calling_catalogs(
+        bytes,
+        section_offset,
+        @mutable tables.access_view_plans[..],
+        @mutable tables.access_lifecycle_plans[..],
+        @mutable tables.access_view_inputs[..],
+        @mutable tables.reborrow_restored_call_uses[..],
+        boundary_machines,
+        @mutable calling_signatures[..],
+        calling_abi_signatures,
+        calling_policy_requests
+    )
+}
+
+machine decode_access_stage_tiered(
+    bytes: @[u8],
+    section_offset: u64,
+    tables: @mutable ModuleCatalogTables,
+    boundary_machines: @mutable [|access_calling|::BoundaryMachineRow],
+    calling_abi_signatures: @mutable [|access_calling|::CallingAbiSignatureRow],
+    calling_policy_requests: @mutable [|access_calling|::CallingPolicyRequestRow]
+) -> |access_calling|::AccessAndCallingCatalogsResult {
+    let small: |access_calling|::AccessAndCallingCatalogsResult = decode_access_stage_small(
+        bytes,
+        section_offset,
+        tables,
+        boundary_machines,
+        calling_abi_signatures,
+        calling_policy_requests
+    );
+    transition small.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG {
+        false -> small,
+        true -> {
+            let medium: |access_calling|::AccessAndCallingCatalogsResult = decode_access_stage_medium(
+                bytes,
+                section_offset,
+                tables,
+                boundary_machines,
+                calling_abi_signatures,
+                calling_policy_requests
+            );
+            transition medium.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG {
+                false -> medium,
+                true -> decode_access_stage_large(bytes, section_offset, tables, boundary_machines, calling_abi_signatures, calling_policy_requests)
+            }
+        }
+    }
+}
+
+machine decode_callables_stage_small(
+    bytes: @[u8],
+    callables_offset: u64,
+    callable_contracts: @mutable [|callable_contract|::CallableContractRow],
+    callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
+    machine_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    boundary_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow]
+) -> |callable_contract|::CallableCatalogResult {
+    mutable declaration_envelopes: [|callable_contract|::DeclarationEnvelopeRow; 32];
+    |callable_contract|::decode_callable_catalog(
+        bytes,
+        callables_offset,
+        callable_contracts,
+        callable_descriptors,
+        machine_envelopes,
+        boundary_envelopes,
+        @mutable declaration_envelopes[..]
+    )
+}
+
+machine decode_callables_stage_medium(
+    bytes: @[u8],
+    callables_offset: u64,
+    callable_contracts: @mutable [|callable_contract|::CallableContractRow],
+    callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
+    machine_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    boundary_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow]
+) -> |callable_contract|::CallableCatalogResult {
+    mutable declaration_envelopes: [|callable_contract|::DeclarationEnvelopeRow; 1024];
+    |callable_contract|::decode_callable_catalog(
+        bytes,
+        callables_offset,
+        callable_contracts,
+        callable_descriptors,
+        machine_envelopes,
+        boundary_envelopes,
+        @mutable declaration_envelopes[..]
+    )
+}
+
+machine decode_callables_stage_large(
+    bytes: @[u8],
+    callables_offset: u64,
+    callable_contracts: @mutable [|callable_contract|::CallableContractRow],
+    callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
+    machine_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    boundary_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow]
+) -> |callable_contract|::CallableCatalogResult {
+    mutable declaration_envelopes: [|callable_contract|::DeclarationEnvelopeRow; MAX_MACHINES];
+    |callable_contract|::decode_callable_catalog(
+        bytes,
+        callables_offset,
+        callable_contracts,
+        callable_descriptors,
+        machine_envelopes,
+        boundary_envelopes,
+        @mutable declaration_envelopes[..]
+    )
+}
+
+machine decode_callables_stage_tiered(
+    bytes: @[u8],
+    callables_offset: u64,
+    callable_contracts: @mutable [|callable_contract|::CallableContractRow],
+    callable_descriptors: @mutable [|callable_contract|::MachineDescriptorRow],
+    machine_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow],
+    boundary_envelopes: @mutable [|callable_contract|::OptionalEnvelopeRow]
+) -> |callable_contract|::CallableCatalogResult {
+    let small: |callable_contract|::CallableCatalogResult = decode_callables_stage_small(
+        bytes,
+        callables_offset,
+        callable_contracts,
+        callable_descriptors,
+        machine_envelopes,
+        boundary_envelopes
+    );
+    transition small.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG {
+        false -> small,
+        true -> {
+            let medium: |callable_contract|::CallableCatalogResult = decode_callables_stage_medium(
+                bytes,
+                callables_offset,
+                callable_contracts,
+                callable_descriptors,
+                machine_envelopes,
+                boundary_envelopes
+            );
+            transition medium.status == |codec|::CODEC_ERR_COLLECTION_TOO_LONG {
+                false -> medium,
+                true -> decode_callables_stage_large(bytes, callables_offset, callable_contracts, callable_descriptors, machine_envelopes, boundary_envelopes)
+            }
+        }
+    }
+}
+
 machine decode_module_middle_stages(
     bytes: @[u8],
     origin_offset: u64,
@@ -959,16 +1158,11 @@ machine decode_module_middle_stages(
     counts: @mutable ModuleSectionCounts
 ) -> MiddleStagesResult {
     // Stage 7: access_and_calling (lines 200-207)
-    mutable calling_signatures: [|access_calling|::CallingSignatureRow; MAX_MACHINES];
-    let access_result: |access_calling|::AccessAndCallingCatalogsResult = |access_calling|::decode_access_and_calling_catalogs(
+    let access_result: |access_calling|::AccessAndCallingCatalogsResult = decode_access_stage_tiered(
         bytes,
         section_offset,
-        @mutable tables.access_view_plans[..],
-        @mutable tables.access_lifecycle_plans[..],
-        @mutable tables.access_view_inputs[..],
-        @mutable tables.reborrow_restored_call_uses[..],
+        tables,
         boundary_machines,
-        @mutable calling_signatures[..],
         calling_abi_signatures,
         calling_policy_requests
     );
@@ -1023,15 +1217,13 @@ machine decode_module_middle_stages(
                     counts.provider_instance_requirements_count = provider_result.counts.provider_instance_requirements_count;
                     let callables_offset: u64 = provider_result.next;
                     // Stage 9: callables (line 217)
-                    mutable declaration_envelopes: [|callable_contract|::DeclarationEnvelopeRow; MAX_MACHINES];
-                    let callables_result: |callable_contract|::CallableCatalogResult = |callable_contract|::decode_callable_catalog(
+                    let callables_result: |callable_contract|::CallableCatalogResult = decode_callables_stage_tiered(
                         bytes,
                         callables_offset,
                         callable_contracts,
                         callable_descriptors,
                         machine_envelopes,
-                        boundary_envelopes,
-                        @mutable declaration_envelopes[..]
+                        boundary_envelopes
                     );
                     match callables_result.status != |codec|::CODEC_OK {
                         true ->
@@ -1517,12 +1709,20 @@ public machine decode_module_catalog_in_tables(
         true -> {
             |evidence|::reset_site_operation_index(@mutable tables.sites_ops_scratch, tables.sites_scratch.sparse_used);
             |evidence|::reset_site_matches(@mutable tables.sites_scratch, work);
+            tables.sites_dirty = false;
         },
         false -> {
             tables.sites_scratch.work = work;
+            tables.sites_scratch.matched = 0u64;
+            tables.sites_scratch.exhausted = false;
         }
     };
-    tables.sites_dirty = true;
+    match keys.length != 0u64 {
+        true -> {
+            tables.sites_dirty = true;
+        },
+        false -> {}
+    };
     mutable counts: ModuleSectionCounts = zero_module_section_counts();
     let mid: MiddleStagesResult = decode_module_prefix_and_middle(
         bytes,
@@ -1800,6 +2000,17 @@ machine decode_module_prefix_and_middle(
                                                     first_table_offset
                                                 )
                                             },
+                                        domains_result.domain_count > descriptor_edges.length ->
+                                            MiddleStagesResult {
+                                                ready: false,
+                                                next_offset: 0u64,
+                                                failure: failed_module_catalog(
+                                                    |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
+                                                    SECTION_STRUCTURAL_DOMAINS,
+                                                    domains_offset,
+                                                    first_table_offset
+                                                )
+                                            },
                                         !valid_declaration_names(@tables.structural_domains[..], @tables.services[..], SECTION_STRUCTURAL_DOMAINS, domains_result.domain_count, identity_count, descriptor_edges) ->
                                             MiddleStagesResult {
                                                 ready: false,
@@ -1880,6 +2091,17 @@ machine decode_module_stage6_reach(
                 ready: false,
                 next_offset: 0u64,
                 failure: failed_module_catalog(reach_result.status, SECTION_POST_DOMAIN_SERVICE_REACH, service_reach_offset, first_table_offset)
+            },
+        reach_result.service_count > descriptor_edges.length ->
+            MiddleStagesResult {
+                ready: false,
+                next_offset: 0u64,
+                failure: failed_module_catalog(
+                    |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
+                    SECTION_POST_DOMAIN_SERVICE_REACH,
+                    service_reach_offset,
+                    first_table_offset
+                )
             },
         !valid_declaration_names(@tables.structural_domains[..], @tables.services[..], SECTION_POST_DOMAIN_SERVICE_REACH, reach_result.service_count, identity_count, descriptor_edges) ->
             MiddleStagesResult {
