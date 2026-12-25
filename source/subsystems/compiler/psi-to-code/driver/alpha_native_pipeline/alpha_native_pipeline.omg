@@ -48,6 +48,32 @@ const EMIT_BATCH_PENDING: u32 = 410u32;
 
 const ALPHA_FUNCTION_TABLE_CAPACITY: u64 = |abstract_ir|::MAX_ABSTRACT_FUNCTIONS;
 const ALPHA_CALL_PATCH_CAPACITY: u64 = 4096u64;
+const ALPHA_SMALL_DECODE_IDENTITIES: u64 = 2048u64;
+const ALPHA_MEDIUM_DECODE_IDENTITIES: u64 = 32768u64;
+
+public data AlphaDecodeIdentityTier [copy] {
+    case Small;
+    case Medium;
+    case Large;
+}
+
+// `semantic_prefix::read_count` refuses any section with `count > remaining / 4`
+// before checking `slots.length >= count * 2`, so every valid PSIART artifact
+// needs at most `artifact_byte_length / 2` identity scratch slots.
+public machine alpha_decode_identity_tier(
+    artifact_byte_length: u64
+) -> AlphaDecodeIdentityTier
+    reaches none {
+    let max_needed_slots: u64 = artifact_byte_length / 2u64;
+    match max_needed_slots <= ALPHA_SMALL_DECODE_IDENTITIES {
+        true -> AlphaDecodeIdentityTier::Small,
+        false ->
+            match max_needed_slots <= ALPHA_MEDIUM_DECODE_IDENTITIES {
+                true -> AlphaDecodeIdentityTier::Medium,
+                false -> AlphaDecodeIdentityTier::Large
+            }
+    }
+}
 
 // The input and batch type pools use the existing byte extent of the native bridge.
 const TYPE_POOL_BYTES: u64 = 65536u64;
@@ -155,6 +181,8 @@ public machine compile_psiart_v4_to_alpha(
 }
 
 // The identity table and scalar wire rows expire before batch storage comes into scope.
+// Each tier owns its own stack frame so small artifacts (`<= 4 KiB`) zero only
+// `32 KiB` of identity slots (`256x` smaller than `MAX_DECODE_IDENTITIES = 8 MiB`).
 machine decode_artifact(
     artifact_bytes: @[u8],
     input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
@@ -174,10 +202,177 @@ machine decode_artifact(
     requires input_functions.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
     requires input_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
     requires input_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
+    match alpha_decode_identity_tier(artifact_bytes.length) {
+        AlphaDecodeIdentityTier::Small ->
+            decode_artifact_small_identities(
+                artifact_bytes,
+                input_program,
+                input_types,
+                input_bindings,
+                input_arguments,
+                evidence_indices,
+                evidence_rows,
+                input_functions,
+                input_blocks,
+                input_operations
+            ),
+        AlphaDecodeIdentityTier::Medium ->
+            decode_artifact_medium_identities(
+                artifact_bytes,
+                input_program,
+                input_types,
+                input_bindings,
+                input_arguments,
+                evidence_indices,
+                evidence_rows,
+                input_functions,
+                input_blocks,
+                input_operations
+            ),
+        AlphaDecodeIdentityTier::Large ->
+            decode_artifact_large_identities(
+                artifact_bytes,
+                input_program,
+                input_types,
+                input_bindings,
+                input_arguments,
+                evidence_indices,
+                evidence_rows,
+                input_functions,
+                input_blocks,
+                input_operations
+            )
+    }
+}
+
+machine decode_artifact_small_identities(
+    artifact_bytes: @[u8],
+    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+    input_types: @mutable [u8],
+    input_bindings: @mutable [|abstract_ir|::ScalarBinding],
+    input_arguments: @mutable [u32],
+    evidence_indices: @mutable [u16],
+    evidence_rows: @mutable [|abstract_ir|::IntegerEvidence],
+    input_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
+    input_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
+    input_operations: @mutable [|abstract_ir|::AdmittedOpInput]
+) -> |admitted_bridge|::BlockTranslationStatus
+    requires input_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+    requires input_arguments.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+    requires evidence_indices.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+    requires evidence_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+    requires input_functions.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+    requires input_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
+    requires input_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
+    mutable identities: [|semantic_prefix|::IdentitySlot; ALPHA_SMALL_DECODE_IDENTITIES];
+    decode_artifact_with_identities(
+        artifact_bytes,
+        input_program,
+        input_types,
+        input_bindings,
+        input_arguments,
+        evidence_indices,
+        evidence_rows,
+        input_functions,
+        input_blocks,
+        input_operations,
+        @mutable identities[..]
+    )
+}
+
+machine decode_artifact_medium_identities(
+    artifact_bytes: @[u8],
+    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+    input_types: @mutable [u8],
+    input_bindings: @mutable [|abstract_ir|::ScalarBinding],
+    input_arguments: @mutable [u32],
+    evidence_indices: @mutable [u16],
+    evidence_rows: @mutable [|abstract_ir|::IntegerEvidence],
+    input_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
+    input_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
+    input_operations: @mutable [|abstract_ir|::AdmittedOpInput]
+) -> |admitted_bridge|::BlockTranslationStatus
+    requires input_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+    requires input_arguments.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+    requires evidence_indices.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+    requires evidence_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+    requires input_functions.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+    requires input_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
+    requires input_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
+    mutable identities: [|semantic_prefix|::IdentitySlot; ALPHA_MEDIUM_DECODE_IDENTITIES];
+    decode_artifact_with_identities(
+        artifact_bytes,
+        input_program,
+        input_types,
+        input_bindings,
+        input_arguments,
+        evidence_indices,
+        evidence_rows,
+        input_functions,
+        input_blocks,
+        input_operations,
+        @mutable identities[..]
+    )
+}
+
+machine decode_artifact_large_identities(
+    artifact_bytes: @[u8],
+    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+    input_types: @mutable [u8],
+    input_bindings: @mutable [|abstract_ir|::ScalarBinding],
+    input_arguments: @mutable [u32],
+    evidence_indices: @mutable [u16],
+    evidence_rows: @mutable [|abstract_ir|::IntegerEvidence],
+    input_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
+    input_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
+    input_operations: @mutable [|abstract_ir|::AdmittedOpInput]
+) -> |admitted_bridge|::BlockTranslationStatus
+    requires input_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+    requires input_arguments.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+    requires evidence_indices.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+    requires evidence_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+    requires input_functions.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+    requires input_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
+    requires input_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
+    mutable identities: [|semantic_prefix|::IdentitySlot; |semantic_prefix|::MAX_DECODE_IDENTITIES];
+    decode_artifact_with_identities(
+        artifact_bytes,
+        input_program,
+        input_types,
+        input_bindings,
+        input_arguments,
+        evidence_indices,
+        evidence_rows,
+        input_functions,
+        input_blocks,
+        input_operations,
+        @mutable identities[..]
+    )
+}
+
+machine decode_artifact_with_identities(
+    artifact_bytes: @[u8],
+    input_program: @mutable |abstract_ir|::AdmittedNativeInputProgram,
+    input_types: @mutable [u8],
+    input_bindings: @mutable [|abstract_ir|::ScalarBinding],
+    input_arguments: @mutable [u32],
+    evidence_indices: @mutable [u16],
+    evidence_rows: @mutable [|abstract_ir|::IntegerEvidence],
+    input_functions: @mutable [|abstract_ir|::AdmittedFunctionInput],
+    input_blocks: @mutable [|abstract_ir|::AdmittedBlockInput],
+    input_operations: @mutable [|abstract_ir|::AdmittedOpInput],
+    identities: @mutable [|semantic_prefix|::IdentitySlot]
+) -> |admitted_bridge|::BlockTranslationStatus
+    requires input_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+    requires input_arguments.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+    requires evidence_indices.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
+    requires evidence_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+    requires input_functions.length == |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
+    requires input_blocks.length == |abstract_ir|::MAX_ABSTRACT_BLOCKS
+    requires input_operations.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
     mutable parameters: [|scalar_body|::ScalarValue; |canonical_publish|::CANONICAL_MAX_PARAMS];
     mutable operations: [|scalar_body|::ScalarOperation; |canonical_publish|::CANONICAL_MAX_OPS];
     mutable arguments: [u64; |abstract_ir|::BACKEND_MAX_ARGS];
-    mutable identities: [|semantic_prefix|::IdentitySlot; |semantic_prefix|::MAX_DECODE_IDENTITIES];
     mutable scratch: |scalar_inspection|::InspectionWorkspace;
     |admitted_bridge|::inspect_and_lower_to_admitted(
         artifact_bytes,
@@ -195,7 +390,7 @@ machine decode_artifact(
         input_functions,
         input_blocks,
         input_operations,
-        @mutable identities[..],
+        identities,
         @mutable scratch
     )
 }

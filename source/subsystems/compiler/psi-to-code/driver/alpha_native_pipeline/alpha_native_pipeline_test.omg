@@ -84,3 +84,47 @@ public machine test_workspace_after_refusals()
     check(emitted.admitted && emitted.failed_stage == |driver|::STAGE_NONE && emitted.machine_count == 1 && emitted.entry_machine_id == 1);
     check(emitted.image_byte_length >= short.required_tape_bytes && emitted.image_byte_length <= tape.length && tape[0] == 1);
 }
+
+machine is_small_tier(
+    tier: |driver|::AlphaDecodeIdentityTier
+) -> bool8 {
+    match tier {
+        |driver|::AlphaDecodeIdentityTier::Small -> true,
+        |driver|::AlphaDecodeIdentityTier::Medium -> false,
+        |driver|::AlphaDecodeIdentityTier::Large -> false
+    }
+}
+
+machine is_medium_tier(
+    tier: |driver|::AlphaDecodeIdentityTier
+) -> bool8 {
+    match tier {
+        |driver|::AlphaDecodeIdentityTier::Small -> false,
+        |driver|::AlphaDecodeIdentityTier::Medium -> true,
+        |driver|::AlphaDecodeIdentityTier::Large -> false
+    }
+}
+
+machine is_large_tier(
+    tier: |driver|::AlphaDecodeIdentityTier
+) -> bool8 {
+    match tier {
+        |driver|::AlphaDecodeIdentityTier::Small -> false,
+        |driver|::AlphaDecodeIdentityTier::Medium -> false,
+        |driver|::AlphaDecodeIdentityTier::Large -> true
+    }
+}
+
+public machine test_decode_identity_tier_boundaries()
+    satisfies AlphaDriverTests::run
+    crashes? Trap {
+    check(is_small_tier(|driver|::alpha_decode_identity_tier(0u64)));
+    check(is_small_tier(|driver|::alpha_decode_identity_tier(1u64)));
+    check(is_small_tier(|driver|::alpha_decode_identity_tier(4096u64)));
+    check(is_small_tier(|driver|::alpha_decode_identity_tier(4097u64)));
+    check(is_medium_tier(|driver|::alpha_decode_identity_tier(4098u64)));
+    check(is_medium_tier(|driver|::alpha_decode_identity_tier(65536u64)));
+    check(is_medium_tier(|driver|::alpha_decode_identity_tier(65537u64)));
+    check(is_large_tier(|driver|::alpha_decode_identity_tier(65538u64)));
+    check(is_large_tier(|driver|::alpha_decode_identity_tier(|driver|::MAX_ARTIFACT_BYTES)));
+}
