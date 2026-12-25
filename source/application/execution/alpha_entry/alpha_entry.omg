@@ -78,13 +78,20 @@ public data BuildSources {
 }
 
 public data AlphaByteBuffer = |compiler|::ByteBuffer;
-public data AlphaByteBufferOutcome = |compiler|::ByteBufferOutcome;
+
+public data AlphaByteBufferOutcome {
+    case Ok(buffer: AlphaByteBuffer);
+    case Failed;
+}
 
 public machine allocate_byte_buffer(
     byte_count: u64
 ) -> AlphaByteBufferOutcome
     reaches |vm|::OsPageMemory {
-    |compiler|::allocate_byte_buffer(byte_count)
+    transition |compiler|::allocate_byte_buffer(byte_count) {
+        |compiler|::ByteBufferOutcome::Failed -> AlphaByteBufferOutcome::Failed,
+        |compiler|::ByteBufferOutcome::Ok { buffer } -> AlphaByteBufferOutcome::Ok { buffer: move buffer }
+    }
 }
 
 public machine byte_buffer_mut_slice(
