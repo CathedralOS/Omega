@@ -257,28 +257,30 @@ pub(crate) fn lower_request_for_entry(
         prepared: &prepared,
         entry_specialization,
     };
-    let (elaboration, mathematics) = match publication {
-        Some(pub_mode) => {
-            let elab = crate::lowering::lower_from_side_tables_with_publication(input, pub_mode)
-                .map_err(|refusal| {
-                    vec![Diagnostic::error(format!(
-                        "side-table lowering refused ({:?}: {})",
-                        refusal.reason, refusal.detail
-                    ))]
-                })?;
-            (elab, MathematicalSignature::default())
-        }
-        None => crate::lowering::side_table_lowering::lower_with_mathematics_and_sources(
-            input,
-            sources.as_deref(),
-        )
-        .map_err(|refusal| {
-            vec![Diagnostic::error(format!(
-                "side-table lowering refused ({:?}: {})",
-                refusal.reason, refusal.detail
-            ))]
-        })?,
-    };
+    let lowered = crate::lowering::lower_side_table_compilation(
+        input,
+        crate::lowering::SideTableLoweringRequest {
+            sources: publication
+                .is_none()
+                .then_some(sources.as_deref())
+                .flatten(),
+            entry_scope: if publication.is_some() {
+                crate::lowering::SideTableEntryScope::Auto
+            } else {
+                crate::lowering::SideTableEntryScope::PrimaryFile
+            },
+            publication: publication.unwrap_or_default(),
+            collect_mathematics: publication.is_none(),
+            ..Default::default()
+        },
+    )
+    .map_err(|refusal| {
+        vec![Diagnostic::error(format!(
+            "side-table lowering refused ({:?}: {})",
+            refusal.reason, refusal.detail
+        ))]
+    })?;
+    let (elaboration, mathematics) = (lowered.elaboration, lowered.mathematics);
     let forms = crate::lowering::lower_side_table_declaration_forms(
         crate::lowering::SideTableLoweringInput {
             syntax: &typed_program.ast,
@@ -451,11 +453,16 @@ pub(crate) fn lower_source_with_core_checked(
         prepared: &prepared,
         entry_specialization,
     };
-    crate::lowering::side_table_lowering::lower_with_mathematics_and_sources(
+    crate::lowering::lower_side_table_compilation(
         input,
-        sources.as_deref(),
+        crate::lowering::SideTableLoweringRequest {
+            sources: sources.as_deref(),
+            entry_scope: crate::lowering::SideTableEntryScope::PrimaryFile,
+            collect_mathematics: true,
+            ..Default::default()
+        },
     )
-    .map(|(elab, _)| elab)
+    .map(|lowered| lowered.elaboration)
 }
 
 pub(crate) fn side_table_compilation_from_request(
@@ -519,7 +526,7 @@ pub(crate) fn lower_generic_entry_with_core(source: &str, name: &str) -> Elabora
         &prepared,
         name,
     );
-    crate::lowering::side_table_lowering::lower_with_mathematics_and_sources(
+    crate::lowering::lower_side_table_compilation(
         crate::lowering::SideTableLoweringInput {
             syntax: &typed_program.ast,
             dense_index: &typed_program.dense_index,
@@ -528,8 +535,13 @@ pub(crate) fn lower_generic_entry_with_core(source: &str, name: &str) -> Elabora
             prepared: &prepared,
             entry_specialization,
         },
-        sources.as_deref(),
+        crate::lowering::SideTableLoweringRequest {
+            sources: sources.as_deref(),
+            entry_scope: crate::lowering::SideTableEntryScope::PrimaryFile,
+            collect_mathematics: true,
+            ..Default::default()
+        },
     )
     .expect("lower non-generic entry")
-    .0
+    .elaboration
 }

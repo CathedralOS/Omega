@@ -30,7 +30,10 @@ use typed_trees::side_table::{
     TypeId, TypeKind, TypeRefusal, TypeRefusalKind, TypedSideTable, TypedSideTableCounts,
 };
 
-use super::{SideTableLoweringInput, lower_from_side_tables, lower_from_side_tables_with_calls};
+use super::{
+    SideTableLoweringInput, SideTableLoweringRequest, lower_from_side_tables,
+    lower_side_table_compilation,
+};
 
 pub(super) fn test_trait(
     syntax: &mut SyntaxTrees,
@@ -757,9 +760,13 @@ fn measure_stage05(
     let mut times = Vec::new();
     for trial in 0..trials {
         let start = std::time::Instant::now();
-        let result =
-            crate::lower_from_side_tables_with_metrics(SideTableLoweringInput { ..input }).unwrap();
-        let (elapsed, (program, _, stats)) = (start.elapsed(), std::hint::black_box(result));
+        let result = crate::lower_side_table_compilation(
+            SideTableLoweringInput { ..input },
+            SideTableLoweringRequest::default(),
+        )
+        .unwrap();
+        let (elapsed, lowered) = (start.elapsed(), std::hint::black_box(result));
+        let (program, stats) = (lowered.elaboration, lowered.scratch_stats);
         assert_eq!(program.module.machines.len(), count);
         times.push(elapsed.as_secs_f64() * 1000.0);
         if trial == 0 {
@@ -2380,15 +2387,19 @@ fn lowers_multi_state_loop_with_ranking() {
         dense_index.expressions.len() as u32,
     );
 
-    let (elaboration, calls) = lower_from_side_tables_with_calls(SideTableLoweringInput {
-        syntax: &syntax,
-        dense_index: &dense_index,
-        resolved: &resolved,
-        typed: &typed,
-        prepared: &prepared,
-        entry_specialization: None,
-    })
+    let lowered = lower_side_table_compilation(
+        SideTableLoweringInput {
+            syntax: &syntax,
+            dense_index: &dense_index,
+            resolved: &resolved,
+            typed: &typed,
+            prepared: &prepared,
+            entry_specialization: None,
+        },
+        SideTableLoweringRequest::default(),
+    )
     .expect("multi-state loop lowering should succeed");
+    let (elaboration, calls) = (lowered.elaboration, lowered.calls);
 
     assert_eq!(elaboration.module.machines.len(), 2);
     assert_eq!(calls.len(), 2);
@@ -3002,15 +3013,19 @@ fn lowers_conformance_method_call_and_extracts_call_sites() {
         typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::U64);
     }
 
-    let (elaboration, calls) = lower_from_side_tables_with_calls(SideTableLoweringInput {
-        syntax: &syntax,
-        dense_index: &dense_index,
-        resolved: &resolved,
-        typed: &typed,
-        prepared: &prepared,
-        entry_specialization: None,
-    })
+    let lowered = lower_side_table_compilation(
+        SideTableLoweringInput {
+            syntax: &syntax,
+            dense_index: &dense_index,
+            resolved: &resolved,
+            typed: &typed,
+            prepared: &prepared,
+            entry_specialization: None,
+        },
+        SideTableLoweringRequest::default(),
+    )
     .expect("conformance method call lowering should succeed");
+    let (elaboration, calls) = (lowered.elaboration, lowered.calls);
 
     assert_eq!(elaboration.module.machines.len(), 2);
     assert_eq!(calls.len(), 1);
@@ -4576,16 +4591,19 @@ fn reuses_body_lowering_scratch_buffers_across_machines() {
         typed.bind_expression_type(dense_index.expression_slot(expr).unwrap(), TypeId::U64);
     }
 
-    let (_elaboration, _calls, scratch_stats) =
-        super::lower_from_side_tables_with_metrics(SideTableLoweringInput {
+    let scratch_stats = super::lower_side_table_compilation(
+        SideTableLoweringInput {
             syntax: &syntax,
             dense_index: &dense_index,
             resolved: &resolved,
             typed: &typed,
             prepared: &prepared,
             entry_specialization: None,
-        })
-        .expect("multi-machine lowering with scratch reuse should succeed");
+        },
+        super::SideTableLoweringRequest::default(),
+    )
+    .expect("multi-machine lowering with scratch reuse should succeed")
+    .scratch_stats;
 
     assert_eq!(scratch_stats.machines_lowered, 4);
     assert_eq!(scratch_stats.scratch_resets, 4);

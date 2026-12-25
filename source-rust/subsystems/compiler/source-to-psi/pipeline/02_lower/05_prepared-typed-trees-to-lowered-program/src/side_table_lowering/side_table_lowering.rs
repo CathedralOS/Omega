@@ -568,190 +568,25 @@ impl SideTableLoweredRoots {
     }
 }
 
-/// Lowers frozen [`SyntaxTrees`] and Stage 02ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“04 additive side-tables directly into
-/// canonical Terminal Psi ([`Elaboration`]) alongside explicitly seeded extra root
-/// symbols and Build-selected provider conformances. Resolve the selected
-/// methods before storage planning and retain the lowered requirements for native services.
-/// Keep the proof signature with its elaboration until Stage 06 judges the compilation.
-pub fn lower_from_side_tables_with_extra_roots_and_conformances(
-    input: SideTableLoweringInput<'_>,
-    sources: &source_symbol_table::source_inputs::SourceMap,
-    extra_root_symbols: &[u32],
-    provider_conformance_symbols: &[(u32, bool)],
-    calling_policy_specs: &[SideTableCallingPolicySpec],
-    prepared_provider_selections: &[PreparedProviderSelection],
-    target: SideTableTarget<'_>,
-) -> Checked<(
-    Elaboration,
-    MathematicalSignature,
-    SideTableLoweredRoots,
-    Vec<LoweredRequirement>,
-)> {
-    let (elaboration, mathematics, extra_roots, requirements, _) =
-        lower_from_side_tables_with_extra_roots_conformances_and_calls(
-            input,
-            sources,
-            extra_root_symbols,
-            provider_conformance_symbols,
-            calling_policy_specs,
-            prepared_provider_selections,
-            &[],
-            target,
-        )?;
-    Ok((elaboration, mathematics, extra_roots, requirements))
-}
-
-pub fn lower_from_side_tables_with_extra_roots_conformances_and_calls(
-    input: SideTableLoweringInput<'_>,
-    sources: &source_symbol_table::source_inputs::SourceMap,
-    extra_root_symbols: &[u32],
-    provider_conformance_symbols: &[(u32, bool)],
-    calling_policy_specs: &[SideTableCallingPolicySpec],
-    prepared_provider_selections: &[PreparedProviderSelection],
-    closed_native_specializations: &[ClosedNativeSpecialization],
-    target: SideTableTarget<'_>,
-) -> Checked<(
-    Elaboration,
-    MathematicalSignature,
-    SideTableLoweredRoots,
-    Vec<LoweredRequirement>,
-    Vec<SideTableCallSite>,
-)> {
-    let mut mathematics = MathematicalSignature::default();
-    let has_user_build_source = sources.files().any(|file| {
-        file.origin == source_admission::SourceOrigin::User
-            && input.resolved.build_sources.contains(&file.source_id)
-    });
-    let scope = if !has_user_build_source {
-        EntryScope::PrimaryFile
-    } else {
-        input.entry_scope()
-    };
-    let (elaboration, calls, _, extra_roots, requirements) = lower_from_side_tables_internal(
-        input,
-        Some(sources),
-        target,
-        extra_root_symbols,
-        provider_conformance_symbols,
-        calling_policy_specs,
-        prepared_provider_selections,
-        closed_native_specializations,
-        terminal_codec::TerminalPublication::Portable,
-        Some(&mut mathematics),
-        scope,
-        BuildPreludeLoweringReuse::default(),
-    )?;
-    Ok((elaboration, mathematics, extra_roots, requirements, calls))
-}
-
-/// Lowers frozen [`SyntaxTrees`] and Stage 02ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“04 additive side-tables directly into
-/// canonical Terminal Psi ([`Elaboration`]).
-pub fn lower_from_side_tables(input: SideTableLoweringInput<'_>) -> Checked<Elaboration> {
-    let (elaboration, _) = lower_from_side_tables_with_calls(input)?;
-    Ok(elaboration)
-}
-
-/// Lowers a single compile-time entry specialization rooted strictly at
-/// `input.entry_specialization` without seeding uncalled peer machines in the
-/// primary source file.
-pub fn lower_from_side_tables_entry_only_with_providers(
-    input: SideTableLoweringInput<'_>,
-    provider_conformance_symbols: &[(u32, bool)],
-    prepared_provider_selections: &[PreparedProviderSelection],
-) -> Checked<Elaboration> {
-    lower_invocation_with_providers(
-        input,
-        EntryScope::Specialization,
-        &[],
-        provider_conformance_symbols,
-        prepared_provider_selections,
-    )
-}
-
-/// Check the initializer as a caller. Entering the helper directly would
-/// assume its preconditions instead of proving them for the authored arguments.
-pub fn lower_from_side_tables_initializer_with_providers(
-    input: SideTableLoweringInput<'_>,
-    item: syntax_trees::item::ItemHandle,
-    provider_conformance_symbols: &[(u32, bool)],
-    prepared_provider_selections: &[PreparedProviderSelection],
-) -> Checked<Elaboration> {
-    let entry = MachineId::new(1).expect("entry machine id");
-    let symbol = input
-        .resolved
-        .item_symbol(input.dense_index, item)
-        .ok_or_else(|| {
-            refuse(
-                entry,
-                Construct::Machine,
-                Unserved::Machine("missing constant symbol"),
-            )
-        })?;
-    let mut roots = Vec::new();
-    for target in input.prepared.initializer_callees(symbol.raw()) {
-        let declaration = input.prepared.specialization(target).ok_or_else(|| {
-            refuse(
-                entry,
-                Construct::Machine,
-                Unserved::Machine("missing initializer specialization"),
-            )
-        })?;
-        roots.push(declaration.declaration_symbol_id);
-    }
-    // Even a call-free aggregate may have obligations (for example a
-    // domain introduction). Root only its declaration, never an unrelated main.
-    if roots.is_empty() {
-        roots.push(symbol.raw());
-    }
-    lower_invocation_with_providers(
-        input,
-        EntryScope::Initializer(item),
-        &roots,
-        provider_conformance_symbols,
-        prepared_provider_selections,
-    )
-}
-
-enum EntryScope {
+/// Which root entry scope Stage 05 lowers from.
+#[derive(Clone, Copy, Default)]
+pub enum SideTableEntryScope {
+    /// Lower only `input.entry_specialization` when set, otherwise seed
+    /// all machines in the primary source file.
+    #[default]
+    Auto,
+    /// Seed all machines in the primary source file even when
+    /// `input.entry_specialization` names the entry.
     PrimaryFile,
+    /// Like `Auto` when `sources` includes a user Build file, and
+    /// `PrimaryFile` otherwise (used for product and conformance compilations).
+    ProductOrPrimaryFile,
+    /// Lower only `input.entry_specialization` without seeding uncalled
+    /// peers in the primary source file.
     Specialization,
+    /// Check a constant initializer item as a caller so preconditions are
+    /// proved for its authored arguments rather than assumed.
     Initializer(syntax_trees::item::ItemHandle),
-}
-
-fn lower_invocation_with_providers(
-    input: SideTableLoweringInput<'_>,
-    scope: EntryScope,
-    roots: &[u32],
-    provider_conformance_symbols: &[(u32, bool)],
-    prepared_provider_selections: &[PreparedProviderSelection],
-) -> Checked<Elaboration> {
-    let (elaboration, ..) = lower_from_side_tables_internal(
-        input,
-        None,
-        SideTableTarget::default(),
-        roots,
-        provider_conformance_symbols,
-        &[],
-        prepared_provider_selections,
-        &[],
-        terminal_codec::TerminalPublication::Portable,
-        None,
-        scope,
-        BuildPreludeLoweringReuse::default(),
-    )?;
-    Ok(elaboration)
-}
-
-/// Lowers frozen [`SyntaxTrees`] and Stage 02ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“04 additive side-tables directly into
-/// canonical Terminal Psi ([`Elaboration`]) for an explicit [`terminal_codec::TerminalPublication`]
-/// mode (e.g. [`terminal_codec::TerminalPublication::Invocation`] for Build stages).
-pub fn lower_from_side_tables_with_publication(
-    input: SideTableLoweringInput<'_>,
-    publication: terminal_codec::TerminalPublication,
-) -> Checked<Elaboration> {
-    let (elaboration, _, _) =
-        lower_from_side_tables_with_metrics_and_publication(input, publication)?;
-    Ok(elaboration)
 }
 
 /// Optional Stage 05 Build-prelude reuse handles supplied by activations that
@@ -763,94 +598,38 @@ pub struct BuildPreludeLoweringReuse<'a> {
         Option<&'a crate::elaboration::prelude_storage::FinishedPreludeStorageLedger>,
 }
 
-pub fn lower_from_side_tables_with_providers_publication_calls_and_prelude(
-    input: SideTableLoweringInput<'_>,
-    sources: &source_symbol_table::source_inputs::SourceMap,
-    provider_conformance_symbols: &[(u32, bool)],
-    calling_policy_specs: &[SideTableCallingPolicySpec],
-    prepared_provider_selections: &[PreparedProviderSelection],
-    publication: terminal_codec::TerminalPublication,
-    prelude_reuse: BuildPreludeLoweringReuse<'_>,
-) -> Checked<(Elaboration, Vec<SideTableCallSite>)> {
-    let scope = input.entry_scope();
-    let (elaboration, calls, ..) = lower_from_side_tables_internal(
-        input,
-        Some(sources),
-        SideTableTarget::default(),
-        &[],
-        provider_conformance_symbols,
-        calling_policy_specs,
-        prepared_provider_selections,
-        &[],
-        publication,
-        None,
-        scope,
-        prelude_reuse,
-    )?;
-    Ok((elaboration, calls))
+/// Optional configuration for [`lower_side_table_compilation`].
+#[derive(Default)]
+pub struct SideTableLoweringRequest<'a> {
+    pub sources: Option<&'a source_symbol_table::source_inputs::SourceMap>,
+    pub target: SideTableTarget<'a>,
+    pub entry_scope: SideTableEntryScope,
+    pub extra_root_symbols: &'a [u32],
+    pub provider_conformance_symbols: &'a [(u32, bool)],
+    pub calling_policy_specs: &'a [SideTableCallingPolicySpec],
+    pub prepared_provider_selections: &'a [PreparedProviderSelection],
+    pub closed_native_specializations: &'a [ClosedNativeSpecialization],
+    pub publication: terminal_codec::TerminalPublication,
+    /// Collect proof-only declarations (induction and constructor laws) into
+    /// `SideTableLoweredOutput::mathematics` for Stage 06 checking.
+    pub collect_mathematics: bool,
+    pub prelude_reuse: BuildPreludeLoweringReuse<'a>,
 }
 
-/// Lowers frozen [`SyntaxTrees`] and Stage 02ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“04 additive side-tables directly into
-/// canonical Terminal Psi ([`Elaboration`]) alongside extracted source call-site metadata
-/// `(machine, path, span)` for downstream Stage 07 dependency reach publication.
-pub fn lower_from_side_tables_with_calls(
-    input: SideTableLoweringInput<'_>,
-) -> Checked<(Elaboration, Vec<SideTableCallSite>)> {
-    let (elaboration, calls, _) = lower_from_side_tables_with_metrics(input)?;
-    Ok((elaboration, calls))
+/// Complete output of [`lower_side_table_compilation`].
+pub struct SideTableLoweredOutput {
+    pub elaboration: Elaboration,
+    pub mathematics: MathematicalSignature,
+    pub extra_roots: SideTableLoweredRoots,
+    pub requirements: Vec<LoweredRequirement>,
+    pub calls: Vec<SideTableCallSite>,
+    pub scratch_stats: SideTableScratchStats,
 }
 
-/// Lowers frozen [`SyntaxTrees`] and Stage 02ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“04 additive side-tables directly into
-/// canonical Terminal Psi ([`Elaboration`]), returning extracted call-site metadata and
-/// Stage 05 reset-and-reuse scratch buffer watermarks.
-pub fn lower_from_side_tables_with_metrics(
-    input: SideTableLoweringInput<'_>,
-) -> Checked<(Elaboration, Vec<SideTableCallSite>, SideTableScratchStats)> {
-    lower_from_side_tables_with_metrics_and_publication(
-        input,
-        terminal_codec::TerminalPublication::Portable,
-    )
-}
-
-/// Lowers frozen [`SyntaxTrees`] and Stage 02ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Å“04 additive side-tables directly into
-/// canonical Terminal Psi ([`Elaboration`]) with an explicit publication mode, returning
-/// extracted call-site metadata and Stage 05 scratch buffer watermarks.
-fn lower_from_side_tables_with_metrics_and_publication(
-    input: SideTableLoweringInput<'_>,
-    publication: terminal_codec::TerminalPublication,
-) -> Checked<(Elaboration, Vec<SideTableCallSite>, SideTableScratchStats)> {
-    let scope = input.entry_scope();
-    let (elaboration, calls, stats, ..) = lower_from_side_tables_internal(
-        input,
-        None,
-        SideTableTarget::default(),
-        &[],
-        &[],
-        &[],
-        &[],
-        &[],
-        publication,
-        None,
-        scope,
-        BuildPreludeLoweringReuse::default(),
-    )?;
-    Ok((elaboration, calls, stats))
-}
-
-/// Lower a compilation with its proof-only declarations. A bare module cannot
-/// carry the induction and constructor laws that Stage 06 must judge.
-pub fn lower_with_mathematics(
-    input: SideTableLoweringInput<'_>,
-) -> Checked<(Elaboration, MathematicalSignature)> {
-    let scope = input.entry_scope();
-    lower_with_scoped_mathematics(input, None, scope)
-}
-
-pub fn lower_with_mathematics_and_sources(
-    input: SideTableLoweringInput<'_>,
-    sources: Option<&source_symbol_table::source_inputs::SourceMap>,
-) -> Checked<(Elaboration, MathematicalSignature)> {
-    lower_with_scoped_mathematics(input, sources, EntryScope::PrimaryFile)
+enum EntryScope {
+    PrimaryFile,
+    Specialization,
+    Initializer(syntax_trees::item::ItemHandle),
 }
 
 impl SideTableLoweringInput<'_> {
@@ -863,27 +642,111 @@ impl SideTableLoweringInput<'_> {
     }
 }
 
-fn lower_with_scoped_mathematics(
+/// Lowers frozen [`SyntaxTrees`] and Stage 02–04 additive side-tables directly into
+/// canonical Terminal Psi ([`Elaboration`]) with default options.
+pub fn lower_from_side_tables(input: SideTableLoweringInput<'_>) -> Checked<Elaboration> {
+    Ok(lower_side_table_compilation(input, SideTableLoweringRequest::default())?.elaboration)
+}
+
+/// Lowers frozen [`SyntaxTrees`] and Stage 02–04 additive side-tables directly into
+/// canonical Terminal Psi ([`Elaboration`]) alongside optional proof-only
+/// mathematics, seeded extra roots, provider conformances, call-site metadata,
+/// and scratch reuse watermarks configured in `request`.
+pub fn lower_side_table_compilation(
     input: SideTableLoweringInput<'_>,
-    sources: Option<&source_symbol_table::source_inputs::SourceMap>,
-    scope: EntryScope,
-) -> Checked<(Elaboration, MathematicalSignature)> {
-    let mut mathematics = MathematicalSignature::default();
-    let (elaboration, ..) = lower_from_side_tables_internal(
-        input,
+    request: SideTableLoweringRequest<'_>,
+) -> Checked<SideTableLoweredOutput> {
+    let SideTableLoweringRequest {
         sources,
-        SideTableTarget::default(),
-        &[],
-        &[],
-        &[],
-        &[],
-        &[],
-        terminal_codec::TerminalPublication::Portable,
-        Some(&mut mathematics),
-        scope,
-        BuildPreludeLoweringReuse::default(),
-    )?;
-    Ok((elaboration, mathematics))
+        target,
+        entry_scope,
+        extra_root_symbols,
+        provider_conformance_symbols,
+        calling_policy_specs,
+        prepared_provider_selections,
+        closed_native_specializations,
+        publication,
+        collect_mathematics,
+        prelude_reuse,
+    } = request;
+
+    let mut owned_initializer_roots: Vec<u32> = Vec::new();
+    let (scope, roots): (EntryScope, &[u32]) = match entry_scope {
+        SideTableEntryScope::Auto => (input.entry_scope(), extra_root_symbols),
+        SideTableEntryScope::PrimaryFile => (EntryScope::PrimaryFile, extra_root_symbols),
+        SideTableEntryScope::ProductOrPrimaryFile => {
+            let has_user_build_source = sources.is_some_and(|map| {
+                map.files().any(|file| {
+                    file.origin == source_admission::SourceOrigin::User
+                        && input.resolved.build_sources.contains(&file.source_id)
+                })
+            });
+            let resolved_scope = if !has_user_build_source {
+                EntryScope::PrimaryFile
+            } else {
+                input.entry_scope()
+            };
+            (resolved_scope, extra_root_symbols)
+        }
+        SideTableEntryScope::Specialization => (EntryScope::Specialization, extra_root_symbols),
+        SideTableEntryScope::Initializer(item) => {
+            let entry = MachineId::new(1).expect("entry machine id");
+            let symbol = input
+                .resolved
+                .item_symbol(input.dense_index, item)
+                .ok_or_else(|| {
+                    refuse(
+                        entry,
+                        Construct::Machine,
+                        Unserved::Machine("missing constant symbol"),
+                    )
+                })?;
+            owned_initializer_roots.extend_from_slice(extra_root_symbols);
+            let mut found_callee = false;
+            for target_spec in input.prepared.initializer_callees(symbol.raw()) {
+                let declaration = input.prepared.specialization(target_spec).ok_or_else(|| {
+                    refuse(
+                        entry,
+                        Construct::Machine,
+                        Unserved::Machine("missing initializer specialization"),
+                    )
+                })?;
+                owned_initializer_roots.push(declaration.declaration_symbol_id);
+                found_callee = true;
+            }
+            // Even a call-free aggregate may have obligations (for example a
+            // domain introduction). Root only its declaration, never an unrelated main.
+            if !found_callee {
+                owned_initializer_roots.push(symbol.raw());
+            }
+            (EntryScope::Initializer(item), &owned_initializer_roots)
+        }
+    };
+
+    let mut mathematics = MathematicalSignature::default();
+    let (elaboration, calls, scratch_stats, extra_roots, requirements) =
+        lower_from_side_tables_internal(
+            input,
+            sources,
+            target,
+            roots,
+            provider_conformance_symbols,
+            calling_policy_specs,
+            prepared_provider_selections,
+            closed_native_specializations,
+            publication,
+            collect_mathematics.then_some(&mut mathematics),
+            scope,
+            prelude_reuse,
+        )?;
+    Ok(SideTableLoweredOutput {
+        elaboration,
+        mathematics,
+        extra_roots,
+        requirements,
+        calls,
+        scratch_stats,
+    })
 }
 
 /// The storage proof needs the original declaration of each machine before

@@ -613,7 +613,11 @@ impl SideTableBuildInterval {
 
         let prepared_bodies = stats.prepared.machine_count;
         // Stage 05: lower to canonical Terminal Psi and drop all frontend tables at the cliff.
-        let (elaboration, collected_calls) = timings
+        let prepared_typed_trees_to_lowered_program::SideTableLoweredOutput {
+            elaboration,
+            calls: collected_calls,
+            ..
+        } = timings
             .record_result_counted(
                 artifacts::compile_timings::source::LOWER,
                 || {
@@ -643,22 +647,24 @@ impl SideTableBuildInterval {
                             }
                         })
                         .unwrap_or_default();
-                    prepared_typed_trees_to_lowered_program::lower_from_side_tables_with_providers_publication_calls_and_prelude(
+                    prepared_typed_trees_to_lowered_program::lower_side_table_compilation(
                         input,
-                        files.as_ref(),
-                        &provider_conformance_symbols,
-                        &[],
-                        &prepared_provider_selections,
-                        publication,
-                        prelude_reuse,
+                        prepared_typed_trees_to_lowered_program::SideTableLoweringRequest {
+                            sources: Some(files.as_ref()),
+                            provider_conformance_symbols: &provider_conformance_symbols,
+                            prepared_provider_selections: &prepared_provider_selections,
+                            publication,
+                            prelude_reuse,
+                            ..Default::default()
+                        },
                     )
                     .map_err(crate::driver::side_table_pipeline::lowering_diagnostics)
                 },
                 |result| match result {
-                    Ok((elaboration, _)) => artifacts::compile_timings::BoundaryCounts::new(
+                    Ok(lowered) => artifacts::compile_timings::BoundaryCounts::new(
                         prepared_bodies,
                         "prepared_bodies",
-                        elaboration.lowered_instruction_count(),
+                        lowered.elaboration.lowered_instruction_count(),
                         "lowered_instructions",
                     ),
                     Err(_) => artifacts::compile_timings::BoundaryCounts::input(
@@ -878,8 +884,7 @@ impl SideTableBuildInterval {
     ) -> Result<LoweredBuildSubject, Vec<Diagnostic>> {
         use diagnostics::DiagnosticStage;
         use prepared_typed_trees_to_lowered_program::{
-            BuildPreludeLoweringReuse, SideTableLoweringInput,
-            lower_from_side_tables_with_providers_publication_calls_and_prelude,
+            SideTableLoweringInput, SideTableLoweringRequest, lower_side_table_compilation,
         };
 
         let Self {
@@ -916,7 +921,7 @@ impl SideTableBuildInterval {
             .record_result_counted(
                 artifacts::compile_timings::source::LOWER,
                 || {
-                    lower_from_side_tables_with_providers_publication_calls_and_prelude(
+                    lower_side_table_compilation(
                         SideTableLoweringInput {
                             syntax: &program.ast,
                             dense_index: &program.dense_index,
@@ -925,14 +930,13 @@ impl SideTableBuildInterval {
                             prepared,
                             entry_specialization: None,
                         },
-                        files.as_ref(),
-                        &[],
-                        &[],
-                        &[],
-                        publication,
-                        BuildPreludeLoweringReuse::default(),
+                        SideTableLoweringRequest {
+                            sources: Some(files.as_ref()),
+                            publication,
+                            ..Default::default()
+                        },
                     )
-                    .map(|(elaboration, _)| elaboration)
+                    .map(|lowered| lowered.elaboration)
                     .map_err(crate::driver::side_table_pipeline::lowering_diagnostics)
                 },
                 |result| match result {

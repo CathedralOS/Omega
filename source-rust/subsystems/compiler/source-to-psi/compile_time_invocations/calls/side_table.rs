@@ -7,8 +7,8 @@ use lowered_program_to_checked_program::judge_publication;
 use prepared_source::side_table::SpecId;
 use prepared_typed_trees_to_lowered_program::side_table_lowering::PreparedProviderSelection;
 use prepared_typed_trees_to_lowered_program::{
-    SideTableLoweringInput, lower_from_side_tables_entry_only_with_providers,
-    lower_from_side_tables_initializer_with_providers,
+    SideTableEntryScope, SideTableLoweringInput, SideTableLoweringRequest,
+    lower_side_table_compilation,
 };
 use symbol_resolved_trees_to_typed_trees::LATE_CODE_LAYOUT_REASON;
 use terminal_check_tables::compilation::CompilationForPublication;
@@ -75,6 +75,20 @@ fn lower_invocation(
     entry_specialization: Option<SpecId>,
     initializer: Option<syntax_trees::item::ItemHandle>,
 ) -> Result<Elaboration, Vec<Diagnostic>> {
+    let entry_scope = match initializer {
+        Some(item) => SideTableEntryScope::Initializer(item),
+        None => SideTableEntryScope::Specialization,
+    };
+    lower_invocation_with_providers(context, entry_specialization, entry_scope, &[], &[])
+}
+
+fn lower_invocation_with_providers(
+    context: &SideTableContext<'_>,
+    entry_specialization: Option<SpecId>,
+    entry_scope: SideTableEntryScope,
+    provider_conformance_symbols: &[(u32, bool)],
+    prepared_provider_selections: &[PreparedProviderSelection],
+) -> Result<Elaboration, Vec<Diagnostic>> {
     if !context.prepared.is_ok() {
         return Err(context
             .prepared
@@ -97,10 +111,16 @@ fn lower_invocation(
         prepared: context.prepared,
         entry_specialization,
     };
-    match initializer {
-        Some(item) => lower_from_side_tables_initializer_with_providers(input, item, &[], &[]),
-        None => lower_from_side_tables_entry_only_with_providers(input, &[], &[]),
-    }
+    lower_side_table_compilation(
+        input,
+        SideTableLoweringRequest {
+            entry_scope,
+            provider_conformance_symbols,
+            prepared_provider_selections,
+            ..Default::default()
+        },
+    )
+    .map(|lowered| lowered.elaboration)
     .map_err(|refusal| {
         vec![
             Diagnostic::error(format!(
@@ -212,42 +232,13 @@ pub(crate) fn execute_side_table_invocation_with_providers(
     provider_conformance_symbols: &[(u32, bool)],
     prepared_provider_selections: &[PreparedProviderSelection],
 ) -> Result<BuildTimeValue, Vec<Diagnostic>> {
-    if !context.prepared.is_ok() {
-        return Err(context
-            .prepared
-            .refusals()
-            .iter()
-            .map(|refusal| {
-                Diagnostic::error(format!(
-                    "compile-time side-table preparation refused ({:?})",
-                    refusal.kind
-                ))
-                .with_refusal_kind(DriverRefusalKind::CompileTimeInvocationFailed)
-            })
-            .collect());
-    }
-    let input = SideTableLoweringInput {
-        syntax: context.syntax,
-        dense_index: context.dense_index,
-        resolved: context.resolved,
-        typed: context.typed,
-        prepared: context.prepared,
-        entry_specialization: Some(entry_specialization),
-    };
-    let elaboration = lower_from_side_tables_entry_only_with_providers(
-        input,
+    let elaboration = lower_invocation_with_providers(
+        context,
+        Some(entry_specialization),
+        SideTableEntryScope::Specialization,
         provider_conformance_symbols,
         prepared_provider_selections,
-    )
-    .map_err(|refusal| {
-        vec![
-            Diagnostic::error(format!(
-                "compile-time side-table lowering refused ({:?}: {})",
-                refusal.reason, refusal.detail
-            ))
-            .with_refusal_kind(DriverRefusalKind::CompileTimeInvocationFailed),
-        ]
-    })?;
+    )?;
     let compiled = CompiledSideTableInvocation::from_elaboration(elaboration)?;
     compiled.require_crash_free()?;
     compiled.execute(&[], &[])
@@ -269,43 +260,13 @@ pub(crate) fn execute_initializer_with_providers(
     provider_conformance_symbols: &[(u32, bool)],
     prepared_provider_selections: &[PreparedProviderSelection],
 ) -> Result<BuildTimeValue, Vec<Diagnostic>> {
-    if !context.prepared.is_ok() {
-        return Err(context
-            .prepared
-            .refusals()
-            .iter()
-            .map(|refusal| {
-                Diagnostic::error(format!(
-                    "compile-time side-table preparation refused ({:?})",
-                    refusal.kind
-                ))
-                .with_refusal_kind(DriverRefusalKind::CompileTimeInvocationFailed)
-            })
-            .collect());
-    }
-    let input = SideTableLoweringInput {
-        syntax: context.syntax,
-        dense_index: context.dense_index,
-        resolved: context.resolved,
-        typed: context.typed,
-        prepared: context.prepared,
+    let elaboration = lower_invocation_with_providers(
+        context,
         entry_specialization,
-    };
-    let elaboration = lower_from_side_tables_initializer_with_providers(
-        input,
-        item,
+        SideTableEntryScope::Initializer(item),
         provider_conformance_symbols,
         prepared_provider_selections,
-    )
-    .map_err(|refusal| {
-        vec![
-            Diagnostic::error(format!(
-                "compile-time side-table lowering refused ({:?}: {})",
-                refusal.reason, refusal.detail
-            ))
-            .with_refusal_kind(DriverRefusalKind::CompileTimeInvocationFailed),
-        ]
-    })?;
+    )?;
     CompiledSideTableInvocation::from_elaboration(elaboration)?.execute(&[], &[])
 }
 

@@ -10,7 +10,7 @@
 //     `PreparedSideTable`, settles compile-time constants via
 //     `settle_stage04_side_table_constants`, and evaluates any fixed-layout or
 //     domain-access policies.
-//   - Stage 05 (`lower_with_mathematics_and_sources`): lowers into canonical
+//   - Stage 05 (`lower_side_table_compilation`): lowers into canonical
 //     Terminal Psi (`Elaboration`, `MathematicalSignature`, `GenericForms`),
 //     then drops all frontend
 //     AST/side-table allocations at `:TranslationCliff` before Stage 06 runs.
@@ -45,7 +45,8 @@ use lowered_program_to_checked_program::{
 use optimization::PsiOptimizationSelections;
 use prepared_source::side_table::SpecId;
 use prepared_typed_trees_to_lowered_program::{
-    SideTableLoweringInput, side_table_lowering::lower_with_mathematics_and_sources,
+    SideTableEntryScope, SideTableLoweringInput, SideTableLoweringRequest,
+    lower_side_table_compilation,
 };
 use syntax_trees_to_symbol_resolved_trees::{ResolutionRequest, resolve_to_side_table};
 use terminal_check_tables::compilation::CompilationForPublication;
@@ -912,20 +913,38 @@ fn lower_syntax(
             },
             ..input
         };
-        let (mut elaboration, mathematics, roots, _) =
-                prepared_typed_trees_to_lowered_program::lower_from_side_tables_with_extra_roots_and_conformances(
-                    input, files, &[], &symbols, &[], &providers, Default::default(),
-                ).map_err(lowering_diagnostics)?;
+        let lowered = lower_side_table_compilation(
+            input,
+            SideTableLoweringRequest {
+                sources: Some(files),
+                entry_scope: SideTableEntryScope::ProductOrPrimaryFile,
+                provider_conformance_symbols: &symbols,
+                prepared_provider_selections: &providers,
+                collect_mathematics: true,
+                ..Default::default()
+            },
+        )
+        .map_err(lowering_diagnostics)?;
+        let mut elaboration = lowered.elaboration;
         // Resolve callable owners before dropping the standalone source map.
         prepared_typed_trees_to_lowered_program::side_table_lowering::populate_side_table_proof_scope(
-                &mut elaboration,
-                semantic_vocabulary::compiler_evaluation::DeclarationCustody::UnownedUser,
-                Some((&roots, files)),
-            );
+            &mut elaboration,
+            semantic_vocabulary::compiler_evaluation::DeclarationCustody::UnownedUser,
+            Some((&lowered.extra_roots, files)),
+        );
 
-        (elaboration, mathematics)
+        (elaboration, lowered.mathematics)
     } else {
-        lower_with_mathematics_and_sources(input, None).map_err(lowering_diagnostics)?
+        let lowered = lower_side_table_compilation(
+            input,
+            SideTableLoweringRequest {
+                entry_scope: SideTableEntryScope::PrimaryFile,
+                collect_mathematics: true,
+                ..Default::default()
+            },
+        )
+        .map_err(lowering_diagnostics)?;
+        (lowered.elaboration, lowered.mathematics)
     };
     let declaration_forms =
         prepared_typed_trees_to_lowered_program::lower_side_table_declaration_forms(

@@ -24,8 +24,8 @@ use super::super::{
 
 use artifacts::compile_timings::{BoundaryCounts, StageMeta};
 use prepared_typed_trees_to_lowered_program::{
-    SideTableLoweringInput, lower_from_side_tables_with_extra_roots_conformances_and_calls,
-    lower_side_table_declaration_forms_for_sources,
+    SideTableEntryScope, SideTableLoweredOutput, SideTableLoweringInput, SideTableLoweringRequest,
+    lower_side_table_compilation, lower_side_table_declaration_forms_for_sources,
 };
 use std::time::Instant;
 
@@ -1682,7 +1682,7 @@ pub(in super::super) fn compile_product_for_extent_target(
     let lowered = timings.record_result_counted(
         stages::LOWER,
         || {
-            lower_from_side_tables_with_extra_roots_conformances_and_calls(
+            lower_side_table_compilation(
                 SideTableLoweringInput {
                     syntax: &typed.ast,
                     dense_index: &typed.dense_index,
@@ -1691,21 +1691,26 @@ pub(in super::super) fn compile_product_for_extent_target(
                     prepared: &prepared_side_table,
                     entry_specialization,
                 },
-                &source.parsed.files,
-                &extra_root_symbols,
-                &provider_conformance_symbols,
-                &calling_policy_specs,
-                &prepared_provider_selections,
-                &closed_native_specializations,
-                product_target,
+                SideTableLoweringRequest {
+                    sources: Some(&source.parsed.files),
+                    target: product_target,
+                    entry_scope: SideTableEntryScope::ProductOrPrimaryFile,
+                    extra_root_symbols: &extra_root_symbols,
+                    provider_conformance_symbols: &provider_conformance_symbols,
+                    calling_policy_specs: &calling_policy_specs,
+                    prepared_provider_selections: &prepared_provider_selections,
+                    closed_native_specializations: &closed_native_specializations,
+                    collect_mathematics: true,
+                    ..Default::default()
+                },
             )
             .map_err(crate::driver::side_table_pipeline::lowering_diagnostics)
         },
         |result| match result {
-            Ok((elaboration, ..)) => artifacts::compile_timings::BoundaryCounts::new(
+            Ok(lowered) => artifacts::compile_timings::BoundaryCounts::new(
                 prepared_bodies,
                 "prepared_bodies",
-                elaboration.lowered_instruction_count(),
+                lowered.elaboration.lowered_instruction_count(),
                 "lowered_instructions",
             ),
             Err(_) => artifacts::compile_timings::BoundaryCounts::input(
@@ -1731,13 +1736,14 @@ pub(in super::super) fn compile_product_for_extent_target(
         .map_err(crate::driver::side_table_pipeline::lowering_diagnostics);
         (forms, started.elapsed())
     };
-    let (
+    let SideTableLoweredOutput {
         mut elaboration,
         mathematics,
-        mut extra_root_machines,
-        lowered_requirements,
-        collected_calls,
-    ) = lowered?;
+        extra_roots: mut extra_root_machines,
+        requirements: lowered_requirements,
+        calls: collected_calls,
+        ..
+    } = lowered?;
     if timings.is_enabled() {
         timings.add_completed(
             StageMeta::new(

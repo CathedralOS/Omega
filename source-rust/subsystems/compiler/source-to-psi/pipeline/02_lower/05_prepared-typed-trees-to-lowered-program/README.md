@@ -33,8 +33,10 @@ and prepared side tables. The optional entry specialization selects a root.
 
 The result is `Checked<Elaboration>`. On success, Stage 06 checks the
 lowered program and its obligations. A lowering error propagates to the
-caller before an elaboration can be handed off. Callers that also need
-call sites use `lower_from_side_tables_with_calls`.
+caller before an elaboration can be handed off. Callers that need additional
+options or metadata (call sites, mathematics, extra roots, provider selections,
+publication modes, or scratch watermarks) use `lower_side_table_compilation`
+with `SideTableLoweringRequest`.
 
 The [Omega batch driver](../../../../../../../source/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/README.md#stage-05-entry-and-result)
 loads these inputs one file at a time and returns a module result.
