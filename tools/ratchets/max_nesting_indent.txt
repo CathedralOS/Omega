@@ -59,7 +59,7 @@
 88 source/subsystems/compiler/build/evaluation/host/requests/dependency_options.omg
 88 source/subsystems/compiler/build/evaluation/host/results/filesystem/file_result.omg
 72 source/subsystems/compiler/build/evaluation/host/results/programs/program_installation.omg
-68 source/subsystems/compiler/build/inputs/build_execution/build-execution-inputs/prelude_sources.omg
+64 source/subsystems/compiler/build/inputs/build_execution/build-execution-inputs/prelude_sources.omg
 56 source/subsystems/compiler/build/inputs/build_execution/build-observations/completed_outputs.omg
 52 source/subsystems/compiler/build/inputs/build_execution/build-observations/observations.omg
 88 source/subsystems/compiler/build/inputs/build_execution/build-value/configuration.omg
