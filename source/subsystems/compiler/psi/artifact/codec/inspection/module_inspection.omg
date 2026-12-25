@@ -116,6 +116,8 @@ machine close_for_execution_small(
     machines: @mutable [|catalog|::MachineEntryRow]
 ) -> ModuleInspection
     requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = artifact.length;
     mutable scalar_invariants: [|proof_crash|::InvariantSpan; 128];
     mutable unoptimized_behavior: [|provider_schema|::UnoptimizedBehaviorRow; 128];
     mutable machine_envelopes: [|callable_contract|::OptionalEnvelopeRow; 128];
@@ -522,6 +524,8 @@ machine close_read_small(
     native_layouts: @mutable [|layouts|::NativeLayoutRecordRow]
 ) -> ModuleInspection
     requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = artifact.length;
     mutable scalar_invariants: [|proof_crash|::InvariantSpan; 128];
     mutable calling_policy_requests: [|access_calling|::CallingPolicyRequestRow; 128];
     mutable unoptimized_behavior: [|provider_schema|::UnoptimizedBehaviorRow; 128];
@@ -1109,6 +1113,8 @@ machine close_summary_indexed_small(
     tables: @mutable |catalog|::ModuleCatalogTables
 ) -> ModuleInspection
     requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = artifact.length;
     mutable scalar_invariants: [|proof_crash|::InvariantSpan; 128];
     mutable structural_types: [|structural|::StructuralRow; 128];
     mutable boundary_machines: [|access_calling|::BoundaryMachineRow; 128];
@@ -1908,6 +1914,8 @@ machine close_module_contracts_small(
     native_layouts: @mutable [|layouts|::NativeLayoutRecordRow]
 ) -> ModuleInspection
     requires count <= scratch_start && size <= scratch_start - count && scratch_start <= identities.length {
+    mutable cold_frame_guard: [u64; 513];
+    cold_frame_guard[0] = artifact.length;
     mutable declaration_contracts: [|callable_contract|::MachineContractSummary; 128];
     close_module_with_contracts(
         artifact,
@@ -2497,6 +2505,8 @@ public machine validate_attached_publication(
         calling_policy_requests: @[|access_calling|::CallingPolicyRequestRow],
         machine_rows: @[|catalog|::MachineEntryRow]
     ) -> bool8 {
+        mutable cold_frame_guard: [u64; 513];
+        cold_frame_guard[0] = counts.machine_count;
         mutable entry: [u32; 256];
         mutable calling: [u32; |catalog|::MAX_CALLING_POLICY_REQUESTS];
         mutable known: [u64; 512];
