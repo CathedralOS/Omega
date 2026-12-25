@@ -987,6 +987,8 @@ public machine encode_published_lock_v4_with_scratch(
 
 // Encodes canonical `omega_lock 4` bytes via `lockfile_wire::encode_omega_lock_v4`
 // and verifies the output with `pm_driver::inspect_lockfile_v4`.
+const SMALL_LOCK_POOL_BYTES: u64 = 2048u64;
+
 public machine encode_published_lock_v4(
     target_ids: @[u64],
     proposed_build: @[u8],
@@ -995,19 +997,58 @@ public machine encode_published_lock_v4(
     output: @mutable [u8]
 ) -> LockEncodeOutcome
     ensures result.written <= output.length {
-    mutable pool: [u8; 32768];
-    mutable targets_buf: [|lfw|::LockTargetWireRecord; 16];
-    mutable occs_buf: [|lfw|::LockOccurrenceWireRecord; 16];
-    encode_published_lock_v4_with_scratch(
-        target_ids,
-        proposed_build,
-        has_before_lock,
-        before_lock,
-        @mutable pool[..],
-        @mutable targets_buf[..],
-        @mutable occs_buf[..],
-        output
-    )
+    // Fast path (2 KiB vs 32 KiB): covers ordinary lockfile publications with zero syscalls.
+    let small_outcome: LockEncodeOutcome = encode_small(target_ids, proposed_build, has_before_lock, before_lock, output);
+    transition small_outcome.ok {
+        true -> small_outcome,
+        false -> encode_wide(target_ids, proposed_build, has_before_lock, before_lock, output)
+    }
+
+    machine encode_small(
+        target_ids: @[u64],
+        proposed_build: @[u8],
+        has_before_lock: bool8,
+        before_lock: @[u8],
+        output: @mutable [u8]
+    ) -> LockEncodeOutcome
+        ensures result.written <= output.length {
+        mutable pool: [u8; SMALL_LOCK_POOL_BYTES];
+        mutable targets_buf: [|lfw|::LockTargetWireRecord; 16];
+        mutable occs_buf: [|lfw|::LockOccurrenceWireRecord; 16];
+        encode_published_lock_v4_with_scratch(
+            target_ids,
+            proposed_build,
+            has_before_lock,
+            before_lock,
+            @mutable pool[..],
+            @mutable targets_buf[..],
+            @mutable occs_buf[..],
+            output
+        )
+    }
+
+    machine encode_wide(
+        target_ids: @[u64],
+        proposed_build: @[u8],
+        has_before_lock: bool8,
+        before_lock: @[u8],
+        output: @mutable [u8]
+    ) -> LockEncodeOutcome
+        ensures result.written <= output.length {
+        mutable pool: [u8; 32768];
+        mutable targets_buf: [|lfw|::LockTargetWireRecord; 16];
+        mutable occs_buf: [|lfw|::LockOccurrenceWireRecord; 16];
+        encode_published_lock_v4_with_scratch(
+            target_ids,
+            proposed_build,
+            has_before_lock,
+            before_lock,
+            @mutable pool[..],
+            @mutable targets_buf[..],
+            @mutable occs_buf[..],
+            output
+        )
+    }
 }
 
 machine fill_receipts_loop(

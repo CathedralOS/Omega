@@ -1476,13 +1476,23 @@ machine type_page_bodies_with_summary(
 )
     requires count <= roots.items.length {
     match has_unannotated {
-        true -> {
-            mutable pending: [|stage03_type|::PendingConstant; |parser|::ROOT_ITEM_CAPACITY];
-            match collect(roots, resolved, root_symbols, 0, count, @mutable pending[..], false, typed) {
-                true -> |stage03_type|::infer_unannotated_types_in_cohort(@roots.tables, resolved, @mutable pending[..count], typed),
-                false -> {}
-            };
-        },
+        true ->
+            match count <= 64u64 {
+                true -> {
+                    mutable pending: [|stage03_type|::PendingConstant; 64];
+                    match collect(roots, resolved, root_symbols, 0, count, @mutable pending[..], false, typed) {
+                        true -> |stage03_type|::infer_unannotated_types_in_cohort(@roots.tables, resolved, @mutable pending[..count], typed),
+                        false -> {}
+                    };
+                },
+                false -> {
+                    mutable pending: [|stage03_type|::PendingConstant; |parser|::ROOT_ITEM_CAPACITY];
+                    match collect(roots, resolved, root_symbols, 0, count, @mutable pending[..], false, typed) {
+                        true -> |stage03_type|::infer_unannotated_types_in_cohort(@roots.tables, resolved, @mutable pending[..count], typed),
+                        false -> {}
+                    };
+                }
+            },
         false -> {}
     };
     mutable body_scratch: |stage03_type|::TypeScratch;

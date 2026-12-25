@@ -143,29 +143,51 @@ machine prepare_page(
             prepare_roots(roots, resolved, typed, symbols, phase, 0, prepared);
         },
         Pass::Constants { allow_wait } -> {
-            mutable constants: [|stage04_prepare|::ConstDeclEntry; |parser|::ROOT_ITEM_CAPACITY];
-            let count: u64 = collect_constants(roots, resolved, symbols, 0, @mutable constants[..], 0);
-            match count == 0u64 {
-                true -> {},
-                false ->
-                    match count <= constants.length {
-                        true -> {
-                            let outcome: |stage04_prepare|::ConstPassOutcome = |stage04_prepare|::prepare_constants_pass(
-                                @roots.tables,
-                                resolved,
-                                typed,
-                                @mutable constants[..count],
-                                prepared,
-                                allow_wait
-                            );
-                            progress.advanced = progress.advanced +| outcome.advanced;
-                            progress.waiting = progress.waiting || outcome.waiting;
-                        },
-                        false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0)
-                    }
-            };
+            transition roots.count <= 64u64 {
+                true -> {
+                    mutable constants: [|stage04_prepare|::ConstDeclEntry; 64];
+                    prepare_constants_with_buffer(roots, resolved, typed, symbols, prepared, progress, allow_wait, @mutable constants[..]);
+                },
+                false -> {
+                    mutable constants: [|stage04_prepare|::ConstDeclEntry; |parser|::ROOT_ITEM_CAPACITY];
+                    prepare_constants_with_buffer(roots, resolved, typed, symbols, prepared, progress, allow_wait, @mutable constants[..]);
+                }
+            }
         },
         _ -> prepare_remaining(roots, resolved, typed, symbols, phase, prepared, |pside|::MAX_PREPARED_SYMS)
+    }
+
+    machine prepare_constants_with_buffer(
+        roots: @|parser|::ParsedRootItems,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        symbols: @[u32],
+        prepared: @mutable |pside|::PreparedSyntaxSideTable,
+        progress: @mutable |stage04_prepare|::ConstPassOutcome,
+        allow_wait: bool8,
+        constants: @mutable [|stage04_prepare|::ConstDeclEntry]
+    )
+        requires roots.count <= roots.items.length && roots.count <= constants.length {
+        let count: u64 = collect_constants(roots, resolved, symbols, 0, constants, 0);
+        match count == 0u64 {
+            true -> {},
+            false ->
+                match count <= constants.length {
+                    true -> {
+                        let outcome: |stage04_prepare|::ConstPassOutcome = |stage04_prepare|::prepare_constants_pass(
+                            @roots.tables,
+                            resolved,
+                            typed,
+                            @mutable constants[..count],
+                            prepared,
+                            allow_wait
+                        );
+                        progress.advanced = progress.advanced +| outcome.advanced;
+                        progress.waiting = progress.waiting || outcome.waiting;
+                    },
+                    false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, 0)
+                }
+        }
     }
 
     // A call may request an earlier declaration on this very page.
@@ -198,7 +220,7 @@ machine prepare_page(
         constants: @mutable [|stage04_prepare|::ConstDeclEntry],
         count: u64
     ) -> u64
-        requires count <= index && index <= roots.count && roots.count <= roots.items.length && roots.items.length == constants.length
+        requires count <= index && index <= roots.count && roots.count <= roots.items.length && roots.count <= constants.length
         terminates by roots.count - index {
         transition index < roots.count {
             false -> count,
