@@ -1950,9 +1950,18 @@ machine pfb_mut_param_slice_len_preserved(
 ) -> bool8 {
     let midx: u64 = (caller_machine_idx as u64) -| 1u64;
     let param_loc: u32 = param_local_of(program, arg_val, 4u8);
-    transition !bound.is_length || bound.depth != 1u64 || caller_machine_idx == 0u32 || midx >= program.machines.length || param_loc == 0u32 {
+    let shape_ok: bool8 = (bound.is_length && bound.depth == 1u64) || (!bound.is_length && (bound.depth == 1u64 || bound.depth == 2u64));
+    transition !shape_ok || caller_machine_idx == 0u32 || midx >= program.machines.length || param_loc == 0u32 {
         true -> false,
-        false -> caller_has_slice_len_pfb(program, midx, param_loc, bound) && verify_worklist(program, caller_machine_idx, param_loc, bound.offsets[0])
+        false ->
+            caller_has_slice_len_pfb(program, midx, param_loc, bound) && verify_worklist(
+                program,
+                caller_machine_idx,
+                param_loc,
+                bound.depth,
+                bound.offsets[0],
+                bound.offsets[1]
+            )
     }
 
     machine param_local_of(
@@ -2022,8 +2031,8 @@ machine pfb_mut_param_slice_len_preserved(
             true -> false,
             false -> {
                 let row: |lpir|::ParameterFieldBound = |lpir|::param_field_bounds_at(program, idx);
-                let hit: bool8 = row.owner == owner && row.param_local == param_loc && row.is_length && !row.has_index && row.depth == 1u64 && row.offsets[0] == want.offsets[0]
-                    && pfb_implies(row, want);
+                let hit: bool8 = row.owner == owner && row.param_local == param_loc && row.is_length == want.is_length && !row.has_index && row.depth == want.depth
+                    && row.offsets[0] == want.offsets[0] && (want.depth == 1u64 || row.offsets[1] == want.offsets[1]) && pfb_implies(row, want);
                 transition hit {
                     true -> true,
                     false -> scan_pfb(program, owner, param_loc, want, idx + 1u64, lim)
@@ -2036,7 +2045,9 @@ machine pfb_mut_param_slice_len_preserved(
         program: @|lpir|::LoweredProgram,
         root_machine: u32,
         root_loc: u32,
-        field_off: u32
+        field_depth: u64,
+        field_off: u32,
+        field_off2: u32
     ) -> bool8 {
         mutable work_m: [u32; 16];
         mutable work_loc: [u32; 16];
@@ -2050,7 +2061,9 @@ machine pfb_mut_param_slice_len_preserved(
         seen_loc[0] = root_loc;
         drain_worklist(
             program,
+            field_depth,
             field_off,
+            field_off2,
             @mutable work_m[..],
             @mutable work_loc[..],
             @mutable work_depth[..],
@@ -2084,7 +2097,9 @@ machine pfb_mut_param_slice_len_preserved(
 
     machine drain_worklist(
         program: @|lpir|::LoweredProgram,
+        field_depth: u64,
         field_off: u32,
+        field_off2: u32,
         work_m: @mutable [u32],
         work_loc: @mutable [u32],
         work_depth: @mutable [u8],
@@ -2117,7 +2132,9 @@ machine pfb_mut_param_slice_len_preserved(
                                 let res: ScanOutcome = scan_blocks(
                                     program,
                                     cur_loc,
+                                    field_depth,
                                     field_off,
+                                    field_off2,
                                     cur_d,
                                     bstart,
                                     bend,
@@ -2134,7 +2151,9 @@ machine pfb_mut_param_slice_len_preserved(
                                     true ->
                                         drain_worklist(
                                             program,
+                                            field_depth,
                                             field_off,
+                                            field_off2,
                                             work_m,
                                             work_loc,
                                             work_depth,
@@ -2156,7 +2175,9 @@ machine pfb_mut_param_slice_len_preserved(
     machine scan_blocks(
         program: @|lpir|::LoweredProgram,
         param_loc: u32,
+        field_depth: u64,
         field_off: u32,
+        field_off2: u32,
         depth: u8,
         bidx: u64,
         bend: u64,
@@ -2183,7 +2204,9 @@ machine pfb_mut_param_slice_len_preserved(
                         let res: ScanOutcome = scan_insts(
                             program,
                             param_loc,
+                            field_depth,
                             field_off,
+                            field_off2,
                             depth,
                             istart,
                             iend,
@@ -2201,7 +2224,9 @@ machine pfb_mut_param_slice_len_preserved(
                                 scan_blocks(
                                     program,
                                     param_loc,
+                                    field_depth,
                                     field_off,
+                                    field_off2,
                                     depth,
                                     bidx + 1u64,
                                     bend,
@@ -2234,6 +2259,27 @@ machine pfb_mut_param_slice_len_preserved(
                 match {
                     r.op == |lpir|::OP_PARAM || r.op == |lpir|::OP_LOAD_LOCAL -> r.arg_a == param_loc,
                     r.op == |lpir|::OP_BORROW || r.op == |lpir|::OP_DEREF -> derives_from_param(program, r.arg_a, param_loc, fuel - 1u8),
+                    _ -> false
+                }
+            }
+        }
+    }
+
+    machine derives_from_outer_field(
+        program: @|lpir|::LoweredProgram,
+        val: u32,
+        param_loc: u32,
+        field_off: u32,
+        fuel: u8
+    ) -> bool8
+        terminates by fuel {
+        transition fuel == 0u8 || val == 0u32 {
+            true -> false,
+            false -> {
+                let r: |lpir|::LoweredInst = |cp_shared|::cp_inst(program, val);
+                match {
+                    r.op == |lpir|::OP_FIELD_READ && r.imm_u64 == 0u64 && r.arg_b == field_off -> derives_from_param(program, r.arg_a, param_loc, 4u8),
+                    r.op == |lpir|::OP_BORROW || r.op == |lpir|::OP_DEREF -> derives_from_outer_field(program, r.arg_a, param_loc, field_off, fuel - 1u8),
                     _ -> false
                 }
             }
@@ -2356,7 +2402,9 @@ machine pfb_mut_param_slice_len_preserved(
     machine scan_insts(
         program: @|lpir|::LoweredProgram,
         param_loc: u32,
+        field_depth: u64,
         field_off: u32,
+        field_off2: u32,
         depth: u8,
         idx: u64,
         iend: u64,
@@ -2403,7 +2451,9 @@ machine pfb_mut_param_slice_len_preserved(
                                         scan_insts(
                                             program,
                                             param_loc,
+                                            field_depth,
                                             field_off,
+                                            field_off2,
                                             depth,
                                             idx + 1u64,
                                             iend,
@@ -2425,6 +2475,8 @@ machine pfb_mut_param_slice_len_preserved(
                             inst.op == |lpir|::OP_STORE_LOCAL && derives_from_param(program, inst.arg_b, param_loc, 4u8) -> false,
                             inst.op == |lpir|::OP_FIELD_WRITE && derives_from_param(program, inst.arg_a, param_loc, 4u8) ->
                                 inst.imm_u64 != (field_off as u64) && !derives_from_param(program, inst.arg_b, param_loc, 4u8),
+                            inst.op == |lpir|::OP_FIELD_WRITE && field_depth == 2u64 && derives_from_outer_field(program, inst.arg_a, param_loc, field_off, 4u8) ->
+                                inst.imm_u64 != (field_off2 as u64) && !derives_from_param(program, inst.arg_b, param_loc, 4u8),
                             inst.op == |lpir|::OP_FIELD_WRITE && derives_from_param(program, inst.arg_b, param_loc, 4u8) -> false,
                             inst.op == |lpir|::OP_BOUNDARY_CALL || inst.op == |lpir|::OP_INDIRECT_CALL || inst.op == |lpir|::OP_STRUCT_INIT || inst.op == |lpir|::OP_ARRAY_INIT -> {
                                 let astart: u64 = inst.arg_b as u64;
@@ -2442,8 +2494,15 @@ machine pfb_mut_param_slice_len_preserved(
                                 true,
                             inst.op == |lpir|::OP_BORROW -> {
                                 let bi: |lpir|::LoweredInst = |cp_shared|::cp_inst(program, inst.arg_a);
-                                inst.arg_b == |lowered_types|::REF_ACCESS_SHARED || !(bi.op == |lpir|::OP_FIELD_READ && bi.imm_u64 == 0u64 && bi.arg_b == field_off
-                                    && derives_from_param(program, bi.arg_a, param_loc, 4u8))
+                                let hits_f0: bool8 = bi.op == |lpir|::OP_FIELD_READ && bi.imm_u64 == 0u64 && bi.arg_b == field_off && derives_from_param(
+                                    program,
+                                    bi.arg_a,
+                                    param_loc,
+                                    4u8
+                                );
+                                let hits_f1: bool8 = field_depth == 2u64 && bi.op == |lpir|::OP_FIELD_READ && bi.imm_u64 == 0u64 && bi.arg_b == field_off2
+                                    && derives_from_outer_field(program, bi.arg_a, param_loc, field_off, 4u8);
+                                inst.arg_b == |lowered_types|::REF_ACCESS_SHARED || (!hits_f0 && !hits_f1)
                             },
                             inst.op == |lpir|::OP_INDEX_WRITE ->
                                 !derives_from_param(program, inst.arg_a, param_loc, 4u8) && !derives_from_param(program, inst.arg_b, param_loc, 4u8)
@@ -2453,7 +2512,23 @@ machine pfb_mut_param_slice_len_preserved(
                         transition ok {
                             false -> ScanOutcome { .. },
                             true ->
-                                scan_insts(program, param_loc, field_off, depth, idx + 1u64, iend, work_m, work_loc, work_depth, wlen, seen_m, seen_loc, slen)
+                                scan_insts(
+                                    program,
+                                    param_loc,
+                                    field_depth,
+                                    field_off,
+                                    field_off2,
+                                    depth,
+                                    idx + 1u64,
+                                    iend,
+                                    work_m,
+                                    work_loc,
+                                    work_depth,
+                                    wlen,
+                                    seen_m,
+                                    seen_loc,
+                                    slen
+                                )
                         }
                     }
                 }

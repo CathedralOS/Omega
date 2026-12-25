@@ -1114,6 +1114,26 @@ machine instantiate_atom(
     }
 }
 
+// Instantiate the divisor term (`row.terms[1]`) of an `EMBED_REL_MOD_ZERO` equation.
+// Constant positive divisors are encoded with `first = NONE, second = NONE, coeff = C > 0`.
+machine instantiate_mod_divisor(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    verdict: @|checks|::CheckedProgramVerdict,
+    caller_machine_idx: u32,
+    mode: u8,
+    callee_id: u32,
+    arg_base: u32,
+    result_val: u32,
+    init_inst: |ir|::LoweredInst,
+    term: |ir|::EmbedMonomial
+) -> ValPoly {
+    match term.first.kind == |ir|::EMBED_ATOM_NONE && term.second.kind == |ir|::EMBED_ATOM_NONE && term.coeff > 0i64 {
+        true -> val_poly_const(term.coeff as i128),
+        false -> instantiate_atom(program, facts, verdict, caller_machine_idx, mode, callee_id, arg_base, result_val, init_inst, term.second)
+    }
+}
+
 machine instantiate_equation(
     program: @|ir|::LoweredProgram,
     facts: @|types|::LoweredTypes,
@@ -2098,10 +2118,10 @@ machine reduce_poly_linear(
         active: @ActivePolySet,
         index: u64
     ) -> ValPoly
-        requires index <= MAX_ACTIVE_EQS
-        terminates by MAX_ACTIVE_EQS - index {
+        requires index <= ACTIVE_POLY_SLOTS
+        terminates by ACTIVE_POLY_SLOTS - index {
         let count: u64 = active.count;
-        transition !poly.valid || poly.term_count == 0u8 || index >= count || index >= MAX_ACTIVE_EQS {
+        transition !poly.valid || poly.term_count == 0u8 || index >= count || index >= ACTIVE_POLY_SLOTS {
             true -> poly,
             false -> {
                 let rule: LinearRule = extract_linear_rule(active.polys[index]);
@@ -2784,21 +2804,636 @@ machine proves_mod_zero(
     active: @mutable ActivePolySet
 ) -> bool8 {
     let align_is_one: bool8 = align_poly.valid && align_poly.term_count == 1u8 && val_monomial_degree(align_poly.terms[0]) == 0u8 && align_poly.terms[0].coeff == 1i128;
+    let resolved_c: i128 = resolve_const_align(align_poly, active);
+    let eff_align: ValPoly = match resolved_c > 0i128 {
+        true -> val_poly_const(resolved_c),
+        false -> align_poly
+    };
     transition !val_poly.valid || !align_poly.valid {
         true -> false,
         false ->
-            align_is_one || proves_poly_zero(val_poly, active) || matches_requires_mod_zero(program, facts, verdict, machine_idx, val_poly, align_poly, active)
-                || matches_param_record_mod_zero(program, facts, verdict, machine_idx, val_poly, align_poly, active) || branch_proves_mod_zero(
+            align_is_one || resolved_c == 1i128 || proves_poly_zero(val_poly, active) || matches_requires_mod_zero(
                 program,
                 facts,
                 verdict,
-                workspace,
                 machine_idx,
+                val_poly,
+                eff_align,
+                active
+            ) || matches_param_record_mod_zero(program, facts, verdict, machine_idx, val_poly, eff_align, active) || matches_established_mod_zero(
+                workspace,
                 block_local_slot,
                 val_poly,
-                align_poly,
+                eff_align,
                 active
-            )
+            ) || branch_proves_mod_zero(program, facts, verdict, workspace, machine_idx, block_local_slot, val_poly, eff_align, active) || (resolved_c > 1i128
+                && subst_proves_const_mod(program, facts, verdict, workspace, machine_idx, block_local_slot, val_poly, resolved_c, active)) || (resolved_c == 0i128
+                && finite_domain_divides_mod(program, facts, verdict, workspace, machine_idx, block_local_slot, val_poly, align_poly, active))
+    }
+
+    machine degree1_atom(
+        term: |flow|::ValMonomial
+    ) -> |flow|::ValAtom {
+        match term.second.kind != |flow|::VAL_ATOM_NONE {
+            true -> term.second,
+            false -> term.first
+        }
+    }
+
+    machine const_pos_of(
+        p: ValPoly
+    ) -> i128 {
+        match p.valid && p.term_count == 1u8 && val_monomial_degree(p.terms[0]) == 0u8 && p.terms[0].coeff > 0i128 {
+            true -> p.terms[0].coeff,
+            false -> 0i128
+        }
+    }
+
+    machine align_divides_or_eq(
+        known_align: ValPoly,
+        want_align: ValPoly,
+        active: @mutable ActivePolySet
+    ) -> bool8 {
+        let kc: i128 = const_pos_of(known_align);
+        let wc: i128 = const_pos_of(want_align);
+        proves_poly_zero(val_poly_combine(want_align, known_align, -1i128), active) || (kc > 0i128 && wc > 0i128 && kc % wc == 0i128)
+    }
+
+    machine resolve_const_align(
+        align_poly: ValPoly,
+        active: @mutable ActivePolySet
+    ) -> i128 {
+        let direct: i128 = const_pos_of(align_poly);
+        transition direct > 0i128 {
+            true -> direct,
+            false ->
+                match align_poly.valid && align_poly.term_count == 1u8 && val_monomial_degree(align_poly.terms[0]) == 1u8 && align_poly.terms[0].coeff == 1i128 {
+                    false -> 0i128,
+                    true -> scan_active_const(degree1_atom(align_poly.terms[0]), active, 0u64)
+                }
+        }
+    }
+
+    machine scan_active_const(
+        atom: |flow|::ValAtom,
+        active: @ActivePolySet,
+        idx: u64
+    ) -> i128
+        requires idx <= ACTIVE_POLY_SLOTS
+        terminates by ACTIVE_POLY_SLOTS - idx {
+        transition idx >= active.count || idx >= ACTIVE_POLY_SLOTS {
+            true -> 0i128,
+            false -> {
+                let eq: ValPoly = active.polys[idx];
+                let hit: i128 = match eq.valid && eq.term_count == 2u8 {
+                    false -> 0i128,
+                    true -> {
+                        let t0: |flow|::ValMonomial = eq.terms[0];
+                        let t1: |flow|::ValMonomial = eq.terms[1];
+                        match {
+                            val_monomial_degree(t0) == 1u8 && val_atom_cmp(degree1_atom(t0), atom) == 0i32 && t0.coeff == 1i128 && val_monomial_degree(t1) == 0u8 && t1.coeff < 0i128 && t1.coeff > - 1000000000000i128 ->
+                                0i128 - t1.coeff,
+                            val_monomial_degree(t0) == 1u8 && val_atom_cmp(degree1_atom(t0), atom) == 0i32 && t0.coeff == -1i128 && val_monomial_degree(t1) == 0u8 && t1.coeff > 0i128 ->
+                                t1.coeff,
+                            val_monomial_degree(t1) == 1u8 && val_atom_cmp(degree1_atom(t1), atom) == 0i32 && t1.coeff == 1i128 && val_monomial_degree(t0) == 0u8 && t0.coeff < 0i128 && t0.coeff > - 1000000000000i128 ->
+                                0i128 - t0.coeff,
+                            val_monomial_degree(t1) == 1u8 && val_atom_cmp(degree1_atom(t1), atom) == 0i32 && t1.coeff == -1i128 && val_monomial_degree(t0) == 0u8 && t0.coeff > 0i128 ->
+                                t0.coeff,
+                            _ -> 0i128
+                        }
+                    }
+                };
+                transition hit > 0i128 {
+                    true -> hit,
+                    false -> scan_active_const(atom, active, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine copy_est_mod_val(
+        fact: @|flow|::EstablishedEmbed,
+        poly: @mutable ValPoly,
+        idx: u64,
+        val_terms: u64
+    )
+        requires idx <= val_terms && val_terms < |ir|::MAX_EMBED_TERMS && val_terms <= VAL_POLY_TERM_SLOTS
+        terminates by val_terms - idx {
+        transition idx >= val_terms {
+            true -> {},
+            false -> {
+                poly.terms[idx] = fact.terms[idx + 1u64];
+                copy_est_mod_val(fact, poly, idx + 1u64, val_terms)
+            }
+        }
+    }
+
+    machine matches_established_mod_zero(
+        workspace: @|flow|::MachineCheckWorkspace,
+        block_local_slot: u64,
+        val_poly: ValPoly,
+        align_poly: ValPoly,
+        active: @mutable ActivePolySet
+    ) -> bool8 {
+        let lim: u64 = match workspace.established_embed_count <= |flow|::MAX_ESTABLISHED_EMBEDS {
+            true -> workspace.established_embed_count,
+            false -> |flow|::MAX_ESTABLISHED_EMBEDS
+        };
+        transition block_local_slot >= workspace.dominators.length {
+            true -> false,
+            false -> scan_est_mod(workspace, block_local_slot, val_poly, align_poly, 0u64, lim, active)
+        }
+    }
+
+    machine scan_est_mod(
+        workspace: @|flow|::MachineCheckWorkspace,
+        block_local_slot: u64,
+        val_poly: ValPoly,
+        align_poly: ValPoly,
+        index: u64,
+        limit: u64,
+        active: @mutable ActivePolySet
+    ) -> bool8
+        requires block_local_slot < workspace.dominators.length && index <= limit && limit <= |flow|::MAX_ESTABLISHED_EMBEDS
+        terminates by limit - index {
+        transition index >= limit {
+            true -> false,
+            false -> {
+                let fact: |flow|::EstablishedEmbed = |flow|::established_embeds_at(workspace, index);
+                let tc: u64 = fact.term_count as u64;
+                let dom: bool8 = fact.relation == |ir|::EMBED_REL_MOD_ZERO && fact.guard_kind == |ir|::EMBED_GUARD_NONE && tc >= 2u64 && tc <= |ir|::MAX_EMBED_TERMS
+                    && |flow|::dominator_blocks_has(workspace, block_local_slot, fact.block_slot);
+                let hit: bool8 = match dom {
+                    false -> false,
+                    true -> {
+                        let vt: u64 = tc - 1u64;
+                        mutable est_align: ValPoly = ValPoly { valid: true, term_count: 1u8, .. };
+                        est_align.terms[0] = fact.terms[0];
+                        mutable est_val: ValPoly = ValPoly { valid: true, term_count: vt as u8, .. };
+                        copy_est_mod_val(@fact, @mutable est_val, 0u64, vt);
+                        proves_poly_zero(val_poly_combine(val_poly, est_val, -1i128), active) && align_divides_or_eq(est_align, align_poly, active)
+                    }
+                };
+                transition hit {
+                    true -> true,
+                    false -> scan_est_mod(workspace, block_local_slot, val_poly, align_poly, index + 1u64, limit, active)
+                }
+            }
+        }
+    }
+
+    machine atom_mul_divisible(
+        program: @|ir|::LoweredProgram,
+        verdict: @|checks|::CheckedProgramVerdict,
+        atom: |flow|::ValAtom,
+        divisor: i128
+    ) -> bool8
+        requires divisor > 0i128 {
+        transition atom.kind != |flow|::VAL_ATOM_VALUE || atom.field != 0u32 {
+            true -> false,
+            false -> {
+                let row: |ir|::LoweredInst = inst_of(program, atom.id);
+                transition row.op != |ir|::OP_MUL || row.imm_u64 != 0u64 {
+                    true -> false,
+                    false -> inst_const_divisible(program, verdict, row.arg_a, divisor) || inst_const_divisible(program, verdict, row.arg_b, divisor)
+                }
+            }
+        }
+    }
+
+    machine inst_const_divisible(
+        program: @|ir|::LoweredProgram,
+        verdict: @|checks|::CheckedProgramVerdict,
+        val: u32,
+        divisor: i128
+    ) -> bool8
+        requires divisor > 0i128 {
+        let vid: u64 = val as u64;
+        let by_range: bool8 = val != 0u32 && vid <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, vid - 1u64) && |checks|::value_range_at(
+            verdict,
+            vid - 1u64
+        ).minimum == |checks|::value_range_at(verdict, vid - 1u64).maximum && |checks|::value_range_at(verdict, vid - 1u64).minimum % divisor == 0i128;
+        let row: |ir|::LoweredInst = inst_of(program, val);
+        let by_const: bool8 = row.op == |ir|::OP_CONST_UINT && (row.imm_u64 as i128) % divisor == 0i128;
+        by_range || by_const
+    }
+
+    machine poly_divisible_by_const(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        workspace: @|flow|::MachineCheckWorkspace,
+        machine_idx: u32,
+        block_local_slot: u64,
+        poly: ValPoly,
+        divisor: i128,
+        active: @mutable ActivePolySet
+    ) -> bool8
+        requires divisor > 0i128 {
+        transition !poly.valid {
+            true -> false,
+            false -> check_terms(program, facts, verdict, workspace, machine_idx, block_local_slot, poly, divisor, 0u64, active)
+        }
+    }
+
+    machine check_terms(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        workspace: @|flow|::MachineCheckWorkspace,
+        machine_idx: u32,
+        block_local_slot: u64,
+        poly: ValPoly,
+        divisor: i128,
+        idx: u64,
+        active: @mutable ActivePolySet
+    ) -> bool8
+        requires divisor > 0i128 && idx <= VAL_POLY_TERM_SLOTS
+        terminates by VAL_POLY_TERM_SLOTS - idx {
+        let tc: u64 = poly.term_count as u64;
+        transition idx >= tc || idx >= VAL_POLY_TERM_SLOTS {
+            true -> true,
+            false -> {
+                let term: |flow|::ValMonomial = poly.terms[idx];
+                let deg: u8 = val_monomial_degree(term);
+                let ok: bool8 = match {
+                    term.coeff % divisor == 0i128 -> true,
+                    deg == 1u8 -> {
+                        let a1: |flow|::ValAtom = degree1_atom(term);
+                        let ap: ValPoly = val_poly_atom(a1);
+                        let dp: ValPoly = val_poly_const(divisor);
+                        atom_mul_divisible(program, verdict, a1, divisor) || matches_requires_mod_zero(program, facts, verdict, machine_idx, ap, dp, active)
+                            || matches_param_record_mod_zero(program, facts, verdict, machine_idx, ap, dp, active) || matches_established_mod_zero(
+                            workspace,
+                            block_local_slot,
+                            ap,
+                            dp,
+                            active
+                        ) || branch_proves_mod_zero(program, facts, verdict, workspace, machine_idx, block_local_slot, ap, dp, active)
+                    },
+                    _ -> false
+                };
+                transition ok {
+                    false -> false,
+                    true -> check_terms(program, facts, verdict, workspace, machine_idx, block_local_slot, poly, divisor, idx + 1u64, active)
+                }
+            }
+        }
+    }
+
+    machine unit_coeff_of_atom(
+        poly: ValPoly,
+        target: |flow|::ValAtom,
+        idx: u64
+    ) -> i128
+        requires idx <= VAL_POLY_TERM_SLOTS
+        terminates by VAL_POLY_TERM_SLOTS - idx {
+        let tc: u64 = poly.term_count as u64;
+        transition !poly.valid || idx >= tc || idx >= VAL_POLY_TERM_SLOTS {
+            true -> 0i128,
+            false -> {
+                let t: |flow|::ValMonomial = poly.terms[idx];
+                match val_monomial_degree(t) == 1u8 && val_atom_cmp(degree1_atom(t), target) == 0i32 && (t.coeff == 1i128 || t.coeff == -1i128) {
+                    true -> t.coeff,
+                    false -> unit_coeff_of_atom(poly, target, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine poly_has_atom(
+        poly: ValPoly,
+        target: |flow|::ValAtom,
+        idx: u64
+    ) -> bool8
+        requires idx <= VAL_POLY_TERM_SLOTS
+        terminates by VAL_POLY_TERM_SLOTS - idx {
+        let tc: u64 = poly.term_count as u64;
+        transition !poly.valid || idx >= tc || idx >= VAL_POLY_TERM_SLOTS {
+            true -> false,
+            false -> {
+                let t: |flow|::ValMonomial = poly.terms[idx];
+                match val_atom_cmp(t.first, target) == 0i32 || val_atom_cmp(t.second, target) == 0i32 {
+                    true -> true,
+                    false -> poly_has_atom(poly, target, idx + 1u64)
+                }
+            }
+        }
+    }
+
+    machine subject_to_poly(
+        s: |ir|::GuardSubject
+    ) -> ValPoly {
+        match {
+            s.local == 0u32 -> ValPoly { valid: false, .. },
+            s.is_length && s.field == 0u32 -> val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_PARAM_LENGTH, id: s.local, field: 0u32 }),
+            !s.is_length -> val_poly_atom(|flow|::ValAtom { kind: |flow|::VAL_ATOM_LOCAL, id: s.local, field: s.field }),
+            _ -> ValPoly { valid: false, .. }
+        }
+    }
+
+    machine subst_proves_const_mod(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        workspace: @|flow|::MachineCheckWorkspace,
+        machine_idx: u32,
+        block_local_slot: u64,
+        val_poly: ValPoly,
+        divisor: i128,
+        active: @mutable ActivePolySet
+    ) -> bool8
+        requires divisor > 0i128 {
+        transition poly_divisible_by_const(program, facts, verdict, workspace, machine_idx, block_local_slot, val_poly, divisor, active) {
+            true -> true,
+            false -> {
+                let single: bool8 = val_poly.valid && val_poly.term_count == 1u8 && val_monomial_degree(val_poly.terms[0]) == 1u8 && val_poly.terms[0].coeff == 1i128;
+                transition !single {
+                    true -> false,
+                    false -> {
+                        let target: |flow|::ValAtom = degree1_atom(val_poly.terms[0]);
+                        let glim: u64 = match program.guard_count <= |ir|::MAX_ENTRY_GUARDS {
+                            true -> program.guard_count,
+                            false -> |ir|::MAX_ENTRY_GUARDS
+                        };
+                        scan_active_subst(program, facts, verdict, workspace, machine_idx, block_local_slot, val_poly, target, divisor, 0u64, active)
+                            || scan_lr_subst(program, facts, verdict, workspace, machine_idx, block_local_slot, val_poly, target, divisor, 0u64, glim, active)
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_active_subst(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        workspace: @|flow|::MachineCheckWorkspace,
+        machine_idx: u32,
+        block_local_slot: u64,
+        val_poly: ValPoly,
+        target: |flow|::ValAtom,
+        divisor: i128,
+        idx: u64,
+        active: @mutable ActivePolySet
+    ) -> bool8
+        requires divisor > 0i128 && idx <= ACTIVE_POLY_SLOTS
+        terminates by ACTIVE_POLY_SLOTS - idx {
+        transition idx >= active.count || idx >= ACTIVE_POLY_SLOTS {
+            true -> false,
+            false -> {
+                let eq: ValPoly = active.polys[idx];
+                let c: i128 = unit_coeff_of_atom(eq, target, 0u64);
+                let hit: bool8 = match c == 1i128 || c == -1i128 {
+                    false -> false,
+                    true -> {
+                        let neg_c: i128 = match c == 1i128 {
+                            true -> -1i128,
+                            false -> 1i128
+                        };
+                        let repl: ValPoly = val_poly_combine(val_poly, eq, neg_c);
+                        repl.valid && !poly_has_atom(repl, target, 0u64) && poly_divisible_by_const(
+                            program,
+                            facts,
+                            verdict,
+                            workspace,
+                            machine_idx,
+                            block_local_slot,
+                            repl,
+                            divisor,
+                            active
+                        )
+                    }
+                };
+                transition hit {
+                    true -> true,
+                    false -> scan_active_subst(program, facts, verdict, workspace, machine_idx, block_local_slot, val_poly, target, divisor, idx + 1u64, active)
+                }
+            }
+        }
+    }
+
+    machine scan_lr_subst(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        workspace: @|flow|::MachineCheckWorkspace,
+        machine_idx: u32,
+        block_local_slot: u64,
+        val_poly: ValPoly,
+        target: |flow|::ValAtom,
+        divisor: i128,
+        idx: u64,
+        lim: u64,
+        active: @mutable ActivePolySet
+    ) -> bool8
+        requires divisor > 0i128 && idx <= lim && lim <= |ir|::MAX_ENTRY_GUARDS
+        terminates by lim - idx {
+        transition idx >= lim {
+            true -> false,
+            false -> {
+                let g: |ir|::EntryGuard = |ir|::guards_at(program, idx);
+                let hit: bool8 = match g.machine_id == machine_idx {
+                    false -> false,
+                    true ->
+                        match g.predicate {
+                            |ir|::ScalarGuard::LinearRelation { left_a, left_b, right, right_const, equal } if equal -> {
+                                let pa: ValPoly = subject_to_poly(left_a);
+                                let pb: ValPoly = subject_to_poly(left_b);
+                                let pr: ValPoly = match right.local != 0u32 {
+                                    true -> subject_to_poly(right),
+                                    false -> val_poly_const(0i128)
+                                };
+                                let lhs_p: ValPoly = val_poly_combine(pa, pb, 1i128);
+                                let rhs_p: ValPoly = val_poly_combine(pr, val_poly_const(right_const as i128), 1i128);
+                                let eq: ValPoly = val_poly_combine(lhs_p, rhs_p, -1i128);
+                                let c: i128 = unit_coeff_of_atom(eq, target, 0u64);
+                                match c == 1i128 || c == -1i128 {
+                                    false -> false,
+                                    true -> {
+                                        let neg_c: i128 = match c == 1i128 {
+                                            true -> -1i128,
+                                            false -> 1i128
+                                        };
+                                        let repl: ValPoly = val_poly_combine(val_poly, eq, neg_c);
+                                        repl.valid && !poly_has_atom(repl, target, 0u64) && poly_divisible_by_const(
+                                            program,
+                                            facts,
+                                            verdict,
+                                            workspace,
+                                            machine_idx,
+                                            block_local_slot,
+                                            repl,
+                                            divisor,
+                                            active
+                                        )
+                                    }
+                                }
+                            },
+                            _ -> false
+                        }
+                };
+                transition hit {
+                    true -> true,
+                    false ->
+                        scan_lr_subst(program, facts, verdict, workspace, machine_idx, block_local_slot, val_poly, target, divisor, idx + 1u64, lim, active)
+                }
+            }
+        }
+    }
+
+    machine machine_has_not_equal(
+        program: @|ir|::LoweredProgram,
+        machine_idx: u32,
+        aloc: u32,
+        val_i128: i128,
+        idx: u64,
+        lim: u64
+    ) -> bool8
+        requires idx <= lim && lim <= |ir|::MAX_ENTRY_GUARDS
+        terminates by lim - idx {
+        transition idx >= lim {
+            true -> false,
+            false -> {
+                let g: |ir|::EntryGuard = |ir|::guards_at(program, idx);
+                let hit: bool8 = g.machine_id == machine_idx && match g.predicate {
+                    |ir|::ScalarGuard::NotEqual { subject, value } -> subject.local == aloc && subject.field == 0u32 && !subject.is_length && value == val_i128,
+                    _ -> false
+                };
+                transition hit {
+                    true -> true,
+                    false -> machine_has_not_equal(program, machine_idx, aloc, val_i128, idx + 1u64, lim)
+                }
+            }
+        }
+    }
+
+    machine all_unexcluded_divide(
+        program: @|ir|::LoweredProgram,
+        machine_idx: u32,
+        aloc: u32,
+        cur: i128,
+        hi: i128,
+        known_div: i128,
+        glim: u64,
+        fuel: u64
+    ) -> bool8
+        requires known_div > 0i128 && glim <= |ir|::MAX_ENTRY_GUARDS
+        terminates by fuel {
+        transition {
+            cur > hi -> true,
+            fuel == 0u64 || cur <= 0i128 -> false,
+            _ -> {
+                let ok: bool8 = (known_div % cur == 0i128) || machine_has_not_equal(program, machine_idx, aloc, cur, 0u64, glim);
+                transition {
+                    !ok -> false,
+                    cur == hi -> true,
+                    _ -> all_unexcluded_divide(program, machine_idx, aloc, cur + 1i128, hi, known_div, glim, fuel - 1u64)
+                }
+            }
+        }
+    }
+
+    machine scan_req_const_div(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        machine_idx: u32,
+        val_poly: ValPoly,
+        aloc: u32,
+        lo: i128,
+        hi: i128,
+        glim: u64,
+        idx: u64,
+        eq_lim: u64,
+        active: @mutable ActivePolySet
+    ) -> bool8
+        requires glim <= |ir|::MAX_ENTRY_GUARDS && idx <= eq_lim && eq_lim <= |ir|::MAX_EMBED_EQUATIONS
+        terminates by eq_lim - idx {
+        transition idx >= eq_lim {
+            true -> false,
+            false -> {
+                let row: |ir|::EmbedEquation = |ir|::embed_equations_at(program, idx);
+                let hit: bool8 = match row.machine_id == machine_idx && !row.is_ensures && row.relation == |ir|::EMBED_REL_MOD_ZERO && row.term_count == 2u8 {
+                    false -> false,
+                    true -> {
+                        let empty_inst: |ir|::LoweredInst = |ir|::LoweredInst { .. };
+                        let rv: ValPoly = instantiate_atom(program, facts, verdict, machine_idx, 0u8, 0u32, 0u32, 0u32, empty_inst, row.terms[0].second);
+                        let ra: ValPoly = instantiate_mod_divisor(program, facts, verdict, machine_idx, 0u8, 0u32, 0u32, 0u32, empty_inst, row.terms[1]);
+                        let d: i128 = const_pos_of(ra);
+                        d > 0i128 && proves_poly_zero(val_poly_combine(val_poly, rv, -1i128), active) && all_unexcluded_divide(
+                            program,
+                            machine_idx,
+                            aloc,
+                            lo,
+                            hi,
+                            d,
+                            glim,
+                            65u64
+                        )
+                    }
+                };
+                transition hit {
+                    true -> true,
+                    false -> scan_req_const_div(program, facts, verdict, machine_idx, val_poly, aloc, lo, hi, glim, idx + 1u64, eq_lim, active)
+                }
+            }
+        }
+    }
+
+    machine finite_domain_divides_mod(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        verdict: @|checks|::CheckedProgramVerdict,
+        workspace: @|flow|::MachineCheckWorkspace,
+        machine_idx: u32,
+        block_local_slot: u64,
+        val_poly: ValPoly,
+        align_poly: ValPoly,
+        active: @mutable ActivePolySet
+    ) -> bool8 {
+        let a_dom: |flow|::ValAtom = degree1_atom(align_poly.terms[0]);
+        let is_local_atom: bool8 = align_poly.valid && align_poly.term_count == 1u8 && val_monomial_degree(align_poly.terms[0]) == 1u8 && align_poly.terms[0].coeff == 1i128
+            && a_dom.kind == |flow|::VAL_ATOM_LOCAL && a_dom.field == 0u32;
+        transition !is_local_atom {
+            true -> false,
+            false -> {
+                let aloc: u32 = a_dom.id;
+                let aslot: u64 = (aloc as u64) -| 1u64;
+                transition aloc == 0u32 || aslot >= program.locals.length {
+                    true -> false,
+                    false ->
+                        match |ir|::local_entry_range_at(program, aslot) {
+                            |ir|::EntryRange::Unrestricted -> false,
+                            |ir|::EntryRange::Bounded { minimum as lo, maximum as hi } -> {
+                                let glim: u64 = match program.guard_count <= |ir|::MAX_ENTRY_GUARDS {
+                                    true -> program.guard_count,
+                                    false -> |ir|::MAX_ENTRY_GUARDS
+                                };
+                                let eqlim: u64 = match program.embed_equation_count <= |ir|::MAX_EMBED_EQUATIONS {
+                                    true -> program.embed_equation_count,
+                                    false -> |ir|::MAX_EMBED_EQUATIONS
+                                };
+                                let _ws_ok: bool8 = block_local_slot < workspace.dominators.length;
+                                lo >= 1i128 && hi >= lo && (hi - lo) <= 64i128 && scan_req_const_div(
+                                    program,
+                                    facts,
+                                    verdict,
+                                    machine_idx,
+                                    val_poly,
+                                    aloc,
+                                    lo,
+                                    hi,
+                                    glim,
+                                    0u64,
+                                    eqlim,
+                                    active
+                                )
+                            }
+                        }
+                }
+            }
+        }
     }
 
     machine matches_requires_mod_zero(
@@ -2839,11 +3474,8 @@ machine proves_mod_zero(
                     true -> {
                         let empty_inst: |ir|::LoweredInst = |ir|::LoweredInst { .. };
                         let req_val: ValPoly = instantiate_atom(program, facts, verdict, machine_idx, 0u8, 0u32, 0u32, 0u32, empty_inst, row.terms[0].second);
-                        let req_align: ValPoly = instantiate_atom(program, facts, verdict, machine_idx, 0u8, 0u32, 0u32, 0u32, empty_inst, row.terms[1].second);
-                        proves_poly_zero(val_poly_combine(val_poly, req_val, -1i128), active) && proves_poly_zero(
-                            val_poly_combine(align_poly, req_align, -1i128),
-                            active
-                        )
+                        let req_align: ValPoly = instantiate_mod_divisor(program, facts, verdict, machine_idx, 0u8, 0u32, 0u32, 0u32, empty_inst, row.terms[1]);
+                        proves_poly_zero(val_poly_combine(val_poly, req_val, -1i128), active) && align_divides_or_eq(req_align, align_poly, active)
                     }
                 };
                 transition hit {
@@ -2962,7 +3594,7 @@ machine proves_mod_zero(
                             empty_inst,
                             row.terms[0].second
                         );
-                        let req_align: ValPoly = instantiate_atom(
+                        let req_align: ValPoly = instantiate_mod_divisor(
                             program,
                             facts,
                             verdict,
@@ -2972,12 +3604,9 @@ machine proves_mod_zero(
                             rec_ty,
                             0u32,
                             empty_inst,
-                            row.terms[1].second
+                            row.terms[1]
                         );
-                        proves_poly_zero(val_poly_combine(val_poly, req_val, -1i128), active) && proves_poly_zero(
-                            val_poly_combine(align_poly, req_align, -1i128),
-                            active
-                        )
+                        proves_poly_zero(val_poly_combine(val_poly, req_val, -1i128), active) && align_divides_or_eq(req_align, align_poly, active)
                     }
                 };
                 match hit {
@@ -3041,7 +3670,7 @@ machine proves_mod_zero(
             false -> {
                 let lhs_p: ValPoly = value_to_poly(program, facts, verdict, machine_idx, mod_inst.arg_a, 5u64);
                 let rhs_p: ValPoly = value_to_poly(program, facts, verdict, machine_idx, mod_inst.arg_b, 5u64);
-                proves_poly_zero(val_poly_combine(val_poly, lhs_p, -1i128), active) && proves_poly_zero(val_poly_combine(align_poly, rhs_p, -1i128), active)
+                proves_poly_zero(val_poly_combine(val_poly, lhs_p, -1i128), active) && align_divides_or_eq(rhs_p, align_poly, active)
             }
         }
     }
@@ -3916,7 +4545,7 @@ public machine proves_call_requires(
                     empty_inst,
                     row.terms[0].second
                 );
-                let align_p: ValPoly = instantiate_atom(
+                let align_p: ValPoly = instantiate_mod_divisor(
                     program,
                     facts,
                     verdict,
@@ -3926,7 +4555,7 @@ public machine proves_call_requires(
                     arg_base,
                     0u32,
                     empty_inst,
-                    row.terms[1].second
+                    row.terms[1]
                 );
                 proves_mod_zero(program, facts, verdict, workspace, caller_machine_idx, block_local_slot, val_p, align_p, active)
             },
@@ -4114,11 +4743,11 @@ public machine record_call_ensures(
             true -> {},
             false -> {
                 let row: |ir|::EmbedEquation = |ir|::embed_equations_at(program, index);
-                match row.machine_id == callee_id && row.is_ensures && (row.relation == |ir|::EMBED_REL_EQ || row.relation == |ir|::EMBED_REL_LE)
+                match row.machine_id == callee_id && row.is_ensures && row.relation == |ir|::EMBED_REL_MOD_ZERO && row.term_count == 2u8 && row.guard_kind == |ir|::EMBED_GUARD_NONE
                         && workspace.established_embed_count < |flow|::MAX_ESTABLISHED_EMBEDS {
                     true -> {
                         let empty_inst: |ir|::LoweredInst = |ir|::LoweredInst { .. };
-                        let poly: ValPoly = instantiate_equation(
+                        let val_p: ValPoly = instantiate_atom(
                             program,
                             facts,
                             verdict,
@@ -4128,28 +4757,76 @@ public machine record_call_ensures(
                             arg_base,
                             result_inst_id,
                             empty_inst,
-                            row
+                            row.terms[0].second
                         );
-                        match poly.valid && (poly.term_count as u64) <= |ir|::MAX_EMBED_TERMS {
+                        let align_p: ValPoly = instantiate_mod_divisor(
+                            program,
+                            facts,
+                            verdict,
+                            caller_machine_idx,
+                            1u8,
+                            callee_id,
+                            arg_base,
+                            result_inst_id,
+                            empty_inst,
+                            row.terms[1]
+                        );
+                        match val_p.valid && align_p.valid && align_p.term_count == 1u8 && val_p.term_count >= 1u8 && (val_p.term_count as u64) < |ir|::MAX_EMBED_TERMS {
                             true -> {
                                 let dst_slot: u64 = workspace.established_embed_count;
                                 mutable est: |flow|::EstablishedEmbed = |flow|::EstablishedEmbed {
                                     block_slot: block_slot,
-                                    relation: row.relation,
-                                    guard_kind: row.guard_kind,
-                                    guard_value: result_inst_id,
-                                    guard_field: row.guard_field,
-                                    term_count: poly.term_count,
+                                    relation: |ir|::EMBED_REL_MOD_ZERO,
+                                    guard_kind: |ir|::EMBED_GUARD_NONE,
+                                    term_count: val_p.term_count + 1u8,
                                     ..
                                 };
-                                copy_poly_terms(@poly, @mutable est, 0u64);
+                                est.terms[0] = align_p.terms[0];
+                                copy_mod_val_terms(@val_p, @mutable est, 0u64, val_p.term_count as u64);
                                 |flow|::set_established_embeds(workspace, dst_slot, est);
                                 workspace.established_embed_count = dst_slot + 1u64;
                             },
                             false -> {}
-                        };
+                        }
                     },
-                    false -> {}
+                    false ->
+                        match row.machine_id == callee_id && row.is_ensures && (row.relation == |ir|::EMBED_REL_EQ || row.relation == |ir|::EMBED_REL_LE)
+                                && workspace.established_embed_count < |flow|::MAX_ESTABLISHED_EMBEDS {
+                            true -> {
+                                let empty_inst: |ir|::LoweredInst = |ir|::LoweredInst { .. };
+                                let poly: ValPoly = instantiate_equation(
+                                    program,
+                                    facts,
+                                    verdict,
+                                    caller_machine_idx,
+                                    1u8,
+                                    callee_id,
+                                    arg_base,
+                                    result_inst_id,
+                                    empty_inst,
+                                    row
+                                );
+                                match poly.valid && (poly.term_count as u64) <= |ir|::MAX_EMBED_TERMS {
+                                    true -> {
+                                        let dst_slot: u64 = workspace.established_embed_count;
+                                        mutable est: |flow|::EstablishedEmbed = |flow|::EstablishedEmbed {
+                                            block_slot: block_slot,
+                                            relation: row.relation,
+                                            guard_kind: row.guard_kind,
+                                            guard_value: result_inst_id,
+                                            guard_field: row.guard_field,
+                                            term_count: poly.term_count,
+                                            ..
+                                        };
+                                        copy_poly_terms(@poly, @mutable est, 0u64);
+                                        |flow|::set_established_embeds(workspace, dst_slot, est);
+                                        workspace.established_embed_count = dst_slot + 1u64;
+                                    },
+                                    false -> {}
+                                }
+                            },
+                            false -> {}
+                        }
                 };
                 scan(program, facts, verdict, caller_machine_idx, callee_id, result_inst_id, arg_base, block_slot, index + 1u64, limit, workspace)
             }
@@ -4169,6 +4846,23 @@ public machine record_call_ensures(
             false -> {
                 est.terms[index] = poly.terms[index];
                 copy_poly_terms(poly, est, index + 1u64)
+            }
+        }
+    }
+
+    machine copy_mod_val_terms(
+        poly: @ValPoly,
+        est: @mutable |flow|::EstablishedEmbed,
+        idx: u64,
+        count: u64
+    )
+        requires idx <= count && count < |ir|::MAX_EMBED_TERMS && count <= VAL_POLY_TERM_SLOTS
+        terminates by count - idx {
+        transition idx >= count {
+            true -> {},
+            false -> {
+                est.terms[idx + 1u64] = poly.terms[idx];
+                copy_mod_val_terms(poly, est, idx + 1u64, count)
             }
         }
     }
@@ -4334,6 +5028,33 @@ public machine proves_machine_ensures(
                     row.relation == |ir|::EMBED_REL_LE -> {
                         let poly: ValPoly = instantiate_equation(program, facts, verdict, machine_idx, 0u8, 0u32, 0u32, return_val_id, empty_inst, row);
                         proves_poly_le(program, facts, verdict, workspace, machine_idx, block_local_slot, poly, active)
+                    },
+                    row.relation == |ir|::EMBED_REL_MOD_ZERO && row.term_count == 2u8 -> {
+                        let val_p: ValPoly = instantiate_atom(
+                            program,
+                            facts,
+                            verdict,
+                            machine_idx,
+                            0u8,
+                            0u32,
+                            0u32,
+                            return_val_id,
+                            empty_inst,
+                            row.terms[0].second
+                        );
+                        let align_p: ValPoly = instantiate_mod_divisor(
+                            program,
+                            facts,
+                            verdict,
+                            machine_idx,
+                            0u8,
+                            0u32,
+                            0u32,
+                            return_val_id,
+                            empty_inst,
+                            row.terms[1]
+                        );
+                        proves_mod_zero(program, facts, verdict, workspace, machine_idx, block_local_slot, val_p, align_p, active)
                     },
                     _ -> false
                 };
@@ -4870,7 +5591,7 @@ public machine proves_record_init(
         match {
             row.relation == |ir|::EMBED_REL_MOD_ZERO && row.term_count == 2u8 -> {
                 let val_p: ValPoly = instantiate_atom(program, facts, verdict, machine_idx, 2u8, 0u32, 0u32, 0u32, init_inst, row.terms[0].second);
-                let align_p: ValPoly = instantiate_atom(program, facts, verdict, machine_idx, 2u8, 0u32, 0u32, 0u32, init_inst, row.terms[1].second);
+                let align_p: ValPoly = instantiate_mod_divisor(program, facts, verdict, machine_idx, 2u8, 0u32, 0u32, 0u32, init_inst, row.terms[1]);
                 proves_mod_zero(program, facts, verdict, workspace, machine_idx, block_local_slot, val_p, align_p, active)
             },
             row.guard_kind == |ir|::EMBED_GUARD_SELF_ZERO && row.relation == |ir|::EMBED_REL_EQ && row.guard_field > 0u32 -> {
