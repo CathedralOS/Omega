@@ -332,14 +332,21 @@ fn windows_canonicalize_preserves_a_long_resolved_path_and_short_buffers() {
         "native.omg",
         include_str!("../../../fixtures/filesystem/run/windows_long_canonical/native.omg"),
     );
-    let library =
-        support::repository_root().join("source/library/system/filesystem/platforms/windows/raw");
-    let query = std::fs::read_to_string(library.join("path_query.omg")).unwrap();
+    let system_library = support::repository_root().join("source/library/system");
+    project.write(
+        "utf16.omg",
+        &std::fs::read_to_string(system_library.join("text/platforms/windows/utf16.omg")).unwrap(),
+    );
+    let query = std::fs::read_to_string(
+        system_library.join("filesystem/platforms/windows/raw/path_query.omg"),
+    )
+    .unwrap();
     let mut program =
         include_str!("../../../fixtures/filesystem/run/windows_long_canonical/main.omg").to_owned();
     for heading in [
         "machine windows_canonical_query(",
-        "machine windows_copy_canonical_bytes(",
+        "machine windows_canonical_query_large(",
+        "machine windows_encode_canonical_direct(",
     ] {
         program.push_str(&declaration(&query, heading));
         program.push('\n');
