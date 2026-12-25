@@ -324,7 +324,12 @@ machine lex_omega_for_subset(
                     true -> {
                         let start_line: u64 = line;
                         let string_end_outcome: BlockCommentOutcome = skip_normal_string(text, byte_index + 1, line);
-                        let next_list: SubsetTokenList = push_token(move list, "\"\"", start_line, depth);
+                        let end: u64 = string_end_outcome.next_index;
+                        let literal: @[u8] = match end > byte_index && end <= text.length {
+                            true -> @text[byte_index..end],
+                            false -> "\"\""
+                        };
+                        let next_list: SubsetTokenList = push_token(move list, literal, start_line, depth);
                         lex_loop(text, string_end_outcome.next_index, string_end_outcome.next_line, depth, move next_list)
                     },
                     false -> lex_char_or_punct(text, byte_index, line, depth, move list)
@@ -527,6 +532,32 @@ machine emit_subset_violation(
     }
 }
 
+// The Alpha application walk needs the same comment, string and identifier
+// handling as the subset checker. Keep only the token spellings for imports.
+public machine import_tokens(
+    source: @[u8]
+) -> |dyn|::StringList
+    crashes? Trap
+    crashes? Abort
+    terminates?
+    reaches |vm_api|::OsPageMemory {
+    let spellings: |dyn|::StringList = match |dyn|::string_list_new() {
+        |dyn|::StringListOutcome::Failed -> { crash Abort; },
+        |dyn|::StringListOutcome::Ok { list } -> move list
+    };
+    match |dyn|::u64_list_new(64) {
+        |dyn|::U64ListOutcome::Failed -> {
+            |dyn|::string_list_release(move spellings);
+            crash Abort;
+        },
+        |dyn|::U64ListOutcome::Ok { list } -> {
+            let SubsetTokenList { tokens, meta } = lex_omega_for_subset(source, SubsetTokenList { tokens: move spellings, meta: move list });
+            |dyn|::u64_list_release(move meta);
+            move tokens
+        }
+    }
+}
+
 public machine check_source_text(
     rel_path: @[u8],
     text: @[u8],
@@ -603,6 +634,14 @@ public machine check_source_text(
                     false -> @tok[0..0]
                 };
                 let item_start: bool8 = is_statement_or_item_start(prev_tok, token_index);
+                // An application can instantiate a bundled generic without
+                // declaring one. These uses also block the Stage 0 reader.
+                let storage: bool8 = |byte_helpers|::slice_equal(tok, "PageBuffer") || |byte_helpers|::slice_equal(tok, "DynamicBuffer");
+                let instantiation: bool8 = has_next1 && |byte_helpers|::slice_equal(next1, "<") && (storage || |byte_helpers|::slice_equal(tok, "::"));
+                let checked: |dyn|::StringList = match |byte_helpers|::starts_with(rel_path, "source/application/") && instantiation {
+                    true -> emit_subset_violation(move violations, rel_path, line, "generic use `", tok, "<...>` is outside the self-host subset"),
+                    false -> move violations
+                };
                 match depth == 0 && item_start {
                     true ->
                         check_top_level(
@@ -618,10 +657,10 @@ public machine check_source_text(
                             next1,
                             next2,
                             next3,
-                            move violations
+                            move checked
                         ),
                     false ->
-                        check_any_depth(rel_path, tokens, token_index, tok, prev_tok, line, has_next1, has_next2, next1, next2, item_start, move violations)
+                        check_any_depth(rel_path, tokens, token_index, tok, prev_tok, line, has_next1, has_next2, next1, next2, item_start, move checked)
                 }
             }
         }
