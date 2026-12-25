@@ -401,6 +401,12 @@ fn masked_field_requires_bmi2_dead_flags_and_no_retained_wraparound() {
             rows,
             Architecture::X86_64,
             if flags_live { 0x1ffff } else { 0xffff },
+            0xffff,
+            &crate::post_alloc_opt::spill_reload::StackEscapeInfo::build(
+                &crate::post_alloc_opt::tests::make_x86_single_block_fragment(&[]),
+                Architecture::X86_64,
+                None,
+            ),
             X86FeatureSet::from_feature(feature),
             &mut ForeignSiteSet::default(),
             false,

@@ -1057,6 +1057,34 @@ pub(crate) fn decode_aarch64_for_model(word: u32, model: &MicroarchModel) -> Dec
         );
     }
 
+    // Scalar FP/SIMD <-> GPR lane transfers (`fmov x/w, d/s`, `fmov d/s, x/w`,
+    // `mov x, v.d[1]`, `ins v.d[1], x`).
+    if matches!(word & 0xffff_fc00, 0x9e66_0000 | 0x1e26_0000 | 0x4e18_3c00) {
+        return DecodedInsn::pure_classed(
+            simd_reg((word >> 5) & 31),
+            gpr_or_zr(word & 31),
+            InstructionSchedulingClass::VecGprTransfer,
+            model,
+        );
+    }
+    if matches!(word & 0xffff_fc00, 0x9e67_0000 | 0x1e27_0000) {
+        return DecodedInsn::pure_classed(
+            gpr_or_zr((word >> 5) & 31),
+            simd_reg(word & 31),
+            InstructionSchedulingClass::VecGprTransfer,
+            model,
+        );
+    }
+    if (word & 0xffff_fc00) == 0x4e18_1c00 {
+        let rd = word & 31;
+        return DecodedInsn::pure_classed(
+            gpr_or_zr((word >> 5) & 31) | simd_reg(rd),
+            simd_reg(rd),
+            InstructionSchedulingClass::VecGprTransfer,
+            model,
+        );
+    }
+
     // ASIMD / NEON 3-same (`add`/`sub`/`mul`/`mla`/`bsl`/`bit`/`bif`/`saba`/`uaba`/`fadd`/`fmul`/`fmla`).
     if (word & 0x9f20_0400) == 0x0e20_0400 {
         let rd = word & 0x1f;
@@ -1107,5 +1135,37 @@ mod tests {
         // Unallocated SIMD register-offset with `size != 0 && opc >= 2` must fail closed.
         let bad_simd = ldr_q | (1 << 30);
         assert!(decode_aarch64(bad_simd).is_barrier);
+    }
+
+    #[test]
+    fn scalar_fp_gpr_transfers_decode_exact_footprints() {
+        // `fmov x0, d1`, `fmov w2, s3`, `mov x4, v5.d[1]`
+        for (word, src_v, dst_x) in [
+            (0x9e66_0020u32, 1, 0),
+            (0x1e26_0062u32, 3, 2),
+            (0x4e18_3ca4u32, 5, 4),
+        ] {
+            let decoded = decode_aarch64(word);
+            assert!(!decoded.is_barrier);
+            assert_eq!(decoded.reads, simd_reg(src_v));
+            assert_eq!(decoded.writes, gpr_or_zr(dst_x));
+        }
+
+        // `fmov d1, x0`, `fmov s3, w2`
+        for (word, src_x, dst_v) in [(0x9e67_0001u32, 0, 1), (0x1e27_0043u32, 2, 3)] {
+            let decoded = decode_aarch64(word);
+            assert!(!decoded.is_barrier);
+            assert_eq!(decoded.reads, gpr_or_zr(src_x));
+            assert_eq!(decoded.writes, simd_reg(dst_v));
+        }
+
+        // `ins v6.d[1], x7` preserves lane 0 so it reads v6 as well as x7.
+        let ins = decode_aarch64(0x4e18_1ce6u32);
+        assert!(!ins.is_barrier);
+        assert_eq!(ins.reads, gpr_or_zr(7) | simd_reg(6));
+        assert_eq!(ins.writes, simd_reg(6));
+
+        // Negative: mismatched `sf=1, type=00` (`0x9e26_0000`) fails closed.
+        assert!(decode_aarch64(0x9e26_0000u32).is_barrier);
     }
 }

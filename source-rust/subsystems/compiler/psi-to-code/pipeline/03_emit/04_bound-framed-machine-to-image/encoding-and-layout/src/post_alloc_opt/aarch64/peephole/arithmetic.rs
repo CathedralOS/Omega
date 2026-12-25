@@ -18,9 +18,10 @@
 
 use crate::post_alloc_opt::aarch64::decode::{
     MemAccess, MemLoc, PairRegClass, SingleRegClass, decode_aarch64, encode_ldp_stp, gpr_or_sp,
-    gpr_or_zr, match_signed_offset_pair_op, match_single_mem_op,
+    gpr_or_zr, match_signed_offset_pair_op, match_single_mem_op, simd_reg,
 };
 use crate::post_alloc_opt::aarch64::ldpstp::may_alias_loc;
+use crate::post_alloc_opt::spill_reload::StackEscapeInfo;
 
 const REGISTER: u32 = 31;
 const WIDTH: u32 = 1 << 31;
@@ -28,8 +29,19 @@ const ADD: u32 = 0x0b00_0000;
 const SUB: u32 = 0x4b00_0000;
 const DEAD_SCAN_WINDOW: usize = 32;
 const S2L_WINDOW: usize = 8;
+#[cfg(test)]
+const AARCH64_ALL_GPRS: u32 = 0x7fff_ffff;
+const MAX_Q_COPY_SLOTS: usize = 8;
 
+#[cfg(test)]
 pub(in crate::post_alloc_opt) fn fold_register_operations(words: &mut [Option<u32>]) -> bool {
+    fold_register_operations_with_liveness(words, AARCH64_ALL_GPRS)
+}
+
+pub(in crate::post_alloc_opt) fn fold_register_operations_with_liveness(
+    words: &mut [Option<u32>],
+    live_gpr_at_end: u32,
+) -> bool {
     let mut previous = None;
     let mut changed = false;
     for index in 0..words.len() {
@@ -49,7 +61,7 @@ pub(in crate::post_alloc_opt) fn fold_register_operations(words: &mut [Option<u3
                 previous = None;
                 continue;
             }
-            if let Some(fused) = fuse(producer, word, words, index + 1) {
+            if let Some(fused) = fuse(producer, word, words, index + 1, live_gpr_at_end) {
                 words[prior] = None;
                 words[index] = Some(fused);
                 changed = true;
@@ -59,20 +71,26 @@ pub(in crate::post_alloc_opt) fn fold_register_operations(words: &mut [Option<u3
         }
         previous = Some((index, word));
     }
-    changed |= fold_zero_stores(words);
+    changed |= fold_zero_stores(words, live_gpr_at_end);
     for _ in 0..4 {
-        if !fold_add_memory_offsets(words) {
+        if !fold_add_memory_offsets(words, live_gpr_at_end) {
             break;
         }
         changed = true;
     }
-    changed |= fold_address_anchors(words);
+    changed |= fold_address_anchors(words, live_gpr_at_end);
     changed |= fold_redundant_zero_stores(words);
     changed |= fold_store_to_load(words);
     changed
 }
 
-fn fuse(producer: u32, consumer: u32, words: &[Option<u32>], after_consumer: usize) -> Option<u32> {
+fn fuse(
+    producer: u32,
+    consumer: u32,
+    words: &[Option<u32>],
+    after_consumer: usize,
+    live_gpr_at_end: u32,
+) -> Option<u32> {
     let temporary = producer & REGISTER;
     let destination = consumer & REGISTER;
     if temporary == REGISTER || destination == REGISTER || (producer ^ consumer) & WIDTH != 0 {
@@ -94,7 +112,9 @@ fn fuse(producer: u32, consumer: u32, words: &[Option<u32>], after_consumer: usi
         (true, false) if operation != SUB => right,
         _ => return None,
     };
-    if destination != temporary && !is_gpr_dead_after(words, after_consumer, temporary) {
+    if destination != temporary
+        && !is_gpr_dead_after(words, after_consumer, temporary, live_gpr_at_end)
+    {
         return None;
     }
 
@@ -206,16 +226,20 @@ fn next_active(words: &[Option<u32>], start: usize) -> Option<(usize, u32)> {
 
 /// True when GPR `reg` (`0..=30`) is unconditionally overwritten without first
 /// being read within the next `DEAD_SCAN_WINDOW` active straight-line
-/// instructions. Fails closed on barriers, unknown opcodes, reads, and window
-/// exhaustion.
-fn is_gpr_dead_after(words: &[Option<u32>], start: usize, reg: u32) -> bool {
+/// instructions, or reaches the region exit where `live_gpr_at_end` proves it
+/// dead. Fails closed on barriers, unknown opcodes, reads, and window
+/// exhaustion before the region exit.
+fn is_gpr_dead_after(words: &[Option<u32>], start: usize, reg: u32, live_gpr_at_end: u32) -> bool {
     if reg == REGISTER {
         return false;
     }
     let mask = gpr_or_zr(reg);
     let mut seen = 0usize;
     let mut index = start;
-    while index < words.len() && seen < DEAD_SCAN_WINDOW {
+    while index < words.len() {
+        if seen >= DEAD_SCAN_WINDOW {
+            return false;
+        }
         let Some(word) = words[index] else {
             index += 1;
             continue;
@@ -233,13 +257,13 @@ fn is_gpr_dead_after(words: &[Option<u32>], start: usize, reg: u32) -> bool {
         }
         index += 1;
     }
-    false
+    (live_gpr_at_end & (1u32 << reg)) == 0
 }
 
 /// Rewrite `MOVZ Rd, #0; STR{,B,H}/STP Rd, ...` into `STR{,B,H}/STP ZR, ...`
 /// and delete the dead `MOVZ` when `Rd` is unconditionally overwritten without
-/// being read afterward.
-fn fold_zero_stores(words: &mut [Option<u32>]) -> bool {
+/// being read afterward (or dead at region exit per `live_gpr_at_end`).
+fn fold_zero_stores(words: &mut [Option<u32>], live_gpr_at_end: u32) -> bool {
     let mut changed = false;
     let mut index = 0;
     while index < words.len() {
@@ -308,6 +332,12 @@ fn fold_zero_stores(words: &mut [Option<u32>]) -> bool {
             }
             cursor += 1;
         }
+        if cursor >= words.len()
+            && seen < DEAD_SCAN_WINDOW
+            && (live_gpr_at_end & (1u32 << reg)) == 0
+        {
+            dead_after = true;
+        }
         if store_count > 0 && dead_after {
             let mut rewrite = index + 1;
             while rewrite <= last_store_pos {
@@ -344,7 +374,7 @@ fn fold_zero_stores(words: &mut [Option<u32>]) -> bool {
 /// (when either the final access overwrites `Xd`, or `Xd` is dead afterward).
 /// Running to a bounded fixed point collapses 3-word `add lsl #12; add lo; mem`
 /// chains into a single instruction.
-fn fold_add_memory_offsets(words: &mut [Option<u32>]) -> bool {
+fn fold_add_memory_offsets(words: &mut [Option<u32>], live_gpr_at_end: u32) -> bool {
     const MAX_RUN: usize = 8;
     let mut changed = false;
     let mut index = 0;
@@ -415,7 +445,10 @@ fn fold_add_memory_offsets(words: &mut [Option<u32>]) -> bool {
                 break;
             }
         }
-        if ok && count > 0 && (killed_by_last || is_gpr_dead_after(words, cursor, add_dst)) {
+        if ok
+            && count > 0
+            && (killed_by_last || is_gpr_dead_after(words, cursor, add_dst, live_gpr_at_end))
+        {
             words[index] = None;
             for slot in 0..count {
                 words[positions[slot]] = Some(rewritten[slot]);
@@ -607,7 +640,7 @@ fn invalidate_anchor(anchors: &mut [Option<(u32, i64)>; 31], reg: u32) {
 /// 2. fold `ADD/SUB Xd, Xn, #imm; mem [Xd, #off]` onto an existing anchor
 ///    register (including `Xd` itself when `Xd` is dead after the access),
 ///    collapsing chains like `add x1, sp, #0x48; stp q0, q0, [x1]; add x1, sp, #0x68; stp q0, q0, [x1]`.
-fn fold_address_anchors(words: &mut [Option<u32>]) -> bool {
+fn fold_address_anchors(words: &mut [Option<u32>], live_gpr_at_end: u32) -> bool {
     let mut anchors: [Option<(u32, i64)>; 31] = [None; 31];
     let mut changed = false;
     let mut index = 0;
@@ -645,7 +678,7 @@ fn fold_address_anchors(words: &mut [Option<u32>]) -> bool {
                     && let Some((mem_pos, mem_word)) = next_active(words, index + 1)
                     && let Some((rewritten, _is_load, overwrites_rd)) =
                         rewrite_mem_with_base(mem_word, rd, rd, base_delta)
-                    && (overwrites_rd || is_gpr_dead_after(words, mem_pos + 1, rd))
+                    && (overwrites_rd || is_gpr_dead_after(words, mem_pos + 1, rd, live_gpr_at_end))
                 {
                     words[index] = None;
                     words[mem_pos] = Some(rewritten);
@@ -667,7 +700,8 @@ fn fold_address_anchors(words: &mut [Option<u32>]) -> bool {
                             && let Some(base_delta) = new_off.checked_sub(other_off)
                             && let Some((rewritten, _is_load, overwrites_rd)) =
                                 rewrite_mem_with_base(mem_word, rd, cand, base_delta)
-                            && (overwrites_rd || is_gpr_dead_after(words, mem_pos + 1, rd))
+                            && (overwrites_rd
+                                || is_gpr_dead_after(words, mem_pos + 1, rd, live_gpr_at_end))
                         {
                             // For stores, ensure `cand` isn't clobbered before `mem_pos`
                             // (adjacent, so guaranteed) and `rd` is not stored as data
@@ -871,9 +905,301 @@ pub(in crate::post_alloc_opt) fn fold_store_to_load(words: &mut [Option<u32>]) -
     changed
 }
 
+fn unsigned_load_scale(word: u32) -> Option<(i64, bool)> {
+    // Returns `(size_bytes, is_gpr)` for unsigned-offset sub-16B loads.
+    match word & 0xffc0_0000 {
+        0x3940_0000 | 0x3980_0000 | 0x39c0_0000 => Some((1, true)), // ldrb / ldrsb x / ldrsb w
+        0x7940_0000 | 0x7980_0000 | 0x79c0_0000 => Some((2, true)), // ldrh / ldrsh x / ldrsh w
+        0xb940_0000 | 0xb980_0000 => Some((4, true)),               // ldr w / ldrsw x
+        0xbd40_0000 => Some((4, false)),                            // ldr s
+        0xf940_0000 => Some((8, true)),                             // ldr x
+        0xfd40_0000 => Some((8, false)),                            // ldr d
+        _ => None,
+    }
+}
+
+fn rewrite_unsigned_load(word: u32, new_base: u32, new_off: i64) -> Option<u32> {
+    let (scale, _is_gpr) = unsigned_load_scale(word)?;
+    if new_off < 0 || new_off % scale != 0 {
+        return None;
+    }
+    let scaled = new_off / scale;
+    if scaled > 0xfff {
+        return None;
+    }
+    Some((word & 0xffc0_001f) | ((scaled as u32) << 10) | (new_base << 5))
+}
+
+/// Eliminate Apple Silicon M4 `str q -> ldr` partial-width store-to-load
+/// forwarding (STLF) stalls in two zero-`umov`/zero-`smov` ways:
+/// 1. When a 16-byte copy `ldr qV, [src_base, #src_off]; str qV, [dst_base, #dst_off]`
+///    is followed by a narrower unsigned-offset load from `[dst_base, #dst_off + delta]`
+///    (even after `qV` is overwritten by the next copy chunk), rewrite the load
+///    to read directly from `[src_base, #src_off + delta]` when `src` and `dst`
+///    cannot alias (disjoint same-base offsets or non-escaping SP destination)
+///    and no intervening write/store invalidates either range or base.
+/// 2. Otherwise, when a 16-byte store `str qV, [dst_base, #dst_off]` is followed
+///    by `ldr xD, [dst_base, #dst_off + {0, 8}]` or `ldr wD, [dst_base, #dst_off]`
+///    while `qV` is unmodified and no aliasing store intervenes, forward directly
+///    via `fmov xD, dV` / `mov xD, vV.d[1]` / `fmov wD, sV`.
+pub(in crate::post_alloc_opt) fn fold_q_copy_loads(
+    words: &mut [Option<u32>],
+    escape: &StackEscapeInfo,
+) -> bool {
+    #[derive(Clone, Copy)]
+    struct PendingQLoad {
+        src_base: u32,
+        src_off: i64,
+        src_loc: MemLoc,
+        watch_mask: u128,
+    }
+
+    #[derive(Clone, Copy)]
+    struct QCopySlot {
+        src_base: u32,
+        src_off: i64,
+        src_loc: MemLoc,
+        dst_base: u32,
+        dst_off: i64,
+        dst_loc: MemLoc,
+        watch_mask: u128,
+    }
+
+    #[derive(Clone, Copy)]
+    struct PendingQStore {
+        vreg: u32,
+        dst_base: u32,
+        dst_off: i64,
+        dst_loc: MemLoc,
+        watch_mask: u128,
+    }
+
+    let mut pending_loads: [Option<PendingQLoad>; 32] = [None; 32];
+    let mut copy_slots: [Option<QCopySlot>; MAX_Q_COPY_SLOTS] = [None; MAX_Q_COPY_SLOTS];
+    let mut next_copy_slot = 0usize;
+    let mut pending_stores: [Option<PendingQStore>; MAX_Q_COPY_SLOTS] = [None; MAX_Q_COPY_SLOTS];
+    let mut next_store_slot = 0usize;
+    let mut changed = false;
+
+    for word_slot in words.iter_mut() {
+        let Some(word) = *word_slot else {
+            continue;
+        };
+
+        // Try rewriting a sub-lane unsigned-offset load before updating state.
+        if let Some((load_size, is_gpr)) = unsigned_load_scale(word)
+            && let Some(load) = match_single_mem_op(word).or_else(|| {
+                // Signed-extend unsigned-offset loads (`ldrsw`/`ldrsh`/`ldrsb`)
+                // are not returned by `match_single_mem_op`.
+                let rt = word & REGISTER;
+                let rn = (word >> 5) & REGISTER;
+                let imm12 = ((word >> 10) & 0xfff) as i64;
+                Some(crate::post_alloc_opt::aarch64::decode::SingleMemOp {
+                    is_load: true,
+                    class: match load_size {
+                        1 => SingleRegClass::B,
+                        2 => SingleRegClass::H,
+                        4 => SingleRegClass::W,
+                        _ => SingleRegClass::X,
+                    },
+                    rt,
+                    rn,
+                    offset: imm12 * load_size,
+                })
+            })
+        {
+            let mut rewritten_word = None;
+            // Prefer exact copy-source forwarding (handles all widths 1/2/4/8B
+            // and survives subsequent overwrites of `qV` during multi-Q copies).
+            for slot in copy_slots.iter().flatten() {
+                if load.rn == slot.dst_base
+                    && load.offset >= slot.dst_off
+                    && let Some(load_end) = load.offset.checked_add(load_size)
+                    && let Some(dst_end) = slot.dst_off.checked_add(16)
+                    && load_end <= dst_end
+                {
+                    let delta = load.offset - slot.dst_off;
+                    if let Some(new_off) = slot.src_off.checked_add(delta)
+                        && let Some(candidate) = rewrite_unsigned_load(word, slot.src_base, new_off)
+                    {
+                        rewritten_word = Some(candidate);
+                        break;
+                    }
+                }
+            }
+            // Fallback for non-copy `str qV -> ldr x/w` at lane offset 0 or 8
+            // when `qV` is still unmodified (strictly `fmov`/`mov.d`, zero `umov`/`smov`).
+            if rewritten_word.is_none() && is_gpr && load.rt != REGISTER {
+                let opcode = word & 0xffc0_0000;
+                for slot in pending_stores.iter().flatten() {
+                    if load.rn == slot.dst_base {
+                        let delta = load.offset - slot.dst_off;
+                        if opcode == 0xf940_0000 && delta == 0 {
+                            // fmov xD, dV
+                            rewritten_word = Some(0x9e66_0000 | (slot.vreg << 5) | load.rt);
+                            break;
+                        }
+                        if opcode == 0xf940_0000 && delta == 8 {
+                            // mov xD, vV.d[1]
+                            rewritten_word = Some(0x4e18_3c00 | (slot.vreg << 5) | load.rt);
+                            break;
+                        }
+                        if opcode == 0xb940_0000 && delta == 0 {
+                            // fmov wD, sV
+                            rewritten_word = Some(0x1e26_0000 | (slot.vreg << 5) | load.rt);
+                            break;
+                        }
+                    }
+                }
+            }
+            if let Some(new_word) = rewritten_word {
+                *word_slot = Some(new_word);
+                changed = true;
+            }
+        }
+
+        let decoded = decode_aarch64(word);
+        if decoded.is_barrier {
+            pending_loads = [None; 32];
+            copy_slots = [None; MAX_Q_COPY_SLOTS];
+            pending_stores = [None; MAX_Q_COPY_SLOTS];
+            continue;
+        }
+
+        let q_store = if (word & 0xffc0_0000) == 0x3d80_0000 {
+            match_single_mem_op(word)
+        } else {
+            None
+        };
+        let q_load = if (word & 0xffc0_0000) == 0x3dc0_0000 {
+            match_single_mem_op(word)
+        } else {
+            None
+        };
+
+        let q_store_is_non_escaping_sp = q_store.is_some_and(|store| {
+            store.rn == REGISTER && escape.is_range_non_escaping(store.offset, 16)
+        });
+        let single_store_is_non_escaping_sp = matches!(
+            decoded.mem,
+            MemAccess::Store(MemLoc::BaseOffset { base, offset, size })
+                if u32::from(base) == REGISTER && escape.is_range_non_escaping(offset, size)
+        );
+
+        // Invalidate existing entries affected by register writes or aliasing stores.
+        for (vreg, entry) in pending_loads.iter_mut().enumerate() {
+            if let Some(load_state) = *entry {
+                let writes_vreg = (decoded.writes & simd_reg(vreg as u32)) != 0;
+                let writes_base = (decoded.writes & load_state.watch_mask) != 0;
+                let skip_non_escaping_sp_store =
+                    q_store_is_non_escaping_sp && load_state.src_base != REGISTER;
+                let aliases_store = !skip_non_escaping_sp_store
+                    && matches!(
+                        decoded.mem,
+                        MemAccess::Store(other_loc) if may_alias_loc(other_loc, load_state.src_loc)
+                    );
+                if writes_vreg || writes_base || aliases_store {
+                    *entry = None;
+                }
+            }
+        }
+        for entry in &mut copy_slots {
+            if let Some(slot) = *entry {
+                let writes_base = (decoded.writes & slot.watch_mask) != 0;
+                let non_escaping_src_disjoint =
+                    single_store_is_non_escaping_sp && slot.src_base != REGISTER;
+                let aliases_store = matches!(
+                    decoded.mem,
+                    MemAccess::Store(other_loc)
+                        if (!non_escaping_src_disjoint && may_alias_loc(other_loc, slot.src_loc))
+                            || may_alias_loc(other_loc, slot.dst_loc)
+                );
+                if writes_base || aliases_store {
+                    *entry = None;
+                }
+            }
+        }
+        for entry in &mut pending_stores {
+            if let Some(slot) = *entry {
+                let writes_watched = (decoded.writes & slot.watch_mask) != 0;
+                let aliases_store = matches!(
+                    decoded.mem,
+                    MemAccess::Store(other_loc) if may_alias_loc(other_loc, slot.dst_loc)
+                );
+                if writes_watched || aliases_store {
+                    *entry = None;
+                }
+            }
+        }
+
+        if let Some(store) = q_store {
+            let vreg = store.rt;
+            let dst_base = store.rn;
+            let dst_off = store.offset;
+            let dst_loc = MemLoc::BaseOffset {
+                base: dst_base as u8,
+                offset: dst_off,
+                size: 16,
+            };
+            // Only pair when `str qV, [dst]` did not invalidate `pending_loads[vreg]`
+            // and `src`/`dst` are provably disjoint (same base) or non-escaping SP dst.
+            let matched_load = pending_loads[vreg as usize].and_then(|load_state| {
+                let same_base_disjoint = load_state.src_base == dst_base
+                    && (load_state
+                        .src_off
+                        .checked_add(16)
+                        .is_some_and(|src_end| src_end <= dst_off)
+                        || dst_off
+                            .checked_add(16)
+                            .is_some_and(|dst_end| dst_end <= load_state.src_off));
+                let non_escaping_sp_dst = dst_base == REGISTER
+                    && load_state.src_base != REGISTER
+                    && escape.is_range_non_escaping(dst_off, 16);
+                (same_base_disjoint || non_escaping_sp_dst).then_some(load_state)
+            });
+            if let Some(load_state) = matched_load {
+                copy_slots[next_copy_slot] = Some(QCopySlot {
+                    src_base: load_state.src_base,
+                    src_off: load_state.src_off,
+                    src_loc: load_state.src_loc,
+                    dst_base,
+                    dst_off,
+                    dst_loc,
+                    watch_mask: gpr_or_sp(load_state.src_base) | gpr_or_sp(dst_base),
+                });
+                next_copy_slot = (next_copy_slot + 1) % MAX_Q_COPY_SLOTS;
+            }
+            pending_stores[next_store_slot] = Some(PendingQStore {
+                vreg,
+                dst_base,
+                dst_off,
+                dst_loc,
+                watch_mask: simd_reg(vreg) | gpr_or_sp(dst_base),
+            });
+            next_store_slot = (next_store_slot + 1) % MAX_Q_COPY_SLOTS;
+        } else if let Some(load) = q_load {
+            let src_loc = MemLoc::BaseOffset {
+                base: load.rn as u8,
+                offset: load.offset,
+                size: 16,
+            };
+            pending_loads[load.rt as usize] = Some(PendingQLoad {
+                src_base: load.rn,
+                src_off: load.offset,
+                src_loc,
+                watch_mask: gpr_or_sp(load.rn),
+            });
+        }
+    }
+
+    changed
+}
+
 #[cfg(test)]
 mod tests {
-    use super::fold_register_operations;
+    use super::{
+        fold_q_copy_loads, fold_register_operations, fold_register_operations_with_liveness,
+    };
 
     const fn ubfx_u32(rd: u32, rn: u32) -> u32 {
         0xd340_7c00 | (rn << 5) | rd
@@ -1324,5 +1650,137 @@ mod tests {
         let add_sp_16 = 0x9100_43ff;
         let mut sp_clobber = [Some(stp_x0_x4_sp), Some(add_sp_16), Some(ldr_x9_sp8)];
         assert!(!fold_register_operations(&mut sp_clobber));
+    }
+
+    #[test]
+    fn fuses_mul_sub_to_msub_using_region_exit_liveness_and_rejects_live_temp() {
+        // matrix_1 shape: mul x2, x3, x2; sub x0, x0, x2; ldrb w0, [x1, x0]
+        let mul_x2 = 0x9b02_7c62;
+        let sub_x0 = 0xcb02_0000;
+        let ldrb_idx = 0x3860_6820;
+        let msub_x0 = 0x9b02_8060; // msub x0, x3, x2, x0
+
+        // Positive: x2 dead at region exit (only x0 live).
+        let mut dead_temp = [Some(mul_x2), Some(sub_x0), Some(ldrb_idx)];
+        assert!(fold_register_operations_with_liveness(
+            &mut dead_temp,
+            1u32 << 0
+        ));
+        assert_eq!(dead_temp, [None, Some(msub_x0), Some(ldrb_idx)]);
+
+        // Negative: x2 live at region exit.
+        let mut live_temp = [Some(mul_x2), Some(sub_x0), Some(ldrb_idx)];
+        assert!(!fold_register_operations_with_liveness(
+            &mut live_temp,
+            (1u32 << 0) | (1u32 << 2)
+        ));
+        assert_eq!(live_temp, [Some(mul_x2), Some(sub_x0), Some(ldrb_idx)]);
+    }
+
+    #[test]
+    fn forwards_q_copy_sublane_loads_and_non_copy_fmov_without_umov_or_smov() {
+        use crate::post_alloc_opt::spill_reload::StackEscapeInfo;
+        let no_escape = StackEscapeInfo::build(
+            &crate::post_alloc_opt::tests::make_x86_single_block_fragment(&[]),
+            target::Architecture::Aarch64,
+            None,
+        );
+
+        // Positive 1: multi-Q sp->sp copy (q0 overwritten by second chunk) +
+        // sub-lane loads (`ldrb`, `ldrh`, `ldr w`, `ldr x`, `ldrsw`).
+        let ldr_q0_sp00 = 0x3dc0_03e0; // ldr q0, [sp, #0x00]
+        let str_q0_sp60 = 0x3d80_1be0; // str q0, [sp, #0x60]
+        let ldr_q0_sp10 = 0x3dc0_07e0; // ldr q0, [sp, #0x10]
+        let str_q0_sp70 = 0x3d80_1fe0; // str q0, [sp, #0x70]
+        let ldrb_w0_sp60 = 0x3941_83e0; // ldrb w0, [sp, #0x60]
+        let ldrh_w1_sp62 = 0x7940_c7e1; // ldrh w1, [sp, #0x62]
+        let ldr_w2_sp64 = 0xb940_67e2; // ldr w2, [sp, #0x64]
+        let ldr_x3_sp68 = 0xf940_37e3; // ldr x3, [sp, #0x68]
+        let ldrsw_x4_sp7c = 0xb980_7fe4; // ldrsw x4, [sp, #0x7c]
+        let mut copy_seq = [
+            Some(ldr_q0_sp00),
+            Some(str_q0_sp60),
+            Some(ldr_q0_sp10),
+            Some(str_q0_sp70),
+            Some(ldrb_w0_sp60),
+            Some(ldrh_w1_sp62),
+            Some(ldr_w2_sp64),
+            Some(ldr_x3_sp68),
+            Some(ldrsw_x4_sp7c),
+        ];
+        assert!(fold_q_copy_loads(&mut copy_seq, &no_escape));
+        assert_eq!(copy_seq[4], Some(0x3940_03e0)); // ldrb w0, [sp, #0x00]
+        assert_eq!(copy_seq[5], Some(0x7940_07e1)); // ldrh w1, [sp, #0x02]
+        assert_eq!(copy_seq[6], Some(0xb940_07e2)); // ldr w2, [sp, #0x04]
+        assert_eq!(copy_seq[7], Some(0xf940_07e3)); // ldr x3, [sp, #0x08]
+        assert_eq!(copy_seq[8], Some(0xb980_1fe4)); // ldrsw x4, [sp, #0x1c]
+
+        // Positive 2: non-copy str q1, [sp, #0x20] -> ldr x0 / ldr x2 (+8) / ldr w3
+        // forwards via fmov/mov.d (zero umov/smov).
+        let str_q1_sp20 = 0x3d80_0be1;
+        let ldr_x0_sp20 = 0xf940_13e0;
+        let ldr_x2_sp28 = 0xf940_17e2;
+        let ldr_w3_sp20 = 0xb940_23e3;
+        let mut direct_seq = [
+            Some(str_q1_sp20),
+            Some(ldr_x0_sp20),
+            Some(ldr_x2_sp28),
+            Some(ldr_w3_sp20),
+        ];
+        assert!(fold_q_copy_loads(&mut direct_seq, &no_escape));
+        assert_eq!(
+            direct_seq,
+            [
+                Some(str_q1_sp20),
+                Some(0x9e66_0020), // fmov x0, d1
+                Some(0x4e18_3c22), // mov x2, v1.d[1]
+                Some(0x1e26_0023), // fmov w3, s1
+            ]
+        );
+
+        // Negative 1: intervening store to source invalidates copy forwarding.
+        let str_x5_sp00 = 0xf900_03e5;
+        let mut clob_src = [
+            Some(ldr_q0_sp00),
+            Some(str_q0_sp60),
+            Some(ldr_q0_sp10), // also clobbers q0 so fmov fallback cannot trigger
+            Some(str_x5_sp00),
+            Some(ldr_x3_sp68),
+        ];
+        assert!(!fold_q_copy_loads(&mut clob_src, &no_escape));
+
+        // Negative 2: non-copy `q` clobber prevents `fmov`/`mov.d` fallback.
+        let mut clob_q = [Some(str_q1_sp20), Some(0x3dc0_07e1), Some(ldr_x0_sp20)];
+        assert!(!fold_q_copy_loads(&mut clob_q, &no_escape));
+
+        // Negative 3: `reg -> sp` copy refuses when `StackEscapeInfo` has unknown escape.
+        let mut escaped_frag = crate::post_alloc_opt::tests::make_x86_single_block_fragment(&[]);
+        escaped_frag.blocks[0]
+            .instructions
+            .push(crate::post_alloc_opt::tests::make_row(
+                0,
+                0,
+                0x9100_43e0u32.to_le_bytes().to_vec(), // add x0, sp, #0x10 (escapes SP)
+                machine_code::FunctionFragmentControlProvenance::None,
+            ));
+        let escaped = StackEscapeInfo::build(&escaped_frag, target::Architecture::Aarch64, None);
+        let ldr_q0_x0 = 0x3dc0_0000;
+        let mut reg_to_sp_escaped = [
+            Some(ldr_q0_x0),
+            Some(str_q0_sp60),
+            Some(ldr_q0_sp10), // clobber q0 so only src-forwarding is tested
+            Some(ldrb_w0_sp60),
+        ];
+        assert!(!fold_q_copy_loads(&mut reg_to_sp_escaped, &escaped));
+
+        // Positive 3: `reg -> sp` copy succeeds when no stack address escaped.
+        let mut reg_to_sp_ok = [
+            Some(ldr_q0_x0),
+            Some(str_q0_sp60),
+            Some(ldr_q0_sp10),
+            Some(ldrb_w0_sp60),
+        ];
+        assert!(fold_q_copy_loads(&mut reg_to_sp_ok, &no_escape));
+        assert_eq!(reg_to_sp_ok[3], Some(0x3940_0000)); // ldrb w0, [x0]
     }
 }
