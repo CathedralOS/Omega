@@ -5553,3 +5553,226 @@ public machine test_aarch64_borrow_records_arith_control_and_bounds()
     ];
     require_true(!|abnd|::find_entry_bound(@b_bad_rows[..]).matched);
 }
+
+public machine test_aarch64_lane_transfer_decode_and_barrier()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap {
+    // fmov x0, d1
+    let fmov_x_d: |ldp|::A64Decoded = |ldp|::decode_aarch64(0x9e66_0020u32);
+    require_true(!fmov_x_d.is_barrier && fmov_x_d.reads == |ldp|::simd_reg(1u32) && fmov_x_d.writes == |ldp|::gpr_or_zr(0u32));
+    // fmov w3, s1
+    let fmov_w_s: |ldp|::A64Decoded = |ldp|::decode_aarch64(0x1e26_0023u32);
+    require_true(!fmov_w_s.is_barrier && fmov_w_s.reads == |ldp|::simd_reg(1u32) && fmov_w_s.writes == |ldp|::gpr_or_zr(3u32));
+    // mov x2, v1.d[1]
+    let mov_x_vd1: |ldp|::A64Decoded = |ldp|::decode_aarch64(0x4e18_3c22u32);
+    require_true(!mov_x_vd1.is_barrier && mov_x_vd1.reads == |ldp|::simd_reg(1u32) && mov_x_vd1.writes == |ldp|::gpr_or_zr(2u32));
+    // fmov d4, x5
+    let fmov_d_x: |ldp|::A64Decoded = |ldp|::decode_aarch64(0x9e67_00a4u32);
+    require_true(!fmov_d_x.is_barrier && fmov_d_x.reads == |ldp|::gpr_or_zr(5u32) && fmov_d_x.writes == |ldp|::simd_reg(4u32));
+    // fmov s6, w7
+    let fmov_s_w: |ldp|::A64Decoded = |ldp|::decode_aarch64(0x1e27_00e6u32);
+    require_true(!fmov_s_w.is_barrier && fmov_s_w.reads == |ldp|::gpr_or_zr(7u32) && fmov_s_w.writes == |ldp|::simd_reg(6u32));
+    // ins v4.d[1], x5 preserves lane 0 by reading v4.
+    let ins_vd1_x: |ldp|::A64Decoded = |ldp|::decode_aarch64(0x4e18_1ca4u32);
+    require_true(!ins_vd1_x.is_barrier && ins_vd1_x.reads == (|ldp|::gpr_or_zr(5u32) | |ldp|::simd_reg(4u32)) && ins_vd1_x.writes == |ldp|::simd_reg(4u32));
+    // Negative: mismatched type field stays a barrier.
+    require_true(|ldp|::decode_aarch64(0x9e26_0020u32).is_barrier);
+}
+
+public machine test_aarch64_liveness_fusion_and_range_escape()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap {
+    // mul x2, x3, x2; sub x0, x0, x2; ldrb w0, [x1, x0] -> msub x0, x3, x2, x0
+    mutable dead_temp: [u32; 3] = [0x9b02_7c62u32, 0xcb02_0000u32, 0x3860_6820u32];
+    require_true(|aa|::fold_register_operations_with_liveness(@mutable dead_temp[..], 1u32));
+    require_true(dead_temp[0u64] == |ldp|::WORD_ELIDED && dead_temp[1u64] == 0x9b02_8060u32 && dead_temp[2u64] == 0x3860_6820u32);
+
+    // Negative: x2 live at region exit blocks fusion.
+    mutable live_temp: [u32; 3] = [0x9b02_7c62u32, 0xcb02_0000u32, 0x3860_6820u32];
+    require_true(!|aa|::fold_register_operations_with_liveness(@mutable live_temp[..], 5u32));
+    require_true(live_temp[0u64] == 0x9b02_7c62u32 && live_temp[1u64] == 0xcb02_0000u32);
+
+    // Zero-store fold across region exit when x8 is dead vs live.
+    mutable z_dead: [u32; 2] = [0x5280_0008u32, 0xf900_0028u32];
+    require_true(|aa|::fold_zero_stores_with_liveness(@mutable z_dead[..], 0u32));
+    require_true(z_dead[0u64] == |ldp|::WORD_ELIDED && z_dead[1u64] == 0xf900_003fu32);
+    mutable z_live: [u32; 2] = [0x5280_0008u32, 0xf900_0028u32];
+    require_true(!|aa|::fold_zero_stores_with_liveness(@mutable z_live[..], 1u32 <<% 8u32));
+
+    // Add-memory-offset fold with liveness (add x8, x1, #16; str x0, [x8]).
+    mutable am_pos: [u64; 4];
+    mutable am_rew: [u32; 4];
+    mutable am_dead: [u32; 2] = [0x9100_4028u32, 0xf900_0100u32];
+    require_true(|aa|::fold_add_memory_offsets_with_liveness(@mutable am_dead[..], @mutable am_pos[..], @mutable am_rew[..], 1u32));
+    require_true(am_dead[0u64] == |ldp|::WORD_ELIDED && am_dead[1u64] == 0xf900_0820u32);
+    mutable am_live: [u32; 2] = [0x9100_4028u32, 0xf900_0100u32];
+    require_true(!|aa|::fold_add_memory_offsets_with_liveness(@mutable am_live[..], @mutable am_pos[..], @mutable am_rew[..], 1u32 <<% 8u32));
+
+    // Range non-escaping checks (zero-size, overflow, in-bounds, out-of-bounds, unknown).
+    let no_esc: |sr|::StackEscapeSummary = |sr|::StackEscapeSummary { any_escape: false, unknown_escape: false };
+    let some_esc: |sr|::StackEscapeSummary = |sr|::StackEscapeSummary { any_escape: true, unknown_escape: false };
+    let unk_esc: |sr|::StackEscapeSummary = |sr|::StackEscapeSummary { any_escape: true, unknown_escape: true };
+    let ranges: [|sr|::EscapeRange; 1] = [|sr|::EscapeRange { lo: 16i64, hi: 48i64 }];
+    require_true(!|sr|::is_range_non_escaping_sorted(no_esc, @ranges[..], 0u64, 16i64, 0u8));
+    require_true(|sr|::is_range_non_escaping_sorted(no_esc, @ranges[..], 0u64, 16i64, 16u8));
+    require_true(!|sr|::is_range_non_escaping_sorted(unk_esc, @ranges[..], 1u64, 16i64, 16u8));
+    require_true(|sr|::is_range_non_escaping_sorted(some_esc, @ranges[..], 1u64, 16i64, 16u8));
+    require_true(|sr|::is_range_non_escaping_sorted(some_esc, @ranges[..], 1u64, 32i64, 16u8));
+    require_true(!|sr|::is_range_non_escaping_sorted(some_esc, @ranges[..], 1u64, 40i64, 16u8));
+    require_true(!|sr|::is_range_non_escaping_sorted(some_esc, @ranges[..], 1u64, 0x7fff_ffff_ffff_fff8i64, 16u8));
+}
+
+public machine test_aarch64_fold_q_copy_loads()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap {
+    let empty_ranges: [|aa|::A64EscapeRange; 1] = [|aa|::A64EscapeRange { lo: 0i64, hi: 0i64 }];
+    // Positive 1: multi-Q sp->sp copy (q0 overwritten) + ldrb/ldrh/ldr w/ldr x/ldrsw.
+    mutable copy_seq: [u32; 9] = [
+        0x3dc0_03e0u32, 0x3d80_1be0u32, 0x3dc0_07e0u32, 0x3d80_1fe0u32, 0x3941_83e0u32, 0x7940_c7e1u32, 0xb940_67e2u32, 0xf940_37e3u32, 0xb980_7fe4u32
+    ];
+    require_true(|aa|::fold_q_copy_loads(@mutable copy_seq[..], false, false, @empty_ranges[..], 0u64));
+    require_true(copy_seq[4u64] == 0x3940_03e0u32);
+    require_true(copy_seq[5u64] == 0x7940_07e1u32);
+    require_true(copy_seq[6u64] == 0xb940_07e2u32);
+    require_true(copy_seq[7u64] == 0xf940_07e3u32);
+    require_true(copy_seq[8u64] == 0xb980_1fe4u32);
+
+    // Positive 2: non-copy str q1, [sp, #0x20] -> fmov/mov.d (zero umov/smov).
+    mutable direct_seq: [u32; 4] = [0x3d80_0be1u32, 0xf940_13e0u32, 0xf940_17e2u32, 0xb940_23e3u32];
+    require_true(|aa|::fold_q_copy_loads(@mutable direct_seq[..], false, false, @empty_ranges[..], 0u64));
+    require_true(direct_seq[1u64] == 0x9e66_0020u32);
+    require_true(direct_seq[2u64] == 0x4e18_3c22u32);
+    require_true(direct_seq[3u64] == 0x1e26_0023u32);
+
+    // Negative 1: intervening store to source invalidates copy forwarding.
+    mutable clob_src: [u32; 5] = [
+        0x3dc0_03e0u32, 0x3d80_1be0u32, 0x3dc0_07e0u32, 0xf900_03e5u32, 0xf940_37e3u32
+    ];
+    require_true(!|aa|::fold_q_copy_loads(@mutable clob_src[..], false, false, @empty_ranges[..], 0u64));
+
+    // Negative 2: non-copy q1 clobber prevents fmov/mov.d fallback.
+    mutable clob_q: [u32; 3] = [0x3d80_0be1u32, 0x3dc0_07e1u32, 0xf940_13e0u32];
+    require_true(!|aa|::fold_q_copy_loads(@mutable clob_q[..], false, false, @empty_ranges[..], 0u64));
+
+    // Negative 3: reg->sp refused when unknown_escape is true.
+    mutable reg_to_sp_esc: [u32; 4] = [0x3dc0_0000u32, 0x3d80_1be0u32, 0x3dc0_07e0u32, 0x3941_83e0u32];
+    require_true(!|aa|::fold_q_copy_loads(@mutable reg_to_sp_esc[..], true, true, @empty_ranges[..], 0u64));
+
+    // Positive 3: reg->sp succeeds when non-escaping.
+    mutable reg_to_sp_ok: [u32; 4] = [0x3dc0_0000u32, 0x3d80_1be0u32, 0x3dc0_07e0u32, 0x3941_83e0u32];
+    require_true(|aa|::fold_q_copy_loads(@mutable reg_to_sp_ok[..], false, false, @empty_ranges[..], 0u64));
+    require_true(reg_to_sp_ok[3u64] == 0x3940_0000u32);
+}
+
+public machine test_aarch64_cfg_liveness_return_and_cbz()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap {
+    // Return live-out keeps x0, x1, x18, x19..=x30 live while freeing x2..=x17.
+    let ret_live: u32 = |pdl|::aarch64_return_live_out(true, true, false, 0x0003_ffffu32, 1u32, 2u32);
+    require_true((ret_live & (1u32 <<% 0u32)) != 0u32);
+    require_true((ret_live & (1u32 <<% 1u32)) != 0u32);
+    require_true((ret_live & (1u32 <<% 2u32)) == 0u32);
+    require_true((ret_live & (1u32 <<% 18u32)) != 0u32);
+    require_true((ret_live & (1u32 <<% 30u32)) != 0u32);
+    require_true(|pdl|::aarch64_return_live_out(false, true, false, 0x0003_ffffu32, 0u32, 0u32) == |pdl|::AARCH64_ALL_GPRS);
+    require_true(|pdl|::aarch64_return_live_out(true, false, false, 0x0003_ffffu32, 0u32, 0u32) == |pdl|::AARCH64_ALL_GPRS);
+    require_true(|pdl|::aarch64_return_live_out(true, true, true, 0x0003_ffffu32, 0u32, 0u32) == |pdl|::AARCH64_ALL_GPRS);
+
+    // Row transfers for return, cbz x2, and fail-closed inputs.
+    let body_row: |pdl|::A64LivenessRow = |pdl|::A64LivenessRow {
+        has_branch: false,
+        control_kind: |pdl|::A64_ROW_CTRL_NONE,
+        is_external_effect_barrier: false
+    };
+    let branch_row: |pdl|::A64LivenessRow = |pdl|::A64LivenessRow {
+        has_branch: true,
+        control_kind: |pdl|::A64_ROW_CTRL_NONE,
+        is_external_effect_barrier: false
+    };
+    let ret_row: |pdl|::A64LivenessRow = |pdl|::A64LivenessRow {
+        has_branch: false,
+        control_kind: |pdl|::A64_ROW_CTRL_RETURN,
+        is_external_effect_barrier: false
+    };
+    let unk_ctrl_row: |pdl|::A64LivenessRow = |pdl|::A64LivenessRow {
+        has_branch: false,
+        control_kind: 99u8,
+        is_external_effect_barrier: false
+    };
+    let cbz_x2_bytes: [u8; 4] = [0x42u8, 0x00u8, 0x00u8, 0xb4u8];
+    let ret_bytes: [u8; 4] = [0xc0u8, 0x03u8, 0x5fu8, 0xd6u8];
+    let unaligned: [u8; 2] = [0x00u8, 0x00u8];
+    let barrier_bytes: [u8; 4] = [0x20u8, 0x00u8, 0x26u8, 0x9eu8]; // 0x9e26_0020
+    let cbz_tr: |pdl|::AffineLivenessTransfer = |pdl|::aarch64_row_liveness_transfer(branch_row, @cbz_x2_bytes[..], 1u32, false);
+    require_true(cbz_tr.keep_mask == 0xffff_ffffu32 && cbz_tr.use_mask == 4u32);
+    let ret_tr: |pdl|::AffineLivenessTransfer = |pdl|::aarch64_row_liveness_transfer(ret_row, @ret_bytes[..], 1u32, false);
+    require_true(ret_tr.keep_mask == 0u32 && ret_tr.use_mask == 1u32);
+    let bad_align: |pdl|::AffineLivenessTransfer = |pdl|::aarch64_row_liveness_transfer(body_row, @unaligned[..], 1u32, false);
+    require_true(bad_align.keep_mask == 0u32 && bad_align.use_mask == |pdl|::AARCH64_LIVE_ALL_MASK);
+    let bad_ctrl: |pdl|::AffineLivenessTransfer = |pdl|::aarch64_row_liveness_transfer(unk_ctrl_row, @ret_bytes[..], 1u32, false);
+    require_true(bad_ctrl.keep_mask == 0u32 && bad_ctrl.use_mask == |pdl|::AARCH64_LIVE_ALL_MASK);
+    let bad_op: |pdl|::AffineLivenessTransfer = |pdl|::aarch64_row_liveness_transfer(body_row, @barrier_bytes[..], 1u32, false);
+    require_true(bad_op.keep_mask == 0u32 && bad_op.use_mask == |pdl|::AARCH64_LIVE_ALL_MASK);
+
+    // CFG worklist keeps x2 live across cbz x2 into block 0, blocking mul+sub fusion.
+    let block_rows: [|pdl|::BlockLivenessRow; 3] = [
+        |pdl|::BlockLivenessRow {
+            edge_start: 0u64,
+            edge_count: 2u64,
+            exit_live: 0u32,
+            pass_mask: cbz_tr.keep_mask,
+            gen_mask: cbz_tr.use_mask
+        },
+        |pdl|::BlockLivenessRow {
+            edge_start: 0u64,
+            edge_count: 0u64,
+            exit_live: 1u32,
+            pass_mask: ret_tr.keep_mask,
+            gen_mask: ret_tr.use_mask
+        },
+        |pdl|::BlockLivenessRow {
+            edge_start: 0u64,
+            edge_count: 0u64,
+            exit_live: 1u32,
+            pass_mask: ret_tr.keep_mask,
+            gen_mask: ret_tr.use_mask
+        }
+    ];
+    let succs: [u64; 2] = [1u64, 2u64];
+    mutable live_in: [u32; 3];
+    mutable live_out: [u32; 3];
+    mutable pred_counts: [u64; 3];
+    mutable pred_offsets: [u64; 4];
+    mutable pred_targets: [u64; 4];
+    mutable worklist: [u64; 3];
+    mutable in_worklist: [bool8; 3];
+    _ = |pdl|::compute_aarch64_live_in_out_into(
+        @block_rows[..],
+        @succs[..],
+        @mutable live_in[..],
+        @mutable live_out[..],
+        @mutable pred_counts[..],
+        @mutable pred_offsets[..],
+        @mutable pred_targets[..],
+        @mutable worklist[..],
+        @mutable in_worklist[..]
+    );
+    require_true(live_out[0u64] == 1u32 && (live_in[0u64] & 4u32) != 0u32);
+    mutable cbz_words: [u32; 2] = [0x9b02_7c62u32, 0xcb02_0000u32];
+    require_true(!|aa|::fold_register_operations_with_liveness(@mutable cbz_words[..], live_in[0u64] & |pdl|::AARCH64_ALL_GPRS));
+
+    // Negative: out-of-range successor fails closed with full 32-bit AARCH64_LIVE_ALL_MASK.
+    let bad_succs: [u64; 2] = [9u64, 2u64];
+    _ = |pdl|::compute_aarch64_live_in_out_into(
+        @block_rows[..],
+        @bad_succs[..],
+        @mutable live_in[..],
+        @mutable live_out[..],
+        @mutable pred_counts[..],
+        @mutable pred_offsets[..],
+        @mutable pred_targets[..],
+        @mutable worklist[..],
+        @mutable in_worklist[..]
+    );
+    require_true((live_out[0u64] & |pdl|::AARCH64_LIVE_ALL_MASK) == |pdl|::AARCH64_LIVE_ALL_MASK);
+}

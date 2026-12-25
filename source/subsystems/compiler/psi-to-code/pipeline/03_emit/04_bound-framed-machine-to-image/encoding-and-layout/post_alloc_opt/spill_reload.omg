@@ -633,6 +633,36 @@ machine upper_bound_escape_lo_span(
     }
 }
 
+// Mirrors `spill_reload.rs::StackEscapeInfo::is_range_non_escaping` over canonicalized ranges.
+public machine is_range_non_escaping_sorted(
+    esc: StackEscapeSummary,
+    ranges: @[EscapeRange],
+    range_count: u64,
+    offset: i64,
+    size: u8
+) -> bool8
+    requires range_count <= ranges.length {
+    transition {
+        size == 0u8 -> false,
+        !esc.any_escape -> true,
+        esc.unknown_escape -> false,
+        _ -> {
+            let size_i64: i64 = size as i64;
+            match offset <= 0x7fff_ffff_ffff_ffffi64 - size_i64 {
+                false -> false,
+                true -> {
+                    let range_end: i64 = offset + size_i64;
+                    let pos_index: u64 = upper_bound_escape_lo_span(ranges, range_count, offset, 0u64, range_count);
+                    match pos_index > 0u64 {
+                        true -> range_end <= ranges[pos_index - 1u64].hi,
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
 // Mirrors `spill_reload.rs::StackEscapeInfo::is_slot_non_escaping` over canonicalized ranges.
 public machine is_slot_non_escaping_sorted(
     esc: StackEscapeSummary,
@@ -641,19 +671,7 @@ public machine is_slot_non_escaping_sorted(
     key: SlotKey
 ) -> bool8
     requires range_count <= ranges.length {
-    transition {
-        !esc.any_escape -> true,
-        esc.unknown_escape -> false,
-        _ -> {
-            let slot_start: i64 = key.offset as i64;
-            let slot_end: i64 = slot_start + (key.size as i64);
-            let pos_index: u64 = upper_bound_escape_lo_span(ranges, range_count, slot_start, 0u64, range_count);
-            match pos_index > 0u64 {
-                true -> slot_end <= ranges[pos_index - 1u64].hi,
-                false -> false
-            }
-        }
-    }
+    is_range_non_escaping_sorted(esc, ranges, range_count, key.offset as i64, key.size)
 }
 
 public machine slot_state_keep_only_non_escaping(

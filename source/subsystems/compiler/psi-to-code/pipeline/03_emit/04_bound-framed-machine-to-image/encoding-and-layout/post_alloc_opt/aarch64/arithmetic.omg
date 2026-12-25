@@ -19,6 +19,7 @@ const A64_SUB_REG: u32 = 0x4b00_0000u32;
 const A64_AND_REG: u32 = 0x0a00_0000u32;
 const A64_ORR_REG: u32 = 0x2a00_0000u32;
 const A64_EOR_REG: u32 = 0x4a00_0000u32;
+public const AARCH64_ALL_GPRS: u32 = 0x7fff_ffffu32;
 
 // Only the LSL/LSR/ASR aliases of UBFM/SBFM shift the entire operand.
 // Matches `sf` and `N` together and rejects reserved W-form immediate bits.
@@ -47,12 +48,17 @@ public machine shifted_operand(
     }
 }
 
-// 1:1 port of `aarch64_arithmetic::fuse`.
-public machine fuse_register_operation(
+// 1:1 port of `aarch64_arithmetic::fuse` with region-exit GPR liveness.
+public machine fuse_register_operation_with_liveness(
     producer: u32,
-    consumer: u32
-) -> |ldp|::OptWord {
+    consumer: u32,
+    words: @[u32],
+    after_consumer: u64,
+    live_gpr_at_end: u32
+) -> |ldp|::OptWord
+    requires after_consumer <= words.length {
     let temporary: u32 = producer & A64_REG_MASK;
+    let destination: u32 = consumer & A64_REG_MASK;
     let operation: u32 = consumer & 0x7fe0_fc00u32;
     let op_ok: bool8 = operation == A64_ADD_REG || operation == A64_SUB_REG || operation == A64_AND_REG || operation == A64_ORR_REG || operation == A64_EOR_REG;
     let left: u32 = (consumer >> 5u32) & A64_REG_MASK;
@@ -61,7 +67,9 @@ public machine fuse_register_operation(
     let right_is_tmp: bool8 = right == temporary;
     let valid_other: bool8 = (!left_is_tmp && right_is_tmp) || (left_is_tmp && !right_is_tmp && operation != A64_SUB_REG);
     let none_res: |ldp|::OptWord = |ldp|::OptWord { some: false, word: 0u32 };
-    match temporary == A64_REG_MASK || ((producer ^ consumer) & (A64_WIDTH_BIT | A64_REG_MASK)) != 0u32 || !op_ok || !valid_other {
+    let temp_dead: bool8 = destination == temporary || is_gpr_dead_after_window_with_liveness(words, after_consumer, temporary, 0u64, live_gpr_at_end);
+    match temporary == A64_REG_MASK || destination == A64_REG_MASK || ((producer ^ consumer) & A64_WIDTH_BIT) != 0u32 || !op_ok || !valid_other
+            || !temp_dead {
         true -> none_res,
         false -> {
             let other: u32 = match right_is_tmp {
@@ -78,17 +86,18 @@ public machine fuse_register_operation(
                 is_cset && operation == A64_ADD_REG && (inv_cond & 14u32) != 14u32 ->
                     |ldp|::OptWord {
                         some: true,
-                        word: (producer & A64_WIDTH_BIT) | 0x1a80_0400u32 | (other <<% 16u32) | (inv_cond <<% 12u32) | (other <<% 5u32) | temporary
+                        word: (producer & A64_WIDTH_BIT) | 0x1a80_0400u32 | (other <<% 16u32) | (inv_cond <<% 12u32) | (other <<% 5u32) | destination
                     },
                 is_cset -> none_res,
                 // MUL is MADD with Ra = ZR (31). MSUB computes Ra - Rn * Rm.
                 is_mul && operation == A64_ADD_REG -> |ldp|::OptWord {
                         some: true,
-                        word: (producer & 0xffff_83ffu32) | (other <<% 10u32)
+                        word: (producer & 0xffff_83e0u32) | (other <<% 10u32) | destination
                     },
-                is_mul && operation == A64_SUB_REG -> |ldp|::OptWord {
+                is_mul && operation == A64_SUB_REG ->
+                    |ldp|::OptWord {
                         some: true,
-                        word: (producer & 0xffff_83ffu32) | (other <<% 10u32) | (1u32 <<% 15u32)
+                        word: (producer & 0xffff_83e0u32) | (other <<% 10u32) | (1u32 <<% 15u32) | destination
                     },
                 is_mul -> none_res,
                 _ -> fuse_shifted_operand(producer, consumer, operation, other, none_res)
@@ -115,15 +124,26 @@ public machine fuse_register_operation(
     }
 }
 
-// 1:1 port of `aarch64_arithmetic::fold_register_operations`.
+// Legacy wrapper requiring destination == temporary.
+public machine fuse_register_operation(
+    producer: u32,
+    consumer: u32
+) -> |ldp|::OptWord {
+    let dummy: [u32; 1] = [0u32];
+    fuse_register_operation_with_liveness(producer, consumer, @dummy[..], 1u64, AARCH64_ALL_GPRS)
+}
+
+// 1:1 port of `aarch64_arithmetic::fold_register_operations_with_liveness`.
 // Elided instructions are written as `|ldp|::WORD_ELIDED` (`0u32`).
-public machine fold_register_operations(
-    words: @mutable [u32]
+public machine fold_register_operations_with_liveness(
+    words: @mutable [u32],
+    live_gpr_at_end: u32
 ) -> bool8 {
-    walk(words, 0u64, false, 0u64, 0u32, false)
+    walk(words, live_gpr_at_end, 0u64, false, 0u64, 0u32, false)
 
     machine walk(
         ws: @mutable [u32],
+        live_end: u32,
         index: u64,
         has_prev: bool8,
         prev_index: u64,
@@ -137,7 +157,7 @@ public machine fold_register_operations(
             true -> {
                 let word: u32 = ws[index];
                 transition word == |ldp|::WORD_ELIDED {
-                    true -> walk(ws, index + 1u64, has_prev, prev_index, prev_word, changed),
+                    true -> walk(ws, live_end, index + 1u64, has_prev, prev_index, prev_word, changed),
                     false -> {
                         // MOV Xd, Xm aliases ORR Xd, XZR, Xm. Its W counterpart clears
                         // the high half of Xd, even when the register numbers match.
@@ -145,22 +165,22 @@ public machine fold_register_operations(
                         match is_x_self_copy {
                             true -> {
                                 ws[index] = |ldp|::WORD_ELIDED;
-                                walk(ws, index + 1u64, has_prev, prev_index, prev_word, true)
+                                walk(ws, live_end, index + 1u64, has_prev, prev_index, prev_word, true)
                             },
                             false ->
                                 match has_prev {
                                     true -> {
-                                        let fused: |ldp|::OptWord = fuse_register_operation(prev_word, word);
+                                        let fused: |ldp|::OptWord = fuse_register_operation_with_liveness(prev_word, word, @ws[..], index + 1u64, live_end);
                                         match fused.some {
                                             true -> {
                                                 ws[prev_index] = |ldp|::WORD_ELIDED;
                                                 ws[index] = fused.word;
-                                                walk(ws, index + 1u64, false, 0u64, 0u32, true)
+                                                walk(ws, live_end, index + 1u64, false, 0u64, 0u32, true)
                                             },
-                                            false -> walk(ws, index + 1u64, true, index, word, changed)
+                                            false -> walk(ws, live_end, index + 1u64, true, index, word, changed)
                                         }
                                     },
-                                    false -> walk(ws, index + 1u64, true, index, word, changed)
+                                    false -> walk(ws, live_end, index + 1u64, true, index, word, changed)
                                 }
                         }
                     }
@@ -168,6 +188,13 @@ public machine fold_register_operations(
             }
         }
     }
+}
+
+// Conservative wrapper assuming all GPRs are live at region exit.
+public machine fold_register_operations(
+    words: @mutable [u32]
+) -> bool8 {
+    fold_register_operations_with_liveness(words, AARCH64_ALL_GPRS)
 }
 
 // Mirrors `post_alloc_opt/aarch64/arithmetic.rs::fold_store_to_load` (including
@@ -553,27 +580,29 @@ machine next_active_word(
     }
 }
 
-machine is_gpr_dead_after_window(
+machine is_gpr_dead_after_window_with_liveness(
     words: @[u32],
     cursor: u64,
     reg: u32,
-    seen: u64
+    seen: u64,
+    live_gpr_at_end: u32
 ) -> bool8
     requires cursor <= words.length && seen <= ARITH_DEAD_SCAN_WINDOW
     terminates by words.length - cursor {
-    transition seen >= ARITH_DEAD_SCAN_WINDOW || cursor >= words.length {
-        true -> false,
-        false -> {
+    transition {
+        seen >= ARITH_DEAD_SCAN_WINDOW -> false,
+        cursor >= words.length -> reg < A64_REG_MASK && (live_gpr_at_end & (1u32 <<% reg)) == 0u32,
+        _ -> {
             let word: u32 = words[cursor];
             transition word == |ldp|::WORD_ELIDED {
-                true -> is_gpr_dead_after_window(words, cursor + 1u64, reg, seen),
+                true -> is_gpr_dead_after_window_with_liveness(words, cursor + 1u64, reg, seen, live_gpr_at_end),
                 false -> {
                     let dec: |ldp|::A64Decoded = |ldp|::decode_aarch64(word);
                     let mask: u64 = |ldp|::gpr_or_zr(reg);
                     transition {
                         dec.is_barrier || (dec.reads & mask) != 0u64 -> false,
                         (dec.writes & mask) != 0u64 -> true,
-                        _ -> is_gpr_dead_after_window(words, cursor + 1u64, reg, seen + 1u64)
+                        _ -> is_gpr_dead_after_window_with_liveness(words, cursor + 1u64, reg, seen + 1u64, live_gpr_at_end)
                     }
                 }
             }
@@ -581,14 +610,26 @@ machine is_gpr_dead_after_window(
     }
 }
 
-// Mirrors `arithmetic.rs::fold_zero_stores`.
-public machine fold_zero_stores(
-    words: @mutable [u32]
+machine is_gpr_dead_after_window(
+    words: @[u32],
+    cursor: u64,
+    reg: u32,
+    seen: u64
+) -> bool8
+    requires cursor <= words.length && seen <= ARITH_DEAD_SCAN_WINDOW {
+    is_gpr_dead_after_window_with_liveness(words, cursor, reg, seen, AARCH64_ALL_GPRS)
+}
+
+// Mirrors `arithmetic.rs::fold_zero_stores` with region-exit GPR liveness.
+public machine fold_zero_stores_with_liveness(
+    words: @mutable [u32],
+    live_gpr_at_end: u32
 ) -> bool8 {
-    walk(words, 0u64, false)
+    walk(words, live_gpr_at_end, 0u64, false)
 
     machine scan_stores(
         ws: @[u32],
+        live_end: u32,
         reg: u32,
         cursor: u64,
         seen: u64,
@@ -597,18 +638,25 @@ public machine fold_zero_stores(
     ) -> ZeroScanOut
         requires cursor <= ws.length && seen <= ARITH_DEAD_SCAN_WINDOW && last_pos < ws.length
         terminates by ws.length - cursor {
-        transition seen >= ARITH_DEAD_SCAN_WINDOW || cursor >= ws.length {
-            true -> ZeroScanOut {
+        transition {
+            seen >= ARITH_DEAD_SCAN_WINDOW -> ZeroScanOut {
                     dead_after: false,
                     store_count: store_count,
                     last_pos: last_pos,
                     next_cursor: cursor
                 },
-            false -> {
+            cursor >= ws.length ->
+                ZeroScanOut {
+                    dead_after: reg < A64_REG_MASK && (live_end & (1u32 <<% reg)) == 0u32,
+                    store_count: store_count,
+                    last_pos: last_pos,
+                    next_cursor: cursor
+                },
+            _ -> {
                 let word: u32 = ws[cursor];
                 transition word == |ldp|::WORD_ELIDED {
-                    true -> scan_stores(ws, reg, cursor + 1u64, seen, store_count, last_pos),
-                    false -> step_scan(ws, reg, word, cursor, seen, store_count, last_pos)
+                    true -> scan_stores(ws, live_end, reg, cursor + 1u64, seen, store_count, last_pos),
+                    false -> step_scan(ws, live_end, reg, word, cursor, seen, store_count, last_pos)
                 }
             }
         }
@@ -616,6 +664,7 @@ public machine fold_zero_stores(
 
     machine step_scan(
         ws: @[u32],
+        live_end: u32,
         reg: u32,
         word: u32,
         cursor: u64,
@@ -639,7 +688,7 @@ public machine fold_zero_stores(
             true -> {
                 transition base == reg {
                     true -> stop_false,
-                    false -> scan_stores(ws, reg, cursor + 1u64, seen + 1u64, store_count +% 1u64, cursor)
+                    false -> scan_stores(ws, live_end, reg, cursor + 1u64, seen + 1u64, store_count +% 1u64, cursor)
                 }
             },
             false -> {
@@ -653,7 +702,7 @@ public machine fold_zero_stores(
                             last_pos: last_pos,
                             next_cursor: cursor
                         },
-                    _ -> scan_stores(ws, reg, cursor + 1u64, seen + 1u64, store_count, last_pos)
+                    _ -> scan_stores(ws, live_end, reg, cursor + 1u64, seen + 1u64, store_count, last_pos)
                 }
             }
         }
@@ -700,6 +749,7 @@ public machine fold_zero_stores(
 
     machine walk(
         ws: @mutable [u32],
+        live_end: u32,
         index: u64,
         changed: bool8
     ) -> bool8
@@ -711,16 +761,16 @@ public machine fold_zero_stores(
                 let mov: u32 = ws[index];
                 let reg: u32 = mov & A64_REG_MASK;
                 transition (mov & 0x7fff_ffe0u32) != 0x5280_0000u32 || reg == A64_REG_MASK {
-                    true -> walk(ws, index + 1u64, changed),
+                    true -> walk(ws, live_end, index + 1u64, changed),
                     false -> {
-                        let scan: ZeroScanOut = scan_stores(@ws[..], reg, index + 1u64, 0u64, 0u64, index);
+                        let scan: ZeroScanOut = scan_stores(@ws[..], live_end, reg, index + 1u64, 0u64, 0u64, index);
                         transition scan.store_count > 0u64 && scan.dead_after && scan.next_cursor <= ws.length && scan.last_pos >= index && scan.last_pos < ws.length
                                 && scan.next_cursor > index {
-                            false -> walk(ws, index + 1u64, changed),
+                            false -> walk(ws, live_end, index + 1u64, changed),
                             true -> {
                                 rewrite_range(ws, reg, index + 1u64, scan.last_pos + 1u64);
                                 ws[index] = |ldp|::WORD_ELIDED;
-                                walk(ws, scan.next_cursor, true)
+                                walk(ws, live_end, scan.next_cursor, true)
                             }
                         }
                     }
@@ -728,6 +778,13 @@ public machine fold_zero_stores(
             }
         }
     }
+}
+
+// Conservative wrapper assuming all GPRs are live at region exit.
+public machine fold_zero_stores(
+    words: @mutable [u32]
+) -> bool8 {
+    fold_zero_stores_with_liveness(words, AARCH64_ALL_GPRS)
 }
 
 data ZeroScanOut [copy] {
@@ -871,12 +928,13 @@ public machine fold_redundant_zero_stores(
     }
 }
 
-// Mirrors `arithmetic.rs::fold_add_memory_offsets` using caller-owned scratch buffers
-// (zero fixed-capacity arrays).
-public machine fold_add_memory_offsets(
+// Mirrors `arithmetic.rs::fold_add_memory_offsets` with region-exit GPR liveness
+// using caller-owned scratch buffers (zero fixed-capacity arrays).
+public machine fold_add_memory_offsets_with_liveness(
     words: @mutable [u32],
     scratch_positions: @mutable [u64],
-    scratch_rewritten: @mutable [u32]
+    scratch_rewritten: @mutable [u32],
+    live_gpr_at_end: u32
 ) -> bool8 {
     let run_cap: u64 = match scratch_positions.length <= scratch_rewritten.length {
         true -> scratch_positions.length,
@@ -884,7 +942,7 @@ public machine fold_add_memory_offsets(
     };
     transition run_cap == 0u64 {
         true -> false,
-        false -> walk(words, scratch_positions, scratch_rewritten, run_cap, 0u64, false)
+        false -> walk(words, scratch_positions, scratch_rewritten, run_cap, live_gpr_at_end, 0u64, false)
     }
 
     machine collect_run(
@@ -1024,6 +1082,7 @@ public machine fold_add_memory_offsets(
         positions: @mutable [u64],
         rewritten: @mutable [u32],
         run_cap_len: u64,
+        live_end: u32,
         index: u64,
         changed: bool8
     ) -> bool8
@@ -1035,7 +1094,7 @@ public machine fold_add_memory_offsets(
                 let add_word: u32 = ws[index];
                 let add_dst: u32 = add_word & A64_REG_MASK;
                 transition (add_word & 0xff80_0000u32) != 0x9100_0000u32 || add_dst == A64_REG_MASK {
-                    true -> walk(ws, positions, rewritten, run_cap_len, index + 1u64, changed),
+                    true -> walk(ws, positions, rewritten, run_cap_len, live_end, index + 1u64, changed),
                     false -> {
                         let add_base: u32 = (add_word >> 5u32) & A64_REG_MASK;
                         let raw_add: u32 = (add_word >> 10u32) & 0xfffu32;
@@ -1045,13 +1104,13 @@ public machine fold_add_memory_offsets(
                         };
                         let run: AddRunOut = collect_run(@ws[..], positions, rewritten, run_cap_len, add_dst, add_base, add_off, index + 1u64, 0u64);
                         let commit: bool8 = run.ok && run.count > 0u64 && run.next_cursor > index && run.next_cursor <= ws.length && (run.killed_by_last
-                            || is_gpr_dead_after_window(@ws[..], run.next_cursor, add_dst, 0u64));
+                            || is_gpr_dead_after_window_with_liveness(@ws[..], run.next_cursor, add_dst, 0u64, live_end));
                         transition commit {
-                            false -> walk(ws, positions, rewritten, run_cap_len, index + 1u64, changed),
+                            false -> walk(ws, positions, rewritten, run_cap_len, live_end, index + 1u64, changed),
                             true -> {
                                 ws[index] = |ldp|::WORD_ELIDED;
                                 apply_run(ws, @positions[..], @rewritten[..], run.count, 0u64);
-                                walk(ws, positions, rewritten, run_cap_len, run.next_cursor, true)
+                                walk(ws, positions, rewritten, run_cap_len, live_end, run.next_cursor, true)
                             }
                         }
                     }
@@ -1059,6 +1118,15 @@ public machine fold_add_memory_offsets(
             }
         }
     }
+}
+
+// Conservative wrapper assuming all GPRs are live at region exit.
+public machine fold_add_memory_offsets(
+    words: @mutable [u32],
+    scratch_positions: @mutable [u64],
+    scratch_rewritten: @mutable [u32]
+) -> bool8 {
+    fold_add_memory_offsets_with_liveness(words, scratch_positions, scratch_rewritten, AARCH64_ALL_GPRS)
 }
 
 data AddRunOut [copy] {
@@ -1186,16 +1254,18 @@ public machine rewrite_mem_with_base(
     }
 }
 
-// Mirrors `arithmetic.rs::fold_address_anchors` over a caller-owned 31-slot anchor table.
-public machine fold_address_anchors(
+// Mirrors `arithmetic.rs::fold_address_anchors` with region-exit GPR liveness
+// over a caller-owned 31-slot anchor table.
+public machine fold_address_anchors_with_liveness(
     words: @mutable [u32],
-    anchors: @mutable [AnchorSlot]
+    anchors: @mutable [AnchorSlot],
+    live_gpr_at_end: u32
 ) -> bool8 {
     transition anchors.length < ARITH_ANCHOR_COUNT {
         true -> false,
         false -> {
             clear_anchors(anchors, 0u64);
-            walk(words, anchors, 0u64, false)
+            walk(words, anchors, live_gpr_at_end, 0u64, false)
         }
     }
 
@@ -1258,6 +1328,7 @@ public machine fold_address_anchors(
     machine try_other_anchor(
         ws: @mutable [u32],
         arr: @mutable [AnchorSlot],
+        live_end: u32,
         rd: u32,
         root: u32,
         new_off: i64,
@@ -1275,14 +1346,14 @@ public machine fold_address_anchors(
                 let sub_ok: bool8 = (slot.offset >= 0i64 && base_delta <= new_off) || (slot.offset < 0i64 && base_delta > new_off);
                 let rew: MemRewriteResult = rewrite_mem_with_base(mem_word, rd, cand as u32, base_delta);
                 let hit: bool8 = cand != (rd as u64) && slot.present && slot.root_reg == root && sub_ok && rew.matched && (rew.overwrites_expected_base
-                    || is_gpr_dead_after_window(@ws[..], mem_pos + 1u64, rd, 0u64));
+                    || is_gpr_dead_after_window_with_liveness(@ws[..], mem_pos + 1u64, rd, 0u64, live_end));
                 transition hit {
                     true -> {
                         ws[mem_pos] = rew.word;
                         arr[rd as u64] = AnchorSlot { present: false, root_reg: 0u32, offset: 0i64 };
                         true
                     },
-                    false -> try_other_anchor(ws, arr, rd, root, new_off, mem_pos, mem_word, cand + 1u64)
+                    false -> try_other_anchor(ws, arr, live_end, rd, root, new_off, mem_pos, mem_word, cand + 1u64)
                 }
             }
         }
@@ -1291,6 +1362,7 @@ public machine fold_address_anchors(
     machine handle_add_sub(
         ws: @mutable [u32],
         arr: @mutable [AnchorSlot],
+        live_end: u32,
         index: u64,
         parsed: AddSubImm64
     ) -> bool8
@@ -1314,13 +1386,14 @@ public machine fold_address_anchors(
                 invalidate_anchor(arr, parsed.rd, 0u64);
                 false
             },
-            false -> apply_anchor_cases(ws, arr, index, parsed.rd, root, new_off)
+            false -> apply_anchor_cases(ws, arr, live_end, index, parsed.rd, root, new_off)
         }
     }
 
     machine apply_anchor_cases(
         ws: @mutable [u32],
         arr: @mutable [AnchorSlot],
+        live_end: u32,
         index: u64,
         rd: u32,
         root: u32,
@@ -1336,14 +1409,14 @@ public machine fold_address_anchors(
             false -> {
                 let mem_pos: u64 = next_active_word(@ws[..], index + 1u64);
                 let folded_self: bool8 = match mem_pos < ws.length && cur.present && cur.root_reg == root {
-                    true -> try_self_fold(ws, index, rd, mem_pos, new_off, cur.offset),
+                    true -> try_self_fold(ws, live_end, index, rd, mem_pos, new_off, cur.offset),
                     false -> false
                 };
                 transition folded_self {
                     true -> true,
                     false -> {
                         let folded_other: bool8 = match mem_pos < ws.length {
-                            true -> try_other_anchor(ws, arr, rd, root, new_off, mem_pos, ws[mem_pos], 0u64),
+                            true -> try_other_anchor(ws, arr, live_end, rd, root, new_off, mem_pos, ws[mem_pos], 0u64),
                             false -> false
                         };
                         transition folded_other {
@@ -1370,6 +1443,7 @@ public machine fold_address_anchors(
 
     machine try_self_fold(
         ws: @mutable [u32],
+        live_end: u32,
         index: u64,
         rd: u32,
         mem_pos: u64,
@@ -1380,7 +1454,7 @@ public machine fold_address_anchors(
         let base_delta: i64 = new_off -% old_off;
         let sub_ok: bool8 = (old_off >= 0i64 && base_delta <= new_off) || (old_off < 0i64 && base_delta > new_off);
         let rew: MemRewriteResult = rewrite_mem_with_base(ws[mem_pos], rd, rd, base_delta);
-        transition sub_ok && rew.matched && (rew.overwrites_expected_base || is_gpr_dead_after_window(@ws[..], mem_pos + 1u64, rd, 0u64)) {
+        transition sub_ok && rew.matched && (rew.overwrites_expected_base || is_gpr_dead_after_window_with_liveness(@ws[..], mem_pos + 1u64, rd, 0u64, live_end)) {
             false -> false,
             true -> {
                 ws[index] = |ldp|::WORD_ELIDED;
@@ -1393,6 +1467,7 @@ public machine fold_address_anchors(
     machine walk(
         ws: @mutable [u32],
         arr: @mutable [AnchorSlot],
+        live_end: u32,
         index: u64,
         changed: bool8
     ) -> bool8
@@ -1403,13 +1478,13 @@ public machine fold_address_anchors(
             false -> {
                 let word: u32 = ws[index];
                 transition word == |ldp|::WORD_ELIDED {
-                    true -> walk(ws, arr, index + 1u64, changed),
+                    true -> walk(ws, arr, live_end, index + 1u64, changed),
                     false -> {
                         let parsed: AddSubImm64 = decode_add_sub_imm64(word);
                         transition parsed.matched && parsed.rd < 31u32 {
                             true -> {
-                                let did_fold: bool8 = handle_add_sub(ws, arr, index, parsed);
-                                walk(ws, arr, index + 1u64, changed || did_fold)
+                                let did_fold: bool8 = handle_add_sub(ws, arr, live_end, index, parsed);
+                                walk(ws, arr, live_end, index + 1u64, changed || did_fold)
                             },
                             false -> {
                                 let dec: |ldp|::A64Decoded = |ldp|::decode_aarch64(word);
@@ -1417,9 +1492,641 @@ public machine fold_address_anchors(
                                     true -> clear_anchors(arr, 0u64),
                                     false -> invalidate_mask(arr, (dec.writes & 0xffff_ffffu64) as u32, 0u32)
                                 };
-                                walk(ws, arr, index + 1u64, changed)
+                                walk(ws, arr, live_end, index + 1u64, changed)
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Conservative wrapper assuming all GPRs are live at region exit.
+public machine fold_address_anchors(
+    words: @mutable [u32],
+    anchors: @mutable [AnchorSlot]
+) -> bool8 {
+    fold_address_anchors_with_liveness(words, anchors, AARCH64_ALL_GPRS)
+}
+
+// Leaf-package escape range for `fold_q_copy_loads`.
+public data A64EscapeRange [copy] {
+    lo: i64;
+    hi: i64;
+}
+
+machine a64_upper_bound_escape_lo(
+    ranges: @[A64EscapeRange],
+    range_count: u64,
+    offset: i64,
+    low_index: u64,
+    span_length: u64
+) -> u64
+    requires range_count <= ranges.length && low_index <= range_count && span_length <= range_count - low_index
+    ensures result <= range_count
+    terminates by span_length {
+    transition span_length == 0u64 {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = span_length / 2u64;
+            match half_span < span_length && half_span <= range_count - low_index {
+                false -> low_index,
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    match ranges[mid_index].lo <= offset {
+                        true -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            let step_count: u64 = half_span + 1u64;
+                            let remaining_span: u64 = span_length - step_count;
+                            match next_low <= range_count && remaining_span <= range_count - next_low {
+                                true -> a64_upper_bound_escape_lo(ranges, range_count, offset, next_low, remaining_span),
+                                false -> low_index
+                            }
+                        },
+                        false -> a64_upper_bound_escape_lo(ranges, range_count, offset, low_index, half_span)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine a64_range_non_escaping(
+    any_escape: bool8,
+    unknown_escape: bool8,
+    ranges: @[A64EscapeRange],
+    range_count: u64,
+    offset: i64,
+    size: u8
+) -> bool8
+    requires range_count <= ranges.length {
+    transition {
+        size == 0u8 -> false,
+        !any_escape -> true,
+        unknown_escape -> false,
+        _ -> {
+            let size_i64: i64 = size as i64;
+            match offset <= 0x7fff_ffff_ffff_ffffi64 - size_i64 {
+                false -> false,
+                true -> {
+                    let range_end: i64 = offset + size_i64;
+                    let pos_index: u64 = a64_upper_bound_escape_lo(ranges, range_count, offset, 0u64, range_count);
+                    match pos_index > 0u64 {
+                        true -> range_end <= ranges[pos_index - 1u64].hi,
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+data UnsignedLoadScale [copy] {
+    matched: bool8;
+    size: i64;
+    is_gpr: bool8;
+}
+
+data PendingQLoad [copy] {
+    present: bool8;
+    src_base: u32;
+    src_off: i64;
+    src_loc: |ldp|::A64MemLoc;
+    watch_mask: u64;
+}
+
+data QCopySlot [copy] {
+    present: bool8;
+    src_base: u32;
+    src_off: i64;
+    src_loc: |ldp|::A64MemLoc;
+    dst_base: u32;
+    dst_off: i64;
+    dst_loc: |ldp|::A64MemLoc;
+    watch_mask: u64;
+}
+
+data PendingQStore [copy] {
+    present: bool8;
+    vreg: u32;
+    dst_base: u32;
+    dst_off: i64;
+    dst_loc: |ldp|::A64MemLoc;
+    watch_mask: u64;
+}
+
+machine unsigned_load_scale(
+    word: u32
+) -> UnsignedLoadScale {
+    let tag: u32 = word & 0xffc0_0000u32;
+    match {
+        // ldrb / ldrsb x / ldrsb w
+        tag == 0x3940_0000u32 || tag == 0x3980_0000u32 || tag == 0x39c0_0000u32 -> UnsignedLoadScale { matched: true, size: 1i64, is_gpr: true },
+        // ldrh / ldrsh x / ldrsh w
+        tag == 0x7940_0000u32 || tag == 0x7980_0000u32 || tag == 0x79c0_0000u32 -> UnsignedLoadScale { matched: true, size: 2i64, is_gpr: true },
+        // ldr w / ldrsw x
+        tag == 0xb940_0000u32 || tag == 0xb980_0000u32 -> UnsignedLoadScale { matched: true, size: 4i64, is_gpr: true },
+        // ldr s
+        tag == 0xbd40_0000u32 -> UnsignedLoadScale { matched: true, size: 4i64, is_gpr: false },
+        // ldr x
+        tag == 0xf940_0000u32 -> UnsignedLoadScale { matched: true, size: 8i64, is_gpr: true },
+        // ldr d
+        tag == 0xfd40_0000u32 -> UnsignedLoadScale { matched: true, size: 8i64, is_gpr: false },
+        _ -> UnsignedLoadScale { matched: false, size: 0i64, is_gpr: false }
+    }
+}
+
+machine rewrite_unsigned_load(
+    word: u32,
+    new_base: u32,
+    new_off: i64
+) -> |ldp|::OptWord {
+    let scale_info: UnsignedLoadScale = unsigned_load_scale(word);
+    let none_res: |ldp|::OptWord = |ldp|::OptWord { some: false, word: 0u32 };
+    transition !scale_info.matched || scale_info.size <= 0i64 || new_off < 0i64 || (new_off % scale_info.size) != 0i64 {
+        true -> none_res,
+        false -> {
+            let scaled: i64 = new_off / scale_info.size;
+            transition scaled > 0xfffi64 {
+                true -> none_res,
+                false -> |ldp|::OptWord {
+                        some: true,
+                        word: (word & 0xffc0_001fu32) | ((scaled as u32) <<% 10u32) | ((new_base & A64_REG_MASK) <<% 5u32)
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `arithmetic.rs::fold_q_copy_loads` (#28666):
+// Eliminates `str q -> ldr` partial-width STLF stalls without emitting `umov`/`smov`.
+public machine fold_q_copy_loads(
+    words: @mutable [u32],
+    any_escape: bool8,
+    unknown_escape: bool8,
+    escape_ranges: @[A64EscapeRange],
+    escape_count: u64
+) -> bool8
+    requires escape_count <= escape_ranges.length {
+    mutable pending_loads: [PendingQLoad; 32];
+    mutable copy_slots: [QCopySlot; 8];
+    mutable pending_stores: [PendingQStore; 8];
+    clear_all(@mutable pending_loads[..], @mutable copy_slots[..], @mutable pending_stores[..]);
+    walk(
+        words,
+        any_escape,
+        unknown_escape,
+        escape_ranges,
+        escape_count,
+        @mutable pending_loads[..],
+        @mutable copy_slots[..],
+        @mutable pending_stores[..],
+        0u64,
+        0u64,
+        0u64,
+        false
+    )
+
+    machine clear_loads(
+        loads: @mutable [PendingQLoad],
+        idx: u64
+    )
+        requires idx <= loads.length
+        terminates by loads.length - idx {
+        transition idx >= loads.length {
+            true -> {},
+            false -> {
+                loads[idx].present = false;
+                clear_loads(loads, idx + 1u64);
+            }
+        }
+    }
+
+    machine clear_copies(
+        copies: @mutable [QCopySlot],
+        idx: u64
+    )
+        requires idx <= copies.length
+        terminates by copies.length - idx {
+        transition idx >= copies.length {
+            true -> {},
+            false -> {
+                copies[idx].present = false;
+                clear_copies(copies, idx + 1u64);
+            }
+        }
+    }
+
+    machine clear_stores(
+        stores: @mutable [PendingQStore],
+        idx: u64
+    )
+        requires idx <= stores.length
+        terminates by stores.length - idx {
+        transition idx >= stores.length {
+            true -> {},
+            false -> {
+                stores[idx].present = false;
+                clear_stores(stores, idx + 1u64);
+            }
+        }
+    }
+
+    machine clear_all(
+        loads: @mutable [PendingQLoad],
+        copies: @mutable [QCopySlot],
+        stores: @mutable [PendingQStore]
+    ) {
+        clear_loads(loads, 0u64);
+        clear_copies(copies, 0u64);
+        clear_stores(stores, 0u64);
+    }
+
+    machine try_copy_slots(
+        word: u32,
+        load_size: i64,
+        load_rn: u32,
+        load_off: i64,
+        copies: @[QCopySlot],
+        idx: u64
+    ) -> |ldp|::OptWord
+        requires idx <= copies.length
+        terminates by copies.length - idx {
+        transition idx >= copies.length {
+            true -> |ldp|::OptWord { some: false, word: 0u32 },
+            false -> {
+                let slot: QCopySlot = copies[idx];
+                let bounds_ok: bool8 = slot.present && load_rn == slot.dst_base && slot.dst_off >= 0i64 && slot.src_off >= 0i64 && load_off >= slot.dst_off
+                    && load_size > 0i64 && load_off <= 0x7fff_ffff_ffff_ffffi64 - load_size && slot.dst_off <= 0x7fff_ffff_ffff_ffffi64 - 16i64;
+                match bounds_ok && (load_off + load_size) <= (slot.dst_off + 16i64) {
+                    false -> try_copy_slots(word, load_size, load_rn, load_off, copies, idx + 1u64),
+                    true -> {
+                        let delta: i64 = load_off - slot.dst_off;
+                        match delta >= 0i64 && slot.src_off <= 0x7fff_ffff_ffff_ffffi64 - delta {
+                            false -> try_copy_slots(word, load_size, load_rn, load_off, copies, idx + 1u64),
+                            true -> {
+                                let cand: |ldp|::OptWord = rewrite_unsigned_load(word, slot.src_base, slot.src_off + delta);
+                                match cand.some {
+                                    true -> cand,
+                                    false -> try_copy_slots(word, load_size, load_rn, load_off, copies, idx + 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine try_direct_fmov(
+        word: u32,
+        load_rt: u32,
+        load_rn: u32,
+        load_off: i64,
+        stores: @[PendingQStore],
+        idx: u64
+    ) -> |ldp|::OptWord
+        requires idx <= stores.length
+        terminates by stores.length - idx {
+        transition idx >= stores.length {
+            true -> |ldp|::OptWord { some: false, word: 0u32 },
+            false -> {
+                let slot: PendingQStore = stores[idx];
+                let opcode: u32 = word & 0xffc0_0000u32;
+                let matches_base: bool8 = slot.present && load_rn == slot.dst_base && slot.dst_off >= 0i64 && load_off >= slot.dst_off;
+                match matches_base {
+                    false -> try_direct_fmov(word, load_rt, load_rn, load_off, stores, idx + 1u64),
+                    true -> {
+                        let delta: i64 = load_off - slot.dst_off;
+                        let vbits: u32 = (slot.vreg & A64_REG_MASK) <<% 5u32;
+                        let rbits: u32 = load_rt & A64_REG_MASK;
+                        match {
+                            // fmov xD, dV
+                            opcode == 0xf940_0000u32 && delta == 0i64 -> |ldp|::OptWord { some: true, word: 0x9e66_0000u32 | vbits | rbits },
+                            // mov xD, vV.d[1]
+                            opcode == 0xf940_0000u32 && delta == 8i64 -> |ldp|::OptWord { some: true, word: 0x4e18_3c00u32 | vbits | rbits },
+                            // fmov wD, sV
+                            opcode == 0xb940_0000u32 && delta == 0i64 -> |ldp|::OptWord { some: true, word: 0x1e26_0000u32 | vbits | rbits },
+                            _ -> try_direct_fmov(word, load_rt, load_rn, load_off, stores, idx + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine try_rewrite_load(
+        word: u32,
+        copies: @[QCopySlot],
+        stores: @[PendingQStore]
+    ) -> |ldp|::OptWord {
+        let scale_info: UnsignedLoadScale = unsigned_load_scale(word);
+        let none_res: |ldp|::OptWord = |ldp|::OptWord { some: false, word: 0u32 };
+        transition !scale_info.matched || scale_info.size <= 0i64 || scale_info.size > 8i64 {
+            true -> none_res,
+            false -> {
+                let single: |ldp|::SingleMemOp = |ldp|::match_single_mem_op(word);
+                let rt: u32 = match single.matched {
+                    true -> single.rt,
+                    false -> word & A64_REG_MASK
+                };
+                let rn: u32 = match single.matched {
+                    true -> single.rn,
+                    false -> (word >> 5u32) & A64_REG_MASK
+                };
+                let imm12_u64: u64 = ((word >> 10u32) & 0xfffu32) as u64;
+                let offset: i64 = match single.matched {
+                    true -> single.offset,
+                    false -> (imm12_u64 * (scale_info.size as u64)) as i64
+                };
+                let copied: |ldp|::OptWord = try_copy_slots(word, scale_info.size, rn, offset, copies, 0u64);
+                transition copied.some {
+                    true -> copied,
+                    false ->
+                        match scale_info.is_gpr && rt != A64_REG_MASK {
+                            true -> try_direct_fmov(word, rt, rn, offset, stores, 0u64),
+                            false -> none_res
+                        }
+                }
+            }
+        }
+    }
+
+    machine invalidate_loads(
+        loads: @mutable [PendingQLoad],
+        dec: |ldp|::A64Decoded,
+        q_store_non_esc_sp: bool8,
+        idx: u64
+    )
+        requires loads.length == 32u64 && idx <= loads.length
+        terminates by loads.length - idx {
+        transition idx >= loads.length {
+            true -> {},
+            false -> {
+                let entry: PendingQLoad = loads[idx];
+                match entry.present {
+                    false -> {},
+                    true -> {
+                        let writes_vreg: bool8 = (dec.writes & |ldp|::simd_reg(idx as u32)) != 0u64;
+                        let writes_base: bool8 = (dec.writes & entry.watch_mask) != 0u64;
+                        let skip_sp: bool8 = q_store_non_esc_sp && entry.src_base != A64_REG_MASK;
+                        let aliases: bool8 = !skip_sp && dec.mem.kind == |ldp|::A64_MEM_STORE && |ldp|::may_alias_loc(dec.mem.loc, entry.src_loc);
+                        match writes_vreg || writes_base || aliases {
+                            true -> {
+                                loads[idx].present = false;
+                            },
+                            false -> {}
+                        };
+                    }
+                };
+                invalidate_loads(loads, dec, q_store_non_esc_sp, idx + 1u64);
+            }
+        }
+    }
+
+    machine invalidate_copies(
+        copies: @mutable [QCopySlot],
+        dec: |ldp|::A64Decoded,
+        single_store_non_esc_sp: bool8,
+        idx: u64
+    )
+        requires idx <= copies.length
+        terminates by copies.length - idx {
+        transition idx >= copies.length {
+            true -> {},
+            false -> {
+                let slot: QCopySlot = copies[idx];
+                match slot.present {
+                    false -> {},
+                    true -> {
+                        let writes_base: bool8 = (dec.writes & slot.watch_mask) != 0u64;
+                        let src_disjoint: bool8 = single_store_non_esc_sp && slot.src_base != A64_REG_MASK;
+                        let is_store: bool8 = dec.mem.kind == |ldp|::A64_MEM_STORE;
+                        let aliases: bool8 = is_store && ((!src_disjoint && |ldp|::may_alias_loc(dec.mem.loc, slot.src_loc)) || |ldp|::may_alias_loc(
+                            dec.mem.loc,
+                            slot.dst_loc
+                        ));
+                        match writes_base || aliases {
+                            true -> {
+                                copies[idx].present = false;
+                            },
+                            false -> {}
+                        };
+                    }
+                };
+                invalidate_copies(copies, dec, single_store_non_esc_sp, idx + 1u64);
+            }
+        }
+    }
+
+    machine invalidate_stores(
+        stores: @mutable [PendingQStore],
+        dec: |ldp|::A64Decoded,
+        idx: u64
+    )
+        requires idx <= stores.length
+        terminates by stores.length - idx {
+        transition idx >= stores.length {
+            true -> {},
+            false -> {
+                let slot: PendingQStore = stores[idx];
+                match slot.present {
+                    false -> {},
+                    true -> {
+                        let writes_watched: bool8 = (dec.writes & slot.watch_mask) != 0u64;
+                        let aliases: bool8 = dec.mem.kind == |ldp|::A64_MEM_STORE && |ldp|::may_alias_loc(dec.mem.loc, slot.dst_loc);
+                        match writes_watched || aliases {
+                            true -> {
+                                stores[idx].present = false;
+                            },
+                            false -> {}
+                        };
+                    }
+                };
+                invalidate_stores(stores, dec, idx + 1u64);
+            }
+        }
+    }
+
+    machine q_ranges_disjoint(
+        src_off: i64,
+        dst_off: i64
+    ) -> bool8 {
+        let src_before: bool8 = src_off <= 0x7fff_ffff_ffff_ffffi64 - 16i64 && (src_off + 16i64) <= dst_off;
+        let dst_before: bool8 = dst_off <= 0x7fff_ffff_ffff_ffffi64 - 16i64 && (dst_off + 16i64) <= src_off;
+        src_before || dst_before
+    }
+
+    machine record_q_store(
+        q_store: |ldp|::SingleMemOp,
+        q_st_non_esc: bool8,
+        loads: @[PendingQLoad],
+        copies: @mutable [QCopySlot],
+        stores: @mutable [PendingQStore],
+        next_copy: u64
+    ) -> u64
+        requires loads.length == 32u64 && copies.length == 8u64 && stores.length == 8u64
+        requires next_copy < 8u64 {
+        let vreg: u32 = q_store.rt & A64_REG_MASK;
+        let dst_base: u32 = q_store.rn & A64_REG_MASK;
+        let dst_loc: |ldp|::A64MemLoc = |ldp|::A64MemLoc {
+            known: true,
+            base: dst_base as u8,
+            offset: q_store.offset,
+            size: 16u8
+        };
+        let ls: PendingQLoad = loads[vreg as u64];
+        let same_disjoint: bool8 = ls.src_base == dst_base && q_ranges_disjoint(ls.src_off, q_store.offset);
+        let sp_dst_ok: bool8 = dst_base == A64_REG_MASK && ls.src_base != A64_REG_MASK && q_st_non_esc;
+        match ls.present && (same_disjoint || sp_dst_ok) {
+            true -> {
+                copies[next_copy] = QCopySlot {
+                    present: true,
+                    src_base: ls.src_base,
+                    src_off: ls.src_off,
+                    src_loc: ls.src_loc,
+                    dst_base: dst_base,
+                    dst_off: q_store.offset,
+                    dst_loc: dst_loc,
+                    watch_mask: |ldp|::gpr_or_sp(ls.src_base) | |ldp|::gpr_or_sp(dst_base)
+                };
+                (next_copy + 1u64) % 8u64
+            },
+            false -> next_copy
+        }
+    }
+
+    machine record_q_load(
+        q_load: |ldp|::SingleMemOp,
+        loads: @mutable [PendingQLoad]
+    )
+        requires loads.length == 32u64 {
+        let lreg: u32 = q_load.rt & A64_REG_MASK;
+        let src_base: u32 = q_load.rn & A64_REG_MASK;
+        loads[lreg as u64] = PendingQLoad {
+            present: true,
+            src_base: src_base,
+            src_off: q_load.offset,
+            src_loc: |ldp|::A64MemLoc {
+                known: true,
+                base: src_base as u8,
+                offset: q_load.offset,
+                size: 16u8
+            },
+            watch_mask: |ldp|::gpr_or_sp(src_base)
+        };
+    }
+
+    machine walk(
+        ws: @mutable [u32],
+        any_esc: bool8,
+        unk_esc: bool8,
+        esc_ranges: @[A64EscapeRange],
+        esc_count: u64,
+        loads: @mutable [PendingQLoad],
+        copies: @mutable [QCopySlot],
+        stores: @mutable [PendingQStore],
+        next_copy: u64,
+        next_store: u64,
+        index: u64,
+        changed: bool8
+    ) -> bool8
+        requires esc_count <= esc_ranges.length && loads.length == 32u64 && copies.length == 8u64 && stores.length == 8u64
+        requires next_copy < 8u64 && next_store < 8u64 && index <= ws.length
+        terminates by ws.length - index {
+        transition {
+            index >= ws.length -> changed,
+            ws[index] == |ldp|::WORD_ELIDED ->
+                walk(ws, any_esc, unk_esc, esc_ranges, esc_count, loads, copies, stores, next_copy, next_store, index + 1u64, changed),
+            _ -> {
+                let word: u32 = ws[index];
+                let rew: |ldp|::OptWord = try_rewrite_load(word, @copies[..], @stores[..]);
+                let next_changed: bool8 = changed || rew.some;
+                let active_word: u32 = match rew.some {
+                    true -> {
+                        ws[index] = rew.word;
+                        rew.word
+                    },
+                    false -> word
+                };
+                let dec: |ldp|::A64Decoded = |ldp|::decode_aarch64(active_word);
+                transition dec.is_barrier {
+                    true -> {
+                        clear_all(loads, copies, stores);
+                        walk(ws, any_esc, unk_esc, esc_ranges, esc_count, loads, copies, stores, next_copy, next_store, index + 1u64, next_changed)
+                    },
+                    false -> {
+                        let empty_mem: |ldp|::SingleMemOp = |ldp|::SingleMemOp {
+                            matched: false,
+                            is_load: false,
+                            class_kind: 0u8,
+                            rt: 0u32,
+                            rn: 0u32,
+                            offset: 0i64
+                        };
+                        let q_store: |ldp|::SingleMemOp = match (active_word & 0xffc0_0000u32) == 0x3d80_0000u32 {
+                            true -> |ldp|::match_single_mem_op(active_word),
+                            false -> empty_mem
+                        };
+                        let q_load: |ldp|::SingleMemOp = match (active_word & 0xffc0_0000u32) == 0x3dc0_0000u32 {
+                            true -> |ldp|::match_single_mem_op(active_word),
+                            false -> empty_mem
+                        };
+                        let q_st_non_esc: bool8 = q_store.matched && q_store.rn == A64_REG_MASK && a64_range_non_escaping(
+                            any_esc,
+                            unk_esc,
+                            esc_ranges,
+                            esc_count,
+                            q_store.offset,
+                            16u8
+                        );
+                        let single_st_non_esc: bool8 = dec.mem.kind == |ldp|::A64_MEM_STORE && dec.mem.loc.known && dec.mem.loc.base == 31u8 && a64_range_non_escaping(
+                            any_esc,
+                            unk_esc,
+                            esc_ranges,
+                            esc_count,
+                            dec.mem.loc.offset,
+                            dec.mem.loc.size
+                        );
+                        invalidate_loads(loads, dec, q_st_non_esc, 0u64);
+                        invalidate_copies(copies, dec, single_st_non_esc, 0u64);
+                        invalidate_stores(stores, dec, 0u64);
+                        let out_copy: u64 = match q_store.matched {
+                            true -> record_q_store(q_store, q_st_non_esc, @loads[..], copies, stores, next_copy),
+                            false -> next_copy
+                        };
+                        let out_store: u64 = match q_store.matched {
+                            true -> {
+                                let vreg: u32 = q_store.rt & A64_REG_MASK;
+                                let dst_base: u32 = q_store.rn & A64_REG_MASK;
+                                let dst_loc: |ldp|::A64MemLoc = |ldp|::A64MemLoc {
+                                    known: true,
+                                    base: dst_base as u8,
+                                    offset: q_store.offset,
+                                    size: 16u8
+                                };
+                                stores[next_store] = PendingQStore {
+                                    present: true,
+                                    vreg: vreg,
+                                    dst_base: dst_base,
+                                    dst_off: q_store.offset,
+                                    dst_loc: dst_loc,
+                                    watch_mask: |ldp|::simd_reg(vreg) | |ldp|::gpr_or_sp(dst_base)
+                                };
+                                (next_store + 1u64) % 8u64
+                            },
+                            false -> next_store
+                        };
+                        match !q_store.matched && q_load.matched {
+                            true -> {
+                                record_q_load(q_load, loads);
+                            },
+                            false -> {}
+                        };
+                        let safe_copy: u64 = out_copy % 8u64;
+                        let safe_store: u64 = out_store % 8u64;
+                        walk(ws, any_esc, unk_esc, esc_ranges, esc_count, loads, copies, stores, safe_copy, safe_store, index + 1u64, next_changed)
                     }
                 }
             }
