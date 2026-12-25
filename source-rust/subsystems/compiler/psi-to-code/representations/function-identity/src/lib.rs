@@ -51,12 +51,12 @@ impl MachineFunctionIdentity {
 
     pub const fn is_valid(self) -> bool {
         let bytes = self.caller.program_fingerprint.as_bytes();
-        let mut idx = 0;
-        while idx < 32 {
-            if bytes[idx] != 0 {
+        let mut byte_index = 0;
+        while byte_index < 32 {
+            if bytes[byte_index] != 0 {
                 return true;
             }
-            idx += 1;
+            byte_index += 1;
         }
         false
     }
@@ -67,16 +67,16 @@ impl MachineFunctionIdentity {
         bytes[0] = vocab[0];
         bytes[1] = vocab[1];
         let fp = self.caller.program_fingerprint.as_bytes();
-        let mut i = 0;
-        while i < 32 {
-            bytes[2 + i] = fp[i];
-            i += 1;
+        let mut fingerprint_index = 0;
+        while fingerprint_index < 32 {
+            bytes[2 + fingerprint_index] = fp[fingerprint_index];
+            fingerprint_index += 1;
         }
         let placement = (self.placement_index as u64).to_le_bytes();
-        let mut j = 0;
-        while j < 8 {
-            bytes[34 + j] = placement[j];
-            j += 1;
+        let mut placement_byte_index = 0;
+        while placement_byte_index < 8 {
+            bytes[34 + placement_byte_index] = placement[placement_byte_index];
+            placement_byte_index += 1;
         }
         bytes
     }

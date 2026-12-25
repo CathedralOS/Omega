@@ -276,12 +276,12 @@ pub(super) fn check_node(
     while let Some(action) = pending.pop() {
         match action {
             Action::Enter(proof) => {
-                let ptr = proof as *const ProofNode as usize;
+                let node_address = proof as *const ProofNode as usize;
                 let scope = *scope_stack.last().expect("active scope");
-                if verified_in_scope.contains((0, ptr)) {
+                if verified_in_scope.contains((0, node_address)) {
                     continue;
                 }
-                if scope != 0 && verified_in_scope.contains((scope, ptr)) {
+                if scope != 0 && verified_in_scope.contains((scope, node_address)) {
                     *uses_local_stack.last_mut().expect("parent frame") = true;
                     continue;
                 }
@@ -289,7 +289,7 @@ pub(super) fn check_node(
                     ambient: ambient_assumptions,
                     local: &local_assumptions,
                 };
-                if !(root_validated && ptr == root_ptr)
+                if !(root_validated && node_address == root_ptr)
                     && !assumptions.cites_validated_premise(proof, semantic_axioms)
                 {
                     context
@@ -599,8 +599,8 @@ mod flat_scope_ptr_set_tests {
         assert!(set.insert((0, 0)));
         assert!(!set.insert((0, 0)));
         assert!(set.contains((0, 0)));
-        for i in 1..80usize {
-            let key = ((i % 7) as u64, i * 16);
+        for step_index in 1..80usize {
+            let key = ((step_index % 7) as u64, step_index * 16);
             assert!(!set.contains(key));
             assert!(set.insert(key));
             assert!(!set.insert(key));
@@ -624,17 +624,19 @@ mod flat_scope_ptr_set_tests {
         };
 
         let i8_ty = IntegerType::new(IntegerSign::Signed, 8).unwrap();
-        let val =
+        let make_value =
             |id: u64| ScalarTerm::value(ValueId::new(id).unwrap(), ScalarType::Integer(i8_ty));
-        let lit = |v: i128| ScalarTerm::integer(i8_ty, IntegerValue::Signed(v)).unwrap();
+        let lit = |literal_value: i128| {
+            ScalarTerm::integer(i8_ty, IntegerValue::Signed(literal_value)).unwrap()
+        };
         let step = |definition_axiom: usize| CorrelatedAffineStepWitness {
             definition_axiom,
             literal_axiom: None,
         };
-        let root = val(100);
-        let dividend = val(101);
-        let product = val(102);
-        let divisor = val(103);
+        let root = make_value(100);
+        let dividend = make_value(101);
+        let product = make_value(102);
+        let divisor = make_value(103);
         let semantic_axioms = vec![
             Proposition::Equal(
                 dividend.clone(),

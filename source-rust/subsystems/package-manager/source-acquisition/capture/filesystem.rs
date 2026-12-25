@@ -22,22 +22,22 @@ fn is_clean_posix_path(bytes: &[u8]) -> bool {
         return false;
     }
     let mut seg_start = 1usize;
-    let mut i = 1usize;
-    while i <= bytes.len() {
-        let is_end = i == bytes.len() || bytes[i] == b'/';
+    let mut byte_index = 1usize;
+    while byte_index <= bytes.len() {
+        let is_end = byte_index == bytes.len() || bytes[byte_index] == b'/';
         if is_end {
-            let seg_len = i - seg_start;
+            let seg_len = byte_index - seg_start;
             if seg_len == 0
                 || (seg_len == 1 && bytes[seg_start] == b'.')
                 || (seg_len == 2 && bytes[seg_start] == b'.' && bytes[seg_start + 1] == b'.')
             {
                 return false;
             }
-            seg_start = i + 1;
-        } else if bytes[i] == b'\\' {
+            seg_start = byte_index + 1;
+        } else if bytes[byte_index] == b'\\' {
             return false;
         }
-        i += 1;
+        byte_index += 1;
     }
     true
 }

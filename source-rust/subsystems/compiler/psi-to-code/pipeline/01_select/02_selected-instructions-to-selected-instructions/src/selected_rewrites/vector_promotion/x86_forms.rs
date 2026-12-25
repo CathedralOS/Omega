@@ -185,14 +185,15 @@ fn match_blsr_pair(
     let [and_left, and_right, and_dst] = second.operands.as_slice() else {
         return None;
     };
-    let src = dec_src.virtual_register;
+    let source = dec_src.virtual_register;
     let temp = dec_dst.virtual_register;
-    if src == temp {
+    if source == temp {
         return None;
     }
-    let matches_operands = (and_left.virtual_register == src && and_right.virtual_register == temp)
-        || (and_left.virtual_register == temp && and_right.virtual_register == src);
-    matches_operands.then_some((src, temp, and_dst.virtual_register))
+    let matches_operands = (and_left.virtual_register == source
+        && and_right.virtual_register == temp)
+        || (and_left.virtual_register == temp && and_right.virtual_register == source);
+    matches_operands.then_some((source, temp, and_dst.virtual_register))
 }
 
 fn block_has_blsr_pair(block: &selected_instructions::SelectedBlock) -> bool {
@@ -279,7 +280,7 @@ fn apply_x86_forms_to_function(
         let has_block_settlement = function
             .boundary_settlements
             .iter()
-            .any(|s| s.block == block_id);
+            .any(|successor| successor.block == block_id);
         let use_blsr = features.contains(X86TargetFeature::Bmi1)
             && !has_block_settlement
             && block_has_blsr_pair(block);
@@ -349,22 +350,23 @@ fn apply_x86_forms_to_function(
             };
             for block in &function.blocks {
                 for inst in &block.instructions {
-                    for op in &inst.operands {
-                        if op.access.reads() {
-                            bump(op.virtual_register);
+                    for operand in &inst.operands {
+                        if operand.access.reads() {
+                            bump(operand.virtual_register);
                         }
-                        if op.access != register_model::RegisterOperandAccess::Use {
-                            bump_def(op.virtual_register);
+                        if operand.access != register_model::RegisterOperandAccess::Use {
+                            bump_def(operand.virtual_register);
                         }
                     }
                 }
-                for op in &selected_instructions::terminator_instruction(&block.terminator).operands
+                for operand in
+                    &selected_instructions::terminator_instruction(&block.terminator).operands
                 {
-                    if op.access.reads() {
-                        bump(op.virtual_register);
+                    if operand.access.reads() {
+                        bump(operand.virtual_register);
                     }
-                    if op.access != register_model::RegisterOperandAccess::Use {
-                        bump_def(op.virtual_register);
+                    if operand.access != register_model::RegisterOperandAccess::Use {
+                        bump_def(operand.virtual_register);
                     }
                 }
                 for succ in selected_instructions::terminator_successors(&block.terminator) {
@@ -411,17 +413,23 @@ fn apply_x86_forms_to_function(
             let mut folded_any = false;
             while let Some(first) = iter.next() {
                 if let Some(second) = iter.peek()
-                    && let Some((src, temp, dst)) = match_blsr_pair(&first, second)
+                    && let Some((source, temp, destination)) = match_blsr_pair(&first, second)
                     && single_use_vreg.get(temp.0 as usize).copied() == Some(1)
                     && single_def_vreg.get(temp.0 as usize).copied() == Some(1)
-                    && !first.operands.iter().any(|op| op.fixed_view.is_some())
-                    && !second.operands.iter().any(|op| op.fixed_view.is_some())
+                    && !first
+                        .operands
+                        .iter()
+                        .any(|operand| operand.fixed_view.is_some())
+                    && !second
+                        .operands
+                        .iter()
+                        .any(|operand| operand.fixed_view.is_some())
                 {
                     let second = iter.next().expect("peeked");
                     rewritten.push(instruction_from_row(
                         second.id,
                         Kind::Bmi1BlsrI64,
-                        &[src, dst],
+                        &[source, destination],
                         second.provenance,
                         row_constraint,
                     )?);

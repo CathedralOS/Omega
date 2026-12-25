@@ -400,11 +400,11 @@ impl<'a> ReviewContext<'a> {
         let mut found: Option<&'a terminal_psi::ProviderCandidateConformance> = None;
         if let Some(index) = &self.candidates_by_requirement {
             let start = index.partition_point(|(req, _)| *req < requirement);
-            for &(req, pos) in &index[start..] {
+            for &(req, candidate_position) in &index[start..] {
                 if req != requirement {
                     break;
                 }
-                let candidate = &self.installed_candidates[pos];
+                let candidate = &self.installed_candidates[candidate_position];
                 if !matches_candidate(candidate) {
                     continue;
                 }

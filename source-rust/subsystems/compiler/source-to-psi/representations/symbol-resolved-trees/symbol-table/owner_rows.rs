@@ -85,16 +85,16 @@ impl<T: OwnedRow> OwnerSortedRows<T> {
         if start + 1 == len || owner_key(self.rows[start + 1].row_owner()) != key {
             return start..start + 1;
         }
-        let (mut lo, mut hi) = (start + 2, len);
-        while lo < hi {
-            let mid = lo + (hi - lo) / 2;
+        let (mut low, mut high) = (start + 2, len);
+        while low < high {
+            let mid = low + (high - low) / 2;
             if owner_key(self.rows[mid].row_owner()) <= key {
-                lo = mid + 1;
+                low = mid + 1;
             } else {
-                hi = mid;
+                high = mid;
             }
         }
-        start..lo
+        start..low
     }
 
     pub fn owned_by(&self, owner: SymbolHandle) -> impl Iterator<Item = &T> {

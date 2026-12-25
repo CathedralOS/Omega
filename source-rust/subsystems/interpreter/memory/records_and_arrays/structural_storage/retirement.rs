@@ -263,12 +263,12 @@ impl IdentityRegions {
         let capacity = min_capacity.next_power_of_two().max(16);
         let mut slots = vec![EMPTY_SLOT; capacity].into_boxed_slice();
         let mask = capacity - 1;
-        for &region_idx in &self.indices {
-            let mut bucket = hash_region(&regions[region_idx as usize]) & mask;
+        for &region_index in &self.indices {
+            let mut bucket = hash_region(&regions[region_index as usize]) & mask;
             while slots[bucket] != EMPTY_SLOT {
                 bucket = (bucket + 1) & mask;
             }
-            slots[bucket] = region_idx + 1;
+            slots[bucket] = region_index + 1;
         }
         self.seen_slots = Some(slots);
     }
@@ -351,12 +351,12 @@ impl IdentityRegionMap {
                     return None;
                 }
                 if slot != TOMBSTONE_SLOT {
-                    let idx = (slot - 1) as usize;
-                    if self.entries[idx]
+                    let entry_index = (slot - 1) as usize;
+                    if self.entries[entry_index]
                         .as_ref()
                         .is_some_and(|(stored, _)| *stored == identity)
                     {
-                        return Some(idx);
+                        return Some(entry_index);
                     }
                 }
                 bucket = (bucket + 1) & mask;
@@ -371,8 +371,8 @@ impl IdentityRegionMap {
 
     #[inline]
     fn get(&self, identity: u64) -> Option<&IdentityRegions> {
-        let idx = self.find_entry_index(identity)?;
-        self.entries[idx].as_ref().map(|(_, bucket)| bucket)
+        let entry_index = self.find_entry_index(identity)?;
+        self.entries[entry_index].as_ref().map(|(_, bucket)| bucket)
     }
 
     #[inline]
@@ -385,34 +385,34 @@ impl IdentityRegionMap {
         let capacity = (self.entries.len() * 2).next_power_of_two().max(16);
         let mut slots = vec![EMPTY_SLOT; capacity].into_boxed_slice();
         let mask = capacity - 1;
-        for (idx, entry) in self.entries.iter().enumerate() {
+        for (entry_index, entry) in self.entries.iter().enumerate() {
             let (identity, _) = entry.as_ref().expect("compacted live entry");
             let mut bucket = WholeIdentityTable::hash_identity(*identity) & mask;
             while slots[bucket] != EMPTY_SLOT {
                 bucket = (bucket + 1) & mask;
             }
-            slots[bucket] = u32::try_from(idx + 1).expect("identity region entry fits u32");
+            slots[bucket] = u32::try_from(entry_index + 1).expect("identity region entry fits u32");
         }
         self.used_slots = self.entries.len();
         self.slots = Some(slots);
     }
 
     fn get_or_insert_mut(&mut self, identity: u64) -> &mut IdentityRegions {
-        if let Some(idx) = self.find_entry_index(identity) {
-            return &mut self.entries[idx]
+        if let Some(entry_index) = self.find_entry_index(identity) {
+            return &mut self.entries[entry_index]
                 .as_mut()
                 .expect("located live identity region entry")
                 .1;
         }
-        let new_idx = self.entries.len();
+        let new_entry_index = self.entries.len();
         self.entries
             .push(Some((identity, IdentityRegions::default())));
         self.live_len += 1;
         if let Some(slots) = &mut self.slots {
             if (self.used_slots + 1) * 2 > slots.len() {
                 self.rebuild_slots();
-                let compacted_idx = self.entries.len() - 1;
-                return &mut self.entries[compacted_idx]
+                let compacted_index = self.entries.len() - 1;
+                return &mut self.entries[compacted_index]
                     .as_mut()
                     .expect("freshly pushed identity region entry")
                     .1;
@@ -425,16 +425,17 @@ impl IdentityRegionMap {
             if slots[bucket] == EMPTY_SLOT {
                 self.used_slots += 1;
             }
-            slots[bucket] = u32::try_from(new_idx + 1).expect("identity region entry fits u32");
+            slots[bucket] =
+                u32::try_from(new_entry_index + 1).expect("identity region entry fits u32");
         } else if self.entries.len() > BUCKET_SET_THRESHOLD {
             self.rebuild_slots();
-            let compacted_idx = self.entries.len() - 1;
-            return &mut self.entries[compacted_idx]
+            let compacted_index = self.entries.len() - 1;
+            return &mut self.entries[compacted_index]
                 .as_mut()
                 .expect("freshly pushed identity region entry")
                 .1;
         }
-        &mut self.entries[new_idx]
+        &mut self.entries[new_entry_index]
             .as_mut()
             .expect("freshly pushed identity region entry")
             .1
@@ -453,12 +454,12 @@ impl IdentityRegionMap {
                     return;
                 }
                 if slot != TOMBSTONE_SLOT {
-                    let idx = (slot - 1) as usize;
-                    if self.entries[idx]
+                    let entry_index = (slot - 1) as usize;
+                    if self.entries[entry_index]
                         .as_ref()
                         .is_some_and(|(stored, _)| *stored == identity)
                     {
-                        self.entries[idx] = None;
+                        self.entries[entry_index] = None;
                         slots[bucket] = TOMBSTONE_SLOT;
                         self.live_len -= 1;
                         return;
@@ -467,12 +468,12 @@ impl IdentityRegionMap {
                 bucket = (bucket + 1) & mask;
             }
         }
-        if let Some(idx) = self.entries.iter().position(|entry| {
+        if let Some(entry_index) = self.entries.iter().position(|entry| {
             entry
                 .as_ref()
                 .is_some_and(|(stored, _)| *stored == identity)
         }) {
-            self.entries.swap_remove(idx);
+            self.entries.swap_remove(entry_index);
             self.live_len -= 1;
         }
     }
@@ -498,12 +499,12 @@ impl FrameArraySet {
         let capacity = min_capacity.next_power_of_two().max(16);
         let mut slots = vec![EMPTY_SLOT; capacity].into_boxed_slice();
         let mask = capacity - 1;
-        for (idx, &entry) in self.entries.iter().enumerate() {
+        for (entry_index, &entry) in self.entries.iter().enumerate() {
             let mut bucket = hash_frame_array(entry) & mask;
             while slots[bucket] != EMPTY_SLOT {
                 bucket = (bucket + 1) & mask;
             }
-            slots[bucket] = u32::try_from(idx + 1).expect("frame array entry fits u32");
+            slots[bucket] = u32::try_from(entry_index + 1).expect("frame array entry fits u32");
         }
         self.slots = Some(slots);
     }
@@ -1049,7 +1050,7 @@ impl TerminalExecution<'_> {
         }
 
         let in_span = |span: Option<(u64, u64)>, identity: u64| -> bool {
-            span.is_some_and(|(lo, hi)| identity >= lo && identity <= hi)
+            span.is_some_and(|(low_id, high_id)| identity >= low_id && identity <= high_id)
         };
 
         let mut cursor = 0;
@@ -1141,7 +1142,7 @@ impl TerminalExecution<'_> {
             mut pred: impl FnMut(&K, &V) -> bool,
         ) -> Vec<K> {
             super::cells(map, root)
-                .filter(|(k, v)| pred(k, v))
+                .filter(|(key, value)| pred(key, value))
                 .map(|(key, _)| key.clone())
                 .collect()
         }
@@ -1154,12 +1155,12 @@ impl TerminalExecution<'_> {
             self.retired_storage_dirty = false;
             return;
         }
-        let mut idx = 0;
-        while idx < self.retired_descriptor_homes.len() {
-            if self.descriptor_cells_exist(&self.retired_descriptor_homes[idx]) {
-                idx += 1;
+        let mut home_index = 0;
+        while home_index < self.retired_descriptor_homes.len() {
+            if self.descriptor_cells_exist(&self.retired_descriptor_homes[home_index]) {
+                home_index += 1;
             } else {
-                self.retired_descriptor_homes.swap_remove(idx);
+                self.retired_descriptor_homes.swap_remove(home_index);
             }
         }
         if self.retired_descriptor_homes.is_empty() && !has_retired_arrays {

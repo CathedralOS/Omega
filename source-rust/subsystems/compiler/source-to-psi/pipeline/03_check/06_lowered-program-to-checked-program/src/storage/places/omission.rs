@@ -23,7 +23,7 @@ impl OmissionTransfers {
         self.0
             .binary_search_by_key(&operand, |row| row.operand)
             .ok()
-            .map(|i| &self.0[i])
+            .map(|transfer_index| &self.0[transfer_index])
     }
 
     pub(crate) fn starts(&self, tables: &MachineTables, operation: OperationId) -> bool {

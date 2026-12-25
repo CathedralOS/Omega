@@ -22,22 +22,26 @@ pub enum Error {
     Demand(machine_code::physical_stack::StackDemandError),
 }
 impl std::fmt::Display for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Mismatch(reason) => f.write_str(reason),
-            Self::Overflow => f.write_str("shared object coordinate exceeds supported size"),
+            Self::Mismatch(reason) => formatter.write_str(reason),
+            Self::Overflow => {
+                formatter.write_str("shared object coordinate exceeds supported size")
+            }
             Self::InstalledFaultSurface {
                 machine,
                 instruction,
                 detail,
             } => write!(
-                f,
+                formatter,
                 "installed handler {machine:?} instruction {instruction:?} has no software-fault exclusion: {detail}"
             ),
-            Self::Memory(error) => error.fmt(f),
-            Self::Selected(error) => error.fmt(f),
-            Self::Cpu(error) => error.fmt(f),
-            Self::Demand(error) => write!(f, "compiler-private function custody: {error:?}"),
+            Self::Memory(error) => error.fmt(formatter),
+            Self::Selected(error) => error.fmt(formatter),
+            Self::Cpu(error) => error.fmt(formatter),
+            Self::Demand(error) => {
+                write!(formatter, "compiler-private function custody: {error:?}")
+            }
         }
     }
 }

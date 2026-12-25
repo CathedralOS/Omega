@@ -438,11 +438,11 @@ struct SparseKeyIndex {
 }
 
 #[inline]
-fn mix_u64(mut x: u64) -> u64 {
-    x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
-    x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    x ^ (x >> 31)
+fn mix_u64(mut value: u64) -> u64 {
+    value = value.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    value ^ (value >> 31)
 }
 
 #[inline]
@@ -1190,7 +1190,9 @@ impl ResolvedSideTable {
                 CallRouteKind::RootPath => CallRouteKind::RootPath,
                 CallRouteKind::RootDescription => CallRouteKind::RootDescription,
                 CallRouteKind::Product => CallRouteKind::Product,
-                CallRouteKind::InstalledBuild(op) => CallRouteKind::InstalledBuild(op),
+                CallRouteKind::InstalledBuild(operation) => {
+                    CallRouteKind::InstalledBuild(operation)
+                }
                 CallRouteKind::DesignatedBuild(call) => CallRouteKind::DesignatedBuild(call),
                 CallRouteKind::CpuSupports(feature) => CallRouteKind::CpuSupports(feature),
                 CallRouteKind::DataLayout(query) => CallRouteKind::DataLayout(query),
@@ -2190,12 +2192,13 @@ impl ResolvedSyntaxProgram {
                         .get(member_ordinal as usize)
                 {
                     let member_name = match member {
-                        syntax_trees::item::ConformanceMember::Machine(m)
+                        syntax_trees::item::ConformanceMember::Machine(member)
                         | syntax_trees::item::ConformanceMember::TraitDefault {
-                            machine: m, ..
+                            machine: member,
+                            ..
                         }
-                        | syntax_trees::item::ConformanceMember::Synthesized(m) => {
-                            Some(m.name.as_str(&self.ast))
+                        | syntax_trees::item::ConformanceMember::Synthesized(member) => {
+                            Some(member.name.as_str(&self.ast))
                         }
                         syntax_trees::item::ConformanceMember::Selection { .. } => None,
                     };

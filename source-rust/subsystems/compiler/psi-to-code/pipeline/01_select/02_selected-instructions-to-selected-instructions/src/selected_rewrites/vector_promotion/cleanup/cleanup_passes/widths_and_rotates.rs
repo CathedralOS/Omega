@@ -39,7 +39,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_known_widths(
         || copy_row
             .operands
             .iter()
-            .any(|o| o.tied_to.is_some() || o.fixed_view.is_some())
+            .any(|operand| operand.tied_to.is_some() || operand.fixed_view.is_some())
     {
         return false;
     }
@@ -84,22 +84,23 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_known_widths(
     }
     for block in &function.blocks {
         for succ in terminator_successors(&block.terminator) {
-            successor_registers(succ, |role, r| {
+            successor_registers(succ, |role, register| {
                 if matches!(role, EdgeRegister::Parameter | EdgeRegister::CaseParameter) {
-                    non_global.insert(r.0);
+                    non_global.insert(register.0);
                 }
             });
         }
     }
-    let is_non_global = |v: VirtualRegisterId| is_multi_def(v) || non_global.contains(v.0);
+    let is_non_global =
+        |register: VirtualRegisterId| is_multi_def(register) || non_global.contains(register.0);
 
-    fn signed_bits_of_i64(v: i64) -> u8 {
-        if v == 0 {
+    fn signed_bits_of_i64(value: i64) -> u8 {
+        if value == 0 {
             1
-        } else if v > 0 {
-            ((64 - v.leading_zeros()) as u8 + 1).min(64)
+        } else if value > 0 {
+            ((64 - value.leading_zeros()) as u8 + 1).min(64)
         } else {
-            ((64 - (!v).leading_zeros()) as u8 + 1).min(64)
+            ((64 - (!value).leading_zeros()) as u8 + 1).min(64)
         }
     }
 
@@ -112,11 +113,11 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_known_widths(
         // Bit-width transfer function only narrows known-width ops; other instructions return None (unknown width).
         match inst.kind {
             SelectedInstructionKind::MaterializeI64 { value } if inst.operands.len() == 1 => {
-                let dst = inst.operands[0].virtual_register;
-                let v = integer_value_to_u64(value)?;
-                let cb = (64 - v.leading_zeros()) as u8;
-                let sb = signed_bits_of_i64(v as i64);
-                Some((dst, Some(cb), Some(sb)))
+                let destination = inst.operands[0].virtual_register;
+                let value = integer_value_to_u64(value)?;
+                let cb = (64 - value.leading_zeros()) as u8;
+                let sb = signed_bits_of_i64(value as i64);
+                Some((destination, Some(cb), Some(sb)))
             }
             SelectedInstructionKind::MaterializeBooleanEqual
             | SelectedInstructionKind::MaterializeBooleanNotEqual
@@ -143,29 +144,29 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_known_widths(
                 Some((inst.operands[1].virtual_register, Some(6), Some(7)))
             }
             SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
-                let src = inst.operands[0].virtual_register;
-                let dst = inst.operands[1].virtual_register;
-                Some((dst, get_cb(src), get_sb(src)))
+                let source = inst.operands[0].virtual_register;
+                let destination = inst.operands[1].virtual_register;
+                Some((destination, get_cb(source), get_sb(source)))
             }
             SelectedInstructionKind::SelectI64 { .. } if inst.operands.len() == 3 => {
-                let t = inst.operands[0].virtual_register;
-                let f = inst.operands[1].virtual_register;
-                let dst = inst.operands[2].virtual_register;
-                let cb = match (get_cb(t), get_cb(f)) {
-                    (Some(a), Some(b)) => Some(a.max(b)),
+                let true_vreg = inst.operands[0].virtual_register;
+                let false_vreg = inst.operands[1].virtual_register;
+                let destination = inst.operands[2].virtual_register;
+                let cb = match (get_cb(true_vreg), get_cb(false_vreg)) {
+                    (Some(left_bits), Some(right_bits)) => Some(left_bits.max(right_bits)),
                     _ => None,
                 };
-                let sb = match (get_sb(t), get_sb(f)) {
-                    (Some(a), Some(b)) => Some(a.max(b)),
+                let sb = match (get_sb(true_vreg), get_sb(false_vreg)) {
+                    (Some(left_bits), Some(right_bits)) => Some(left_bits.max(right_bits)),
                     _ => None,
                 };
-                (cb.is_some() || sb.is_some()).then_some((dst, cb, sb))
+                (cb.is_some() || sb.is_some()).then_some((destination, cb, sb))
             }
             SelectedInstructionKind::ZeroExtendU8
             | SelectedInstructionKind::Load8 { .. }
             | SelectedInstructionKind::Load8Frame { .. } => {
-                let dst = inst.operands.last()?.virtual_register;
-                Some((dst, Some(8), Some(9)))
+                let destination = inst.operands.last()?.virtual_register;
+                Some((destination, Some(8), Some(9)))
             }
             SelectedInstructionKind::Load8Indexed if inst.operands.len() == 3 => {
                 Some((inst.operands[2].virtual_register, Some(8), Some(9)))
@@ -173,8 +174,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_known_widths(
             SelectedInstructionKind::ZeroExtendU16
             | SelectedInstructionKind::Load16 { .. }
             | SelectedInstructionKind::Load16Frame { .. } => {
-                let dst = inst.operands.last()?.virtual_register;
-                Some((dst, Some(16), Some(17)))
+                let destination = inst.operands.last()?.virtual_register;
+                Some((destination, Some(16), Some(17)))
             }
             SelectedInstructionKind::Load16Indexed if inst.operands.len() == 3 => {
                 Some((inst.operands[2].virtual_register, Some(16), Some(17)))
@@ -184,16 +185,16 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_known_widths(
             | SelectedInstructionKind::SwapBytesU32
             | SelectedInstructionKind::Load32 { .. }
             | SelectedInstructionKind::Load32Frame { .. } => {
-                let dst = inst.operands.last()?.virtual_register;
-                Some((dst, Some(32), Some(33)))
+                let destination = inst.operands.last()?.virtual_register;
+                Some((destination, Some(32), Some(33)))
             }
             SelectedInstructionKind::ExtendIntegerWord(extension) if inst.operands.len() == 2 => {
-                let dst = inst.operands[1].virtual_register;
+                let destination = inst.operands[1].virtual_register;
                 let bits = extension.bits();
                 if extension.is_signed() {
-                    Some((dst, None, Some(bits)))
+                    Some((destination, None, Some(bits)))
                 } else {
-                    Some((dst, Some(bits), Some((bits + 1).min(64))))
+                    Some((destination, Some(bits), Some((bits + 1).min(64))))
                 }
             }
             SelectedInstructionKind::Load32Indexed if inst.operands.len() == 3 => {
@@ -202,12 +203,12 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_known_widths(
             SelectedInstructionKind::LoadIndexed {
                 byte_size, signed, ..
             } if inst.operands.len() == 3 && matches!(byte_size, 1 | 2 | 4) => {
-                let dst = inst.operands[2].virtual_register;
+                let destination = inst.operands[2].virtual_register;
                 let bits = byte_size * 8;
                 if signed {
-                    Some((dst, None, Some(bits)))
+                    Some((destination, None, Some(bits)))
                 } else {
-                    Some((dst, Some(bits), Some(bits + 1)))
+                    Some((destination, Some(bits), Some(bits + 1)))
                 }
             }
             SelectedInstructionKind::SignExtendI8 if inst.operands.len() == 2 => {
@@ -222,90 +223,90 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_known_widths(
             SelectedInstructionKind::BitwiseAndI64Immediate { mask }
                 if inst.operands.len() == 2 =>
             {
-                let src = inst.operands[0].virtual_register;
-                let dst = inst.operands[1].virtual_register;
+                let source = inst.operands[0].virtual_register;
+                let destination = inst.operands[1].virtual_register;
                 let mask_cb = (64 - mask.leading_zeros()) as u8;
-                let cb = get_cb(src).map_or(mask_cb, |s| s.min(mask_cb));
-                Some((dst, Some(cb), Some((cb + 1).min(64))))
+                let cb = get_cb(source).map_or(mask_cb, |source_bits| source_bits.min(mask_cb));
+                Some((destination, Some(cb), Some((cb + 1).min(64))))
             }
             SelectedInstructionKind::BitwiseAndI64Mask { width }
                 if inst.operands.len() == 2 && width <= 64 =>
             {
-                let src = inst.operands[0].virtual_register;
-                let dst = inst.operands[1].virtual_register;
-                let cb = get_cb(src).map_or(width, |s| s.min(width));
-                Some((dst, Some(cb), Some((cb + 1).min(64))))
+                let source = inst.operands[0].virtual_register;
+                let destination = inst.operands[1].virtual_register;
+                let cb = get_cb(source).map_or(width, |source_bits| source_bits.min(width));
+                Some((destination, Some(cb), Some((cb + 1).min(64))))
             }
             SelectedInstructionKind::BitwiseAndI64 if inst.operands.len() == 3 => {
                 let lhs = inst.operands[0].virtual_register;
                 let rhs = inst.operands[1].virtual_register;
-                let dst = inst.operands[2].virtual_register;
+                let destination = inst.operands[2].virtual_register;
                 let cb = match (get_cb(lhs), get_cb(rhs)) {
-                    (Some(a), Some(b)) => Some(a.min(b)),
-                    (Some(a), None) | (None, Some(a)) => Some(a),
+                    (Some(left_bits), Some(right_bits)) => Some(left_bits.min(right_bits)),
+                    (Some(known_bits), None) | (None, Some(known_bits)) => Some(known_bits),
                     (None, None) => None,
                 }?;
-                Some((dst, Some(cb), Some((cb + 1).min(64))))
+                Some((destination, Some(cb), Some((cb + 1).min(64))))
             }
             SelectedInstructionKind::BitwiseOrI64 | SelectedInstructionKind::BitwiseXorI64
                 if inst.operands.len() == 3 =>
             {
                 let lhs = inst.operands[0].virtual_register;
                 let rhs = inst.operands[1].virtual_register;
-                let dst = inst.operands[2].virtual_register;
+                let destination = inst.operands[2].virtual_register;
                 let cb = get_cb(lhs)?.max(get_cb(rhs)?);
-                Some((dst, Some(cb), Some((cb + 1).min(64))))
+                Some((destination, Some(cb), Some((cb + 1).min(64))))
             }
             SelectedInstructionKind::BitwiseOrI64Immediate { mask }
             | SelectedInstructionKind::BitwiseXorI64Immediate { mask }
                 if inst.operands.len() == 2 =>
             {
-                let src = inst.operands[0].virtual_register;
-                let dst = inst.operands[1].virtual_register;
-                let src_cb = get_cb(src)?;
+                let source = inst.operands[0].virtual_register;
+                let destination = inst.operands[1].virtual_register;
+                let src_cb = get_cb(source)?;
                 let m_cb = (64 - mask.leading_zeros()) as u8;
                 let cb = src_cb.max(m_cb);
-                Some((dst, Some(cb), Some((cb + 1).min(64))))
+                Some((destination, Some(cb), Some((cb + 1).min(64))))
             }
             SelectedInstructionKind::ExtractBitsU64 { shift, width }
                 if inst.operands.len() == 2
                     && width >= 1
                     && u16::from(shift) + u16::from(width) <= 64 =>
             {
-                let dst = inst.operands[1].virtual_register;
-                Some((dst, Some(width), Some((width + 1).min(64))))
+                let destination = inst.operands[1].virtual_register;
+                Some((destination, Some(width), Some((width + 1).min(64))))
             }
             SelectedInstructionKind::ShiftLeftI64Immediate { shift }
                 if inst.operands.len() == 2 && shift <= 63 =>
             {
-                let src = inst.operands[0].virtual_register;
-                let dst = inst.operands[1].virtual_register;
-                let src_cb = get_cb(src)?;
-                let cb = src_cb.checked_add(shift).filter(|&b| b <= 64)?;
+                let source = inst.operands[0].virtual_register;
+                let destination = inst.operands[1].virtual_register;
+                let src_cb = get_cb(source)?;
+                let cb = src_cb.checked_add(shift).filter(|&bits| bits <= 64)?;
                 let sb = (cb < 64).then_some(cb + 1);
-                Some((dst, Some(cb), sb))
+                Some((destination, Some(cb), sb))
             }
             SelectedInstructionKind::ShiftRightU64Immediate { shift }
                 if inst.operands.len() == 2 && shift <= 63 =>
             {
-                let src = inst.operands[0].virtual_register;
-                let dst = inst.operands[1].virtual_register;
-                let cb = get_cb(src).unwrap_or(64).saturating_sub(shift);
-                Some((dst, Some(cb), Some((cb + 1).min(64))))
+                let source = inst.operands[0].virtual_register;
+                let destination = inst.operands[1].virtual_register;
+                let cb = get_cb(source).unwrap_or(64).saturating_sub(shift);
+                Some((destination, Some(cb), Some((cb + 1).min(64))))
             }
             SelectedInstructionKind::ShiftRightI64Immediate { shift }
                 if inst.operands.len() == 2 && shift <= 63 =>
             {
-                let src = inst.operands[0].virtual_register;
-                let dst = inst.operands[1].virtual_register;
-                if let Some(cb) = get_cb(src)
+                let source = inst.operands[0].virtual_register;
+                let destination = inst.operands[1].virtual_register;
+                if let Some(cb) = get_cb(source)
                     && cb <= 63
                 {
                     let new_cb = cb.saturating_sub(shift);
-                    Some((dst, Some(new_cb), Some((new_cb + 1).min(64))))
+                    Some((destination, Some(new_cb), Some((new_cb + 1).min(64))))
                 } else {
-                    let sb = get_sb(src)?.saturating_sub(shift).max(1);
-                    Some((dst, None, Some(sb)))
+                    let sb = get_sb(source)?.saturating_sub(shift).max(1);
+                    Some((destination, None, Some(sb)))
                 }
             }
             SelectedInstructionKind::WrappingAddI64
@@ -318,10 +319,15 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_known_widths(
                 // difference. Unsigned subtraction can wrap even for small inputs.
                 let lhs = inst.operands[0].virtual_register;
                 let rhs = inst.operands[1].virtual_register;
-                let result_width = |a: u8, b: u8| a.max(b).checked_add(1).filter(|&n| n < 64);
+                let result_width = |left_bits: u8, right_bits: u8| {
+                    left_bits
+                        .max(right_bits)
+                        .checked_add(1)
+                        .filter(|&sum_bits| sum_bits < 64)
+                };
                 let sb = get_sb(lhs)
                     .zip(get_sb(rhs))
-                    .and_then(|(a, b)| result_width(a, b));
+                    .and_then(|(left_bits, right_bits)| result_width(left_bits, right_bits));
                 let cb = if matches!(
                     inst.kind,
                     SelectedInstructionKind::WrappingAddI64
@@ -329,7 +335,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_known_widths(
                 ) {
                     get_cb(lhs)
                         .zip(get_cb(rhs))
-                        .and_then(|(a, b)| result_width(a, b))
+                        .and_then(|(left_bits, right_bits)| result_width(left_bits, right_bits))
                 } else {
                     None
                 };
@@ -342,10 +348,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_known_widths(
             SelectedInstructionKind::WrappingAddI64Immediate { offset }
                 if inst.operands.len() == 2 =>
             {
-                let src = inst.operands[0].virtual_register;
-                let dst = inst.operands[1].virtual_register;
+                let source = inst.operands[0].virtual_register;
+                let destination = inst.operands[1].virtual_register;
                 let new_cb = if offset >= 0 {
-                    get_cb(src).and_then(|cb| {
+                    get_cb(source).and_then(|cb| {
                         let off_cb = (64 - (offset as u64).leading_zeros()) as u8;
                         let sum_cb = cb.max(off_cb).saturating_add(1);
                         (sum_cb <= 64).then_some(sum_cb)
@@ -353,40 +359,42 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_known_widths(
                 } else {
                     None
                 };
-                let new_sb = get_sb(src).and_then(|sb| {
+                let new_sb = get_sb(source).and_then(|sb| {
                     let off_sb = signed_bits_of_i64(i64::from(offset));
                     let sum_sb = sb.max(off_sb).saturating_add(1);
                     (sum_sb <= 63).then_some(sum_sb)
                 });
-                (new_cb.is_some() || new_sb.is_some()).then_some((dst, new_cb, new_sb))
+                (new_cb.is_some() || new_sb.is_some()).then_some((destination, new_cb, new_sb))
             }
             SelectedInstructionKind::AddressOffset { byte_offset } if inst.operands.len() == 2 => {
-                let src = inst.operands[0].virtual_register;
-                let dst = inst.operands[1].virtual_register;
-                let new_cb = get_cb(src).and_then(|cb| {
+                let source = inst.operands[0].virtual_register;
+                let destination = inst.operands[1].virtual_register;
+                let new_cb = get_cb(source).and_then(|cb| {
                     let off_cb = (64 - u64::from(byte_offset).leading_zeros()) as u8;
                     let sum_cb = cb.max(off_cb).saturating_add(1);
                     (sum_cb <= 64).then_some(sum_cb)
                 });
-                let new_sb = get_sb(src).and_then(|sb| {
+                let new_sb = get_sb(source).and_then(|sb| {
                     let off_sb = signed_bits_of_i64(i64::from(byte_offset));
                     let sum_sb = sb.max(off_sb).saturating_add(1);
                     (sum_sb <= 63).then_some(sum_sb)
                 });
-                (new_cb.is_some() || new_sb.is_some()).then_some((dst, new_cb, new_sb))
+                (new_cb.is_some() || new_sb.is_some()).then_some((destination, new_cb, new_sb))
             }
             SelectedInstructionKind::ExactAddI64Immediate { immediate, .. }
                 if inst.operands.len() == 2 =>
             {
-                let src = inst.operands[0].virtual_register;
-                let dst = inst.operands[1].virtual_register;
+                let source = inst.operands[0].virtual_register;
+                let destination = inst.operands[1].virtual_register;
                 let imm = i64::try_from(match immediate {
-                    IntegerValue::Unsigned(v) => i128::try_from(v).ok()?,
-                    IntegerValue::Signed(v) => v,
+                    IntegerValue::Unsigned(unsigned_value) => {
+                        i128::try_from(unsigned_value).ok()?
+                    }
+                    IntegerValue::Signed(signed_value) => signed_value,
                 })
                 .ok()?;
                 let new_cb = if imm >= 0 {
-                    get_cb(src).and_then(|cb| {
+                    get_cb(source).and_then(|cb| {
                         let off_cb = (64 - (imm as u64).leading_zeros()) as u8;
                         let sum_cb = cb.max(off_cb).saturating_add(1);
                         (sum_cb <= 64).then_some(sum_cb)
@@ -394,29 +402,31 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_known_widths(
                 } else {
                     None
                 };
-                let new_sb = get_sb(src).and_then(|sb| {
+                let new_sb = get_sb(source).and_then(|sb| {
                     let off_sb = signed_bits_of_i64(imm);
                     let sum_sb = sb.max(off_sb).saturating_add(1);
                     (sum_sb <= 63).then_some(sum_sb)
                 });
-                (new_cb.is_some() || new_sb.is_some()).then_some((dst, new_cb, new_sb))
+                (new_cb.is_some() || new_sb.is_some()).then_some((destination, new_cb, new_sb))
             }
             SelectedInstructionKind::ExactSubtractI64Immediate { immediate, .. }
             | SelectedInstructionKind::WrappingSubtractI64Immediate { immediate }
                 if inst.operands.len() == 2 =>
             {
-                let src = inst.operands[0].virtual_register;
-                let dst = inst.operands[1].virtual_register;
-                let sb = get_sb(src)?;
+                let source = inst.operands[0].virtual_register;
+                let destination = inst.operands[1].virtual_register;
+                let sb = get_sb(source)?;
                 let imm = i64::try_from(match immediate {
-                    IntegerValue::Unsigned(v) => i128::try_from(v).ok()?,
-                    IntegerValue::Signed(v) => v,
+                    IntegerValue::Unsigned(unsigned_value) => {
+                        i128::try_from(unsigned_value).ok()?
+                    }
+                    IntegerValue::Signed(signed_value) => signed_value,
                 })
                 .ok()?
                 .checked_neg()?;
                 let off_sb = signed_bits_of_i64(imm);
                 let new_sb = sb.max(off_sb).saturating_add(1);
-                (new_sb <= 63).then_some((dst, None, Some(new_sb)))
+                (new_sb <= 63).then_some((destination, None, Some(new_sb)))
             }
             _ => None,
         }
@@ -426,18 +436,18 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_known_widths(
     let vreg_cap = function
         .virtual_registers
         .iter()
-        .map(|r| r.id.0 as usize + 1)
+        .map(|register| register.id.0 as usize + 1)
         .max()
         .unwrap_or(0);
     let mut global_cb: Vec<Option<u8>> = vec![None; vreg_cap];
     let mut global_sb: Vec<Option<u8>> = vec![None; vreg_cap];
-    let set_min = |table: &mut Vec<Option<u8>>, id: VirtualRegisterId, b: u8| -> bool {
-        let idx = id.0 as usize;
-        if idx >= table.len() {
-            table.resize(idx + 1, None);
+    let set_min = |table: &mut Vec<Option<u8>>, id: VirtualRegisterId, bits: u8| -> bool {
+        let register_index = id.0 as usize;
+        if register_index >= table.len() {
+            table.resize(register_index + 1, None);
         }
-        if table[idx].is_none_or(|old| b < old) {
-            table[idx] = Some(b);
+        if table[register_index].is_none_or(|old| bits < old) {
+            table[register_index] = Some(bits);
             true
         } else {
             false
@@ -477,15 +487,17 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_known_widths(
             && let Some(bits) = int.bits()
             && bits <= 32
         {
-            let b = bits as u8;
-            set_min(&mut global_cb, register.id, b);
-            set_min(&mut global_sb, register.id, (b + 1).min(64));
+            let width_bits = bits as u8;
+            set_min(&mut global_cb, register.id, width_bits);
+            set_min(&mut global_sb, register.id, (width_bits + 1).min(64));
         }
     }
-    let has_block_params = function
-        .virtual_registers
-        .iter()
-        .any(|r| matches!(r.origin, VirtualRegisterOrigin::BlockParameter { .. }));
+    let has_block_params = function.virtual_registers.iter().any(|register| {
+        matches!(
+            register.origin,
+            VirtualRegisterOrigin::BlockParameter { .. }
+        )
+    });
     let mut param_cb_max: Vec<u8> = if has_block_params {
         vec![0; vreg_cap]
     } else {
@@ -515,17 +527,17 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_known_widths(
         let mut added = false;
         for block in &function.blocks {
             for inst in &block.instructions {
-                if let Some((dst, cb, sb)) = derive_bits(
+                if let Some((destination, cb, sb)) = derive_bits(
                     inst,
-                    |v| global_cb.get(v.0 as usize).copied().flatten(),
-                    |v| global_sb.get(v.0 as usize).copied().flatten(),
-                ) && !is_non_global(dst)
+                    |register| global_cb.get(register.0 as usize).copied().flatten(),
+                    |register| global_sb.get(register.0 as usize).copied().flatten(),
+                ) && !is_non_global(destination)
                 {
-                    if let Some(b) = cb {
-                        added |= set_min(&mut global_cb, dst, b);
+                    if let Some(bits) = cb {
+                        added |= set_min(&mut global_cb, destination, bits);
                     }
-                    if let Some(b) = sb {
-                        added |= set_min(&mut global_sb, dst, b);
+                    if let Some(bits) = sb {
+                        added |= set_min(&mut global_sb, destination, bits);
                     }
                 }
             }
@@ -538,12 +550,12 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_known_widths(
             param_seen.fill(false);
             for block in &function.blocks {
                 for succ in terminator_successors(&block.terminator) {
-                    successor_registers(succ, |role, r| {
+                    successor_registers(succ, |role, register| {
                         if matches!(role, EdgeRegister::CaseParameter) {
-                            let idx = r.0 as usize;
-                            if idx < vreg_cap {
-                                param_cb_all[idx] = false;
-                                param_sb_all[idx] = false;
+                            let register_index = register.0 as usize;
+                            if register_index < vreg_cap {
+                                param_cb_all[register_index] = false;
+                                param_sb_all[register_index] = false;
                             }
                         }
                     });
@@ -561,28 +573,28 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_known_widths(
                         }
                         param_seen[dst_idx] = true;
                         match global_cb.get(argument.0 as usize).copied().flatten() {
-                            Some(b) => param_cb_max[dst_idx] = param_cb_max[dst_idx].max(b),
+                            Some(bits) => param_cb_max[dst_idx] = param_cb_max[dst_idx].max(bits),
                             None => param_cb_all[dst_idx] = false,
                         }
                         match global_sb.get(argument.0 as usize).copied().flatten() {
-                            Some(b) => param_sb_max[dst_idx] = param_sb_max[dst_idx].max(b),
+                            Some(bits) => param_sb_max[dst_idx] = param_sb_max[dst_idx].max(bits),
                             None => param_sb_all[dst_idx] = false,
                         }
                     }
                 }
             }
             for reg in &function.virtual_registers {
-                let idx = reg.id.0 as usize;
-                if idx < vreg_cap
+                let register_index = reg.id.0 as usize;
+                if register_index < vreg_cap
                     && matches!(reg.origin, VirtualRegisterOrigin::BlockParameter { .. })
                     && !is_multi_def(reg.id)
-                    && param_seen[idx]
+                    && param_seen[register_index]
                 {
-                    if param_cb_all[idx] && param_cb_max[idx] <= 64 {
-                        added |= set_min(&mut global_cb, reg.id, param_cb_max[idx]);
+                    if param_cb_all[register_index] && param_cb_max[register_index] <= 64 {
+                        added |= set_min(&mut global_cb, reg.id, param_cb_max[register_index]);
                     }
-                    if param_sb_all[idx] && param_sb_max[idx] <= 64 {
-                        added |= set_min(&mut global_sb, reg.id, param_sb_max[idx]);
+                    if param_sb_all[register_index] && param_sb_max[register_index] <= 64 {
+                        added |= set_min(&mut global_sb, reg.id, param_sb_max[register_index]);
                     }
                 }
             }
@@ -649,23 +661,23 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_known_widths(
                 && inst
                     .operands
                     .iter()
-                    .all(|o| o.fixed_view.is_none() && o.tied_to.is_none())
+                    .all(|operand| operand.fixed_view.is_none() && operand.tied_to.is_none())
                 && inst.operands[0].class == copy_in_class
                 && inst.operands[1].class == copy_out_class
                 && inst.implicit_uses.is_empty()
                 && inst.implicit_defs.is_empty();
 
             if can_rewrite_to_copy {
-                let src = inst.operands[0].virtual_register;
-                let dst = inst.operands[1].virtual_register;
+                let source = inst.operands[0].virtual_register;
+                let destination = inst.operands[1].virtual_register;
                 let src_cb = local_cb
-                    .get(src.0)
+                    .get(source.0)
                     .copied()
-                    .or_else(|| global_cb.get(src.0 as usize).copied().flatten());
+                    .or_else(|| global_cb.get(source.0 as usize).copied().flatten());
                 let src_sb = local_sb
-                    .get(src.0)
+                    .get(source.0)
                     .copied()
-                    .or_else(|| global_sb.get(src.0 as usize).copied().flatten());
+                    .or_else(|| global_sb.get(source.0 as usize).copied().flatten());
 
                 #[allow(clippy::wildcard_enum_match_arm)]
                 // Targeted redundant sign/zero-extension and low-bit mask recognizer.
@@ -697,19 +709,19 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_known_widths(
                 if redundant {
                     inst.kind = SelectedInstructionKind::CopyI64;
                     inst.constraint = keys.copy_i64;
-                    inst.operands = make_operands(copy_row, &[src, dst]).into();
+                    inst.operands = make_operands(copy_row, &[source, destination]).into();
                     inst.implicit_uses = (copy_row.implicit_uses.as_slice()).into();
                     inst.implicit_defs = (copy_row.implicit_defs.as_slice()).into();
                     inst.clobbers = (copy_row.clobbers.as_slice()).into();
                     if let Some(cb) = src_cb {
-                        local_cb.insert(dst.0, cb);
+                        local_cb.insert(destination.0, cb);
                     } else {
-                        local_cb.remove(dst.0);
+                        local_cb.remove(destination.0);
                     }
                     if let Some(sb) = src_sb {
-                        local_sb.insert(dst.0, sb);
+                        local_sb.insert(destination.0, sb);
                     } else {
-                        local_sb.remove(dst.0);
+                        local_sb.remove(destination.0);
                     }
                     changed = true;
                     continue;
@@ -718,53 +730,53 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_known_widths(
 
             let derived = derive_bits(
                 inst,
-                |v| {
+                |register| {
                     local_cb
-                        .get(v.0)
+                        .get(register.0)
                         .copied()
-                        .or_else(|| global_cb.get(v.0 as usize).copied().flatten())
+                        .or_else(|| global_cb.get(register.0 as usize).copied().flatten())
                 },
-                |v| {
+                |register| {
                     local_sb
-                        .get(v.0)
+                        .get(register.0)
                         .copied()
-                        .or_else(|| global_sb.get(v.0 as usize).copied().flatten())
+                        .or_else(|| global_sb.get(register.0 as usize).copied().flatten())
                 },
             );
-            for op in &inst.operands {
+            for operand in &inst.operands {
                 if matches!(
-                    op.access,
+                    operand.access,
                     RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                 ) {
-                    local_cb.remove(op.virtual_register.0);
-                    local_sb.remove(op.virtual_register.0);
+                    local_cb.remove(operand.virtual_register.0);
+                    local_sb.remove(operand.virtual_register.0);
                 }
             }
-            if let Some((dst, cb, sb)) = derived {
-                let is_single_def = !is_non_global(dst);
-                if let Some(b) = cb {
+            if let Some((destination, cb, sb)) = derived {
+                let is_single_def = !is_non_global(destination);
+                if let Some(bits) = cb {
                     let tight = if is_single_def {
                         global_cb
-                            .get(dst.0 as usize)
+                            .get(destination.0 as usize)
                             .copied()
                             .flatten()
-                            .map_or(b, |g| b.min(g))
+                            .map_or(bits, |global_bits| bits.min(global_bits))
                     } else {
-                        b
+                        bits
                     };
-                    local_cb.insert(dst.0, tight);
+                    local_cb.insert(destination.0, tight);
                 }
-                if let Some(b) = sb {
+                if let Some(bits) = sb {
                     let tight = if is_single_def {
                         global_sb
-                            .get(dst.0 as usize)
+                            .get(destination.0 as usize)
                             .copied()
                             .flatten()
-                            .map_or(b, |g| b.min(g))
+                            .map_or(bits, |global_bits| bits.min(global_bits))
                     } else {
-                        b
+                        bits
                     };
-                    local_sb.insert(dst.0, tight);
+                    local_sb.insert(destination.0, tight);
                 }
             }
         }
@@ -860,8 +872,8 @@ fn compute_proved_u32_clean(
     // Seed entry parameters with provably unsigned <= 32-bit scalar types
     // (narrow scalar ABI inputs are normalized before full-register uses).
     for vreg in &function.virtual_registers {
-        let idx = vreg.id.0 as usize;
-        if idx >= vreg_count {
+        let register_index = vreg.id.0 as usize;
+        if register_index >= vreg_count {
             continue;
         }
         if vreg.origin.is_entry_defined()
@@ -872,7 +884,7 @@ fn compute_proved_u32_clean(
                         && it.bits().is_some_and(|bits| bits <= 32)
             )
         {
-            clean[idx] = true;
+            clean[register_index] = true;
         }
     }
     let mut changed = true;
@@ -898,12 +910,14 @@ fn compute_proved_u32_clean(
                     | SelectedInstructionKind::Load8Frame { .. }
                     | SelectedInstructionKind::Load16Frame { .. }
                     | SelectedInstructionKind::Load32Frame { .. }
-                        if inst
-                            .operands
-                            .last()
-                            .is_some_and(|o| o.access == RegisterOperandAccess::Def) =>
+                        if inst.operands.last().is_some_and(|operand| {
+                            operand.access == RegisterOperandAccess::Def
+                        }) =>
                     {
-                        (inst.operands.last().map(|o| o.virtual_register), true)
+                        (
+                            inst.operands.last().map(|operand| operand.virtual_register),
+                            true,
+                        )
                     }
                     SelectedInstructionKind::BitwiseAndI64Mask { width }
                         if width <= 32
@@ -931,8 +945,12 @@ fn compute_proved_u32_clean(
                             && inst.operands[0].access == RegisterOperandAccess::Def =>
                     {
                         let fits = match value {
-                            IntegerValue::Unsigned(v) => v <= u128::from(u32::MAX),
-                            IntegerValue::Signed(v) => v >= 0 && v <= i128::from(u32::MAX),
+                            IntegerValue::Unsigned(unsigned_value) => {
+                                unsigned_value <= u128::from(u32::MAX)
+                            }
+                            IntegerValue::Signed(signed_value) => {
+                                signed_value >= 0 && signed_value <= i128::from(u32::MAX)
+                            }
                         };
                         (Some(inst.operands[0].virtual_register), fits)
                     }
@@ -941,10 +959,10 @@ fn compute_proved_u32_clean(
                             && inst.operands[0].access == RegisterOperandAccess::Use
                             && inst.operands[1].access == RegisterOperandAccess::Def =>
                     {
-                        let src = inst.operands[0].virtual_register.0 as usize;
+                        let source_index = inst.operands[0].virtual_register.0 as usize;
                         (
                             Some(inst.operands[1].virtual_register),
-                            src < vreg_count && clean[src],
+                            source_index < vreg_count && clean[source_index],
                         )
                     }
                     SelectedInstructionKind::BitwiseOrI64
@@ -973,13 +991,13 @@ fn compute_proved_u32_clean(
                     _ => (None, false),
                 };
                 if is_clean
-                    && let Some(dst) = dst_opt
-                    && !is_multi_def(dst)
-                    && let idx = dst.0 as usize
-                    && idx < vreg_count
-                    && !clean[idx]
+                    && let Some(destination) = dst_opt
+                    && !is_multi_def(destination)
+                    && let destination_index = destination.0 as usize
+                    && destination_index < vreg_count
+                    && !clean[destination_index]
                 {
-                    clean[idx] = true;
+                    clean[destination_index] = true;
                     changed = true;
                 }
             }
@@ -1011,14 +1029,14 @@ fn compute_proved_u32_clean(
             }
         }
         for vreg in &function.virtual_registers {
-            let idx = vreg.id.0 as usize;
-            if idx < vreg_count
+            let register_index = vreg.id.0 as usize;
+            if register_index < vreg_count
                 && matches!(vreg.origin, VirtualRegisterOrigin::BlockParameter { .. })
-                && param_seen[idx]
-                && param_all_clean[idx]
-                && !clean[idx]
+                && param_seen[register_index]
+                && param_all_clean[register_index]
+                && !clean[register_index]
             {
-                clean[idx] = true;
+                clean[register_index] = true;
                 changed = true;
             }
         }
@@ -1049,10 +1067,9 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_rotate_right_in_place
         || ror_row.operands[0].access != RegisterOperandAccess::Use
         || ror_row.operands[1].access != RegisterOperandAccess::Def
         || ror_row.operands[0].class != ror_row.operands[1].class
-        || ror_row
-            .operands
-            .iter()
-            .any(|op| op.fixed_view.is_some() || op.tied_to.is_some() || op.early_clobber)
+        || ror_row.operands.iter().any(|operand| {
+            operand.fixed_view.is_some() || operand.tied_to.is_some() || operand.early_clobber
+        })
         || !ror_row.implicit_uses.is_empty()
     {
         return false;
@@ -1119,25 +1136,28 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_rotate_right_in_place
         shl_defs.clear();
         shr_defs.clear();
         let len = block.instructions.len();
-        for idx in 0..len {
+        for inst_index in 0..len {
             let (kind, id, op_len, has_bad_flags, src0, src1, dst_opt) = {
-                let inst = &block.instructions[idx];
+                let inst = &block.instructions[inst_index];
                 let bad = !inst.implicit_uses.is_empty()
                     || mem_insts.contains(inst.id.0)
-                    || inst.operands.iter().any(|o| {
-                        o.fixed_view.is_some()
-                            || o.tied_to.is_some()
-                            || o.class != expected_class
-                            || (o.access != RegisterOperandAccess::Def && o.early_clobber)
+                    || inst.operands.iter().any(|operand| {
+                        operand.fixed_view.is_some()
+                            || operand.tied_to.is_some()
+                            || operand.class != expected_class
+                            || (operand.access != RegisterOperandAccess::Def
+                                && operand.early_clobber)
                     });
                 (
                     inst.kind,
                     inst.id,
                     inst.operands.len(),
                     bad,
-                    inst.operands.first().map(|o| o.virtual_register),
-                    inst.operands.get(1).map(|o| o.virtual_register),
-                    inst.operands.last().map(|o| o.virtual_register),
+                    inst.operands
+                        .first()
+                        .map(|operand| operand.virtual_register),
+                    inst.operands.get(1).map(|operand| operand.virtual_register),
+                    inst.operands.last().map(|operand| operand.virtual_register),
                 )
             };
             let _ = id;
@@ -1150,41 +1170,44 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_rotate_right_in_place
                         | SelectedInstructionKind::BitwiseXorI64
                         | SelectedInstructionKind::WrappingAddI64
                 )
-                && let (Some(a), Some(b)) = (src0, src1)
-                && block.instructions[idx].provenance.edges.is_empty()
-                && !block.instructions[idx].provenance.has_any_obligations()
-                && !block.instructions[idx].operands[2].early_clobber
-                && block.instructions[idx].operands[0].access == RegisterOperandAccess::Use
-                && block.instructions[idx].operands[1].access == RegisterOperandAccess::Use
-                && block.instructions[idx].operands[2].access == RegisterOperandAccess::Def
+                && let (Some(first_src), Some(second_src)) = (src0, src1)
+                && block.instructions[inst_index].provenance.edges.is_empty()
+                && !block.instructions[inst_index]
+                    .provenance
+                    .has_any_obligations()
+                && !block.instructions[inst_index].operands[2].early_clobber
+                && block.instructions[inst_index].operands[0].access == RegisterOperandAccess::Use
+                && block.instructions[inst_index].operands[1].access == RegisterOperandAccess::Use
+                && block.instructions[inst_index].operands[2].access == RegisterOperandAccess::Def
             {
-                let pair = match (shl_defs.get(a.0), shr_defs.get(b.0)) {
+                let pair = match (shl_defs.get(first_src.0), shr_defs.get(second_src.0)) {
                     (Some(&shl), Some(&shr)) => Some((shl, shr)),
-                    _ => match (shl_defs.get(b.0), shr_defs.get(a.0)) {
+                    _ => match (shl_defs.get(second_src.0), shr_defs.get(first_src.0)) {
                         (Some(&shl), Some(&shr)) => Some((shl, shr)),
                         _ => None,
                     },
                 };
-                if let Some(((shl_idx, shl_src, l), (shr_idx, shr_src, r))) = pair
+                if let Some(((shl_idx, shl_src, left_shift), (shr_idx, shr_src, right_shift))) =
+                    pair
                     && shl_src == shr_src
                     && !is_multi_def(shl_src)
                 {
-                    let sum = u16::from(l) + u16::from(r);
-                    let src_ok_clean = (sum == 64 && (1..=63).contains(&r))
+                    let sum = u16::from(left_shift) + u16::from(right_shift);
+                    let src_ok_clean = (sum == 64 && (1..=63).contains(&right_shift))
                         || (sum == 32
-                            && (1..=31).contains(&r)
+                            && (1..=31).contains(&right_shift)
                             && (shl_src.0 as usize) < u32_clean.len()
                             && u32_clean[shl_src.0 as usize]);
                     // Allow `ror_row.implicit_defs` / `ror_row.clobbers` (e.g. `rflags`) only
                     // when already written/clobbered by the combiner or provably dead after it.
                     let unit_safe_to_write = |unit: &register_model::RegisterUnitId| -> bool {
-                        if block.instructions[idx].implicit_defs.contains(unit)
-                            || block.instructions[idx].clobbers.contains(unit)
+                        if block.instructions[inst_index].implicit_defs.contains(unit)
+                            || block.instructions[inst_index].clobbers.contains(unit)
                         {
                             return true;
                         }
                         let mut killed = false;
-                        for after in block.instructions[idx + 1..]
+                        for after in block.instructions[inst_index + 1..]
                             .iter()
                             .chain(std::iter::once(terminator_instruction(&block.terminator)))
                         {
@@ -1209,23 +1232,32 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_rotate_right_in_place
                         .chain(ror_row.clobbers.iter())
                         .all(unit_safe_to_write);
                     let implicit_safe = row_defs_ok
-                        && block.instructions[idx].implicit_defs.iter().all(|unit| {
-                            ror_row.implicit_defs.contains(unit) || unit_safe_to_write(unit)
-                        });
+                        && block.instructions[inst_index]
+                            .implicit_defs
+                            .iter()
+                            .all(|unit| {
+                                ror_row.implicit_defs.contains(unit) || unit_safe_to_write(unit)
+                            });
                     if src_ok_clean && implicit_safe {
                         // Ensure `shl_src` is not redefined between the earlier shift and here.
                         let start = shl_idx.min(shr_idx) + 1;
-                        let redefined = (start..idx).any(|p| {
-                            block.instructions[p]
+                        let redefined = (start..inst_index).any(|prior_index| {
+                            block.instructions[prior_index]
                                 .operands
                                 .iter()
-                                .any(|op| op.access.writes() && op.virtual_register == shl_src)
+                                .any(|operand| {
+                                    operand.access.writes() && operand.virtual_register == shl_src
+                                })
                         });
                         if !redefined {
                             let new_kind = if sum == 64 {
-                                SelectedInstructionKind::RotateRightI64Immediate { shift: r }
+                                SelectedInstructionKind::RotateRightI64Immediate {
+                                    shift: right_shift,
+                                }
                             } else {
-                                SelectedInstructionKind::RotateRightI32Immediate { shift: r }
+                                SelectedInstructionKind::RotateRightI32Immediate {
+                                    shift: right_shift,
+                                }
                             };
                             matched = Some((shl_src, new_kind));
                         }
@@ -1234,11 +1266,11 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_rotate_right_in_place
             }
 
             if let Some((ror_src, new_kind)) = matched {
-                let dst = dst_opt.expect("combiner has 3 operands");
-                let inst = &mut block.instructions[idx];
+                let destination = dst_opt.expect("combiner has 3 operands");
+                let inst = &mut block.instructions[inst_index];
                 inst.kind = new_kind;
                 inst.constraint = keys.extend_integer_word;
-                inst.operands = make_operands(ror_row, &[ror_src, dst]).into();
+                inst.operands = make_operands(ror_row, &[ror_src, destination]).into();
                 inst.implicit_uses = (ror_row.implicit_uses.as_slice()).into();
                 inst.implicit_defs = (ror_row.implicit_defs.as_slice()).into();
                 inst.clobbers = (ror_row.clobbers.as_slice()).into();
@@ -1247,7 +1279,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_rotate_right_in_place
 
             // Record shift definitions (and propagate `shl_defs` through `ZeroExtendU32` /
             // 32-bit masks so `(word << (32 - r)) & 0xffff_ffff | (word >> r)` fuses!).
-            let inst_ref = &block.instructions[idx];
+            let inst_ref = &block.instructions[inst_index];
             if !has_bad_flags && op_len == 2 {
                 let op0 = inst_ref.operands[0].virtual_register;
                 let op1 = inst_ref.operands[1].virtual_register;
@@ -1263,18 +1295,18 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_rotate_right_in_place
                         SelectedInstructionKind::ShiftLeftI64Immediate { shift }
                             if (1..=63).contains(&shift) && !is_multi_def(op0) =>
                         {
-                            shl_defs.insert(op1.0, (idx, op0, shift));
+                            shl_defs.insert(op1.0, (inst_index, op0, shift));
                         }
                         SelectedInstructionKind::ShiftRightU64Immediate { shift }
                             if (1..=63).contains(&shift) && !is_multi_def(op0) =>
                         {
-                            shr_defs.insert(op1.0, (idx, op0, shift));
+                            shr_defs.insert(op1.0, (inst_index, op0, shift));
                         }
                         _ if is_u32_mask_kind(inst_ref.kind) => {
-                            if let Some(&(s_idx, s_src, l)) = shl_defs.get(op0.0)
-                                && l < 32
+                            if let Some(&(s_idx, s_src, left_shift)) = shl_defs.get(op0.0)
+                                && left_shift < 32
                             {
-                                shl_defs.insert(op1.0, (s_idx, s_src, l));
+                                shl_defs.insert(op1.0, (s_idx, s_src, left_shift));
                             }
                         }
                         SelectedInstructionKind::CopyI64 => {

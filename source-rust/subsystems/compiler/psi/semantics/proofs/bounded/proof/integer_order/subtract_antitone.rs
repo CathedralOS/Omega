@@ -128,8 +128,16 @@ pub(crate) fn check(
             return Err(invalid);
         };
         let ordered = |part: &Proposition, left: &ScalarTerm, right: &ScalarTerm| match part {
-            Proposition::LessThan(a, b) if a == left && b == right => Some(true),
-            Proposition::LessOrEqual(a, b) if a == left && b == right => Some(false),
+            Proposition::LessThan(term_left, term_right)
+                if term_left == left && term_right == right =>
+            {
+                Some(true)
+            }
+            Proposition::LessOrEqual(term_left, term_right)
+                if term_left == left && term_right == right =>
+            {
+                Some(false)
+            }
             Proposition::Truth
             | Proposition::Falsehood
             | Proposition::Atom(_)

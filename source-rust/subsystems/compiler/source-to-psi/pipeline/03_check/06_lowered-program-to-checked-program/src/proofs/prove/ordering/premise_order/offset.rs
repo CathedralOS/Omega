@@ -131,18 +131,36 @@ impl Edge {
     pub fn of(proposition: &Proposition) -> Option<Self> {
         use Relation::{Equal, LessOrEqual, LessThan};
         let (left, right, relation) = match proposition {
-            Proposition::IntegerMathEqual(l, r) => (Endpoint::math(l)?, Endpoint::math(r)?, Equal),
-            Proposition::IntegerMathLessThan(l, r) => {
-                (Endpoint::math(l)?, Endpoint::math(r)?, LessThan)
-            }
-            Proposition::IntegerMathLessOrEqual(l, r) => {
-                (Endpoint::math(l)?, Endpoint::math(r)?, LessOrEqual)
-            }
-            Proposition::Equal(l, r) => (Endpoint::scalar(l)?, Endpoint::scalar(r)?, Equal),
-            Proposition::LessThan(l, r) => (Endpoint::scalar(l)?, Endpoint::scalar(r)?, LessThan),
-            Proposition::LessOrEqual(l, r) => {
-                (Endpoint::scalar(l)?, Endpoint::scalar(r)?, LessOrEqual)
-            }
+            Proposition::IntegerMathEqual(left_term, right_term) => (
+                Endpoint::math(left_term)?,
+                Endpoint::math(right_term)?,
+                Equal,
+            ),
+            Proposition::IntegerMathLessThan(left_term, right_term) => (
+                Endpoint::math(left_term)?,
+                Endpoint::math(right_term)?,
+                LessThan,
+            ),
+            Proposition::IntegerMathLessOrEqual(left_term, right_term) => (
+                Endpoint::math(left_term)?,
+                Endpoint::math(right_term)?,
+                LessOrEqual,
+            ),
+            Proposition::Equal(left_term, right_term) => (
+                Endpoint::scalar(left_term)?,
+                Endpoint::scalar(right_term)?,
+                Equal,
+            ),
+            Proposition::LessThan(left_term, right_term) => (
+                Endpoint::scalar(left_term)?,
+                Endpoint::scalar(right_term)?,
+                LessThan,
+            ),
+            Proposition::LessOrEqual(left_term, right_term) => (
+                Endpoint::scalar(left_term)?,
+                Endpoint::scalar(right_term)?,
+                LessOrEqual,
+            ),
             Proposition::Truth
             | Proposition::Falsehood
             | Proposition::Atom(_)

@@ -68,12 +68,12 @@ pub(super) fn pure_expr_key(
         Op::IntegerConstant { value } => PureExprKey::IntegerConstant(value),
         Op::BooleanNot { operand } => PureExprKey::BooleanNot(resolve(operand)),
         Op::BooleanEqual { left, right } => {
-            let (a, b) = ordered_pair(resolve(left), resolve(right));
-            PureExprKey::BooleanEqual(a, b)
+            let (first, second) = ordered_pair(resolve(left), resolve(right));
+            PureExprKey::BooleanEqual(first, second)
         }
         Op::IntegerEqual { left, right } => {
-            let (a, b) = ordered_pair(resolve(left), resolve(right));
-            PureExprKey::IntegerEqual(a, b)
+            let (first, second) = ordered_pair(resolve(left), resolve(right));
+            PureExprKey::IntegerEqual(first, second)
         }
         Op::IntegerLessThan { left, right } => {
             PureExprKey::IntegerLessThan(resolve(left), resolve(right))
@@ -86,16 +86,16 @@ pub(super) fn pure_expr_key(
             PureExprKey::IntegerBitOp(operation, resolve(operand))
         }
         Op::IntegerBitwiseAnd { left, right } => {
-            let (a, b) = ordered_pair(resolve(left), resolve(right));
-            PureExprKey::IntegerBitwiseAnd(a, b)
+            let (first, second) = ordered_pair(resolve(left), resolve(right));
+            PureExprKey::IntegerBitwiseAnd(first, second)
         }
         Op::IntegerBitwiseOr { left, right } => {
-            let (a, b) = ordered_pair(resolve(left), resolve(right));
-            PureExprKey::IntegerBitwiseOr(a, b)
+            let (first, second) = ordered_pair(resolve(left), resolve(right));
+            PureExprKey::IntegerBitwiseOr(first, second)
         }
         Op::IntegerBitwiseXor { left, right } => {
-            let (a, b) = ordered_pair(resolve(left), resolve(right));
-            PureExprKey::IntegerBitwiseXor(a, b)
+            let (first, second) = ordered_pair(resolve(left), resolve(right));
+            PureExprKey::IntegerBitwiseXor(first, second)
         }
         Op::IntegerWiden { operand } => PureExprKey::IntegerWiden(resolve(operand)),
         Op::ScalarRepresentationView {
@@ -103,15 +103,15 @@ pub(super) fn pure_expr_key(
             landing_obligation: None,
         } => PureExprKey::ScalarRepresentationView(resolve(operand)),
         Op::WrappingIntegerAdd { left, right } => {
-            let (a, b) = ordered_pair(resolve(left), resolve(right));
-            PureExprKey::WrappingIntegerAdd(a, b)
+            let (first, second) = ordered_pair(resolve(left), resolve(right));
+            PureExprKey::WrappingIntegerAdd(first, second)
         }
         Op::WrappingIntegerSubtract { left, right } => {
             PureExprKey::WrappingIntegerSubtract(resolve(left), resolve(right))
         }
         Op::WrappingIntegerMultiply { left, right } => {
-            let (a, b) = ordered_pair(resolve(left), resolve(right));
-            PureExprKey::WrappingIntegerMultiply(a, b)
+            let (first, second) = ordered_pair(resolve(left), resolve(right));
+            PureExprKey::WrappingIntegerMultiply(first, second)
         }
         Op::WrappingIntegerShiftLeft { value, count } => {
             PureExprKey::WrappingIntegerShiftLeft(resolve(value), resolve(count))
@@ -120,15 +120,15 @@ pub(super) fn pure_expr_key(
             PureExprKey::WrappingIntegerShiftRight(resolve(value), resolve(count))
         }
         Op::SaturatingIntegerAdd { left, right } => {
-            let (a, b) = ordered_pair(resolve(left), resolve(right));
-            PureExprKey::SaturatingIntegerAdd(a, b)
+            let (first, second) = ordered_pair(resolve(left), resolve(right));
+            PureExprKey::SaturatingIntegerAdd(first, second)
         }
         Op::SaturatingIntegerSubtract { left, right } => {
             PureExprKey::SaturatingIntegerSubtract(resolve(left), resolve(right))
         }
         Op::SaturatingIntegerMultiply { left, right } => {
-            let (a, b) = ordered_pair(resolve(left), resolve(right));
-            PureExprKey::SaturatingIntegerMultiply(a, b)
+            let (first, second) = ordered_pair(resolve(left), resolve(right));
+            PureExprKey::SaturatingIntegerMultiply(first, second)
         }
         Op::CpuSupports { .. }
         | Op::ActivateTaskRegister { .. }

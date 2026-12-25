@@ -470,7 +470,7 @@ impl Selector<'_> {
         }
 
         // Pass indirect return buffer pointer in a0 if callee returns >16B aggregate.
-        if let Some(res) = &call.structural_result
+        if let Some(structural_result) = &call.structural_result
             && let Some(placement) = &call.result_placement
             && matches!(
                 placement.locations.as_slice(),
@@ -480,7 +480,7 @@ impl Selector<'_> {
                 }]
             )
         {
-            let slot = self.local(res.place)?;
+            let slot = self.local(structural_result.place)?;
             self.unary(Operation::AddressLocal(slot), Fixed(A0), NONE);
         }
 
@@ -593,15 +593,15 @@ impl Selector<'_> {
                     self.normalize(Value(result.value), Fixed(A0), result.scalar_type);
                 }
             }
-        } else if let Some(res) = &call.structural_result
+        } else if let Some(structural_result) = &call.structural_result
             && let Some(placement) = &call.result_placement
         {
             match placement.locations.as_slice() {
                 [] | [ValueLocation::Indirect { .. }] => {
-                    // Indirect sret callee already wrote directly into res.place.
+                    // Indirect sret callee already wrote directly into structural_result.place.
                 }
                 locations => {
-                    let slot = self.local(res.place)?;
+                    let slot = self.local(structural_result.place)?;
                     self.unary(Operation::AddressLocal(slot), SECOND, NONE);
                     for location in locations {
                         match *location {
@@ -1062,18 +1062,18 @@ mod tests {
             for inst in &sel.code {
                 match inst.operation {
                     Operation::AddImmediate(0) => {
-                        if let (Fixed(d), Fixed(l)) = (inst.destination, inst.left) {
-                            regs[d as usize] = regs[l as usize];
+                        if let (Fixed(destination), Fixed(left)) = (inst.destination, inst.left) {
+                            regs[destination as usize] = regs[left as usize];
                         }
                     }
-                    Operation::Store(Access::Byte, off) => {
-                        if let Fixed(r) = inst.right {
-                            mem[off as usize] = regs[r as usize] as u8;
+                    Operation::Store(Access::Byte, offset) => {
+                        if let Fixed(right) = inst.right {
+                            mem[offset as usize] = regs[right as usize] as u8;
                         }
                     }
                     Operation::ShiftRight(sh, false) => {
-                        if let (Fixed(d), Fixed(l)) = (inst.destination, inst.left) {
-                            regs[d as usize] = regs[l as usize] >> sh;
+                        if let (Fixed(destination), Fixed(left)) = (inst.destination, inst.left) {
+                            regs[destination as usize] = regs[left as usize] >> sh;
                         }
                     }
                     other @ Operation::Label(_)
@@ -1124,21 +1124,21 @@ mod tests {
             regs[A0 as usize] = 0xdead_beef;
             for inst in &sel.code {
                 match inst.operation {
-                    Operation::Load(Access::Byte, off) => {
-                        if let Fixed(d) = inst.destination {
-                            regs[d as usize] = u64::from(mem[off as usize]);
+                    Operation::Load(Access::Byte, offset) => {
+                        if let Fixed(destination) = inst.destination {
+                            regs[destination as usize] = u64::from(mem[offset as usize]);
                         }
                     }
                     Operation::ShiftLeft(sh) => {
-                        if let (Fixed(d), Fixed(l)) = (inst.destination, inst.left) {
-                            regs[d as usize] = regs[l as usize] << sh;
+                        if let (Fixed(destination), Fixed(left)) = (inst.destination, inst.left) {
+                            regs[destination as usize] = regs[left as usize] << sh;
                         }
                     }
                     Operation::Binary(Alu::Or) => {
-                        if let (Fixed(d), Fixed(l), Fixed(r)) =
+                        if let (Fixed(destination), Fixed(left), Fixed(right)) =
                             (inst.destination, inst.left, inst.right)
                         {
-                            regs[d as usize] = regs[l as usize] | regs[r as usize];
+                            regs[destination as usize] = regs[left as usize] | regs[right as usize];
                         }
                     }
                     other @ Operation::Label(_)
@@ -1202,7 +1202,7 @@ mod tests {
         assert_eq!(
             sel.code
                 .iter()
-                .filter(|i| matches!(i.operation, Operation::LoadLocal(1)))
+                .filter(|inst| matches!(inst.operation, Operation::LoadLocal(1)))
                 .count(),
             1
         );
@@ -1224,7 +1224,7 @@ mod tests {
         assert_eq!(
             sel.code
                 .iter()
-                .filter(|i| i.operation == Operation::AddImmediate(16))
+                .filter(|inst| inst.operation == Operation::AddImmediate(16))
                 .count(),
             1
         );

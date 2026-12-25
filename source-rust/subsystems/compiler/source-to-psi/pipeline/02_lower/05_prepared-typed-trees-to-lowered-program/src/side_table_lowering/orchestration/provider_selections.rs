@@ -343,11 +343,9 @@ pub(in crate::side_table_lowering) fn attach_side_table_fixed_image_providers(
         {
             continue;
         }
-        let Some(method_decl) = sel
-            .methods
-            .iter()
-            .find(|m| m.requirement_name.as_ref() == "ProgramImage::retained_suffix_start")
-        else {
+        let Some(method_decl) = sel.methods.iter().find(|method| {
+            method.requirement_name.as_ref() == "ProgramImage::retained_suffix_start"
+        }) else {
             continue;
         };
         let Some(boundary_id) = lowered_requirements

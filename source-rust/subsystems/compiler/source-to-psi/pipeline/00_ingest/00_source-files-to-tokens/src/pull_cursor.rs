@@ -213,9 +213,9 @@ fn extract_shifted_masks(
         let inv_shift = 64 - bit_shift;
         for offset in 0..out_chunks {
             let chunk_index = base_chunk + offset;
-            let lo = starts_masks[chunk_index] >> bit_shift;
-            let hi = starts_masks.get(chunk_index + 1).copied().unwrap_or(0) << inv_shift;
-            out.push(lo | hi);
+            let low_word = starts_masks[chunk_index] >> bit_shift;
+            let high_word = starts_masks.get(chunk_index + 1).copied().unwrap_or(0) << inv_shift;
+            out.push(low_word | high_word);
         }
     }
     let tail_bits = batch_len % 64;

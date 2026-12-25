@@ -245,7 +245,8 @@ impl ProgramInstallation {
                 .worker
                 .as_deref()
                 .ok_or_else(|| refused("no program supervisor was installed".into()))?;
-            build_program_launch::require_host(worker).map_err(|e| refused(e.to_string()))?;
+            build_program_launch::require_host(worker)
+                .map_err(|error| refused(error.to_string()))?;
         }
         Ok(Arc::new(Self {
             entry_name: Arc::from(entry),

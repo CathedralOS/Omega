@@ -180,7 +180,7 @@ fn patch_forward(
 ) -> Result<(), AdapterEncodingError> {
     let displacement = destination
         .checked_sub(offset + 4)
-        .and_then(|n| i32::try_from(n).ok())
+        .and_then(|delta| i32::try_from(delta).ok())
         .ok_or(AdapterEncodingError)?;
     code[offset..offset + 4].copy_from_slice(&displacement.to_le_bytes());
     Ok(())
@@ -1230,32 +1230,32 @@ fn encode_x86_64_split_switch_stub(
     let shadow = if win64 { 32u32 } else { 0u32 };
     let frame = shadow
         .checked_add(site.outgoing_copy_bytes)
-        .and_then(|n| n.checked_add(8))
-        .and_then(|n| n.checked_next_multiple_of(16))
+        .and_then(|size| size.checked_add(8))
+        .and_then(|size| size.checked_next_multiple_of(16))
         .ok_or(AdapterEncodingError)?;
     let saved_rsp_off = frame - 8;
     bytes.extend_from_slice(&[0x49, 0x81, 0xeb]); // sub $frame, %r11
     bytes.extend_from_slice(&frame.to_le_bytes());
     bytes.extend_from_slice(&[0x49, 0x89, 0xa3]); // mov %rsp, saved_rsp_off(%r11)
     bytes.extend_from_slice(&saved_rsp_off.to_le_bytes());
-    let mut off = 0u32;
-    while off + 8 <= site.outgoing_copy_bytes {
-        let src_off = 8 + shadow + off;
-        let dst_off = shadow + off;
+    let mut offset = 0u32;
+    while offset + 8 <= site.outgoing_copy_bytes {
+        let src_off = 8 + shadow + offset;
+        let dst_off = shadow + offset;
         bytes.extend_from_slice(&[0x4c, 0x8b, 0x94, 0x24]); // mov src_off(%rsp), %r10
         bytes.extend_from_slice(&src_off.to_le_bytes());
         bytes.extend_from_slice(&[0x4d, 0x89, 0x93]); // mov %r10, dst_off(%r11)
         bytes.extend_from_slice(&dst_off.to_le_bytes());
-        off += 8;
+        offset += 8;
     }
-    while off < site.outgoing_copy_bytes {
-        let src_off = 8 + shadow + off;
-        let dst_off = shadow + off;
+    while offset < site.outgoing_copy_bytes {
+        let src_off = 8 + shadow + offset;
+        let dst_off = shadow + offset;
         bytes.extend_from_slice(&[0x44, 0x8a, 0x94, 0x24]); // movb src_off(%rsp), %r10b
         bytes.extend_from_slice(&src_off.to_le_bytes());
         bytes.extend_from_slice(&[0x45, 0x88, 0x93]); // movb %r10b, dst_off(%r11)
         bytes.extend_from_slice(&dst_off.to_le_bytes());
-        off += 1;
+        offset += 1;
     }
     bytes.extend_from_slice(&[0x4c, 0x89, 0xdc]); // mov %r11, %rsp
     bytes.push(0xe8);
@@ -1294,8 +1294,8 @@ pub fn encode_call<Origin>(
     let emit = |code: &mut Vec<u8>,
                 seq: &post_allocation_machine::adapters::AdapterInstructions| {
         let model = isa_x86_64::validated_x86_64_physical_register_model();
-        for op in &seq.operations {
-            encode_operation(Architecture::X86_64, model, op, code)?;
+        for operation in &seq.operations {
+            encode_operation(Architecture::X86_64, model, operation, code)?;
         }
         Ok::<_, AdapterEncodingError>(())
     };
@@ -1340,7 +1340,7 @@ pub fn encode_call<Origin>(
     let mut split_switch_stubs = Vec::new();
     let worker_call = match fixed.action {
         Action::Prepare { .. } => {
-            let t = call
+            let transfer = call
                 .transfer
                 .as_ref()
                 .ok_or(AdapterEncodingError)?
@@ -1348,28 +1348,28 @@ pub fn encode_call<Origin>(
             code.extend(if win64 {
                 encode_win64_prepare(
                     layout,
-                    t.stack_top,
-                    t.alignment,
-                    t.argument_offset,
-                    t.argument_bytes,
+                    transfer.stack_top,
+                    transfer.alignment,
+                    transfer.argument_offset,
+                    transfer.argument_bytes,
                 )?
             } else {
                 encode_prepare(
-                    t.stack_top,
-                    t.alignment,
-                    t.argument_offset,
-                    t.argument_bytes,
+                    transfer.stack_top,
+                    transfer.alignment,
+                    transfer.argument_offset,
+                    transfer.argument_bytes,
                 )?
             });
             None
         }
         Action::Step { worker, .. } => {
-            let t = call
+            let transfer = call
                 .transfer
                 .as_ref()
                 .ok_or(AdapterEncodingError)?
                 .transfer();
-            let (step_bytes, step_call) = encode_step_only(t, win64, layout)?;
+            let (step_bytes, step_call) = encode_step_only(transfer, win64, layout)?;
             let mut field = helper.checked_add(step_call).ok_or(AdapterEncodingError)?;
             code.extend(step_bytes);
             if let Some(bridge) = &call.entry_bridge {
@@ -1382,15 +1382,15 @@ pub fn encode_call<Origin>(
             Some((field, worker))
         }
         Action::StepSplit { worker, .. } => {
-            let t = call
+            let transfer = call
                 .transfer
                 .as_ref()
                 .ok_or(AdapterEncodingError)?
                 .transfer();
             let (step_bytes, step_call) = if win64 {
-                encode_win64_split_step(layout, t)?
+                encode_win64_split_step(layout, transfer)?
             } else {
-                encode_split_step(t)?
+                encode_split_step(transfer)?
             };
             let mut field = helper.checked_add(step_call).ok_or(AdapterEncodingError)?;
             code.extend(step_bytes);
@@ -1401,8 +1401,8 @@ pub fn encode_call<Origin>(
                 field = at.checked_add(callee).ok_or(AdapterEncodingError)?;
                 code.extend(bridge);
             }
-            split_switch_stubs.reserve_exact(t.split_switches.len());
-            for &site in &t.split_switches {
+            split_switch_stubs.reserve_exact(transfer.split_switches.len());
+            for &site in &transfer.split_switches {
                 split_switch_stubs.push(encode_x86_64_split_switch_stub(layout, win64, site)?);
             }
             Some((field, worker))

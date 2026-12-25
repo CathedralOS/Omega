@@ -14,16 +14,16 @@ impl TerminalExecution<'_> {
     pub(super) fn execute_packed_integer_ternary(
         &mut self,
         result: &StructuralOperationResult,
-        op: PackedIntegerTernaryOperation,
-        a: &StructuralArgument,
-        b: &StructuralArgument,
-        c: &StructuralArgument,
+        ternary_operation: PackedIntegerTernaryOperation,
+        first: &StructuralArgument,
+        second: &StructuralArgument,
+        third: &StructuralArgument,
     ) -> Result<(), TerminalInterpretError> {
         let types = self.structural_types();
         let result_int = terminal_semantics::packed_integer_ternary_array_type(
             types,
             result.structural_type,
-            op,
+            ternary_operation,
             PackedArrayRole::Result,
         )
         .ok_or(malformed())?;
@@ -31,15 +31,15 @@ impl TerminalExecution<'_> {
             terminal_semantics::packed_integer_ternary_array_type(
                 types,
                 ty,
-                op,
+                ternary_operation,
                 PackedArrayRole::Input,
             )
         };
-        match op {
+        match ternary_operation {
             PackedIntegerTernaryOperation::TableLookup2U8x16 => {
-                let first_table: [u64; 16] = self.packed_input_u64_lanes(a, input_check)?;
-                let second_table: [u64; 16] = self.packed_input_u64_lanes(b, input_check)?;
-                let lookup_indices: [u64; 16] = self.packed_input_u64_lanes(c, input_check)?;
+                let first_table: [u64; 16] = self.packed_input_u64_lanes(first, input_check)?;
+                let second_table: [u64; 16] = self.packed_input_u64_lanes(second, input_check)?;
+                let lookup_indices: [u64; 16] = self.packed_input_u64_lanes(third, input_check)?;
                 let elements = (0..16).map(|lane_index| {
                     let table_index = (lookup_indices[lane_index] & 0xff) as usize;
                     let lane_value = if table_index < 16 {
@@ -58,21 +58,25 @@ impl TerminalExecution<'_> {
             }
             PackedIntegerTernaryOperation::MulAddI16x8
             | PackedIntegerTernaryOperation::MulSubI16x8 => {
-                let av: [i64; 8] = self.packed_input_i64_lanes(a, input_check)?;
-                let bv: [i64; 8] = self.packed_input_i64_lanes(b, input_check)?;
-                let cv: [i64; 8] = self.packed_input_i64_lanes(c, input_check)?;
-                let is_sub = matches!(op, PackedIntegerTernaryOperation::MulSubI16x8);
-                let elements = (0..8).map(|i| {
-                    let prod = (av[i] as i16).wrapping_mul(bv[i] as i16);
-                    let acc = cv[i] as i16;
-                    let v = if is_sub {
-                        acc.wrapping_sub(prod)
+                let first_lanes: [i64; 8] = self.packed_input_i64_lanes(first, input_check)?;
+                let second_lanes: [i64; 8] = self.packed_input_i64_lanes(second, input_check)?;
+                let third_lanes: [i64; 8] = self.packed_input_i64_lanes(third, input_check)?;
+                let is_sub = matches!(
+                    ternary_operation,
+                    PackedIntegerTernaryOperation::MulSubI16x8
+                );
+                let elements = (0..8).map(|lane_index| {
+                    let product = (first_lanes[lane_index] as i16)
+                        .wrapping_mul(second_lanes[lane_index] as i16);
+                    let accumulator = third_lanes[lane_index] as i16;
+                    let lane_value = if is_sub {
+                        accumulator.wrapping_sub(product)
                     } else {
-                        acc.wrapping_add(prod)
+                        accumulator.wrapping_add(product)
                     };
                     Ok(TerminalScalarValue::Integer {
                         scalar_type: result_int,
-                        value: IntegerValue::Signed(i128::from(v)),
+                        value: IntegerValue::Signed(i128::from(lane_value)),
                     })
                 });
                 self.publish_packed_scalar_array(result.place, result.structural_type, 8, elements)
@@ -82,20 +86,21 @@ impl TerminalExecution<'_> {
                     terminal_semantics::packed_integer_ternary_array_type(
                         types,
                         ty,
-                        op,
+                        ternary_operation,
                         PackedArrayRole::ThirdInput,
                     )
                 };
-                let av: [u64; 8] = self.packed_input_u64_lanes(a, input_check)?;
-                let bv: [u64; 8] = self.packed_input_u64_lanes(b, input_check)?;
-                let cv: [u64; 8] = self.packed_input_u64_lanes(c, third_check)?;
-                let elements = (0..8).map(|i| {
-                    let prod = ((av[i] & 0xff) as u16) * ((bv[i] & 0xff) as u16);
-                    let acc = (cv[i] & 0xffff) as u16;
-                    let v = acc.wrapping_add(prod);
+                let first_lanes: [u64; 8] = self.packed_input_u64_lanes(first, input_check)?;
+                let second_lanes: [u64; 8] = self.packed_input_u64_lanes(second, input_check)?;
+                let third_lanes: [u64; 8] = self.packed_input_u64_lanes(third, third_check)?;
+                let elements = (0..8).map(|lane_index| {
+                    let product = ((first_lanes[lane_index] & 0xff) as u16)
+                        * ((second_lanes[lane_index] & 0xff) as u16);
+                    let accumulator = (third_lanes[lane_index] & 0xffff) as u16;
+                    let lane_value = accumulator.wrapping_add(product);
                     Ok(TerminalScalarValue::Integer {
                         scalar_type: result_int,
-                        value: IntegerValue::Unsigned(u128::from(v)),
+                        value: IntegerValue::Unsigned(u128::from(lane_value)),
                     })
                 });
                 self.publish_packed_scalar_array(result.place, result.structural_type, 8, elements)
@@ -105,19 +110,20 @@ impl TerminalExecution<'_> {
                     terminal_semantics::packed_integer_ternary_array_type(
                         types,
                         ty,
-                        op,
+                        ternary_operation,
                         PackedArrayRole::ThirdInput,
                     )
                 };
-                let av: [u64; 16] = self.packed_input_u64_lanes(a, input_check)?;
-                let bv: [u64; 16] = self.packed_input_u64_lanes(b, input_check)?;
-                let cv: [u64; 4] = self.packed_input_u64_lanes(c, third_check)?;
+                let first_lanes: [u64; 16] = self.packed_input_u64_lanes(first, input_check)?;
+                let second_lanes: [u64; 16] = self.packed_input_u64_lanes(second, input_check)?;
+                let third_lanes: [u64; 4] = self.packed_input_u64_lanes(third, third_check)?;
                 let elements = (0..4).map(|lane| {
                     let base = lane * 4;
-                    let mut sum = (cv[lane] & 0xffff_ffff) as u32;
-                    for k in 0..4 {
-                        let prod = ((av[base + k] & 0xff) as u32) * ((bv[base + k] & 0xff) as u32);
-                        sum = sum.wrapping_add(prod);
+                    let mut sum = (third_lanes[lane] & 0xffff_ffff) as u32;
+                    for inner_index in 0..4 {
+                        let product = ((first_lanes[base + inner_index] & 0xff) as u32)
+                            * ((second_lanes[base + inner_index] & 0xff) as u32);
+                        sum = sum.wrapping_add(product);
                     }
                     Ok(TerminalScalarValue::Integer {
                         scalar_type: result_int,
@@ -132,7 +138,7 @@ impl TerminalExecution<'_> {
                     terminal_semantics::packed_integer_ternary_array_type(
                         types,
                         ty,
-                        op,
+                        ternary_operation,
                         PackedArrayRole::ThirdInput,
                     )
                 };
@@ -140,27 +146,29 @@ impl TerminalExecution<'_> {
                     terminal_semantics::packed_integer_ternary_array_type(
                         types,
                         ty,
-                        op,
+                        ternary_operation,
                         PackedArrayRole::RightInput,
                     )
                 };
-                let av = if op == PackedIntegerTernaryOperation::UsdotAddU8I8x16ToI32x4 {
-                    self.packed_input_u64_lanes::<16>(a, input_check)?
-                        .map(|lane| i32::from(lane as u8))
-                } else {
-                    self.packed_input_i64_lanes::<16>(a, input_check)?
-                        .map(|lane| i32::from(lane as i8))
-                };
-                let bv = self
-                    .packed_input_i64_lanes::<16>(b, right_check)?
+                let first_lanes =
+                    if ternary_operation == PackedIntegerTernaryOperation::UsdotAddU8I8x16ToI32x4 {
+                        self.packed_input_u64_lanes::<16>(first, input_check)?
+                            .map(|lane| i32::from(lane as u8))
+                    } else {
+                        self.packed_input_i64_lanes::<16>(first, input_check)?
+                            .map(|lane| i32::from(lane as i8))
+                    };
+                let second_lanes = self
+                    .packed_input_i64_lanes::<16>(second, right_check)?
                     .map(|lane| i32::from(lane as i8));
-                let cv: [i64; 4] = self.packed_input_i64_lanes(c, third_check)?;
+                let third_lanes: [i64; 4] = self.packed_input_i64_lanes(third, third_check)?;
                 let elements = (0..4).map(|lane| {
                     let base = lane * 4;
-                    let mut sum = cv[lane] as i32;
-                    for k in 0..4 {
-                        let prod = av[base + k] * bv[base + k];
-                        sum = sum.wrapping_add(prod);
+                    let mut sum = third_lanes[lane] as i32;
+                    for inner_index in 0..4 {
+                        let product =
+                            first_lanes[base + inner_index] * second_lanes[base + inner_index];
+                        sum = sum.wrapping_add(product);
                     }
                     Ok(TerminalScalarValue::Integer {
                         scalar_type: result_int,
@@ -170,14 +178,19 @@ impl TerminalExecution<'_> {
                 self.publish_packed_scalar_array(result.place, result.structural_type, 4, elements)
             }
             PackedIntegerTernaryOperation::UsdotAddU8I8x64ToI32x16 => {
-                let unsigned_bytes = self.packed_input_u64_lanes::<64>(a, input_check)?;
+                let unsigned_bytes = self.packed_input_u64_lanes::<64>(first, input_check)?;
                 let operand_type = |root, role| {
-                    terminal_semantics::packed_integer_ternary_array_type(types, root, op, role)
+                    terminal_semantics::packed_integer_ternary_array_type(
+                        types,
+                        root,
+                        ternary_operation,
+                        role,
+                    )
                 };
-                let signed_bytes = self.packed_input_i64_lanes::<64>(b, |root| {
+                let signed_bytes = self.packed_input_i64_lanes::<64>(second, |root| {
                     operand_type(root, PackedArrayRole::RightInput)
                 })?;
-                let accumulator = self.packed_input_i64_lanes::<16>(c, |root| {
+                let accumulator = self.packed_input_i64_lanes::<16>(third, |root| {
                     operand_type(root, PackedArrayRole::ThirdInput)
                 })?;
                 let elements = accumulator
@@ -206,7 +219,7 @@ impl TerminalExecution<'_> {
                     terminal_semantics::packed_integer_ternary_array_type(
                         types,
                         ty,
-                        op,
+                        ternary_operation,
                         PackedArrayRole::ThirdInput,
                     )
                 };
@@ -214,27 +227,29 @@ impl TerminalExecution<'_> {
                     terminal_semantics::packed_integer_ternary_array_type(
                         types,
                         ty,
-                        op,
+                        ternary_operation,
                         PackedArrayRole::RightInput,
                     )
                 };
-                let av = if op == PackedIntegerTernaryOperation::UsdotAddU8I8x32ToI32x8 {
-                    self.packed_input_u64_lanes::<32>(a, input_check)?
-                        .map(|lane| i32::from(lane as u8))
-                } else {
-                    self.packed_input_i64_lanes::<32>(a, input_check)?
-                        .map(|lane| i32::from(lane as i8))
-                };
-                let bv = self
-                    .packed_input_i64_lanes::<32>(b, right_check)?
+                let first_lanes =
+                    if ternary_operation == PackedIntegerTernaryOperation::UsdotAddU8I8x32ToI32x8 {
+                        self.packed_input_u64_lanes::<32>(first, input_check)?
+                            .map(|lane| i32::from(lane as u8))
+                    } else {
+                        self.packed_input_i64_lanes::<32>(first, input_check)?
+                            .map(|lane| i32::from(lane as i8))
+                    };
+                let second_lanes = self
+                    .packed_input_i64_lanes::<32>(second, right_check)?
                     .map(|lane| i32::from(lane as i8));
-                let cv: [i64; 8] = self.packed_input_i64_lanes(c, third_check)?;
+                let third_lanes: [i64; 8] = self.packed_input_i64_lanes(third, third_check)?;
                 let elements = (0..8).map(|lane| {
                     let base = lane * 4;
-                    let mut sum = cv[lane] as i32;
-                    for k in 0..4 {
-                        let prod = av[base + k] * bv[base + k];
-                        sum = sum.wrapping_add(prod);
+                    let mut sum = third_lanes[lane] as i32;
+                    for inner_index in 0..4 {
+                        let product =
+                            first_lanes[base + inner_index] * second_lanes[base + inner_index];
+                        sum = sum.wrapping_add(product);
                     }
                     Ok(TerminalScalarValue::Integer {
                         scalar_type: result_int,
@@ -249,7 +264,7 @@ impl TerminalExecution<'_> {
     pub(super) fn execute_packed_widen_add_u8_to_i16x8(
         &mut self,
         result: &StructuralOperationResult,
-        op: PackedIntegerBinaryOperation,
+        binary_operation: PackedIntegerBinaryOperation,
         left: &StructuralArgument,
         right: &StructuralArgument,
     ) -> Result<(), TerminalInterpretError> {
@@ -257,28 +272,42 @@ impl TerminalExecution<'_> {
         let result_int = terminal_semantics::packed_integer_array_type(
             types,
             result.structural_type,
-            op,
+            binary_operation,
             PackedArrayRole::Result,
         )
         .ok_or(malformed())?;
         let input_check = |ty| {
-            terminal_semantics::packed_integer_array_type(types, ty, op, PackedArrayRole::Input)
+            terminal_semantics::packed_integer_array_type(
+                types,
+                ty,
+                binary_operation,
+                PackedArrayRole::Input,
+            )
         };
-        let out: [i16; 8] = match op {
+        let output_lanes: [i16; 8] = match binary_operation {
             PackedIntegerBinaryOperation::WidenAddU8x8ToI16x8 => {
-                let l: [u64; 8] = self.packed_input_u64_lanes(left, input_check)?;
-                let r: [u64; 8] = self.packed_input_u64_lanes(right, input_check)?;
-                std::array::from_fn(|i| ((l[i] & 0xff) as i16) + ((r[i] & 0xff) as i16))
+                let left_lanes: [u64; 8] = self.packed_input_u64_lanes(left, input_check)?;
+                let right_lanes: [u64; 8] = self.packed_input_u64_lanes(right, input_check)?;
+                std::array::from_fn(|lane_index| {
+                    ((left_lanes[lane_index] & 0xff) as i16)
+                        + ((right_lanes[lane_index] & 0xff) as i16)
+                })
             }
             PackedIntegerBinaryOperation::WidenAddLowU8x16ToI16x8 => {
-                let l: [u64; 16] = self.packed_input_u64_lanes(left, input_check)?;
-                let r: [u64; 16] = self.packed_input_u64_lanes(right, input_check)?;
-                std::array::from_fn(|i| ((l[i] & 0xff) as i16) + ((r[i] & 0xff) as i16))
+                let left_lanes: [u64; 16] = self.packed_input_u64_lanes(left, input_check)?;
+                let right_lanes: [u64; 16] = self.packed_input_u64_lanes(right, input_check)?;
+                std::array::from_fn(|lane_index| {
+                    ((left_lanes[lane_index] & 0xff) as i16)
+                        + ((right_lanes[lane_index] & 0xff) as i16)
+                })
             }
             PackedIntegerBinaryOperation::WidenAddHighU8x16ToI16x8 => {
-                let l: [u64; 16] = self.packed_input_u64_lanes(left, input_check)?;
-                let r: [u64; 16] = self.packed_input_u64_lanes(right, input_check)?;
-                std::array::from_fn(|i| ((l[i + 8] & 0xff) as i16) + ((r[i + 8] & 0xff) as i16))
+                let left_lanes: [u64; 16] = self.packed_input_u64_lanes(left, input_check)?;
+                let right_lanes: [u64; 16] = self.packed_input_u64_lanes(right, input_check)?;
+                std::array::from_fn(|lane_index| {
+                    ((left_lanes[lane_index + 8] & 0xff) as i16)
+                        + ((right_lanes[lane_index + 8] & 0xff) as i16)
+                })
             }
             PackedIntegerBinaryOperation::WrappingAddI16x8
             | PackedIntegerBinaryOperation::WrappingSubI16x8
@@ -487,10 +516,10 @@ impl TerminalExecution<'_> {
             | PackedIntegerBinaryOperation::UnpackLowQuadwordsU8x16
             | PackedIntegerBinaryOperation::UnpackHighQuadwordsU8x16 => return Err(malformed()),
         };
-        let elements = out.into_iter().map(|v| {
+        let elements = output_lanes.into_iter().map(|lane_value| {
             Ok(TerminalScalarValue::Integer {
                 scalar_type: result_int,
-                value: IntegerValue::Signed(i128::from(v)),
+                value: IntegerValue::Signed(i128::from(lane_value)),
             })
         });
         self.publish_packed_scalar_array(result.place, result.structural_type, 8, elements)
@@ -502,25 +531,31 @@ impl TerminalExecution<'_> {
         left: &StructuralArgument,
         right: &StructuralArgument,
     ) -> Result<(), TerminalInterpretError> {
-        let op = PackedIntegerBinaryOperation::WidenMulU8x8ToU16x8;
+        let binary_operation = PackedIntegerBinaryOperation::WidenMulU8x8ToU16x8;
         let types = self.structural_types();
         let result_int = terminal_semantics::packed_integer_array_type(
             types,
             result.structural_type,
-            op,
+            binary_operation,
             PackedArrayRole::Result,
         )
         .ok_or(malformed())?;
         let input_check = |ty| {
-            terminal_semantics::packed_integer_array_type(types, ty, op, PackedArrayRole::Input)
+            terminal_semantics::packed_integer_array_type(
+                types,
+                ty,
+                binary_operation,
+                PackedArrayRole::Input,
+            )
         };
-        let l: [u64; 8] = self.packed_input_u64_lanes(left, input_check)?;
-        let r: [u64; 8] = self.packed_input_u64_lanes(right, input_check)?;
-        let elements = (0..8).map(|i| {
-            let v = ((l[i] & 0xff) as u16) * ((r[i] & 0xff) as u16);
+        let left_lanes: [u64; 8] = self.packed_input_u64_lanes(left, input_check)?;
+        let right_lanes: [u64; 8] = self.packed_input_u64_lanes(right, input_check)?;
+        let elements = (0..8).map(|lane_index| {
+            let lane_value = ((left_lanes[lane_index] & 0xff) as u16)
+                * ((right_lanes[lane_index] & 0xff) as u16);
             Ok(TerminalScalarValue::Integer {
                 scalar_type: result_int,
-                value: IntegerValue::Unsigned(u128::from(v)),
+                value: IntegerValue::Unsigned(u128::from(lane_value)),
             })
         });
         self.publish_packed_scalar_array(result.place, result.structural_type, 8, elements)
@@ -535,12 +570,12 @@ impl TerminalExecution<'_> {
         if count > 8 {
             return Err(malformed());
         }
-        let op = semantic_vocabulary::PackedIntegerUnaryOperation::RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating { count };
+        let unary_operation = semantic_vocabulary::PackedIntegerUnaryOperation::RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating { count };
         let types = self.structural_types();
         let result_int = terminal_semantics::packed_integer_unary_array_type(
             types,
             result.structural_type,
-            op,
+            unary_operation,
             PackedArrayRole::Result,
         )
         .ok_or(malformed())?;
@@ -548,22 +583,22 @@ impl TerminalExecution<'_> {
             terminal_semantics::packed_integer_unary_array_type(
                 types,
                 ty,
-                op,
+                unary_operation,
                 PackedArrayRole::Input,
             )
         };
         let lanes: [u64; 8] = self.packed_input_u64_lanes(source, input_check)?;
-        let elements = (0..8).map(|i| {
-            let x = (lanes[i] & 0xffff) as u32;
+        let elements = (0..8).map(|lane_index| {
+            let lane_value = (lanes[lane_index] & 0xffff) as u32;
             let shifted = if count == 0 {
-                x
+                lane_value
             } else {
-                (x + (1u32 << (count - 1))) >> count
+                (lane_value + (1u32 << (count - 1))) >> count
             };
-            let v = shifted.min(255) as u8;
+            let rounded_value = shifted.min(255) as u8;
             Ok(TerminalScalarValue::Integer {
                 scalar_type: result_int,
-                value: IntegerValue::Unsigned(u128::from(v)),
+                value: IntegerValue::Unsigned(u128::from(rounded_value)),
             })
         });
         self.publish_packed_scalar_array(result.place, result.structural_type, 8, elements)
@@ -572,81 +607,81 @@ impl TerminalExecution<'_> {
 
 /// IEEE 754 `minNum` with deterministic signed-zero ordering (`-0.0 < +0.0`),
 /// matching AArch64 `fminnm.4s` and the x86-64 `vminps` + NaN/zero fixup.
-pub(super) fn ieee_min_num_f32(a: f32, b: f32) -> f32 {
-    if a.is_nan() {
-        b
-    } else if b.is_nan() {
-        a
-    } else if a == 0.0 && b == 0.0 {
-        if a.is_sign_negative() || b.is_sign_negative() {
+pub(super) fn ieee_min_num_f32(left: f32, right: f32) -> f32 {
+    if left.is_nan() {
+        right
+    } else if right.is_nan() {
+        left
+    } else if left == 0.0 && right == 0.0 {
+        if left.is_sign_negative() || right.is_sign_negative() {
             -0.0_f32
         } else {
             0.0_f32
         }
-    } else if a < b {
-        a
+    } else if left < right {
+        left
     } else {
-        b
+        right
     }
 }
 
 /// IEEE 754 `maxNum` with deterministic signed-zero ordering (`+0.0 > -0.0`),
 /// matching AArch64 `fmaxnm.4s` and the x86-64 `vmaxps` + NaN/zero fixup.
-pub(super) fn ieee_max_num_f32(a: f32, b: f32) -> f32 {
-    if a.is_nan() {
-        b
-    } else if b.is_nan() {
-        a
-    } else if a == 0.0 && b == 0.0 {
-        if a.is_sign_positive() || b.is_sign_positive() {
+pub(super) fn ieee_max_num_f32(left: f32, right: f32) -> f32 {
+    if left.is_nan() {
+        right
+    } else if right.is_nan() {
+        left
+    } else if left == 0.0 && right == 0.0 {
+        if left.is_sign_positive() || right.is_sign_positive() {
             0.0_f32
         } else {
             -0.0_f32
         }
-    } else if a > b {
-        a
+    } else if left > right {
+        left
     } else {
-        b
+        right
     }
 }
 
 /// IEEE 754 `minNum` with deterministic signed-zero ordering (`-0.0 < +0.0`),
 /// matching AArch64 `fminnm.2d` and the x86-64 `vminpd` + NaN/zero fixup.
-pub(super) fn ieee_min_num_f64(a: f64, b: f64) -> f64 {
-    if a.is_nan() {
-        b
-    } else if b.is_nan() {
-        a
-    } else if a == 0.0 && b == 0.0 {
-        if a.is_sign_negative() || b.is_sign_negative() {
+pub(super) fn ieee_min_num_f64(left: f64, right: f64) -> f64 {
+    if left.is_nan() {
+        right
+    } else if right.is_nan() {
+        left
+    } else if left == 0.0 && right == 0.0 {
+        if left.is_sign_negative() || right.is_sign_negative() {
             -0.0_f64
         } else {
             0.0_f64
         }
-    } else if a < b {
-        a
+    } else if left < right {
+        left
     } else {
-        b
+        right
     }
 }
 
 /// IEEE 754 `maxNum` with deterministic signed-zero ordering (`+0.0 > -0.0`),
 /// matching AArch64 `fmaxnm.2d` and the x86-64 `vmaxpd` + NaN/zero fixup.
-pub(super) fn ieee_max_num_f64(a: f64, b: f64) -> f64 {
-    if a.is_nan() {
-        b
-    } else if b.is_nan() {
-        a
-    } else if a == 0.0 && b == 0.0 {
-        if a.is_sign_positive() || b.is_sign_positive() {
+pub(super) fn ieee_max_num_f64(left: f64, right: f64) -> f64 {
+    if left.is_nan() {
+        right
+    } else if right.is_nan() {
+        left
+    } else if left == 0.0 && right == 0.0 {
+        if left.is_sign_positive() || right.is_sign_positive() {
             0.0_f64
         } else {
             -0.0_f64
         }
-    } else if a > b {
-        a
+    } else if left > right {
+        left
     } else {
-        b
+        right
     }
 }
 

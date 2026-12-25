@@ -33,33 +33,33 @@ use crate::wasm::lower::function::{FnLowerCtx, machine_for_descriptor};
 use crate::wasm::lower::integer_arithmetic::Arithmetic;
 
 fn integer_local(
-    ctx: &mut FnLowerCtx<'_>,
+    context: &mut FnLowerCtx<'_>,
     value: semantic_vocabulary::ValueId,
     ty: semantic_vocabulary::IntegerType,
     out: &mut Vec<Instruction>,
 ) -> IntegerLocal {
-    let vt = scalar_to_val_type(ScalarType::Integer(ty), ctx.is_memory64);
+    let vt = scalar_to_val_type(ScalarType::Integer(ty), context.is_memory64);
     IntegerLocal {
         ty,
-        index: ctx.ensure_value_as_type(value, vt, out),
+        index: context.ensure_value_as_type(value, vt, out),
     }
 }
 
 pub(in crate::wasm::lower) fn lower_operation(
-    op: &AbstractOperation,
-    ctx: &mut FnLowerCtx<'_>,
+    abstract_operation: &AbstractOperation,
+    context: &mut FnLowerCtx<'_>,
     out: &mut Vec<Instruction>,
 ) -> Result<(), Vec<Diagnostic>> {
-    match op {
+    match abstract_operation {
         AbstractOperation::IntegerConstant {
             result,
             scalar_type,
             value,
             ..
         } => {
-            let vt = scalar_to_val_type(*scalar_type, ctx.is_memory64);
-            let dst = ctx.bind_value(*result, vt);
-            ctx.value_scalars.insert(*result, *scalar_type);
+            let vt = scalar_to_val_type(*scalar_type, context.is_memory64);
+            let destination = context.bind_value(*result, vt);
+            context.value_scalars.insert(*result, *scalar_type);
             let raw = match *value {
                 IntegerValue::Signed(v) => v,
                 IntegerValue::Unsigned(v) => v as i128,
@@ -69,7 +69,7 @@ pub(in crate::wasm::lower) fn lower_operation(
             } else {
                 out.push(Instruction::I64Const(raw as i64));
             }
-            out.push(Instruction::LocalSet(dst));
+            out.push(Instruction::LocalSet(destination));
         }
         AbstractOperation::IntegerBitOp {
             result,
@@ -79,23 +79,23 @@ pub(in crate::wasm::lower) fn lower_operation(
             ..
         } => {
             let res_sc = ScalarType::Integer(*scalar_type);
-            let bits = integer_bit_width(*scalar_type, ctx.is_memory64);
-            let vt = scalar_to_val_type(res_sc, ctx.is_memory64);
-            let dst = ctx.bind_value(*result, vt);
-            ctx.value_scalars.insert(*result, res_sc);
-            ctx.push_arg_as_type(*operand, vt, out);
+            let bits = integer_bit_width(*scalar_type, context.is_memory64);
+            let vt = scalar_to_val_type(res_sc, context.is_memory64);
+            let destination = context.bind_value(*result, vt);
+            context.value_scalars.insert(*result, res_sc);
+            context.push_arg_as_type(*operand, vt, out);
             match (bits, *operation) {
                 (32, ScalarBitOperation::TrailingZeros) => out.push(Instruction::I32Ctz),
                 (32, ScalarBitOperation::LeadingZeros) => out.push(Instruction::I32Clz),
                 (32, ScalarBitOperation::CountOnes) => out.push(Instruction::I32Popcnt),
                 (32, ScalarBitOperation::SwapBytes) => {
-                    emit_bswap32(ctx.tmp_i32_a, out);
+                    emit_bswap32(context.tmp_i32_a, out);
                 }
                 (64, ScalarBitOperation::TrailingZeros) => out.push(Instruction::I64Ctz),
                 (64, ScalarBitOperation::LeadingZeros) => out.push(Instruction::I64Clz),
                 (64, ScalarBitOperation::CountOnes) => out.push(Instruction::I64Popcnt),
                 (64, ScalarBitOperation::SwapBytes) => {
-                    emit_bswap64(ctx.tmp_i64_a, out);
+                    emit_bswap64(context.tmp_i64_a, out);
                 }
                 _ => {
                     return Err(vec![Diagnostic::error(format!(
@@ -103,7 +103,7 @@ pub(in crate::wasm::lower) fn lower_operation(
                     ))]);
                 }
             }
-            out.push(Instruction::LocalSet(dst));
+            out.push(Instruction::LocalSet(destination));
         }
         AbstractOperation::BooleanConstant {
             result,
@@ -111,32 +111,32 @@ pub(in crate::wasm::lower) fn lower_operation(
             value,
             ..
         } => {
-            let dst = ctx.bind_value(*result, ValType::I32);
-            ctx.value_scalars.insert(*result, *result_type);
+            let destination = context.bind_value(*result, ValType::I32);
+            context.value_scalars.insert(*result, *result_type);
             out.push(Instruction::I32Const(i32::from(*value)));
-            out.push(Instruction::LocalSet(dst));
+            out.push(Instruction::LocalSet(destination));
         }
         AbstractOperation::IeeeFloatConstant { result, value, .. } => {
             let sc = ScalarType::IeeeFloat(value.format());
-            let vt = scalar_to_val_type(sc, ctx.is_memory64);
-            let dst = ctx.bind_value(*result, vt);
-            ctx.value_scalars.insert(*result, sc);
+            let vt = scalar_to_val_type(sc, context.is_memory64);
+            let destination = context.bind_value(*result, vt);
+            context.value_scalars.insert(*result, sc);
             match *value {
                 IeeeFloatValue::Binary32(bits) => out.push(Instruction::F32Const(bits)),
                 IeeeFloatValue::Binary64(bits) => out.push(Instruction::F64Const(bits)),
             }
-            out.push(Instruction::LocalSet(dst));
+            out.push(Instruction::LocalSet(destination));
         }
         AbstractOperation::EstablishByteSequenceLiteral { place, bytes, .. } => {
-            let ptr = ctx.arena.intern_static(bytes, 1);
+            let static_pointer = context.arena.intern_static(bytes, 1);
             let len = bytes.len() as u64;
-            ctx.record_place_ptr(place.id, out);
-            out.push(Instruction::LocalTee(ctx.tmp_addr_a));
-            emit_addr_const(ptr, ctx.is_memory64, out);
-            emit_addr_store(0, ctx.is_memory64, out);
-            out.push(Instruction::LocalGet(ctx.tmp_addr_a));
-            emit_addr_const(len, ctx.is_memory64, out);
-            emit_addr_store(ctx.layouts.pointer_size, ctx.is_memory64, out);
+            context.record_place_ptr(place.id, out);
+            out.push(Instruction::LocalTee(context.tmp_addr_a));
+            emit_addr_const(static_pointer, context.is_memory64, out);
+            emit_addr_store(0, context.is_memory64, out);
+            out.push(Instruction::LocalGet(context.tmp_addr_a));
+            emit_addr_const(len, context.is_memory64, out);
+            emit_addr_store(context.layouts.pointer_size, context.is_memory64, out);
         }
         AbstractOperation::TrappingInteger {
             result,
@@ -148,13 +148,13 @@ pub(in crate::wasm::lower) fn lower_operation(
             use IntegerArithmeticOperator as ArithmeticOp;
             use TrappingIntegerOperation as Trap;
             let sc = ScalarType::Integer(*scalar_type);
-            let vt = scalar_to_val_type(sc, ctx.is_memory64);
-            let dst = ctx.bind_value(*result, vt);
-            ctx.value_scalars.insert(*result, sc);
-            let mut arithmetic = |op, left, right| {
-                let lhs = ctx.ensure_value_as_type(left, vt, out);
-                let rhs = ctx.ensure_value_as_type(right, vt, out);
-                emit_trapping_arithmetic(op, *scalar_type, ctx.is_memory64, lhs, rhs, out)
+            let vt = scalar_to_val_type(sc, context.is_memory64);
+            let destination = context.bind_value(*result, vt);
+            context.value_scalars.insert(*result, sc);
+            let mut arithmetic = |operator, left, right| {
+                let lhs = context.ensure_value_as_type(left, vt, out);
+                let rhs = context.ensure_value_as_type(right, vt, out);
+                emit_trapping_arithmetic(operator, *scalar_type, context.is_memory64, lhs, rhs, out)
             };
             match *operation {
                 Trap::Add { left, right } => arithmetic(ArithmeticOp::Add, left, right)?,
@@ -170,16 +170,16 @@ pub(in crate::wasm::lower) fn lower_operation(
                     } else {
                         IntegerShiftDirection::Right
                     };
-                    let value = integer_local(ctx, value, *scalar_type, out);
-                    let count = integer_local(ctx, count, *operand_type, out);
-                    emit_integer_shift(value, count, direction, false, ctx.is_memory64, out)?;
+                    let value = integer_local(context, value, *scalar_type, out);
+                    let count = integer_local(context, count, *operand_type, out);
+                    emit_integer_shift(value, count, direction, false, context.is_memory64, out)?;
                 }
                 Trap::Convert { operand } => {
-                    let value = integer_local(ctx, operand, *operand_type, out);
-                    emit_checked_int_conversion(value, *scalar_type, ctx.is_memory64, out)?;
+                    let value = integer_local(context, operand, *operand_type, out);
+                    emit_checked_int_conversion(value, *scalar_type, context.is_memory64, out)?;
                 }
             }
-            out.push(Instruction::LocalSet(dst));
+            out.push(Instruction::LocalSet(destination));
         }
         AbstractOperation::IntegerArithmetic {
             result,
@@ -190,19 +190,25 @@ pub(in crate::wasm::lower) fn lower_operation(
             ..
         } => {
             let sc = ScalarType::Integer(*scalar_type);
-            let vt = scalar_to_val_type(sc, ctx.is_memory64);
-            let l = ctx.ensure_value_as_type(*left, vt, out);
-            let r = ctx.ensure_value_as_type(*right, vt, out);
-            let dst = ctx.bind_value(*result, vt);
-            ctx.value_scalars.insert(*result, sc);
+            let vt = scalar_to_val_type(sc, context.is_memory64);
+            let left_local = context.ensure_value_as_type(*left, vt, out);
+            let right_local = context.ensure_value_as_type(*right, vt, out);
+            let destination = context.bind_value(*result, vt);
+            context.value_scalars.insert(*result, sc);
 
             let policy = arithmetic.policy();
-            Arithmetic::new(arithmetic.operator(), *scalar_type, ctx.is_memory64, l, r)?
-                .emit(policy, out);
+            Arithmetic::new(
+                arithmetic.operator(),
+                *scalar_type,
+                context.is_memory64,
+                left_local,
+                right_local,
+            )?
+            .emit(policy, out);
             if policy == IntegerOverflowPolicy::Wrapping {
-                emit_integer_carrier(*scalar_type, ctx.is_memory64, out);
+                emit_integer_carrier(*scalar_type, context.is_memory64, out);
             }
-            out.push(Instruction::LocalSet(dst));
+            out.push(Instruction::LocalSet(destination));
         }
         AbstractOperation::IntegerBitwiseNot {
             result,
@@ -211,11 +217,11 @@ pub(in crate::wasm::lower) fn lower_operation(
             ..
         } => {
             let sc = ScalarType::Integer(*scalar_type);
-            let vt = scalar_to_val_type(sc, ctx.is_memory64);
-            let src = ctx.get_value_local(*operand, vt);
-            let dst = ctx.bind_value(*result, vt);
-            ctx.value_scalars.insert(*result, sc);
-            out.push(Instruction::LocalGet(src));
+            let vt = scalar_to_val_type(sc, context.is_memory64);
+            let source_local = context.get_value_local(*operand, vt);
+            let destination = context.bind_value(*result, vt);
+            context.value_scalars.insert(*result, sc);
+            out.push(Instruction::LocalGet(source_local));
             if vt == ValType::I32 {
                 out.push(Instruction::I32Const(-1));
                 out.push(Instruction::I32Xor);
@@ -223,8 +229,8 @@ pub(in crate::wasm::lower) fn lower_operation(
                 out.push(Instruction::I64Const(-1));
                 out.push(Instruction::I64Xor);
             }
-            emit_integer_carrier(*scalar_type, ctx.is_memory64, out);
-            out.push(Instruction::LocalSet(dst));
+            emit_integer_carrier(*scalar_type, context.is_memory64, out);
+            out.push(Instruction::LocalSet(destination));
         }
         AbstractOperation::IntegerBitwiseAnd {
             result,
@@ -248,14 +254,14 @@ pub(in crate::wasm::lower) fn lower_operation(
             ..
         } => {
             let sc = ScalarType::Integer(*scalar_type);
-            let vt = scalar_to_val_type(sc, ctx.is_memory64);
-            let l = ctx.ensure_value_as_type(*left, vt, out);
-            let r = ctx.ensure_value_as_type(*right, vt, out);
-            let dst = ctx.bind_value(*result, vt);
-            ctx.value_scalars.insert(*result, sc);
-            out.push(Instruction::LocalGet(l));
-            out.push(Instruction::LocalGet(r));
-            let insn = match (op, vt) {
+            let vt = scalar_to_val_type(sc, context.is_memory64);
+            let left_local = context.ensure_value_as_type(*left, vt, out);
+            let right_local = context.ensure_value_as_type(*right, vt, out);
+            let destination = context.bind_value(*result, vt);
+            context.value_scalars.insert(*result, sc);
+            out.push(Instruction::LocalGet(left_local));
+            out.push(Instruction::LocalGet(right_local));
+            let insn = match (abstract_operation, vt) {
                 (AbstractOperation::IntegerBitwiseAnd { .. }, ValType::I32) => Instruction::I32And,
                 (AbstractOperation::IntegerBitwiseAnd { .. }, _) => Instruction::I64And,
                 (AbstractOperation::IntegerBitwiseOr { .. }, ValType::I32) => Instruction::I32Or,
@@ -264,7 +270,7 @@ pub(in crate::wasm::lower) fn lower_operation(
                 _ => Instruction::I64Xor,
             };
             out.push(insn);
-            out.push(Instruction::LocalSet(dst));
+            out.push(Instruction::LocalSet(destination));
         }
         AbstractOperation::IntegerShift {
             result,
@@ -277,20 +283,20 @@ pub(in crate::wasm::lower) fn lower_operation(
             ..
         } => {
             let sc = ScalarType::Integer(*value_type);
-            let vt = scalar_to_val_type(sc, ctx.is_memory64);
-            let value = integer_local(ctx, *value, *value_type, out);
-            let count = integer_local(ctx, *count, *count_type, out);
-            let dst = ctx.bind_value(*result, vt);
-            ctx.value_scalars.insert(*result, sc);
+            let vt = scalar_to_val_type(sc, context.is_memory64);
+            let value = integer_local(context, *value, *value_type, out);
+            let count = integer_local(context, *count, *count_type, out);
+            let destination = context.bind_value(*result, vt);
+            context.value_scalars.insert(*result, sc);
             emit_integer_shift(
                 value,
                 count,
                 *direction,
                 *policy == IntegerShiftPolicy::Wrapping,
-                ctx.is_memory64,
+                context.is_memory64,
                 out,
             )?;
-            out.push(Instruction::LocalSet(dst));
+            out.push(Instruction::LocalSet(destination));
         }
         AbstractOperation::IntegerWiden {
             result,
@@ -299,13 +305,13 @@ pub(in crate::wasm::lower) fn lower_operation(
             operand,
             ..
         } => {
-            let src_vt = scalar_to_val_type(ScalarType::Integer(*source_type), ctx.is_memory64);
+            let src_vt = scalar_to_val_type(ScalarType::Integer(*source_type), context.is_memory64);
             let dst_sc = ScalarType::Integer(*target_type);
-            let dst_vt = scalar_to_val_type(dst_sc, ctx.is_memory64);
-            let src = ctx.ensure_value_as_type(*operand, src_vt, out);
-            let dst = ctx.bind_value(*result, dst_vt);
-            ctx.value_scalars.insert(*result, dst_sc);
-            out.push(Instruction::LocalGet(src));
+            let dst_vt = scalar_to_val_type(dst_sc, context.is_memory64);
+            let source_local = context.ensure_value_as_type(*operand, src_vt, out);
+            let destination = context.bind_value(*result, dst_vt);
+            context.value_scalars.insert(*result, dst_sc);
+            out.push(Instruction::LocalGet(source_local));
             if src_vt == ValType::I32 && dst_vt == ValType::I64 {
                 out.push(if source_type.sign() == IntegerSign::Signed {
                     Instruction::I64ExtendI32S
@@ -313,7 +319,7 @@ pub(in crate::wasm::lower) fn lower_operation(
                     Instruction::I64ExtendI32U
                 });
             }
-            out.push(Instruction::LocalSet(dst));
+            out.push(Instruction::LocalSet(destination));
         }
         AbstractOperation::IntegerExactCast {
             result,
@@ -322,12 +328,13 @@ pub(in crate::wasm::lower) fn lower_operation(
             operand,
             ..
         } => {
-            let source = integer_local(ctx, *operand, *source_type, out);
+            let source = integer_local(context, *operand, *source_type, out);
             let dst_sc = ScalarType::Integer(*target_type);
-            let dst = ctx.bind_value(*result, scalar_to_val_type(dst_sc, ctx.is_memory64));
-            ctx.value_scalars.insert(*result, dst_sc);
-            emit_checked_int_conversion(source, *target_type, ctx.is_memory64, out)?;
-            out.push(Instruction::LocalSet(dst));
+            let destination =
+                context.bind_value(*result, scalar_to_val_type(dst_sc, context.is_memory64));
+            context.value_scalars.insert(*result, dst_sc);
+            emit_checked_int_conversion(source, *target_type, context.is_memory64, out)?;
+            out.push(Instruction::LocalSet(destination));
         }
         AbstractOperation::IntegerEqual {
             result,
@@ -350,9 +357,10 @@ pub(in crate::wasm::lower) fn lower_operation(
             right,
             ..
         } => {
-            let (Some(&ScalarType::Integer(lhs)), Some(&ScalarType::Integer(rhs))) =
-                (ctx.value_scalars.get(left), ctx.value_scalars.get(right))
-            else {
+            let (Some(&ScalarType::Integer(lhs)), Some(&ScalarType::Integer(rhs))) = (
+                context.value_scalars.get(left),
+                context.value_scalars.get(right),
+            ) else {
                 return Err(vec![Diagnostic::error(
                     "Wasm integer comparison requires both operand types",
                 )]);
@@ -362,15 +370,15 @@ pub(in crate::wasm::lower) fn lower_operation(
             let signed = left_signed && right_signed;
             let op_vt = if [lhs, rhs]
                 .into_iter()
-                .any(|ty| integer_bit_width(ty, ctx.is_memory64) > 32)
+                .any(|ty| integer_bit_width(ty, context.is_memory64) > 32)
             {
                 ValType::I64
             } else {
                 ValType::I32
             };
-            ctx.push_arg_as_type(*left, op_vt, out);
-            ctx.push_arg_as_type(*right, op_vt, out);
-            let insn = match (op, op_vt, signed) {
+            context.push_arg_as_type(*left, op_vt, out);
+            context.push_arg_as_type(*right, op_vt, out);
+            let insn = match (abstract_operation, op_vt, signed) {
                 (AbstractOperation::IntegerEqual { .. }, ValType::I32, _) => Instruction::I32Eq,
                 (AbstractOperation::IntegerEqual { .. }, _, _) => Instruction::I64Eq,
                 (AbstractOperation::IntegerLessThan { .. }, ValType::I32, true) => {
@@ -395,21 +403,23 @@ pub(in crate::wasm::lower) fn lower_operation(
             // signed operand only wins an ordering test from the left.
             if left_signed != right_signed {
                 let operand = if left_signed { *left } else { *right };
-                ctx.push_arg_as_type(operand, op_vt, out);
+                context.push_arg_as_type(operand, op_vt, out);
                 if op_vt == ValType::I32 {
                     out.extend([Instruction::I32Const(0), Instruction::I32LtS]);
                 } else {
                     out.extend([Instruction::I64Const(0), Instruction::I64LtS]);
                 }
-                if left_signed && !matches!(op, AbstractOperation::IntegerEqual { .. }) {
+                if left_signed
+                    && !matches!(abstract_operation, AbstractOperation::IntegerEqual { .. })
+                {
                     out.push(Instruction::I32Or);
                 } else {
                     out.extend([Instruction::I32Eqz, Instruction::I32And]);
                 }
             }
-            let dst = ctx.bind_value(*result, ValType::I32);
-            ctx.value_scalars.insert(*result, *result_type);
-            out.push(Instruction::LocalSet(dst));
+            let destination = context.bind_value(*result, ValType::I32);
+            context.value_scalars.insert(*result, *result_type);
+            out.push(Instruction::LocalSet(destination));
         }
         AbstractOperation::BooleanNot {
             result,
@@ -417,12 +427,12 @@ pub(in crate::wasm::lower) fn lower_operation(
             operand,
             ..
         } => {
-            let op_loc = ctx.get_value_local(*operand, ValType::I32);
-            let dst = ctx.bind_value(*result, ValType::I32);
-            ctx.value_scalars.insert(*result, *result_type);
+            let op_loc = context.get_value_local(*operand, ValType::I32);
+            let destination = context.bind_value(*result, ValType::I32);
+            context.value_scalars.insert(*result, *result_type);
             out.push(Instruction::LocalGet(op_loc));
             out.push(Instruction::I32Eqz);
-            out.push(Instruction::LocalSet(dst));
+            out.push(Instruction::LocalSet(destination));
         }
         AbstractOperation::BooleanEqual {
             result,
@@ -431,14 +441,14 @@ pub(in crate::wasm::lower) fn lower_operation(
             right,
             ..
         } => {
-            let l = ctx.get_value_local(*left, ValType::I32);
-            let r = ctx.get_value_local(*right, ValType::I32);
-            let dst = ctx.bind_value(*result, ValType::I32);
-            ctx.value_scalars.insert(*result, *result_type);
-            out.push(Instruction::LocalGet(l));
-            out.push(Instruction::LocalGet(r));
+            let left_local = context.get_value_local(*left, ValType::I32);
+            let right_local = context.get_value_local(*right, ValType::I32);
+            let destination = context.bind_value(*result, ValType::I32);
+            context.value_scalars.insert(*result, *result_type);
+            out.push(Instruction::LocalGet(left_local));
+            out.push(Instruction::LocalGet(right_local));
             out.push(Instruction::I32Eq);
-            out.push(Instruction::LocalSet(dst));
+            out.push(Instruction::LocalSet(destination));
         }
         AbstractOperation::IeeeFloatCompare {
             result,
@@ -449,13 +459,13 @@ pub(in crate::wasm::lower) fn lower_operation(
             right,
             ..
         } => {
-            let vt = scalar_to_val_type(ScalarType::IeeeFloat(*format), ctx.is_memory64);
-            let l = ctx.get_value_local(*left, vt);
-            let r = ctx.get_value_local(*right, vt);
-            let dst = ctx.bind_value(*result, ValType::I32);
-            ctx.value_scalars.insert(*result, *result_type);
-            out.push(Instruction::LocalGet(l));
-            out.push(Instruction::LocalGet(r));
+            let vt = scalar_to_val_type(ScalarType::IeeeFloat(*format), context.is_memory64);
+            let left_local = context.get_value_local(*left, vt);
+            let right_local = context.get_value_local(*right, vt);
+            let destination = context.bind_value(*result, ValType::I32);
+            context.value_scalars.insert(*result, *result_type);
+            out.push(Instruction::LocalGet(left_local));
+            out.push(Instruction::LocalGet(right_local));
             let insn = match (vt, comparison) {
                 (ValType::F32, IeeeFloatComparisonOperation::Equal) => Instruction::F32Eq,
                 (ValType::F32, IeeeFloatComparisonOperation::Less) => Instruction::F32Lt,
@@ -471,7 +481,7 @@ pub(in crate::wasm::lower) fn lower_operation(
                 (_, IeeeFloatComparisonOperation::NotEqual) => Instruction::F64Ne,
             };
             out.push(insn);
-            out.push(Instruction::LocalSet(dst));
+            out.push(Instruction::LocalSet(destination));
         }
         AbstractOperation::FloatResultPolicy {
             result,
@@ -480,27 +490,31 @@ pub(in crate::wasm::lower) fn lower_operation(
             ..
         } => {
             let sc = ScalarType::IeeeFloat(*format);
-            let vt = scalar_to_val_type(sc, ctx.is_memory64);
-            let dst = ctx.bind_value(*result, vt);
-            ctx.value_scalars.insert(*result, sc);
-            let raw_loc = ctx.get_value_local(policy.raw_result(), vt);
+            let vt = scalar_to_val_type(sc, context.is_memory64);
+            let destination = context.bind_value(*result, vt);
+            context.value_scalars.insert(*result, sc);
+            let raw_loc = context.get_value_local(policy.raw_result(), vt);
             if let FloatResultPolicy::Saturating { eligible, .. } = policy {
-                let elig_loc = ctx.get_value_local(*eligible, ValType::I32);
+                let elig_loc = context.get_value_local(*eligible, ValType::I32);
                 out.push(Instruction::LocalGet(elig_loc));
                 out.push(Instruction::I32Eqz);
                 emit_trap_if_true(out);
             }
             out.push(Instruction::LocalGet(raw_loc));
-            out.push(Instruction::LocalSet(dst));
+            out.push(Instruction::LocalSet(destination));
         }
         AbstractOperation::EstablishPrimitiveLocal { result, value, .. } => {
-            ctx.place_types.insert(result.place, result.structural_type);
-            ctx.place_scalars.insert(result.place, value.scalar_type);
-            let vt = scalar_to_val_type(value.scalar_type, ctx.is_memory64);
-            let vloc = ctx.get_value_local(value.value, vt);
-            ctx.record_place_ptr(result.place, out);
+            context
+                .place_types
+                .insert(result.place, result.structural_type);
+            context
+                .place_scalars
+                .insert(result.place, value.scalar_type);
+            let vt = scalar_to_val_type(value.scalar_type, context.is_memory64);
+            let vloc = context.get_value_local(value.value, vt);
+            context.record_place_ptr(result.place, out);
             out.push(Instruction::LocalGet(vloc));
-            emit_scalar_store(value.scalar_type, 0, ctx.is_memory64, out);
+            emit_scalar_store(value.scalar_type, 0, context.is_memory64, out);
         }
         AbstractOperation::PrimitiveScalarRead {
             result,
@@ -508,12 +522,14 @@ pub(in crate::wasm::lower) fn lower_operation(
             path,
             ..
         } => {
-            let vt = scalar_to_val_type(result.scalar_type, ctx.is_memory64);
-            let dst = ctx.bind_value(result.value, vt);
-            ctx.value_scalars.insert(result.value, result.scalar_type);
-            let (offset, _, _) = ctx.resolve_projection_addr(*source, path, out);
-            emit_scalar_load(result.scalar_type, offset, ctx.is_memory64, out);
-            out.push(Instruction::LocalSet(dst));
+            let vt = scalar_to_val_type(result.scalar_type, context.is_memory64);
+            let destination = context.bind_value(result.value, vt);
+            context
+                .value_scalars
+                .insert(result.value, result.scalar_type);
+            let (offset, _, _) = context.resolve_projection_addr(*source, path, out);
+            emit_scalar_load(result.scalar_type, offset, context.is_memory64, out);
+            out.push(Instruction::LocalSet(destination));
         }
         AbstractOperation::StructuralScalarFieldRead {
             result,
@@ -522,15 +538,22 @@ pub(in crate::wasm::lower) fn lower_operation(
             field,
             ..
         } => {
-            let vt = scalar_to_val_type(result.scalar_type, ctx.is_memory64);
-            let dst = ctx.bind_value(result.value, vt);
-            ctx.value_scalars.insert(result.value, result.scalar_type);
-            let (base_off, cur_ty) = ctx.resolve_canonical_projection_addr(*source, path, out);
+            let vt = scalar_to_val_type(result.scalar_type, context.is_memory64);
+            let destination = context.bind_value(result.value, vt);
+            context
+                .value_scalars
+                .insert(result.value, result.scalar_type);
+            let (base_off, cur_ty) = context.resolve_canonical_projection_addr(*source, path, out);
             let f_off = cur_ty
-                .and_then(|tid| resolve_field_in_layout(ctx.layouts, tid, None, *field))
-                .map_or(0, |(off, _, _)| off);
-            emit_scalar_load(result.scalar_type, base_off + f_off, ctx.is_memory64, out);
-            out.push(Instruction::LocalSet(dst));
+                .and_then(|tid| resolve_field_in_layout(context.layouts, tid, None, *field))
+                .map_or(0, |(offset, _, _)| offset);
+            emit_scalar_load(
+                result.scalar_type,
+                base_off + f_off,
+                context.is_memory64,
+                out,
+            );
+            out.push(Instruction::LocalSet(destination));
         }
         AbstractOperation::StructuralScalarFieldStore {
             destination,
@@ -539,39 +562,49 @@ pub(in crate::wasm::lower) fn lower_operation(
             value,
             ..
         } => {
-            let vt = scalar_to_val_type(value.scalar_type, ctx.is_memory64);
-            let vloc = ctx.get_value_local(value.value, vt);
+            let vt = scalar_to_val_type(value.scalar_type, context.is_memory64);
+            let vloc = context.get_value_local(value.value, vt);
             let dest_place = destination.place();
-            let (base_off, cur_ty, _) = ctx.resolve_projection_addr(dest_place, path, out);
+            let (base_off, cur_ty, _) = context.resolve_projection_addr(dest_place, path, out);
             let f_off = cur_ty
-                .and_then(|tid| resolve_field_in_layout(ctx.layouts, tid, None, *field))
-                .map_or(0, |(off, _, _)| off);
+                .and_then(|tid| resolve_field_in_layout(context.layouts, tid, None, *field))
+                .map_or(0, |(offset, _, _)| offset);
             out.push(Instruction::LocalGet(vloc));
-            emit_scalar_store(value.scalar_type, base_off + f_off, ctx.is_memory64, out);
+            emit_scalar_store(
+                value.scalar_type,
+                base_off + f_off,
+                context.is_memory64,
+                out,
+            );
         }
         AbstractOperation::EstablishZeroedStructural { result, .. }
         | AbstractOperation::EstablishStructuralLocal { result, .. } => {
-            ctx.place_types.insert(result.place, result.structural_type);
-            let sz = ctx
+            context
+                .place_types
+                .insert(result.place, result.structural_type);
+            let byte_size = context
                 .layouts
                 .get(result.structural_type)
-                .map_or(0, |l| l.size);
-            ctx.record_place_ptr(result.place, out);
-            emit_memory_zero_const_len(sz, ctx.is_memory64, out);
+                .map_or(0, |layout| layout.size);
+            context.record_place_ptr(result.place, out);
+            emit_memory_zero_const_len(byte_size, context.is_memory64, out);
         }
         AbstractOperation::MoveStructuralValue { result, source, .. } => {
-            ctx.place_types.insert(result.place, result.structural_type);
-            let sz = ctx
+            context
+                .place_types
+                .insert(result.place, result.structural_type);
+            let byte_size = context
                 .layouts
                 .get(result.structural_type)
-                .map_or(0, |l| l.size);
-            ctx.record_place_ptr(result.place, out);
-            let (off, _, _) = ctx.resolve_projection_addr(source.place, &source.path, out);
-            if off > 0 {
-                emit_addr_const(off, ctx.is_memory64, out);
-                emit_addr_add(ctx.is_memory64, out);
+                .map_or(0, |layout| layout.size);
+            context.record_place_ptr(result.place, out);
+            let (field_offset, _, _) =
+                context.resolve_projection_addr(source.place, &source.path, out);
+            if field_offset > 0 {
+                emit_addr_const(field_offset, context.is_memory64, out);
+                emit_addr_add(context.is_memory64, out);
             }
-            emit_memory_copy_const_len(sz, ctx.is_memory64, out);
+            emit_memory_copy_const_len(byte_size, context.is_memory64, out);
         }
         AbstractOperation::EstablishCase {
             result,
@@ -579,14 +612,16 @@ pub(in crate::wasm::lower) fn lower_operation(
             fields,
             ..
         } => {
-            ctx.place_types.insert(result.place, result.structural_type);
-            ctx.record_place_ptr(result.place, out);
-            out.push(Instruction::LocalSet(ctx.tmp_addr_a));
+            context
+                .place_types
+                .insert(result.place, result.structural_type);
+            context.record_place_ptr(result.place, out);
+            out.push(Instruction::LocalSet(context.tmp_addr_a));
             emit_write_sum_tag(
-                ctx.layouts,
+                context.layouts,
                 result.structural_type,
                 *result_case,
-                ctx.tmp_addr_a,
+                context.tmp_addr_a,
                 out,
             );
             crate::wasm::lower::ops_ext::emit_record_field_inits(
@@ -594,35 +629,39 @@ pub(in crate::wasm::lower) fn lower_operation(
                 result.structural_type,
                 Some(*result_case),
                 fields,
-                ctx,
+                context,
                 out,
             );
         }
         AbstractOperation::EstablishRecord { result, fields, .. } => {
-            ctx.place_types.insert(result.place, result.structural_type);
-            let sz = ctx
+            context
+                .place_types
+                .insert(result.place, result.structural_type);
+            let byte_size = context
                 .layouts
                 .get(result.structural_type)
-                .map_or(0, |l| l.size);
-            ctx.record_place_ptr(result.place, out);
-            emit_memory_zero_const_len(sz, ctx.is_memory64, out);
+                .map_or(0, |layout| layout.size);
+            context.record_place_ptr(result.place, out);
+            emit_memory_zero_const_len(byte_size, context.is_memory64, out);
             crate::wasm::lower::ops_ext::emit_record_field_inits(
                 result.place,
                 result.structural_type,
                 None,
                 fields,
-                ctx,
+                context,
                 out,
             );
         }
         AbstractOperation::EstablishScalarArray {
             result, elements, ..
         } => {
-            ctx.place_types.insert(result.place, result.structural_type);
-            let elem_stride = ctx
+            context
+                .place_types
+                .insert(result.place, result.structural_type);
+            let elem_stride = context
                 .layouts
                 .get(result.structural_type)
-                .and_then(|l| match l.kind {
+                .and_then(|layout| match layout.kind {
                     crate::wasm::memory::WasmTypeLayoutKind::FixedBytes {
                         element_size,
                         element_align,
@@ -639,28 +678,35 @@ pub(in crate::wasm::lower) fn lower_operation(
                     | crate::wasm::memory::WasmTypeLayoutKind::Record { .. }
                     | crate::wasm::memory::WasmTypeLayoutKind::Sum { .. } => None,
                 })
-                .unwrap_or(ctx.layouts.pointer_size);
-            for (idx, &val) in elements.iter().enumerate() {
-                let sc = ctx
+                .unwrap_or(context.layouts.pointer_size);
+            for (element_index, &element_value) in elements.iter().enumerate() {
+                let sc = context
                     .value_scalars
-                    .get(&val)
+                    .get(&element_value)
                     .copied()
                     .unwrap_or(ScalarType::Boolean);
-                let vt = scalar_to_val_type(sc, ctx.is_memory64);
-                let vloc = ctx.get_value_local(val, vt);
-                ctx.record_place_ptr(result.place, out);
+                let vt = scalar_to_val_type(sc, context.is_memory64);
+                let vloc = context.get_value_local(element_value, vt);
+                context.record_place_ptr(result.place, out);
                 out.push(Instruction::LocalGet(vloc));
-                emit_scalar_store(sc, (idx as u64) * elem_stride, ctx.is_memory64, out);
+                emit_scalar_store(
+                    sc,
+                    (element_index as u64) * elem_stride,
+                    context.is_memory64,
+                    out,
+                );
             }
         }
         AbstractOperation::EstablishStructuralArray {
             result, elements, ..
         } => {
-            ctx.place_types.insert(result.place, result.structural_type);
-            let elem_stride = ctx
+            context
+                .place_types
+                .insert(result.place, result.structural_type);
+            let elem_stride = context
                 .layouts
                 .get(result.structural_type)
-                .and_then(|l| match l.kind {
+                .and_then(|layout| match layout.kind {
                     crate::wasm::memory::WasmTypeLayoutKind::FixedBytes {
                         element_size,
                         element_align,
@@ -677,20 +723,21 @@ pub(in crate::wasm::lower) fn lower_operation(
                     | crate::wasm::memory::WasmTypeLayoutKind::Record { .. }
                     | crate::wasm::memory::WasmTypeLayoutKind::Sum { .. } => None,
                 })
-                .unwrap_or(ctx.layouts.pointer_size);
-            for (idx, elem_arg) in elements.iter().enumerate() {
-                ctx.record_place_ptr(result.place, out);
-                let off_bytes = (idx as u64) * elem_stride;
+                .unwrap_or(context.layouts.pointer_size);
+            for (element_index, elem_arg) in elements.iter().enumerate() {
+                context.record_place_ptr(result.place, out);
+                let off_bytes = (element_index as u64) * elem_stride;
                 if off_bytes > 0 {
-                    emit_addr_const(off_bytes, ctx.is_memory64, out);
-                    emit_addr_add(ctx.is_memory64, out);
+                    emit_addr_const(off_bytes, context.is_memory64, out);
+                    emit_addr_add(context.is_memory64, out);
                 }
-                let (soff, _, _) = ctx.resolve_projection_addr(elem_arg.place, &elem_arg.path, out);
+                let (soff, _, _) =
+                    context.resolve_projection_addr(elem_arg.place, &elem_arg.path, out);
                 if soff > 0 {
-                    emit_addr_const(soff, ctx.is_memory64, out);
-                    emit_addr_add(ctx.is_memory64, out);
+                    emit_addr_const(soff, context.is_memory64, out);
+                    emit_addr_add(context.is_memory64, out);
                 }
-                emit_memory_copy_const_len(elem_stride, ctx.is_memory64, out);
+                emit_memory_copy_const_len(elem_stride, context.is_memory64, out);
             }
         }
         AbstractOperation::StructuralLeafCopy {
@@ -699,29 +746,32 @@ pub(in crate::wasm::lower) fn lower_operation(
             path,
             ..
         } => {
-            ctx.place_types.insert(result.place, result.structural_type);
-            let sz = ctx
+            context
+                .place_types
+                .insert(result.place, result.structural_type);
+            let byte_size = context
                 .layouts
                 .get(result.structural_type)
-                .map_or(0, |l| l.size);
-            ctx.record_place_ptr(result.place, out);
+                .map_or(0, |layout| layout.size);
+            context.record_place_ptr(result.place, out);
             match path {
                 abstract_operations::StructuralCopyPath::Ordinary(segs) => {
-                    let (off, _, _) = ctx.resolve_projection_addr(*source, segs, out);
-                    if off > 0 {
-                        emit_addr_const(off, ctx.is_memory64, out);
-                        emit_addr_add(ctx.is_memory64, out);
+                    let (field_offset, _, _) = context.resolve_projection_addr(*source, segs, out);
+                    if field_offset > 0 {
+                        emit_addr_const(field_offset, context.is_memory64, out);
+                        emit_addr_add(context.is_memory64, out);
                     }
                 }
                 abstract_operations::StructuralCopyPath::Case(segs) => {
-                    let (off, _) = ctx.resolve_canonical_projection_addr(*source, segs, out);
-                    if off > 0 {
-                        emit_addr_const(off, ctx.is_memory64, out);
-                        emit_addr_add(ctx.is_memory64, out);
+                    let (field_offset, _) =
+                        context.resolve_canonical_projection_addr(*source, segs, out);
+                    if field_offset > 0 {
+                        emit_addr_const(field_offset, context.is_memory64, out);
+                        emit_addr_add(context.is_memory64, out);
                     }
                 }
             }
-            emit_memory_copy_const_len(sz, ctx.is_memory64, out);
+            emit_memory_copy_const_len(byte_size, context.is_memory64, out);
         }
         AbstractOperation::MoveStructuralField {
             result,
@@ -730,24 +780,26 @@ pub(in crate::wasm::lower) fn lower_operation(
             field,
             ..
         } => {
-            ctx.place_types.insert(result.place, result.structural_type);
-            let sz = ctx
+            context
+                .place_types
+                .insert(result.place, result.structural_type);
+            let byte_size = context
                 .layouts
                 .get(result.structural_type)
-                .map_or(0, |l| l.size);
-            ctx.record_place_ptr(result.place, out);
-            let (base_off, cur_ty, _) = ctx.resolve_projection_addr(source.place(), path, out);
+                .map_or(0, |layout| layout.size);
+            context.record_place_ptr(result.place, out);
+            let (base_off, cur_ty, _) = context.resolve_projection_addr(source.place(), path, out);
             let f_off = field
                 .and_then(|fid| {
-                    cur_ty.and_then(|tid| resolve_field_in_layout(ctx.layouts, tid, None, fid))
+                    cur_ty.and_then(|tid| resolve_field_in_layout(context.layouts, tid, None, fid))
                 })
-                .map_or(0, |(off, _, _)| off);
+                .map_or(0, |(offset, _, _)| offset);
             let total_off = base_off + f_off;
             if total_off > 0 {
-                emit_addr_const(total_off, ctx.is_memory64, out);
-                emit_addr_add(ctx.is_memory64, out);
+                emit_addr_const(total_off, context.is_memory64, out);
+                emit_addr_add(context.is_memory64, out);
             }
-            emit_memory_copy_const_len(sz, ctx.is_memory64, out);
+            emit_memory_copy_const_len(byte_size, context.is_memory64, out);
         }
         AbstractOperation::StoreStructuralField {
             destination,
@@ -756,29 +808,29 @@ pub(in crate::wasm::lower) fn lower_operation(
             value,
             ..
         } => {
-            let sz = ctx
+            let byte_size = context
                 .place_types
                 .get(&value.place)
-                .and_then(|tid| ctx.layouts.get(*tid))
-                .map_or(ctx.layouts.pointer_size, |l| l.size);
+                .and_then(|tid| context.layouts.get(*tid))
+                .map_or(context.layouts.pointer_size, |layout| layout.size);
             let dest_place = destination.place();
-            let (base_off, cur_ty, _) = ctx.resolve_projection_addr(dest_place, path, out);
+            let (base_off, cur_ty, _) = context.resolve_projection_addr(dest_place, path, out);
             let f_off = field
                 .and_then(|fid| {
-                    cur_ty.and_then(|tid| resolve_field_in_layout(ctx.layouts, tid, None, fid))
+                    cur_ty.and_then(|tid| resolve_field_in_layout(context.layouts, tid, None, fid))
                 })
-                .map_or(0, |(off, _, _)| off);
+                .map_or(0, |(offset, _, _)| offset);
             let total_off = base_off + f_off;
             if total_off > 0 {
-                emit_addr_const(total_off, ctx.is_memory64, out);
-                emit_addr_add(ctx.is_memory64, out);
+                emit_addr_const(total_off, context.is_memory64, out);
+                emit_addr_add(context.is_memory64, out);
             }
-            let (soff, _, _) = ctx.resolve_projection_addr(value.place, &value.path, out);
+            let (soff, _, _) = context.resolve_projection_addr(value.place, &value.path, out);
             if soff > 0 {
-                emit_addr_const(soff, ctx.is_memory64, out);
-                emit_addr_add(ctx.is_memory64, out);
+                emit_addr_const(soff, context.is_memory64, out);
+                emit_addr_add(context.is_memory64, out);
             }
-            emit_memory_copy_const_len(sz, ctx.is_memory64, out);
+            emit_memory_copy_const_len(byte_size, context.is_memory64, out);
         }
         AbstractOperation::StructuralCaseMembership {
             result,
@@ -787,17 +839,19 @@ pub(in crate::wasm::lower) fn lower_operation(
             case,
             ..
         } => {
-            let dst = ctx.bind_value(result.value, ValType::I32);
-            ctx.value_scalars.insert(result.value, result.scalar_type);
-            let (off, cur_ty, _) = ctx.resolve_projection_addr(*source, path, out);
-            if off > 0 {
-                emit_addr_const(off, ctx.is_memory64, out);
-                emit_addr_add(ctx.is_memory64, out);
+            let destination = context.bind_value(result.value, ValType::I32);
+            context
+                .value_scalars
+                .insert(result.value, result.scalar_type);
+            let (field_offset, cur_ty, _) = context.resolve_projection_addr(*source, path, out);
+            if field_offset > 0 {
+                emit_addr_const(field_offset, context.is_memory64, out);
+                emit_addr_add(context.is_memory64, out);
             }
-            out.push(Instruction::LocalSet(ctx.tmp_addr_a));
+            out.push(Instruction::LocalSet(context.tmp_addr_a));
             if let Some(tid) = cur_ty {
                 if let Some(tag_cases) =
-                    emit_read_sum_tag_i32(ctx.layouts, tid, ctx.tmp_addr_a, out)
+                    emit_read_sum_tag_i32(context.layouts, tid, context.tmp_addr_a, out)
                 {
                     let expected_tag = tag_cases
                         .iter()
@@ -812,7 +866,7 @@ pub(in crate::wasm::lower) fn lower_operation(
             } else {
                 out.push(Instruction::I32Const(0));
             }
-            out.push(Instruction::LocalSet(dst));
+            out.push(Instruction::LocalSet(destination));
         }
         AbstractOperation::EstablishElementView {
             result,
@@ -822,12 +876,14 @@ pub(in crate::wasm::lower) fn lower_operation(
             region,
             ..
         } => {
-            ctx.place_types.insert(result.place, result.structural_type);
-            let elem_stride = ctx
+            context
+                .place_types
+                .insert(result.place, result.structural_type);
+            let elem_stride = context
                 .layouts
                 .get(*element)
-                .map_or(ctx.layouts.pointer_size, |l| {
-                    crate::wasm::memory::align_up(l.size, l.align.max(1))
+                .map_or(context.layouts.pointer_size, |layout| {
+                    crate::wasm::memory::align_up(layout.size, layout.align.max(1))
                 });
             let (backing_path, fixed_range) = match source.path.split_last() {
                 Some((StructuralPathSegment::FixedRange { start, end }, backing)) => {
@@ -836,29 +892,29 @@ pub(in crate::wasm::lower) fn lower_operation(
                 _ => (source.path.as_slice(), None),
             };
             let (mut soff, cur_ty, _) =
-                ctx.resolve_projection_addr(source.place, backing_path, out);
+                context.resolve_projection_addr(source.place, backing_path, out);
             if soff > 0 {
-                emit_addr_const(soff, ctx.is_memory64, out);
-                emit_addr_add(ctx.is_memory64, out);
+                emit_addr_const(soff, context.is_memory64, out);
+                emit_addr_add(context.is_memory64, out);
                 soff = 0;
             }
-            out.push(Instruction::LocalSet(ctx.tmp_addr_a));
+            out.push(Instruction::LocalSet(context.tmp_addr_a));
 
             let mut decl_shape = cur_ty.and_then(|tid| {
-                terminal_psi::find_structural_type(&ctx.body_plan.structural_types, tid)
-                    .map(|t| &t.shape)
+                terminal_psi::find_structural_type(&context.body_plan.structural_types, tid)
+                    .map(|decl| &decl.shape)
             });
             if let Some(terminal_psi::StructuralTypeShape::Reference { referent, .. }) = decl_shape
             {
                 let referent_id = *referent;
-                out.push(Instruction::LocalGet(ctx.tmp_addr_a));
-                emit_addr_load(0, ctx.is_memory64, out);
-                out.push(Instruction::LocalSet(ctx.tmp_addr_a));
+                out.push(Instruction::LocalGet(context.tmp_addr_a));
+                emit_addr_load(0, context.is_memory64, out);
+                out.push(Instruction::LocalSet(context.tmp_addr_a));
                 decl_shape = terminal_psi::find_structural_type(
-                    &ctx.body_plan.structural_types,
+                    &context.body_plan.structural_types,
                     referent_id,
                 )
-                .map(|t| &t.shape);
+                .map(|decl| &decl.shape);
             }
 
             let fixed_len = match decl_shape {
@@ -886,25 +942,29 @@ pub(in crate::wasm::lower) fn lower_operation(
             );
 
             if is_view_descriptor {
-                out.push(Instruction::LocalGet(ctx.tmp_addr_a));
-                emit_addr_load(soff, ctx.is_memory64, out);
-                out.push(Instruction::LocalSet(ctx.tmp_addr_b)); // ptr
+                out.push(Instruction::LocalGet(context.tmp_addr_a));
+                emit_addr_load(soff, context.is_memory64, out);
+                out.push(Instruction::LocalSet(context.tmp_addr_b)); // ptr
             } else if is_bounded_owned {
-                out.push(Instruction::LocalGet(ctx.tmp_addr_a));
-                emit_addr_const(soff + ctx.layouts.pointer_size, ctx.is_memory64, out);
-                emit_addr_add(ctx.is_memory64, out);
-                out.push(Instruction::LocalSet(ctx.tmp_addr_b));
+                out.push(Instruction::LocalGet(context.tmp_addr_a));
+                emit_addr_const(
+                    soff + context.layouts.pointer_size,
+                    context.is_memory64,
+                    out,
+                );
+                emit_addr_add(context.is_memory64, out);
+                out.push(Instruction::LocalSet(context.tmp_addr_b));
             } else {
-                out.push(Instruction::LocalGet(ctx.tmp_addr_a));
-                out.push(Instruction::LocalSet(ctx.tmp_addr_b)); // ptr is storage address directly
+                out.push(Instruction::LocalGet(context.tmp_addr_a));
+                out.push(Instruction::LocalSet(context.tmp_addr_b)); // ptr is storage address directly
             }
 
-            let len_tmp = ctx.alloc_local(ctx.addr_ty);
+            let len_tmp = context.alloc_local(context.addr_ty);
             match (region, fixed_range) {
                 (ElementViewRegion::WholeCollection, Some((start, end))) => {
                     if start > end {
                         out.push(Instruction::Unreachable);
-                        emit_addr_const(0, ctx.is_memory64, out);
+                        emit_addr_const(0, context.is_memory64, out);
                         out.push(Instruction::LocalSet(len_tmp));
                     } else {
                         if let Some(arr_len) = fixed_len {
@@ -912,18 +972,22 @@ pub(in crate::wasm::lower) fn lower_operation(
                                 out.push(Instruction::Unreachable);
                             }
                         } else if is_view_descriptor {
-                            out.push(Instruction::LocalGet(ctx.tmp_addr_a));
-                            emit_addr_load(soff + ctx.layouts.pointer_size, ctx.is_memory64, out);
-                            if !ctx.is_memory64 {
+                            out.push(Instruction::LocalGet(context.tmp_addr_a));
+                            emit_addr_load(
+                                soff + context.layouts.pointer_size,
+                                context.is_memory64,
+                                out,
+                            );
+                            if !context.is_memory64 {
                                 out.push(Instruction::I64ExtendI32U);
                             }
                             out.push(Instruction::I64Const(end as i64));
                             out.push(Instruction::I64LtU);
                             emit_trap_if_true(out);
                         } else if is_bounded_owned {
-                            out.push(Instruction::LocalGet(ctx.tmp_addr_a));
-                            emit_addr_load(soff, ctx.is_memory64, out);
-                            if !ctx.is_memory64 {
+                            out.push(Instruction::LocalGet(context.tmp_addr_a));
+                            emit_addr_load(soff, context.is_memory64, out);
+                            if !context.is_memory64 {
                                 out.push(Instruction::I64ExtendI32U);
                             }
                             out.push(Instruction::I64Const(end as i64));
@@ -931,71 +995,82 @@ pub(in crate::wasm::lower) fn lower_operation(
                             emit_trap_if_true(out);
                         }
                         if start > 0 {
-                            out.push(Instruction::LocalGet(ctx.tmp_addr_b));
+                            out.push(Instruction::LocalGet(context.tmp_addr_b));
                             emit_addr_const(
                                 start.saturating_mul(elem_stride),
-                                ctx.is_memory64,
+                                context.is_memory64,
                                 out,
                             );
-                            emit_addr_add(ctx.is_memory64, out);
-                            out.push(Instruction::LocalSet(ctx.tmp_addr_b));
+                            emit_addr_add(context.is_memory64, out);
+                            out.push(Instruction::LocalSet(context.tmp_addr_b));
                         }
-                        emit_addr_const(end - start, ctx.is_memory64, out);
+                        emit_addr_const(end - start, context.is_memory64, out);
                         out.push(Instruction::LocalSet(len_tmp));
                     }
                 }
                 (ElementViewRegion::WholeCollection, None) => {
                     if let Some(arr_len) = fixed_len {
-                        emit_addr_const(arr_len, ctx.is_memory64, out);
+                        emit_addr_const(arr_len, context.is_memory64, out);
                     } else if is_bounded_owned {
-                        out.push(Instruction::LocalGet(ctx.tmp_addr_a));
-                        emit_addr_load(soff, ctx.is_memory64, out);
+                        out.push(Instruction::LocalGet(context.tmp_addr_a));
+                        emit_addr_load(soff, context.is_memory64, out);
                     } else {
-                        out.push(Instruction::LocalGet(ctx.tmp_addr_a));
-                        emit_addr_load(soff + ctx.layouts.pointer_size, ctx.is_memory64, out);
+                        out.push(Instruction::LocalGet(context.tmp_addr_a));
+                        emit_addr_load(
+                            soff + context.layouts.pointer_size,
+                            context.is_memory64,
+                            out,
+                        );
                     }
                     out.push(Instruction::LocalSet(len_tmp));
                 }
                 (ElementViewRegion::WholeRepresentation { source_length, .. }, _) => {
-                    ctx.push_value_as_addr(*source_length, out);
-                    emit_stride_div_u(elem_stride.max(1), ctx.is_memory64, out);
+                    context.push_value_as_addr(*source_length, out);
+                    emit_stride_div_u(elem_stride.max(1), context.is_memory64, out);
                     out.push(Instruction::LocalSet(len_tmp));
                 }
                 (ElementViewRegion::RepresentationBytes { start, end, .. }, _) => {
-                    out.push(Instruction::LocalGet(ctx.tmp_addr_b));
-                    ctx.push_value_as_addr(*start, out);
-                    emit_addr_add(ctx.is_memory64, out);
-                    out.push(Instruction::LocalSet(ctx.tmp_addr_b));
+                    out.push(Instruction::LocalGet(context.tmp_addr_b));
+                    context.push_value_as_addr(*start, out);
+                    emit_addr_add(context.is_memory64, out);
+                    out.push(Instruction::LocalSet(context.tmp_addr_b));
 
-                    ctx.push_value_as_i64(*end, out);
-                    ctx.push_value_as_i64(*start, out);
+                    context.push_value_as_i64(*end, out);
+                    context.push_value_as_i64(*start, out);
                     out.push(Instruction::I64Sub);
                     crate::wasm::memory64::emit_checked_u64_to_addr(
-                        ctx.is_memory64,
-                        ctx.tmp_i64_b,
+                        context.is_memory64,
+                        context.tmp_i64_b,
                         out,
                     );
-                    emit_stride_div_u(elem_stride.max(1), ctx.is_memory64, out);
+                    emit_stride_div_u(elem_stride.max(1), context.is_memory64, out);
                     out.push(Instruction::LocalSet(len_tmp));
                 }
             }
-            ctx.record_place_ptr(*destination, out);
-            out.push(Instruction::LocalGet(ctx.tmp_addr_b));
-            emit_addr_store(0, ctx.is_memory64, out);
-            ctx.record_place_ptr(*destination, out);
+            context.record_place_ptr(*destination, out);
+            out.push(Instruction::LocalGet(context.tmp_addr_b));
+            emit_addr_store(0, context.is_memory64, out);
+            context.record_place_ptr(*destination, out);
             out.push(Instruction::LocalGet(len_tmp));
-            emit_addr_store(ctx.layouts.pointer_size, ctx.is_memory64, out);
+            emit_addr_store(context.layouts.pointer_size, context.is_memory64, out);
         }
         AbstractOperation::ElementViewLength { result, source, .. } => {
-            let dst_vt = scalar_to_val_type(result.scalar_type, ctx.is_memory64);
-            let dst = ctx.bind_value(result.value, dst_vt);
-            ctx.value_scalars.insert(result.value, result.scalar_type);
-            let (off, _, _) = ctx.resolve_projection_addr(source.place, &source.path, out);
-            emit_addr_load(off + ctx.layouts.pointer_size, ctx.is_memory64, out);
-            if !ctx.is_memory64 && dst_vt == ValType::I64 {
+            let dst_vt = scalar_to_val_type(result.scalar_type, context.is_memory64);
+            let destination = context.bind_value(result.value, dst_vt);
+            context
+                .value_scalars
+                .insert(result.value, result.scalar_type);
+            let (field_offset, _, _) =
+                context.resolve_projection_addr(source.place, &source.path, out);
+            emit_addr_load(
+                field_offset + context.layouts.pointer_size,
+                context.is_memory64,
+                out,
+            );
+            if !context.is_memory64 && dst_vt == ValType::I64 {
                 out.push(Instruction::I64ExtendI32U);
             }
-            out.push(Instruction::LocalSet(dst));
+            out.push(Instruction::LocalSet(destination));
         }
         AbstractOperation::ElementViewRead {
             result,
@@ -1005,30 +1080,33 @@ pub(in crate::wasm::lower) fn lower_operation(
             path,
             ..
         } => {
-            let vt = scalar_to_val_type(result.scalar_type, ctx.is_memory64);
-            let dst = ctx.bind_value(result.value, vt);
-            ctx.value_scalars.insert(result.value, result.scalar_type);
-            ctx.push_value_as_i64(*index, out);
-            ctx.push_value_as_i64(*length, out);
+            let vt = scalar_to_val_type(result.scalar_type, context.is_memory64);
+            let destination = context.bind_value(result.value, vt);
+            context
+                .value_scalars
+                .insert(result.value, result.scalar_type);
+            context.push_value_as_i64(*index, out);
+            context.push_value_as_i64(*length, out);
             out.push(Instruction::I64GeU);
             emit_trap_if_true(out);
 
-            let (off, view_ty, _) = ctx.resolve_projection_addr(source.place, &source.path, out);
-            emit_addr_load(off, ctx.is_memory64, out);
+            let (field_offset, view_ty, _) =
+                context.resolve_projection_addr(source.place, &source.path, out);
+            emit_addr_load(field_offset, context.is_memory64, out);
             let (elem_stride, elem_ty, elem_scalar) =
-                ctx.resolve_element_indexing(view_ty).map_or_else(
+                context.resolve_element_indexing(view_ty).map_or_else(
                     || {
-                        let (elem_sz, _) = ctx.layouts.scalar_size_align(result.scalar_type);
+                        let (elem_sz, _) = context.layouts.scalar_size_align(result.scalar_type);
                         (elem_sz.max(1), None, Some(result.scalar_type))
                     },
                     |(stride, ety, esc, _, _)| (stride.max(1), ety, esc),
                 );
-            ctx.push_value_as_addr(*index, out);
-            emit_stride_mul(elem_stride, ctx.is_memory64, out);
-            emit_addr_add(ctx.is_memory64, out);
-            let (field_off, _, _) = ctx.resolve_path_from(elem_ty, elem_scalar, path, out);
-            emit_scalar_load(result.scalar_type, field_off, ctx.is_memory64, out);
-            out.push(Instruction::LocalSet(dst));
+            context.push_value_as_addr(*index, out);
+            emit_stride_mul(elem_stride, context.is_memory64, out);
+            emit_addr_add(context.is_memory64, out);
+            let (field_off, _, _) = context.resolve_path_from(elem_ty, elem_scalar, path, out);
+            emit_scalar_load(result.scalar_type, field_off, context.is_memory64, out);
+            out.push(Instruction::LocalSet(destination));
         }
         AbstractOperation::ElementViewWrite {
             destination,
@@ -1038,35 +1116,35 @@ pub(in crate::wasm::lower) fn lower_operation(
             path,
             ..
         } => {
-            let sc = ctx
+            let sc = context
                 .value_scalars
                 .get(value)
                 .copied()
                 .unwrap_or(ScalarType::Boolean);
-            let vt = scalar_to_val_type(sc, ctx.is_memory64);
-            let vloc = ctx.get_value_local(*value, vt);
-            ctx.push_value_as_i64(*index, out);
-            ctx.push_value_as_i64(*length, out);
+            let vt = scalar_to_val_type(sc, context.is_memory64);
+            let vloc = context.get_value_local(*value, vt);
+            context.push_value_as_i64(*index, out);
+            context.push_value_as_i64(*length, out);
             out.push(Instruction::I64GeU);
             emit_trap_if_true(out);
 
-            let (off, view_ty, _) =
-                ctx.resolve_projection_addr(destination.place, &destination.path, out);
-            emit_addr_load(off, ctx.is_memory64, out);
+            let (field_offset, view_ty, _) =
+                context.resolve_projection_addr(destination.place, &destination.path, out);
+            emit_addr_load(field_offset, context.is_memory64, out);
             let (elem_stride, elem_ty, elem_scalar) =
-                ctx.resolve_element_indexing(view_ty).map_or_else(
+                context.resolve_element_indexing(view_ty).map_or_else(
                     || {
-                        let (elem_sz, _) = ctx.layouts.scalar_size_align(sc);
+                        let (elem_sz, _) = context.layouts.scalar_size_align(sc);
                         (elem_sz.max(1), None, Some(sc))
                     },
                     |(stride, ety, esc, _, _)| (stride.max(1), ety, esc),
                 );
-            ctx.push_value_as_addr(*index, out);
-            emit_stride_mul(elem_stride, ctx.is_memory64, out);
-            emit_addr_add(ctx.is_memory64, out);
-            let (field_off, _, _) = ctx.resolve_path_from(elem_ty, elem_scalar, path, out);
+            context.push_value_as_addr(*index, out);
+            emit_stride_mul(elem_stride, context.is_memory64, out);
+            emit_addr_add(context.is_memory64, out);
+            let (field_off, _, _) = context.resolve_path_from(elem_ty, elem_scalar, path, out);
             out.push(Instruction::LocalGet(vloc));
-            emit_scalar_store(sc, field_off, ctx.is_memory64, out);
+            emit_scalar_store(sc, field_off, context.is_memory64, out);
         }
         AbstractOperation::ByteSequenceWrite {
             destination,
@@ -1075,17 +1153,17 @@ pub(in crate::wasm::lower) fn lower_operation(
             length,
             ..
         } => {
-            let val_loc = ctx.get_value_local(*value, ValType::I32);
-            ctx.push_value_as_i64(*index, out);
-            ctx.push_value_as_i64(*length, out);
+            let val_loc = context.get_value_local(*value, ValType::I32);
+            context.push_value_as_i64(*index, out);
+            context.push_value_as_i64(*length, out);
             out.push(Instruction::I64GeU);
             emit_trap_if_true(out);
 
-            let (off, _, _) =
-                ctx.resolve_projection_addr(destination.place, &destination.path, out);
-            emit_addr_load(off, ctx.is_memory64, out);
-            ctx.push_value_as_addr(*index, out);
-            emit_addr_add(ctx.is_memory64, out);
+            let (field_offset, _, _) =
+                context.resolve_projection_addr(destination.place, &destination.path, out);
+            emit_addr_load(field_offset, context.is_memory64, out);
+            context.push_value_as_addr(*index, out);
+            emit_addr_add(context.is_memory64, out);
             out.push(Instruction::LocalGet(val_loc));
             out.push(Instruction::I32Store8(MemArg {
                 align: 0,
@@ -1100,34 +1178,41 @@ pub(in crate::wasm::lower) fn lower_operation(
             length,
             ..
         } => {
-            ctx.place_types.insert(result.place, result.structural_type);
-            ctx.push_value_as_i64(*end, out);
-            ctx.push_value_as_i64(*length, out);
+            context
+                .place_types
+                .insert(result.place, result.structural_type);
+            context.push_value_as_i64(*end, out);
+            context.push_value_as_i64(*length, out);
             out.push(Instruction::I64GtU);
-            ctx.push_value_as_i64(*start, out);
-            ctx.push_value_as_i64(*end, out);
+            context.push_value_as_i64(*start, out);
+            context.push_value_as_i64(*end, out);
             out.push(Instruction::I64GtU);
             out.push(Instruction::I32Or);
             emit_trap_if_true(out);
 
-            let (off, _, _) = ctx.resolve_projection_addr(source.place, &source.path, out);
-            emit_addr_load(off, ctx.is_memory64, out);
-            ctx.push_value_as_addr(*start, out);
-            emit_addr_add(ctx.is_memory64, out);
-            out.push(Instruction::LocalSet(ctx.tmp_addr_a));
+            let (field_offset, _, _) =
+                context.resolve_projection_addr(source.place, &source.path, out);
+            emit_addr_load(field_offset, context.is_memory64, out);
+            context.push_value_as_addr(*start, out);
+            emit_addr_add(context.is_memory64, out);
+            out.push(Instruction::LocalSet(context.tmp_addr_a));
 
-            ctx.push_value_as_i64(*end, out);
-            ctx.push_value_as_i64(*start, out);
+            context.push_value_as_i64(*end, out);
+            context.push_value_as_i64(*start, out);
             out.push(Instruction::I64Sub);
-            crate::wasm::memory64::emit_checked_u64_to_addr(ctx.is_memory64, ctx.tmp_i64_b, out);
-            out.push(Instruction::LocalSet(ctx.tmp_addr_b));
+            crate::wasm::memory64::emit_checked_u64_to_addr(
+                context.is_memory64,
+                context.tmp_i64_b,
+                out,
+            );
+            out.push(Instruction::LocalSet(context.tmp_addr_b));
 
-            ctx.record_place_ptr(result.place, out);
-            out.push(Instruction::LocalGet(ctx.tmp_addr_a));
-            emit_addr_store(0, ctx.is_memory64, out);
-            ctx.record_place_ptr(result.place, out);
-            out.push(Instruction::LocalGet(ctx.tmp_addr_b));
-            emit_addr_store(ctx.layouts.pointer_size, ctx.is_memory64, out);
+            context.record_place_ptr(result.place, out);
+            out.push(Instruction::LocalGet(context.tmp_addr_a));
+            emit_addr_store(0, context.is_memory64, out);
+            context.record_place_ptr(result.place, out);
+            out.push(Instruction::LocalGet(context.tmp_addr_b));
+            emit_addr_store(context.layouts.pointer_size, context.is_memory64, out);
         }
         AbstractOperation::ElementViewSubslice {
             result,
@@ -1137,39 +1222,48 @@ pub(in crate::wasm::lower) fn lower_operation(
             length,
             ..
         } => {
-            ctx.place_types.insert(result.place, result.structural_type);
-            let stride = ctx
+            context
+                .place_types
+                .insert(result.place, result.structural_type);
+            let stride = context
                 .resolve_element_indexing(Some(result.structural_type))
-                .map_or(ctx.layouts.pointer_size, |(s, _, _, _, _)| s.max(1));
+                .map_or(context.layouts.pointer_size, |(stride, _, _, _, _)| {
+                    stride.max(1)
+                });
 
-            ctx.push_value_as_i64(*end, out);
-            ctx.push_value_as_i64(*length, out);
+            context.push_value_as_i64(*end, out);
+            context.push_value_as_i64(*length, out);
             out.push(Instruction::I64GtU);
-            ctx.push_value_as_i64(*start, out);
-            ctx.push_value_as_i64(*end, out);
+            context.push_value_as_i64(*start, out);
+            context.push_value_as_i64(*end, out);
             out.push(Instruction::I64GtU);
             out.push(Instruction::I32Or);
             emit_trap_if_true(out);
 
-            let (off, _, _) = ctx.resolve_projection_addr(source.place, &source.path, out);
-            emit_addr_load(off, ctx.is_memory64, out);
-            ctx.push_value_as_addr(*start, out);
-            emit_stride_mul(stride, ctx.is_memory64, out);
-            emit_addr_add(ctx.is_memory64, out);
-            out.push(Instruction::LocalSet(ctx.tmp_addr_a));
+            let (field_offset, _, _) =
+                context.resolve_projection_addr(source.place, &source.path, out);
+            emit_addr_load(field_offset, context.is_memory64, out);
+            context.push_value_as_addr(*start, out);
+            emit_stride_mul(stride, context.is_memory64, out);
+            emit_addr_add(context.is_memory64, out);
+            out.push(Instruction::LocalSet(context.tmp_addr_a));
 
-            ctx.push_value_as_i64(*end, out);
-            ctx.push_value_as_i64(*start, out);
+            context.push_value_as_i64(*end, out);
+            context.push_value_as_i64(*start, out);
             out.push(Instruction::I64Sub);
-            crate::wasm::memory64::emit_checked_u64_to_addr(ctx.is_memory64, ctx.tmp_i64_b, out);
-            out.push(Instruction::LocalSet(ctx.tmp_addr_b));
+            crate::wasm::memory64::emit_checked_u64_to_addr(
+                context.is_memory64,
+                context.tmp_i64_b,
+                out,
+            );
+            out.push(Instruction::LocalSet(context.tmp_addr_b));
 
-            ctx.record_place_ptr(result.place, out);
-            out.push(Instruction::LocalGet(ctx.tmp_addr_a));
-            emit_addr_store(0, ctx.is_memory64, out);
-            ctx.record_place_ptr(result.place, out);
-            out.push(Instruction::LocalGet(ctx.tmp_addr_b));
-            emit_addr_store(ctx.layouts.pointer_size, ctx.is_memory64, out);
+            context.record_place_ptr(result.place, out);
+            out.push(Instruction::LocalGet(context.tmp_addr_a));
+            emit_addr_store(0, context.is_memory64, out);
+            context.record_place_ptr(result.place, out);
+            out.push(Instruction::LocalGet(context.tmp_addr_b));
+            emit_addr_store(context.layouts.pointer_size, context.is_memory64, out);
         }
         AbstractOperation::ScalarRepresentationView {
             result,
@@ -1178,12 +1272,12 @@ pub(in crate::wasm::lower) fn lower_operation(
             operand,
             ..
         } => {
-            let src_vt = scalar_to_val_type(*source_type, ctx.is_memory64);
-            let dst_vt = scalar_to_val_type(*target_type, ctx.is_memory64);
-            let src = ctx.get_value_local(*operand, src_vt);
-            let dst = ctx.bind_value(*result, dst_vt);
-            ctx.value_scalars.insert(*result, *target_type);
-            out.push(Instruction::LocalGet(src));
+            let src_vt = scalar_to_val_type(*source_type, context.is_memory64);
+            let dst_vt = scalar_to_val_type(*target_type, context.is_memory64);
+            let source_local = context.get_value_local(*operand, src_vt);
+            let destination = context.bind_value(*result, dst_vt);
+            context.value_scalars.insert(*result, *target_type);
+            out.push(Instruction::LocalGet(source_local));
             match (src_vt, dst_vt) {
                 (ValType::I32, ValType::F32) => out.push(Instruction::F32ReinterpretI32),
                 (ValType::F32, ValType::I32) => out.push(Instruction::I32ReinterpretF32),
@@ -1193,7 +1287,7 @@ pub(in crate::wasm::lower) fn lower_operation(
                 (ValType::I64, ValType::I32) => out.push(Instruction::I32WrapI64),
                 _ => {}
             }
-            out.push(Instruction::LocalSet(dst));
+            out.push(Instruction::LocalSet(destination));
         }
         AbstractOperation::NearestIeeeFloatFusedMultiplyAdd {
             result,
@@ -1204,26 +1298,26 @@ pub(in crate::wasm::lower) fn lower_operation(
             ..
         } => {
             let sc = ScalarType::IeeeFloat(*format);
-            let vt = scalar_to_val_type(sc, ctx.is_memory64);
-            let l = ctx.get_value_local(*left, vt);
-            let r = ctx.get_value_local(*right, vt);
-            let a = ctx.get_value_local(*addend, vt);
-            let dst = ctx.bind_value(*result, vt);
-            ctx.value_scalars.insert(*result, sc);
+            let vt = scalar_to_val_type(sc, context.is_memory64);
+            let left_local = context.get_value_local(*left, vt);
+            let right_local = context.get_value_local(*right, vt);
+            let addend_local = context.get_value_local(*addend, vt);
+            let destination = context.bind_value(*result, vt);
+            context.value_scalars.insert(*result, sc);
             // `AbstractOperation::NearestIeeeFloatFusedMultiplyAdd` lowers as unfused `mul` + `add`
             // on Wasm because core Wasm has no scalar FMA instruction.
-            out.push(Instruction::LocalGet(l));
-            out.push(Instruction::LocalGet(r));
+            out.push(Instruction::LocalGet(left_local));
+            out.push(Instruction::LocalGet(right_local));
             if *format == IeeeFloatFormat::Binary32 {
                 out.push(Instruction::F32Mul);
-                out.push(Instruction::LocalGet(a));
+                out.push(Instruction::LocalGet(addend_local));
                 out.push(Instruction::F32Add);
             } else {
                 out.push(Instruction::F64Mul);
-                out.push(Instruction::LocalGet(a));
+                out.push(Instruction::LocalGet(addend_local));
                 out.push(Instruction::F64Add);
             }
-            out.push(Instruction::LocalSet(dst));
+            out.push(Instruction::LocalSet(destination));
         }
         AbstractOperation::BorrowAt {
             result,
@@ -1231,66 +1325,74 @@ pub(in crate::wasm::lower) fn lower_operation(
             element_count,
             ..
         } => {
-            ctx.place_types.insert(result.place, result.structural_type);
+            context
+                .place_types
+                .insert(result.place, result.structural_type);
             if let Some(count) = element_count {
-                ctx.push_value_as_i64(*address, out);
+                context.push_value_as_i64(*address, out);
                 crate::wasm::memory64::emit_checked_u64_to_addr(
-                    ctx.is_memory64,
-                    ctx.tmp_i64_b,
+                    context.is_memory64,
+                    context.tmp_i64_b,
                     out,
                 );
-                out.push(Instruction::LocalSet(ctx.tmp_addr_a));
-                ctx.push_value_as_i64(*count, out);
+                out.push(Instruction::LocalSet(context.tmp_addr_a));
+                context.push_value_as_i64(*count, out);
                 crate::wasm::memory64::emit_checked_u64_to_addr(
-                    ctx.is_memory64,
-                    ctx.tmp_i64_b,
+                    context.is_memory64,
+                    context.tmp_i64_b,
                     out,
                 );
-                out.push(Instruction::LocalSet(ctx.tmp_addr_b));
+                out.push(Instruction::LocalSet(context.tmp_addr_b));
 
-                ctx.record_place_ptr(result.place, out);
-                out.push(Instruction::LocalGet(ctx.tmp_addr_a));
-                emit_addr_store(0, ctx.is_memory64, out);
-                ctx.record_place_ptr(result.place, out);
-                out.push(Instruction::LocalGet(ctx.tmp_addr_b));
-                emit_addr_store(ctx.layouts.pointer_size, ctx.is_memory64, out);
+                context.record_place_ptr(result.place, out);
+                out.push(Instruction::LocalGet(context.tmp_addr_a));
+                emit_addr_store(0, context.is_memory64, out);
+                context.record_place_ptr(result.place, out);
+                out.push(Instruction::LocalGet(context.tmp_addr_b));
+                emit_addr_store(context.layouts.pointer_size, context.is_memory64, out);
                 return Ok(());
             }
-            let addr_loc = ctx.ensure_value_as_type(*address, ctx.addr_ty, out);
-            ctx.record_place_ptr(result.place, out);
+            let addr_loc = context.ensure_value_as_type(*address, context.addr_ty, out);
+            context.record_place_ptr(result.place, out);
             out.push(Instruction::LocalGet(addr_loc));
             emit_addr_store(
-                u64::from(ctx.layouts.reference_layout.address_byte_offset),
-                ctx.is_memory64,
+                u64::from(context.layouts.reference_layout.address_byte_offset),
+                context.is_memory64,
                 out,
             );
         }
         AbstractOperation::UpgradeMutability { result, source, .. }
         | AbstractOperation::EstablishAccessReference { result, source, .. } => {
-            ctx.place_types.insert(result.place, result.structural_type);
-            ctx.record_place_ptr(result.place, out);
-            let (off, _, _) = ctx.resolve_projection_addr(source.place, &source.path, out);
-            if off > 0 {
-                emit_addr_const(off, ctx.is_memory64, out);
-                emit_addr_add(ctx.is_memory64, out);
+            context
+                .place_types
+                .insert(result.place, result.structural_type);
+            context.record_place_ptr(result.place, out);
+            let (field_offset, _, _) =
+                context.resolve_projection_addr(source.place, &source.path, out);
+            if field_offset > 0 {
+                emit_addr_const(field_offset, context.is_memory64, out);
+                emit_addr_add(context.is_memory64, out);
             }
             emit_memory_copy_const_len(
-                ctx.layouts.reference_layout.byte_size as u64,
-                ctx.is_memory64,
+                context.layouts.reference_layout.byte_size as u64,
+                context.is_memory64,
                 out,
             );
         }
         AbstractOperation::EstablishReference { result, source, .. } => {
-            ctx.place_types.insert(result.place, result.structural_type);
-            ctx.record_place_ptr(result.place, out);
-            let (off, _, _) = ctx.resolve_projection_addr(source.place, &source.path, out);
-            if off > 0 {
-                emit_addr_const(off, ctx.is_memory64, out);
-                emit_addr_add(ctx.is_memory64, out);
+            context
+                .place_types
+                .insert(result.place, result.structural_type);
+            context.record_place_ptr(result.place, out);
+            let (field_offset, _, _) =
+                context.resolve_projection_addr(source.place, &source.path, out);
+            if field_offset > 0 {
+                emit_addr_const(field_offset, context.is_memory64, out);
+                emit_addr_add(context.is_memory64, out);
             }
             emit_addr_store(
-                u64::from(ctx.layouts.reference_layout.address_byte_offset),
-                ctx.is_memory64,
+                u64::from(context.layouts.reference_layout.address_byte_offset),
+                context.is_memory64,
                 out,
             );
         }
@@ -1302,37 +1404,48 @@ pub(in crate::wasm::lower) fn lower_operation(
             ..
         } => match query {
             StorageLocationQuery::Address => {
-                let dst = ctx.bind_value(result.value, ctx.addr_ty);
-                ctx.value_scalars.insert(result.value, result.scalar_type);
-                let (off, _, _) = ctx.resolve_projection_addr(*source, path, out);
-                if off > 0 {
-                    emit_addr_const(off, ctx.is_memory64, out);
-                    emit_addr_add(ctx.is_memory64, out);
+                let destination = context.bind_value(result.value, context.addr_ty);
+                context
+                    .value_scalars
+                    .insert(result.value, result.scalar_type);
+                let (field_offset, _, _) = context.resolve_projection_addr(*source, path, out);
+                if field_offset > 0 {
+                    emit_addr_const(field_offset, context.is_memory64, out);
+                    emit_addr_add(context.is_memory64, out);
                 }
-                out.push(Instruction::LocalSet(dst));
+                out.push(Instruction::LocalSet(destination));
             }
             StorageLocationQuery::Alignment => {
-                let dst = ctx.bind_value(result.value, ValType::I64);
-                ctx.value_scalars.insert(result.value, result.scalar_type);
-                let align = ctx
+                let destination = context.bind_value(result.value, ValType::I64);
+                context
+                    .value_scalars
+                    .insert(result.value, result.scalar_type);
+                let align = context
                     .place_types
                     .get(source)
-                    .and_then(|tid| ctx.layouts.get(*tid))
-                    .map_or(ctx.layouts.pointer_align, |l| l.align.max(1));
+                    .and_then(|tid| context.layouts.get(*tid))
+                    .map_or(context.layouts.pointer_align, |layout| layout.align.max(1));
                 out.push(Instruction::I64Const(align as i64));
-                out.push(Instruction::LocalSet(dst));
+                out.push(Instruction::LocalSet(destination));
             }
         },
         AbstractOperation::ByteSequenceLength { result, source, .. } => {
-            let dst_vt = scalar_to_val_type(result.scalar_type, ctx.is_memory64);
-            let dst = ctx.bind_value(result.value, dst_vt);
-            ctx.value_scalars.insert(result.value, result.scalar_type);
-            let (off, _, _) = ctx.resolve_projection_addr(source.place, &source.path, out);
-            emit_addr_load(off + ctx.layouts.pointer_size, ctx.is_memory64, out);
-            if !ctx.is_memory64 && dst_vt == ValType::I64 {
+            let dst_vt = scalar_to_val_type(result.scalar_type, context.is_memory64);
+            let destination = context.bind_value(result.value, dst_vt);
+            context
+                .value_scalars
+                .insert(result.value, result.scalar_type);
+            let (field_offset, _, _) =
+                context.resolve_projection_addr(source.place, &source.path, out);
+            emit_addr_load(
+                field_offset + context.layouts.pointer_size,
+                context.is_memory64,
+                out,
+            );
+            if !context.is_memory64 && dst_vt == ValType::I64 {
                 out.push(Instruction::I64ExtendI32U);
             }
-            out.push(Instruction::LocalSet(dst));
+            out.push(Instruction::LocalSet(destination));
         }
         AbstractOperation::ByteSequenceRead {
             result,
@@ -1341,22 +1454,25 @@ pub(in crate::wasm::lower) fn lower_operation(
             length,
             ..
         } => {
-            let dst = ctx.bind_value(result.value, ValType::I32);
-            ctx.value_scalars.insert(result.value, result.scalar_type);
-            ctx.push_value_as_i64(*index, out);
-            ctx.push_value_as_i64(*length, out);
+            let destination = context.bind_value(result.value, ValType::I32);
+            context
+                .value_scalars
+                .insert(result.value, result.scalar_type);
+            context.push_value_as_i64(*index, out);
+            context.push_value_as_i64(*length, out);
             out.push(Instruction::I64GeU);
             emit_trap_if_true(out);
 
-            let (off, _, _) = ctx.resolve_projection_addr(source.place, &source.path, out);
-            emit_addr_load(off, ctx.is_memory64, out);
-            ctx.push_value_as_addr(*index, out);
-            emit_addr_add(ctx.is_memory64, out);
+            let (field_offset, _, _) =
+                context.resolve_projection_addr(source.place, &source.path, out);
+            emit_addr_load(field_offset, context.is_memory64, out);
+            context.push_value_as_addr(*index, out);
+            emit_addr_add(context.is_memory64, out);
             out.push(Instruction::I32Load8U(MemArg {
                 align: 0,
                 offset: 0,
             }));
-            out.push(Instruction::LocalSet(dst));
+            out.push(Instruction::LocalSet(destination));
         }
         AbstractOperation::Call {
             callee,
@@ -1365,22 +1481,22 @@ pub(in crate::wasm::lower) fn lower_operation(
             scalar_type,
             ..
         } => {
-            let fn_metas = ctx.fn_metas;
+            let fn_metas = context.fn_metas;
             if let Some(callee_meta) = fn_metas.get(callee) {
-                for (i, &arg_v) in arguments.iter().enumerate() {
+                for (arg_index, &arg_v) in arguments.iter().enumerate() {
                     let arg_vt = callee_meta
                         .sig
                         .params
-                        .get(i)
+                        .get(arg_index)
                         .copied()
                         .unwrap_or(ValType::I32);
-                    ctx.push_arg_as_type(arg_v, arg_vt, out);
+                    context.push_arg_as_type(arg_v, arg_vt, out);
                 }
                 out.push(Instruction::Call(callee_meta.wasm_func_idx));
-                let res_vt = scalar_to_val_type(*scalar_type, ctx.is_memory64);
-                let dst = ctx.bind_value(*result, res_vt);
-                ctx.value_scalars.insert(*result, *scalar_type);
-                out.push(Instruction::LocalSet(dst));
+                let res_vt = scalar_to_val_type(*scalar_type, context.is_memory64);
+                let destination = context.bind_value(*result, res_vt);
+                context.value_scalars.insert(*result, *scalar_type);
+                out.push(Instruction::LocalSet(destination));
             }
         }
         AbstractOperation::CallStructural {
@@ -1391,37 +1507,40 @@ pub(in crate::wasm::lower) fn lower_operation(
             ..
         } => match callee {
             AbstractCallTarget::Machine(mid) => {
-                let fn_metas = ctx.fn_metas;
+                let fn_metas = context.fn_metas;
                 if let Some(callee_meta) = fn_metas.get(mid) {
-                    for (i, &arg_v) in arguments.iter().enumerate() {
+                    for (arg_index, &arg_v) in arguments.iter().enumerate() {
                         let vt = callee_meta
                             .sig
                             .params
-                            .get(i)
+                            .get(arg_index)
                             .copied()
                             .unwrap_or(ValType::I32);
-                        ctx.push_arg_as_type(arg_v, vt, out);
+                        context.push_arg_as_type(arg_v, vt, out);
                     }
                     for sa in structural_arguments {
-                        let (off, _, _) = ctx.resolve_projection_addr(sa.place, &sa.path, out);
-                        if off > 0 {
-                            emit_addr_const(off, ctx.is_memory64, out);
-                            emit_addr_add(ctx.is_memory64, out);
+                        let (field_offset, _, _) =
+                            context.resolve_projection_addr(sa.place, &sa.path, out);
+                        if field_offset > 0 {
+                            emit_addr_const(field_offset, context.is_memory64, out);
+                            emit_addr_add(context.is_memory64, out);
                         }
                     }
                     if callee_meta.sret_size.is_some()
                         && let AbstractStructuralCallResult::Structural { result: sret, .. } =
                             result
                     {
-                        ctx.place_types.insert(sret.place, sret.structural_type);
-                        ctx.record_place_ptr(sret.place, out);
+                        context.place_types.insert(sret.place, sret.structural_type);
+                        context.record_place_ptr(sret.place, out);
                     }
                     out.push(Instruction::Call(callee_meta.wasm_func_idx));
-                    if let AbstractStructuralCallResult::Scalar(res) = result {
-                        let vt = scalar_to_val_type(res.scalar_type, ctx.is_memory64);
-                        let dst = ctx.bind_value(res.value, vt);
-                        ctx.value_scalars.insert(res.value, res.scalar_type);
-                        out.push(Instruction::LocalSet(dst));
+                    if let AbstractStructuralCallResult::Scalar(scalar_result) = result {
+                        let vt = scalar_to_val_type(scalar_result.scalar_type, context.is_memory64);
+                        let destination = context.bind_value(scalar_result.value, vt);
+                        context
+                            .value_scalars
+                            .insert(scalar_result.value, scalar_result.scalar_type);
+                        out.push(Instruction::LocalSet(destination));
                     } else {
                         for _ in 0..callee_meta.sig.results.len() {
                             out.push(Instruction::Drop);
@@ -1432,7 +1551,7 @@ pub(in crate::wasm::lower) fn lower_operation(
             AbstractCallTarget::Callable {
                 callee: desc_val, ..
             } => {
-                let desc_loc = ctx.get_value_local(*desc_val, ValType::I32);
+                let desc_loc = context.get_value_local(*desc_val, ValType::I32);
                 let has_structural_result =
                     matches!(result, AbstractStructuralCallResult::Structural { .. });
                 let mut p_types: Vec<ValType> = Vec::with_capacity(
@@ -1440,48 +1559,52 @@ pub(in crate::wasm::lower) fn lower_operation(
                         + structural_arguments.len()
                         + usize::from(has_structural_result),
                 );
-                for v in arguments {
+                for arg_value in arguments {
                     p_types.push(
-                        ctx.value_scalars
-                            .get(v)
-                            .map_or(ValType::I32, |s| scalar_to_val_type(*s, ctx.is_memory64)),
+                        context
+                            .value_scalars
+                            .get(arg_value)
+                            .map_or(ValType::I32, |scalar| {
+                                scalar_to_val_type(*scalar, context.is_memory64)
+                            }),
                     );
                 }
                 for _ in structural_arguments {
-                    p_types.push(ctx.addr_ty);
+                    p_types.push(context.addr_ty);
                 }
                 if has_structural_result {
-                    p_types.push(ctx.addr_ty);
+                    p_types.push(context.addr_ty);
                 }
                 let scalar_result_vt = match result {
                     AbstractStructuralCallResult::Scalar(s) => {
-                        Some(scalar_to_val_type(s.scalar_type, ctx.is_memory64))
+                        Some(scalar_to_val_type(s.scalar_type, context.is_memory64))
                     }
                     AbstractStructuralCallResult::Unit
                     | AbstractStructuralCallResult::Structural { .. } => None,
                 };
-                for (i, &arg_v) in arguments.iter().enumerate() {
+                for (arg_index, &arg_v) in arguments.iter().enumerate() {
                     out.push(Instruction::LocalGet(
-                        ctx.get_value_local(arg_v, p_types[i]),
+                        context.get_value_local(arg_v, p_types[arg_index]),
                     ));
                 }
                 let type_idx = intern_type_vec(
-                    ctx.types,
+                    context.types,
                     FuncType {
                         params: p_types,
                         results: scalar_result_vt.into_iter().collect(),
                     },
                 );
                 for sa in structural_arguments {
-                    let (off, _, _) = ctx.resolve_projection_addr(sa.place, &sa.path, out);
-                    if off > 0 {
-                        emit_addr_const(off, ctx.is_memory64, out);
-                        emit_addr_add(ctx.is_memory64, out);
+                    let (field_offset, _, _) =
+                        context.resolve_projection_addr(sa.place, &sa.path, out);
+                    if field_offset > 0 {
+                        emit_addr_const(field_offset, context.is_memory64, out);
+                        emit_addr_add(context.is_memory64, out);
                     }
                 }
                 if let AbstractStructuralCallResult::Structural { result: sret, .. } = result {
-                    ctx.place_types.insert(sret.place, sret.structural_type);
-                    ctx.record_place_ptr(sret.place, out);
+                    context.place_types.insert(sret.place, sret.structural_type);
+                    context.record_place_ptr(sret.place, out);
                 }
                 out.push(Instruction::LocalGet(desc_loc));
                 out.push(Instruction::I32Eqz);
@@ -1491,34 +1614,40 @@ pub(in crate::wasm::lower) fn lower_operation(
                     type_idx,
                     table_idx: 0,
                 });
-                if let (AbstractStructuralCallResult::Scalar(s), Some(result_vt)) =
+                if let (AbstractStructuralCallResult::Scalar(scalar_result), Some(result_vt)) =
                     (result, scalar_result_vt)
                 {
-                    let dst = ctx.bind_value(s.value, result_vt);
-                    ctx.value_scalars.insert(s.value, s.scalar_type);
-                    out.push(Instruction::LocalSet(dst));
+                    let destination = context.bind_value(scalar_result.value, result_vt);
+                    context
+                        .value_scalars
+                        .insert(scalar_result.value, scalar_result.scalar_type);
+                    out.push(Instruction::LocalSet(destination));
                 }
             }
         },
         AbstractOperation::SelectMachine {
             result, descriptor, ..
         } => {
-            let slot = machine_for_descriptor(ctx.body_plan, *descriptor)
-                .and_then(|mid| ctx.table_slots.get(&mid).copied())
+            let slot = machine_for_descriptor(context.body_plan, *descriptor)
+                .and_then(|mid| context.table_slots.get(&mid).copied())
                 .unwrap_or(0);
-            let dst = ctx.bind_value(result.value, ValType::I32);
-            ctx.value_scalars.insert(result.value, result.scalar_type);
+            let destination = context.bind_value(result.value, ValType::I32);
+            context
+                .value_scalars
+                .insert(result.value, result.scalar_type);
             out.push(Instruction::I32Const(slot as i32));
-            out.push(Instruction::LocalSet(dst));
+            out.push(Instruction::LocalSet(destination));
         }
         AbstractOperation::MachineAddress {
             result, machine, ..
         } => {
-            let slot = ctx.table_slots.get(machine).copied().unwrap_or(0);
-            let dst = ctx.bind_value(result.value, ctx.addr_ty);
-            ctx.value_scalars.insert(result.value, result.scalar_type);
-            emit_addr_const(u64::from(slot), ctx.is_memory64, out);
-            out.push(Instruction::LocalSet(dst));
+            let slot = context.table_slots.get(machine).copied().unwrap_or(0);
+            let destination = context.bind_value(result.value, context.addr_ty);
+            context
+                .value_scalars
+                .insert(result.value, result.scalar_type);
+            emit_addr_const(u64::from(slot), context.is_memory64, out);
+            out.push(Instruction::LocalSet(destination));
         }
         AbstractOperation::BoundaryCall {
             psi_operation,
@@ -1534,19 +1663,21 @@ pub(in crate::wasm::lower) fn lower_operation(
                 arguments,
                 structural_arguments,
                 Some(result),
-                ctx,
+                context,
                 out,
             )?;
         }
         AbstractOperation::PrimitiveLocalStore {
             destination, value, ..
         } => {
-            let vt = scalar_to_val_type(value.scalar_type, ctx.is_memory64);
-            let vloc = ctx.get_value_local(value.value, vt);
-            ctx.place_scalars.insert(*destination, value.scalar_type);
-            ctx.record_place_ptr(*destination, out);
+            let vt = scalar_to_val_type(value.scalar_type, context.is_memory64);
+            let vloc = context.get_value_local(value.value, vt);
+            context
+                .place_scalars
+                .insert(*destination, value.scalar_type);
+            context.record_place_ptr(*destination, out);
             out.push(Instruction::LocalGet(vloc));
-            emit_scalar_store(value.scalar_type, 0, ctx.is_memory64, out);
+            emit_scalar_store(value.scalar_type, 0, context.is_memory64, out);
         }
         AbstractOperation::WriteOnlyPrimitiveStore {
             destination,
@@ -1554,12 +1685,12 @@ pub(in crate::wasm::lower) fn lower_operation(
             value,
             ..
         } => {
-            let vt = scalar_to_val_type(value.scalar_type, ctx.is_memory64);
-            let vloc = ctx.get_value_local(value.value, vt);
+            let vt = scalar_to_val_type(value.scalar_type, context.is_memory64);
+            let vloc = context.get_value_local(value.value, vt);
             let dest_place = destination.place();
-            let (off, _, _) = ctx.resolve_projection_addr(dest_place, path, out);
+            let (field_offset, _, _) = context.resolve_projection_addr(dest_place, path, out);
             out.push(Instruction::LocalGet(vloc));
-            emit_scalar_store(value.scalar_type, off, ctx.is_memory64, out);
+            emit_scalar_store(value.scalar_type, field_offset, context.is_memory64, out);
         }
         AbstractOperation::StructuralByteViewFieldStore {
             destination,
@@ -1568,19 +1699,21 @@ pub(in crate::wasm::lower) fn lower_operation(
             source,
             ..
         } => {
-            let (mut off, cur_ty, _) = ctx.resolve_projection_addr(*destination, path, out);
+            let (mut current_offset, cur_ty, _) =
+                context.resolve_projection_addr(*destination, path, out);
             if let Some(fid) = field
                 && let Some(tid) = cur_ty
-                && let Some((foff, _, _)) = resolve_field_in_layout(ctx.layouts, tid, None, *fid)
+                && let Some((foff, _, _)) =
+                    resolve_field_in_layout(context.layouts, tid, None, *fid)
             {
-                off += foff;
+                current_offset += foff;
             }
-            if off > 0 {
-                emit_addr_const(off, ctx.is_memory64, out);
-                emit_addr_add(ctx.is_memory64, out);
+            if current_offset > 0 {
+                emit_addr_const(current_offset, context.is_memory64, out);
+                emit_addr_add(context.is_memory64, out);
             }
-            ctx.record_place_ptr(*source, out);
-            emit_memory_copy_const_len(ctx.layouts.pointer_size * 2, ctx.is_memory64, out);
+            context.record_place_ptr(*source, out);
+            emit_memory_copy_const_len(context.layouts.pointer_size * 2, context.is_memory64, out);
         }
         AbstractOperation::StructuralByteSequenceFieldLength {
             result,
@@ -1589,20 +1722,28 @@ pub(in crate::wasm::lower) fn lower_operation(
             field,
             ..
         } => {
-            let dst_vt = scalar_to_val_type(result.scalar_type, ctx.is_memory64);
-            let dst = ctx.bind_value(result.value, dst_vt);
-            ctx.value_scalars.insert(result.value, result.scalar_type);
-            let (mut off, cur_ty, _) = ctx.resolve_projection_addr(*source, path, out);
+            let dst_vt = scalar_to_val_type(result.scalar_type, context.is_memory64);
+            let destination = context.bind_value(result.value, dst_vt);
+            context
+                .value_scalars
+                .insert(result.value, result.scalar_type);
+            let (mut current_offset, cur_ty, _) =
+                context.resolve_projection_addr(*source, path, out);
             if let Some(tid) = cur_ty
-                && let Some((foff, _, _)) = resolve_field_in_layout(ctx.layouts, tid, None, *field)
+                && let Some((foff, _, _)) =
+                    resolve_field_in_layout(context.layouts, tid, None, *field)
             {
-                off += foff;
+                current_offset += foff;
             }
-            emit_addr_load(off + ctx.layouts.pointer_size, ctx.is_memory64, out);
-            if !ctx.is_memory64 && dst_vt == ValType::I64 {
+            emit_addr_load(
+                current_offset + context.layouts.pointer_size,
+                context.is_memory64,
+                out,
+            );
+            if !context.is_memory64 && dst_vt == ValType::I64 {
                 out.push(Instruction::I64ExtendI32U);
             }
-            out.push(Instruction::LocalSet(dst));
+            out.push(Instruction::LocalSet(destination));
         }
         AbstractOperation::ElementViewFixedArray {
             result,
@@ -1611,18 +1752,21 @@ pub(in crate::wasm::lower) fn lower_operation(
             extent,
             ..
         } => {
-            ctx.place_types.insert(result.place, result.structural_type);
-            ctx.push_value_as_i64(*length, out);
+            context
+                .place_types
+                .insert(result.place, result.structural_type);
+            context.push_value_as_i64(*length, out);
             out.push(Instruction::I64Const(*extent as i64));
             out.push(Instruction::I64Ne);
             emit_trap_if_true(out);
 
-            ctx.record_place_ptr(result.place, out);
-            let (off, _, _) = ctx.resolve_projection_addr(source.place, &source.path, out);
-            emit_addr_load(off, ctx.is_memory64, out);
+            context.record_place_ptr(result.place, out);
+            let (field_offset, _, _) =
+                context.resolve_projection_addr(source.place, &source.path, out);
+            emit_addr_load(field_offset, context.is_memory64, out);
             emit_addr_store(
-                u64::from(ctx.layouts.reference_layout.address_byte_offset),
-                ctx.is_memory64,
+                u64::from(context.layouts.reference_layout.address_byte_offset),
+                context.is_memory64,
                 out,
             );
         }
@@ -1632,12 +1776,16 @@ pub(in crate::wasm::lower) fn lower_operation(
             source,
             ..
         } => {
-            ctx.place_types.insert(result.place, result.structural_type);
-            let src_ptr = ctx.resolve_structural_arg_ptr(source.place, &source.path, out);
-            ctx.record_place_ptr(result.place, out);
-            let dst_ptr = ctx.alloc_local(ctx.addr_ty);
+            context
+                .place_types
+                .insert(result.place, result.structural_type);
+            let src_ptr = context.resolve_structural_arg_ptr(source.place, &source.path, out);
+            context.record_place_ptr(result.place, out);
+            let dst_ptr = context.alloc_local(context.addr_ty);
             out.push(Instruction::LocalSet(dst_ptr));
-            crate::wasm::simd::emit_packed_integer_unary(ctx, *operation, src_ptr, dst_ptr, out);
+            crate::wasm::simd::emit_packed_integer_unary(
+                context, *operation, src_ptr, dst_ptr, out,
+            );
         }
         AbstractOperation::PackedIntegerBinary {
             result,
@@ -1646,14 +1794,16 @@ pub(in crate::wasm::lower) fn lower_operation(
             right,
             ..
         } => {
-            ctx.place_types.insert(result.place, result.structural_type);
-            let left_ptr = ctx.resolve_structural_arg_ptr(left.place, &left.path, out);
-            let right_ptr = ctx.resolve_structural_arg_ptr(right.place, &right.path, out);
-            ctx.record_place_ptr(result.place, out);
-            let dst_ptr = ctx.alloc_local(ctx.addr_ty);
+            context
+                .place_types
+                .insert(result.place, result.structural_type);
+            let left_ptr = context.resolve_structural_arg_ptr(left.place, &left.path, out);
+            let right_ptr = context.resolve_structural_arg_ptr(right.place, &right.path, out);
+            context.record_place_ptr(result.place, out);
+            let dst_ptr = context.alloc_local(context.addr_ty);
             out.push(Instruction::LocalSet(dst_ptr));
             crate::wasm::simd::emit_packed_integer_binary(
-                ctx, *operation, left_ptr, right_ptr, dst_ptr, out,
+                context, *operation, left_ptr, right_ptr, dst_ptr, out,
             );
         }
         AbstractOperation::PackedFloatUnary {
@@ -1673,12 +1823,14 @@ pub(in crate::wasm::lower) fn lower_operation(
                     "packed binary16 conversions are unsupported on Wasm targets",
                 )]);
             }
-            ctx.place_types.insert(result.place, result.structural_type);
-            let src_ptr = ctx.resolve_structural_arg_ptr(source.place, &source.path, out);
-            ctx.record_place_ptr(result.place, out);
-            let dst_ptr = ctx.alloc_local(ctx.addr_ty);
+            context
+                .place_types
+                .insert(result.place, result.structural_type);
+            let src_ptr = context.resolve_structural_arg_ptr(source.place, &source.path, out);
+            context.record_place_ptr(result.place, out);
+            let dst_ptr = context.alloc_local(context.addr_ty);
             out.push(Instruction::LocalSet(dst_ptr));
-            crate::wasm::simd::emit_packed_float_unary(ctx, *operation, src_ptr, dst_ptr, out);
+            crate::wasm::simd::emit_packed_float_unary(context, *operation, src_ptr, dst_ptr, out);
         }
         AbstractOperation::PackedFloatBinary {
             result,
@@ -1687,14 +1839,16 @@ pub(in crate::wasm::lower) fn lower_operation(
             right,
             ..
         } => {
-            ctx.place_types.insert(result.place, result.structural_type);
-            let left_ptr = ctx.resolve_structural_arg_ptr(left.place, &left.path, out);
-            let right_ptr = ctx.resolve_structural_arg_ptr(right.place, &right.path, out);
-            ctx.record_place_ptr(result.place, out);
-            let dst_ptr = ctx.alloc_local(ctx.addr_ty);
+            context
+                .place_types
+                .insert(result.place, result.structural_type);
+            let left_ptr = context.resolve_structural_arg_ptr(left.place, &left.path, out);
+            let right_ptr = context.resolve_structural_arg_ptr(right.place, &right.path, out);
+            context.record_place_ptr(result.place, out);
+            let dst_ptr = context.alloc_local(context.addr_ty);
             out.push(Instruction::LocalSet(dst_ptr));
             crate::wasm::simd::emit_packed_float_binary(
-                ctx, *operation, left_ptr, right_ptr, dst_ptr, out,
+                context, *operation, left_ptr, right_ptr, dst_ptr, out,
             );
         }
         AbstractOperation::PackedIntegerTernary {
@@ -1705,15 +1859,17 @@ pub(in crate::wasm::lower) fn lower_operation(
             c,
             ..
         } => {
-            ctx.place_types.insert(result.place, result.structural_type);
-            let a_ptr = ctx.resolve_structural_arg_ptr(a.place, &a.path, out);
-            let b_ptr = ctx.resolve_structural_arg_ptr(b.place, &b.path, out);
-            let c_ptr = ctx.resolve_structural_arg_ptr(c.place, &c.path, out);
-            ctx.record_place_ptr(result.place, out);
-            let dst_ptr = ctx.alloc_local(ctx.addr_ty);
+            context
+                .place_types
+                .insert(result.place, result.structural_type);
+            let a_ptr = context.resolve_structural_arg_ptr(a.place, &a.path, out);
+            let b_ptr = context.resolve_structural_arg_ptr(b.place, &b.path, out);
+            let c_ptr = context.resolve_structural_arg_ptr(c.place, &c.path, out);
+            context.record_place_ptr(result.place, out);
+            let dst_ptr = context.alloc_local(context.addr_ty);
             out.push(Instruction::LocalSet(dst_ptr));
             crate::wasm::simd::emit_packed_integer_ternary(
-                ctx, *operation, a_ptr, b_ptr, c_ptr, dst_ptr, out,
+                context, *operation, a_ptr, b_ptr, c_ptr, dst_ptr, out,
             );
         }
         AbstractOperation::PackedFloatTernary {
@@ -1724,19 +1880,21 @@ pub(in crate::wasm::lower) fn lower_operation(
             c,
             ..
         } => {
-            ctx.place_types.insert(result.place, result.structural_type);
-            let a_ptr = ctx.resolve_structural_arg_ptr(a.place, &a.path, out);
-            let b_ptr = ctx.resolve_structural_arg_ptr(b.place, &b.path, out);
-            let c_ptr = ctx.resolve_structural_arg_ptr(c.place, &c.path, out);
-            ctx.record_place_ptr(result.place, out);
-            let dst_ptr = ctx.alloc_local(ctx.addr_ty);
+            context
+                .place_types
+                .insert(result.place, result.structural_type);
+            let a_ptr = context.resolve_structural_arg_ptr(a.place, &a.path, out);
+            let b_ptr = context.resolve_structural_arg_ptr(b.place, &b.path, out);
+            let c_ptr = context.resolve_structural_arg_ptr(c.place, &c.path, out);
+            context.record_place_ptr(result.place, out);
+            let dst_ptr = context.alloc_local(context.addr_ty);
             out.push(Instruction::LocalSet(dst_ptr));
             crate::wasm::simd::emit_packed_float_ternary(
-                ctx, *operation, a_ptr, b_ptr, c_ptr, dst_ptr, out,
+                context, *operation, a_ptr, b_ptr, c_ptr, dst_ptr, out,
             );
         }
         AbstractOperation::AtomicEvent { event, .. } => {
-            crate::wasm::lower::ops_ext::lower_atomic_event(event, ctx, out)?;
+            crate::wasm::lower::ops_ext::lower_atomic_event(event, context, out)?;
         }
         AbstractOperation::EstablishActivationClaim {
             result,
@@ -1746,18 +1904,20 @@ pub(in crate::wasm::lower) fn lower_operation(
             rejected_case,
             ..
         } => {
-            ctx.place_types.insert(result.place, result.structural_type);
-            let req_i64 = ctx.alloc_local(ValType::I64);
-            ctx.push_value_as_i64(*committed, out);
+            context
+                .place_types
+                .insert(result.place, result.structural_type);
+            let req_i64 = context.alloc_local(ValType::I64);
+            context.push_value_as_i64(*committed, out);
             out.push(Instruction::LocalSet(req_i64));
-            let sret_ptr = ctx.alloc_local(ctx.addr_ty);
-            ctx.record_place_ptr(result.place, out);
+            let sret_ptr = context.alloc_local(context.addr_ty);
+            context.record_place_ptr(result.place, out);
             out.push(Instruction::LocalSet(sret_ptr));
-            let sret_sz = ctx
+            let sret_sz = context
                 .layouts
                 .get(result.structural_type)
-                .map_or(0, |l| l.size);
-            emit_zero_struct(sret_ptr, sret_sz, ctx.is_memory64, out);
+                .map_or(0, |layout| layout.size);
+            emit_zero_struct(sret_ptr, sret_sz, context.is_memory64, out);
             // If `committed > bound` (in full 64-bit unsigned arithmetic), write Rejected directly without dead zero stores or a second branch.
             out.push(Instruction::LocalGet(req_i64));
             out.push(Instruction::I64Const(*bound as i64));
@@ -1765,7 +1925,7 @@ pub(in crate::wasm::lower) fn lower_operation(
             out.push(Instruction::If(BlockType::Empty));
             {
                 emit_write_sum_tag(
-                    ctx.layouts,
+                    context.layouts,
                     result.structural_type,
                     *rejected_case,
                     sret_ptr,
@@ -1774,54 +1934,54 @@ pub(in crate::wasm::lower) fn lower_operation(
             }
             out.push(Instruction::Else);
             {
-                let req_loc = if ctx.is_memory64 {
+                let req_loc = if context.is_memory64 {
                     req_i64
                 } else {
-                    let loc = ctx.alloc_local(ValType::I32);
+                    let loc = context.alloc_local(ValType::I32);
                     out.push(Instruction::LocalGet(req_i64));
-                    crate::wasm::memory64::emit_checked_u64_to_addr(false, ctx.tmp_i64_b, out);
+                    crate::wasm::memory64::emit_checked_u64_to_addr(false, context.tmp_i64_b, out);
                     out.push(Instruction::LocalSet(loc));
                     loc
                 };
-                let ok_loc = ctx.alloc_local(ValType::I32);
+                let ok_loc = context.alloc_local(ValType::I32);
                 emit_establish_activation_claim_unchecked(
                     req_loc,
-                    ctx.tmp_addr_a,
-                    ctx.tmp_addr_b,
+                    context.tmp_addr_a,
+                    context.tmp_addr_b,
                     ok_loc,
-                    ctx.is_memory64,
+                    context.is_memory64,
                     out,
                 );
                 out.push(Instruction::LocalGet(ok_loc));
                 out.push(Instruction::If(BlockType::Empty));
                 {
                     emit_write_sum_tag(
-                        ctx.layouts,
+                        context.layouts,
                         result.structural_type,
                         *established_case,
                         sret_ptr,
                         out,
                     );
                     let claim_off = crate::wasm::lower::ops_ext::sum_case_field_offset(
-                        ctx.layouts,
+                        context.layouts,
                         result.structural_type,
                         *established_case,
                         0,
                     )
-                    .unwrap_or(ctx.layouts.pointer_align);
+                    .unwrap_or(context.layouts.pointer_align);
                     emit_store_slice_field(
                         sret_ptr,
                         claim_off,
-                        ctx.tmp_addr_a,
-                        ctx.tmp_addr_b,
-                        ctx.is_memory64,
+                        context.tmp_addr_a,
+                        context.tmp_addr_b,
+                        context.is_memory64,
                         out,
                     );
                 }
                 out.push(Instruction::Else);
                 {
                     emit_write_sum_tag(
-                        ctx.layouts,
+                        context.layouts,
                         result.structural_type,
                         *rejected_case,
                         sret_ptr,
@@ -1841,102 +2001,109 @@ pub(in crate::wasm::lower) fn lower_operation(
             rejected_case,
             ..
         } => {
-            ctx.place_types.insert(result.place, result.structural_type);
-            let split_i64 = ctx.alloc_local(ValType::I64);
-            ctx.push_value_as_i64(*committed_at, out);
+            context
+                .place_types
+                .insert(result.place, result.structural_type);
+            let split_i64 = context.alloc_local(ValType::I64);
+            context.push_value_as_i64(*committed_at, out);
             out.push(Instruction::LocalSet(split_i64));
-            let (off, _, _) = ctx.resolve_projection_addr(source.place, &source.path, out);
-            let src_slot = ctx.alloc_local(ctx.addr_ty);
+            let (field_offset, _, _) =
+                context.resolve_projection_addr(source.place, &source.path, out);
+            let src_slot = context.alloc_local(context.addr_ty);
             out.push(Instruction::LocalTee(src_slot));
-            emit_addr_load(off, ctx.is_memory64, out);
-            out.push(Instruction::LocalSet(ctx.tmp_addr_a));
+            emit_addr_load(field_offset, context.is_memory64, out);
+            out.push(Instruction::LocalSet(context.tmp_addr_a));
             out.push(Instruction::LocalGet(src_slot));
-            emit_addr_load(off + ctx.layouts.pointer_size, ctx.is_memory64, out);
-            out.push(Instruction::LocalSet(ctx.tmp_addr_b));
-            let sret_ptr = ctx.alloc_local(ctx.addr_ty);
-            ctx.record_place_ptr(result.place, out);
+            emit_addr_load(
+                field_offset + context.layouts.pointer_size,
+                context.is_memory64,
+                out,
+            );
+            out.push(Instruction::LocalSet(context.tmp_addr_b));
+            let sret_ptr = context.alloc_local(context.addr_ty);
+            context.record_place_ptr(result.place, out);
             out.push(Instruction::LocalSet(sret_ptr));
-            let sret_sz = ctx
+            let sret_sz = context
                 .layouts
                 .get(result.structural_type)
-                .map_or(0, |l| l.size);
-            emit_zero_struct(sret_ptr, sret_sz, ctx.is_memory64, out);
+                .map_or(0, |layout| layout.size);
+            emit_zero_struct(sret_ptr, sret_sz, context.is_memory64, out);
 
             out.push(Instruction::LocalGet(split_i64));
             out.push(Instruction::I64Const(*bound_at as i64));
             out.push(Instruction::I64LeU);
             out.push(Instruction::LocalGet(split_i64));
-            out.push(Instruction::LocalGet(ctx.tmp_addr_b));
-            if !ctx.is_memory64 {
+            out.push(Instruction::LocalGet(context.tmp_addr_b));
+            if !context.is_memory64 {
                 out.push(Instruction::I64ExtendI32U);
             }
             out.push(Instruction::I64LeU);
             out.push(Instruction::I32And);
             out.push(Instruction::If(BlockType::Empty));
             {
-                let split_loc = if ctx.is_memory64 {
+                let split_loc = if context.is_memory64 {
                     split_i64
                 } else {
-                    let loc = ctx.alloc_local(ValType::I32);
+                    let loc = context.alloc_local(ValType::I32);
                     out.push(Instruction::LocalGet(split_i64));
                     out.push(Instruction::I32WrapI64);
                     out.push(Instruction::LocalSet(loc));
                     loc
                 };
                 emit_write_sum_tag(
-                    ctx.layouts,
+                    context.layouts,
                     result.structural_type,
                     *covered_case,
                     sret_ptr,
                     out,
                 );
                 let f0 = crate::wasm::lower::ops_ext::sum_case_field_offset(
-                    ctx.layouts,
+                    context.layouts,
                     result.structural_type,
                     *covered_case,
                     0,
                 )
-                .unwrap_or(ctx.layouts.pointer_align);
+                .unwrap_or(context.layouts.pointer_align);
                 let f1 = crate::wasm::lower::ops_ext::sum_case_field_offset(
-                    ctx.layouts,
+                    context.layouts,
                     result.structural_type,
                     *covered_case,
                     1,
                 )
-                .unwrap_or(f0 + ctx.layouts.pointer_size * 2);
+                .unwrap_or(f0 + context.layouts.pointer_size * 2);
                 emit_store_split_claim_slices(
                     sret_ptr,
                     f0,
                     f1,
-                    ctx.tmp_addr_a,
-                    ctx.tmp_addr_b,
+                    context.tmp_addr_a,
+                    context.tmp_addr_b,
                     split_loc,
-                    ctx.is_memory64,
+                    context.is_memory64,
                     out,
                 );
             }
             out.push(Instruction::Else);
             {
                 emit_write_sum_tag(
-                    ctx.layouts,
+                    context.layouts,
                     result.structural_type,
                     *rejected_case,
                     sret_ptr,
                     out,
                 );
                 let f0 = crate::wasm::lower::ops_ext::sum_case_field_offset(
-                    ctx.layouts,
+                    context.layouts,
                     result.structural_type,
                     *rejected_case,
                     0,
                 )
-                .unwrap_or(ctx.layouts.pointer_align);
+                .unwrap_or(context.layouts.pointer_align);
                 emit_store_slice_field(
                     sret_ptr,
                     f0,
-                    ctx.tmp_addr_a,
-                    ctx.tmp_addr_b,
-                    ctx.is_memory64,
+                    context.tmp_addr_a,
+                    context.tmp_addr_b,
+                    context.is_memory64,
                     out,
                 );
             }
@@ -1950,40 +2117,50 @@ pub(in crate::wasm::lower) fn lower_operation(
             rejected_case,
             ..
         } => {
-            ctx.place_types.insert(result.place, result.structural_type);
-            let lp = ctx.alloc_local(ctx.addr_ty);
-            let ll = ctx.alloc_local(ctx.addr_ty);
-            let rp = ctx.alloc_local(ctx.addr_ty);
-            let rl = ctx.alloc_local(ctx.addr_ty);
-            let (loff, _, _) = ctx.resolve_projection_addr(lower.place, &lower.path, out);
-            out.push(Instruction::LocalTee(ctx.tmp_addr_a));
-            emit_addr_load(loff, ctx.is_memory64, out);
+            context
+                .place_types
+                .insert(result.place, result.structural_type);
+            let lp = context.alloc_local(context.addr_ty);
+            let ll = context.alloc_local(context.addr_ty);
+            let rp = context.alloc_local(context.addr_ty);
+            let rl = context.alloc_local(context.addr_ty);
+            let (loff, _, _) = context.resolve_projection_addr(lower.place, &lower.path, out);
+            out.push(Instruction::LocalTee(context.tmp_addr_a));
+            emit_addr_load(loff, context.is_memory64, out);
             out.push(Instruction::LocalSet(lp));
-            out.push(Instruction::LocalGet(ctx.tmp_addr_a));
-            emit_addr_load(loff + ctx.layouts.pointer_size, ctx.is_memory64, out);
+            out.push(Instruction::LocalGet(context.tmp_addr_a));
+            emit_addr_load(
+                loff + context.layouts.pointer_size,
+                context.is_memory64,
+                out,
+            );
             out.push(Instruction::LocalSet(ll));
-            let (uoff, _, _) = ctx.resolve_projection_addr(upper.place, &upper.path, out);
-            out.push(Instruction::LocalTee(ctx.tmp_addr_a));
-            emit_addr_load(uoff, ctx.is_memory64, out);
+            let (uoff, _, _) = context.resolve_projection_addr(upper.place, &upper.path, out);
+            out.push(Instruction::LocalTee(context.tmp_addr_a));
+            emit_addr_load(uoff, context.is_memory64, out);
             out.push(Instruction::LocalSet(rp));
-            out.push(Instruction::LocalGet(ctx.tmp_addr_a));
-            emit_addr_load(uoff + ctx.layouts.pointer_size, ctx.is_memory64, out);
+            out.push(Instruction::LocalGet(context.tmp_addr_a));
+            emit_addr_load(
+                uoff + context.layouts.pointer_size,
+                context.is_memory64,
+                out,
+            );
             out.push(Instruction::LocalSet(rl));
 
-            let sret_ptr = ctx.alloc_local(ctx.addr_ty);
-            ctx.record_place_ptr(result.place, out);
+            let sret_ptr = context.alloc_local(context.addr_ty);
+            context.record_place_ptr(result.place, out);
             out.push(Instruction::LocalSet(sret_ptr));
-            let sret_sz = ctx
+            let sret_sz = context
                 .layouts
                 .get(result.structural_type)
-                .map_or(0, |l| l.size);
-            emit_zero_struct(sret_ptr, sret_sz, ctx.is_memory64, out);
+                .map_or(0, |layout| layout.size);
+            emit_zero_struct(sret_ptr, sret_sz, context.is_memory64, out);
 
             out.push(Instruction::LocalGet(lp));
             out.push(Instruction::LocalGet(ll));
-            emit_addr_add(ctx.is_memory64, out);
+            emit_addr_add(context.is_memory64, out);
             out.push(Instruction::LocalGet(rp));
-            out.push(if ctx.is_memory64 {
+            out.push(if context.is_memory64 {
                 Instruction::I64Eq
             } else {
                 Instruction::I32Eq
@@ -1991,46 +2168,46 @@ pub(in crate::wasm::lower) fn lower_operation(
             out.push(Instruction::If(BlockType::Empty));
             {
                 emit_write_sum_tag(
-                    ctx.layouts,
+                    context.layouts,
                     result.structural_type,
                     *covered_case,
                     sret_ptr,
                     out,
                 );
                 let f0 = crate::wasm::lower::ops_ext::sum_case_field_offset(
-                    ctx.layouts,
+                    context.layouts,
                     result.structural_type,
                     *covered_case,
                     0,
                 )
-                .unwrap_or(ctx.layouts.pointer_align);
-                emit_store_merged_claim_slice(sret_ptr, f0, lp, ll, rl, ctx.is_memory64, out);
+                .unwrap_or(context.layouts.pointer_align);
+                emit_store_merged_claim_slice(sret_ptr, f0, lp, ll, rl, context.is_memory64, out);
             }
             out.push(Instruction::Else);
             {
                 emit_write_sum_tag(
-                    ctx.layouts,
+                    context.layouts,
                     result.structural_type,
                     *rejected_case,
                     sret_ptr,
                     out,
                 );
                 let f0 = crate::wasm::lower::ops_ext::sum_case_field_offset(
-                    ctx.layouts,
+                    context.layouts,
                     result.structural_type,
                     *rejected_case,
                     0,
                 )
-                .unwrap_or(ctx.layouts.pointer_align);
+                .unwrap_or(context.layouts.pointer_align);
                 let f1 = crate::wasm::lower::ops_ext::sum_case_field_offset(
-                    ctx.layouts,
+                    context.layouts,
                     result.structural_type,
                     *rejected_case,
                     1,
                 )
-                .unwrap_or(f0 + ctx.layouts.pointer_size * 2);
-                emit_store_slice_field(sret_ptr, f0, lp, ll, ctx.is_memory64, out);
-                emit_store_slice_field(sret_ptr, f1, rp, rl, ctx.is_memory64, out);
+                .unwrap_or(f0 + context.layouts.pointer_size * 2);
+                emit_store_slice_field(sret_ptr, f0, lp, ll, context.is_memory64, out);
+                emit_store_slice_field(sret_ptr, f1, rp, rl, context.is_memory64, out);
             }
             out.push(Instruction::End);
         }
@@ -2061,7 +2238,7 @@ pub(in crate::wasm::lower) fn lower_operation(
         | AbstractOperation::TransformContent { .. }
         | AbstractOperation::EstablishByteSequenceConcatenation { .. } => {
             return Err(vec![Diagnostic::error(format!(
-                "abstract operation `{op:?}` is unsupported on Wasm targets"
+                "abstract operation `{abstract_operation:?}` is unsupported on Wasm targets"
             ))]);
         }
         AbstractOperation::Jump { .. }
@@ -2185,14 +2362,14 @@ fn emit_stride_div_u(stride: u64, is_memory64: bool, out: &mut Vec<Instruction>)
 }
 
 /// Emit `((x & 0x00FF_00FF) rotr 8) | ((x & 0xFF00_FF00) rotl 8)` (11 Wasm ops vs 19).
-fn emit_bswap32(tmp: u32, out: &mut Vec<Instruction>) {
+fn emit_bswap32(scratch_local: u32, out: &mut Vec<Instruction>) {
     out.extend([
-        Instruction::LocalTee(tmp),
+        Instruction::LocalTee(scratch_local),
         Instruction::I32Const(0x00FF_00FFu32 as i32),
         Instruction::I32And,
         Instruction::I32Const(8),
         Instruction::I32Rotr,
-        Instruction::LocalGet(tmp),
+        Instruction::LocalGet(scratch_local),
         Instruction::I32Const(0xFF00_FF00u32 as i32),
         Instruction::I32And,
         Instruction::I32Const(8),
@@ -2202,25 +2379,25 @@ fn emit_bswap32(tmp: u32, out: &mut Vec<Instruction>) {
 }
 
 /// Emit 3-step logarithmic 64-bit byte swap using `i64.rotr 32` (24 Wasm ops vs 45).
-fn emit_bswap64(tmp: u32, out: &mut Vec<Instruction>) {
+fn emit_bswap64(scratch_local: u32, out: &mut Vec<Instruction>) {
     out.extend([
-        Instruction::LocalTee(tmp),
+        Instruction::LocalTee(scratch_local),
         Instruction::I64Const(0x00FF_00FF_00FF_00FFu64 as i64),
         Instruction::I64And,
         Instruction::I64Const(8),
         Instruction::I64Shl,
-        Instruction::LocalGet(tmp),
+        Instruction::LocalGet(scratch_local),
         Instruction::I64Const(8),
         Instruction::I64ShrU,
         Instruction::I64Const(0x00FF_00FF_00FF_00FFu64 as i64),
         Instruction::I64And,
         Instruction::I64Or,
-        Instruction::LocalTee(tmp),
+        Instruction::LocalTee(scratch_local),
         Instruction::I64Const(0x0000_FFFF_0000_FFFFu64 as i64),
         Instruction::I64And,
         Instruction::I64Const(16),
         Instruction::I64Shl,
-        Instruction::LocalGet(tmp),
+        Instruction::LocalGet(scratch_local),
         Instruction::I64Const(16),
         Instruction::I64ShrU,
         Instruction::I64Const(0x0000_FFFF_0000_FFFFu64 as i64),

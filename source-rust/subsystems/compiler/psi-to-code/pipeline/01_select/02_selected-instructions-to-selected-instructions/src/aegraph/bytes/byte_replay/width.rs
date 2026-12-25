@@ -268,11 +268,11 @@ pub(super) fn certificate(graph: &Graph, prune: bool) -> Option<Certificate> {
             classes: [0, 0],
             len: degree as u8,
         };
-        let mut rem = neighbor_mask;
+        let mut remaining_mask = neighbor_mask;
         for slot in boundary.classes.iter_mut().take(degree) {
-            let member = rem.trailing_zeros() as u8;
+            let member = remaining_mask.trailing_zeros() as u8;
             *slot = member;
-            rem &= rem - 1;
+            remaining_mask &= remaining_mask - 1;
         }
         active &= !bit(class);
         bucket.clear();

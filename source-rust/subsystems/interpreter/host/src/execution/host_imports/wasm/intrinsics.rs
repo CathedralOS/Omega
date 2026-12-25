@@ -125,11 +125,15 @@ impl TerminalImportAdapter for WasmIntrinsicImport<'_> {
 
     fn serves_contained_execution(&self) -> bool {
         let state = self.state.borrow();
-        let alloc_ok = state.allocations.lock().is_ok_and(|v| v.charged());
-        let clock_ok = !state
-            .clock
-            .as_ref()
-            .is_some_and(|c| !c.lock().is_ok_and(|env| env.serves_contained_execution()));
+        let alloc_ok = state
+            .allocations
+            .lock()
+            .is_ok_and(|ledger| ledger.charged());
+        let clock_ok = !state.clock.as_ref().is_some_and(|clock| {
+            !clock
+                .lock()
+                .is_ok_and(|env| env.serves_contained_execution())
+        });
         alloc_ok && clock_ok
     }
 }
@@ -278,16 +282,19 @@ impl WasmIntrinsicImport<'_> {
     }
 }
 
-fn exact_u32(args: &[TerminalScalarValue], idx: usize) -> Result<u32, TerminalEffectRejection> {
-    match args.get(idx) {
+fn exact_u32(
+    args: &[TerminalScalarValue],
+    argument_index: usize,
+) -> Result<u32, TerminalEffectRejection> {
+    match args.get(argument_index) {
         Some(TerminalScalarValue::Integer {
             scalar_type,
-            value: value @ IntegerValue::Unsigned(v),
+            value: value @ IntegerValue::Unsigned(raw_value),
         }) if scalar_type.sign() == IntegerSign::Unsigned
             && scalar_type.bits() == Some(32)
             && scalar_type.admits(*value) =>
         {
-            u32::try_from(*v)
+            u32::try_from(*raw_value)
                 .map_err(|_| TerminalEffectRejection::new("wasm scalar u32 out of range"))
         }
         _ => Err(TerminalEffectRejection::new(
@@ -296,16 +303,19 @@ fn exact_u32(args: &[TerminalScalarValue], idx: usize) -> Result<u32, TerminalEf
     }
 }
 
-fn exact_u64(args: &[TerminalScalarValue], idx: usize) -> Result<u64, TerminalEffectRejection> {
-    match args.get(idx) {
+fn exact_u64(
+    args: &[TerminalScalarValue],
+    argument_index: usize,
+) -> Result<u64, TerminalEffectRejection> {
+    match args.get(argument_index) {
         Some(TerminalScalarValue::Integer {
             scalar_type,
-            value: value @ IntegerValue::Unsigned(v),
+            value: value @ IntegerValue::Unsigned(raw_value),
         }) if scalar_type.sign() == IntegerSign::Unsigned
             && scalar_type.bits() == Some(64)
             && scalar_type.admits(*value) =>
         {
-            u64::try_from(*v)
+            u64::try_from(*raw_value)
                 .map_err(|_| TerminalEffectRejection::new("wasm scalar u64 out of range"))
         }
         _ => Err(TerminalEffectRejection::new(
@@ -314,16 +324,19 @@ fn exact_u64(args: &[TerminalScalarValue], idx: usize) -> Result<u64, TerminalEf
     }
 }
 
-fn exact_i64(args: &[TerminalScalarValue], idx: usize) -> Result<i64, TerminalEffectRejection> {
-    match args.get(idx) {
+fn exact_i64(
+    args: &[TerminalScalarValue],
+    argument_index: usize,
+) -> Result<i64, TerminalEffectRejection> {
+    match args.get(argument_index) {
         Some(TerminalScalarValue::Integer {
             scalar_type,
-            value: value @ IntegerValue::Signed(v),
+            value: value @ IntegerValue::Signed(raw_value),
         }) if scalar_type.sign() == IntegerSign::Signed
             && scalar_type.bits() == Some(64)
             && scalar_type.admits(*value) =>
         {
-            i64::try_from(*v)
+            i64::try_from(*raw_value)
                 .map_err(|_| TerminalEffectRejection::new("wasm scalar i64 out of range"))
         }
         _ => Err(TerminalEffectRejection::new(
@@ -344,16 +357,15 @@ fn decode_storage_word_scalar(
                 ));
             }
             match (expected_bit_width, value) {
-                (32, IntegerValue::Unsigned(v)) => u32::try_from(*v)
+                (32, IntegerValue::Unsigned(raw_value)) => u32::try_from(*raw_value)
                     .map(u64::from)
                     .map_err(|_| TerminalEffectRejection::new("word out of range")),
-                (32, IntegerValue::Signed(v)) => i32::try_from(*v)
+                (32, IntegerValue::Signed(raw_value)) => i32::try_from(*raw_value)
                     .map(|word| u64::from(word as u32))
                     .map_err(|_| TerminalEffectRejection::new("word out of range")),
-                (64, IntegerValue::Unsigned(v)) => {
-                    u64::try_from(*v).map_err(|_| TerminalEffectRejection::new("word out of range"))
-                }
-                (64, IntegerValue::Signed(v)) => i64::try_from(*v)
+                (64, IntegerValue::Unsigned(raw_value)) => u64::try_from(*raw_value)
+                    .map_err(|_| TerminalEffectRejection::new("word out of range")),
+                (64, IntegerValue::Signed(raw_value)) => i64::try_from(*raw_value)
                     .map(|word| word as u64)
                     .map_err(|_| TerminalEffectRejection::new("word out of range")),
                 _ => Err(TerminalEffectRejection::new(
@@ -376,27 +388,27 @@ fn read_storage_word(
     storage: &[TerminalBoundaryStorageBuffer],
     expected_bit_width: u16,
 ) -> Result<u64, TerminalEffectRejection> {
-    let [buf] = storage else {
+    let [buffer] = storage else {
         return Err(TerminalEffectRejection::new(
             "WasmThreads wait/notify requires one structural word argument",
         ));
     };
-    match buf {
-        TerminalBoundaryStorageBuffer::Scalar(s) => {
-            if s.argument_index() != 0 {
+    match buffer {
+        TerminalBoundaryStorageBuffer::Scalar(word_buffer) => {
+            if word_buffer.argument_index() != 0 {
                 return Err(TerminalEffectRejection::new(
                     "WasmThreads wait/notify word must be structural argument 0",
                 ));
             }
-            decode_storage_word_scalar(&s.value(), expected_bit_width)
+            decode_storage_word_scalar(&word_buffer.value(), expected_bit_width)
         }
-        TerminalBoundaryStorageBuffer::Structural(s) => {
-            if s.argument_index() != 0 {
+        TerminalBoundaryStorageBuffer::Structural(word_buffer) => {
+            if word_buffer.argument_index() != 0 {
                 return Err(TerminalEffectRejection::new(
                     "WasmThreads wait/notify word must be structural argument 0",
                 ));
             }
-            let [entry] = s.values() else {
+            let [entry] = word_buffer.values() else {
                 return Err(TerminalEffectRejection::new(
                     "WasmThreads structural word must hold exactly one scalar cell",
                 ));

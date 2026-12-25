@@ -10,28 +10,32 @@ impl IdAllocator {
         let mut max_op = 0u64;
         let mut max_edge = 0u64;
 
-        for p in &function.parameters {
-            max_value = max_value.max(p.value.get());
+        for parameter in &function.parameters {
+            max_value = max_value.max(parameter.value.get());
         }
-        for p in &function.structural_parameters {
-            max_place = max_place.max(p.place.get());
+        for parameter in &function.structural_parameters {
+            max_place = max_place.max(parameter.place.get());
         }
         match &function.result {
             AbstractFunctionResult::Unit => {}
-            AbstractFunctionResult::Scalar(res) => max_value = max_value.max(res.value.get()),
-            AbstractFunctionResult::Structural(res) => max_place = max_place.max(res.place.get()),
+            AbstractFunctionResult::Scalar(func_result) => {
+                max_value = max_value.max(func_result.value.get())
+            }
+            AbstractFunctionResult::Structural(func_result) => {
+                max_place = max_place.max(func_result.place.get())
+            }
         }
         for block in &function.blocks {
             max_block = max_block.max(block.block.get());
-            for p in &block.parameters {
-                max_value = max_value.max(p.value.get());
+            for parameter in &block.parameters {
+                max_value = max_value.max(parameter.value.get());
             }
-            for p in &block.structural_parameters {
-                max_place = max_place.max(p.place.get());
+            for parameter in &block.structural_parameters {
+                max_place = max_place.max(parameter.place.get());
             }
-            for op in &block.operations {
+            for operation in &block.operations {
                 scan_op_max_ids(
-                    op,
+                    operation,
                     &mut max_value,
                     &mut max_place,
                     &mut max_op,
@@ -89,22 +93,22 @@ impl IdAllocator {
 }
 
 pub(super) fn scan_op_max_ids(
-    op: &AbstractOperation,
+    operation: &AbstractOperation,
     max_value: &mut u64,
     max_place: &mut u64,
     max_op: &mut u64,
     max_edge: &mut u64,
 ) {
-    if let Some(op_id) = op.psi_operation() {
+    if let Some(op_id) = operation.psi_operation() {
         *max_op = (*max_op).max(op_id.get());
     }
-    if let Some((_, res)) = operation_structural_result(op) {
-        *max_place = (*max_place).max(res.place.get());
+    if let Some((_, func_result)) = operation_structural_result(operation) {
+        *max_place = (*max_place).max(func_result.place.get());
     }
-    if let Some((val, _)) = optimization_unit::operation_definition(op) {
-        *max_value = (*max_value).max(val.get());
+    if let Some((value, _)) = optimization_unit::operation_definition(operation) {
+        *max_value = (*max_value).max(value.get());
     }
-    match op {
+    match operation {
         AbstractOperation::EstablishByteSequenceLiteral { place, .. }
         | AbstractOperation::EstablishTrivialAffineLocal { place, .. } => {
             *max_place = (*max_place).max(place.id.get());
@@ -238,19 +242,19 @@ pub(super) fn scan_op_max_ids(
 }
 
 impl<'a> Remapper<'a> {
-    pub(super) fn map_value(&self, v: ValueId) -> ValueId {
-        self.value_map.get(&v).copied().unwrap_or(v)
+    pub(super) fn map_value(&self, value: ValueId) -> ValueId {
+        self.value_map.get(&value).copied().unwrap_or(value)
     }
 
-    pub(super) fn map_result(&self, r: AbstractResult) -> AbstractResult {
+    pub(super) fn map_result(&self, result: AbstractResult) -> AbstractResult {
         AbstractResult {
-            value: self.map_value(r.value),
-            scalar_type: r.scalar_type,
+            value: self.map_value(result.value),
+            scalar_type: result.scalar_type,
         }
     }
 
-    pub(super) fn map_op(&self, op: OperationId) -> OperationId {
-        self.op_map.get(&op).copied().unwrap_or(op)
+    pub(super) fn map_op(&self, operation: OperationId) -> OperationId {
+        self.op_map.get(&operation).copied().unwrap_or(operation)
     }
 
     pub(super) fn map_edge(&self, edge: EdgeId) -> EdgeId {
@@ -261,20 +265,20 @@ impl<'a> Remapper<'a> {
         self.block_map.get(&block).copied().unwrap_or(block)
     }
 
-    pub(super) fn map_fresh_place(&self, p: PlaceId) -> PlaceId {
-        match self.place_map.get(&p) {
+    pub(super) fn map_fresh_place(&self, place: PlaceId) -> PlaceId {
+        match self.place_map.get(&place) {
             Some(PlaceSubst::Fresh(fresh)) => *fresh,
             Some(PlaceSubst::CallerArg { arg, .. }) => arg.place,
-            None => p,
+            None => place,
         }
     }
 
     pub(super) fn map_op_result(
         &self,
-        res: &StructuralOperationResult,
+        result: &StructuralOperationResult,
     ) -> StructuralOperationResult {
-        let mut out = res.clone();
-        out.place = self.map_fresh_place(res.place);
+        let mut out = result.clone();
+        out.place = self.map_fresh_place(result.place);
         out
     }
 
@@ -437,24 +441,24 @@ impl<'a> Remapper<'a> {
                 }
                 let remapped_root = match dest {
                     StructuralWindowRoot::Parameter(param) => {
-                        let mut p = param.clone();
-                        p.place = *fresh;
-                        StructuralWindowRoot::Parameter(p)
+                        let mut mapped_param = param.clone();
+                        mapped_param.place = *fresh;
+                        StructuralWindowRoot::Parameter(mapped_param)
                     }
                     StructuralWindowRoot::OwnedResult { producer, result } => {
-                        let mut r = result.clone();
-                        r.place = *fresh;
+                        let mut mapped_result = result.clone();
+                        mapped_result.place = *fresh;
                         StructuralWindowRoot::OwnedResult {
                             producer: self.map_op(*producer),
-                            result: r,
+                            result: mapped_result,
                         }
                     }
                     StructuralWindowRoot::OwnedBlockParameter { block, parameter } => {
-                        let mut p = parameter.clone();
-                        p.place = *fresh;
+                        let mut mapped_param = parameter.clone();
+                        mapped_param.place = *fresh;
                         StructuralWindowRoot::OwnedBlockParameter {
                             block: self.map_block(*block),
-                            parameter: p,
+                            parameter: mapped_param,
                         }
                     }
                 };
@@ -543,10 +547,10 @@ impl<'a> Remapper<'a> {
     pub(super) fn map_bindings(&self, bindings: &[ValueBinding]) -> Vec<ValueBinding> {
         bindings
             .iter()
-            .map(|b| ValueBinding {
-                parameter: self.map_value(b.parameter),
-                argument: self.map_value(b.argument),
-                scalar_type: b.scalar_type,
+            .map(|binding| ValueBinding {
+                parameter: self.map_value(binding.parameter),
+                argument: self.map_value(binding.argument),
+                scalar_type: binding.scalar_type,
             })
             .collect()
     }
@@ -557,9 +561,9 @@ impl<'a> Remapper<'a> {
     ) -> Vec<AbstractStructuralBinding> {
         bindings
             .iter()
-            .map(|b| AbstractStructuralBinding {
-                parameter: self.map_fresh_place(b.parameter),
-                argument: self.map_structural_arg(&b.argument),
+            .map(|binding| AbstractStructuralBinding {
+                parameter: self.map_fresh_place(binding.parameter),
+                argument: self.map_structural_arg(&binding.argument),
             })
             .collect()
     }
@@ -587,7 +591,7 @@ impl<'a> Remapper<'a> {
                 AtomicResidencyEdge::PathAlternatives {
                     sources: sources
                         .iter()
-                        .map(|src| match src {
+                        .map(|source| match source {
                             AtomicResidencySource::Initial => AtomicResidencySource::Initial,
                             AtomicResidencySource::Write { operation } => {
                                 AtomicResidencySource::Write {
@@ -606,10 +610,10 @@ impl<'a> Remapper<'a> {
         }
     }
 
-    pub(super) fn map_operation(&self, op: &AbstractOperation) -> AbstractOperation {
+    pub(super) fn map_operation(&self, operation: &AbstractOperation) -> AbstractOperation {
         self.current_op
-            .set(op.psi_operation().map(|id| self.map_op(id)));
-        match op {
+            .set(operation.psi_operation().map(|id| self.map_op(id)));
+        match operation {
             AbstractOperation::MachineAddress {
                 psi_operation,
                 result,
@@ -642,7 +646,10 @@ impl<'a> Remapper<'a> {
             } => AbstractOperation::EstablishScalarArray {
                 psi_operation: self.map_op(*psi_operation),
                 result: self.map_op_result(result),
-                elements: elements.iter().map(|v| self.map_value(*v)).collect(),
+                elements: elements
+                    .iter()
+                    .map(|value| self.map_value(*value))
+                    .collect(),
             },
             AbstractOperation::EstablishStructuralArray {
                 psi_operation,
@@ -653,7 +660,7 @@ impl<'a> Remapper<'a> {
                 result: self.map_op_result(result),
                 elements: elements
                     .iter()
-                    .map(|a| self.map_structural_arg(a))
+                    .map(|argument| self.map_structural_arg(argument))
                     .collect(),
             },
             AbstractOperation::EstablishPrimitiveLocal {
@@ -1085,7 +1092,10 @@ impl<'a> Remapper<'a> {
                 psi_operation: self.map_op(*psi_operation),
                 result: self.map_op_result(result),
                 source: self.map_structural_arg(source),
-                parents: parents.iter().map(|a| self.map_structural_arg(a)).collect(),
+                parents: parents
+                    .iter()
+                    .map(|argument| self.map_structural_arg(argument))
+                    .collect(),
                 derivations: derivations.clone(),
             },
             AbstractOperation::PackedIntegerUnary {
@@ -1140,31 +1150,31 @@ impl<'a> Remapper<'a> {
                 psi_operation,
                 result,
                 operation,
-                a,
-                b,
-                c,
+                a: first_operand,
+                b: second_operand,
+                c: third_operand,
             } => AbstractOperation::PackedIntegerTernary {
                 psi_operation: self.map_op(*psi_operation),
                 result: self.map_op_result(result),
                 operation: *operation,
-                a: self.map_structural_arg(a),
-                b: self.map_structural_arg(b),
-                c: self.map_structural_arg(c),
+                a: self.map_structural_arg(first_operand),
+                b: self.map_structural_arg(second_operand),
+                c: self.map_structural_arg(third_operand),
             },
             AbstractOperation::PackedFloatTernary {
                 psi_operation,
                 result,
                 operation,
-                a,
-                b,
-                c,
+                a: first_operand,
+                b: second_operand,
+                c: third_operand,
             } => AbstractOperation::PackedFloatTernary {
                 psi_operation: self.map_op(*psi_operation),
                 result: self.map_op_result(result),
                 operation: *operation,
-                a: self.map_structural_arg(a),
-                b: self.map_structural_arg(b),
-                c: self.map_structural_arg(c),
+                a: self.map_structural_arg(first_operand),
+                b: self.map_structural_arg(second_operand),
+                c: self.map_structural_arg(third_operand),
             },
             AbstractOperation::StructuralLeafCopy {
                 psi_operation,
@@ -1175,12 +1185,13 @@ impl<'a> Remapper<'a> {
             } => {
                 let (source, path) = match path {
                     StructuralCopyPath::Ordinary(segs) => {
-                        let (s, p) = self.map_place_and_path(*source, segs);
-                        (s, StructuralCopyPath::Ordinary(p))
+                        let (mapped_source, mapped_path) = self.map_place_and_path(*source, segs);
+                        (mapped_source, StructuralCopyPath::Ordinary(mapped_path))
                     }
                     StructuralCopyPath::Case(segs) => {
-                        let (s, p) = self.map_place_and_canonical_path(*source, segs);
-                        (s, StructuralCopyPath::Case(p))
+                        let (mapped_source, mapped_path) =
+                            self.map_place_and_canonical_path(*source, segs);
+                        (mapped_source, StructuralCopyPath::Case(mapped_path))
                     }
                 };
                 AbstractOperation::StructuralLeafCopy {
@@ -1307,10 +1318,10 @@ impl<'a> Remapper<'a> {
                     psi_operation: self.map_op(*psi_operation),
                     event: mapped_event,
                     resident_obligation: *resident_obligation,
-                    reads_from: reads_from.as_ref().map(|e| self.map_atomic_edge(e)),
+                    reads_from: reads_from.as_ref().map(|edge| self.map_atomic_edge(edge)),
                     modification_after: modification_after
                         .as_ref()
-                        .map(|e| self.map_atomic_edge(e)),
+                        .map(|edge| self.map_atomic_edge(edge)),
                 }
             }
             AbstractOperation::EstablishCase {
@@ -1344,11 +1355,11 @@ impl<'a> Remapper<'a> {
                 bytes,
                 qualifications,
             } => {
-                let mut p = *place;
-                p.id = self.map_fresh_place(place.id);
+                let mut mapped_place = *place;
+                mapped_place.id = self.map_fresh_place(place.id);
                 AbstractOperation::EstablishByteSequenceLiteral {
                     psi_operation: self.map_op(*psi_operation),
-                    place: p,
+                    place: mapped_place,
                     structural_type: structural_type.clone(),
                     bytes: bytes.clone(),
                     qualifications: qualifications.clone(),
@@ -1359,11 +1370,11 @@ impl<'a> Remapper<'a> {
                 place,
                 structural_type,
             } => {
-                let mut p = *place;
-                p.id = self.map_fresh_place(place.id);
+                let mut mapped_place = *place;
+                mapped_place.id = self.map_fresh_place(place.id);
                 AbstractOperation::EstablishTrivialAffineLocal {
                     psi_operation: self.map_op(*psi_operation),
-                    place: p,
+                    place: mapped_place,
                     structural_type: structural_type.clone(),
                 }
             }
@@ -1407,7 +1418,9 @@ impl<'a> Remapper<'a> {
                 psi_operation: self.map_op(*psi_operation),
                 suspension_crossing: *suspension_crossing,
                 callee: match callee {
-                    AbstractCallTarget::Machine(m) => AbstractCallTarget::Machine(*m),
+                    AbstractCallTarget::Machine(machine_target) => {
+                        AbstractCallTarget::Machine(*machine_target)
+                    }
                     AbstractCallTarget::Callable { callee, contract } => {
                         AbstractCallTarget::Callable {
                             callee: self.map_value(*callee),
@@ -1416,16 +1429,19 @@ impl<'a> Remapper<'a> {
                     }
                 },
                 opening: opening.clone(),
-                arguments: arguments.iter().map(|v| self.map_value(*v)).collect(),
+                arguments: arguments
+                    .iter()
+                    .map(|value| self.map_value(*value))
+                    .collect(),
                 structural_arguments: structural_arguments
                     .iter()
-                    .map(|a| self.map_structural_arg(a))
+                    .map(|argument| self.map_structural_arg(argument))
                     .collect(),
                 claim_transfers: claim_transfers.clone(),
                 result: match result {
                     AbstractStructuralCallResult::Unit => AbstractStructuralCallResult::Unit,
-                    AbstractStructuralCallResult::Scalar(r) => {
-                        AbstractStructuralCallResult::Scalar(self.map_result(*r))
+                    AbstractStructuralCallResult::Scalar(scalar_result) => {
+                        AbstractStructuralCallResult::Scalar(self.map_result(*scalar_result))
                     }
                     AbstractStructuralCallResult::Structural {
                         result,
@@ -1464,8 +1480,8 @@ impl<'a> Remapper<'a> {
                     RegisterAccessEvent::MemoryFence { kind } => {
                         RegisterAccessEvent::MemoryFence { kind: *kind }
                     }
-                    RegisterAccessEvent::CpuFeatureProbe(f) => {
-                        RegisterAccessEvent::CpuFeatureProbe(*f)
+                    RegisterAccessEvent::CpuFeatureProbe(feature_probe) => {
+                        RegisterAccessEvent::CpuFeatureProbe(*feature_probe)
                     }
                     RegisterAccessEvent::TimeStampCounterRead => {
                         RegisterAccessEvent::TimeStampCounterRead
@@ -1492,7 +1508,7 @@ impl<'a> Remapper<'a> {
                     psi_operation: self.map_op(*psi_operation),
                     service: *service,
                     event: mapped_event,
-                    result: result.map(|r| self.map_result(r)),
+                    result: result.map(|result| self.map_result(result)),
                 }
             }
             AbstractOperation::Call {
@@ -1510,7 +1526,10 @@ impl<'a> Remapper<'a> {
                 result: self.map_value(*result),
                 scalar_type: *scalar_type,
                 callee: *callee,
-                arguments: arguments.iter().map(|v| self.map_value(*v)).collect(),
+                arguments: arguments
+                    .iter()
+                    .map(|value| self.map_value(*value))
+                    .collect(),
                 requirement_obligations: requirement_obligations.clone(),
                 crash_continuations: crash_continuations.clone(),
             },
@@ -1522,7 +1541,9 @@ impl<'a> Remapper<'a> {
                 value,
             } => AbstractOperation::IntegerConstant {
                 psi_operation: self.map_op(*psi_operation),
-                observed: observed.as_ref().map(|a| self.map_structural_arg(a)),
+                observed: observed
+                    .as_ref()
+                    .map(|argument| self.map_structural_arg(argument)),
                 result: self.map_value(*result),
                 scalar_type: *scalar_type,
                 value: *value,
@@ -1543,7 +1564,7 @@ impl<'a> Remapper<'a> {
                 policy,
             } => {
                 let mut policy = *policy;
-                policy.map_operands(&mut |v| self.map_value(v));
+                policy.map_operands(&mut |value| self.map_value(value));
                 AbstractOperation::FloatResultPolicy {
                     psi_operation: self.map_op(*psi_operation),
                     result: self.map_value(*result),
@@ -1910,22 +1931,22 @@ impl<'a> Remapper<'a> {
                     path,
                     cases: cases
                         .iter()
-                        .map(|c| AbstractStructuralCaseSuccessor {
-                            psi_edge: self.map_edge(c.psi_edge),
-                            target: self.map_block(c.target),
-                            case: c.case,
-                            payloads: c
+                        .map(|case_edge| AbstractStructuralCaseSuccessor {
+                            psi_edge: self.map_edge(case_edge.psi_edge),
+                            target: self.map_block(case_edge.target),
+                            case: case_edge.case,
+                            payloads: case_edge
                                 .payloads
                                 .iter()
-                                .map(|p| {
-                                    let mut out = *p;
-                                    out.parameter = self.map_value(p.parameter);
+                                .map(|parameter| {
+                                    let mut out = *parameter;
+                                    out.parameter = self.map_value(parameter.parameter);
                                     out
                                 })
                                 .collect(),
                             structural_bindings: self
-                                .map_structural_bindings(&c.structural_bindings),
-                            cleanup_actions: self.map_cleanup_actions(&c.cleanup_actions),
+                                .map_structural_bindings(&case_edge.structural_bindings),
+                            cleanup_actions: self.map_cleanup_actions(&case_edge.cleanup_actions),
                         })
                         .collect(),
                 }
@@ -1950,7 +1971,7 @@ impl<'a> Remapper<'a> {
                 psi_operation: self.map_op(*psi_operation),
                 result: self.map_op_result(result),
                 address: self.map_value(*address),
-                element_count: element_count.map(|v| self.map_value(v)),
+                element_count: element_count.map(|value| self.map_value(value)),
             },
             AbstractOperation::UpgradeMutability {
                 psi_operation,
@@ -2013,10 +2034,13 @@ impl<'a> Remapper<'a> {
             } => AbstractOperation::InvokeNoNormal {
                 psi_edge: self.map_edge(*psi_edge),
                 callee: *callee,
-                arguments: arguments.iter().map(|v| self.map_value(*v)).collect(),
+                arguments: arguments
+                    .iter()
+                    .map(|value| self.map_value(*value))
+                    .collect(),
                 structural_arguments: structural_arguments
                     .iter()
-                    .map(|a| self.map_structural_arg(a))
+                    .map(|argument| self.map_structural_arg(argument))
                     .collect(),
                 claim_transfers: claim_transfers.clone(),
                 requirement_obligations: requirement_obligations.clone(),

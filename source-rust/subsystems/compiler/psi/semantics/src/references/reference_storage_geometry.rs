@@ -965,11 +965,11 @@ where
                         if field_align == 0 || !field_align.is_power_of_two() {
                             return None;
                         }
-                        let rem = default_offset % field_align;
-                        let aligned = if rem == 0 {
+                        let remainder = default_offset % field_align;
+                        let aligned = if remainder == 0 {
                             default_offset
                         } else {
-                            default_offset.checked_add(field_align - rem)?
+                            default_offset.checked_add(field_align - remainder)?
                         };
                         default_offset = aligned.checked_add(field_size)?;
                         (aligned, None)

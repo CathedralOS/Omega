@@ -212,18 +212,19 @@ impl PartialLegalityRecoveryFacts {
                 (Some(Arc::clone(cached)), None)
             } else {
                 evex.eligible_into(index, &mut scratch.evex_eligible, &mut scratch.evex_scratch);
-                let res = allocation_legality::compute::compute_function_reusing_with_scratch(
-                    index,
-                    &ranges,
-                    &function.blocks,
-                    &scratch.evex_eligible,
-                    availability,
-                    physical,
-                    reservations,
-                    None,
-                    &mut scratch.legality,
-                );
-                match res {
+                let legality_result =
+                    allocation_legality::compute::compute_function_reusing_with_scratch(
+                        index,
+                        &ranges,
+                        &function.blocks,
+                        &scratch.evex_eligible,
+                        availability,
+                        physical,
+                        reservations,
+                        None,
+                        &mut scratch.legality,
+                    );
+                match legality_result {
                     Ok(legality) => {
                         allocation_legality::validate::count_function(&legality, index)
                             .map_err(RecoveryReanalysisError::Legality)?;
@@ -904,11 +905,15 @@ impl UnsealedRecoveryFacts {
                     .functions
                     .shares_function_storage(&next_plan.functions, index)
                     || anchor_plan.functions.get(index) == Some(function))
-                    && anchor_ranges.plan().functions.get(index).is_some_and(|a| {
-                        self.range_functions
-                            .get(index)
-                            .is_some_and(|b| Arc::ptr_eq(a, b) || a == b)
-                    })
+                    && anchor_ranges
+                        .plan()
+                        .functions
+                        .get(index)
+                        .is_some_and(|anchor_fn| {
+                            self.range_functions.get(index).is_some_and(|current_fn| {
+                                Arc::ptr_eq(anchor_fn, current_fn) || anchor_fn == current_fn
+                            })
+                        })
             })
             .collect();
         let (legality_carried, legality_counts) = match anchor_legality {
@@ -918,15 +923,16 @@ impl UnsealedRecoveryFacts {
                     .enumerate()
                     .map(|(index, &range_ok)| {
                         range_ok
-                            && anchor_legality
-                                .plan()
-                                .functions
-                                .get(index)
-                                .is_some_and(|a| {
+                            && anchor_legality.plan().functions.get(index).is_some_and(
+                                |anchor_fn| {
                                     self.legality_functions
                                         .get(index)
-                                        .is_some_and(|b| Arc::ptr_eq(a, b) || a == b)
-                                })
+                                        .is_some_and(|current_fn| {
+                                            Arc::ptr_eq(anchor_fn, current_fn)
+                                                || anchor_fn == current_fn
+                                        })
+                                },
+                            )
                     })
                     .collect();
                 (carried, anchor_legality.function_counts.as_ref())

@@ -471,8 +471,8 @@ impl CarriedReferentsTable {
         upgrade: bool,
     ) -> Option<std::borrow::Cow<'_, terminal_semantics::borrowed_storage::CarriedWritableReferents>>
     {
-        if let Some(slot) =
-            Self::slot_index(structural_type, access, upgrade).and_then(|idx| self.slots.get(idx))
+        if let Some(slot) = Self::slot_index(structural_type, access, upgrade)
+            .and_then(|slot_index| self.slots.get(slot_index))
         {
             let entry = slot.get_or_init(|| {
                 terminal_semantics::borrowed_storage::carried_writable_referents_indexed(
@@ -600,9 +600,9 @@ impl ModuleTypeClauses {
             visit_children(decl, |child| {
                 let child_slot = usize::try_from(child.get() - 1).unwrap_or(usize::MAX);
                 if child_slot < max_slot && present.contains(child_slot) {
-                    let pos = write_cursors[child_slot];
-                    rev_edges[pos] = parent_slot;
-                    write_cursors[child_slot] = pos + 1;
+                    let write_position = write_cursors[child_slot];
+                    rev_edges[write_position] = parent_slot;
+                    write_cursors[child_slot] = write_position + 1;
                 }
             });
         }

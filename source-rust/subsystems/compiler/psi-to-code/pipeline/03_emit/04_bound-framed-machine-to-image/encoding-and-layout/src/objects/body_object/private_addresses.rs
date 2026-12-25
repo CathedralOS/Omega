@@ -198,7 +198,7 @@ pub fn records(
             // falling back to binary search for sparse function tables.
             let probe = usize::try_from(address.machine.get().saturating_sub(1)).ok();
             if let Some(row) = probe
-                .and_then(|idx| functions.get(idx))
+                .and_then(|index| functions.get(index))
                 .map(AsRef::as_ref)
                 .filter(|row| row.machine == address.machine)
             {

@@ -142,7 +142,7 @@ impl<'a> AccessViewInputIndex<'a> {
         let mut order: Vec<_> = rows
             .iter()
             .enumerate()
-            .map(|(idx, row)| ((row.machine, row.position), idx))
+            .map(|(row_index, row)| ((row.machine, row.position), row_index))
             .collect();
         order.sort_by_key(|(key, _)| *key);
         Self::Sorted { rows, order }
@@ -159,16 +159,16 @@ impl<'a> AccessViewInputIndex<'a> {
                 .iter()
                 .find(|row| row.machine == machine && row.position == position),
             Self::DirectSorted(rows) => {
-                let pos = rows.partition_point(|row| (row.machine, row.position) < target);
-                rows.get(pos)
+                let row_position = rows.partition_point(|row| (row.machine, row.position) < target);
+                rows.get(row_position)
                     .filter(|row| row.machine == machine && row.position == position)
             }
             Self::Sorted { rows, order } => {
-                let pos = order.partition_point(|(key, _)| *key < target);
+                let row_position = order.partition_point(|(key, _)| *key < target);
                 order
-                    .get(pos)
+                    .get(row_position)
                     .filter(|(key, _)| *key == target)
-                    .map(|&(_, idx)| &rows[idx])
+                    .map(|&(_, row_index)| &rows[row_index])
             }
         }
     }

@@ -8,12 +8,12 @@ use terminal_psi::{StructuralAccess, StructuralPathSegment};
 
 use super::loop_fusion::{FlatMap, build_predecessor_map, is_pure_header_op};
 
-fn invariant_input(function: &AbstractFunction, op: &AbstractOperation) -> bool {
+fn invariant_input(function: &AbstractFunction, operation: &AbstractOperation) -> bool {
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "subset query over full 104-variant AbstractOperation catalog"
     )]
-    let (place, path) = match op {
+    let (place, path) = match operation {
         AbstractOperation::ByteSequenceLength { source, .. }
         | AbstractOperation::ElementViewLength { source, .. }
             if source.access == StructuralAccess::SharedBorrow =>
@@ -29,15 +29,15 @@ fn invariant_input(function: &AbstractFunction, op: &AbstractOperation) -> bool 
         .all(|segment| matches!(segment, StructuralPathSegment::Field(_)))
         && function
             .structural_parameter(place)
-            .is_some_and(|p| p.access == StructuralAccess::SharedBorrow)
+            .is_some_and(|parameter| parameter.access == StructuralAccess::SharedBorrow)
 }
 
-fn read_only(op: &AbstractOperation) -> bool {
+fn read_only(operation: &AbstractOperation) -> bool {
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "subset query over full 104-variant AbstractOperation catalog"
     )]
-    match op {
+    match operation {
         AbstractOperation::Jump {
             structural_bindings,
             cleanup_actions,
@@ -54,7 +54,7 @@ fn read_only(op: &AbstractOperation) -> bool {
         | AbstractOperation::ElementViewRead { .. }
         | AbstractOperation::StructuralByteSequenceFieldLength { .. }
         | AbstractOperation::StructuralByteSequenceFieldRead { .. } => true,
-        _ => is_pure_header_op(op),
+        _ => is_pure_header_op(operation),
     }
 }
 
@@ -149,7 +149,7 @@ pub(super) fn hoist(function: &mut AbstractFunction) {
         let count = block
             .operations
             .iter()
-            .take_while(|op| invariant_input(function, op))
+            .take_while(|operation| invariant_input(function, operation))
             .count();
         if count == 0 || !block.operations[count..].iter().all(read_only) {
             continue;

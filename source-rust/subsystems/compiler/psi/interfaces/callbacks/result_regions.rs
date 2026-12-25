@@ -46,6 +46,6 @@ impl ReferenceResultShape for BoundaryMachineDeclaration {
     fn structural_parameter(&self, index: usize) -> Option<(StructuralTypeId, StructuralAccess)> {
         self.structural_parameters
             .get(index)
-            .map(|p| (p.structural_type, p.access))
+            .map(|parameter| (parameter.structural_type, parameter.access))
     }
 }

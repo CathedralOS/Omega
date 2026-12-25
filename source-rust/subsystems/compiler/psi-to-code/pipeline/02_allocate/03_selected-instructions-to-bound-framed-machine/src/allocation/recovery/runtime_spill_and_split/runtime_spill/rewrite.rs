@@ -200,8 +200,8 @@ fn is_redundant_immediate_spill_store(
             slot: selected_instructions::FrameStorageSlotId::Local(load_slot),
             byte_offset: 0,
         } if load_slot == store_slot
-    ) && candidate_load.operands.first().is_some_and(|op| {
-        op.access == RegisterOperandAccess::Def && op.virtual_register == expected_def
+    ) && candidate_load.operands.first().is_some_and(|operand| {
+        operand.access == RegisterOperandAccess::Def && operand.virtual_register == expected_def
     })
 }
 
@@ -720,8 +720,8 @@ impl<T> SlotEntryTable<T> {
     }
 
     fn entry_mut(&mut self, slot: LocalStorageSlotId) -> &mut Vec<T> {
-        if let Some(pos) = self.position(slot) {
-            return &mut self.entries[pos].1;
+        if let Some(position) = self.position(slot) {
+            return &mut self.entries[position].1;
         }
         let entry_index = self.entries.len();
         self.entries.push((slot, Vec::new()));
@@ -752,7 +752,7 @@ impl<T> SlotEntryTable<T> {
 
     fn get(&self, slot: LocalStorageSlotId) -> &[T] {
         self.position(slot)
-            .map(|pos| self.entries[pos].1.as_slice())
+            .map(|position| self.entries[position].1.as_slice())
             .unwrap_or(&[])
     }
 }
@@ -1103,7 +1103,7 @@ pub(crate) fn apply_runtime_spill(
                                 .assignment
                                 .elided_instructions
                                 .iter()
-                                .filter_map(|&(b, id)| (b == block_index).then_some(id))
+                                .filter_map(|&(elided_block, id)| (elided_block == block_index).then_some(id))
                                 .collect()
                         } else {
                             Vec::new()
@@ -1176,9 +1176,9 @@ pub(crate) fn apply_runtime_spill(
                     } else {
                         let mut window = admitted.register_instruction_spans[block_index]
                             .as_tuple()
-                            .map(|(s, e, interior)| {
+                            .map(|(span_start, span_end, interior)| {
                                 window_has_interior = interior;
-                                (s, e)
+                                (span_start, span_end)
                             });
                         for (definition, &anchor_slot) in admitted
                             .definitions
@@ -1188,19 +1188,19 @@ pub(crate) fn apply_runtime_spill(
                             if definition.block_index != block_index {
                                 continue;
                             }
-                            if let Some(idx) =
+                            if let Some(anchor_index) =
                                 super::derivation::decode_definition_anchor(anchor_slot)
                             {
                                 window = Some(match window {
-                                    Some((s, e)) => {
-                                        if idx != s && idx != e {
+                                    Some((span_start, span_end)) => {
+                                        if anchor_index != span_start && anchor_index != span_end {
                                             window_has_interior = true;
                                         }
-                                        (s.min(idx), e.max(idx))
+                                        (span_start.min(anchor_index), span_end.max(anchor_index))
                                     }
                                     None => {
                                         window_has_interior = false;
-                                        (idx, idx)
+                                        (anchor_index, anchor_index)
                                     }
                                 });
                             }
@@ -1480,7 +1480,7 @@ pub(crate) fn apply_runtime_spill(
                                         }
                                         if block_span_closes
                                             .get(span_close_cursor)
-                                            .is_some_and(|&idx| idx < active_end)
+                                            .is_some_and(|&close_index| close_index < active_end)
                                         {
                                             open_reload = None;
                                         }
@@ -1646,8 +1646,8 @@ pub(crate) fn apply_runtime_spill(
                                     .assignment
                                     .binding_rewrites
                                     .iter()
-                                    .find(|&&(b, old_arg, _, param)| {
-                                        b == block_index
+                                    .find(|&&(rewrite_block, old_arg, _, param)| {
+                                        rewrite_block == block_index
                                             && old_arg == *argument
                                             && param == *parameter
                                     })

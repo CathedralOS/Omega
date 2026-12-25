@@ -151,39 +151,41 @@ pub(super) enum TightRange {
 impl TightRange {
     pub(super) fn lo_raw(&self) -> u128 {
         match *self {
-            Self::Unsigned(_, lo, _) => lo,
-            Self::Signed(integer, lo, _) => {
+            Self::Unsigned(_, low, _) => low,
+            Self::Signed(integer, low, _) => {
                 let width = u32::from(integer.bits().unwrap_or(128));
-                (lo as u128) & width_mask_u128(width)
+                (low as u128) & width_mask_u128(width)
             }
         }
     }
 
     pub(super) fn hi_raw(&self) -> u128 {
         match *self {
-            Self::Unsigned(_, _, hi) => hi,
-            Self::Signed(integer, _, hi) => {
+            Self::Unsigned(_, _, high) => high,
+            Self::Signed(integer, _, high) => {
                 let width = u32::from(integer.bits().unwrap_or(128));
-                (hi as u128) & width_mask_u128(width)
+                (high as u128) & width_mask_u128(width)
             }
         }
     }
 
     pub(super) fn is_point(&self) -> bool {
         match self {
-            TightRange::Unsigned(_, lo, hi) => lo == hi,
-            TightRange::Signed(_, lo, hi) => lo == hi,
+            TightRange::Unsigned(_, low, high) => low == high,
+            TightRange::Signed(_, low, high) => low == high,
         }
     }
 
     pub(super) fn contains_integer(&self, value: semantic_vocabulary::IntegerValue) -> bool {
         match (self, value) {
-            (TightRange::Unsigned(_, lo, hi), semantic_vocabulary::IntegerValue::Unsigned(v)) => {
-                v >= *lo && v <= *hi
-            }
-            (TightRange::Signed(_, lo, hi), semantic_vocabulary::IntegerValue::Signed(v)) => {
-                v >= *lo && v <= *hi
-            }
+            (
+                TightRange::Unsigned(_, low, high),
+                semantic_vocabulary::IntegerValue::Unsigned(integer_value),
+            ) => integer_value >= *low && integer_value <= *high,
+            (
+                TightRange::Signed(_, low, high),
+                semantic_vocabulary::IntegerValue::Signed(integer_value),
+            ) => integer_value >= *low && integer_value <= *high,
             (TightRange::Unsigned(..), semantic_vocabulary::IntegerValue::Signed(_))
             | (TightRange::Signed(..), semantic_vocabulary::IntegerValue::Unsigned(_)) => true,
         }
@@ -217,17 +219,17 @@ impl TightRange {
 
     pub(super) fn tighten_upper_gap(&mut self, raw: u128, gap: u128) -> bool {
         match self {
-            Self::Unsigned(_, lo, hi) => {
+            Self::Unsigned(_, low, high) => {
                 let Some(bound) = raw.checked_sub(gap) else {
                     return false;
                 };
-                if bound < *lo {
+                if bound < *low {
                     return false;
                 }
-                *hi = (*hi).min(bound);
+                *high = (*high).min(bound);
                 true
             }
-            Self::Signed(integer, lo, hi) => {
+            Self::Signed(integer, low, high) => {
                 let Some(width) = integer.bits().map(u32::from) else {
                     return false;
                 };
@@ -238,10 +240,10 @@ impl TightRange {
                 let Some(bound) = signed.checked_sub(step) else {
                     return false;
                 };
-                if bound < *lo {
+                if bound < *low {
                     return false;
                 }
-                *hi = (*hi).min(bound);
+                *high = (*high).min(bound);
                 true
             }
         }
@@ -253,7 +255,7 @@ impl TightRange {
 
     pub(super) fn tighten_lower_gap(&mut self, raw: u128, gap: u128) -> bool {
         match self {
-            Self::Unsigned(integer, lo, hi) => {
+            Self::Unsigned(integer, low, high) => {
                 let Some(width) = integer.bits().map(u32::from) else {
                     return false;
                 };
@@ -261,13 +263,13 @@ impl TightRange {
                 let Some(bound) = raw.checked_add(gap) else {
                     return false;
                 };
-                if bound > max || bound > *hi {
+                if bound > max || bound > *high {
                     return false;
                 }
-                *lo = (*lo).max(bound);
+                *low = (*low).max(bound);
                 true
             }
-            Self::Signed(integer, lo, hi) => {
+            Self::Signed(integer, low, high) => {
                 let Some(width) = integer.bits().map(u32::from) else {
                     return false;
                 };
@@ -278,10 +280,10 @@ impl TightRange {
                 let Some(bound) = signed.checked_add(step) else {
                     return false;
                 };
-                if bound > *hi {
+                if bound > *high {
                     return false;
                 }
-                *lo = (*lo).max(bound);
+                *low = (*low).max(bound);
                 true
             }
         }
@@ -289,14 +291,14 @@ impl TightRange {
 
     pub(super) fn pick(&self, upper: bool) -> Option<ScalarTerm> {
         match *self {
-            Self::Unsigned(integer, lo, hi) => ScalarTerm::integer(
+            Self::Unsigned(integer, low, high) => ScalarTerm::integer(
                 integer,
-                semantic_vocabulary::IntegerValue::Unsigned(if upper { hi } else { lo }),
+                semantic_vocabulary::IntegerValue::Unsigned(if upper { high } else { low }),
             )
             .ok(),
-            Self::Signed(integer, lo, hi) => ScalarTerm::integer(
+            Self::Signed(integer, low, high) => ScalarTerm::integer(
                 integer,
-                semantic_vocabulary::IntegerValue::Signed(if upper { hi } else { lo }),
+                semantic_vocabulary::IntegerValue::Signed(if upper { high } else { low }),
             )
             .ok(),
         }
@@ -304,23 +306,23 @@ impl TightRange {
 
     pub(super) fn pick_staggered(&self, offset: u128, upper: bool) -> Option<ScalarTerm> {
         match *self {
-            Self::Unsigned(integer, lo, hi) => {
+            Self::Unsigned(integer, low, high) => {
                 let value = if upper {
-                    hi.saturating_sub(offset).max(lo)
+                    high.saturating_sub(offset).max(low)
                 } else {
-                    lo.saturating_add(offset).min(hi)
+                    low.saturating_add(offset).min(high)
                 };
                 ScalarTerm::integer(integer, semantic_vocabulary::IntegerValue::Unsigned(value))
                     .ok()
             }
-            Self::Signed(integer, lo, hi) => {
+            Self::Signed(integer, low, high) => {
                 let step = i128::try_from(offset).unwrap_or(i128::MAX);
-                let value = if !upper && lo < 0 && hi > 0 {
-                    step.min(hi)
+                let value = if !upper && low < 0 && high > 0 {
+                    step.min(high)
                 } else if upper {
-                    hi.saturating_sub(step).max(lo)
+                    high.saturating_sub(step).max(low)
                 } else {
-                    lo.saturating_add(step).min(hi)
+                    low.saturating_add(step).min(high)
                 };
                 ScalarTerm::integer(integer, semantic_vocabulary::IntegerValue::Signed(value)).ok()
             }
@@ -373,50 +375,50 @@ pub(super) fn solve_join_arithmetic(
     let pair = match kind {
         JoinArithmeticKind::Multiply => {
             let mut found = None;
-            let try_b = |b: u128| -> Option<(u128, u128)> {
-                if b < *b_lo || b > *b_hi {
+            let try_b = |right_value: u128| -> Option<(u128, u128)> {
+                if right_value < *b_lo || right_value > *b_hi {
                     return None;
                 }
-                if b == 0 {
+                if right_value == 0 {
                     return (*t_lo == 0).then_some((*a_lo, 0));
                 }
-                let a = t_lo.div_ceil(b).max(*a_lo);
-                if a <= *a_hi
-                    && let Some(prod) = a.checked_mul(b)
+                let left_value = t_lo.div_ceil(right_value).max(*a_lo);
+                if left_value <= *a_hi
+                    && let Some(prod) = left_value.checked_mul(right_value)
                     && prod >= *t_lo
                     && prod <= *t_hi
                 {
-                    return Some((a, b));
+                    return Some((left_value, right_value));
                 }
                 None
             };
-            let try_a = |a: u128| -> Option<(u128, u128)> {
-                if a < *a_lo || a > *a_hi {
+            let try_a = |left_value: u128| -> Option<(u128, u128)> {
+                if left_value < *a_lo || left_value > *a_hi {
                     return None;
                 }
-                if a == 0 {
+                if left_value == 0 {
                     return (*t_lo == 0).then_some((0, *b_lo));
                 }
-                let b = t_lo.div_ceil(a).max(*b_lo);
-                if b <= *b_hi
-                    && let Some(prod) = a.checked_mul(b)
+                let right_value = t_lo.div_ceil(left_value).max(*b_lo);
+                if right_value <= *b_hi
+                    && let Some(prod) = left_value.checked_mul(right_value)
                     && prod >= *t_lo
                     && prod <= *t_hi
                 {
-                    return Some((a, b));
+                    return Some((left_value, right_value));
                 }
                 None
             };
-            for b in [*b_hi, *b_lo, 64, 32, 16, 8, 4, 2, 1] {
-                if let Some(p) = try_b(b) {
-                    found = Some(p);
+            for right_value in [*b_hi, *b_lo, 64, 32, 16, 8, 4, 2, 1] {
+                if let Some(pair_candidate) = try_b(right_value) {
+                    found = Some(pair_candidate);
                     break;
                 }
             }
             if found.is_none() {
-                for a in [*a_hi, *a_lo, 64, 32, 16, 8, 4, 2, 1] {
-                    if let Some(p) = try_a(a) {
-                        found = Some(p);
+                for left_value in [*a_hi, *a_lo, 64, 32, 16, 8, 4, 2, 1] {
+                    if let Some(pair_candidate) = try_a(left_value) {
+                        found = Some(pair_candidate);
                         break;
                     }
                 }
@@ -424,18 +426,19 @@ pub(super) fn solve_join_arithmetic(
             found
         }
         JoinArithmeticKind::Add => {
-            let a = desired.saturating_sub(*b_lo).clamp(*a_lo, *a_hi);
-            let b = desired.saturating_sub(a).clamp(*b_lo, *b_hi);
-            a.checked_add(b)
-                .filter(|&s| s >= *t_lo && s <= *t_hi)
-                .map(|_| (a, b))
+            let left_value = desired.saturating_sub(*b_lo).clamp(*a_lo, *a_hi);
+            let right_value = desired.saturating_sub(left_value).clamp(*b_lo, *b_hi);
+            left_value
+                .checked_add(right_value)
+                .filter(|&sum| sum >= *t_lo && sum <= *t_hi)
+                .map(|_| (left_value, right_value))
         }
         JoinArithmeticKind::Subtract => {
-            let b = *b_lo;
-            let a = desired
-                .checked_add(b)
-                .filter(|&a| a >= *a_lo && a <= *a_hi)?;
-            Some((a, b))
+            let right_value = *b_lo;
+            let left_value = desired
+                .checked_add(right_value)
+                .filter(|&candidate| candidate >= *a_lo && candidate <= *a_hi)?;
+            Some((left_value, right_value))
         }
     }?;
     Some((
@@ -482,23 +485,30 @@ impl GuidedHints {
 
     pub(super) fn add_equal_integer_pair(
         &mut self,
-        a: ValueId,
-        b: ValueId,
+        first: ValueId,
+        second: ValueId,
         integer: IntegerType,
     ) -> bool {
         if self
             .distinct_pairs
             .iter()
-            .any(|&(x, y, _)| (x == a && y == b) || (x == b && y == a))
+            .any(|&(existing_first, existing_second, _)| {
+                (existing_first == first && existing_second == second)
+                    || (existing_first == second && existing_second == first)
+            })
             || self
                 .var_orders
                 .iter()
-                .any(|&(l, r, _, gap)| gap > 0 && ((l == a && r == b) || (l == b && r == a)))
+                .any(|&(order_left, order_right, _, gap)| {
+                    gap > 0
+                        && ((order_left == first && order_right == second)
+                            || (order_left == second && order_right == first))
+                })
         {
             return false;
         }
-        let a_forced = self.forced.get(a).and_then(Option::as_ref).cloned();
-        let b_forced = self.forced.get(b).and_then(Option::as_ref).cloned();
+        let a_forced = self.forced.get(first).and_then(Option::as_ref).cloned();
+        let b_forced = self.forced.get(second).and_then(Option::as_ref).cloned();
         match (a_forced, b_forced) {
             (Some(av), Some(bv)) => {
                 if av != bv {
@@ -506,12 +516,12 @@ impl GuidedHints {
                 }
             }
             (Some(av), None) => {
-                if !self.force_value(b, av) {
+                if !self.force_value(second, av) {
                     return false;
                 }
             }
             (None, Some(bv)) => {
-                if !self.force_value(a, bv) {
+                if !self.force_value(first, bv) {
                     return false;
                 }
             }
@@ -521,25 +531,31 @@ impl GuidedHints {
             && !self
                 .equal_pairs
                 .iter()
-                .any(|&(x, y)| (x == a && y == b) || (x == b && y == a))
+                .any(|&(existing_first, existing_second)| {
+                    (existing_first == first && existing_second == second)
+                        || (existing_first == second && existing_second == first)
+                })
         {
-            self.equal_pairs.push((a, b));
+            self.equal_pairs.push((first, second));
         }
-        self.add_var_order(a, b, integer, false);
-        self.add_var_order(b, a, integer, false);
+        self.add_var_order(first, second, integer, false);
+        self.add_var_order(second, first, integer, false);
         true
     }
 
-    pub(super) fn add_equal_boolean_pair(&mut self, a: ValueId, b: ValueId) -> bool {
+    pub(super) fn add_equal_boolean_pair(&mut self, first: ValueId, second: ValueId) -> bool {
         if self
             .distinct_booleans
             .iter()
-            .any(|&(x, y)| (x == a && y == b) || (x == b && y == a))
+            .any(|&(existing_first, existing_second)| {
+                (existing_first == first && existing_second == second)
+                    || (existing_first == second && existing_second == first)
+            })
         {
             return false;
         }
-        let a_forced = self.forced.get(a).and_then(Option::as_ref).cloned();
-        let b_forced = self.forced.get(b).and_then(Option::as_ref).cloned();
+        let a_forced = self.forced.get(first).and_then(Option::as_ref).cloned();
+        let b_forced = self.forced.get(second).and_then(Option::as_ref).cloned();
         match (a_forced, b_forced) {
             (Some(av), Some(bv)) => {
                 if av != bv {
@@ -547,12 +563,12 @@ impl GuidedHints {
                 }
             }
             (Some(av), None) => {
-                if !self.force_value(b, av) {
+                if !self.force_value(second, av) {
                     return false;
                 }
             }
             (None, Some(bv)) => {
-                if !self.force_value(a, bv) {
+                if !self.force_value(first, bv) {
                     return false;
                 }
             }
@@ -562,9 +578,12 @@ impl GuidedHints {
             && !self
                 .equal_pairs
                 .iter()
-                .any(|&(x, y)| (x == a && y == b) || (x == b && y == a))
+                .any(|&(existing_first, existing_second)| {
+                    (existing_first == first && existing_second == second)
+                        || (existing_first == second && existing_second == first)
+                })
         {
-            self.equal_pairs.push((a, b));
+            self.equal_pairs.push((first, second));
         }
         true
     }
@@ -586,10 +605,12 @@ impl GuidedHints {
         integer: IntegerType,
         min_gap: u128,
     ) {
-        if let Some(existing) = self
-            .var_orders
-            .iter_mut()
-            .find(|(l, r, ty, _)| *l == left && *r == right && *ty == integer)
+        if let Some(existing) =
+            self.var_orders
+                .iter_mut()
+                .find(|(order_left, order_right, ty, _)| {
+                    *order_left == left && *order_right == right && *ty == integer
+                })
         {
             existing.3 = existing.3.max(min_gap);
             return;
@@ -611,9 +632,9 @@ impl GuidedHints {
         if let Some(existing) = existing_slot {
             return *existing == literal;
         }
-        if let Some((integer, val)) = literal.integer_value() {
+        if let Some((integer, integer_value)) = literal.integer_value() {
             if let Some(Some(range)) = self.intervals.get(id)
-                && !range.contains_integer(val)
+                && !range.contains_integer(integer_value)
             {
                 return false;
             }
@@ -693,8 +714,8 @@ impl GuidedHints {
             return false;
         }
         if let Some(Some(forced)) = self.forced.get(id)
-            && let Some((_, val)) = forced.integer_value()
-            && !entry.contains_integer(val)
+            && let Some((_, integer_value)) = forced.integer_value()
+            && !entry.contains_integer(integer_value)
         {
             return false;
         }
@@ -719,8 +740,8 @@ impl GuidedHints {
             return false;
         }
         if let Some(Some(forced)) = self.forced.get(id)
-            && let Some((_, val)) = forced.integer_value()
-            && !entry.contains_integer(val)
+            && let Some((_, integer_value)) = forced.integer_value()
+            && !entry.contains_integer(integer_value)
         {
             return false;
         }
@@ -770,8 +791,8 @@ pub(super) fn literal_raw_u128(term: &ScalarTerm, expected: IntegerType) -> Opti
     }
     let all = width_mask_u128(width);
     Some(match value {
-        semantic_vocabulary::IntegerValue::Unsigned(v) => v & all,
-        semantic_vocabulary::IntegerValue::Signed(v) => (v as u128) & all,
+        semantic_vocabulary::IntegerValue::Unsigned(unsigned_value) => unsigned_value & all,
+        semantic_vocabulary::IntegerValue::Signed(signed_value) => (signed_value as u128) & all,
     })
 }
 
@@ -787,10 +808,9 @@ pub(super) fn relax_var_orders(
         let mut changed = false;
         for &(left, right, integer, min_gap) in var_orders {
             let gap = if min_gap == 0
-                && distinct_pairs
-                    .iter()
-                    .any(|&(a, b, _)| (a == left && b == right) || (a == right && b == left))
-            {
+                && distinct_pairs.iter().any(|&(first, second, _)| {
+                    (first == left && second == right) || (first == right && second == left)
+                }) {
                 1
             } else {
                 min_gap
@@ -878,17 +898,17 @@ fn collect_arm_equality_targets(
                 None
             };
             match (left_val, right_val) {
-                (Some(a), Some(b)) => {
-                    any_eq_targets.push(a);
-                    any_eq_targets.push(b);
+                (Some(left_id), Some(right_id)) => {
+                    any_eq_targets.push(left_id);
+                    any_eq_targets.push(right_id);
                 }
-                (Some(a), None) => {
-                    any_eq_targets.push(a);
-                    non_value_eq_targets.push(a);
+                (Some(left_id), None) => {
+                    any_eq_targets.push(left_id);
+                    non_value_eq_targets.push(left_id);
                 }
-                (None, Some(b)) => {
-                    any_eq_targets.push(b);
-                    non_value_eq_targets.push(b);
+                (None, Some(right_id)) => {
+                    any_eq_targets.push(right_id);
+                    non_value_eq_targets.push(right_id);
                 }
                 (None, None) => {}
             }

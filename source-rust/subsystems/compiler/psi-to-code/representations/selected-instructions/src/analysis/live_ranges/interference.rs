@@ -194,8 +194,8 @@ impl VirtualInterferences {
                     self.higher_ids[prev_end..end].sort_unstable();
                 }
                 let mut last: Option<VirtualRegisterId> = None;
-                for idx in prev_end..end {
-                    let higher = self.higher_ids[idx];
+                for entry_index in prev_end..end {
+                    let higher = self.higher_ids[entry_index];
                     if last != Some(higher) {
                         self.higher_ids[write] = higher;
                         write += 1;
@@ -256,8 +256,8 @@ impl PartialEq for VirtualInterferences {
 impl Eq for VirtualInterferences {}
 
 impl fmt::Debug for VirtualInterferences {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_list().entries(self.iter()).finish()
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_list().entries(self.iter()).finish()
     }
 }
 

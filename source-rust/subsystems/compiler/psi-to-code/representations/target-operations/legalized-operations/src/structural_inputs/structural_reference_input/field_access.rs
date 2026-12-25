@@ -232,10 +232,12 @@ pub(super) fn scalar_field_geometry(
             {
                 u32::from(runtime_abi::ScalarStorageCodec::from_scalar(stored)?.byte_size())
             } else {
-                scalar_shape(scalar).map(|s| s.byte_size).or_else(|| {
-                    target_vocabulary::arithmetic::wide_fixed_integer(scalar)
-                        .map(|int| u32::from(int.bits().div_ceil(8)))
-                })?
+                scalar_shape(scalar)
+                    .map(|shape| shape.byte_size)
+                    .or_else(|| {
+                        target_vocabulary::arithmetic::wide_fixed_integer(scalar)
+                            .map(|int| u32::from(int.bits().div_ceil(8)))
+                    })?
             };
             if !scalar_access_within_storage(root, offset, bytes, &elements, declarations) {
                 return None;
@@ -362,10 +364,12 @@ fn mixed_common_field_geometry(
         .common_fields
         .get(position)
         .copied()?;
-    let bytes = scalar_shape(scalar).map(|s| s.byte_size).or_else(|| {
-        target_vocabulary::arithmetic::wide_fixed_integer(scalar)
-            .map(|int| u32::from(int.bits().div_ceil(8)))
-    })?;
+    let bytes = scalar_shape(scalar)
+        .map(|shape| shape.byte_size)
+        .or_else(|| {
+            target_vocabulary::arithmetic::wide_fixed_integer(scalar)
+                .map(|int| u32::from(int.bits().div_ceil(8)))
+        })?;
     (placed.shape.byte_size == bytes).then_some((placed.byte_offset, bytes))
 }
 
@@ -406,10 +410,12 @@ pub fn case_field_read(
         .fields
         .get(field_position)
         .copied()?;
-    let bytes = scalar_shape(scalar).map(|s| s.byte_size).or_else(|| {
-        target_vocabulary::arithmetic::wide_fixed_integer(scalar)
-            .map(|int| u32::from(int.bits().div_ceil(8)))
-    })?;
+    let bytes = scalar_shape(scalar)
+        .map(|shape| shape.byte_size)
+        .or_else(|| {
+            target_vocabulary::arithmetic::wide_fixed_integer(scalar)
+                .map(|int| u32::from(int.bits().div_ceil(8)))
+        })?;
     let offset = sum_offset.checked_add(placed.byte_offset)?;
     (placed.shape.byte_size == bytes
         && u64::from(offset).checked_add(u64::from(bytes))? <= u64::from(root.byte_size))

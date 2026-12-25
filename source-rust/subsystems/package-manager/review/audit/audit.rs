@@ -389,27 +389,27 @@ impl BoundedOutput {
     }
 
     pub(super) fn push_usize(&mut self, mut value: usize) -> Result<(), PackageSourcePatchError> {
-        let mut buf = [0u8; 20];
-        let mut start = buf.len();
+        let mut buffer = [0u8; 20];
+        let mut start = buffer.len();
         loop {
             start -= 1;
-            buf[start] = b'0' + (value % 10) as u8;
+            buffer[start] = b'0' + (value % 10) as u8;
             value /= 10;
             if value == 0 {
                 break;
             }
         }
-        self.push(std::str::from_utf8(&buf[start..]).expect("decimal digits are ASCII"))
+        self.push(std::str::from_utf8(&buffer[start..]).expect("decimal digits are ASCII"))
     }
 
     pub(super) fn push_hex_32(&mut self, digest: &[u8; 32]) -> Result<(), PackageSourcePatchError> {
         const DIGITS: &[u8; 16] = b"0123456789abcdef";
-        let mut buf = [0u8; 64];
-        for (i, &byte) in digest.iter().enumerate() {
-            buf[i * 2] = DIGITS[usize::from(byte >> 4)];
-            buf[i * 2 + 1] = DIGITS[usize::from(byte & 0x0f)];
+        let mut buffer = [0u8; 64];
+        for (byte_index, &byte) in digest.iter().enumerate() {
+            buffer[byte_index * 2] = DIGITS[usize::from(byte >> 4)];
+            buffer[byte_index * 2 + 1] = DIGITS[usize::from(byte & 0x0f)];
         }
-        self.push(std::str::from_utf8(&buf).expect("hex digits are ASCII"))
+        self.push(std::str::from_utf8(&buffer).expect("hex digits are ASCII"))
     }
 
     pub(super) fn push_escaped(&mut self, bytes: &[u8]) -> Result<(), PackageSourcePatchError> {
@@ -619,24 +619,26 @@ pub(super) fn myers_diff(
         while diagonal <= distance {
             budget.work()?;
             let index = usize::try_from(offset + diagonal).expect("frontier index is nonnegative");
-            let mut x = if diagonal == -distance
+            let mut baseline_index = if diagonal == -distance
                 || (diagonal != distance && frontier[index - 1] < frontier[index + 1])
             {
                 frontier[index + 1]
             } else {
                 frontier[index - 1] + 1
             };
-            let mut y = x - diagonal;
-            while x < baseline.len() as isize
-                && y < candidate.len() as isize
-                && baseline[x as usize] == candidate[y as usize]
+            let mut candidate_index = baseline_index - diagonal;
+            while baseline_index < baseline.len() as isize
+                && candidate_index < candidate.len() as isize
+                && baseline[baseline_index as usize] == candidate[candidate_index as usize]
             {
                 budget.work()?;
-                x += 1;
-                y += 1;
+                baseline_index += 1;
+                candidate_index += 1;
             }
-            frontier[index] = x;
-            if x == baseline.len() as isize && y == candidate.len() as isize {
+            frontier[index] = baseline_index;
+            if baseline_index == baseline.len() as isize
+                && candidate_index == candidate.len() as isize
+            {
                 return reconstruct_edits(
                     baseline.len(),
                     candidate.len(),
@@ -673,8 +675,8 @@ fn reconstruct_edits(
     final_distance: usize,
     maximum_trace_cells: usize,
 ) -> Result<Vec<Edit>, PackageSourcePatchError> {
-    let mut x = baseline_len as isize;
-    let mut y = candidate_len as isize;
+    let mut baseline_index = baseline_len as isize;
+    let mut candidate_index = candidate_len as isize;
     let capacity = baseline_len.saturating_add(candidate_len);
     let mut edits = Vec::new();
     edits
@@ -687,7 +689,7 @@ fn reconstruct_edits(
         let prior_row = &trace[prior_distance * prior_distance..distance_usize * distance_usize];
         let distance = distance_usize as isize;
         let prior_offset = prior_distance as isize;
-        let diagonal = x - y;
+        let diagonal = baseline_index - candidate_index;
         let prior_diagonal = if diagonal == -distance
             || (diagonal != distance
                 && prior_row[(prior_offset + diagonal - 1) as usize]
@@ -697,46 +699,46 @@ fn reconstruct_edits(
         } else {
             diagonal - 1
         };
-        let prior_x = prior_row[(prior_offset + prior_diagonal) as usize];
-        let prior_y = prior_x - prior_diagonal;
-        while x > prior_x && y > prior_y {
-            x -= 1;
-            y -= 1;
+        let prior_baseline = prior_row[(prior_offset + prior_diagonal) as usize];
+        let prior_candidate = prior_baseline - prior_diagonal;
+        while baseline_index > prior_baseline && candidate_index > prior_candidate {
+            baseline_index -= 1;
+            candidate_index -= 1;
             edits.push(Edit::Equal {
-                baseline: x as usize,
-                candidate: y as usize,
+                baseline: baseline_index as usize,
+                candidate: candidate_index as usize,
             });
         }
-        if x == prior_x {
-            y -= 1;
+        if baseline_index == prior_baseline {
+            candidate_index -= 1;
             edits.push(Edit::Add {
-                candidate: y as usize,
+                candidate: candidate_index as usize,
             });
         } else {
-            x -= 1;
+            baseline_index -= 1;
             edits.push(Edit::Remove {
-                baseline: x as usize,
+                baseline: baseline_index as usize,
             });
         }
     }
-    while x > 0 && y > 0 {
-        x -= 1;
-        y -= 1;
+    while baseline_index > 0 && candidate_index > 0 {
+        baseline_index -= 1;
+        candidate_index -= 1;
         edits.push(Edit::Equal {
-            baseline: x as usize,
-            candidate: y as usize,
+            baseline: baseline_index as usize,
+            candidate: candidate_index as usize,
         });
     }
-    while x > 0 {
-        x -= 1;
+    while baseline_index > 0 {
+        baseline_index -= 1;
         edits.push(Edit::Remove {
-            baseline: x as usize,
+            baseline: baseline_index as usize,
         });
     }
-    while y > 0 {
-        y -= 1;
+    while candidate_index > 0 {
+        candidate_index -= 1;
         edits.push(Edit::Add {
-            candidate: y as usize,
+            candidate: candidate_index as usize,
         });
     }
     edits.reverse();

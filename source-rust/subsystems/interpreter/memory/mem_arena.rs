@@ -33,7 +33,7 @@ impl ArenaExtentHandle {
 
     #[inline]
     fn slot_index(self) -> Option<usize> {
-        self.0.checked_sub(1).map(|idx| idx as usize)
+        self.0.checked_sub(1).map(|raw_index| raw_index as usize)
     }
 }
 
@@ -49,7 +49,7 @@ impl ArenaRefHandle {
 
     #[inline]
     fn slot_index(self) -> Option<usize> {
-        self.0.checked_sub(1).map(|idx| idx as usize)
+        self.0.checked_sub(1).map(|raw_index| raw_index as usize)
     }
 }
 
@@ -65,7 +65,7 @@ impl ArenaLoanHandle {
 
     #[inline]
     fn slot_index(self) -> Option<usize> {
-        self.0.checked_sub(1).map(|idx| idx as usize)
+        self.0.checked_sub(1).map(|raw_index| raw_index as usize)
     }
 }
 

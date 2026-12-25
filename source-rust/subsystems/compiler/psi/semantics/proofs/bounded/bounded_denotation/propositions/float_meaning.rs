@@ -40,7 +40,7 @@ enum RawValue {
 impl RawValue {
     fn format(&self) -> IeeeFloatFormat {
         match self {
-            Self::Literal(v) => v.format(),
+            Self::Literal(literal) => literal.format(),
             Self::Projection(source, _) => source
                 .scalar_type()
                 .as_ieee_float()
@@ -121,7 +121,7 @@ impl FloatMeaningEGraph {
         use FloatSemanticValueKind::{Format, Meaning};
         let lookup = |name: &str, params: &[FloatSemanticValueKind]| {
             FloatSemanticOperation::from_source_identity("FloatSemantics", name, params, Meaning)
-                .map(|op| op.contract_identity())
+                .map(|operation| operation.contract_identity())
                 .ok_or(BoundedDenotationError::Unsupported(
                     "missing float semantic catalog operation",
                 ))
@@ -265,10 +265,10 @@ impl FloatMeaningEGraph {
             format,
             operands: operands
                 .iter()
-                .map(|op| match op {
-                    RawOperand::Format(f) => RawOperand::Format(*f),
+                .map(|operand| match operand {
+                    RawOperand::Format(format) => RawOperand::Format(*format),
                     RawOperand::Meaning(id) => RawOperand::Meaning(self.root(*id)),
-                    RawOperand::Integer(s) => RawOperand::Integer(s.clone()),
+                    RawOperand::Integer(scalar) => RawOperand::Integer(scalar.clone()),
                 })
                 .collect(),
         }
@@ -393,9 +393,9 @@ impl FloatMeaningEGraph {
             if other == id {
                 self.key_count -= 1;
                 let mut empty = slot;
-                let mut cur = (empty + 1) & mask;
+                let mut cursor = (empty + 1) & mask;
                 loop {
-                    let cur_stored = self.key_buckets[cur];
+                    let cur_stored = self.key_buckets[cursor];
                     if cur_stored == 0 {
                         self.key_buckets[empty] = 0;
                         return;
@@ -405,11 +405,11 @@ impl FloatMeaningEGraph {
                         .as_ref()
                         .expect("indexed e-graph node has active key");
                     let home = Self::hash_key(cur_key) & mask;
-                    if empty.wrapping_sub(home) & mask < cur.wrapping_sub(home) & mask {
+                    if empty.wrapping_sub(home) & mask < cursor.wrapping_sub(home) & mask {
                         self.key_buckets[empty] = cur_stored;
-                        empty = cur;
+                        empty = cursor;
                     }
-                    cur = (cur + 1) & mask;
+                    cursor = (cursor + 1) & mask;
                 }
             }
             if self.active_keys[other].as_ref() == Some(old_key) {
@@ -428,7 +428,7 @@ impl FloatMeaningEGraph {
             return Ok(existing);
         }
         let term = match &value {
-            RawValue::Literal(v) => denotation.ieee_literal_meaning_term(*v)?,
+            RawValue::Literal(literal) => denotation.ieee_literal_meaning_term(*literal)?,
             RawValue::Projection(source, _) => denotation.projected_float(source)?,
             RawValue::Application {
                 contract,
@@ -471,7 +471,7 @@ impl FloatMeaningEGraph {
         self.active_keys.push(None);
         self.adj_head.push(NO_LIST_NODE);
         self.literals.push(match &value {
-            RawValue::Literal(v) => Some((*v, id)),
+            RawValue::Literal(literal) => Some((*literal, id)),
             RawValue::Projection(..) | RawValue::Application { .. } => None,
         });
         self.represented.push(matches!(
@@ -487,12 +487,12 @@ impl FloatMeaningEGraph {
             RawValue::Application { operands, .. } => {
                 is_app = true;
                 for operand in operands {
-                    if let RawOperand::Meaning(src) = *operand {
+                    if let RawOperand::Meaning(source_node) = *operand {
                         if inline_src_len < inline_srcs.len() {
-                            inline_srcs[inline_src_len] = src;
+                            inline_srcs[inline_src_len] = source_node;
                             inline_src_len += 1;
                         } else {
-                            overflow_srcs.push(src);
+                            overflow_srcs.push(source_node);
                         }
                     }
                 }
@@ -508,12 +508,12 @@ impl FloatMeaningEGraph {
         self.insert_raw_index(id);
 
         if is_app {
-            for &src in inline_srcs[..inline_src_len]
+            for &source_node in inline_srcs[..inline_src_len]
                 .iter()
                 .chain(overflow_srcs.iter())
             {
-                let r = self.root(src);
-                self.push_user(r, id);
+                let root_node = self.root(source_node);
+                self.push_user(root_node, id);
             }
             self.queue(id);
         } else if let Some(raw) = proj_lit {
@@ -544,8 +544,10 @@ impl FloatMeaningEGraph {
                     format: *format,
                     operands: operands
                         .iter()
-                        .map(|op| match op {
-                            FloatMeaningClauseOperand::Format(f) => RawOperand::Format(*f),
+                        .map(|operand| match operand {
+                            FloatMeaningClauseOperand::Format(format) => {
+                                RawOperand::Format(*format)
+                            }
                             FloatMeaningClauseOperand::Meaning(slot) => {
                                 RawOperand::Meaning(nodes[slot.0 as usize])
                             }
@@ -646,9 +648,9 @@ impl FloatMeaningEGraph {
 
             let closed = operands.iter().all(|operand| match operand {
                 RawOperand::Format(_) => true,
-                RawOperand::Meaning(src) => {
-                    let r = self.root(*src);
-                    self.literals[r].is_some()
+                RawOperand::Meaning(source_node) => {
+                    let root_node = self.root(*source_node);
+                    self.literals[root_node].is_some()
                 }
                 RawOperand::Integer(source) => source.integer_value().is_some(),
             });
@@ -659,13 +661,13 @@ impl FloatMeaningEGraph {
             let mut meaning_literals = Vec::with_capacity(operands.len());
             for operand in &operands {
                 match operand {
-                    RawOperand::Format(f) => {
-                        arguments.push(FloatSemanticOperand::Format(format_record(*f)));
+                    RawOperand::Format(format) => {
+                        arguments.push(FloatSemanticOperand::Format(format_record(*format)));
                     }
-                    RawOperand::Meaning(src) => {
-                        let r = self.root(*src);
+                    RawOperand::Meaning(source_node) => {
+                        let root_node = self.root(*source_node);
                         let (lit_val, lit_node) =
-                            self.literals[r].expect("closed meaning operand has literal");
+                            self.literals[root_node].expect("closed meaning operand has literal");
                         arguments.push(FloatSemanticOperand::Meaning(meaning(lit_val)));
                         meaning_literals.push(lit_node);
                     }
@@ -681,9 +683,9 @@ impl FloatMeaningEGraph {
             }
             if let Some(operation) = FloatSemanticOperation::for_contract_identity(&contract)
                 && let Ok(discharged) = operation.kernel_discharge(&arguments, 4096)
-                && let FloatSemanticResult::Meaning(res) = discharged.result
+                && let FloatSemanticResult::Meaning(meaning_result) = discharged.result
             {
-                let lit_val = encode(format, &res);
+                let lit_val = encode(format, &meaning_result);
                 let lit_id = self.intern(denotation, RawValue::Literal(lit_val))?;
                 self.join(
                     id,
@@ -711,27 +713,27 @@ impl FloatMeaningEGraph {
         let mut queue = VecDeque::new();
         parent[from] = Some((from, usize::MAX));
         queue.push_back(from);
-        while let Some(u) = queue.pop_front() {
-            let mut adj_cursor = self.adj_head[u];
+        while let Some(current_node) = queue.pop_front() {
+            let mut adj_cursor = self.adj_head[current_node];
             while adj_cursor != NO_LIST_NODE {
-                let (v, edge_idx, next_adj) = self.adj_nodes[adj_cursor as usize];
+                let (next_node, edge_idx, next_adj) = self.adj_nodes[adj_cursor as usize];
                 adj_cursor = next_adj;
-                if edge_idx >= max_time || parent[v].is_some() {
+                if edge_idx >= max_time || parent[next_node].is_some() {
                     continue;
                 }
-                parent[v] = Some((u, edge_idx));
-                if v == to {
+                parent[next_node] = Some((current_node, edge_idx));
+                if next_node == to {
                     let mut steps = Vec::new();
-                    let mut cur = to;
-                    while cur != from {
-                        let (prev, e) = parent[cur].unwrap();
-                        steps.push((prev, cur, e));
-                        cur = prev;
+                    let mut cursor = to;
+                    while cursor != from {
+                        let (prev, edge_index) = parent[cursor].unwrap();
+                        steps.push((prev, cursor, edge_index));
+                        cursor = prev;
                     }
                     steps.reverse();
                     return Some(steps);
                 }
-                queue.push_back(v);
+                queue.push_back(next_node);
             }
         }
         None
@@ -756,18 +758,18 @@ impl FloatMeaningEGraph {
                     "float meaning normalization proof path",
                 ))?;
         let mut equations = Vec::with_capacity(path.len());
-        for (u, v, edge_idx) in path {
+        for (left_node, right_node, edge_idx) in path {
             let ev = self.elaborate_edge(denotation, edge_idx, premise_evs)?;
             let edge = &self.proof_edges[edge_idx];
-            let directed = if u == edge.left && v == edge.right {
+            let directed = if left_node == edge.left && right_node == edge.right {
                 ev
             } else {
                 denotation.symmetry(carrier, self.terms[edge.left], self.terms[edge.right], ev)
             };
             equations.push(Equation {
                 carrier,
-                from: self.terms[u],
-                to: self.terms[v],
+                from: self.terms[left_node],
+                to: self.terms[right_node],
                 evidence: directed,
             });
         }
@@ -822,25 +824,31 @@ impl FloatMeaningEGraph {
                 for (l_op, r_op) in left_ops.iter().zip(&right_ops) {
                     match (l_op, r_op) {
                         (RawOperand::Format(_), RawOperand::Format(_)) => {}
-                        (RawOperand::Meaning(u), RawOperand::Meaning(v)) => {
-                            let arg_fmt = self.values[*u].format();
+                        (RawOperand::Meaning(left_node), RawOperand::Meaning(right_node)) => {
+                            let arg_fmt = self.values[*left_node].format();
                             meaning_arg_formats.push(arg_fmt);
-                            left_arg_terms.push(self.terms[*u]);
-                            right_arg_terms.push(self.terms[*v]);
-                            let eq = if u == v {
+                            left_arg_terms.push(self.terms[*left_node]);
+                            right_arg_terms.push(self.terms[*right_node]);
+                            let eq = if left_node == right_node {
                                 None
                             } else {
                                 Some((
                                     arg_fmt,
-                                    self.prove_equality(denotation, *u, *v, edge_idx, premise_evs)?,
+                                    self.prove_equality(
+                                        denotation,
+                                        *left_node,
+                                        *right_node,
+                                        edge_idx,
+                                        premise_evs,
+                                    )?,
                                 ))
                             };
                             arg_eqs.push(eq);
                         }
-                        (RawOperand::Integer(s), RawOperand::Integer(_)) => {
-                            let t = denotation.fixed_scalar_term(s)?;
-                            left_arg_terms.push(t);
-                            right_arg_terms.push(t);
+                        (RawOperand::Integer(scalar), RawOperand::Integer(_)) => {
+                            let term = denotation.fixed_scalar_term(scalar)?;
+                            left_arg_terms.push(term);
+                            right_arg_terms.push(term);
                             arg_eqs.push(None);
                         }
                         _ => {
@@ -884,27 +892,27 @@ impl FloatMeaningEGraph {
                 for operand in &operands {
                     match operand {
                         RawOperand::Format(_) => {}
-                        RawOperand::Meaning(u) => {
+                        RawOperand::Meaning(left_node) => {
                             let lit_node = meaning_literals[lit_cursor];
                             lit_cursor += 1;
-                            let RawValue::Literal(v) = self.values[lit_node] else {
+                            let RawValue::Literal(right_node) = self.values[lit_node] else {
                                 return Err(BoundedDenotationError::Unsupported(
                                     "closed eval non-literal representative",
                                 ));
                             };
-                            lit_values.push(v);
-                            let arg_fmt = self.values[*u].format();
+                            lit_values.push(right_node);
+                            let arg_fmt = self.values[*left_node].format();
                             meaning_arg_formats.push(arg_fmt);
-                            left_arg_terms.push(self.terms[*u]);
+                            left_arg_terms.push(self.terms[*left_node]);
                             lit_arg_terms.push(self.terms[lit_node]);
-                            let eq = if *u == lit_node {
+                            let eq = if *left_node == lit_node {
                                 None
                             } else {
                                 Some((
                                     arg_fmt,
                                     self.prove_equality(
                                         denotation,
-                                        *u,
+                                        *left_node,
                                         lit_node,
                                         edge_idx,
                                         premise_evs,
@@ -914,11 +922,11 @@ impl FloatMeaningEGraph {
                             arg_eqs.push(eq);
                         }
                         RawOperand::Integer(source) => {
-                            let t = denotation.fixed_scalar_term(source)?;
-                            left_arg_terms.push(t);
-                            lit_arg_terms.push(t);
+                            let term = denotation.fixed_scalar_term(source)?;
+                            left_arg_terms.push(term);
+                            lit_arg_terms.push(term);
                             arg_eqs.push(None);
-                            int_operands.push((source.clone(), t));
+                            int_operands.push((source.clone(), term));
                         }
                     }
                 }
@@ -1079,7 +1087,7 @@ impl Denotation {
             let v1 = self.var(1);
             let mut shifted_args: Vec<TermHandle> = current_args
                 .iter()
-                .map(|&t| shift(&mut self.arena, t, 0, 2))
+                .map(|&term| shift(&mut self.arena, term, 0, 2))
                 .collect();
             shifted_args[index] = v1;
             let rhs_with_x = self
@@ -1212,8 +1220,8 @@ impl Denotation {
         let res_carrier = self.meaning_carrier(format)?;
         let to_bin = self.constant(bridge.int_to_bin);
         let (neg, mag) = match value {
-            IntegerValue::Signed(v) => (v < 0, v.unsigned_abs()),
-            IntegerValue::Unsigned(v) => (false, v),
+            IntegerValue::Signed(raw_value) => (raw_value < 0, raw_value.unsigned_abs()),
+            IntegerValue::Unsigned(raw_value) => (false, raw_value),
         };
         let (math_lit_term, bin_lit_term, mut bin_eq) = self.int_to_bin_literal_eq(neg, mag)?;
         if !self.arena.structurally_equal(int_term, math_lit_term) {
@@ -1586,29 +1594,32 @@ fn decode_finite_nonzero(value: IeeeFloatValue) -> Option<DecodedFinite> {
     }
 }
 
-fn bit_len_u128(x: u128) -> u32 {
-    u128::BITS - x.leading_zeros()
+fn bit_len_u128(value: u128) -> u32 {
+    u128::BITS - value.leading_zeros()
 }
 
-fn isqrt_u128(n: u128) -> (u128, u128) {
-    if n == 0 {
+fn isqrt_u128(radicand: u128) -> (u128, u128) {
+    if radicand == 0 {
         return (0, 0);
     }
-    let mut x = 1u128 << bit_len_u128(n).div_ceil(2);
+    let mut guess = 1u128 << bit_len_u128(radicand).div_ceil(2);
     loop {
-        let next = (x + n / x) >> 1;
-        if next >= x {
+        let next = (guess + radicand / guess) >> 1;
+        if next >= guess {
             break;
         }
-        x = next;
+        guess = next;
     }
-    while !x.checked_mul(x).is_some_and(|sq| sq <= n) {
-        x -= 1;
+    while !guess.checked_mul(guess).is_some_and(|sq| sq <= radicand) {
+        guess -= 1;
     }
-    while (x + 1).checked_mul(x + 1).is_some_and(|sq| sq <= n) {
-        x += 1;
+    while (guess + 1)
+        .checked_mul(guess + 1)
+        .is_some_and(|sq| sq <= radicand)
+    {
+        guess += 1;
     }
-    (x, n - x * x)
+    (guess, radicand - guess * guess)
 }
 
 fn format_record(format: IeeeFloatFormat) -> FloatFormat {

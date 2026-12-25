@@ -183,7 +183,7 @@ pub(crate) fn native_calling_results(
                 .by_binding
                 .binary_search_by_key(&origin, |&(key, _)| key)
                 .ok()
-                .map(|pos| &prior.applications[prior.by_binding[pos].1])
+                .map(|position| &prior.applications[prior.by_binding[position].1])
         }) {
             result.retain(origin, application.clone());
             continue;
@@ -386,7 +386,7 @@ impl NativeCallingResults {
                 self.by_binding
                     .binary_search_by_key(&origin, |&(key, _)| key)
                     .ok()
-                    .and_then(|pos| self.applications.get(self.by_binding[pos].1))
+                    .and_then(|position| self.applications.get(self.by_binding[position].1))
                     .cloned()
                     .ok_or_else(|| {
                         vec![

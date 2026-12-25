@@ -332,7 +332,7 @@ fn row_matches_views(
             .operands
             .iter()
             .zip(views)
-            .all(|(op, view)| op.fixed_view == Some(*view))
+            .all(|(operand, view)| operand.fixed_view == Some(*view))
 }
 
 fn expected_no_normal_mechanics(
@@ -403,7 +403,7 @@ fn expected_call_mechanics(
     let row = catalog
         .constraints
         .iter()
-        .find(|r| r.key == key)
+        .find(|row| row.key == key)
         .expect("canonical scalar-call constraint");
     if !row_matches_views(row, views) {
         return Err(Aarch64ScalarCallTemplateError::OperandViewMismatch);
@@ -424,7 +424,10 @@ pub fn encode_aarch64_selected_dynamic_call_template(
     if physical.identity() != crate::canonical_aarch64_physical_register_model_identity() {
         return Err(Aarch64ScalarCallTemplateError::NonCanonicalPhysicalModel);
     }
-    let Some(offset) = kind.call_target().and_then(|t| t.indirect_code_offset()) else {
+    let Some(offset) = kind
+        .call_target()
+        .and_then(|target| target.indirect_code_offset())
+    else {
         return Err(Aarch64ScalarCallTemplateError::InstructionKindMismatch);
     };
     // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.

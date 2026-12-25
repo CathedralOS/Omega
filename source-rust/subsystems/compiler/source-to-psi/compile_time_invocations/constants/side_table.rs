@@ -392,18 +392,19 @@ fn discover_type_arg_call_demands(
                     let owner_info = resolved
                         .type_symbol(dense_index, type_ref)
                         .and_then(|sym| {
-                            syntax.roots.items.iter().find_map(|&h| {
-                                (resolved.item_symbol(dense_index, h) == Some(sym)).then_some(h)
+                            syntax.roots.items.iter().find_map(|&item_handle| {
+                                (resolved.item_symbol(dense_index, item_handle) == Some(sym))
+                                    .then_some(item_handle)
                             })
                         })
-                        .and_then(|h| match syntax.items.item(h) {
+                        .and_then(|item_handle| match syntax.items.item(item_handle) {
                             Item::Data(data) => Some((
                                 data.name.as_str(syntax).to_owned(),
                                 syntax.items.type_parameters(data.type_parameters),
                             )),
                             _ => None,
                         });
-                    for (idx, &arg_ref) in arg_handles.iter().enumerate() {
+                    for (arg_index, &arg_ref) in arg_handles.iter().enumerate() {
                         stack.push(arg_ref);
                         if let &TypeReferenceNode::ConstExpression(expr) =
                             syntax.type_references.type_reference(arg_ref)
@@ -431,7 +432,7 @@ fn discover_type_arg_call_demands(
                         {
                             seen_slots.push(expr_slot);
                             let description = if let Some((ref owner_name, params)) = owner_info
-                                && let Some(param) = params.get(idx)
+                                && let Some(param) = params.get(arg_index)
                             {
                                 format!(
                                     "the const argument for `{}` of `{owner_name}` in `{enclosing_name}`",
@@ -492,8 +493,8 @@ fn discover_type_arg_call_demands(
 }
 
 fn find_demand_cycle(deps: &[Vec<usize>]) -> Option<Vec<usize>> {
-    let n = deps.len();
-    let mut state = vec![0u8; n];
+    let demand_count = deps.len();
+    let mut state = vec![0u8; demand_count];
     let mut path = Vec::new();
 
     fn dfs(
@@ -506,7 +507,7 @@ fn find_demand_cycle(deps: &[Vec<usize>]) -> Option<Vec<usize>> {
         path.push(node);
         for &next in &deps[node] {
             if state[next] == 1 {
-                let start = path.iter().position(|&p| p == next).unwrap_or(0);
+                let start = path.iter().position(|&node| node == next).unwrap_or(0);
                 return Some(path[start..].to_vec());
             }
             if state[next] == 0
@@ -520,7 +521,7 @@ fn find_demand_cycle(deps: &[Vec<usize>]) -> Option<Vec<usize>> {
         None
     }
 
-    for node in 0..n {
+    for node in 0..demand_count {
         if state[node] == 0
             && let Some(cycle) = dfs(node, deps, &mut state, &mut path)
         {
@@ -539,16 +540,16 @@ fn order_and_check_demand_cycles(
     use syntax_trees::expression::ExpressionNode;
     use syntax_trees::visit::{visit_expression_tree, visit_machine_expressions};
 
-    let n = demands.len();
-    let mut deps: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let demand_count = demands.len();
+    let mut deps: Vec<Vec<usize>> = vec![Vec::new(); demand_count];
 
     let const_demand_for_symbol = |sym: u32| -> Option<usize> {
-        demands.iter().position(|d| {
-            matches!(d.kind, CompileTimeDemandKind::Const { symbol_id, .. } if symbol_id == sym)
+        demands.iter().position(|demand| {
+            matches!(demand.kind, CompileTimeDemandKind::Const { symbol_id, .. } if symbol_id == sym)
         })
     };
 
-    for (idx, demand) in demands.iter().enumerate() {
+    for (demand_index, demand) in demands.iter().enumerate() {
         let mut visited_machines: Vec<u32> = Vec::new();
         let mut machine_queue: Vec<u32> = Vec::new();
 
@@ -587,7 +588,7 @@ fn order_and_check_demand_cycles(
         visit_expression_tree(syntax, demand.root_expression, &mut |expr| {
             record_expr(
                 expr,
-                &mut deps[idx],
+                &mut deps[demand_index],
                 &mut machine_queue,
                 &mut visited_machines,
             );
@@ -600,21 +601,21 @@ fn order_and_check_demand_cycles(
                     ..
                 } = other.kind
                     && enclosing_machine_symbol == machine_sym
-                    && !deps[idx].contains(&other_idx)
+                    && !deps[demand_index].contains(&other_idx)
                 {
-                    deps[idx].push(other_idx);
+                    deps[demand_index].push(other_idx);
                 }
             }
-            if let Some(&item_handle) = syntax.roots.items.iter().find(|&&h| {
+            if let Some(&item_handle) = syntax.roots.items.iter().find(|&&item_handle| {
                 resolved
-                    .item_symbol(dense_index, h)
-                    .is_some_and(|s| s.raw() == machine_sym)
+                    .item_symbol(dense_index, item_handle)
+                    .is_some_and(|symbol| symbol.raw() == machine_sym)
             }) && let Item::Machine(machine) = syntax.items.item(item_handle)
             {
                 visit_machine_expressions(syntax, machine, None, &|_| None, &mut |expr| {
                     record_expr(
                         expr,
-                        &mut deps[idx],
+                        &mut deps[demand_index],
                         &mut machine_queue,
                         &mut visited_machines,
                     );
@@ -624,11 +625,13 @@ fn order_and_check_demand_cycles(
     }
 
     if let Some(mut cycle) = find_demand_cycle(&deps) {
-        if let Some(pos) = cycle
-            .iter()
-            .position(|&i| matches!(demands[i].kind, CompileTimeDemandKind::TypeArgCall { .. }))
-        {
-            cycle.rotate_left(pos);
+        if let Some(start_index) = cycle.iter().position(|&demand_index| {
+            matches!(
+                demands[demand_index].kind,
+                CompileTimeDemandKind::TypeArgCall { .. }
+            )
+        }) {
+            cycle.rotate_left(start_index);
         }
         let (&first, rest) = cycle.split_first().expect("non-empty cycle");
         let first_desc = &demands[first].description;
@@ -636,8 +639,8 @@ fn order_and_check_demand_cycles(
             format!("{first_desc} needs its own value, so its evaluation has no first step")
         } else {
             let mut text = format!("{first_desc} needs ");
-            for &pos in rest {
-                text.push_str(&demands[pos].description);
+            for &demand_index in rest {
+                text.push_str(&demands[demand_index].description);
                 text.push_str(", which needs ");
             }
             text.push_str(first_desc);
@@ -649,20 +652,20 @@ fn order_and_check_demand_cycles(
                 .with_source_span(demands[first].span)
                 .with_refusal_kind(DriverRefusalKind::CompileTimeEvaluationCycle),
         ];
-        for &pos in rest {
+        for &demand_index in rest {
             diagnostics.push(
                 Diagnostic::note(format!(
                     "{} is part of that circle",
-                    demands[pos].description
+                    demands[demand_index].description
                 ))
-                .with_source_span(demands[pos].span),
+                .with_source_span(demands[demand_index].span),
             );
         }
         return Err(diagnostics);
     }
 
-    let mut order = Vec::with_capacity(n);
-    let mut visited = vec![false; n];
+    let mut order = Vec::with_capacity(demand_count);
+    let mut visited = vec![false; demand_count];
     fn postorder(node: usize, deps: &[Vec<usize>], visited: &mut [bool], order: &mut Vec<usize>) {
         if visited[node] {
             return;
@@ -673,7 +676,7 @@ fn order_and_check_demand_cycles(
         }
         order.push(node);
     }
-    for node in 0..n {
+    for node in 0..demand_count {
         postorder(node, &deps, &mut visited, &mut order);
     }
     Ok(order)

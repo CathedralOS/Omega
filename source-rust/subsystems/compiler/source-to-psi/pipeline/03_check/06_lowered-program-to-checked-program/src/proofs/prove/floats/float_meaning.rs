@@ -283,14 +283,16 @@ impl Prover<'_> {
         if indices.is_empty() {
             return None;
         }
-        let [l, r] = proof_admission::float_comparison_representatives(
+        let [left_repr, right_repr] = proof_admission::float_comparison_representatives(
             left,
             right,
-            indices.iter().map(|&i| self.facts[i].proposition()),
+            indices
+                .iter()
+                .map(|&fact_index| self.facts[fact_index].proposition()),
         )
         .ok()?;
         let mut equations = Vec::with_capacity(2);
-        for (subject, representative) in [(left, l), (right, r)] {
+        for (subject, representative) in [(left, left_repr), (right, right_repr)] {
             if matches!(subject, ScalarTerm::IeeeFloatLiteral(_)) {
                 continue;
             }
@@ -317,7 +319,7 @@ impl Prover<'_> {
                     ProofRule::FloatMeaningNormalization(
                         indices
                             .iter()
-                            .map(|&i| self.facts[i].proof_arc(&self.facts))
+                            .map(|&fact_index| self.facts[fact_index].proof_arc(&self.facts))
                             .collect(),
                     ),
                 ))

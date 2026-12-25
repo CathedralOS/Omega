@@ -294,23 +294,23 @@ pub(super) fn examine_with_retention_and_reuse(
         }
     );
     let (prior_plan, pending_prior_slot) = match prior_ctx {
-        Some(ctx) if prelude_plan.is_none() => {
+        Some(prior_context) if prelude_plan.is_none() => {
             let (plan, pending) =
                 crate::publication::prior_proof_reuse::plan_and_capture_prior_proof(
                     &elaboration,
-                    ctx.root_purpose,
-                    ctx.synchronization_providers,
+                    prior_context.root_purpose,
+                    prior_context.synchronization_providers,
                     policy,
                     laws,
                     seal_operations,
-                    ctx.prior,
-                    ctx.capture,
+                    prior_context.prior,
+                    prior_context.capture,
                 );
-            if let (Some(stats_out), Some(planned)) = (ctx.stats, &plan) {
+            if let (Some(stats_out), Some(planned)) = (prior_context.stats, &plan) {
                 *stats_out = planned.stats;
             }
-            *ctx.pending = pending;
-            (plan, Some(ctx.pending))
+            *prior_context.pending = pending;
+            (plan, Some(prior_context.pending))
         }
         Some(_) | None => (None, None),
     };
@@ -390,21 +390,21 @@ pub(super) fn examine_with_retention_and_reuse(
                     Vec<(semantic_vocabulary::EdgeId, semantic_vocabulary::PlaceId)>,
                 > = (0..count).map(|_| Vec::new()).collect();
                 for (machine_id, ends) in verified.borrow_ends {
-                    if let Ok(s) = usize::try_from(machine_id.get() - 1)
-                        && s < count
+                    if let Ok(machine_slot) = usize::try_from(machine_id.get() - 1)
+                        && machine_slot < count
                     {
-                        borrow_by_slot[s] = ends;
+                        borrow_by_slot[machine_slot] = ends;
                     }
                 }
                 let mut affine_entries: Vec<Option<crate::discharge::PassOneAffineEntry>> =
                     (0..count).map(|_| None).collect();
                 for (machine_id, claims) in verified.claims {
-                    if let Ok(s) = usize::try_from(machine_id.get() - 1)
-                        && s < count
-                        && empty_candidates.get(s).copied() == Some(true)
+                    if let Ok(machine_slot) = usize::try_from(machine_id.get() - 1)
+                        && machine_slot < count
+                        && empty_candidates.get(machine_slot).copied() == Some(true)
                     {
-                        affine_entries[s] = Some(crate::discharge::PassOneAffineEntry {
-                            borrowed_header_ends: std::mem::take(&mut borrow_by_slot[s]),
+                        affine_entries[machine_slot] = Some(crate::discharge::PassOneAffineEntry {
+                            borrowed_header_ends: std::mem::take(&mut borrow_by_slot[machine_slot]),
                             claims,
                         });
                     }
@@ -483,7 +483,7 @@ fn discharge_refusal(
                     exceeded.extend(more_exceeded);
                 }
             }
-            Ok(RouteVerdict::FallBack(r)) => further.push(r),
+            Ok(RouteVerdict::FallBack(fallback)) => further.push(fallback),
             Ok(_) | Err(_) => {}
         }
     }

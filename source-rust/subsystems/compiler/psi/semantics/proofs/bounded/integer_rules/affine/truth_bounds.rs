@@ -32,21 +32,21 @@ pub fn integer_affine_truth_bounds(
             }
             CheckedIntegerEndpointStep::SaturatingAdd(value) => {
                 let delta = BigInt::from_i128(*value);
-                let lo = minimum.add(&delta);
-                minimum = if lo < carrier_minimum {
+                let next_minimum = minimum.add(&delta);
+                minimum = if next_minimum < carrier_minimum {
                     carrier_minimum.clone()
-                } else if lo > carrier_maximum {
+                } else if next_minimum > carrier_maximum {
                     carrier_maximum.clone()
                 } else {
-                    lo
+                    next_minimum
                 };
-                let hi = maximum.add(&delta);
-                maximum = if hi < carrier_minimum {
+                let next_maximum = maximum.add(&delta);
+                maximum = if next_maximum < carrier_minimum {
                     carrier_minimum.clone()
-                } else if hi > carrier_maximum {
+                } else if next_maximum > carrier_maximum {
                     carrier_maximum.clone()
                 } else {
-                    hi
+                    next_maximum
                 };
                 saw_total_image = true;
             }

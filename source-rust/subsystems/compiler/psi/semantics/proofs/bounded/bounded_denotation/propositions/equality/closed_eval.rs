@@ -33,7 +33,8 @@ impl Denotation {
                 break;
             };
             memo.clear();
-            let Some((next, ctx)) = self.replacement_context_memo(stmt, eq, 0, rem, memo)? else {
+            let Some((next, context)) = self.replacement_context_memo(stmt, eq, 0, rem, memo)?
+            else {
                 return Ok(None);
             };
             if next == stmt {
@@ -41,7 +42,7 @@ impl Denotation {
             }
             reps.push(Replacement {
                 equation: eq,
-                context: ctx,
+                context,
             });
             stmt = next;
         }
@@ -67,10 +68,10 @@ impl Denotation {
             no_redex.insert(term_index);
             return Ok(None);
         }
-        let Some(r) = rem.checked_sub(1) else {
+        let Some(next_remaining) = rem.checked_sub(1) else {
             return Ok(None);
         };
-        *rem = r;
+        *rem = next_remaining;
         let result =
             self.find_transport_rewrite_inner(term, rem, visited, no_redex, start_version)?;
         if result.is_none() && *rem > 0 && self.transport_no_redex_version() == start_version {
@@ -95,7 +96,7 @@ impl Denotation {
             && let Some(body) = self
                 .declarations
                 .get(declaration as usize)
-                .and_then(|d| d.body)
+                .and_then(|declaration| declaration.body)
             && let Term::Pair { first, .. } = *self.arena.get_ref(body)
             && self.has_closed_math_value(first)
         {
@@ -156,11 +157,11 @@ impl Denotation {
         // Unary exact/widening cast identity: `cast(x) = x`, and closed `int_pow2(k) = 2^k`.
         if let Term::Constant { declaration, .. } = *self.arena.get_ref(function) {
             if let Some(
-                &op @ IntegerOperation::Unary(UnaryOp::Widen(_) | UnaryOp::ExactCast(_), _),
+                &operation @ IntegerOperation::Unary(UnaryOp::Widen(_) | UnaryOp::ExactCast(_), _),
             ) = self.tables.integer_operation_by_decl.get(&declaration)
             {
                 let int = self.integer_constant()?;
-                let evidence = self.law(CoreLaw::CastId(op), &[argument])?;
+                let evidence = self.law(CoreLaw::CastId(operation), &[argument])?;
                 return Ok(Some(Equation {
                     carrier: int,
                     from: term,
@@ -172,10 +173,10 @@ impl Denotation {
                 .tables
                 .integer_theory
                 .pow2_laws()
-                .is_some_and(|p| p.int_pow2 == declaration)
+                .is_some_and(|laws| laws.int_pow2 == declaration)
                 && let Some(exp) = self
                     .closed_math_value_ref(argument)
-                    .filter(|k| !k.is_negative())
+                    .filter(|exponent| !exponent.is_negative())
                     .and_then(BigInt::to_u64)
                 && closed_predicates::PredicateBudget::admits_literal_bits(exp as usize + 1)
             {
@@ -193,10 +194,10 @@ impl Denotation {
                 .tables
                 .integer_theory
                 .clamp_laws()
-                .is_some_and(|c| c.int_clamp_nonneg == declaration)
-                && let Some(v) = self.closed_math_value_ref(argument).cloned()
-                && self.math_literal(v.clone())? == argument
-                && let Some((_, target, evidence)) = self.clamp_nonneg_numeral_eq(&v)?
+                .is_some_and(|clamp_laws| clamp_laws.int_clamp_nonneg == declaration)
+                && let Some(value) = self.closed_math_value_ref(argument).cloned()
+                && self.math_literal(value.clone())? == argument
+                && let Some((_, target, evidence)) = self.clamp_nonneg_numeral_eq(&value)?
             {
                 let int = self.integer_constant()?;
                 return Ok(Some(Equation {
@@ -222,19 +223,20 @@ impl Denotation {
                 .tables
                 .integer_theory
                 .clamp_laws()
-                .is_some_and(|c| c.int_clamp_range == declaration)
+                .is_some_and(|clamp_laws| clamp_laws.int_clamp_range == declaration)
                 && let (Some(lo_ref), Some(hi_ref), Some(x_ref)) = (
                     self.closed_math_value_ref(a0),
                     self.closed_math_value_ref(a1),
                     self.closed_math_value_ref(argument),
                 )
             {
-                let (lo, hi, x) = (lo_ref.clone(), hi_ref.clone(), x_ref.clone());
-                if self.math_literal(lo.clone())? == a0
-                    && self.math_literal(hi.clone())? == a1
-                    && self.math_literal(x.clone())? == argument
+                let (low_val, high_val, input_val) =
+                    (lo_ref.clone(), hi_ref.clone(), x_ref.clone());
+                if self.math_literal(low_val.clone())? == a0
+                    && self.math_literal(high_val.clone())? == a1
+                    && self.math_literal(input_val.clone())? == argument
                     && let Some((_, target, evidence)) =
-                        self.clamp_range_numeral_eq(&lo, &hi, &x)?
+                        self.clamp_range_numeral_eq(&low_val, &high_val, &input_val)?
                 {
                     let int = self.integer_constant()?;
                     return Ok(Some(Equation {
@@ -249,18 +251,19 @@ impl Denotation {
                 .tables
                 .integer_theory
                 .div_ops()
-                .is_some_and(|d| d.int_wrap_range == declaration)
+                .is_some_and(|div_ops| div_ops.int_wrap_range == declaration)
                 && let (Some(lo_ref), Some(mv_ref), Some(x_ref)) = (
                     self.closed_math_value_ref(a0),
                     self.closed_math_value_ref(a1),
                     self.closed_math_value_ref(argument),
                 )
             {
-                let (lo, mv, x) = (lo_ref.clone(), mv_ref.clone(), x_ref.clone());
-                if self.math_literal(lo.clone())? == a0
+                let (low_val, mv, input_val) = (lo_ref.clone(), mv_ref.clone(), x_ref.clone());
+                if self.math_literal(low_val.clone())? == a0
                     && self.math_literal(mv.clone())? == a1
-                    && self.math_literal(x.clone())? == argument
-                    && let Some((_, target, evidence)) = self.wrap_range_numeral_eq(&lo, &mv, &x)?
+                    && self.math_literal(input_val.clone())? == argument
+                    && let Some((_, target, evidence)) =
+                        self.wrap_range_numeral_eq(&low_val, &mv, &input_val)?
                 {
                     let int = self.integer_constant()?;
                     return Ok(Some(Equation {
@@ -271,11 +274,12 @@ impl Denotation {
                     }));
                 }
                 // Closed `int_wrap_range lo modulus x = x` when `lo <= x < lo + modulus`.
-                if !mv.is_negative() && !mv.is_zero() && lo <= x {
-                    let hi_v = lo.add(&mv);
-                    if x < hi_v
-                        && let Some(evidence) =
-                            self.prove_closed_int_wrap_range_id(&lo, &mv, &x, a0, a1, argument)?
+                if !mv.is_negative() && !mv.is_zero() && low_val <= input_val {
+                    let hi_v = low_val.add(&mv);
+                    if input_val < hi_v
+                        && let Some(evidence) = self.prove_closed_int_wrap_range_id(
+                            &low_val, &mv, &input_val, a0, a1, argument,
+                        )?
                     {
                         let int = self.integer_constant()?;
                         return Ok(Some(Equation {
@@ -329,15 +333,15 @@ impl Denotation {
                 let lv = self.closed_math_value_ref(left);
                 let rv = self.closed_math_value_ref(right);
                 let both = match (lv, rv) {
-                    (Some(l), Some(r)) => {
-                        let res = binary_operation.eval_big(l, r);
-                        Some((l.clone(), r.clone(), res))
+                    (Some(left_val), Some(right_val)) => {
+                        let result_val = binary_operation.eval_big(left_val, right_val);
+                        Some((left_val.clone(), right_val.clone(), result_val))
                     }
                     _ => None,
                 };
                 (
                     lv.is_some_and(BigInt::is_zero),
-                    lv.is_some_and(|v| v.to_u64() == Some(1)),
+                    lv.is_some_and(|value| value.to_u64() == Some(1)),
                     rv.is_some(),
                     rv.is_some_and(BigInt::is_zero),
                     both,
@@ -366,8 +370,8 @@ impl Denotation {
             if binary_operation == BinaryOp::Add && right_is_zero {
                 let integer_carrier = self.integer_constant()?;
                 let (_, order) = self.ensure_integer_order_laws()?;
-                let f = self.constant(order.int_add_zero_right);
-                let evidence = self.app(f, left);
+                let lemma_fn = self.constant(order.int_add_zero_right);
+                let evidence = self.app(lemma_fn, left);
                 return Ok(Some(Equation {
                     carrier: integer_carrier,
                     from: term,
@@ -378,8 +382,8 @@ impl Denotation {
             if binary_operation == BinaryOp::Add && left_is_zero {
                 let integer_carrier = self.integer_constant()?;
                 let (_, order) = self.ensure_integer_order_laws()?;
-                let f = self.constant(order.int_add_zero_left);
-                let evidence = self.app(f, right);
+                let lemma_fn = self.constant(order.int_add_zero_left);
+                let evidence = self.app(lemma_fn, right);
                 return Ok(Some(Equation {
                     carrier: integer_carrier,
                     from: term,
@@ -403,7 +407,7 @@ impl Denotation {
                 } = *self.arena.get_ref(inner_application)
                 && matches!(
                     *self.arena.get_ref(inner_head),
-                    Term::Constant { declaration: d, .. } if d == declaration
+                    Term::Constant { declaration: inner_declaration, .. } if inner_declaration == declaration
                 )
                 && self.has_closed_math_value(inner_right)
             {
@@ -425,8 +429,8 @@ impl Denotation {
             if binary_operation == BinaryOp::Sub && right_is_zero {
                 let integer_carrier = self.integer_constant()?;
                 let (_, order) = self.ensure_integer_order_laws()?;
-                let f = self.constant(order.int_sub_zero);
-                let evidence = self.app(f, left);
+                let lemma_fn = self.constant(order.int_sub_zero);
+                let evidence = self.app(lemma_fn, left);
                 return Ok(Some(Equation {
                     carrier: integer_carrier,
                     from: term,
@@ -436,18 +440,18 @@ impl Denotation {
             }
             if binary_operation == BinaryOp::Mul
                 && left_is_one
-                && self.tables.integer_theory.pow2_laws().is_some_and(|p| {
+                && self.tables.integer_theory.pow2_laws().is_some_and(|laws| {
                     matches!(
                         *self.arena.get_ref(right),
-                        Term::Apply { function: f, .. }
-                            if matches!(*self.arena.get_ref(f), Term::Constant { declaration: d, .. } if d == p.int_pow2)
+                        Term::Apply { function: lemma_fn, .. }
+                            if matches!(*self.arena.get_ref(lemma_fn), Term::Constant { declaration: inner_declaration, .. } if inner_declaration == laws.int_pow2)
                     )
                 })
             {
                 let integer_carrier = self.integer_constant()?;
                 let (_, _, mul) = self.ensure_integer_mul_laws()?;
-                let f = self.constant(mul.int_mul_one_left);
-                let evidence = self.app(f, right);
+                let lemma_fn = self.constant(mul.int_mul_one_left);
+                let evidence = self.app(lemma_fn, right);
                 return Ok(Some(Equation {
                     carrier: integer_carrier,
                     from: term,
@@ -465,8 +469,8 @@ impl Denotation {
             && let Some((lv, rv)) = self
                 .closed_math_value_ref(left)
                 .zip(self.closed_math_value_ref(right))
-                .filter(|(_, r)| !r.is_zero())
-                .map(|(l, r)| (l.clone(), r.clone()))
+                .filter(|(_, right_val)| !right_val.is_zero())
+                .map(|(left_val, right_val)| (left_val.clone(), right_val.clone()))
         {
             let int = self.integer_constant()?;
             if declaration == div_ops.int_quot {
@@ -508,11 +512,11 @@ impl Denotation {
             && (declaration == bw_ops.int_and || declaration == bw_ops.int_or)
             && let Some((lu, ru)) = self
                 .closed_math_value_ref(left)
-                .filter(|v| !v.is_negative())
+                .filter(|value| !value.is_negative())
                 .and_then(BigInt::to_u128)
                 .zip(
                     self.closed_math_value_ref(right)
-                        .filter(|v| !v.is_negative())
+                        .filter(|value| !value.is_negative())
                         .and_then(BigInt::to_u128),
                 )
         {
@@ -530,9 +534,9 @@ impl Denotation {
             }
         }
         // Exact integer div/rem/shl correspondence to mathematical operations.
-        if let Some(&op) = self.tables.integer_operation_by_decl.get(&declaration) {
+        if let Some(&operation) = self.tables.integer_operation_by_decl.get(&declaration) {
             let int = self.integer_constant()?;
-            let target = match op {
+            let target = match operation {
                 IntegerOperation::Arith(ArithPolicy::Exact, ArithKind::Div, _) => {
                     Some(self.int_quot_terms(left, right)?)
                 }
@@ -562,7 +566,7 @@ impl Denotation {
                 | IntegerOperation::Arith(..) => None,
             };
             if let Some(target) = target {
-                let evidence = self.law(CoreLaw::ExactOperationId(op), &[left, right])?;
+                let evidence = self.law(CoreLaw::ExactOperationId(operation), &[left, right])?;
                 return Ok(Some(Equation {
                     carrier: int,
                     from: term,
@@ -572,9 +576,9 @@ impl Denotation {
             }
             if let (Some(lv), Some(rv)) =
                 (self.closed_math_value(left), self.closed_math_value(right))
-                && let Some(res) = closed_opaque_binary_op_value(op, lv, rv)
+                && let Some(result_val) = closed_opaque_binary_op_value(operation, lv, rv)
             {
-                let target = self.math_literal(res)?;
+                let target = self.math_literal(result_val)?;
                 let eq = self.id(int, term, target);
                 let evidence = self.decision(eq)?;
                 return Ok(Some(Equation {
@@ -998,15 +1002,15 @@ impl Denotation {
         a_t: TermHandle,
         b_t: TermHandle,
     ) -> Result<Option<(BigInt, TermHandle, TermHandle)>, BoundedDenotationError> {
-        let Some((q, _)) = a.div_rem(b) else {
+        let Some((quotient, _)) = a.div_rem(b) else {
             return Ok(None);
         };
-        if !closed_predicates::PredicateBudget::admits_literal_bits(q.bit_length()) {
+        if !closed_predicates::PredicateBudget::admits_literal_bits(quotient.bit_length()) {
             return Ok(None);
         }
         let (core, order, _, _, div_laws) = self.integer_div_laws()?;
         let int = self.constant(core.int);
-        let q_t = self.math_literal(q.clone())?;
+        let q_t = self.math_literal(quotient.clone())?;
         let quot_t = self.int_quot_terms(a_t, b_t)?;
 
         let (le_upper, le_lower) = if !b.is_negative() {
@@ -1019,12 +1023,12 @@ impl Denotation {
                 let zero_big = BigInt::from_u64(0);
                 let zero_t = self.math_literal(zero_big.clone())?;
                 let Some(zero_le_q) =
-                    self.closed_literal_order(false, &zero_big, &q, zero_t, q_t)?
+                    self.closed_literal_order(false, &zero_big, &quotient, zero_t, q_t)?
                 else {
                     return Ok(None);
                 };
                 let Some((prod, prod_t, expr_t, eq_expr)) =
-                    self.prove_closed_step_mul_eq(true, &q, b, q_t, b_t)?
+                    self.prove_closed_step_mul_eq(true, &quotient, b, q_t, b_t)?
                 else {
                     return Ok(None);
                 };
@@ -1039,7 +1043,7 @@ impl Denotation {
                     .apply_arguments(head, &[b_t, a_t, q_t, zero_le_q, one_le_b, a_lt_expr])
             } else {
                 let Some((prod, prod_t, mul_t, eq_mul)) =
-                    self.prove_closed_mul_term_eq(&q, b, q_t, b_t)?
+                    self.prove_closed_mul_term_eq(&quotient, b, q_t, b_t)?
                 else {
                     return Ok(None);
                 };
@@ -1057,12 +1061,12 @@ impl Denotation {
                 let zero_big = BigInt::from_u64(0);
                 let zero_t = self.math_literal(zero_big.clone())?;
                 let Some(q_le_zero) =
-                    self.closed_literal_order(false, &q, &zero_big, q_t, zero_t)?
+                    self.closed_literal_order(false, &quotient, &zero_big, q_t, zero_t)?
                 else {
                     return Ok(None);
                 };
                 let Some((prod, prod_t, expr_t, eq_expr)) =
-                    self.prove_closed_step_mul_eq(false, &q, b, q_t, b_t)?
+                    self.prove_closed_step_mul_eq(false, &quotient, b, q_t, b_t)?
                 else {
                     return Ok(None);
                 };
@@ -1077,7 +1081,7 @@ impl Denotation {
                     .apply_arguments(head, &[b_t, a_t, q_t, q_le_zero, one_le_b, expr_lt_a])
             } else {
                 let Some((prod, prod_t, mul_t, eq_mul)) =
-                    self.prove_closed_mul_term_eq(&q, b, q_t, b_t)?
+                    self.prove_closed_mul_term_eq(&quotient, b, q_t, b_t)?
                 else {
                     return Ok(None);
                 };
@@ -1104,12 +1108,12 @@ impl Denotation {
                 let zero_big = BigInt::from_u64(0);
                 let zero_t = self.math_literal(zero_big.clone())?;
                 let Some(zero_le_q) =
-                    self.closed_literal_order(false, &zero_big, &q, zero_t, q_t)?
+                    self.closed_literal_order(false, &zero_big, &quotient, zero_t, q_t)?
                 else {
                     return Ok(None);
                 };
                 let Some((prod, prod_t, expr_t, eq_expr)) =
-                    self.prove_closed_step_mul_eq(true, &q, b, q_t, b_t)?
+                    self.prove_closed_step_mul_eq(true, &quotient, b, q_t, b_t)?
                 else {
                     return Ok(None);
                 };
@@ -1124,7 +1128,7 @@ impl Denotation {
                     .apply_arguments(head, &[b_t, a_t, q_t, zero_le_q, b_le_neg1, expr_lt_a])
             } else {
                 let Some((prod, prod_t, mul_t, eq_mul)) =
-                    self.prove_closed_mul_term_eq(&q, b, q_t, b_t)?
+                    self.prove_closed_mul_term_eq(&quotient, b, q_t, b_t)?
                 else {
                     return Ok(None);
                 };
@@ -1142,12 +1146,12 @@ impl Denotation {
                 let zero_big = BigInt::from_u64(0);
                 let zero_t = self.math_literal(zero_big.clone())?;
                 let Some(q_le_zero) =
-                    self.closed_literal_order(false, &q, &zero_big, q_t, zero_t)?
+                    self.closed_literal_order(false, &quotient, &zero_big, q_t, zero_t)?
                 else {
                     return Ok(None);
                 };
                 let Some((prod, prod_t, expr_t, eq_expr)) =
-                    self.prove_closed_step_mul_eq(false, &q, b, q_t, b_t)?
+                    self.prove_closed_step_mul_eq(false, &quotient, b, q_t, b_t)?
                 else {
                     return Ok(None);
                 };
@@ -1162,7 +1166,7 @@ impl Denotation {
                     .apply_arguments(head, &[b_t, a_t, q_t, q_le_zero, b_le_neg1, a_lt_expr])
             } else {
                 let Some((prod, prod_t, mul_t, eq_mul)) =
-                    self.prove_closed_mul_term_eq(&q, b, q_t, b_t)?
+                    self.prove_closed_mul_term_eq(&quotient, b, q_t, b_t)?
                 else {
                     return Ok(None);
                 };
@@ -1182,7 +1186,7 @@ impl Denotation {
         let eq = self
             .arena
             .apply_arguments(antisym, &[quot_t, q_t, le_upper, le_lower]);
-        Ok(Some((q, q_t, eq)))
+        Ok(Some((quotient, q_t, eq)))
     }
 
     /// Derive `Id Int (int_rem a_t b_t) r_t` from `int_quot_rem_eq`, `prove_closed_int_quot`,
@@ -1194,22 +1198,23 @@ impl Denotation {
         a_t: TermHandle,
         b_t: TermHandle,
     ) -> Result<Option<(BigInt, TermHandle, TermHandle)>, BoundedDenotationError> {
-        let Some((q, r)) = a.div_rem(b) else {
+        let Some((quotient, remainder)) = a.div_rem(b) else {
             return Ok(None);
         };
-        if !closed_predicates::PredicateBudget::admits_literal_bits(r.bit_length()) {
+        if !closed_predicates::PredicateBudget::admits_literal_bits(remainder.bit_length()) {
             return Ok(None);
         }
         let Some((_, q_t, eq_quot)) = self.prove_closed_int_quot(a, b, a_t, b_t)? else {
             return Ok(None);
         };
-        let Some((qb, qb_t, q_mul_b, eq_qb)) = self.prove_closed_mul_term_eq(&q, b, q_t, b_t)?
+        let Some((qb, qb_t, q_mul_b, eq_qb)) =
+            self.prove_closed_mul_term_eq(&quotient, b, q_t, b_t)?
         else {
             return Ok(None);
         };
-        let r_t = self.math_literal(r.clone())?;
+        let r_t = self.math_literal(remainder.clone())?;
         let Some(eq_sub_r) =
-            self.derive_closed_binary_eq(BinaryOp::Sub, a, &qb, &r, a_t, qb_t, r_t)?
+            self.derive_closed_binary_eq(BinaryOp::Sub, a, &qb, &remainder, a_t, qb_t, r_t)?
         else {
             return Ok(None);
         };
@@ -1271,7 +1276,7 @@ impl Denotation {
         let eq_rem_sub_rhs =
             self.transitivity(int, rem_t, sub_lhs, sub_rhs, eq_cancel_sym, eq_sub_cong);
         let eq_final = self.transitivity(int, rem_t, sub_rhs, r_t, eq_rem_sub_rhs, eq_sub_r);
-        Ok(Some((r, r_t, eq_final)))
+        Ok(Some((remainder, r_t, eq_final)))
     }
 
     /// Derive `Id Int (int_floor_div a_t b_t) k_t` for `b > 0` from `IntegerFloorDivLaws` + `int_le_antisym`.
@@ -1388,22 +1393,22 @@ impl Denotation {
         mod_t: TermHandle,
         x_t: TermHandle,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
-        let hi = lo.add(modulus);
-        if !closed_predicates::PredicateBudget::admits_literal_bits(hi.bit_length()) {
+        let high_val = lo.add(modulus);
+        if !closed_predicates::PredicateBudget::admits_literal_bits(high_val.bit_length()) {
             return Ok(None);
         }
-        let hi_t = self.math_literal(hi.clone())?;
+        let hi_t = self.math_literal(high_val.clone())?;
         let Some(lo_le_x) = self.closed_literal_order(false, lo, x, lo_t, x_t)? else {
             return Ok(None);
         };
-        let Some(x_lt_hi) = self.closed_literal_order(true, x, &hi, x_t, hi_t)? else {
+        let Some(x_lt_hi) = self.closed_literal_order(true, x, &high_val, x_t, hi_t)? else {
             return Ok(None);
         };
         let Some(eq_add) = self.numeral_binary_equation_big(
             BinaryOp::Add,
             lo.clone(),
             modulus.clone(),
-            hi,
+            high_val,
             lo_t,
             mod_t,
             hi_t,
@@ -1449,42 +1454,44 @@ impl Denotation {
         let zero = self.binary_term(false, 0)?;
         let result_term = self.math_literal(result_integer)?;
 
-        let applied_u128 = |s: &mut Self, v: u128| -> Result<TermHandle, BoundedDenotationError> {
-            let mut cur = zero;
-            if v == 0 {
-                return Ok(cur);
-            }
-            let bits = 128 - v.leading_zeros();
-            for bit_index in (0..bits).rev() {
-                let bit = ((v >> bit_index) & 1) != 0;
-                cur = s.app(if bit { odd } else { dbl }, cur);
-            }
-            Ok(cur)
-        };
-        let nonneg_u128 = |s: &mut Self, v: u128| -> Result<TermHandle, BoundedDenotationError> {
-            let mut cur_t = zero;
-            let mut cur_h = s.le_refl(zero)?;
-            if v == 0 {
-                return Ok(cur_h);
-            }
-            let bits = 128 - v.leading_zeros();
-            for bit_index in (0..bits).rev() {
-                let bit = ((v >> bit_index) & 1) != 0;
-                let next_t = s.app(if bit { odd } else { dbl }, cur_t);
-                let eq_next = s.refl(int, next_t);
-                let decl = if bit {
-                    bw_laws.int_odd_nonneg
-                } else {
-                    bw_laws.int_double_nonneg
-                };
-                let head = s.constant(decl);
-                cur_h = s
-                    .arena
-                    .apply_arguments(head, &[cur_t, next_t, eq_next, cur_h]);
-                cur_t = next_t;
-            }
-            Ok(cur_h)
-        };
+        let applied_u128 =
+            |denotation: &mut Self, value: u128| -> Result<TermHandle, BoundedDenotationError> {
+                let mut current = zero;
+                if value == 0 {
+                    return Ok(current);
+                }
+                let bits = 128 - value.leading_zeros();
+                for bit_index in (0..bits).rev() {
+                    let bit = ((value >> bit_index) & 1) != 0;
+                    current = denotation.app(if bit { odd } else { dbl }, current);
+                }
+                Ok(current)
+            };
+        let nonneg_u128 =
+            |denotation: &mut Self, value: u128| -> Result<TermHandle, BoundedDenotationError> {
+                let mut cur_t = zero;
+                let mut cur_h = denotation.le_refl(zero)?;
+                if value == 0 {
+                    return Ok(cur_h);
+                }
+                let bits = 128 - value.leading_zeros();
+                for bit_index in (0..bits).rev() {
+                    let bit = ((value >> bit_index) & 1) != 0;
+                    let next_t = denotation.app(if bit { odd } else { dbl }, cur_t);
+                    let eq_next = denotation.refl(int, next_t);
+                    let decl = if bit {
+                        bw_laws.int_odd_nonneg
+                    } else {
+                        bw_laws.int_double_nonneg
+                    };
+                    let head = denotation.constant(decl);
+                    cur_h = denotation
+                        .arena
+                        .apply_arguments(head, &[cur_t, next_t, eq_next, cur_h]);
+                    cur_t = next_t;
+                }
+                Ok(cur_h)
+            };
 
         let eq = if left_value == 0 {
             let head = self.constant(if is_and {
@@ -1617,10 +1624,10 @@ impl Denotation {
             if let Term::Sigma { domain, codomain } = self.arena.get(ty)
                 && !self.occurs_free(codomain, 0)
             {
-                let f = self.fst(term);
-                let s = self.snd(term);
-                stack.push((codomain, s));
-                stack.push((domain, f));
+                let first_proof = self.fst(term);
+                let second_proof = self.snd(term);
+                stack.push((codomain, second_proof));
+                stack.push((domain, first_proof));
             } else {
                 leaves.push((ty, term));
             }
@@ -1631,7 +1638,7 @@ impl Denotation {
         let two = self.two;
         let mut eqs: Vec<Equation> = Vec::new();
         let mut push_eq = |from: TermHandle, to: TermHandle, evidence: TermHandle| {
-            if from != to && !eqs.iter().any(|e| e.from == from) {
+            if from != to && !eqs.iter().any(|entry| entry.from == from) {
                 eqs.push(Equation {
                     carrier: two,
                     from,
@@ -1640,20 +1647,25 @@ impl Denotation {
                 });
             }
         };
-        let is_two_lit = |s: &Self, t: TermHandle| {
-            s.arena.structurally_equal(t, s.two_zero) || s.arena.structurally_equal(t, s.two_one)
+        let is_two_lit = |second_proof: &Self, term: TermHandle| {
+            second_proof
+                .arena
+                .structurally_equal(term, second_proof.two_zero)
+                || second_proof
+                    .arena
+                    .structurally_equal(term, second_proof.two_one)
         };
         for &(lty, lev) in &leaves {
-            if let Some((c, a, b)) = self.identity_parts(lty)
-                && self.arena.structurally_equal(c, self.two)
+            if let Some((carrier, left_term, right_term)) = self.identity_parts(lty)
+                && self.arena.structurally_equal(carrier, self.two)
             {
-                if is_two_lit(self, b) && !is_two_lit(self, a) {
-                    push_eq(a, b, lev);
-                } else if is_two_lit(self, a) && !is_two_lit(self, b) {
-                    let rev = self.symmetry(self.two, a, b, lev);
-                    push_eq(b, a, rev);
+                if is_two_lit(self, right_term) && !is_two_lit(self, left_term) {
+                    push_eq(left_term, right_term, lev);
+                } else if is_two_lit(self, left_term) && !is_two_lit(self, right_term) {
+                    let rev = self.symmetry(self.two, left_term, right_term, lev);
+                    push_eq(right_term, left_term, rev);
                 } else {
-                    push_eq(a, b, lev);
+                    push_eq(left_term, right_term, lev);
                 }
                 continue;
             }
@@ -1741,7 +1753,7 @@ impl Denotation {
                 }
                 continue;
             }
-            if let Some((_, z, o)) = self.tagged_sum_parts(lty)
+            if let Some((_, zero_branch, one_branch)) = self.tagged_sum_parts(lty)
                 && let (
                     Some(IntegerRelation::LessThan {
                         left: zl,
@@ -1751,14 +1763,17 @@ impl Denotation {
                         left: ol,
                         right: or,
                     }),
-                ) = (self.integer_relation(z), self.integer_relation(o))
+                ) = (
+                    self.integer_relation(zero_branch),
+                    self.integer_relation(one_branch),
+                )
                 && self.arena.structurally_equal(zl, or)
                 && self.arena.structurally_equal(zr, ol)
             {
                 let (_, _, ops, cmp) = self.integer_compare_laws()?;
                 let eq_head = self.constant(ops.int_eq_bool);
                 let ne_false = self.constant(cmp.int_ne_to_eq_bool_false);
-                let swapped = self.swap_tagged_sum(z, o, lev);
+                let swapped = self.swap_tagged_sum(zero_branch, one_branch, lev);
                 let e_eq_lr = self.arena.apply_arguments(ne_false, &[zl, zr, lev]);
                 let e_eq_rl = self.arena.apply_arguments(ne_false, &[zr, zl, swapped]);
                 let eq_lr_t = self.arena.apply_binary(eq_head, zl, zr);
@@ -1770,23 +1785,25 @@ impl Denotation {
         if eqs.is_empty() {
             return Ok(None);
         }
-        let mut rem = MAX_ELABORATION_NODES;
-        let Some((rewritten, reps)) = self.expand_equations(goal, &eqs, &mut rem)? else {
+        let mut remaining = MAX_ELABORATION_NODES;
+        let Some((rewritten, reps)) = self.expand_equations(goal, &eqs, &mut remaining)? else {
             return Ok(None);
         };
-        let Some(mut res) = (if let Some(inh) = self.boolean_leaf_inhabitant(rewritten, &mut rem)? {
-            Some(inh)
-        } else {
-            let triv = self.id(self.two, self.two_one, self.two_one);
-            let triv_ev = self.refl(self.two, self.two_one);
-            self.boolean_goal_transport(triv, rewritten, triv_ev, true)?
-        }) else {
+        let Some(mut result_proof) =
+            (if let Some(inh) = self.boolean_leaf_inhabitant(rewritten, &mut remaining)? {
+                Some(inh)
+            } else {
+                let triv = self.id(self.two, self.two_one, self.two_one);
+                let triv_ev = self.refl(self.two, self.two_one);
+                self.boolean_goal_transport(triv, rewritten, triv_ev, true)?
+            })
+        else {
             return Ok(None);
         };
         for rep in reps.into_iter().rev() {
-            res = self.replace_evidence(rep, res, true);
+            result_proof = self.replace_evidence(rep, result_proof, true);
         }
-        Ok(Some(res))
+        Ok(Some(result_proof))
     }
 
     /// Constructively convert `(domain -> Empty | Id Two 0 1)` into `Id Two expr lit`

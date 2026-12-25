@@ -415,8 +415,8 @@ impl LeafClassifier {
         if self.policy != CallingPolicy::SystemVAMD64 || self.referent.byte_size > 16 {
             return Ok(ValueClass::Integer);
         }
-        if let Some(err) = self.sysv_error {
-            return Err(err);
+        if let Some(error) = self.sysv_error {
+            return Err(error);
         }
         let first = self.classes[0].ok_or("aggregate has no scalar leaves")?;
         let second = if self.referent.byte_size > 8 {

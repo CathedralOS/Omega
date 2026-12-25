@@ -344,11 +344,11 @@ mod simd {
             }
 
             for block in blocks {
-                let ptr = block.as_ptr();
-                let mut w0: uint32x4_t = load_be_word4!(ptr);
-                let mut w1: uint32x4_t = load_be_word4!(ptr.add(16));
-                let mut w2: uint32x4_t = load_be_word4!(ptr.add(32));
-                let mut w3: uint32x4_t = load_be_word4!(ptr.add(48));
+                let block_pointer = block.as_ptr();
+                let mut w0: uint32x4_t = load_be_word4!(block_pointer);
+                let mut w1: uint32x4_t = load_be_word4!(block_pointer.add(16));
+                let mut w2: uint32x4_t = load_be_word4!(block_pointer.add(32));
+                let mut w3: uint32x4_t = load_be_word4!(block_pointer.add(48));
 
                 let saved_abcd = state_abcd;
                 let saved_efgh = state_efgh;
@@ -423,12 +423,12 @@ mod simd {
                 0x0c0d_0e0f_0809_0a0b_u64 as i64,
                 0x0405_0607_0001_0203_u64 as i64,
             );
-            let tmp = _mm_loadu_si128(chaining_state.as_ptr().cast());
+            let state_low = _mm_loadu_si128(chaining_state.as_ptr().cast());
             let mut state1 = _mm_loadu_si128(chaining_state.as_ptr().add(4).cast());
-            let tmp = _mm_shuffle_epi32::<0xB1>(tmp);
+            let state_low = _mm_shuffle_epi32::<0xB1>(state_low);
             state1 = _mm_shuffle_epi32::<0x1B>(state1);
-            let mut state0 = _mm_alignr_epi8::<8>(tmp, state1);
-            state1 = _mm_blend_epi16::<0xF0>(state1, tmp);
+            let mut state0 = _mm_alignr_epi8::<8>(state_low, state1);
+            state1 = _mm_blend_epi16::<0xF0>(state1, state_low);
 
             macro_rules! round4 {
                 ($word:expr, $const_offset:expr) => {{
@@ -451,14 +451,17 @@ mod simd {
             }
 
             for block in blocks {
-                let ptr = block.as_ptr();
+                let block_pointer = block.as_ptr();
                 let saved0 = state0;
                 let saved1 = state1;
 
-                let mut msg0 = _mm_shuffle_epi8(_mm_loadu_si128(ptr.cast()), bswap_mask);
-                let mut msg1 = _mm_shuffle_epi8(_mm_loadu_si128(ptr.add(16).cast()), bswap_mask);
-                let mut msg2 = _mm_shuffle_epi8(_mm_loadu_si128(ptr.add(32).cast()), bswap_mask);
-                let mut msg3 = _mm_shuffle_epi8(_mm_loadu_si128(ptr.add(48).cast()), bswap_mask);
+                let mut msg0 = _mm_shuffle_epi8(_mm_loadu_si128(block_pointer.cast()), bswap_mask);
+                let mut msg1 =
+                    _mm_shuffle_epi8(_mm_loadu_si128(block_pointer.add(16).cast()), bswap_mask);
+                let mut msg2 =
+                    _mm_shuffle_epi8(_mm_loadu_si128(block_pointer.add(32).cast()), bswap_mask);
+                let mut msg3 =
+                    _mm_shuffle_epi8(_mm_loadu_si128(block_pointer.add(48).cast()), bswap_mask);
 
                 round4!(msg0, 0);
                 round4!(msg1, 4);

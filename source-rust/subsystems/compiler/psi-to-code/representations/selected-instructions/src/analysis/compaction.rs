@@ -200,8 +200,8 @@ fn prune_dead_metadata_inner(
     for block in &function.blocks {
         live_blocks.insert(block.id.0);
         for inst in block_instructions(block) {
-            for op in &inst.operands {
-                live_vregs.insert(op.virtual_register.0);
+            for operand in &inst.operands {
+                live_vregs.insert(operand.virtual_register.0);
             }
             if has_prunable_slots
                 && let Some(slot) = inst.kind.local_slot()
@@ -228,10 +228,10 @@ fn prune_dead_metadata_inner(
                             if is_prunable_slot(destination) {
                                 live_slots.push(destination);
                             }
-                            if let crate::SelectedAddressBase::Local(s) = base
-                                && is_prunable_slot(s)
+                            if let crate::SelectedAddressBase::Local(slot) = base
+                                && is_prunable_slot(slot)
                             {
-                                live_slots.push(s);
+                                live_slots.push(slot);
                             }
                         }
                         crate::SelectedStructuralTransport::WholeValue { destination, .. } => {
@@ -319,12 +319,12 @@ fn prune_dead_metadata_inner(
     let mut all_identity = true;
     let mut can_compact_in_place = true;
     let mut kept_vreg_id_limit = 0usize;
-    for (idx, register) in function.virtual_registers.iter().enumerate() {
+    for (register_index, register) in function.virtual_registers.iter().enumerate() {
         let raw_id = register.id.0 as usize;
-        if raw_id != idx {
+        if raw_id != register_index {
             all_identity = false;
         }
-        if raw_id < idx {
+        if raw_id < register_index {
             can_compact_in_place = false;
         }
         if raw_id + 1 > kept_vreg_id_limit {
@@ -341,8 +341,9 @@ fn prune_dead_metadata_inner(
                 if flags.len() < kept_len {
                     flags.resize(kept_len, false);
                 }
-                for (idx, register) in function.virtual_registers.iter().enumerate() {
-                    flags[idx] = flags.get(register.id.0 as usize).copied().unwrap_or(false);
+                for (register_index, register) in function.virtual_registers.iter().enumerate() {
+                    flags[register_index] =
+                        flags.get(register.id.0 as usize).copied().unwrap_or(false);
                 }
                 flags.truncate(kept_len);
             }
@@ -361,8 +362,8 @@ fn prune_dead_metadata_inner(
         return;
     }
     let mut vreg_numbers = DenseRenumbering::with_limit(kept_vreg_id_limit);
-    for (idx, reg) in function.virtual_registers.iter_mut().enumerate() {
-        let new_raw = idx as u32;
+    for (register_index, reg) in function.virtual_registers.iter_mut().enumerate() {
+        let new_raw = register_index as u32;
         vreg_numbers.assign(reg.id.0, new_raw);
         reg.id = VirtualRegisterId(new_raw);
     }
@@ -374,20 +375,20 @@ fn prune_dead_metadata_inner(
     }
     for block in &mut function.blocks {
         for inst in &mut block.instructions {
-            for op in &mut inst.operands {
-                op.virtual_register = remap_vreg(op.virtual_register);
+            for operand in &mut inst.operands {
+                operand.virtual_register = remap_vreg(operand.virtual_register);
             }
         }
         let term = terminator_instruction_mut(&mut block.terminator);
-        for op in &mut term.operands {
-            op.virtual_register = remap_vreg(op.virtual_register);
+        for operand in &mut term.operands {
+            operand.virtual_register = remap_vreg(operand.virtual_register);
         }
         for succ in terminator_successors_mut(&mut block.terminator) {
-            for b in &mut succ.bindings {
+            for binding in &mut succ.bindings {
                 if let crate::SelectedValueTransport::Registers {
                     argument,
                     parameter,
-                } = &mut b.transport
+                } = &mut binding.transport
                 {
                     *argument = remap_vreg(*argument);
                     *parameter = remap_vreg(*parameter);
@@ -396,15 +397,17 @@ fn prune_dead_metadata_inner(
             for sb in &mut succ.structural_bindings {
                 match &mut sb.transport {
                     crate::SelectedStructuralTransport::Address {
-                        base: crate::SelectedAddressBase::Register(r),
+                        base: crate::SelectedAddressBase::Register(register),
                         ..
                     }
                     | crate::SelectedStructuralTransport::ScalarReference {
-                        base: crate::SelectedAddressBase::Register(r),
+                        base: crate::SelectedAddressBase::Register(register),
                         ..
                     }
-                    | crate::SelectedStructuralTransport::WholeValue { argument: r, .. } => {
-                        *r = remap_vreg(*r);
+                    | crate::SelectedStructuralTransport::WholeValue {
+                        argument: register, ..
+                    } => {
+                        *register = remap_vreg(*register);
                     }
                     crate::SelectedStructuralTransport::Unused
                     | crate::SelectedStructuralTransport::ScalarReference { .. }
@@ -463,11 +466,11 @@ pub fn successor_registers(
     succ: &crate::SelectedSuccessor,
     mut visit: impl FnMut(EdgeRegister, VirtualRegisterId),
 ) {
-    for b in &succ.bindings {
+    for binding in &succ.bindings {
         if let crate::SelectedValueTransport::Registers {
             argument,
             parameter,
-        } = b.transport
+        } = binding.transport
         {
             visit(EdgeRegister::Argument, argument);
             visit(EdgeRegister::Parameter, parameter);
@@ -476,16 +479,16 @@ pub fn successor_registers(
     for sb in &succ.structural_bindings {
         match sb.transport {
             crate::SelectedStructuralTransport::Address {
-                base: crate::SelectedAddressBase::Register(r),
+                base: crate::SelectedAddressBase::Register(register),
                 ..
             }
             | crate::SelectedStructuralTransport::ScalarReference {
-                base: crate::SelectedAddressBase::Register(r),
+                base: crate::SelectedAddressBase::Register(register),
                 ..
             }
-            | crate::SelectedStructuralTransport::WholeValue { argument: r, .. } => {
-                visit(EdgeRegister::Structural, r)
-            }
+            | crate::SelectedStructuralTransport::WholeValue {
+                argument: register, ..
+            } => visit(EdgeRegister::Structural, register),
             crate::SelectedStructuralTransport::Unused
             | crate::SelectedStructuralTransport::ScalarReference { .. }
             | crate::SelectedStructuralTransport::Address { .. } => {}
@@ -518,11 +521,11 @@ pub fn renumber_function(function: &mut SelectedFunction) {
         .blocks
         .iter()
         .enumerate()
-        .all(|(idx, block)| block.id.0 as usize == idx);
+        .all(|(block_index, block)| block.id.0 as usize == block_index);
     let insts_dense = function
         .instructions_and_terminators()
         .enumerate()
-        .all(|(idx, instruction)| instruction.id.0 as usize == idx);
+        .all(|(instruction_index, instruction)| instruction.id.0 as usize == instruction_index);
     if blocks_dense && insts_dense {
         debug_assert!(function.ids_are_positions());
         return;
@@ -530,8 +533,8 @@ pub fn renumber_function(function: &mut SelectedFunction) {
 
     let block_numbers = (!blocks_dense).then(|| {
         let mut numbers = DenseRenumbering::sized(function.blocks.iter().map(|block| block.id.0));
-        for (idx, block) in function.blocks.iter().enumerate() {
-            numbers.assign(block.id.0, idx as u32);
+        for (block_index, block) in function.blocks.iter().enumerate() {
+            numbers.assign(block.id.0, block_index as u32);
         }
         numbers
     });
@@ -548,9 +551,9 @@ pub fn renumber_function(function: &mut SelectedFunction) {
     });
     let mut next_inst_id = 0u32;
 
-    for (idx, block) in function.blocks.iter_mut().enumerate() {
+    for (block_index, block) in function.blocks.iter_mut().enumerate() {
         if let Some(ref numbers) = block_numbers {
-            block.id = SelectedBlockId(idx as u32);
+            block.id = SelectedBlockId(block_index as u32);
             for succ in terminator_successors_mut(&mut block.terminator) {
                 succ.block = SelectedBlockId(numbers.get(succ.block.0));
             }
@@ -705,16 +708,16 @@ impl DenseRenumbering {
 
     #[inline]
     fn get(&self, old: u32) -> u32 {
-        let idx = old as usize;
+        let slot_index = old as usize;
         let mapped = match self {
             Self::Inline { slots, len } => {
-                if idx < *len {
-                    slots[idx]
+                if slot_index < *len {
+                    slots[slot_index]
                 } else {
                     Self::ABSENT
                 }
             }
-            Self::Heap(slots) => slots.get(idx).copied().unwrap_or(Self::ABSENT),
+            Self::Heap(slots) => slots.get(slot_index).copied().unwrap_or(Self::ABSENT),
         };
         assert_ne!(
             mapped,

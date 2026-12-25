@@ -337,7 +337,7 @@ fn transport_denotation(
             .map_err(PredicateDenotationError::Malformed)?;
     }
     match normalized {
-        Cow::Owned(p) => Ok(p),
+        Cow::Owned(owned_prop) => Ok(owned_prop),
         Cow::Borrowed(_) => Ok(transported.into_owned()),
     }
 }
@@ -407,25 +407,28 @@ fn normalize_cow<'a>(
             // Truth/Falsehood so canonical connectives return `Cow::Borrowed` without cloning.
             let mut already_canonical = children.len() >= 2;
             for (i, child) in children.iter().enumerate() {
-                let (c, child_changed) = normalize_cow(child, budget, depth + 1)?;
+                let (child_result, child_changed) = normalize_cow(child, budget, depth + 1)?;
                 any_changed |= child_changed;
                 if already_canonical {
-                    let is_special =
-                        matches!(c.as_ref(), Proposition::Truth | Proposition::Falsehood)
-                            || (conjunction && matches!(c.as_ref(), Proposition::Conjunction(_)))
-                            || (!conjunction && matches!(c.as_ref(), Proposition::Disjunction(_)));
-                    if is_special || (i > 0 && &children[i - 1] >= c.as_ref()) {
+                    let is_special = matches!(
+                        child_result.as_ref(),
+                        Proposition::Truth | Proposition::Falsehood
+                    ) || (conjunction
+                        && matches!(child_result.as_ref(), Proposition::Conjunction(_)))
+                        || (!conjunction
+                            && matches!(child_result.as_ref(), Proposition::Disjunction(_)));
+                    if is_special || (i > 0 && &children[i - 1] >= child_result.as_ref()) {
                         already_canonical = false;
                     }
                 }
-                match (c, &mut owned) {
+                match (child_result, &mut owned) {
                     (Cow::Borrowed(_), None) => {}
-                    (Cow::Borrowed(b), Some(vec)) => vec.push(b.clone()),
-                    (Cow::Owned(o), Some(vec)) => vec.push(o),
-                    (Cow::Owned(o), None) => {
+                    (Cow::Borrowed(borrowed), Some(vec)) => vec.push(borrowed.clone()),
+                    (Cow::Owned(owned_child), Some(vec)) => vec.push(owned_child),
+                    (Cow::Owned(owned_child), None) => {
                         let mut vec = Vec::with_capacity(children.len());
                         vec.extend(children[..i].iter().cloned());
-                        vec.push(o);
+                        vec.push(owned_child);
                         owned = Some(vec);
                     }
                 }
@@ -443,15 +446,18 @@ fn normalize_cow<'a>(
             premise,
             conclusion,
         } => {
-            let (p, pc) = normalize_cow(premise, budget, depth + 1)?;
-            let (c, cc) = normalize_cow(conclusion, budget, depth + 1)?;
-            let negate_ieee = matches!(c.as_ref(), Proposition::Falsehood)
-                && matches!(p.as_ref(), Proposition::ScalarIeeeFloatComparison { .. });
-            if !pc && !cc && !negate_ieee {
+            let (premise_result, premise_changed) = normalize_cow(premise, budget, depth + 1)?;
+            let (child_result, conclusion_changed) = normalize_cow(conclusion, budget, depth + 1)?;
+            let negate_ieee = matches!(child_result.as_ref(), Proposition::Falsehood)
+                && matches!(
+                    premise_result.as_ref(),
+                    Proposition::ScalarIeeeFloatComparison { .. }
+                );
+            if !premise_changed && !conclusion_changed && !negate_ieee {
                 return Ok((Cow::Borrowed(proposition), false));
             }
-            let mut premise = p.into_owned();
-            let conclusion = c.into_owned();
+            let mut premise = premise_result.into_owned();
+            let conclusion = child_result.into_owned();
             // IEEE comparison kinds include their exact logical complements.
             // Keep that predicate as the canonical leaf, including for NaN;
             // logical negation never reverses a positive order relation.
@@ -512,7 +518,8 @@ fn normalize(
     budget: &mut Budget,
     depth: usize,
 ) -> Result<Proposition, PredicateDenotationError> {
-    normalize_cow(proposition, budget, depth).map(|(p, _)| p.into_owned())
+    normalize_cow(proposition, budget, depth)
+        .map(|(normalized_prop, _)| normalized_prop.into_owned())
 }
 
 fn normalize_owned(
@@ -521,7 +528,7 @@ fn normalize_owned(
     depth: usize,
 ) -> Result<Proposition, PredicateDenotationError> {
     match normalize_cow(&proposition, budget, depth)? {
-        (Cow::Owned(p), _) => Ok(p),
+        (Cow::Owned(normalized_prop), _) => Ok(normalized_prop),
         (Cow::Borrowed(_), _) => Ok(proposition),
     }
 }

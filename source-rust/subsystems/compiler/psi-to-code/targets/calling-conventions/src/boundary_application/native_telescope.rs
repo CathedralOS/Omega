@@ -46,12 +46,12 @@ impl FreshParameterIdIndex {
     }
 
     fn hash_id(id: NativeParameterId) -> u64 {
-        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
         for byte in id.get().to_le_bytes() {
-            h ^= u64::from(byte);
-            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
         }
-        h
+        hash
     }
 
     fn rebuild(&mut self, parameters: &[BoundaryNativeParameterGeometry], capacity: usize) {
@@ -244,9 +244,10 @@ impl crate::BoundaryCallingApplication {
             }
             let matched = match &sorted_formals {
                 Some(indexed) => {
-                    let pos = indexed.partition_point(|&(position, _)| position < formal);
+                    let index_position =
+                        indexed.partition_point(|&(position, _)| position < formal);
                     indexed
-                        .get(pos)
+                        .get(index_position)
                         .filter(|&&(position, _)| position == formal)
                         .map(|&(_, index)| (index, formals[index].1))
                 }
@@ -362,10 +363,10 @@ mod tests {
     #[test]
     fn large_telescope_hash_index_accepts_unique_and_rejects_duplicate_identities() {
         let semantics: Vec<_> = (0..24u32)
-            .map(|i| semantic(u64::from(i) + 1, i * 2, i))
+            .map(|ordinal| semantic(u64::from(ordinal) + 1, ordinal * 2, ordinal))
             .collect();
         let callbacks: Vec<_> = (0..24u32)
-            .map(|i| callback(u64::from(i) + 100, i * 2 + 1))
+            .map(|ordinal| callback(u64::from(ordinal) + 100, ordinal * 2 + 1))
             .collect();
         let closed =
             NativeParameterTelescope::close(semantics.clone(), callbacks.clone(), target())
@@ -375,12 +376,12 @@ mod tests {
 
         let mut dup_callbacks = callbacks;
         dup_callbacks[20].identity = NativeParameterId::new(15).unwrap();
-        let err = NativeParameterTelescope::close(semantics, dup_callbacks, target())
+        let error = NativeParameterTelescope::close(semantics, dup_callbacks, target())
             .err()
             .expect("duplicate identity above threshold must be rejected");
         assert!(
-            err.contains("compact native-parameter report identity"),
-            "unexpected error: {err}"
+            error.contains("compact native-parameter report identity"),
+            "unexpected error: {error}"
         );
     }
 }

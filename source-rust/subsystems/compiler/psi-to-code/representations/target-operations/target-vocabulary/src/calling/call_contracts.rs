@@ -47,7 +47,7 @@ impl LegalizedStructuralContract {
                 .structural_places
                 .binary_search_by_key(&place, |row| row.id)
                 .ok()
-                .map(|pos| &self.structural_places[pos]);
+                .map(|place_position| &self.structural_places[place_position]);
         }
         self.structural_places.iter().find(|row| row.id == place)
     }
@@ -69,7 +69,7 @@ impl LegalizedStructuralContract {
             return declarations
                 .binary_search_by_key(&id, |declaration| declaration.id)
                 .ok()
-                .map(|pos| &declarations[pos]);
+                .map(|declaration_position| &declarations[declaration_position]);
         }
         declarations.iter().find(|declaration| declaration.id == id)
     }

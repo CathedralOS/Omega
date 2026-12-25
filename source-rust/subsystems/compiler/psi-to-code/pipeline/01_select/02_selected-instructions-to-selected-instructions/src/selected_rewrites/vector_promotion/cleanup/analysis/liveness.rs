@@ -73,8 +73,8 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn update_dead_store
     let succ_end = succ_offsets[block_index + 1];
     for &succ_block in &succ_targets[succ_start..succ_end] {
         let succ_in = &live_in[succ_block * words_per_block..(succ_block + 1) * words_per_block];
-        for (dst, &src) in cur_out_row.iter_mut().zip(succ_in.iter()) {
-            *dst |= src;
+        for (destination_word, &source_word) in cur_out_row.iter_mut().zip(succ_in.iter()) {
+            *destination_word |= source_word;
         }
     }
     live_out[block_range.clone()].copy_from_slice(cur_out_row);

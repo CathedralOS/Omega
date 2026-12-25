@@ -78,12 +78,13 @@ impl EvaluatedBuild {
                 .dependency_validation
                 .iter()
                 .zip(&other.dependency_validation)
-                .all(|(a, b)| {
-                    a.purpose == b.purpose
-                        && a.inputs == b.inputs
-                        && (std::sync::Arc::ptr_eq(&a.configuration, &b.configuration)
-                            || a.configuration
-                                .same_product_and_observations(&b.configuration))
+                .all(|(left, right)| {
+                    left.purpose == right.purpose
+                        && left.inputs == right.inputs
+                        && (std::sync::Arc::ptr_eq(&left.configuration, &right.configuration)
+                            || left
+                                .configuration
+                                .same_product_and_observations(&right.configuration))
                 })
     }
 }

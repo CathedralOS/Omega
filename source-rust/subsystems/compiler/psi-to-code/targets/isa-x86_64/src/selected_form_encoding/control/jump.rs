@@ -49,8 +49,8 @@ fn encode_jump_bytes(
         return Err(Error::AlternativeMismatch);
     }
     // `jmp rel32` updates only `rip` and leaves `rflags` untouched.
-    let d = i32::try_from(displacement).map_err(|_| Error::EncodedFormMismatch)?;
-    let [b0, b1, b2, b3] = d.to_le_bytes();
+    let displacement_i32 = i32::try_from(displacement).map_err(|_| Error::EncodedFormMismatch)?;
+    let [b0, b1, b2, b3] = displacement_i32.to_le_bytes();
     Ok([0xe9, b0, b1, b2, b3])
 }
 

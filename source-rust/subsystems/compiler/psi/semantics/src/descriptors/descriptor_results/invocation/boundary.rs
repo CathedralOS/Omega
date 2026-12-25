@@ -35,28 +35,36 @@ pub fn boundary_call_preserves_descriptor_storage(
     let Some(declaration) = module.boundary_machine(*boundary) else {
         return false;
     };
-    if declaration.declaration.as_ref().is_some_and(|d| {
-        matches!(
-            d.execution,
-            terminal_psi::CheckedBoundaryExecution::OwnedActivation(
-                language_core::sealed_intrinsics::ActivationOperation::Park
-                    | language_core::sealed_intrinsics::ActivationOperation::ParkShared
+    if declaration
+        .declaration
+        .as_ref()
+        .is_some_and(|checked_declaration| {
+            matches!(
+                checked_declaration.execution,
+                terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                    language_core::sealed_intrinsics::ActivationOperation::Park
+                        | language_core::sealed_intrinsics::ActivationOperation::ParkShared
+                )
             )
-        )
-    }) {
+        })
+    {
         // A checked park moves the request and retains its shared anchor.
         // Neither the carrier's pointer nor the byte it names is rewritten.
         return checked_park_anchor(module, machine, operation, declaration).is_some();
     }
-    if declaration.declaration.as_ref().is_some_and(|d| {
-        matches!(
-            d.execution,
-            terminal_psi::CheckedBoundaryExecution::OwnedActivation(
-                language_core::sealed_intrinsics::ActivationOperation::LeaseGet
-                    | language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable
+    if declaration
+        .declaration
+        .as_ref()
+        .is_some_and(|checked_declaration| {
+            matches!(
+                checked_declaration.execution,
+                terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                    language_core::sealed_intrinsics::ActivationOperation::LeaseGet
+                        | language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable
+                )
             )
-        )
-    }) {
+        })
+    {
         // Reading the published payload reference from a SuspensionLease never
         // mutates the lease handle or its retained backing descriptor.
         return true;
@@ -182,8 +190,8 @@ pub(crate) fn boundary_call_write_effect_for_row(
             field
                 .operations
                 .iter()
-                .filter(move |op| op.boundary == *boundary)
-                .map(move |op| (plan, op.kind))
+                .filter(move |entry| entry.boundary == *boundary)
+                .map(move |entry| (plan, entry.kind))
         })
     });
     if let (Some((plan, kind)), None) = (matching_accessors.next(), matching_accessors.next())
@@ -501,11 +509,11 @@ pub(crate) fn checked_provider_bodies(
             installations.push((target, key));
             return Some(());
         }
-        match installations.binary_search_by_key(&target, |&(t, _)| t) {
-            Ok(idx) if installations[idx].1 != key => None,
+        match installations.binary_search_by_key(&target, |&(existing_target, _)| existing_target) {
+            Ok(entry_index) if installations[entry_index].1 != key => None,
             Ok(_) => Some(()),
-            Err(idx) => {
-                installations.insert(idx, (target, key));
+            Err(entry_index) => {
+                installations.insert(entry_index, (target, key));
                 Some(())
             }
         }

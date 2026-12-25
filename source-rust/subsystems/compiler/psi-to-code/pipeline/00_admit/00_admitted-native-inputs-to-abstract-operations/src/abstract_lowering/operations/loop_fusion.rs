@@ -52,13 +52,15 @@ impl<K: Ord, V> FlatMap<K, V> {
 
     pub(super) fn get(&self, key: &K) -> Option<&V> {
         self.rows
-            .binary_search_by(|(k, _)| k.cmp(key))
+            .binary_search_by(|(entry_key, _)| entry_key.cmp(key))
             .ok()
-            .map(|idx| &self.rows[idx].1)
+            .map(|entry_index| &self.rows[entry_index].1)
     }
 
     fn contains_key(&self, key: &K) -> bool {
-        self.rows.binary_search_by(|(k, _)| k.cmp(key)).is_ok()
+        self.rows
+            .binary_search_by(|(entry_key, _)| entry_key.cmp(key))
+            .is_ok()
     }
 
     fn insert(&mut self, key: K, value: V) -> Option<V> {
@@ -77,7 +79,10 @@ impl<K: Ord, V> FlatMap<K, V> {
             self.rows.push((key, value));
             return None;
         }
-        match self.rows.binary_search_by(|(k, _)| k.cmp(&key)) {
+        match self
+            .rows
+            .binary_search_by(|(entry_key, _)| entry_key.cmp(&key))
+        {
             Ok(existing_index) => Some(std::mem::replace(&mut self.rows[existing_index].1, value)),
             Err(insert_index) => {
                 self.rows.insert(insert_index, (key, value));
@@ -88,9 +93,9 @@ impl<K: Ord, V> FlatMap<K, V> {
 
     fn remove(&mut self, key: &K) -> Option<V> {
         self.rows
-            .binary_search_by(|(k, _)| k.cmp(key))
+            .binary_search_by(|(entry_key, _)| entry_key.cmp(key))
             .ok()
-            .map(|idx| self.rows.remove(idx).1)
+            .map(|entry_index| self.rows.remove(entry_index).1)
     }
 
     fn get_or_insert_default(&mut self, key: K) -> &mut V
@@ -109,7 +114,10 @@ impl<K: Ord, V> FlatMap<K, V> {
             }
             Some(std::cmp::Ordering::Greater) => {}
         }
-        match self.rows.binary_search_by(|(k, _)| k.cmp(&key)) {
+        match self
+            .rows
+            .binary_search_by(|(entry_key, _)| entry_key.cmp(&key))
+        {
             Ok(existing_index) => &mut self.rows[existing_index].1,
             Err(insert_index) => {
                 self.rows.insert(insert_index, (key, V::default()));
@@ -138,11 +146,13 @@ impl<K: Ord, V> FlatMap<K, V> {
     }
 
     fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
-        self.rows.iter().map(|(k, v)| (k, v))
+        self.rows
+            .iter()
+            .map(|(entry_key, entry_value)| (entry_key, entry_value))
     }
 
     fn values(&self) -> impl Iterator<Item = &V> {
-        self.rows.iter().map(|(_, v)| v)
+        self.rows.iter().map(|(_, entry_value)| entry_value)
     }
 }
 
@@ -157,7 +167,9 @@ impl<'a, K, V> IntoIterator for &'a FlatMap<K, V> {
     type IntoIter = std::iter::Map<std::slice::Iter<'a, (K, V)>, fn(&'a (K, V)) -> (&'a K, &'a V)>;
 
     fn into_iter(self) -> Self::IntoIter {
-        self.rows.iter().map(|(k, v)| (k, v))
+        self.rows
+            .iter()
+            .map(|(entry_key, entry_value)| (entry_key, entry_value))
     }
 }
 
@@ -420,7 +432,7 @@ fn find_fusable_pair(function: &AbstractFunction) -> Option<FusionPlan> {
             && bridge_block.block != function.entry
             && preds
                 .get(&bridge_block.block)
-                .is_some_and(|p| p == &[l1.header])
+                .is_some_and(|predecessors| predecessors == &[l1.header])
             && let Some(AbstractOperation::Jump {
                 target,
                 cleanup_actions,
@@ -466,12 +478,12 @@ pub(super) fn build_predecessor_map(function: &AbstractFunction) -> FlatMap<Bloc
     preds
 }
 
-fn visit_terminator_targets(op: &AbstractOperation, mut visit: impl FnMut(BlockId)) {
+fn visit_terminator_targets(operation: &AbstractOperation, mut visit: impl FnMut(BlockId)) {
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "only branching AbstractOperation terminators have successor blocks"
     )]
-    match op {
+    match operation {
         AbstractOperation::Jump { target, .. } => visit(*target),
         AbstractOperation::Conditional {
             when_true,
@@ -493,8 +505,8 @@ fn visit_terminator_targets(op: &AbstractOperation, mut visit: impl FnMut(BlockI
 fn collect_integer_constants(function: &AbstractFunction) -> FlatMap<ValueId, IntegerValue> {
     let mut rows = Vec::new();
     for block in &function.blocks {
-        for op in &block.operations {
-            if let AbstractOperation::IntegerConstant { result, value, .. } = op {
+        for operation in &block.operations {
+            if let AbstractOperation::IntegerConstant { result, value, .. } = operation {
                 rows.push((*result, *value));
             }
         }
@@ -504,16 +516,16 @@ fn collect_integer_constants(function: &AbstractFunction) -> FlatMap<ValueId, In
 
 fn collect_value_definitions(function: &AbstractFunction) -> FlatMap<ValueId, Option<BlockId>> {
     let mut rows = Vec::with_capacity(function.parameters.len());
-    for p in &function.parameters {
-        rows.push((p.value, None));
+    for parameter in &function.parameters {
+        rows.push((parameter.value, None));
     }
     for block in &function.blocks {
-        for p in &block.parameters {
-            rows.push((p.value, Some(block.block)));
+        for parameter in &block.parameters {
+            rows.push((parameter.value, Some(block.block)));
         }
-        for op in &block.operations {
-            if let Some(v) = defined_scalar_value(op) {
-                rows.push((v, Some(block.block)));
+        for operation in &block.operations {
+            if let Some(value) = defined_scalar_value(operation) {
+                rows.push((value, Some(block.block)));
             }
         }
     }
@@ -524,12 +536,12 @@ fn collect_structural_param_decls(
     function: &AbstractFunction,
 ) -> FlatMap<PlaceId, StructuralParameterDeclaration> {
     let mut rows = Vec::with_capacity(function.structural_parameters.len());
-    for p in &function.structural_parameters {
-        rows.push((p.place, p.clone()));
+    for parameter in &function.structural_parameters {
+        rows.push((parameter.place, parameter.clone()));
     }
     for block in &function.blocks {
-        for p in &block.structural_parameters {
-            rows.push((p.place, p.clone()));
+        for parameter in &block.structural_parameters {
+            rows.push((parameter.place, parameter.clone()));
         }
     }
     FlatMap::from_rows(rows)
@@ -538,12 +550,12 @@ fn collect_structural_param_decls(
 fn collect_length_sources(function: &AbstractFunction) -> FlatMap<ValueId, PlaceId> {
     let mut rows = Vec::new();
     for block in &function.blocks {
-        for op in &block.operations {
+        for operation in &block.operations {
             #[allow(
                 clippy::wildcard_enum_match_arm,
                 reason = "only sequence-length AbstractOperation variants define length-to-place facts"
             )]
-            match op {
+            match operation {
                 AbstractOperation::ByteSequenceLength { result, source, .. }
                 | AbstractOperation::ElementViewLength { result, source, .. }
                     if source.path.is_empty() =>
@@ -557,16 +569,16 @@ fn collect_length_sources(function: &AbstractFunction) -> FlatMap<ValueId, Place
     FlatMap::from_rows(rows)
 }
 
-fn is_zero_const(consts: &FlatMap<ValueId, IntegerValue>, v: ValueId) -> bool {
+fn is_zero_const(consts: &FlatMap<ValueId, IntegerValue>, value: ValueId) -> bool {
     matches!(
-        consts.get(&v),
+        consts.get(&value),
         Some(IntegerValue::Unsigned(0) | IntegerValue::Signed(0))
     )
 }
 
-fn is_one_const(consts: &FlatMap<ValueId, IntegerValue>, v: ValueId) -> bool {
+fn is_one_const(consts: &FlatMap<ValueId, IntegerValue>, value: ValueId) -> bool {
     matches!(
-        consts.get(&v),
+        consts.get(&value),
         Some(IntegerValue::Unsigned(1) | IntegerValue::Signed(1))
     )
 }
@@ -585,12 +597,12 @@ fn extract_edge_bindings(
     )]
     match term {
         AbstractOperation::Jump {
-            target: t,
+            target: jump_target,
             bindings,
             structural_bindings,
             cleanup_actions,
             ..
-        } if *t == target => Some((bindings, structural_bindings, cleanup_actions)),
+        } if *jump_target == target => Some((bindings, structural_bindings, cleanup_actions)),
         AbstractOperation::Conditional {
             when_true,
             when_false,
@@ -617,16 +629,19 @@ fn extract_edge_bindings(
 }
 
 fn map_scalar_bindings(bindings: &[ValueBinding]) -> FlatMap<ValueId, ValueId> {
-    bindings.iter().map(|b| (b.parameter, b.argument)).collect()
+    bindings
+        .iter()
+        .map(|binding| (binding.parameter, binding.argument))
+        .collect()
 }
 
 fn map_place_bindings(bindings: &[AbstractStructuralBinding]) -> Option<FlatMap<PlaceId, PlaceId>> {
     let mut map = FlatMap::new();
-    for b in bindings {
-        if !b.argument.path.is_empty() {
+    for binding in bindings {
+        if !binding.argument.path.is_empty() {
             return None;
         }
-        map.insert(b.parameter, b.argument.place);
+        map.insert(binding.parameter, binding.argument.place);
     }
     Some(map)
 }

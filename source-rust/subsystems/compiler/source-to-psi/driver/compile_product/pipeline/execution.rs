@@ -1009,11 +1009,11 @@ pub(in super::super) fn compile_product_for_extent_target(
                         )?;
                     let machine_symbols = machine_symbol_by_span.get_or_insert_with(|| {
                         let mut map = arena::FlatFnvMap::new();
-                        for &h in typed.ast.root_item_handles() {
-                            match typed.ast.root_item(h) {
+                        for &item_handle in typed.ast.root_item_handles() {
+                            match typed.ast.root_item(item_handle) {
                                 syntax_trees::item::Item::Machine(machine) => {
                                     if let Some(sym) =
-                                        typed.resolved.item_symbol(&typed.dense_index, h)
+                                        typed.resolved.item_symbol(&typed.dense_index, item_handle)
                                     {
                                         let key = source_span_key(machine.name.source_span());
                                         if !map.contains_key(key) {
@@ -1023,7 +1023,7 @@ pub(in super::super) fn compile_product_for_extent_target(
                                 }
                                 syntax_trees::item::Item::Conformance(conf) => {
                                     if let Some(csym) =
-                                        typed.resolved.item_symbol(&typed.dense_index, h)
+                                        typed.resolved.item_symbol(&typed.dense_index, item_handle)
                                     {
                                         for (ordinal, member) in typed
                                             .ast
@@ -1032,13 +1032,15 @@ pub(in super::super) fn compile_product_for_extent_target(
                                             .iter()
                                             .enumerate()
                                         {
-                                            if let syntax_trees::item::ConformanceMember::Machine(m) =
-                                                member
+                                            if let syntax_trees::item::ConformanceMember::Machine(
+                                                machine,
+                                            ) = member
                                                 && let Some(msym) = typed
                                                     .resolved
                                                     .conformance_member_symbol(csym.raw(), ordinal)
                                             {
-                                                let key = source_span_key(m.name.source_span());
+                                                let key =
+                                                    source_span_key(machine.name.source_span());
                                                 if !map.contains_key(key) {
                                                     map.insert(key, msym);
                                                 }
@@ -2226,10 +2228,12 @@ pub(in super::super) fn compile_product_for_extent_target(
                 semantic_vocabulary::source_selections::SelectionQuestions::default();
             if let Ok(declarations) =
                 arena::IdTable::from_rows(selection_declarations.into_iter().enumerate().map(
-                    |(idx, decl)| {
+                    |(decl_index, decl)| {
                         (
-                            semantic_vocabulary::SelectionDeclarationId::new((idx as u64) + 1)
-                                .expect("nonzero selection declaration id"),
+                            semantic_vocabulary::SelectionDeclarationId::new(
+                                (decl_index as u64) + 1,
+                            )
+                            .expect("nonzero selection declaration id"),
                             decl,
                         )
                     },

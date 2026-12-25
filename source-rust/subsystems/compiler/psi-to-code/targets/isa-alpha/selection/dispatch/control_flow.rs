@@ -80,7 +80,7 @@ impl Selector<'_> {
                     .value_types
                     .binary_search_by_key(&source, |&(id, _)| id)
                     .ok()
-                    .map(|pos| self.value_types[pos].1);
+                    .map(|position| self.value_types[position].1);
                 if !matches!(
                     source_type,
                     Some(ClosedScalarType::Integer(integer))
@@ -225,7 +225,7 @@ impl Selector<'_> {
             let kind = self
                 .block_structural_params
                 .binary_search_by_key(&parameter, |&(place, _)| place)
-                .map(|pos| self.block_structural_params[pos].1)
+                .map(|position| self.block_structural_params[position].1)
                 .map_err(|_| format!("unknown Alpha structural block parameter {parameter:?}"))?;
             match kind {
                 BlockParamKind::Borrowed {

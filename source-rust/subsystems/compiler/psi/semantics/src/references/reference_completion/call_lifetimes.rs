@@ -734,7 +734,7 @@ fn reference_call_lifetimes_with_index(
         return Ok(Vec::new());
     }
     let arguments = operation.kind.structural_arguments();
-    let at = if let Some(at) = index.map(|i| i.at) {
+    let at = if let Some(at) = index.map(|entry| entry.at) {
         at
     } else {
         let mut positions = caller.blocks.iter().flat_map(|block| {

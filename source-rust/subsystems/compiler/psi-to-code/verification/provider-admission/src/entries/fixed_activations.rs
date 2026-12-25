@@ -83,14 +83,16 @@ impl<'a> OwnedActivationIndex<'a> {
             self.entries
                 .iter()
                 .enumerate()
-                .find_map(|(slot, &(id, decl, op))| (id == boundary).then_some((slot, decl, op)))
+                .find_map(|(slot, &(id, decl, operation))| {
+                    (id == boundary).then_some((slot, decl, operation))
+                })
         } else {
             self.entries
                 .binary_search_by_key(&boundary, |(id, _, _)| *id)
                 .ok()
                 .map(|slot| {
-                    let (_, decl, op) = self.entries[slot];
-                    (slot, decl, op)
+                    let (_, decl, operation) = self.entries[slot];
+                    (slot, decl, operation)
                 })
         }
     }
@@ -159,8 +161,9 @@ pub(crate) fn settle<'a>(
     let mut settled = Vec::new();
     let mut mechanisms = Vec::new();
     let mut seen = SeenActivationSlots::new(owned_activation_count);
-    for op in input.plan().operations() {
-        let abstract_operations::AbstractOperation::BoundaryCall { boundary, .. } = op else {
+    for operation in input.plan().operations() {
+        let abstract_operations::AbstractOperation::BoundaryCall { boundary, .. } = operation
+        else {
             continue;
         };
         let Some((slot, decl, operation)) = owned_activations.find(*boundary) else {
@@ -247,28 +250,29 @@ fn signature(
     for kind in &boundary.parameter_order {
         parameters.push(
             match kind {
-                BoundaryParameterKind::Scalar => {
-                    scalars.next().and_then(|s| ValueShape::for_scalar(*s))
-                }
-                BoundaryParameterKind::Structural => structures.next().and_then(|s| {
-                    let declaration = geometry.declaration(s.structural_type).ok()?;
+                BoundaryParameterKind::Scalar => scalars
+                    .next()
+                    .and_then(|scalar| ValueShape::for_scalar(*scalar)),
+                BoundaryParameterKind::Structural => structures.next().and_then(|structure| {
+                    let declaration = geometry.declaration(structure.structural_type).ok()?;
                     if declaration.shape.is_borrowed_byte_carrier()
-                        && s.access != terminal_psi::StructuralAccess::Owned
-                        && s.multiplicity == terminal_psi::StructuralMultiplicity::Unrestricted
+                        && structure.access != terminal_psi::StructuralAccess::Owned
+                        && structure.multiplicity
+                            == terminal_psi::StructuralMultiplicity::Unrestricted
                     {
                         // The foreign adapter receives the view itself: a pointer and
                         // the declared length, or just the address for bounded views.
-                        geometry.shape(s.structural_type).ok()
-                    } else if s.access != terminal_psi::StructuralAccess::Owned {
+                        geometry.shape(structure.structural_type).ok()
+                    } else if structure.access != terminal_psi::StructuralAccess::Owned {
                         // Foreign calls pass non-byte-descriptor borrows as raw pointer
                         // words (`ParameterLane::Foreign`), not `BorrowedReference`.
                         let pointer_align = u16::try_from(pointer_size).ok()?;
                         Some(ValueShape::integer(pointer_size, pointer_align))
                     } else {
                         structural_parameter_shape(
-                            s.structural_type,
-                            s.access,
-                            s.multiplicity,
+                            structure.structural_type,
+                            structure.access,
+                            structure.multiplicity,
                             geometry,
                         )
                     }
@@ -282,12 +286,13 @@ fn signature(
     }
     let result = match &boundary.result {
         BoundaryMachineResult::Unit => None,
-        BoundaryMachineResult::Scalar(s) => {
-            Some(ValueShape::for_scalar(s.scalar_type).ok_or("unclosed activation scalar result")?)
-        }
-        BoundaryMachineResult::Structural(s) => Some(
+        BoundaryMachineResult::Scalar(scalar) => Some(
+            ValueShape::for_scalar(scalar.scalar_type)
+                .ok_or("unclosed activation scalar result")?,
+        ),
+        BoundaryMachineResult::Structural(structure) => Some(
             geometry
-                .shape(s.structural_type)
+                .shape(structure.structural_type)
                 .map_err(|_| "unclosed activation structural result")?,
         ),
     };
@@ -326,7 +331,7 @@ fn action(
             .map_err(|_| "missing publication or role")?
             .shape
             .fields()
-            .find(|f| f.id == id && !f.relevance.is_erased())
+            .find(|field| field.id == id && !field.relevance.is_erased())
             .ok_or("activation role has no checked anchor field")?;
         let mut location = field_at(geometry, root, field, 0)?;
         // When the anchor field is a scalar reference carrier (address + tag/meta),
@@ -343,134 +348,153 @@ fn action(
     use FixedActivationAction as A;
     Ok(match operation {
         ActivationOperation::Prepare => {
-            let s = owned_activation::prepare_shape(module, boundary)?;
+            let shape = owned_activation::prepare_shape(module, boundary)?;
             A::Prepare {
-                storage: s.selected.storage,
-                worker: s.selected.entry_machine,
-                tag: tag(s.result)?,
-                ready: case(geometry, s.result, s.ready, [s.owner])?,
-                rejected: case(geometry, s.result, s.rejected, [s.arguments, s.retained])?,
+                storage: shape.selected.storage,
+                worker: shape.selected.entry_machine,
+                tag: tag(shape.result)?,
+                ready: case(geometry, shape.result, shape.ready, [shape.owner])?,
+                rejected: case(
+                    geometry,
+                    shape.result,
+                    shape.rejected,
+                    [shape.arguments, shape.retained],
+                )?,
             }
         }
         ActivationOperation::StepFixed | ActivationOperation::StepFixedProgress => {
-            let s = owned_activation::step_shape(
+            let shape = owned_activation::step_shape(
                 module,
                 boundary,
                 owned_activation::preparation_for(module, boundary)?,
             )?;
             A::Step {
-                worker: s.selected.entry_machine,
+                worker: shape.selected.entry_machine,
                 progress: operation == ActivationOperation::StepFixedProgress,
-                tag: tag(s.result)?,
-                returned: case(geometry, s.result, s.returned, [s.value, s.retained])?,
-                parked: case(geometry, s.result, s.parked, [s.owner])?,
+                tag: tag(shape.result)?,
+                returned: case(
+                    geometry,
+                    shape.result,
+                    shape.returned,
+                    [shape.value, shape.retained],
+                )?,
+                parked: case(geometry, shape.result, shape.parked, [shape.owner])?,
             }
         }
         ActivationOperation::StepSplit | ActivationOperation::StepSplitProgress => {
-            let s = owned_activation::step_shape(
+            let shape = owned_activation::step_shape(
                 module,
                 boundary,
                 owned_activation::preparation_for(module, boundary)?,
             )?;
-            let (rejected_case, rejected_owner) = s
+            let (rejected_case, rejected_owner) = shape
                 .rejected
                 .ok_or("step_split result lacks its Rejected case")?;
             A::StepSplit {
-                worker: s.selected.entry_machine,
+                worker: shape.selected.entry_machine,
                 progress: operation == ActivationOperation::StepSplitProgress,
-                tag: tag(s.result)?,
-                returned: case(geometry, s.result, s.returned, [s.value, s.retained])?,
-                parked: case(geometry, s.result, s.parked, [s.owner])?,
-                rejected: case(geometry, s.result, rejected_case, [rejected_owner])?,
+                tag: tag(shape.result)?,
+                returned: case(
+                    geometry,
+                    shape.result,
+                    shape.returned,
+                    [shape.value, shape.retained],
+                )?,
+                parked: case(geometry, shape.result, shape.parked, [shape.owner])?,
+                rejected: case(geometry, shape.result, rejected_case, [rejected_owner])?,
             }
         }
         ActivationOperation::Park => {
-            let s = owned_activation::park_shape(module, boundary)?;
+            let shape = owned_activation::park_shape(module, boundary)?;
             A::Park {
-                anchor: anchor(0, s.anchor)?,
-                reply_type: s.reply,
+                anchor: anchor(0, shape.anchor)?,
+                reply_type: shape.reply,
                 reply_bytes: sig.result.map_or(0, |shape| shape.byte_size),
             }
         }
         ActivationOperation::Resume => {
-            let s = owned_activation::resume_shape(
+            let shape = owned_activation::resume_shape(
                 module,
                 boundary,
                 owned_activation::preparation_for(module, boundary)?,
             )?;
             A::Resume {
-                worker: s.selected.entry_machine,
-                anchor: anchor(1, s.permit.anchor)?,
-                reply_type: s.permit.reply,
+                worker: shape.selected.entry_machine,
+                anchor: anchor(1, shape.permit.anchor)?,
+                reply_type: shape.permit.reply,
                 reply_bytes: sig
                     .parameters
                     .get(2)
                     .ok_or("missing activation reply")?
                     .byte_size,
-                tag: tag(s.result)?,
-                ready: case(geometry, s.result, s.ready, [s.ready_field])?,
+                tag: tag(shape.result)?,
+                ready: case(geometry, shape.result, shape.ready, [shape.ready_field])?,
                 mismatch: case(
                     geometry,
-                    s.result,
-                    s.mismatch,
-                    [s.mismatch_owner, s.mismatch_permit, s.mismatch_value],
+                    shape.result,
+                    shape.mismatch,
+                    [
+                        shape.mismatch_owner,
+                        shape.mismatch_permit,
+                        shape.mismatch_value,
+                    ],
                 )?,
             }
         }
         ActivationOperation::ParkShared | ActivationOperation::ParkMutable => {
-            let s = owned_activation::lease_park_shape(module, boundary)?;
+            let shape = owned_activation::lease_park_shape(module, boundary)?;
             A::ParkLease {
-                mode: s.mode.code() as u8,
-                anchor: anchor(0, s.anchor)?,
-                payload_type: s.payload,
-                reply_type: s.reply,
+                mode: shape.mode.code() as u8,
+                anchor: anchor(0, shape.anchor)?,
+                payload_type: shape.payload,
+                reply_type: shape.reply,
                 reply_bytes: sig.result.map_or(0, |shape| shape.byte_size),
             }
         }
         ActivationOperation::OpenLease => {
-            let s = owned_activation::open_lease_shape(
+            let shape = owned_activation::open_lease_shape(
                 module,
                 boundary,
                 owned_activation::preparation_for(module, boundary)?,
             )?;
             A::OpenLease {
-                worker: s.selected.entry_machine,
-                mode: s.mode.code() as u8,
-                anchor: anchor(1, s.anchor)?,
-                payload_type: s.payload,
-                reply_type: s.reply,
-                tag: tag(s.result)?,
-                leased: case(geometry, s.result, s.leased, [s.leased_field])?,
+                worker: shape.selected.entry_machine,
+                mode: shape.mode.code() as u8,
+                anchor: anchor(1, shape.anchor)?,
+                payload_type: shape.payload,
+                reply_type: shape.reply,
+                tag: tag(shape.result)?,
+                leased: case(geometry, shape.result, shape.leased, [shape.leased_field])?,
                 mismatch: case(
                     geometry,
-                    s.result,
-                    s.mismatch,
-                    [s.mismatch_owner, s.mismatch_permit],
+                    shape.result,
+                    shape.mismatch,
+                    [shape.mismatch_owner, shape.mismatch_permit],
                 )?,
             }
         }
         ActivationOperation::LeaseGet | ActivationOperation::LeaseGetMutable => {
-            let s = owned_activation::lease_get_shape(
+            let shape = owned_activation::lease_get_shape(
                 module,
                 boundary,
                 owned_activation::preparation_for(module, boundary)?,
             )?;
             A::LeaseGet {
-                worker: s.selected.entry_machine,
-                mutable_access: s.mutable_access,
+                worker: shape.selected.entry_machine,
+                mutable_access: shape.mutable_access,
             }
         }
         ActivationOperation::ResumeLease => {
-            let s = owned_activation::resume_lease_shape(
+            let shape = owned_activation::resume_lease_shape(
                 module,
                 boundary,
                 owned_activation::preparation_for(module, boundary)?,
             )?;
             A::ResumeLease {
-                worker: s.selected.entry_machine,
-                mode: s.mode.code() as u8,
-                payload_type: s.payload,
-                reply_type: s.reply,
+                worker: shape.selected.entry_machine,
+                mode: shape.mode.code() as u8,
+                payload_type: shape.payload,
+                reply_type: shape.reply,
                 reply_bytes: sig
                     .parameters
                     .get(1)

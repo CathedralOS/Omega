@@ -906,19 +906,19 @@ pub(super) fn lower_program_with_parallel(
         && let Some(pre_identities) = capture_pre_identities
     {
         let mut added_identities = Vec::new();
-        let mut idx = 1u32;
+        let mut identity_index = 1u32;
         while pre_identities
-            .text(terminal_psi::TerminalIdentityIndex(idx))
+            .text(terminal_psi::TerminalIdentityIndex(identity_index))
             .is_some()
         {
-            idx += 1;
+            identity_index += 1;
         }
         while let Some(text) = qualifications
             .identities
-            .text(terminal_psi::TerminalIdentityIndex(idx))
+            .text(terminal_psi::TerminalIdentityIndex(identity_index))
         {
             added_identities.push(std::sync::Arc::from(text));
-            idx += 1;
+            identity_index += 1;
         }
         **out_slot = Some((pre_identities, added_identities));
     }
@@ -1218,9 +1218,9 @@ fn publish_synchronization_retry_rankings(
             continue;
         }
         let machine_has_cas = machine.blocks.iter().any(|block| {
-            block.operations.iter().any(|op| {
+            block.operations.iter().any(|operation| {
                 matches!(
-                    &op.kind,
+                    &operation.kind,
                     terminal_psi::OperationKind::AtomicAccess {
                         event: terminal_psi::AtomicAccessEvent::CompareExchange { .. },
                         ..
@@ -1239,11 +1239,14 @@ fn publish_synchronization_retry_rankings(
                 else {
                     continue;
                 };
-                let block_parks = block.operations.iter().any(|op| {
-                    if let terminal_psi::OperationKind::BoundaryCall { boundary, .. } = &op.kind {
+                let block_parks = block.operations.iter().any(|operation| {
+                    if let terminal_psi::OperationKind::BoundaryCall { boundary, .. } =
+                        &operation.kind
+                    {
                         return wait_boundaries.contains(boundary);
                     }
-                    op.kind
+                    operation
+                        .kind
                         .module_invocation()
                         .is_some_and(|call| park_machines.contains(call.callee))
                 });

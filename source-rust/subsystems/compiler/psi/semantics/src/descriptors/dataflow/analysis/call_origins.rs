@@ -27,7 +27,7 @@ impl DescriptorAnalysis<'_> {
                 let found = entries
                     .binary_search_by_key(&result, |&(place, _)| place)
                     .ok()
-                    .map(|idx| entries[idx].1)
+                    .map(|entry_index| entries[entry_index].1)
                     .ok_or("descriptor result has no producing call")?
                     .ok_or("descriptor result has multiple producing calls")?;
                 let calls = machine

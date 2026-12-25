@@ -204,13 +204,13 @@ impl TargetCostModel {
     /// on the target ISA.
     #[inline]
     pub(crate) const fn node_cost(&self, node: ENode) -> OpCost {
-        let t = &self.table;
-        let simd = &t.simd;
+        let table = &self.table;
+        let simd = &table.simd;
         match node {
             ENode::External(_) | ENode::ExternalVec(_) => OpCost::new(0, 0),
-            ENode::Const(c) => {
-                let lat = self.const_materialize_cost(c);
-                OpCost::new(lat, (lat as u16).saturating_mul(2))
+            ENode::Const(value) => {
+                let latency = self.const_materialize_cost(value);
+                OpCost::new(latency, (latency as u16).saturating_mul(2))
             }
             ENode::Add(_, _)
             | ENode::Sub(_, _)
@@ -220,17 +220,17 @@ impl TargetCostModel {
             | ENode::Xor(_, _)
             | ENode::Not(_)
             | ENode::Zext(_, _)
-            | ENode::Sext(_, _) => t.alu,
-            ENode::AddImm(_, _) | ENode::AddShiftedLeft { .. } => t.lea_3op,
-            ENode::ShiftedAlu { .. } => t.shifted_alu,
+            | ENode::Sext(_, _) => table.alu,
+            ENode::AddImm(_, _) | ENode::AddShiftedLeft { .. } => table.lea_3op,
+            ENode::ShiftedAlu { .. } => table.shifted_alu,
             ENode::ShlImm(_, _)
             | ENode::ShrUImm(_, _)
             | ENode::ShrSImm(_, _)
             | ENode::AndMask(_, _)
-            | ENode::ExtractBits(..) => t.shift_bitwise,
-            ENode::Mul(_, _) | ENode::MulImm(_, _) => t.mul,
-            ENode::Madd { .. } => t.madd,
-            ENode::Select { .. } | ENode::MaterializeBool(_) => t.select,
+            | ENode::ExtractBits(..) => table.shift_bitwise,
+            ENode::Mul(_, _) | ENode::MulImm(_, _) => table.mul,
+            ENode::Madd { .. } => table.madd,
+            ENode::Select { .. } | ENode::MaterializeBool(_) => table.select,
             ENode::VecZero => simd.zero,
             ENode::VecAddI16x8(..)
             | ENode::VecSubI16x8(..)
@@ -360,15 +360,15 @@ impl TargetCostModel {
     }
 
     #[inline]
-    const fn const_materialize_cost(&self, c: u64) -> u32 {
+    const fn const_materialize_cost(&self, value: u64) -> u32 {
         match self.arch {
             Architecture::Aarch64 => {
-                selected_instructions::instructions::aarch64_materialization(c, 0).word_count()
+                selected_instructions::instructions::aarch64_materialization(value, 0).word_count()
                     as u32
             }
             Architecture::X86_64 => {
-                if c <= u32::MAX as u64
-                    || ((c as i64) >= i32::MIN as i64 && (c as i64) <= i32::MAX as i64)
+                if value <= u32::MAX as u64
+                    || ((value as i64) >= i32::MIN as i64 && (value as i64) <= i32::MAX as i64)
                 {
                     1
                 } else {
@@ -683,18 +683,18 @@ impl DpExtraction {
                     continue;
                 }
                 for &child in &children[..arity] {
-                    let i = eg.find_const(child).0 as usize;
-                    if last_parent[i] != Some(class) {
-                        shared[i] |= reachable[i];
-                        reachable[i] = true;
-                        last_parent[i] = Some(class);
+                    let child_index = eg.find_const(child).0 as usize;
+                    if last_parent[child_index] != Some(class) {
+                        shared[child_index] |= reachable[child_index];
+                        reachable[child_index] = true;
+                        last_parent[child_index] = Some(class);
                     }
                 }
             }
         }
-        if !shared.iter().enumerate().any(|(i, &share)| {
+        if !shared.iter().enumerate().any(|(class_index, &share)| {
             share
-                && tree.costs[i].is_some_and(|cost| {
+                && tree.costs[class_index].is_some_and(|cost| {
                     cost.cycle_cost > 0 || (route.is_some() && cost.subtree_bytes != 0)
                 })
         }) {
@@ -900,9 +900,9 @@ impl DpExtraction {
             if !preserves_exact(class, node) {
                 exact_losses += 1;
             }
-            let op = model.node_cost(node);
-            cycles += u64::from(op.latency);
-            throughput += u64::from(op.cycles_per_issue_quarter_cycles);
+            let node_cost = model.node_cost(node);
+            cycles += u64::from(node_cost.latency);
+            throughput += u64::from(node_cost.cycles_per_issue_quarter_cycles);
             peak_gprs = peak_gprs.max(cost.gpr_regs_needed);
             spill = spill.max(cost.total_cost - cost.cycle_cost);
         }
@@ -942,8 +942,8 @@ impl DpExtraction {
                 Some(Some(wanted)) => std::slice::from_ref(wanted),
                 _ => eg.class_nodes(class),
             };
-            for &nid in alternatives {
-                let node = eg.node(nid);
+            for &node_id in alternatives {
+                let node = eg.node(node_id);
                 if !can_emit(node) {
                     continue;
                 }
@@ -954,13 +954,13 @@ impl DpExtraction {
                 let mut uniq_len = 0usize;
                 let mut all_ready = true;
                 for &child in &raw_children[..arity] {
-                    let cc = eg.find_const(child);
-                    if costs[cc.0 as usize].is_none() {
+                    let canonical_child = eg.find_const(child);
+                    if costs[canonical_child.0 as usize].is_none() {
                         all_ready = false;
                         break;
                     }
-                    if !uniq_children[..uniq_len].contains(&cc) {
-                        uniq_children[uniq_len] = cc;
+                    if !uniq_children[..uniq_len].contains(&canonical_child) {
+                        uniq_children[uniq_len] = canonical_child;
                         uniq_len += 1;
                     }
                 }
@@ -971,7 +971,7 @@ impl DpExtraction {
                 let mut subtree_bytes = if prices.is_empty() {
                     0
                 } else {
-                    u64::from(prices[nid.0 as usize])
+                    u64::from(prices[node_id.0 as usize])
                 };
                 let op_cost = model.node_cost(node);
                 let vector = model.prices_simd() && node.reg_class() == RegFileClass::Vec128;
@@ -983,36 +983,37 @@ impl DpExtraction {
                 let mut child_vec_regs = [0u16; 3];
                 let mut max_child_gpr = 0u16;
                 let mut max_child_vec = 0u16;
-                for i in 0..uniq_len {
-                    let cc = costs[uniq_children[i].0 as usize].expect("checked ready");
+                for child_index in 0..uniq_len {
+                    let child_cost =
+                        costs[uniq_children[child_index].0 as usize].expect("checked ready");
                     if !prices.is_empty()
-                        && matches!(eg.node(cc.best_node), ENode::External(_))
-                        && eg.const_val(uniq_children[i]).is_some()
+                        && matches!(eg.node(child_cost.best_node), ENode::External(_))
+                        && eg.const_val(uniq_children[child_index]).is_some()
                     {
                         literal_reads += 1;
                     }
                     if !shared
-                        .get(uniq_children[i].0 as usize)
+                        .get(uniq_children[child_index].0 as usize)
                         .copied()
                         .unwrap_or(false)
                     {
                         cycle_cost = if vector {
                             // Sibling producer chains can execute concurrently.
-                            cycle_cost.max(op_cost.latency.saturating_add(cc.cycle_cost))
+                            cycle_cost.max(op_cost.latency.saturating_add(child_cost.cycle_cost))
                         } else {
-                            cycle_cost.saturating_add(cc.cycle_cost)
+                            cycle_cost.saturating_add(child_cost.cycle_cost)
                         };
-                        subtree_bytes = subtree_bytes.saturating_add(cc.subtree_bytes);
+                        subtree_bytes = subtree_bytes.saturating_add(child_cost.subtree_bytes);
                     }
                     // A shared value may be ready, but producing it still takes
                     // execution resources. Keep that tie-breaker so a folded
                     // shift can win even when another producer benefits from reuse.
-                    throughput_quarter_cycles =
-                        throughput_quarter_cycles.saturating_add(cc.throughput_quarter_cycles);
-                    child_gpr_regs[i] = cc.gpr_regs_needed;
-                    child_vec_regs[i] = cc.vec_regs_needed;
-                    max_child_gpr = max_child_gpr.max(cc.gpr_regs_needed);
-                    max_child_vec = max_child_vec.max(cc.vec_regs_needed);
+                    throughput_quarter_cycles = throughput_quarter_cycles
+                        .saturating_add(child_cost.throughput_quarter_cycles);
+                    child_gpr_regs[child_index] = child_cost.gpr_regs_needed;
+                    child_vec_regs[child_index] = child_cost.vec_regs_needed;
+                    max_child_gpr = max_child_gpr.max(child_cost.gpr_regs_needed);
+                    max_child_vec = max_child_vec.max(child_cost.vec_regs_needed);
                 }
 
                 let (gpr_regs_needed, vec_regs_needed, regs_needed) = match node.reg_class() {
@@ -1049,7 +1050,7 @@ impl DpExtraction {
                     gpr_regs_needed,
                     vec_regs_needed,
                     total_cost,
-                    best_node: nid,
+                    best_node: node_id,
                 };
                 // An equally short immediate need not keep a constant's
                 // external home live across an overlapping output copy.
@@ -1153,22 +1154,26 @@ impl DpExtraction {
         let mut ordered = [(EClassId(0), 0u16); 3];
         let mut count = 0usize;
         for &child in &raw_children[..arity] {
-            let cc = eg.find_const(child);
-            if !ordered[..count].iter().any(|&(id, _)| id == cc) {
-                let r = self.costs[cc.0 as usize].map_or(1, |c| match parent_class {
-                    RegFileClass::Gpr => c.gpr_regs_needed,
-                    RegFileClass::Vec128 => c.vec_regs_needed,
-                });
-                ordered[count] = (cc, r);
+            let canonical_child = eg.find_const(child);
+            if !ordered[..count]
+                .iter()
+                .any(|&(id, _)| id == canonical_child)
+            {
+                let needed =
+                    self.costs[canonical_child.0 as usize].map_or(1, |cost| match parent_class {
+                        RegFileClass::Gpr => cost.gpr_regs_needed,
+                        RegFileClass::Vec128 => cost.vec_regs_needed,
+                    });
+                ordered[count] = (canonical_child, needed);
                 count += 1;
             }
         }
         // Insertion sort for <= 3 elements (descending by `regs_needed`).
-        for i in 1..count {
-            let mut j = i;
-            while j > 0 && ordered[j].1 > ordered[j - 1].1 {
-                ordered.swap(j, j - 1);
-                j -= 1;
+        for outer in 1..count {
+            let mut inner = outer;
+            while inner > 0 && ordered[inner].1 > ordered[inner - 1].1 {
+                ordered.swap(inner, inner - 1);
+                inner -= 1;
             }
         }
         (ordered, count)
@@ -1228,36 +1233,49 @@ pub(crate) fn sethi_ullman_regs(child_regs: &mut [u16]) -> u16 {
         0 => 1,
         1 => child_regs[0].max(1),
         2 => {
-            let (a, b) = (child_regs[0].max(1), child_regs[1].max(1));
-            if a == b {
-                a.saturating_add(1)
+            let (first, second) = (child_regs[0].max(1), child_regs[1].max(1));
+            if first == second {
+                first.saturating_add(1)
             } else {
-                a.max(b)
+                first.max(second)
             }
         }
         3 => {
-            let (r0, r1, r2) = (
+            let (first, second, third) = (
                 child_regs[0].max(1),
                 child_regs[1].max(1),
                 child_regs[2].max(1),
             );
-            let (a0, a1) = if r0 >= r1 { (r0, r1) } else { (r1, r0) };
-            let (d0, b1) = if a0 >= r2 { (a0, r2) } else { (r2, a0) };
-            let (d1, d2) = if a1 >= b1 { (a1, b1) } else { (b1, a1) };
-            d0.max(d1.saturating_add(1)).max(d2.saturating_add(2))
+            let (pair_high, pair_low) = if first >= second {
+                (first, second)
+            } else {
+                (second, first)
+            };
+            let (top, middle_candidate) = if pair_high >= third {
+                (pair_high, third)
+            } else {
+                (third, pair_high)
+            };
+            let (middle, lowest) = if pair_low >= middle_candidate {
+                (pair_low, middle_candidate)
+            } else {
+                (middle_candidate, pair_low)
+            };
+            top.max(middle.saturating_add(1))
+                .max(lowest.saturating_add(2))
         }
         _ => {
             // Sort descending and compute `max_i (r_i + i)`.
-            for i in 1..child_regs.len() {
-                let mut j = i;
-                while j > 0 && child_regs[j] > child_regs[j - 1] {
-                    child_regs.swap(j, j - 1);
-                    j -= 1;
+            for outer in 1..child_regs.len() {
+                let mut inner = outer;
+                while inner > 0 && child_regs[inner] > child_regs[inner - 1] {
+                    child_regs.swap(inner, inner - 1);
+                    inner -= 1;
                 }
             }
             let mut peak = 1u16;
-            for (idx, &r) in child_regs.iter().enumerate() {
-                peak = peak.max(r.max(1).saturating_add(idx as u16));
+            for (index, &needed) in child_regs.iter().enumerate() {
+                peak = peak.max(needed.max(1).saturating_add(index as u16));
             }
             peak
         }
@@ -1339,34 +1357,34 @@ pub(crate) fn measure_peak_live_regs(
     schedule: &[EClassId],
     roots: &[EClassId],
 ) -> usize {
-    let n = eg.class_count();
-    let mut remaining_uses = vec![0usize; n];
-    for &c in schedule {
-        if let Some(cost) = dp.class_cost(eg, c) {
+    let class_count = eg.class_count();
+    let mut remaining_uses = vec![0usize; class_count];
+    for &class in schedule {
+        if let Some(cost) = dp.class_cost(eg, class) {
             let (children, arity) = eg.node(cost.best_node).children();
             let mut seen = [EClassId(0); 3];
             let mut seen_len = 0usize;
-            for &ch in &children[..arity] {
-                let cc = eg.find_const(ch);
-                if !seen[..seen_len].contains(&cc) {
-                    seen[seen_len] = cc;
+            for &child in &children[..arity] {
+                let canonical_child = eg.find_const(child);
+                if !seen[..seen_len].contains(&canonical_child) {
+                    seen[seen_len] = canonical_child;
                     seen_len += 1;
-                    remaining_uses[cc.0 as usize] += 1;
+                    remaining_uses[canonical_child.0 as usize] += 1;
                 }
             }
         }
     }
-    for &r in roots {
-        let rc = eg.find_const(r);
-        remaining_uses[rc.0 as usize] += 1;
+    for &root in roots {
+        let canonical_root = eg.find_const(root);
+        remaining_uses[canonical_root.0 as usize] += 1;
     }
 
-    let mut live = vec![false; n];
-    let mut cur_live = 0usize;
+    let mut live = vec![false; class_count];
+    let mut current_live = 0usize;
     let mut peak = 0usize;
 
-    for &c in schedule {
-        let root = eg.find_const(c);
+    for &class in schedule {
+        let root = eg.find_const(class);
         let Some(cost) = dp.class_cost(eg, root) else {
             continue;
         };
@@ -1377,16 +1395,18 @@ pub(crate) fn measure_peak_live_regs(
         let (children, arity) = node.children();
         let mut seen = [EClassId(0); 3];
         let mut seen_len = 0usize;
-        for &ch in &children[..arity] {
-            let cc = eg.find_const(ch);
-            if !seen[..seen_len].contains(&cc) {
-                seen[seen_len] = cc;
+        for &child in &children[..arity] {
+            let canonical_child = eg.find_const(child);
+            if !seen[..seen_len].contains(&canonical_child) {
+                seen[seen_len] = canonical_child;
                 seen_len += 1;
-                if remaining_uses[cc.0 as usize] > 0 {
-                    remaining_uses[cc.0 as usize] -= 1;
-                    if remaining_uses[cc.0 as usize] == 0 && live[cc.0 as usize] {
-                        live[cc.0 as usize] = false;
-                        cur_live -= 1;
+                if remaining_uses[canonical_child.0 as usize] > 0 {
+                    remaining_uses[canonical_child.0 as usize] -= 1;
+                    if remaining_uses[canonical_child.0 as usize] == 0
+                        && live[canonical_child.0 as usize]
+                    {
+                        live[canonical_child.0 as usize] = false;
+                        current_live -= 1;
                     }
                 }
             }
@@ -1394,8 +1414,8 @@ pub(crate) fn measure_peak_live_regs(
         // Result becomes live when produced (if it has uses).
         if !live[root.0 as usize] && remaining_uses[root.0 as usize] > 0 {
             live[root.0 as usize] = true;
-            cur_live += 1;
-            peak = peak.max(cur_live);
+            current_live += 1;
+            peak = peak.max(current_live);
         }
     }
     peak

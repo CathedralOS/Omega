@@ -249,7 +249,9 @@ impl<'a> SideTableContext<'a> {
                             } => {
                                 let referent = lifetime.as_ref().is_some_and(|name| {
                                     let text = name.as_str(self.syntax);
-                                    result_lifetimes.iter().any(|res| res == text)
+                                    result_lifetimes
+                                        .iter()
+                                        .any(|result_lifetime| result_lifetime == text)
                                 });
                                 param_lifetimes.clear();
                                 crate::side_table_lowering::declarations::written_lifetimes(

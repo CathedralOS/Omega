@@ -27,7 +27,7 @@ fn verify_unchanged_span(
         let rel = encoded[start..end]
             .iter()
             .zip(&final_bytes[start..end])
-            .position(|(a, b)| a != b)
+            .position(|(left, right)| left != right)
             .expect("unequal slices differ at some byte");
         return Err(Diagnostic::error(format_error(start + rel))
             .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
@@ -95,9 +95,9 @@ pub fn validate_final_initialized_data_relocation_envelope(
             final_data_bytes,
             0,
             encoded_data_bytes.len(),
-            |pos| {
+            |position| {
                 format!(
-                    "final initialized-data byte {pos} changed outside a declared Absolute64 relocation slot"
+                    "final initialized-data byte {position} changed outside a declared Absolute64 relocation slot"
                 )
             },
         );
@@ -121,9 +121,9 @@ pub fn validate_final_initialized_data_relocation_envelope(
                 final_data_bytes,
                 cursor,
                 offset,
-                |pos| {
+                |position| {
                     format!(
-                        "final initialized-data byte {pos} changed outside a declared Absolute64 relocation slot"
+                        "final initialized-data byte {position} changed outside a declared Absolute64 relocation slot"
                     )
                 },
             )?;
@@ -134,9 +134,9 @@ pub fn validate_final_initialized_data_relocation_envelope(
             final_data_bytes,
             cursor,
             encoded_data_bytes.len(),
-            |pos| {
+            |position| {
                 format!(
-                    "final initialized-data byte {pos} changed outside a declared Absolute64 relocation slot"
+                    "final initialized-data byte {position} changed outside a declared Absolute64 relocation slot"
                 )
             },
         )
@@ -219,9 +219,9 @@ pub fn validate_final_text_relocation_envelope(
             final_compiler_text,
             0,
             encoded_text_bytes.len(),
-            |pos| {
+            |position| {
                 format!(
-                    "final compiler .text byte {pos} changed outside its declared relocation field"
+                    "final compiler .text byte {position} changed outside its declared relocation field"
                 )
             },
         );
@@ -245,9 +245,9 @@ pub fn validate_final_text_relocation_envelope(
                 final_compiler_text,
                 cursor,
                 offset,
-                |pos| {
+                |position| {
                     format!(
-                        "final compiler .text byte {pos} changed outside its declared relocation field"
+                        "final compiler .text byte {position} changed outside its declared relocation field"
                     )
                 },
             )?;
@@ -271,9 +271,9 @@ pub fn validate_final_text_relocation_envelope(
             final_compiler_text,
             cursor,
             encoded_text_bytes.len(),
-            |pos| {
+            |position| {
                 format!(
-                    "final compiler .text byte {pos} changed outside its declared relocation field"
+                    "final compiler .text byte {position} changed outside its declared relocation field"
                 )
             },
         )

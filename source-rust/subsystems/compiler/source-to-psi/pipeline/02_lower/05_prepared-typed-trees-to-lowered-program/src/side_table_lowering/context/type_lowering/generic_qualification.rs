@@ -274,9 +274,9 @@ impl<'a> SideTableContext<'a> {
             }
         };
         let tp_index = if let Some(span) = self.active_type_parameters
-            && let Some(idx) = lookup_in(self.syntax.items.type_parameters(span))
+            && let Some(param_index) = lookup_in(self.syntax.items.type_parameters(span))
         {
-            idx
+            param_index
         } else {
             let sig_handle = self.boundary_method?;
             let mut found = None;
@@ -288,16 +288,16 @@ impl<'a> SideTableContext<'a> {
                 }
             }) {
                 let trait_params = self.syntax.items.type_parameters(trait_def.type_parameters);
-                if let Some(idx) = lookup_in(trait_params) {
-                    found = Some(idx);
+                if let Some(param_index) = lookup_in(trait_params) {
+                    found = Some(param_index);
                 }
                 offset = trait_params.len();
             }
             if found.is_none() {
                 let state_sig = self.syntax.items.state_signature(sig_handle);
                 let method_params = self.syntax.items.type_parameters(state_sig.type_parameters);
-                if let Some(idx) = lookup_in(method_params) {
-                    found = Some(offset + idx);
+                if let Some(param_index) = lookup_in(method_params) {
+                    found = Some(offset + param_index);
                 }
             }
             found?
@@ -477,8 +477,8 @@ impl<'a> SideTableContext<'a> {
                 let mut key = format!("r{record_id:?}");
                 if !qualification.domains.is_empty() {
                     key.push('[');
-                    for (idx, domain) in qualification.domains.members().enumerate() {
-                        if idx > 0 {
+                    for (domain_index, domain) in qualification.domains.members().enumerate() {
+                        if domain_index > 0 {
                             key.push('&');
                         }
                         key.push_str(&format!("d{:?}:{}", domain.declaration, domain.identity.0));
@@ -535,8 +535,10 @@ impl<'a> SideTableContext<'a> {
             .type_parameters(definition.type_parameters)
             .to_vec();
         let mut lowered_args = Vec::with_capacity(arg_refs.len());
-        for (idx, (&arg_ref, &raw_arg)) in arg_refs.iter().zip(instance_args.iter()).enumerate() {
-            let is_type_param = def_tparams.get(idx).is_none_or(|param| {
+        for (arg_index, (&arg_ref, &raw_arg)) in
+            arg_refs.iter().zip(instance_args.iter()).enumerate()
+        {
+            let is_type_param = def_tparams.get(arg_index).is_none_or(|param| {
                 matches!(
                     param.kind,
                     syntax_trees::item::TypeParameterKind::Type
@@ -626,7 +628,7 @@ impl<'a> SideTableContext<'a> {
                                 .items
                                 .data_payload_fields(variant.payload)
                                 .iter()
-                                .map(|f| (f.name.as_str(self.syntax), f.type_reference))
+                                .map(|field| (field.name.as_str(self.syntax), field.type_reference))
                                 .collect()
                         })
                         .unwrap_or_default();
@@ -798,21 +800,30 @@ impl<'a> SideTableContext<'a> {
         });
         let declaration = self.record_metadata_for(base_id).and_then(|row| row.owner);
         let same_shape_types = |left: &StorageShape, right: &StorageShape| match (left, right) {
-            (StorageShape::Record(a), StorageShape::Record(b)) => {
-                a.len() == b.len()
-                    && a.iter()
-                        .zip(b.iter())
-                        .all(|(x, y)| x.identity == y.identity && x.value_type == y.value_type)
+            (StorageShape::Record(left_fields), StorageShape::Record(right_fields)) => {
+                left_fields.len() == right_fields.len()
+                    && left_fields.iter().zip(right_fields.iter()).all(
+                        |(left_field, right_field)| {
+                            left_field.identity == right_field.identity
+                                && left_field.value_type == right_field.value_type
+                        },
+                    )
             }
-            (StorageShape::Sum(a), StorageShape::Sum(b)) => {
-                a.len() == b.len()
-                    && a.iter().zip(b.iter()).all(|(ca, cb)| {
-                        ca.identity == cb.identity
-                            && ca.fields.len() == cb.fields.len()
-                            && ca.fields.iter().zip(cb.fields.iter()).all(|(x, y)| {
-                                x.identity == y.identity && x.value_type == y.value_type
-                            })
-                    })
+            (StorageShape::Sum(left_variants), StorageShape::Sum(right_variants)) => {
+                left_variants.len() == right_variants.len()
+                    && left_variants
+                        .iter()
+                        .zip(right_variants.iter())
+                        .all(|(ca, cb)| {
+                            ca.identity == cb.identity
+                                && ca.fields.len() == cb.fields.len()
+                                && ca.fields.iter().zip(cb.fields.iter()).all(
+                                    |(left_field, right_field)| {
+                                        left_field.identity == right_field.identity
+                                            && left_field.value_type == right_field.value_type
+                                    },
+                                )
+                        })
             }
             _ => false,
         };
@@ -830,11 +841,13 @@ impl<'a> SideTableContext<'a> {
         {
             return Ok(existing_id);
         }
-        changed_keys.sort_by_key(|(idx, _)| *idx);
+        changed_keys.sort_by_key(|(arg_index, _)| *arg_index);
         changed_keys.dedup();
         let suffix: Vec<String> = changed_keys
             .iter()
-            .map(|(idx, ty)| format!("{idx}={}", self.value_type_qualification_key(*ty)))
+            .map(|(arg_index, ty)| {
+                format!("{arg_index}={}", self.value_type_qualification_key(*ty))
+            })
             .collect();
         let qualified_identity = format!("{}[qual:{}]", base.identity, suffix.join(","));
         if let Some((existing_id, _)) = self

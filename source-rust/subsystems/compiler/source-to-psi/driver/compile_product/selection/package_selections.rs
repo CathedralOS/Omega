@@ -995,7 +995,7 @@ fn capture_operand_type(
                         && let Some(arg_decl_span) = graph
                             .names
                             .try_get(arg_name_handle)
-                            .and_then(|e| e.declaration)
+                            .and_then(|entry| entry.declaration)
                         && let Some(arg_data) =
                             root_index.item_by_span(arg_decl_span).and_then(|handle| {
                                 let Item::Data(data) = syntax.root_item(handle) else {
@@ -1160,10 +1160,13 @@ fn capture_operand_type(
                         graph.names.get_mut(name_handle).declaration = Some(decl_span);
                         if let Some(base_decl_span) =
                             graph.types.try_get(base).and_then(|node| match node {
-                                ProductOperandType::Named(h)
-                                | ProductOperandType::Generic { name: h, .. } => {
-                                    graph.names.try_get(*h).and_then(|e| e.declaration)
-                                }
+                                ProductOperandType::Named(name_handle)
+                                | ProductOperandType::Generic {
+                                    name: name_handle, ..
+                                } => graph
+                                    .names
+                                    .try_get(*name_handle)
+                                    .and_then(|entry| entry.declaration),
                                 ProductOperandType::Invalid
                                 | ProductOperandType::Unit
                                 | ProductOperandType::Reference { .. }
@@ -2837,16 +2840,16 @@ pub(crate) fn validate_native_access_provider_arguments(
         };
 
     let authored_operand_text = |arg_handle: Handle<ProductStaticOperand>| -> String {
-        let Some(op) = graph.operands.try_get(arg_handle) else {
+        let Some(operand) = graph.operands.try_get(arg_handle) else {
             return "<unknown>".to_owned();
         };
         if let Some(ProductOperandType::Named(name_handle)) =
-            graph.types.try_get(op.structural_type)
+            graph.types.try_get(operand.structural_type)
             && let Some(entry) = graph.names.try_get(*name_handle)
         {
             return entry.text.clone();
         }
-        if let Some(entries) = graph.names.span(op.path)
+        if let Some(entries) = graph.names.span(operand.path)
             && !entries.is_empty()
         {
             return entries
@@ -2978,30 +2981,32 @@ pub(crate) fn validate_native_access_provider_arguments(
 
     // 2. Validate P: must be a domain-qualified type `T in D` where D carries an `access` policy,
     //    and whose carrier base matches T.
-    let (p_has_access_policy, p_base_symbol) =
-        if let Some(expanded) = unwrap_operand_to_alias_ref(p_op.structural_type) {
-            if let TypeReferenceNode::Constrained {
-                base_type: base,
-                constraints,
-            } = syntax.type_references.type_reference(expanded)
-            {
-                let base_ref = unwrap_alias_type_ref(*base);
-                let base_sym = resolve_type_ref_symbol(base_ref);
-                let base_name = match syntax.type_references.type_reference(base_ref) {
-                    TypeReferenceNode::Named(ident)
-                    | TypeReferenceNode::Generic {
-                        base_name: ident, ..
-                    } => Some(ident.as_str(syntax)),
-                    _ => None,
-                };
-                let constraint_slice = syntax.type_references.constraints(*constraints);
-                let constraint_count = constraint_slice.len();
-                let has_policy = constraint_slice
+    let (p_has_access_policy, p_base_symbol) = if let Some(expanded) =
+        unwrap_operand_to_alias_ref(p_op.structural_type)
+    {
+        if let TypeReferenceNode::Constrained {
+            base_type: base,
+            constraints,
+        } = syntax.type_references.type_reference(expanded)
+        {
+            let base_ref = unwrap_alias_type_ref(*base);
+            let base_sym = resolve_type_ref_symbol(base_ref);
+            let base_name = match syntax.type_references.type_reference(base_ref) {
+                TypeReferenceNode::Named(ident)
+                | TypeReferenceNode::Generic {
+                    base_name: ident, ..
+                } => Some(ident.as_str(syntax)),
+                _ => None,
+            };
+            let constraint_slice = syntax.type_references.constraints(*constraints);
+            let constraint_count = constraint_slice.len();
+            let has_policy =
+                constraint_slice
                     .iter()
                     .enumerate()
-                    .any(|(idx, constraint)| {
+                    .any(|(constraint_index, constraint)| {
                         let domain_item = resolved
-                            .constraint_domain(dense, expanded, idx)
+                            .constraint_domain(dense, expanded, constraint_index)
                             .or_else(|| {
                                 (constraint_count == 1)
                                     .then(|| resolved.type_symbol(dense, expanded))
@@ -3039,38 +3044,39 @@ pub(crate) fn validate_native_access_provider_arguments(
                             )
                         })
                     });
-                (has_policy, base_sym)
-            } else {
-                (false, None)
-            }
-        } else if let Some(ProductOperandType::Constrained { base, constraints }) =
-            graph.types.try_get(p_op.structural_type)
-        {
-            let base_sym = resolve_operand_symbol(*base);
-            let has_policy = graph.constraints.span(*constraints).is_some_and(|entries| {
-                entries.iter().any(|constraint| {
-                    let name_handle = match constraint {
-                        ProductOperandConstraint::Named(nh)
-                        | ProductOperandConstraint::Domain { name: nh, .. } => Some(*nh),
-                        ProductOperandConstraint::Arithmetic(_)
-                        | ProductOperandConstraint::Invalid => None,
-                    };
-                    name_handle
-                        .and_then(|nh| graph.names.try_get(nh))
-                        .and_then(|e| e.declaration)
-                        .and_then(find_item_by_span)
-                        .is_some_and(|(item, _)| {
-                            matches!(
-                                syntax.root_item(item),
-                                Item::Domain(dom) if dom.access_policy.is_some()
-                            )
-                        })
-                })
-            });
             (has_policy, base_sym)
         } else {
             (false, None)
-        };
+        }
+    } else if let Some(ProductOperandType::Constrained { base, constraints }) =
+        graph.types.try_get(p_op.structural_type)
+    {
+        let base_sym = resolve_operand_symbol(*base);
+        let has_policy = graph.constraints.span(*constraints).is_some_and(|entries| {
+            entries.iter().any(|constraint| {
+                let name_handle = match constraint {
+                    ProductOperandConstraint::Named(nh)
+                    | ProductOperandConstraint::Domain { name: nh, .. } => Some(*nh),
+                    ProductOperandConstraint::Arithmetic(_) | ProductOperandConstraint::Invalid => {
+                        None
+                    }
+                };
+                name_handle
+                    .and_then(|nh| graph.names.try_get(nh))
+                    .and_then(|entry| entry.declaration)
+                    .and_then(find_item_by_span)
+                    .is_some_and(|(item, _)| {
+                        matches!(
+                            syntax.root_item(item),
+                            Item::Domain(dom) if dom.access_policy.is_some()
+                        )
+                    })
+            })
+        });
+        (has_policy, base_sym)
+    } else {
+        (false, None)
+    };
 
     if !p_has_access_policy {
         return Err(Diagnostic::error(

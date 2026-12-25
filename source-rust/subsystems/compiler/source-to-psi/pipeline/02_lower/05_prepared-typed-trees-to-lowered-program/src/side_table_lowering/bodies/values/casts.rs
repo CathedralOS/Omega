@@ -1101,7 +1101,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 .context
                                 .literal_arguments(cast.semantic_domain_arguments)
                                 .map(|args| {
-                                    args.into_iter().map(|v| v.to_string()).collect::<Vec<_>>()
+                                    args.into_iter()
+                                        .map(|argument| argument.to_string())
+                                        .collect::<Vec<_>>()
                                 })
                                 .unwrap_or_default();
                             let stated_domain =
@@ -1212,7 +1214,11 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     let const_args = self
                         .context
                         .literal_arguments(cast.semantic_domain_arguments)
-                        .map(|args| args.into_iter().map(|v| v.to_string()).collect::<Vec<_>>())
+                        .map(|args| {
+                            args.into_iter()
+                                .map(|argument| argument.to_string())
+                                .collect::<Vec<_>>()
+                        })
                         .unwrap_or_default();
                     let stated_domain = super::super::contracts::format_domain_membership_statement(
                         self.context,

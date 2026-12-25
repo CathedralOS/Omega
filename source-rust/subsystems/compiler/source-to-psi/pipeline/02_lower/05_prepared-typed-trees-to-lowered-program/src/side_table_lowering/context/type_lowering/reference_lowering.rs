@@ -482,11 +482,11 @@ impl<'a> SideTableContext<'a> {
                     )
                 {
                     match evaluated {
-                        super::services_and_symbols::EvaluatedConstArg::U64(v) => {
-                            self.intern_evaluated_const_u64_arg(v)
+                        super::services_and_symbols::EvaluatedConstArg::U64(uint_value) => {
+                            self.intern_evaluated_const_u64_arg(uint_value)
                         }
-                        super::services_and_symbols::EvaluatedConstArg::Bool(b) => {
-                            self.intern_evaluated_const_bool_arg(b)
+                        super::services_and_symbols::EvaluatedConstArg::Bool(bool_value) => {
+                            self.intern_evaluated_const_bool_arg(bool_value)
                         }
                         super::services_and_symbols::EvaluatedConstArg::Machine(sym) => {
                             prepared_source::side_table::encode_spec_symbol(sym).unwrap_or(0)
@@ -659,11 +659,11 @@ impl<'a> SideTableContext<'a> {
                         )
                     {
                         let encoded = match evaluated {
-                            super::services_and_symbols::EvaluatedConstArg::U64(v) => {
-                                self.intern_evaluated_const_u64_arg(v)
+                            super::services_and_symbols::EvaluatedConstArg::U64(uint_value) => {
+                                self.intern_evaluated_const_u64_arg(uint_value)
                             }
-                            super::services_and_symbols::EvaluatedConstArg::Bool(b) => {
-                                self.intern_evaluated_const_bool_arg(b)
+                            super::services_and_symbols::EvaluatedConstArg::Bool(bool_value) => {
+                                self.intern_evaluated_const_bool_arg(bool_value)
                             }
                             super::services_and_symbols::EvaluatedConstArg::Machine(sym) => {
                                 prepared_source::side_table::encode_spec_symbol(sym)

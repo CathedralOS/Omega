@@ -58,13 +58,13 @@ impl std::fmt::Debug for SemanticFingerprint {
 impl std::fmt::Display for SemanticFingerprint {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         const HEX: &[u8; 16] = b"0123456789abcdef";
-        let mut buf = [0u8; 64];
-        for (i, &byte) in self.0.iter().enumerate() {
-            buf[i * 2] = HEX[(byte >> 4) as usize];
-            buf[i * 2 + 1] = HEX[(byte & 0x0f) as usize];
+        let mut hex_buffer = [0u8; 64];
+        for (byte_index, &byte) in self.0.iter().enumerate() {
+            hex_buffer[byte_index * 2] = HEX[(byte >> 4) as usize];
+            hex_buffer[byte_index * 2 + 1] = HEX[(byte & 0x0f) as usize];
         }
         // SAFETY: `HEX` contains only ASCII bytes.
-        formatter.write_str(std::str::from_utf8(&buf).expect("ASCII hex digits"))
+        formatter.write_str(std::str::from_utf8(&hex_buffer).expect("ASCII hex digits"))
     }
 }
 

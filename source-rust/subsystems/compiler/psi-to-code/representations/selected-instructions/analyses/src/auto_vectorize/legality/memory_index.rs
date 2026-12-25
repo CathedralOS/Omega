@@ -62,12 +62,12 @@ impl LoopCfgIndex {
         function: &'a SelectedFunction,
         id: SelectedBlockId,
     ) -> Option<&'a SelectedBlock> {
-        let idx = self
+        let block_index = self
             .block_index_by_id
             .get(id.0 as usize)
             .copied()
             .unwrap_or(usize::MAX);
-        function.blocks.get(idx)
+        function.blocks.get(block_index)
     }
 }
 
@@ -168,7 +168,7 @@ impl MemoryPlaceIndex {
         let max_inst_id = function
             .memory_accesses
             .iter()
-            .map(|a| a.instruction.0 as usize + 1)
+            .map(|access| access.instruction.0 as usize + 1)
             .max()
             .unwrap_or(0);
         let mut access_by_inst = vec![u32::MAX; max_inst_id];
@@ -200,16 +200,17 @@ impl MemoryPlaceIndex {
                     .iter()
                     .chain(std::iter::once(terminator_instruction(&block.terminator)))
                 {
-                    let unique_copy_or_load0 = if let [src, dst] = inst.operands.as_slice()
+                    let unique_copy_or_load0 = if let [source, destination] =
+                        inst.operands.as_slice()
                         && matches!(
                             inst.kind,
                             SelectedInstructionKind::CopyI64
                                 | SelectedInstructionKind::Load64 { byte_offset: 0 }
                         )
-                        && src.access == register_model::RegisterOperandAccess::Use
-                        && dst.access != register_model::RegisterOperandAccess::Use
+                        && source.access == register_model::RegisterOperandAccess::Use
+                        && destination.access != register_model::RegisterOperandAccess::Use
                     {
-                        Some((dst.virtual_register, src.virtual_register))
+                        Some((destination.virtual_register, source.virtual_register))
                     } else {
                         None
                     };
@@ -218,8 +219,10 @@ impl MemoryPlaceIndex {
                             continue;
                         };
                         *slot = match (*slot, unique_copy_or_load0) {
-                            (CopyOrLoad0Def::Unseen, Some((dst, src))) if dst == defined => {
-                                CopyOrLoad0Def::Unique(inst.id, src)
+                            (CopyOrLoad0Def::Unseen, Some((destination, source)))
+                                if destination == defined =>
+                            {
+                                CopyOrLoad0Def::Unique(inst.id, source)
                             }
                             _ => CopyOrLoad0Def::Ambiguous,
                         };
@@ -252,7 +255,7 @@ impl MemoryPlaceIndex {
             defs
         });
         match table.get(register.0 as usize).copied() {
-            Some(CopyOrLoad0Def::Unique(inst_id, src)) => Some((inst_id, src)),
+            Some(CopyOrLoad0Def::Unique(inst_id, source)) => Some((inst_id, source)),
             Some(CopyOrLoad0Def::Unseen | CopyOrLoad0Def::Ambiguous) | None => None,
         }
     }

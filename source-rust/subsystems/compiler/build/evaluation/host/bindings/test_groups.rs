@@ -52,7 +52,7 @@ impl RegisteredTestGroup {
     ) -> Result<ExecutedBuildSelection, String> {
         let boolean = |cell: &TerminalInvocationScalar| match cell
             .read()
-            .map_err(|e| e.reason.to_string())?
+            .map_err(|error| error.reason.to_string())?
         {
             TerminalScalarValue::BooleanBits(value, _) => Ok(value),
             TerminalScalarValue::Integer { .. }
@@ -71,7 +71,7 @@ impl RegisteredTestGroup {
             let rows = self.engines.len() as u64;
             account
                 .charge_result_custody(rows, rows * std::mem::size_of::<TestTargetEngines>() as u64)
-                .map_err(|e| e.to_string())?;
+                .map_err(|error| error.to_string())?;
             for (tag, _) in &self.tags {
                 account
                     .charge_result_custody(1, tag.len() as u64)
@@ -398,7 +398,7 @@ impl TerminalBuildBindingAdapter {
                         account.reserve_storage(1, std::mem::size_of::<TestTargetEngines>() as u64)
                     })
                     .transpose()
-                    .map_err(|e| TerminalEffectRejection::new(e.to_string()))?;
+                    .map_err(|error| TerminalEffectRejection::new(error.to_string()))?;
                 group
                     .engines
                     .try_reserve(1)

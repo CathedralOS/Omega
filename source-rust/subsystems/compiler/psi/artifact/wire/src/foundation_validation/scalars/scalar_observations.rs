@@ -21,14 +21,20 @@ pub(crate) fn machine(
         let parameter = machine
             .structural_parameters
             .iter()
-            .chain(machine.blocks.iter().flat_map(|b| &b.structural_parameters))
-            .find(|p| p.place == place);
-        if parameter.is_some_and(|p| p.access == StructuralAccess::WriteOnlyBorrow) {
+            .chain(
+                machine
+                    .blocks
+                    .iter()
+                    .flat_map(|block| &block.structural_parameters),
+            )
+            .find(|parameter| parameter.place == place);
+        if parameter.is_some_and(|parameter| parameter.access == StructuralAccess::WriteOnlyBorrow)
+        {
             return None;
         }
         super::super::structural_place_type(machine, place).or_else(|| match &machine.result {
-            terminal_psi::TerminalMachineResult::Structural(r) if r.place == place => {
-                Some(r.structural_type)
+            terminal_psi::TerminalMachineResult::Structural(result) if result.place == place => {
+                Some(result.structural_type)
             }
             terminal_psi::TerminalMachineResult::Unit
             | terminal_psi::TerminalMachineResult::Scalar(_)
@@ -41,9 +47,14 @@ pub(crate) fn machine(
                 .contract
                 .erased_scalar_formals
                 .iter()
-                .chain(machine.blocks.iter().flat_map(|b| &b.erased_scalar_formals))
-                .find(|v| v.id == id)
-                .map(|v| v.scalar_type)
+                .chain(
+                    machine
+                        .blocks
+                        .iter()
+                        .flat_map(|block| &block.erased_scalar_formals),
+                )
+                .find(|formal| formal.id == id)
+                .map(|formal| formal.scalar_type)
         })
     };
     // Callable clauses use their formal namespace, including bodyless declarations.
@@ -203,8 +214,8 @@ pub(crate) fn boundary(
             &boundary.structural_parameters,
             place,
         )
-        .filter(|p| p.access != StructuralAccess::WriteOnlyBorrow)
-        .map(|p| p.structural_type)
+        .filter(|parameter| parameter.access != StructuralAccess::WriteOnlyBorrow)
+        .map(|parameter| parameter.structural_type)
     };
     let input_value = |id: ValueId| {
         let position = usize::try_from(id.get()).ok()?.checked_sub(1)?;
@@ -216,7 +227,9 @@ pub(crate) fn boundary(
             .iter()
             .flat_map(|row| &row.alternatives)
             .filter_map(|guard| match guard {
-                terminal_psi::CrashRouteGuard::Predicate(p) => Some(p.proposition()),
+                terminal_psi::CrashRouteGuard::Predicate(predicate) => {
+                    Some(predicate.proposition())
+                }
                 _ => None,
             }),
     ) {
@@ -395,16 +408,20 @@ pub(in crate::foundation_validation) fn validate_with_returned_stores(
             }
             Proposition::IeeeFloatIntegerExact { source, .. }
             | Proposition::IntegerIeeeFloatExact { source, .. } => scalars.push((source, false)),
-            Proposition::Equal(a, b)
-            | Proposition::LessThan(a, b)
-            | Proposition::LessOrEqual(a, b)
-            | Proposition::ScalarIeeeFloatComparison {
-                left: a, right: b, ..
+            Proposition::Equal(left, right)
+            | Proposition::LessThan(left, right)
+            | Proposition::LessOrEqual(left, right)
+            | Proposition::ScalarIeeeFloatComparison { left, right, .. }
+            | Proposition::PortWritten {
+                port: left,
+                byte: right,
             }
-            | Proposition::PortWritten { port: a, byte: b }
-            | Proposition::ModelSpecificWritten { index: a, value: b } => {
-                scalars.push((a, false));
-                scalars.push((b, false));
+            | Proposition::ModelSpecificWritten {
+                index: left,
+                value: right,
+            } => {
+                scalars.push((left, false));
+                scalars.push((right, false));
             }
             Proposition::Conjunction(items) | Proposition::Disjunction(items) => {
                 work.extend(items.iter().map(ValidationStep::Proposition));

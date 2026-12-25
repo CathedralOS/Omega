@@ -32,7 +32,7 @@ impl BoundaryOpaqueRepresentationApplications {
             // conflicting entries for one ABI and shape root can sort apart,
             // though rows sharing an ABI are contiguous after sorting.
             let mut roots: Vec<u16> = Vec::new();
-            for chunk in rows.chunk_by(|a, b| a.abi == b.abi) {
+            for chunk in rows.chunk_by(|left, right| left.abi == right.abi) {
                 if chunk.len() <= 1 {
                     continue;
                 }

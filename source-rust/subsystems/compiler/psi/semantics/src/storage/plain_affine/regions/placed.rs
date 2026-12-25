@@ -21,7 +21,10 @@ pub(super) fn stable_accessor(
     };
     for plan in &module.access.access_view_plans {
         for field in &plan.fields {
-            let Some(operation) = field.operations.iter().find(|op| op.boundary == *boundary)
+            let Some(operation) = field
+                .operations
+                .iter()
+                .find(|entry| entry.boundary == *boundary)
             else {
                 continue;
             };

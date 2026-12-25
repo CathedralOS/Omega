@@ -421,7 +421,7 @@ pub(super) fn collect_static_call_args(
                         .position(|&sig| {
                             syntax.items.state_signature(sig).name.as_str(syntax) == req_name
                         })
-                        .and_then(|pos| u32::try_from(pos).ok())
+                        .and_then(|position| u32::try_from(position).ok())
                 })
                 .unwrap_or(0);
             if let Some(encoded) = prepared.syntax_argument(
@@ -457,8 +457,8 @@ pub(super) fn collect_static_call_args(
                             .iter()
                             .find(|(param, _)| *param == sym)
                             .and_then(|&(_, const_id)| match prepared.const_value(const_id)? {
-                                PreparedConstValue::Uint(v) => Some(v),
-                                PreparedConstValue::Int(v) if v >= 0 => Some(v as u64),
+                                PreparedConstValue::Uint(value) => Some(value),
+                                PreparedConstValue::Int(value) if value >= 0 => Some(value as u64),
                                 PreparedConstValue::Int(_)
                                 | PreparedConstValue::Bool(_)
                                 | PreparedConstValue::FloatBits(_)
@@ -477,8 +477,8 @@ pub(super) fn collect_static_call_args(
                     },
                 )
                 .and_then(|const_id| match prepared.const_value(const_id)? {
-                    PreparedConstValue::Uint(v) => Some(v),
-                    PreparedConstValue::Int(v) if v >= 0 => Some(v as u64),
+                    PreparedConstValue::Uint(value) => Some(value),
+                    PreparedConstValue::Int(value) if value >= 0 => Some(value as u64),
                     PreparedConstValue::Int(_)
                     | PreparedConstValue::Bool(_)
                     | PreparedConstValue::FloatBits(_)
@@ -510,8 +510,8 @@ pub(super) fn collect_static_call_args(
                 owner_symbol_id,
             )
             .and_then(|const_id| match prepared.const_value(const_id)? {
-                PreparedConstValue::Uint(v) => Some(v),
-                PreparedConstValue::Int(v) if v >= 0 => Some(v as u64),
+                PreparedConstValue::Uint(value) => Some(value),
+                PreparedConstValue::Int(value) if value >= 0 => Some(value as u64),
                 PreparedConstValue::Int(_)
                 | PreparedConstValue::Bool(_)
                 | PreparedConstValue::FloatBits(_)
@@ -533,11 +533,11 @@ pub(super) fn collect_static_call_args(
                 caller_type_params
                     .iter()
                     .position(|param| param.name.as_str(syntax) == width_name)
-                    .and_then(|pos| active_spec_args.get(pos).copied())
+                    .and_then(|position| active_spec_args.get(position).copied())
                     .and_then(decode_spec_const_value)
                     .and_then(|const_id| match prepared.const_value(const_id)? {
-                        PreparedConstValue::Uint(v) => Some(v),
-                        PreparedConstValue::Int(v) if v >= 0 => Some(v as u64),
+                        PreparedConstValue::Uint(value) => Some(value),
+                        PreparedConstValue::Int(value) if value >= 0 => Some(value as u64),
                         PreparedConstValue::Int(_)
                         | PreparedConstValue::Bool(_)
                         | PreparedConstValue::FloatBits(_)
@@ -1093,8 +1093,8 @@ pub(super) fn expression_declared_type_ref(
             let tmpl = index.machine_by_symbol(sym)?;
             let callee = index.machine_syntax(syntax, tmpl)?;
             let first_state = *syntax.items.state_handles(callee.states).first()?;
-            let ret = syntax.items.state(first_state).return_type;
-            ret.is_valid().then_some(ret)
+            let return_type = syntax.items.state(first_state).return_type;
+            return_type.is_valid().then_some(return_type)
         }
         ExpressionNode::Name {
             members,
@@ -1248,8 +1248,9 @@ pub(super) fn infer_domain_const_index_from_call(
                 } else {
                     None
                 };
-                if let Some(val) = val_u64 {
-                    let const_id = prepared.push_const_value(PreparedConstValue::Uint(val));
+                if let Some(unsigned_value) = val_u64 {
+                    let const_id =
+                        prepared.push_const_value(PreparedConstValue::Uint(unsigned_value));
                     return Some(encode_spec_const_value(const_id));
                 }
             }
@@ -1480,10 +1481,12 @@ pub(super) fn infer_generic_argument_from_requires_equations(
                                                     .and_then(|tid| {
                                                         typed.type_pool.const_u64_value(tid)
                                                     })
-                                                    .map(|v| {
+                                                    .map(|const_value| {
                                                         encode_spec_const_value(
                                                             prepared.push_const_value(
-                                                                PreparedConstValue::Uint(v),
+                                                                PreparedConstValue::Uint(
+                                                                    const_value,
+                                                                ),
                                                             ),
                                                         )
                                                     })
@@ -1498,10 +1501,10 @@ pub(super) fn infer_generic_argument_from_requires_equations(
                                                 .and_then(|tid| {
                                                     typed.type_pool.const_u64_value(tid)
                                                 })
-                                                .map(|v| {
+                                                .map(|const_value| {
                                                     encode_spec_const_value(
                                                         prepared.push_const_value(
-                                                            PreparedConstValue::Uint(v),
+                                                            PreparedConstValue::Uint(const_value),
                                                         ),
                                                     )
                                                 })

@@ -109,12 +109,12 @@ impl BoundInstallationAuthority {
             entries.clear();
             if let Some(indexed) = &indexed_entries {
                 let key = (scope.machine(), scope.operation());
-                let lo = indexed.partition_point(|row| row.0 < key);
-                for &(row_key, idx) in &indexed[lo..] {
+                let start = indexed.partition_point(|row| row.0 < key);
+                for &(row_key, entry_index) in &indexed[start..] {
                     if row_key != key {
                         break;
                     }
-                    entries.push(&cohort_entries[idx]);
+                    entries.push(&cohort_entries[entry_index]);
                 }
             } else {
                 entries.extend(cohort_entries.iter().filter(|entry| {

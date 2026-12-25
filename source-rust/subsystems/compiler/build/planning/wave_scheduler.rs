@@ -174,10 +174,10 @@ impl PackageJobQueue {
             let old_row_words = self.dep_row_words;
             let mut repacked = vec![0u64; self.package_count * new_row_words];
             for pkg in 0..old_count {
-                let src = pkg * old_row_words;
-                let dst = pkg * new_row_words;
-                repacked[dst..dst + old_row_words]
-                    .copy_from_slice(&self.dep_words[src..src + old_row_words]);
+                let source_offset = pkg * old_row_words;
+                let destination_offset = pkg * new_row_words;
+                repacked[destination_offset..destination_offset + old_row_words]
+                    .copy_from_slice(&self.dep_words[source_offset..source_offset + old_row_words]);
             }
             self.dep_words = repacked;
             self.dep_row_words = new_row_words;
@@ -328,11 +328,11 @@ impl PackageJobQueue {
                 if base >= self.package_count {
                     break;
                 }
-                let rem = self.package_count - base;
-                let valid_mask = if rem >= 64 {
+                let remaining = self.package_count - base;
+                let valid_mask = if remaining >= 64 {
                     u64::MAX
                 } else {
-                    (1u64 << rem) - 1
+                    (1u64 << remaining) - 1
                 };
                 let mut unscheduled = valid_mask & !self.scheduled_spilled[word];
                 while unscheduled != 0 {

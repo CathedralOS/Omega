@@ -507,8 +507,13 @@ impl<'a> SpillValues<'a> {
         if entry >= self.function.blocks.len() {
             return Err("spill flow has no entry block");
         }
-        if slot.stores.len() > 1 && !slot.stores.is_sorted_by_key(|&(b, p, _)| (b, p)) {
-            slot.stores.sort_unstable_by_key(|&(b, p, _)| (b, p));
+        if slot.stores.len() > 1
+            && !slot
+                .stores
+                .is_sorted_by_key(|&(store_block, store_point, _)| (store_block, store_point))
+        {
+            slot.stores
+                .sort_unstable_by_key(|&(store_block, store_point, _)| (store_block, store_point));
         }
         let entries = slot.entries.get_or_insert_with(|| {
             let mut last = vec![None; self.function.blocks.len()];

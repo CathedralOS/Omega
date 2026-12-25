@@ -112,7 +112,9 @@ impl TermPairSet {
             return self
                 .entries
                 .iter()
-                .any(|(entry_hash, a, b)| *entry_hash == hash && a == left && b == right);
+                .any(|(entry_hash, existing_left, existing_right)| {
+                    *entry_hash == hash && existing_left == left && existing_right == right
+                });
         };
         let mask = slots.len() - 1;
         let mut slot_position = (hash as usize) & mask;
@@ -121,8 +123,8 @@ impl TermPairSet {
             if slot_value == EMPTY_SLOT {
                 return false;
             }
-            let (entry_hash, a, b) = &self.entries[slot_value as usize];
-            if *entry_hash == hash && a == left && b == right {
+            let (entry_hash, existing_left, existing_right) = &self.entries[slot_value as usize];
+            if *entry_hash == hash && existing_left == left && existing_right == right {
                 return true;
             }
             slot_position = (slot_position + 1) & mask;
@@ -135,7 +137,9 @@ impl TermPairSet {
             if self
                 .entries
                 .iter()
-                .any(|(entry_hash, a, b)| *entry_hash == hash && a == &left && b == &right)
+                .any(|(entry_hash, existing_left, existing_right)| {
+                    *entry_hash == hash && existing_left == &left && existing_right == &right
+                })
             {
                 return false;
             }
@@ -162,8 +166,8 @@ impl TermPairSet {
                 slots[slot_position] = entry_index as u32;
                 return true;
             }
-            let (entry_hash, a, b) = &self.entries[slot_value as usize];
-            if *entry_hash == hash && a == &left && b == &right {
+            let (entry_hash, existing_left, existing_right) = &self.entries[slot_value as usize];
+            if *entry_hash == hash && existing_left == &left && existing_right == &right {
                 return false;
             }
             slot_position = (slot_position + 1) & mask;
@@ -302,17 +306,21 @@ impl Bounds {
         if has_reverse {
             // Two opposite bounds identify the atoms on this branch. Give
             // the class a stable representative before ring normalization.
-            let atom = |t: &Term| {
+            let atom = |term: &Term| {
                 matches!(
-                    t,
+                    term,
                     Term::MathValue { .. } | Term::Embed(_) | Term::IntegerLiteral(_)
                 )
             };
             if atom(&lower) && atom(&upper) {
-                let a = self.representative(&lower).clone();
-                let b = self.representative(&upper).clone();
-                if a != b {
-                    let (smaller, larger) = if a < b { (a, b) } else { (b, a) };
+                let lower_rep = self.representative(&lower).clone();
+                let upper_rep = self.representative(&upper).clone();
+                if lower_rep != upper_rep {
+                    let (smaller, larger) = if lower_rep < upper_rep {
+                        (lower_rep, upper_rep)
+                    } else {
+                        (upper_rep, lower_rep)
+                    };
                     self.equal.insert(larger, smaller);
                 }
             }
@@ -336,37 +344,45 @@ impl Bounds {
     }
 
     fn normalized(&self, term: &Term) -> Term {
-        let pair =
-            |a: &Term, b: &Term| (Box::new(self.normalized(a)), Box::new(self.normalized(b)));
+        let pair = |left: &Term, right: &Term| {
+            (
+                Box::new(self.normalized(left)),
+                Box::new(self.normalized(right)),
+            )
+        };
         match term {
-            Term::Add(a, b) => {
-                let (a, b) = pair(a, b);
-                Term::Add(a, b)
+            Term::Add(left, right) => {
+                let (normalized_left, normalized_right) = pair(left, right);
+                Term::Add(normalized_left, normalized_right)
             }
-            Term::Subtract(a, b) => {
-                let (a, b) = pair(a, b);
-                Term::Subtract(a, b)
+            Term::Subtract(left, right) => {
+                let (normalized_left, normalized_right) = pair(left, right);
+                Term::Subtract(normalized_left, normalized_right)
             }
-            Term::Multiply(a, b) => {
-                let (a, b) = pair(a, b);
-                Term::Multiply(a, b)
+            Term::Multiply(left, right) => {
+                let (normalized_left, normalized_right) = pair(left, right);
+                Term::Multiply(normalized_left, normalized_right)
             }
             other => self.representative(other).clone(),
         }
     }
 
-    fn ring_compare(&self, a: &Term, b: &Term) -> Result<Option<Ordering>, &'static str> {
+    fn ring_compare(&self, left: &Term, right: &Term) -> Result<Option<Ordering>, &'static str> {
         let work = self.comparisons.get();
         if work >= 65_536 {
             return Err("interval partition exceeds its comparison budget");
         }
         self.comparisons.set(work + 1);
-        proof_admission::compare_integer_math_terms(&self.normalized(a), &self.normalized(b))
+        proof_admission::compare_integer_math_terms(&self.normalized(left), &self.normalized(right))
             .map_err(|_| "interval endpoint comparison exceeds its proof budget")
     }
 
-    pub(super) fn compare(&self, a: &Term, b: &Term) -> Result<Option<Ordering>, &'static str> {
-        if let Some(order) = self.ring_compare(a, b)? {
+    pub(super) fn compare(
+        &self,
+        left: &Term,
+        right: &Term,
+    ) -> Result<Option<Ordering>, &'static str> {
+        if let Some(order) = self.ring_compare(left, right)? {
             return Ok(Some(order));
         }
         if self.mutual_orders.is_empty() {
@@ -374,13 +390,15 @@ impl Bounds {
         }
         // Equalities between compound terms also hold after adding or
         // subtracting the same expression from both sides (e.g. endpoints).
-        let difference = Term::Subtract(Box::new(a.clone()), Box::new(b.clone()));
-        for (left, right) in &self.mutual_orders {
-            let equal_to_zero = Term::Subtract(Box::new(left.clone()), Box::new(right.clone()));
+        let difference = Term::Subtract(Box::new(left.clone()), Box::new(right.clone()));
+        for (eq_left, eq_right) in &self.mutual_orders {
+            let equal_to_zero =
+                Term::Subtract(Box::new(eq_left.clone()), Box::new(eq_right.clone()));
             if self.ring_compare(&difference, &equal_to_zero)? == Some(Ordering::Equal) {
                 return Ok(Some(Ordering::Equal));
             }
-            let negated_zero = Term::Subtract(Box::new(right.clone()), Box::new(left.clone()));
+            let negated_zero =
+                Term::Subtract(Box::new(eq_right.clone()), Box::new(eq_left.clone()));
             if self.ring_compare(&difference, &negated_zero)? == Some(Ordering::Equal) {
                 return Ok(Some(Ordering::Equal));
             }
@@ -388,15 +406,19 @@ impl Bounds {
         Ok(None)
     }
 
-    pub(super) fn ordered(&self, a: &Term, b: &Term) -> Result<bool, &'static str> {
-        if let Some(order) = self.compare(a, b)? {
+    pub(super) fn ordered(&self, left: &Term, right: &Term) -> Result<bool, &'static str> {
+        if let Some(order) = self.compare(left, right)? {
             return Ok(order != Ordering::Greater);
         }
-        self.ordered_by_known_differences(a, b)
+        self.ordered_by_known_differences(left, right)
     }
 
-    fn ordered_by_known_differences(&self, a: &Term, b: &Term) -> Result<bool, &'static str> {
-        let difference = Term::Subtract(Box::new(b.clone()), Box::new(a.clone()));
+    fn ordered_by_known_differences(
+        &self,
+        left: &Term,
+        right: &Term,
+    ) -> Result<bool, &'static str> {
+        let difference = Term::Subtract(Box::new(right.clone()), Box::new(left.clone()));
         for nonnegative in self.nonnegative.iter() {
             if self.compare(&difference, nonnegative)? == Some(Ordering::Equal) {
                 return Ok(true);

@@ -6,15 +6,15 @@ use super::*;
 pub(super) fn direct_call_machine(kind: &SelectedInstructionKind) -> Option<MachineId> {
     match kind {
         SelectedInstructionKind::CallUnit {
-            target: selected_instructions::SelectedCallTarget::Machine(m),
+            target: selected_instructions::SelectedCallTarget::Machine(machine_id),
         }
         | SelectedInstructionKind::CallScalar {
-            target: selected_instructions::SelectedCallTarget::Machine(m),
+            target: selected_instructions::SelectedCallTarget::Machine(machine_id),
         }
         | SelectedInstructionKind::TailCall {
-            target: selected_instructions::SelectedCallTarget::Machine(m),
+            target: selected_instructions::SelectedCallTarget::Machine(machine_id),
             ..
-        } => Some(*m),
+        } => Some(*machine_id),
         _ => None,
     }
 }
@@ -35,8 +35,8 @@ pub(super) fn record_local_store_into(
     let write_end = write_start + u64::from(byte_size);
     let is_aligned = offset.is_multiple_of(8);
     if byte_size == 0 || write_end > u64::from(u32::MAX) + 1 {
-        local_qwords.retain(|&(s, _), lattice| {
-            if s == slot {
+        local_qwords.retain(|&(entry_slot, _), lattice| {
+            if entry_slot == slot {
                 *lattice = QwordLattice::Top;
             }
             true
@@ -46,21 +46,21 @@ pub(super) fn record_local_store_into(
     }
     if byte_size == 8
         && is_aligned
-        && let Some(src) = known_source
+        && let Some(source) = known_source
     {
         let entry = local_qwords
             .entry((slot, offset))
             .or_insert(QwordLattice::Bottom);
-        *entry = entry.join(QwordLattice::Known(src));
+        *entry = entry.join(QwordLattice::Known(source));
         return;
     }
 
     // Any non-8-byte, unaligned, or unknown store invalidates overlapping qword entries
     // in place without allocating a temporary key Vec.
     let mut touched = false;
-    local_qwords.retain(|&(s, off), lattice| {
-        let entry_start = u64::from(off);
-        if s == slot && entry_start < write_end && write_start < entry_start + 8 {
+    local_qwords.retain(|&(entry_slot, entry_offset), lattice| {
+        let entry_start = u64::from(entry_offset);
+        if entry_slot == slot && entry_start < write_end && write_start < entry_start + 8 {
             *lattice = QwordLattice::Top;
             touched = true;
         }
@@ -70,19 +70,19 @@ pub(super) fn record_local_store_into(
         local_qwords.insert((slot, offset), QwordLattice::Top);
     } else if byte_size != 8 || !is_aligned {
         // Mark aligned qword offsets covering `[offset, end)` as Top (capped at 32 qwords).
-        let mut cur = u64::from(offset & !7);
+        let mut current_offset = u64::from(offset & !7);
         let mut marked = 0usize;
         let mut batch = [(slot, 0u32); MAX_ALIGNED_QWORD_INVALIDATIONS];
-        while cur < write_end && marked < MAX_ALIGNED_QWORD_INVALIDATIONS {
-            let Ok(cur_u32) = u32::try_from(cur) else {
+        while current_offset < write_end && marked < MAX_ALIGNED_QWORD_INVALIDATIONS {
+            let Ok(cur_u32) = u32::try_from(current_offset) else {
                 break;
             };
             batch[marked] = (slot, cur_u32);
-            cur += 8;
+            current_offset += 8;
             marked += 1;
         }
         local_qwords.insert_sorted_same_value(&batch[..marked], QwordLattice::Top);
-        if !is_aligned || cur < write_end {
+        if !is_aligned || current_offset < write_end {
             local_escaped_mutably.insert(slot);
         }
     }
@@ -186,23 +186,31 @@ pub(super) fn analyze_function_with_scratch(
             ) {
                 has_encoded_scalar = true;
             }
-            for op in &inst.operands {
+            for operand in &inst.operands {
                 if matches!(
-                    op.access,
+                    operand.access,
                     RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                 ) {
-                    let next = def_count.get(op.virtual_register.0).copied().unwrap_or(0) + 1;
-                    def_count.insert(op.virtual_register.0, next);
+                    let next = def_count
+                        .get(operand.virtual_register.0)
+                        .copied()
+                        .unwrap_or(0)
+                        + 1;
+                    def_count.insert(operand.virtual_register.0, next);
                 }
             }
         }
-        for op in &selected_instructions::terminator_instruction(&block.terminator).operands {
+        for operand in &selected_instructions::terminator_instruction(&block.terminator).operands {
             if matches!(
-                op.access,
+                operand.access,
                 RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
             ) {
-                let next = def_count.get(op.virtual_register.0).copied().unwrap_or(0) + 1;
-                def_count.insert(op.virtual_register.0, next);
+                let next = def_count
+                    .get(operand.virtual_register.0)
+                    .copied()
+                    .unwrap_or(0)
+                    + 1;
+                def_count.insert(operand.virtual_register.0, next);
             }
         }
         for succ in selected_instructions::terminator_successors(&block.terminator) {
@@ -218,7 +226,7 @@ pub(super) fn analyze_function_with_scratch(
             });
         }
     }
-    let is_ssa = |v: VirtualRegisterId| def_count.get(v.0).copied().unwrap_or(0) <= 1;
+    let is_ssa = |register: VirtualRegisterId| def_count.get(register.0).copied().unwrap_or(0) <= 1;
 
     let mut const_gpr: VregMap<u64> = VregMap::new();
     let mut ptr_origin: VregMap<PtrOriginKind> = VregMap::new();
@@ -230,34 +238,45 @@ pub(super) fn analyze_function_with_scratch(
         }
     }
 
-    let apply_ptr_offset = |orig: PtrOriginKind, byte_offset: u32| -> Option<PtrOriginKind> {
-        match orig {
-            PtrOriginKind::Local { slot, offset } => offset
-                .checked_add(byte_offset)
-                .map(|o| PtrOriginKind::Local { slot, offset: o }),
-            PtrOriginKind::EntryView { view, offset } => offset
-                .checked_add(byte_offset)
-                .map(|o| PtrOriginKind::EntryView { view, offset: o }),
-            PtrOriginKind::Incoming {
-                parameter_index,
-                offset,
-            } => offset
-                .checked_add(byte_offset)
-                .map(|o| PtrOriginKind::Incoming {
+    let apply_ptr_offset =
+        |orig: PtrOriginKind, byte_offset: u32| -> Option<PtrOriginKind> {
+            match orig {
+                PtrOriginKind::Local { slot, offset } => {
+                    offset
+                        .checked_add(byte_offset)
+                        .map(|origin_offset| PtrOriginKind::Local {
+                            slot,
+                            offset: origin_offset,
+                        })
+                }
+                PtrOriginKind::EntryView { view, offset } => {
+                    offset
+                        .checked_add(byte_offset)
+                        .map(|origin_offset| PtrOriginKind::EntryView {
+                            view,
+                            offset: origin_offset,
+                        })
+                }
+                PtrOriginKind::Incoming {
                     parameter_index,
-                    offset: o,
-                }),
-            PtrOriginKind::IncomingDeref {
-                parameter_index,
-                offset,
-            } => offset
-                .checked_add(byte_offset)
-                .map(|o| PtrOriginKind::IncomingDeref {
+                    offset,
+                } => offset
+                    .checked_add(byte_offset)
+                    .map(|origin_offset| PtrOriginKind::Incoming {
+                        parameter_index,
+                        offset: origin_offset,
+                    }),
+                PtrOriginKind::IncomingDeref {
                     parameter_index,
-                    offset: o,
+                    offset,
+                } => offset.checked_add(byte_offset).map(|origin_offset| {
+                    PtrOriginKind::IncomingDeref {
+                        parameter_index,
+                        offset: origin_offset,
+                    }
                 }),
-        }
-    };
+            }
+        };
 
     // Pass 1 collects roots and propagates in-order while recording CopyI64/AddressOffset
     // edges; then a worklist replays edges until convergence for arbitrary multi-hop
@@ -271,21 +290,21 @@ pub(super) fn analyze_function_with_scratch(
             #[allow(clippy::wildcard_enum_match_arm)]
             match inst.kind {
                 SelectedInstructionKind::MaterializeI64 { value } if inst.operands.len() == 1 => {
-                    let dst = inst.operands[0].virtual_register;
-                    if is_ssa(dst)
+                    let destination = inst.operands[0].virtual_register;
+                    if is_ssa(destination)
                         && let Some(bits) = integer_value_to_u64(value)
                     {
-                        const_gpr.insert(dst, bits);
+                        const_gpr.insert(destination, bits);
                     }
                 }
                 SelectedInstructionKind::FrameAddress { slot, byte_offset }
                     if inst.operands.len() == 1 =>
                 {
-                    let dst = inst.operands[0].virtual_register;
+                    let destination = inst.operands[0].virtual_register;
                     match slot {
-                        FrameStorageSlotId::Local(local) if is_ssa(dst) => {
+                        FrameStorageSlotId::Local(local) if is_ssa(destination) => {
                             ptr_origin.insert(
-                                dst,
+                                destination,
                                 PtrOriginKind::Local {
                                     slot: local,
                                     offset: byte_offset,
@@ -294,9 +313,9 @@ pub(super) fn analyze_function_with_scratch(
                         }
                         FrameStorageSlotId::Incoming {
                             parameter_index, ..
-                        } if is_ssa(dst) => {
+                        } if is_ssa(destination) => {
                             ptr_origin.insert(
-                                dst,
+                                destination,
                                 PtrOriginKind::Incoming {
                                     parameter_index,
                                     offset: byte_offset,
@@ -317,30 +336,30 @@ pub(super) fn analyze_function_with_scratch(
                     }
                 }
                 SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
-                    let src = inst.operands[0].virtual_register;
-                    let dst = inst.operands[1].virtual_register;
-                    if is_ssa(dst) {
-                        if let Some(&c) = const_gpr.get(&src) {
-                            const_gpr.insert(dst, c);
+                    let source = inst.operands[0].virtual_register;
+                    let destination = inst.operands[1].virtual_register;
+                    if is_ssa(destination) {
+                        if let Some(&constant) = const_gpr.get(&source) {
+                            const_gpr.insert(destination, constant);
                         }
-                        if let Some(&orig) = ptr_origin.get(&src) {
-                            ptr_origin.insert(dst, orig);
+                        if let Some(&orig) = ptr_origin.get(&source) {
+                            ptr_origin.insert(destination, orig);
                         }
-                        prop_edges.push((src, dst, None));
+                        prop_edges.push((source, destination, None));
                     }
                 }
                 SelectedInstructionKind::AddressOffset { byte_offset }
                     if inst.operands.len() == 2 =>
                 {
-                    let src = inst.operands[0].virtual_register;
-                    let dst = inst.operands[1].virtual_register;
-                    if is_ssa(dst) {
-                        if let Some(&orig) = ptr_origin.get(&src)
+                    let source = inst.operands[0].virtual_register;
+                    let destination = inst.operands[1].virtual_register;
+                    if is_ssa(destination) {
+                        if let Some(&orig) = ptr_origin.get(&source)
                             && let Some(shifted) = apply_ptr_offset(orig, byte_offset)
                         {
-                            ptr_origin.insert(dst, shifted);
+                            ptr_origin.insert(destination, shifted);
                         }
-                        prop_edges.push((src, dst, Some(byte_offset)));
+                        prop_edges.push((source, destination, Some(byte_offset)));
                     }
                 }
                 _ => {}
@@ -360,17 +379,17 @@ pub(super) fn analyze_function_with_scratch(
             let mut worklist = seeds;
             let mut head = 0usize;
             while head < worklist.len() {
-                let src = worklist[head];
+                let source = worklist[head];
                 head += 1;
-                let Some(&orig) = ptr_origin.get(&src) else {
+                let Some(&orig) = ptr_origin.get(&source) else {
                     continue;
                 };
-                let start = prop_edges.partition_point(|edge| edge.0.0 < src.0);
-                for &(edge_src, dst, maybe_offset) in &prop_edges[start..] {
-                    if edge_src != src {
+                let start = prop_edges.partition_point(|edge| edge.0.0 < source.0);
+                for &(edge_src, destination, maybe_offset) in &prop_edges[start..] {
+                    if edge_src != source {
                         break;
                     }
-                    if ptr_origin.contains_key(&dst) {
+                    if ptr_origin.contains_key(&destination) {
                         continue;
                     }
                     let next_orig = match maybe_offset {
@@ -378,35 +397,37 @@ pub(super) fn analyze_function_with_scratch(
                         Some(byte_offset) => apply_ptr_offset(orig, byte_offset),
                     };
                     if let Some(shifted) = next_orig {
-                        ptr_origin.insert(dst, shifted);
-                        worklist.push(dst);
+                        ptr_origin.insert(destination, shifted);
+                        worklist.push(destination);
                     }
                 }
             }
         };
     if !prop_edges.is_empty() && const_gpr.len() > 0 {
-        let mut worklist: Vec<VirtualRegisterId> = const_gpr.iter().map(|(v, _)| v).collect();
+        let mut worklist: Vec<VirtualRegisterId> =
+            const_gpr.iter().map(|(register, _)| register).collect();
         let mut head = 0usize;
         while head < worklist.len() {
-            let src = worklist[head];
+            let source = worklist[head];
             head += 1;
-            let Some(&c) = const_gpr.get(&src) else {
+            let Some(&constant) = const_gpr.get(&source) else {
                 continue;
             };
-            let start = prop_edges.partition_point(|edge| edge.0.0 < src.0);
-            for &(edge_src, dst, maybe_offset) in &prop_edges[start..] {
-                if edge_src != src {
+            let start = prop_edges.partition_point(|edge| edge.0.0 < source.0);
+            for &(edge_src, destination, maybe_offset) in &prop_edges[start..] {
+                if edge_src != source {
                     break;
                 }
-                if maybe_offset.is_none() && !const_gpr.contains_key(&dst) {
-                    const_gpr.insert(dst, c);
-                    worklist.push(dst);
+                if maybe_offset.is_none() && !const_gpr.contains_key(&destination) {
+                    const_gpr.insert(destination, constant);
+                    worklist.push(destination);
                 }
             }
         }
     }
     if !prop_edges.is_empty() && ptr_origin.len() > 0 {
-        let seeds: Vec<VirtualRegisterId> = ptr_origin.iter().map(|(v, _)| v).collect();
+        let seeds: Vec<VirtualRegisterId> =
+            ptr_origin.iter().map(|(register, _)| register).collect();
         propagate_ptr_worklist(seeds, prop_edges, &mut ptr_origin);
     }
 
@@ -419,8 +440,8 @@ pub(super) fn analyze_function_with_scratch(
             vreg_qword.insert(reg.id, QwordSource::EntryDirect(view));
         }
     }
-    for (v, &c) in const_gpr.iter() {
-        vreg_qword.insert(v, QwordSource::Const(c));
+    for (register, &constant) in const_gpr.iter() {
+        vreg_qword.insert(register, QwordSource::Const(constant));
     }
     scratch.load64_edges.clear();
     let load64_edges = &mut scratch.load64_edges;
@@ -430,11 +451,11 @@ pub(super) fn analyze_function_with_scratch(
             #[allow(clippy::wildcard_enum_match_arm)]
             match inst.kind {
                 SelectedInstructionKind::Load64 { byte_offset } if inst.operands.len() == 2 => {
-                    let ptr = inst.operands[0].virtual_register;
-                    let dst = inst.operands[1].virtual_register;
-                    if is_ssa(dst) {
-                        load64_edges.push((ptr, dst, byte_offset));
-                        if let Some(&orig) = ptr_origin.get(&ptr)
+                    let pointer_register = inst.operands[0].virtual_register;
+                    let destination = inst.operands[1].virtual_register;
+                    if is_ssa(destination) {
+                        load64_edges.push((pointer_register, destination, byte_offset));
+                        if let Some(&orig) = ptr_origin.get(&pointer_register)
                             && let Some(total_off) = match orig {
                                 PtrOriginKind::Local { offset, .. }
                                 | PtrOriginKind::EntryView { offset, .. }
@@ -446,22 +467,27 @@ pub(super) fn analyze_function_with_scratch(
                         {
                             match orig {
                                 PtrOriginKind::Local { slot, .. } => {
-                                    vreg_qword.insert(dst, QwordSource::LocalSlot(slot, total_off));
+                                    vreg_qword.insert(
+                                        destination,
+                                        QwordSource::LocalSlot(slot, total_off),
+                                    );
                                 }
                                 PtrOriginKind::EntryView { view, .. } if total_off == 8 => {
-                                    vreg_qword.insert(dst, QwordSource::EntryDeref8(view));
+                                    vreg_qword.insert(destination, QwordSource::EntryDeref8(view));
                                 }
                                 PtrOriginKind::Incoming {
                                     parameter_index, ..
                                 } if total_off == 8 => {
-                                    vreg_qword
-                                        .insert(dst, QwordSource::IncomingDirect8(parameter_index));
+                                    vreg_qword.insert(
+                                        destination,
+                                        QwordSource::IncomingDirect8(parameter_index),
+                                    );
                                 }
                                 PtrOriginKind::Incoming {
                                     parameter_index, ..
                                 } if total_off == 0 => {
                                     ptr_origin.insert(
-                                        dst,
+                                        destination,
                                         PtrOriginKind::IncomingDeref {
                                             parameter_index,
                                             offset: 0,
@@ -472,8 +498,10 @@ pub(super) fn analyze_function_with_scratch(
                                 PtrOriginKind::IncomingDeref {
                                     parameter_index, ..
                                 } if total_off == 8 => {
-                                    vreg_qword
-                                        .insert(dst, QwordSource::IncomingDeref8(parameter_index));
+                                    vreg_qword.insert(
+                                        destination,
+                                        QwordSource::IncomingDeref8(parameter_index),
+                                    );
                                 }
                                 _ => {}
                             }
@@ -484,9 +512,9 @@ pub(super) fn analyze_function_with_scratch(
                     slot: FrameStorageSlotId::Local(slot),
                     byte_offset,
                 } if !inst.operands.is_empty() => {
-                    let dst = inst.operands[0].virtual_register;
-                    if is_ssa(dst) {
-                        vreg_qword.insert(dst, QwordSource::LocalSlot(slot, byte_offset));
+                    let destination = inst.operands[0].virtual_register;
+                    if is_ssa(destination) {
+                        vreg_qword.insert(destination, QwordSource::LocalSlot(slot, byte_offset));
                     }
                 }
                 SelectedInstructionKind::Load64Frame {
@@ -496,13 +524,14 @@ pub(super) fn analyze_function_with_scratch(
                         },
                     byte_offset,
                 } if !inst.operands.is_empty() => {
-                    let dst = inst.operands[0].virtual_register;
-                    if is_ssa(dst) {
+                    let destination = inst.operands[0].virtual_register;
+                    if is_ssa(destination) {
                         if byte_offset == 8 {
-                            vreg_qword.insert(dst, QwordSource::IncomingDirect8(parameter_index));
+                            vreg_qword
+                                .insert(destination, QwordSource::IncomingDirect8(parameter_index));
                         } else if byte_offset == 0 {
                             ptr_origin.insert(
-                                dst,
+                                destination,
                                 PtrOriginKind::IncomingDeref {
                                     parameter_index,
                                     offset: 0,
@@ -513,12 +542,12 @@ pub(super) fn analyze_function_with_scratch(
                     }
                 }
                 SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
-                    let src = inst.operands[0].virtual_register;
-                    let dst = inst.operands[1].virtual_register;
-                    if is_ssa(dst)
-                        && let Some(&qw) = vreg_qword.get(&src)
+                    let source = inst.operands[0].virtual_register;
+                    let destination = inst.operands[1].virtual_register;
+                    if is_ssa(destination)
+                        && let Some(&qw) = vreg_qword.get(&source)
                     {
-                        vreg_qword.insert(dst, qw);
+                        vreg_qword.insert(destination, qw);
                     }
                 }
                 _ => {}
@@ -531,14 +560,14 @@ pub(super) fn analyze_function_with_scratch(
         if !prop_edges.is_empty() {
             let deref_seeds: Vec<VirtualRegisterId> = ptr_origin
                 .iter()
-                .filter_map(|(v, orig)| {
-                    matches!(orig, PtrOriginKind::IncomingDeref { .. }).then_some(v)
+                .filter_map(|(register, orig)| {
+                    matches!(orig, PtrOriginKind::IncomingDeref { .. }).then_some(register)
                 })
                 .collect();
             propagate_ptr_worklist(deref_seeds, prop_edges, &mut ptr_origin);
         }
-        for &(ptr, dst, byte_offset) in load64_edges.iter() {
-            if let Some(&orig) = ptr_origin.get(&ptr)
+        for &(pointer_register, destination, byte_offset) in load64_edges.iter() {
+            if let Some(&orig) = ptr_origin.get(&pointer_register)
                 && let Some(total_off) = match orig {
                     PtrOriginKind::Local { offset, .. }
                     | PtrOriginKind::EntryView { offset, .. }
@@ -550,21 +579,22 @@ pub(super) fn analyze_function_with_scratch(
             {
                 match orig {
                     PtrOriginKind::Local { slot, .. } => {
-                        vreg_qword.insert(dst, QwordSource::LocalSlot(slot, total_off));
+                        vreg_qword.insert(destination, QwordSource::LocalSlot(slot, total_off));
                     }
                     PtrOriginKind::EntryView { view, .. } if total_off == 8 => {
-                        vreg_qword.insert(dst, QwordSource::EntryDeref8(view));
+                        vreg_qword.insert(destination, QwordSource::EntryDeref8(view));
                     }
                     PtrOriginKind::Incoming {
                         parameter_index, ..
                     } if total_off == 8 => {
-                        vreg_qword.insert(dst, QwordSource::IncomingDirect8(parameter_index));
+                        vreg_qword
+                            .insert(destination, QwordSource::IncomingDirect8(parameter_index));
                     }
                     PtrOriginKind::Incoming {
                         parameter_index, ..
                     } if total_off == 0 => {
                         ptr_origin.insert(
-                            dst,
+                            destination,
                             PtrOriginKind::IncomingDeref {
                                 parameter_index,
                                 offset: 0,
@@ -574,7 +604,8 @@ pub(super) fn analyze_function_with_scratch(
                     PtrOriginKind::IncomingDeref {
                         parameter_index, ..
                     } if total_off == 8 => {
-                        vreg_qword.insert(dst, QwordSource::IncomingDeref8(parameter_index));
+                        vreg_qword
+                            .insert(destination, QwordSource::IncomingDeref8(parameter_index));
                     }
                     PtrOriginKind::EntryView { .. }
                     | PtrOriginKind::Incoming { .. }
@@ -584,22 +615,23 @@ pub(super) fn analyze_function_with_scratch(
         }
     }
     if vreg_qword.len() > 0 && !prop_edges.is_empty() {
-        let mut worklist: Vec<VirtualRegisterId> = vreg_qword.iter().map(|(v, _)| v).collect();
+        let mut worklist: Vec<VirtualRegisterId> =
+            vreg_qword.iter().map(|(register, _)| register).collect();
         let mut head = 0usize;
         while head < worklist.len() {
-            let src = worklist[head];
+            let source = worklist[head];
             head += 1;
-            let Some(&qw) = vreg_qword.get(&src) else {
+            let Some(&qw) = vreg_qword.get(&source) else {
                 continue;
             };
-            let start = prop_edges.partition_point(|edge| edge.0.0 < src.0);
-            for &(edge_src, dst, maybe_offset) in &prop_edges[start..] {
-                if edge_src != src {
+            let start = prop_edges.partition_point(|edge| edge.0.0 < source.0);
+            for &(edge_src, destination, maybe_offset) in &prop_edges[start..] {
+                if edge_src != source {
                     break;
                 }
-                if maybe_offset.is_none() && !vreg_qword.contains_key(&dst) {
-                    vreg_qword.insert(dst, qw);
-                    worklist.push(dst);
+                if maybe_offset.is_none() && !vreg_qword.contains_key(&destination) {
+                    vreg_qword.insert(destination, qw);
+                    worklist.push(destination);
                 }
             }
         }
@@ -688,10 +720,11 @@ pub(super) fn analyze_function_with_scratch(
         |slot: LocalStorageSlotId,
          offset: u32,
          byte_size: u32,
-         val: Option<VirtualRegisterId>,
+         value_register: Option<VirtualRegisterId>,
          local_qwords: &mut FlatMap<(LocalStorageSlotId, u32), QwordLattice>,
          local_escaped_mutably: &mut FlatSet<LocalStorageSlotId>| {
-            let known_source = val.and_then(|v| vreg_qword.get(&v).copied());
+            let known_source =
+                value_register.and_then(|register| vreg_qword.get(&register).copied());
             record_local_store_into(
                 slot,
                 offset,
@@ -788,8 +821,8 @@ pub(super) fn analyze_function_with_scratch(
                     for &site in &invocation_sites {
                         unknown_call_sites_buf.push(site);
                     }
-                    for op in &inst.operands {
-                        if let Some(&orig) = ptr_origin.get(&op.virtual_register) {
+                    for operand in &inst.operands {
+                        if let Some(&orig) = ptr_origin.get(&operand.virtual_register) {
                             mark_ptr_escaped(
                                 orig,
                                 &mut local_escaped_mutably,
@@ -801,14 +834,14 @@ pub(super) fn analyze_function_with_scratch(
                 };
                 let mut reg_args = Vec::new();
                 let mut has_unfixed_arg = false;
-                for op in &inst.operands {
+                for operand in &inst.operands {
                     if matches!(
-                        op.access,
+                        operand.access,
                         RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
                     ) {
-                        if let Some(view) = op.fixed_view {
-                            reg_args.push((view, op.virtual_register));
-                            if let Some(&orig) = ptr_origin.get(&op.virtual_register) {
+                        if let Some(view) = operand.fixed_view {
+                            reg_args.push((view, operand.virtual_register));
+                            if let Some(&orig) = ptr_origin.get(&operand.virtual_register) {
                                 record_direct_pass(
                                     orig,
                                     callee_idx,
@@ -821,7 +854,7 @@ pub(super) fn analyze_function_with_scratch(
                             }
                         } else {
                             has_unfixed_arg = true;
-                            if let Some(&orig) = ptr_origin.get(&op.virtual_register) {
+                            if let Some(&orig) = ptr_origin.get(&operand.virtual_register) {
                                 mark_ptr_escaped(
                                     orig,
                                     &mut local_escaped_mutably,
@@ -847,14 +880,14 @@ pub(super) fn analyze_function_with_scratch(
                 SelectedInstructionKind::Store64 { slot, byte_offset }
                     if !inst.operands.is_empty() =>
                 {
-                    let val = inst.operands[0].virtual_register;
+                    let value_register = inst.operands[0].virtual_register;
                     match slot {
                         FrameStorageSlotId::Local(local) => {
                             record_local_store(
                                 local,
                                 byte_offset,
                                 8,
-                                Some(val),
+                                Some(value_register),
                                 &mut local_qwords,
                                 &mut local_escaped_mutably,
                             );
@@ -882,8 +915,8 @@ pub(super) fn analyze_function_with_scratch(
                                     byte_offset,
                                 ))
                                 .or_insert(QwordLattice::Bottom);
-                            if let Some(&src) = vreg_qword.get(&val) {
-                                *lat = lat.join(QwordLattice::Known(src));
+                            if let Some(&source) = vreg_qword.get(&value_register) {
+                                *lat = lat.join(QwordLattice::Known(source));
                             } else {
                                 *lat = QwordLattice::Top;
                             }
@@ -896,7 +929,7 @@ pub(super) fn analyze_function_with_scratch(
                                 );
                             }
                             if byte_offset == 0 {
-                                let cur_ptr = ptr_origin.get(&val).copied();
+                                let cur_ptr = ptr_origin.get(&value_register).copied();
                                 let ptr_entry = outgoing_ptrs
                                     .entry((out_slot.invocation_site, out_slot.argument_index))
                                     .or_insert(cur_ptr);
@@ -917,7 +950,7 @@ pub(super) fn analyze_function_with_scratch(
                                         None,
                                     );
                                 }
-                                if let Some(&orig) = ptr_origin.get(&val) {
+                                if let Some(&orig) = ptr_origin.get(&value_register) {
                                     mark_ptr_escaped(
                                         orig,
                                         &mut local_escaped_mutably,
@@ -927,7 +960,7 @@ pub(super) fn analyze_function_with_scratch(
                             }
                         }
                         FrameStorageSlotId::Outgoing(_) | FrameStorageSlotId::ActivationBase => {
-                            if let Some(&orig) = ptr_origin.get(&val) {
+                            if let Some(&orig) = ptr_origin.get(&value_register) {
                                 mark_ptr_escaped(
                                     orig,
                                     &mut local_escaped_mutably,
@@ -938,7 +971,7 @@ pub(super) fn analyze_function_with_scratch(
                     }
                     // If the stored value is a pointer stored into non-Outgoing frame storage, mark it escaped.
                     if !matches!(slot, FrameStorageSlotId::Outgoing(_))
-                        && let Some(&orig) = ptr_origin.get(&val)
+                        && let Some(&orig) = ptr_origin.get(&value_register)
                     {
                         mark_ptr_escaped(orig, &mut local_escaped_mutably, &mut param_mutated_at_8);
                     }
@@ -947,9 +980,9 @@ pub(super) fn analyze_function_with_scratch(
                     byte_offset,
                     byte_size,
                 } if inst.operands.len() == 2 => {
-                    let ptr = inst.operands[0].virtual_register;
-                    let val = inst.operands[1].virtual_register;
-                    if let Some(&orig) = ptr_origin.get(&ptr) {
+                    let pointer_register = inst.operands[0].virtual_register;
+                    let value_register = inst.operands[1].virtual_register;
+                    if let Some(&orig) = ptr_origin.get(&pointer_register) {
                         match orig {
                             PtrOriginKind::Local { slot, offset } => {
                                 if let Some(total_off) = offset.checked_add(byte_offset) {
@@ -957,7 +990,7 @@ pub(super) fn analyze_function_with_scratch(
                                         slot,
                                         total_off,
                                         u32::from(byte_size),
-                                        Some(val),
+                                        Some(value_register),
                                         &mut local_qwords,
                                         &mut local_escaped_mutably,
                                     );
@@ -1010,17 +1043,17 @@ pub(super) fn analyze_function_with_scratch(
                             }
                         }
                     }
-                    if let Some(&orig) = ptr_origin.get(&val) {
+                    if let Some(&orig) = ptr_origin.get(&value_register) {
                         mark_ptr_escaped(orig, &mut local_escaped_mutably, &mut param_mutated_at_8);
                     }
                 }
                 SelectedInstructionKind::CopyI64
                 | SelectedInstructionKind::AddressOffset { .. } => {
                     if inst.operands.len() == 2 {
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        if let Some(&orig) = ptr_origin.get(&src)
-                            && !ptr_origin.contains_key(&dst)
+                        let source = inst.operands[0].virtual_register;
+                        let destination = inst.operands[1].virtual_register;
+                        if let Some(&orig) = ptr_origin.get(&source)
+                            && !ptr_origin.contains_key(&destination)
                         {
                             // Pointer flowed into a non-SSA or offset-overflowing register:
                             // conservatively mark it escaped so later writes cannot bypass tracking.
@@ -1033,14 +1066,14 @@ pub(super) fn analyze_function_with_scratch(
                     }
                 }
                 SelectedInstructionKind::Load64 { byte_offset } if inst.operands.len() == 2 => {
-                    let ptr = inst.operands[0].virtual_register;
-                    let dst = inst.operands[1].virtual_register;
+                    let pointer_register = inst.operands[0].virtual_register;
+                    let destination = inst.operands[1].virtual_register;
                     if let Some(&PtrOriginKind::Incoming {
                         parameter_index,
                         offset,
-                    }) = ptr_origin.get(&ptr)
+                    }) = ptr_origin.get(&pointer_register)
                         && offset.checked_add(byte_offset) == Some(0)
-                        && !ptr_origin.contains_key(&dst)
+                        && !ptr_origin.contains_key(&destination)
                     {
                         param_mutated_at_8.insert(ParamPtrNode::IncomingDeref(parameter_index));
                     }
@@ -1052,8 +1085,8 @@ pub(super) fn analyze_function_with_scratch(
                         },
                     byte_offset: 0,
                 } if !inst.operands.is_empty() => {
-                    let dst = inst.operands[0].virtual_register;
-                    if !ptr_origin.contains_key(&dst) {
+                    let destination = inst.operands[0].virtual_register;
+                    if !ptr_origin.contains_key(&destination) {
                         param_mutated_at_8.insert(ParamPtrNode::IncomingDeref(parameter_index));
                     }
                 }
@@ -1079,9 +1112,9 @@ pub(super) fn analyze_function_with_scratch(
                     }
                 }
                 SelectedInstructionKind::StoreEncodedScalar => {
-                    for op in &inst.operands {
-                        if !matches!(op.access, RegisterOperandAccess::Def)
-                            && let Some(&orig) = ptr_origin.get(&op.virtual_register)
+                    for operand in &inst.operands {
+                        if !matches!(operand.access, RegisterOperandAccess::Def)
+                            && let Some(&orig) = ptr_origin.get(&operand.virtual_register)
                         {
                             mark_ptr_escaped(
                                 orig,
@@ -1149,9 +1182,9 @@ pub(super) fn analyze_function_with_scratch(
                             FrameStorageSlotId::Outgoing(_) | FrameStorageSlotId::ActivationBase => {
                             }
                         }
-                        for op in &inst.operands {
-                            if !matches!(op.access, RegisterOperandAccess::Def)
-                                && let Some(&orig) = ptr_origin.get(&op.virtual_register)
+                        for operand in &inst.operands {
+                            if !matches!(operand.access, RegisterOperandAccess::Def)
+                                && let Some(&orig) = ptr_origin.get(&operand.virtual_register)
                             {
                                 mark_ptr_escaped(
                                     orig,
@@ -1220,9 +1253,9 @@ pub(super) fn analyze_function_with_scratch(
                                 }
                             }
                         }
-                        for op in inst.operands.iter().skip(1) {
-                            if !matches!(op.access, RegisterOperandAccess::Def)
-                                && let Some(&orig) = ptr_origin.get(&op.virtual_register)
+                        for operand in inst.operands.iter().skip(1) {
+                            if !matches!(operand.access, RegisterOperandAccess::Def)
+                                && let Some(&orig) = ptr_origin.get(&operand.virtual_register)
                             {
                                 mark_ptr_escaped(
                                     orig,
@@ -1252,9 +1285,9 @@ pub(super) fn analyze_function_with_scratch(
                             unknown_call_sites_buf
                                 .push(semantic_vocabulary::InvocationSite::InvokeNoNormal(edge_id));
                         }
-                        for op in &inst.operands {
-                            if !matches!(op.access, RegisterOperandAccess::Def)
-                                && let Some(&orig) = ptr_origin.get(&op.virtual_register)
+                        for operand in &inst.operands {
+                            if !matches!(operand.access, RegisterOperandAccess::Def)
+                                && let Some(&orig) = ptr_origin.get(&operand.virtual_register)
                             {
                                 mark_ptr_escaped(
                                     orig,
@@ -1264,9 +1297,9 @@ pub(super) fn analyze_function_with_scratch(
                             }
                         }
                     } else if !matches!(inst.kind, SelectedInstructionKind::LoadEncodedScalar)
-                        && inst.operands.iter().any(|op| {
+                        && inst.operands.iter().any(|operand| {
                             matches!(
-                                op.access,
+                                operand.access,
                                 RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                             )
                         })
@@ -1274,9 +1307,9 @@ pub(super) fn analyze_function_with_scratch(
                         // Pure register-producing operations other than CopyI64 / AddressOffset
                         // (e.g. WrappingAddI64, ExactAddI64, SelectI64, bitwise ops) can derive an
                         // untracked aliasing pointer from a tracked pointer operand.
-                        for op in &inst.operands {
-                            if !matches!(op.access, RegisterOperandAccess::Def)
-                                && let Some(&orig) = ptr_origin.get(&op.virtual_register)
+                        for operand in &inst.operands {
+                            if !matches!(operand.access, RegisterOperandAccess::Def)
+                                && let Some(&orig) = ptr_origin.get(&operand.virtual_register)
                             {
                                 mark_ptr_escaped(
                                     orig,
@@ -1311,9 +1344,9 @@ pub(super) fn analyze_function_with_scratch(
                     .push(semantic_vocabulary::InvocationSite::InvokeNoNormal(edge_id));
             }
         }
-        for op in &term.operands {
-            if !matches!(op.access, RegisterOperandAccess::Def)
-                && let Some(&orig) = ptr_origin.get(&op.virtual_register)
+        for operand in &term.operands {
+            if !matches!(operand.access, RegisterOperandAccess::Def)
+                && let Some(&orig) = ptr_origin.get(&operand.virtual_register)
             {
                 mark_ptr_escaped(orig, &mut local_escaped_mutably, &mut param_mutated_at_8);
             }

@@ -161,7 +161,7 @@ impl Lowering<'_> {
         let chunk_count = positive.bit_length().div_ceil(CHUNK_BITS).max(1);
         let chunk_at = |index: usize| -> u128 {
             let start_bit = index * CHUNK_BITS;
-            let mut acc = 0u128;
+            let mut chunk = 0u128;
             for bit_offset in (0..CHUNK_BITS).step_by(64) {
                 let bit = start_bit + bit_offset;
                 let word_idx = bit / 64;
@@ -180,32 +180,32 @@ impl Lowering<'_> {
                 } else {
                     piece &= u128::from(u64::MAX);
                 }
-                acc |= piece << bit_offset;
+                chunk |= piece << bit_offset;
             }
-            acc
+            chunk
         };
-        let emit_const = |this: &mut Self, val: semantic_vocabulary::IntegerValue| {
+        let emit_const = |this: &mut Self, value: semantic_vocabulary::IntegerValue| {
             let operation = this.operation_identity(source);
             match this.emit(
                 operation,
                 Some(scalar),
-                OperationKind::IntegerConstant { value: val },
+                OperationKind::IntegerConstant { value },
             )? {
                 Value::Scalar(id) => Ok(id),
                 _ => Err(this.internal("wide integer chunk emitted no scalar")),
             }
         };
-        let mut acc = emit_const(self, make_chunk(chunk_at(chunk_count - 1)))?;
+        let mut accumulated = emit_const(self, make_chunk(chunk_at(chunk_count - 1)))?;
         if chunk_count > 1 {
             let radix = emit_const(self, make_chunk(1u128 << CHUNK_BITS))?;
             for index in (0..chunk_count - 1).rev() {
                 let mul_op = self.operation_identity(source);
                 let mul_ob = self.safety(mul_op, source)?;
-                acc = match self.emit(
+                accumulated = match self.emit(
                     mul_op,
                     Some(scalar),
                     OperationKind::ExactIntegerMultiply {
-                        left: acc,
+                        left: accumulated,
                         right: radix,
                         obligation: mul_ob,
                     },
@@ -218,11 +218,11 @@ impl Lowering<'_> {
                     let chunk = emit_const(self, make_chunk(chunk_val))?;
                     let add_op = self.operation_identity(source);
                     let add_ob = self.safety(add_op, source)?;
-                    acc = match self.emit(
+                    accumulated = match self.emit(
                         add_op,
                         Some(scalar),
                         OperationKind::ExactIntegerAdd {
-                            left: acc,
+                            left: accumulated,
                             right: chunk,
                             obligation: add_ob,
                         },
@@ -237,12 +237,12 @@ impl Lowering<'_> {
             let zero = emit_const(self, integer.zero())?;
             let sub_op = self.operation_identity(source);
             let sub_ob = self.safety(sub_op, source)?;
-            acc = match self.emit(
+            accumulated = match self.emit(
                 sub_op,
                 Some(scalar),
                 OperationKind::ExactIntegerSubtract {
                     left: zero,
-                    right: acc,
+                    right: accumulated,
                     obligation: sub_ob,
                 },
             )? {
@@ -252,11 +252,11 @@ impl Lowering<'_> {
             let one = emit_const(self, make_chunk(1))?;
             let dec_op = self.operation_identity(source);
             let dec_ob = self.safety(dec_op, source)?;
-            acc = match self.emit(
+            accumulated = match self.emit(
                 dec_op,
                 Some(scalar),
                 OperationKind::ExactIntegerSubtract {
-                    left: acc,
+                    left: accumulated,
                     right: one,
                     obligation: dec_ob,
                 },
@@ -265,7 +265,7 @@ impl Lowering<'_> {
                 _ => return Err(self.internal("wide integer decrement emitted no scalar")),
             };
         }
-        Ok(Value::Scalar(acc))
+        Ok(Value::Scalar(accumulated))
     }
 
     pub(super) fn scalar(&mut self, expression: &Expression) -> Evaluation<ValueId> {
@@ -282,15 +282,17 @@ impl Lowering<'_> {
         match (&expression.kind, expression.result) {
             (
                 ExpressionKind::Integer(value),
-                Some(ValueType::Scalar(ScalarType::Integer(t), Qualification::NONE)),
-            ) => Ok(Witness::Integer(t, *value)),
+                Some(ValueType::Scalar(ScalarType::Integer(integer_type), Qualification::NONE)),
+            ) => Ok(Witness::Integer(integer_type, *value)),
             (
                 ExpressionKind::WideInteger(value),
-                Some(ValueType::Scalar(ScalarType::Integer(t), Qualification::NONE)),
+                Some(ValueType::Scalar(ScalarType::Integer(integer_type), Qualification::NONE)),
             ) => {
-                let term =
-                    semantic_vocabulary::ScalarTerm::integer_literal(t, (**value).clone())
-                        .map_err(|_| self.internal("wide integer witness exceeds its carrier"))?;
+                let term = semantic_vocabulary::ScalarTerm::integer_literal(
+                    integer_type,
+                    (**value).clone(),
+                )
+                .map_err(|_| self.internal("wide integer witness exceeds its carrier"))?;
                 let index = self.erased_applications.len();
                 self.erased_applications.push(term);
                 Ok(Witness::Application(index))

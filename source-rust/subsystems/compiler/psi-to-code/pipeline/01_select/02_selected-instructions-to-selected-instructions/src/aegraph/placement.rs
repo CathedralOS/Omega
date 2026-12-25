@@ -319,20 +319,24 @@ pub(super) fn schedule_with_policy(
                     }
                 }
             }
-            let last_use_u32 = u32::try_from(last_use).ok().filter(|&v| v != NO_POS)?;
+            let last_use_u32 = u32::try_from(last_use)
+                .ok()
+                .filter(|&value| value != NO_POS)?;
             actions[index].input_last_use = last_use_u32;
             inputs[graph.find_const(class).0 as usize] = Some(home);
         }
     }
     let slot_of = |class| {
-        let s = slots[graph.find_const(class).0 as usize];
-        (s != NO_SLOT).then_some(usize::from(s))
+        let slot = slots[graph.find_const(class).0 as usize];
+        (slot != NO_SLOT).then_some(usize::from(slot))
     };
     for (&root, &(_, position)) in roots.iter().zip(outputs) {
-        let pos_u32 = u32::try_from(position).ok().filter(|&v| v != NO_POS)?;
-        let dst = &mut actions[slot_of(root)?].destination;
-        if *dst == NO_POS {
-            *dst = pos_u32;
+        let pos_u32 = u32::try_from(position)
+            .ok()
+            .filter(|&value| value != NO_POS)?;
+        let destination = &mut actions[slot_of(root)?].destination;
+        if *destination == NO_POS {
+            *destination = pos_u32;
         }
     }
 

@@ -453,7 +453,9 @@ pub(crate) fn reaching_event(
                 (Self::Multiple, _) | (_, Self::Unset) => *self,
                 (Self::Unset, other) => other,
                 (_, Self::Multiple) => Self::Multiple,
-                (Self::One(a), Self::One(b)) if a == b => Self::One(a),
+                (Self::One(left_value), Self::One(right_value)) if left_value == right_value => {
+                    Self::One(left_value)
+                }
                 (Self::One(_), Self::One(_)) => Self::Multiple,
             };
             let changed = next != *self;

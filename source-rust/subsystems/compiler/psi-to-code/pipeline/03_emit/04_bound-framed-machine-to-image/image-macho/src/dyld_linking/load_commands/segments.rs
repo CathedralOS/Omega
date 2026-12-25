@@ -29,16 +29,16 @@ const PAGEZERO_SEGMENT: [u8; MACHO_SEGMENT_COMMAND_SIZE] = {
     seg[0] = 0x19;
     seg[4] = MACHO_SEGMENT_COMMAND_SIZE as u8;
     let name = b"__PAGEZERO";
-    let mut i = 0;
-    while i < name.len() {
-        seg[8 + i] = name[i];
-        i += 1;
+    let mut index = 0;
+    while index < name.len() {
+        seg[8 + index] = name[index];
+        index += 1;
     }
     let vm_size = MACHO_EXECUTABLE_BASE.to_le_bytes();
-    let mut j = 0;
-    while j < 8 {
-        seg[32 + j] = vm_size[j];
-        j += 1;
+    let mut byte_index = 0;
+    while byte_index < 8 {
+        seg[32 + byte_index] = vm_size[byte_index];
+        byte_index += 1;
     }
     seg
 };

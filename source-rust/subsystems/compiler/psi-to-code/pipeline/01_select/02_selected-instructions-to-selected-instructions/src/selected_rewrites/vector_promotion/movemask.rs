@@ -21,10 +21,10 @@ pub(super) fn fuse_movemask_bitwise_ops(
     };
     let or_pair = packed_keys
         .bit_or_u8x16_reg
-        .and_then(|k| environment.constraint(k).map(|r| (k, r)));
+        .and_then(|key| environment.constraint(key).map(|row| (key, row)));
     let and_pair = packed_keys
         .bit_and_u8x16_reg
-        .and_then(|k| environment.constraint(k).map(|r| (k, r)));
+        .and_then(|key| environment.constraint(key).map(|row| (key, row)));
     if or_pair.is_none() && and_pair.is_none() {
         return false;
     }
@@ -38,20 +38,23 @@ pub(super) fn fuse_movemask_bitwise_ops(
     let mut next_inst_id = function
         .blocks
         .iter()
-        .flat_map(|b| {
-            b.instructions
+        .flat_map(|block| {
+            block
+                .instructions
                 .iter()
-                .map(|i| i.id.0)
-                .chain(std::iter::once(terminator_instruction(&b.terminator).id.0))
+                .map(|instruction| instruction.id.0)
+                .chain(std::iter::once(
+                    terminator_instruction(&block.terminator).id.0,
+                ))
         })
         .max()
-        .map_or(0, |m| m + 1);
+        .map_or(0, |max_id| max_id + 1);
     let mut next_vreg_id = function
         .virtual_registers
         .iter()
-        .map(|v| v.id.0)
+        .map(|register| register.id.0)
         .max()
-        .map_or(0, |m| m + 1);
+        .map_or(0, |max_id| max_id + 1);
 
     let (has_settlements, settled_blocks) = cleanup::collect_settled_blocks(function);
     let flag_units = environment
@@ -93,7 +96,10 @@ pub(super) fn fuse_movemask_bitwise_ops(
             deleted.clear();
 
             for (i_idx, inst) in block.instructions.iter().enumerate() {
-                if inst.operands.iter().any(|o| o.fixed_view.is_some())
+                if inst
+                    .operands
+                    .iter()
+                    .any(|operand| operand.fixed_view.is_some())
                     || inst.provenance.has_any_obligations()
                     || !inst.implicit_uses.is_empty()
                 {
@@ -105,34 +111,40 @@ pub(super) fn fuse_movemask_bitwise_ops(
                     SelectedInstructionKind::PackedMovemaskU8x16Reg
                         if inst.operands.len() == 2
                             && inst.implicit_defs.is_empty()
-                            && inst.operands.iter().all(|o| o.tied_to.is_none()) =>
+                            && inst
+                                .operands
+                                .iter()
+                                .all(|operand| operand.tied_to.is_none()) =>
                     {
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        if !multi_def_vregs.contains(&src)
-                            && !multi_def_vregs.contains(&dst)
-                            && use_counts.get(dst.0).copied() == Some(1)
-                            && !origin_index.has_other(inst.id, dst)
+                        let source = inst.operands[0].virtual_register;
+                        let destination = inst.operands[1].virtual_register;
+                        if !multi_def_vregs.contains(&source)
+                            && !multi_def_vregs.contains(&destination)
+                            && use_counts.get(destination.0).copied() == Some(1)
+                            && !origin_index.has_other(inst.id, destination)
                         {
-                            mm_defs.insert(dst.0, (src, vec![i_idx]));
+                            mm_defs.insert(destination.0, (source, vec![i_idx]));
                         }
                     }
                     SelectedInstructionKind::CopyI64 | SelectedInstructionKind::ZeroExtendU32
                         if inst.operands.len() == 2
                             && inst.implicit_defs.is_empty()
-                            && inst.operands.iter().all(|o| o.tied_to.is_none()) =>
+                            && inst
+                                .operands
+                                .iter()
+                                .all(|operand| operand.tied_to.is_none()) =>
                     {
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        if !multi_def_vregs.contains(&dst)
-                            && use_counts.get(dst.0).copied() == Some(1)
-                            && !origin_index.has_other(inst.id, dst)
-                            && let Some((vec_src, chain)) = mm_defs.get(src.0)
+                        let source = inst.operands[0].virtual_register;
+                        let destination = inst.operands[1].virtual_register;
+                        if !multi_def_vregs.contains(&destination)
+                            && use_counts.get(destination.0).copied() == Some(1)
+                            && !origin_index.has_other(inst.id, destination)
+                            && let Some((vec_src, chain)) = mm_defs.get(source.0)
                         {
                             let vec_src = *vec_src;
                             let mut next_chain = chain.clone();
                             next_chain.push(i_idx);
-                            mm_defs.insert(dst.0, (vec_src, next_chain));
+                            mm_defs.insert(destination.0, (vec_src, next_chain));
                         }
                     }
                     SelectedInstructionKind::BitwiseOrI64
@@ -140,11 +152,13 @@ pub(super) fn fuse_movemask_bitwise_ops(
                         if inst.operands.len() == 3 =>
                     {
                         let vec_op = if inst.kind == SelectedInstructionKind::BitwiseOrI64 {
-                            or_pair
-                                .map(|(k, r)| (SelectedInstructionKind::PackedBitOrU8x16Reg, k, r))
+                            or_pair.map(|(key, row)| {
+                                (SelectedInstructionKind::PackedBitOrU8x16Reg, key, row)
+                            })
                         } else {
-                            and_pair
-                                .map(|(k, r)| (SelectedInstructionKind::PackedBitAndU8x16Reg, k, r))
+                            and_pair.map(|(key, row)| {
+                                (SelectedInstructionKind::PackedBitAndU8x16Reg, key, row)
+                            })
                         };
                         let Some((vec_kind, vec_key, vec_row)) = vec_op else {
                             continue;
@@ -156,11 +170,11 @@ pub(super) fn fuse_movemask_bitwise_ops(
                             let Some(live_on_entry) = flags_live_on_entry.as_deref() else {
                                 continue;
                             };
-                            if inst.implicit_defs.iter().any(|u| !units.contains(u)) {
+                            if inst.implicit_defs.iter().any(|unit| !units.contains(unit)) {
                                 continue;
                             }
                             let touches_flags = |list: &[register_model::RegisterUnitId]| {
-                                list.iter().any(|u| units.contains(u))
+                                list.iter().any(|unit| units.contains(unit))
                             };
                             let mut flags_dead = false;
                             let mut flags_read = false;
@@ -195,28 +209,37 @@ pub(super) fn fuse_movemask_bitwise_ops(
                         }
                         let lhs = inst.operands[0].virtual_register;
                         let rhs = inst.operands[1].virtual_register;
-                        let dst = inst.operands[2].virtual_register;
+                        let destination = inst.operands[2].virtual_register;
                         if lhs == rhs {
                             continue;
                         }
                         if let (Some((va, chain_a)), Some((vb, chain_b))) =
                             (mm_defs.get(lhs.0), mm_defs.get(rhs.0))
-                            && chain_a.iter().all(|&idx| !deleted.contains(idx as u32))
-                            && chain_b.iter().all(|&idx| !deleted.contains(idx as u32))
+                            && chain_a
+                                .iter()
+                                .all(|&inst_index| !deleted.contains(inst_index as u32))
+                            && chain_b
+                                .iter()
+                                .all(|&inst_index| !deleted.contains(inst_index as u32))
                         {
                             let mut prov_ok = true;
                             let mut merged_prov = inst.provenance.clone();
-                            for &idx in chain_a.iter().chain(chain_b.iter()) {
-                                let src_prov = &block.instructions[idx].provenance;
+                            for &inst_index in chain_a.iter().chain(chain_b.iter()) {
+                                let src_prov = &block.instructions[inst_index].provenance;
                                 if !src_prov.work.is_empty()
-                                    && (idx + 1..i_idx).any(|k| {
-                                        !chain_a.contains(&k)
-                                            && !chain_b.contains(&k)
-                                            && (block.instructions[k]
+                                    && (inst_index + 1..i_idx).any(|between_index| {
+                                        !chain_a.contains(&between_index)
+                                            && !chain_b.contains(&between_index)
+                                            && (block.instructions[between_index]
                                                 .provenance
                                                 .has_any_obligations()
-                                                || block.instructions[k].kind.is_call_or_barrier()
-                                                || block.instructions[k].kind.effect().may_trap)
+                                                || block.instructions[between_index]
+                                                    .kind
+                                                    .is_call_or_barrier()
+                                                || block.instructions[between_index]
+                                                    .kind
+                                                    .effect()
+                                                    .may_trap)
                                     })
                                 {
                                     prov_ok = false;
@@ -228,13 +251,21 @@ pub(super) fn fuse_movemask_bitwise_ops(
                                 continue;
                             }
                             let mut merged_del = Vec::with_capacity(chain_a.len() + chain_b.len());
-                            for &idx in chain_a.iter().chain(chain_b.iter()) {
-                                deleted.insert(idx as u32);
-                                merged_del.push(idx);
+                            for &inst_index in chain_a.iter().chain(chain_b.iter()) {
+                                deleted.insert(inst_index as u32);
+                                merged_del.push(inst_index);
                             }
                             fused_at.insert(
                                 i_idx,
-                                (merged_del, vec_kind, vec_key, vec_row, *va, *vb, dst),
+                                (
+                                    merged_del,
+                                    vec_kind,
+                                    vec_key,
+                                    vec_row,
+                                    *va,
+                                    *vb,
+                                    destination,
+                                ),
                             );
                         }
                     }
@@ -255,7 +286,7 @@ pub(super) fn fuse_movemask_bitwise_ops(
                     deleted_provs.push((i_idx, inst.provenance));
                     continue;
                 }
-                if let Some((del_idxs, vec_kind, vec_key, vec_row, va, vb, dst)) =
+                if let Some((del_idxs, vec_kind, vec_key, vec_row, va, vb, destination)) =
                     fused_at.get(&i_idx)
                 {
                     let comb_id = SelectedInstructionId(next_inst_id);
@@ -285,11 +316,12 @@ pub(super) fn fuse_movemask_bitwise_ops(
                     });
                     let mut merged_prov = inst.provenance;
                     for &d_idx in del_idxs {
-                        if let Ok(pos) = deleted_provs.binary_search_by_key(&d_idx, |&(idx, _)| idx)
+                        if let Ok(found_index) = deleted_provs
+                            .binary_search_by_key(&d_idx, |&(entry_index, _)| entry_index)
                         {
                             cleanup::merge_provenance_into(
                                 &mut merged_prov,
-                                deleted_provs[pos].1.clone(),
+                                deleted_provs[found_index].1.clone(),
                             );
                         }
                     }
@@ -297,7 +329,7 @@ pub(super) fn fuse_movemask_bitwise_ops(
                         id: inst.id,
                         kind: SelectedInstructionKind::PackedMovemaskU8x16Reg,
                         constraint: mm_key,
-                        operands: make_operands(mm_row, &[comb_vreg, *dst]).into(),
+                        operands: make_operands(mm_row, &[comb_vreg, *destination]).into(),
                         implicit_uses: (mm_row.implicit_uses.as_slice()).into(),
                         implicit_defs: (mm_row.implicit_defs.as_slice()).into(),
                         clobbers: (mm_row.clobbers.as_slice()).into(),

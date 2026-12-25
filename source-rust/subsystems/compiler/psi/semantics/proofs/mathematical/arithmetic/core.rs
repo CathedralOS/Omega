@@ -26,30 +26,30 @@ pub(super) fn emit_core(
     let nat_add = push_def(
         arena,
         declarations,
-        |b| {
-            let n = b.c0(nat);
-            let nn = b.arrow(n, n);
-            b.arrow(n, nn)
+        |builder| {
+            let nat_type = builder.c0(nat);
+            let nn = builder.arrow(nat_type, nat_type);
+            builder.arrow(nat_type, nn)
         },
-        |b| {
-            let n = b.c0(nat);
-            let rec = b.c_level(nat_rec, 0);
-            let motive = b.lam("_", n, |b| b.arrow(n, n));
-            let z_case = b.lam("y", n, |b| b.var("y"));
-            let s_case = b.lam("_a", n, |b| {
-                let ih_ty = b.arrow(n, n);
-                b.lam("ih", ih_ty, |b| {
-                    b.lam("y", n, |b| {
-                        let ih = b.var("ih");
-                        let y = b.var("y");
-                        let rest = b.apps(ih, &[y]);
-                        b.app1(nat_succ, rest)
+        |builder| {
+            let nat_type = builder.c0(nat);
+            let rec = builder.c_level(nat_rec, 0);
+            let motive = builder.lam("_", nat_type, |builder| builder.arrow(nat_type, nat_type));
+            let z_case = builder.lam("y", nat_type, |builder| builder.var("y"));
+            let s_case = builder.lam("_a", nat_type, |builder| {
+                let ih_ty = builder.arrow(nat_type, nat_type);
+                builder.lam("ih", ih_ty, |builder| {
+                    builder.lam("y", nat_type, |builder| {
+                        let ih = builder.var("ih");
+                        let right_term = builder.var("y");
+                        let rest = builder.apps(ih, &[right_term]);
+                        builder.app1(nat_succ, rest)
                     })
                 })
             });
-            b.lam("x", n, |b| {
-                let x = b.var("x");
-                b.apps(rec, &[motive, z_case, s_case, x])
+            builder.lam("x", nat_type, |builder| {
+                let value_term = builder.var("x");
+                builder.apps(rec, &[motive, z_case, s_case, value_term])
             })
         },
     )?;
@@ -60,25 +60,25 @@ pub(super) fn emit_core(
     let nat_double = push_def(
         arena,
         declarations,
-        |b| {
-            let n = b.c0(nat);
-            b.arrow(n, n)
+        |builder| {
+            let nat_type = builder.c0(nat);
+            builder.arrow(nat_type, nat_type)
         },
-        |b| {
-            let n = b.c0(nat);
-            let rec = b.c_level(nat_rec, 0);
-            let motive = b.lam("_", n, |_| n);
-            let z_case = b.c0(nat_zero);
-            let s_case = b.lam("_a", n, |b| {
-                b.lam("ih", n, |b| {
-                    let ih = b.var("ih");
-                    let s1 = b.app1(nat_succ, ih);
-                    b.app1(nat_succ, s1)
+        |builder| {
+            let nat_type = builder.c0(nat);
+            let rec = builder.c_level(nat_rec, 0);
+            let motive = builder.lam("_", nat_type, |_| nat_type);
+            let z_case = builder.c0(nat_zero);
+            let s_case = builder.lam("_a", nat_type, |builder| {
+                builder.lam("ih", nat_type, |builder| {
+                    let ih = builder.var("ih");
+                    let s1 = builder.app1(nat_succ, ih);
+                    builder.app1(nat_succ, s1)
                 })
             });
-            b.lam("x", n, |b| {
-                let x = b.var("x");
-                b.apps(rec, &[motive, z_case, s_case, x])
+            builder.lam("x", nat_type, |builder| {
+                let value_term = builder.var("x");
+                builder.apps(rec, &[motive, z_case, s_case, value_term])
             })
         },
     )?;
@@ -89,30 +89,30 @@ pub(super) fn emit_core(
     let nat_mul = push_def(
         arena,
         declarations,
-        |b| {
-            let n = b.c0(nat);
-            let nn = b.arrow(n, n);
-            b.arrow(n, nn)
+        |builder| {
+            let nat_type = builder.c0(nat);
+            let nn = builder.arrow(nat_type, nat_type);
+            builder.arrow(nat_type, nn)
         },
-        |b| {
-            let n = b.c0(nat);
-            let rec = b.c_level(nat_rec, 0);
-            let motive = b.lam("_", n, |b| b.arrow(n, n));
-            let z_case = b.lam("_y", n, |b| b.c0(nat_zero));
-            let s_case = b.lam("_a", n, |b| {
-                let ih_ty = b.arrow(n, n);
-                b.lam("ih", ih_ty, |b| {
-                    b.lam("y", n, |b| {
-                        let ih = b.var("ih");
-                        let y = b.var("y");
-                        let rest = b.apps(ih, &[y]);
-                        b.app2(nat_add, y, rest)
+        |builder| {
+            let nat_type = builder.c0(nat);
+            let rec = builder.c_level(nat_rec, 0);
+            let motive = builder.lam("_", nat_type, |builder| builder.arrow(nat_type, nat_type));
+            let z_case = builder.lam("_y", nat_type, |builder| builder.c0(nat_zero));
+            let s_case = builder.lam("_a", nat_type, |builder| {
+                let ih_ty = builder.arrow(nat_type, nat_type);
+                builder.lam("ih", ih_ty, |builder| {
+                    builder.lam("y", nat_type, |builder| {
+                        let ih = builder.var("ih");
+                        let right_term = builder.var("y");
+                        let rest = builder.apps(ih, &[right_term]);
+                        builder.app2(nat_add, right_term, rest)
                     })
                 })
             });
-            b.lam("x", n, |b| {
-                let x = b.var("x");
-                b.apps(rec, &[motive, z_case, s_case, x])
+            builder.lam("x", nat_type, |builder| {
+                let value_term = builder.var("x");
+                builder.apps(rec, &[motive, z_case, s_case, value_term])
             })
         },
     )?;
@@ -121,39 +121,39 @@ pub(super) fn emit_core(
     let int_zero = push_def(
         arena,
         declarations,
-        |b| b.c0(int),
-        |b| {
-            let z = b.c0(nat_zero);
-            b.app1(int_nonneg, z)
+        |builder| builder.c0(int),
+        |builder| {
+            let nat_zero_term = builder.c0(nat_zero);
+            builder.app1(int_nonneg, nat_zero_term)
         },
     )?;
     let int_one = push_def(
         arena,
         declarations,
-        |b| b.c0(int),
-        |b| {
-            let z = b.c0(nat_zero);
-            let one = b.app1(nat_succ, z);
-            b.app1(int_nonneg, one)
+        |builder| builder.c0(int),
+        |builder| {
+            let nat_zero_term = builder.c0(nat_zero);
+            let one = builder.app1(nat_succ, nat_zero_term);
+            builder.app1(int_nonneg, one)
         },
     )?;
     let int_neg_one = push_def(
         arena,
         declarations,
-        |b| b.c0(int),
-        |b| {
-            let z = b.c0(nat_zero);
-            b.app1(int_negsucc, z)
+        |builder| builder.c0(int),
+        |builder| {
+            let nat_zero_term = builder.c0(nat_zero);
+            builder.app1(int_negsucc, nat_zero_term)
         },
     )?;
     let int_neg_two = push_def(
         arena,
         declarations,
-        |b| b.c0(int),
-        |b| {
-            let z = b.c0(nat_zero);
-            let one = b.app1(nat_succ, z);
-            b.app1(int_negsucc, one)
+        |builder| builder.c0(int),
+        |builder| {
+            let nat_zero_term = builder.c0(nat_zero);
+            let one = builder.app1(nat_succ, nat_zero_term);
+            builder.app1(int_negsucc, one)
         },
     )?;
 
@@ -164,36 +164,36 @@ pub(super) fn emit_core(
     let int_succ = push_def(
         arena,
         declarations,
-        |b| {
-            let i = b.c0(int);
-            b.arrow(i, i)
+        |builder| {
+            let int_type = builder.c0(int);
+            builder.arrow(int_type, int_type)
         },
-        |b| {
-            let n = b.c0(nat);
-            let i = b.c0(int);
-            let irec = b.c_level(int_rec, 0);
-            let nrec = b.c_level(nat_rec, 0);
-            let imotive = b.lam("_", i, |_| i);
-            let nonneg_case = b.lam("k", n, |b| {
-                let k = b.var("k");
-                let sk = b.app1(nat_succ, k);
-                b.app1(int_nonneg, sk)
+        |builder| {
+            let nat_type = builder.c0(nat);
+            let int_type = builder.c0(int);
+            let irec = builder.c_level(int_rec, 0);
+            let nrec = builder.c_level(nat_rec, 0);
+            let imotive = builder.lam("_", int_type, |_| int_type);
+            let nonneg_case = builder.lam("k", nat_type, |builder| {
+                let step_nat = builder.var("k");
+                let sk = builder.app1(nat_succ, step_nat);
+                builder.app1(int_nonneg, sk)
             });
-            let negsucc_case = b.lam("k", n, |b| {
-                let k = b.var("k");
-                let nmotive = b.lam("_", n, |_| i);
-                let z = b.c0(int_zero);
-                let s = b.lam("m", n, |b| {
-                    b.lam("_ih", i, |b| {
-                        let m = b.var("m");
-                        b.app1(int_negsucc, m)
+            let negsucc_case = builder.lam("k", nat_type, |builder| {
+                let step_nat = builder.var("k");
+                let nmotive = builder.lam("_", nat_type, |_| int_type);
+                let int_zero_term = builder.c0(int_zero);
+                let succ_case = builder.lam("m", nat_type, |builder| {
+                    builder.lam("_ih", int_type, |builder| {
+                        let magnitude = builder.var("m");
+                        builder.app1(int_negsucc, magnitude)
                     })
                 });
-                b.apps(nrec, &[nmotive, z, s, k])
+                builder.apps(nrec, &[nmotive, int_zero_term, succ_case, step_nat])
             });
-            b.lam("x", i, |b| {
-                let x = b.var("x");
-                b.apps(irec, &[imotive, nonneg_case, negsucc_case, x])
+            builder.lam("x", int_type, |builder| {
+                let value_term = builder.var("x");
+                builder.apps(irec, &[imotive, nonneg_case, negsucc_case, value_term])
             })
         },
     )?;
@@ -205,36 +205,36 @@ pub(super) fn emit_core(
     let int_pred = push_def(
         arena,
         declarations,
-        |b| {
-            let i = b.c0(int);
-            b.arrow(i, i)
+        |builder| {
+            let int_type = builder.c0(int);
+            builder.arrow(int_type, int_type)
         },
-        |b| {
-            let n = b.c0(nat);
-            let i = b.c0(int);
-            let irec = b.c_level(int_rec, 0);
-            let nrec = b.c_level(nat_rec, 0);
-            let imotive = b.lam("_", i, |_| i);
-            let nonneg_case = b.lam("k", n, |b| {
-                let k = b.var("k");
-                let nmotive = b.lam("_", n, |_| i);
-                let z = b.c0(int_neg_one);
-                let s = b.lam("m", n, |b| {
-                    b.lam("_ih", i, |b| {
-                        let m = b.var("m");
-                        b.app1(int_nonneg, m)
+        |builder| {
+            let nat_type = builder.c0(nat);
+            let int_type = builder.c0(int);
+            let irec = builder.c_level(int_rec, 0);
+            let nrec = builder.c_level(nat_rec, 0);
+            let imotive = builder.lam("_", int_type, |_| int_type);
+            let nonneg_case = builder.lam("k", nat_type, |builder| {
+                let step_nat = builder.var("k");
+                let nmotive = builder.lam("_", nat_type, |_| int_type);
+                let neg_one_term = builder.c0(int_neg_one);
+                let succ_case = builder.lam("m", nat_type, |builder| {
+                    builder.lam("_ih", int_type, |builder| {
+                        let magnitude = builder.var("m");
+                        builder.app1(int_nonneg, magnitude)
                     })
                 });
-                b.apps(nrec, &[nmotive, z, s, k])
+                builder.apps(nrec, &[nmotive, neg_one_term, succ_case, step_nat])
             });
-            let negsucc_case = b.lam("k", n, |b| {
-                let k = b.var("k");
-                let sk = b.app1(nat_succ, k);
-                b.app1(int_negsucc, sk)
+            let negsucc_case = builder.lam("k", nat_type, |builder| {
+                let step_nat = builder.var("k");
+                let sk = builder.app1(nat_succ, step_nat);
+                builder.app1(int_negsucc, sk)
             });
-            b.lam("x", i, |b| {
-                let x = b.var("x");
-                b.apps(irec, &[imotive, nonneg_case, negsucc_case, x])
+            builder.lam("x", int_type, |builder| {
+                let value_term = builder.var("x");
+                builder.apps(irec, &[imotive, nonneg_case, negsucc_case, value_term])
             })
         },
     )?;
@@ -246,36 +246,36 @@ pub(super) fn emit_core(
     let int_neg = push_def(
         arena,
         declarations,
-        |b| {
-            let i = b.c0(int);
-            b.arrow(i, i)
+        |builder| {
+            let int_type = builder.c0(int);
+            builder.arrow(int_type, int_type)
         },
-        |b| {
-            let n = b.c0(nat);
-            let i = b.c0(int);
-            let irec = b.c_level(int_rec, 0);
-            let nrec = b.c_level(nat_rec, 0);
-            let imotive = b.lam("_", i, |_| i);
-            let nonneg_case = b.lam("k", n, |b| {
-                let k = b.var("k");
-                let nmotive = b.lam("_", n, |_| i);
-                let z = b.c0(int_zero);
-                let s = b.lam("m", n, |b| {
-                    b.lam("_ih", i, |b| {
-                        let m = b.var("m");
-                        b.app1(int_negsucc, m)
+        |builder| {
+            let nat_type = builder.c0(nat);
+            let int_type = builder.c0(int);
+            let irec = builder.c_level(int_rec, 0);
+            let nrec = builder.c_level(nat_rec, 0);
+            let imotive = builder.lam("_", int_type, |_| int_type);
+            let nonneg_case = builder.lam("k", nat_type, |builder| {
+                let step_nat = builder.var("k");
+                let nmotive = builder.lam("_", nat_type, |_| int_type);
+                let int_zero_term = builder.c0(int_zero);
+                let succ_case = builder.lam("m", nat_type, |builder| {
+                    builder.lam("_ih", int_type, |builder| {
+                        let magnitude = builder.var("m");
+                        builder.app1(int_negsucc, magnitude)
                     })
                 });
-                b.apps(nrec, &[nmotive, z, s, k])
+                builder.apps(nrec, &[nmotive, int_zero_term, succ_case, step_nat])
             });
-            let negsucc_case = b.lam("k", n, |b| {
-                let k = b.var("k");
-                let sk = b.app1(nat_succ, k);
-                b.app1(int_nonneg, sk)
+            let negsucc_case = builder.lam("k", nat_type, |builder| {
+                let step_nat = builder.var("k");
+                let sk = builder.app1(nat_succ, step_nat);
+                builder.app1(int_nonneg, sk)
             });
-            b.lam("x", i, |b| {
-                let x = b.var("x");
-                b.apps(irec, &[imotive, nonneg_case, negsucc_case, x])
+            builder.lam("x", int_type, |builder| {
+                let value_term = builder.var("x");
+                builder.apps(irec, &[imotive, nonneg_case, negsucc_case, value_term])
             })
         },
     )?;
@@ -286,28 +286,28 @@ pub(super) fn emit_core(
     let int_add_nat = push_def(
         arena,
         declarations,
-        |b| {
-            let i = b.c0(int);
-            let n = b.c0(nat);
-            let ni = b.arrow(n, i);
-            b.arrow(i, ni)
+        |builder| {
+            let int_type = builder.c0(int);
+            let nat_type = builder.c0(nat);
+            let ni = builder.arrow(nat_type, int_type);
+            builder.arrow(int_type, ni)
         },
-        |b| {
-            let i = b.c0(int);
-            let n = b.c0(nat);
-            let nrec = b.c_level(nat_rec, 0);
-            b.lam("a", i, |b| {
-                b.lam("k", n, |b| {
-                    let a = b.var("a");
-                    let k = b.var("k");
-                    let motive = b.lam("_", n, |_| i);
-                    let s = b.lam("_m", n, |b| {
-                        b.lam("ih", i, |b| {
-                            let ih = b.var("ih");
-                            b.app1(int_succ, ih)
+        |builder| {
+            let int_type = builder.c0(int);
+            let nat_type = builder.c0(nat);
+            let nrec = builder.c_level(nat_rec, 0);
+            builder.lam("a", int_type, |builder| {
+                builder.lam("k", nat_type, |builder| {
+                    let left_term = builder.var("a");
+                    let step_nat = builder.var("k");
+                    let motive = builder.lam("_", nat_type, |_| int_type);
+                    let succ_case = builder.lam("_m", nat_type, |builder| {
+                        builder.lam("ih", int_type, |builder| {
+                            let ih = builder.var("ih");
+                            builder.app1(int_succ, ih)
                         })
                     });
-                    b.apps(nrec, &[motive, a, s, k])
+                    builder.apps(nrec, &[motive, left_term, succ_case, step_nat])
                 })
             })
         },
@@ -319,28 +319,28 @@ pub(super) fn emit_core(
     let int_sub_nat = push_def(
         arena,
         declarations,
-        |b| {
-            let i = b.c0(int);
-            let n = b.c0(nat);
-            let ni = b.arrow(n, i);
-            b.arrow(i, ni)
+        |builder| {
+            let int_type = builder.c0(int);
+            let nat_type = builder.c0(nat);
+            let ni = builder.arrow(nat_type, int_type);
+            builder.arrow(int_type, ni)
         },
-        |b| {
-            let i = b.c0(int);
-            let n = b.c0(nat);
-            let nrec = b.c_level(nat_rec, 0);
-            b.lam("a", i, |b| {
-                b.lam("k", n, |b| {
-                    let a = b.var("a");
-                    let k = b.var("k");
-                    let motive = b.lam("_", n, |_| i);
-                    let s = b.lam("_m", n, |b| {
-                        b.lam("ih", i, |b| {
-                            let ih = b.var("ih");
-                            b.app1(int_pred, ih)
+        |builder| {
+            let int_type = builder.c0(int);
+            let nat_type = builder.c0(nat);
+            let nrec = builder.c_level(nat_rec, 0);
+            builder.lam("a", int_type, |builder| {
+                builder.lam("k", nat_type, |builder| {
+                    let left_term = builder.var("a");
+                    let step_nat = builder.var("k");
+                    let motive = builder.lam("_", nat_type, |_| int_type);
+                    let succ_case = builder.lam("_m", nat_type, |builder| {
+                        builder.lam("ih", int_type, |builder| {
+                            let ih = builder.var("ih");
+                            builder.app1(int_pred, ih)
                         })
                     });
-                    b.apps(nrec, &[motive, a, s, k])
+                    builder.apps(nrec, &[motive, left_term, succ_case, step_nat])
                 })
             })
         },
@@ -352,31 +352,31 @@ pub(super) fn emit_core(
     let int_add = push_def(
         arena,
         declarations,
-        |b| {
-            let i = b.c0(int);
-            let ii = b.arrow(i, i);
-            b.arrow(i, ii)
+        |builder| {
+            let int_type = builder.c0(int);
+            let ii = builder.arrow(int_type, int_type);
+            builder.arrow(int_type, ii)
         },
-        |b| {
-            let i = b.c0(int);
-            let n = b.c0(nat);
-            let irec = b.c_level(int_rec, 0);
-            b.lam("a", i, |b| {
-                b.lam("y", i, |b| {
-                    let y = b.var("y");
-                    let motive = b.lam("_", i, |_| i);
-                    let nonneg = b.lam("k", n, |b| {
-                        let a = b.var("a");
-                        let k = b.var("k");
-                        b.app2(int_add_nat, a, k)
+        |builder| {
+            let int_type = builder.c0(int);
+            let nat_type = builder.c0(nat);
+            let irec = builder.c_level(int_rec, 0);
+            builder.lam("a", int_type, |builder| {
+                builder.lam("y", int_type, |builder| {
+                    let right_term = builder.var("y");
+                    let motive = builder.lam("_", int_type, |_| int_type);
+                    let nonneg = builder.lam("k", nat_type, |builder| {
+                        let left_term = builder.var("a");
+                        let step_nat = builder.var("k");
+                        builder.app2(int_add_nat, left_term, step_nat)
                     });
-                    let negsucc = b.lam("k", n, |b| {
-                        let a = b.var("a");
-                        let k = b.var("k");
-                        let sub = b.app2(int_sub_nat, a, k);
-                        b.app1(int_pred, sub)
+                    let negsucc = builder.lam("k", nat_type, |builder| {
+                        let left_term = builder.var("a");
+                        let step_nat = builder.var("k");
+                        let sub = builder.app2(int_sub_nat, left_term, step_nat);
+                        builder.app1(int_pred, sub)
                     });
-                    b.apps(irec, &[motive, nonneg, negsucc, y])
+                    builder.apps(irec, &[motive, nonneg, negsucc, right_term])
                 })
             })
         },
@@ -386,19 +386,19 @@ pub(super) fn emit_core(
     let int_sub = push_def(
         arena,
         declarations,
-        |b| {
-            let i = b.c0(int);
-            let ii = b.arrow(i, i);
-            b.arrow(i, ii)
+        |builder| {
+            let int_type = builder.c0(int);
+            let ii = builder.arrow(int_type, int_type);
+            builder.arrow(int_type, ii)
         },
-        |b| {
-            let i = b.c0(int);
-            b.lam("a", i, |b| {
-                b.lam("y", i, |b| {
-                    let a = b.var("a");
-                    let y = b.var("y");
-                    let ny = b.app1(int_neg, y);
-                    b.app2(int_add, a, ny)
+        |builder| {
+            let int_type = builder.c0(int);
+            builder.lam("a", int_type, |builder| {
+                builder.lam("y", int_type, |builder| {
+                    let left_term = builder.var("a");
+                    let right_term = builder.var("y");
+                    let ny = builder.app1(int_neg, right_term);
+                    builder.app2(int_add, left_term, ny)
                 })
             })
         },
@@ -410,29 +410,29 @@ pub(super) fn emit_core(
     let int_mul_nat = push_def(
         arena,
         declarations,
-        |b| {
-            let i = b.c0(int);
-            let n = b.c0(nat);
-            let ni = b.arrow(n, i);
-            b.arrow(i, ni)
+        |builder| {
+            let int_type = builder.c0(int);
+            let nat_type = builder.c0(nat);
+            let ni = builder.arrow(nat_type, int_type);
+            builder.arrow(int_type, ni)
         },
-        |b| {
-            let i = b.c0(int);
-            let n = b.c0(nat);
-            let nrec = b.c_level(nat_rec, 0);
-            b.lam("a", i, |b| {
-                b.lam("k", n, |b| {
-                    let k = b.var("k");
-                    let motive = b.lam("_", n, |_| i);
-                    let z = b.c0(int_zero);
-                    let s = b.lam("_m", n, |b| {
-                        b.lam("ih", i, |b| {
-                            let ih = b.var("ih");
-                            let a = b.var("a");
-                            b.app2(int_add, ih, a)
+        |builder| {
+            let int_type = builder.c0(int);
+            let nat_type = builder.c0(nat);
+            let nrec = builder.c_level(nat_rec, 0);
+            builder.lam("a", int_type, |builder| {
+                builder.lam("k", nat_type, |builder| {
+                    let step_nat = builder.var("k");
+                    let motive = builder.lam("_", nat_type, |_| int_type);
+                    let int_zero_term = builder.c0(int_zero);
+                    let succ_case = builder.lam("_m", nat_type, |builder| {
+                        builder.lam("ih", int_type, |builder| {
+                            let ih = builder.var("ih");
+                            let left_term = builder.var("a");
+                            builder.app2(int_add, ih, left_term)
                         })
                     });
-                    b.apps(nrec, &[motive, z, s, k])
+                    builder.apps(nrec, &[motive, int_zero_term, succ_case, step_nat])
                 })
             })
         },
@@ -444,32 +444,32 @@ pub(super) fn emit_core(
     let int_mul = push_def(
         arena,
         declarations,
-        |b| {
-            let i = b.c0(int);
-            let ii = b.arrow(i, i);
-            b.arrow(i, ii)
+        |builder| {
+            let int_type = builder.c0(int);
+            let ii = builder.arrow(int_type, int_type);
+            builder.arrow(int_type, ii)
         },
-        |b| {
-            let i = b.c0(int);
-            let n = b.c0(nat);
-            let irec = b.c_level(int_rec, 0);
-            b.lam("a", i, |b| {
-                b.lam("y", i, |b| {
-                    let y = b.var("y");
-                    let motive = b.lam("_", i, |_| i);
-                    let nonneg = b.lam("k", n, |b| {
-                        let a = b.var("a");
-                        let k = b.var("k");
-                        b.app2(int_mul_nat, a, k)
+        |builder| {
+            let int_type = builder.c0(int);
+            let nat_type = builder.c0(nat);
+            let irec = builder.c_level(int_rec, 0);
+            builder.lam("a", int_type, |builder| {
+                builder.lam("y", int_type, |builder| {
+                    let right_term = builder.var("y");
+                    let motive = builder.lam("_", int_type, |_| int_type);
+                    let nonneg = builder.lam("k", nat_type, |builder| {
+                        let left_term = builder.var("a");
+                        let step_nat = builder.var("k");
+                        builder.app2(int_mul_nat, left_term, step_nat)
                     });
-                    let negsucc = b.lam("k", n, |b| {
-                        let a = b.var("a");
-                        let k = b.var("k");
-                        let m = b.app2(int_mul_nat, a, k);
-                        let sum = b.app2(int_add, m, a);
-                        b.app1(int_neg, sum)
+                    let negsucc = builder.lam("k", nat_type, |builder| {
+                        let left_term = builder.var("a");
+                        let step_nat = builder.var("k");
+                        let mul_term = builder.app2(int_mul_nat, left_term, step_nat);
+                        let sum = builder.app2(int_add, mul_term, left_term);
+                        builder.app1(int_neg, sum)
                     });
-                    b.apps(irec, &[motive, nonneg, negsucc, y])
+                    builder.apps(irec, &[motive, nonneg, negsucc, right_term])
                 })
             })
         },
@@ -483,29 +483,29 @@ pub(super) fn emit_core(
     let int_double = push_def(
         arena,
         declarations,
-        |b| {
-            let i = b.c0(int);
-            b.arrow(i, i)
+        |builder| {
+            let int_type = builder.c0(int);
+            builder.arrow(int_type, int_type)
         },
-        |b| {
-            let i = b.c0(int);
-            let n = b.c0(nat);
-            let irec = b.c_level(int_rec, 0);
-            let motive = b.lam("_", i, |_| i);
-            let nonneg = b.lam("k", n, |b| {
-                let k = b.var("k");
-                let dk = b.app1(nat_double, k);
-                b.app1(int_nonneg, dk)
+        |builder| {
+            let int_type = builder.c0(int);
+            let nat_type = builder.c0(nat);
+            let irec = builder.c_level(int_rec, 0);
+            let motive = builder.lam("_", int_type, |_| int_type);
+            let nonneg = builder.lam("k", nat_type, |builder| {
+                let step_nat = builder.var("k");
+                let dk = builder.app1(nat_double, step_nat);
+                builder.app1(int_nonneg, dk)
             });
-            let negsucc = b.lam("k", n, |b| {
-                let k = b.var("k");
-                let dk = b.app1(nat_double, k);
-                let sdk = b.app1(nat_succ, dk);
-                b.app1(int_negsucc, sdk)
+            let negsucc = builder.lam("k", nat_type, |builder| {
+                let step_nat = builder.var("k");
+                let dk = builder.app1(nat_double, step_nat);
+                let sdk = builder.app1(nat_succ, dk);
+                builder.app1(int_negsucc, sdk)
             });
-            b.lam("x", i, |b| {
-                let x = b.var("x");
-                b.apps(irec, &[motive, nonneg, negsucc, x])
+            builder.lam("x", int_type, |builder| {
+                let value_term = builder.var("x");
+                builder.apps(irec, &[motive, nonneg, negsucc, value_term])
             })
         },
     )?;
@@ -516,29 +516,29 @@ pub(super) fn emit_core(
     let int_odd = push_def(
         arena,
         declarations,
-        |b| {
-            let i = b.c0(int);
-            b.arrow(i, i)
+        |builder| {
+            let int_type = builder.c0(int);
+            builder.arrow(int_type, int_type)
         },
-        |b| {
-            let i = b.c0(int);
-            let n = b.c0(nat);
-            let irec = b.c_level(int_rec, 0);
-            let motive = b.lam("_", i, |_| i);
-            let nonneg = b.lam("k", n, |b| {
-                let k = b.var("k");
-                let dk = b.app1(nat_double, k);
-                let sdk = b.app1(nat_succ, dk);
-                b.app1(int_nonneg, sdk)
+        |builder| {
+            let int_type = builder.c0(int);
+            let nat_type = builder.c0(nat);
+            let irec = builder.c_level(int_rec, 0);
+            let motive = builder.lam("_", int_type, |_| int_type);
+            let nonneg = builder.lam("k", nat_type, |builder| {
+                let step_nat = builder.var("k");
+                let dk = builder.app1(nat_double, step_nat);
+                let sdk = builder.app1(nat_succ, dk);
+                builder.app1(int_nonneg, sdk)
             });
-            let negsucc = b.lam("k", n, |b| {
-                let k = b.var("k");
-                let dk = b.app1(nat_double, k);
-                b.app1(int_negsucc, dk)
+            let negsucc = builder.lam("k", nat_type, |builder| {
+                let step_nat = builder.var("k");
+                let dk = builder.app1(nat_double, step_nat);
+                builder.app1(int_negsucc, dk)
             });
-            b.lam("x", i, |b| {
-                let x = b.var("x");
-                b.apps(irec, &[motive, nonneg, negsucc, x])
+            builder.lam("x", int_type, |builder| {
+                let value_term = builder.var("x");
+                builder.apps(irec, &[motive, nonneg, negsucc, value_term])
             })
         },
     )?;
@@ -548,24 +548,24 @@ pub(super) fn emit_core(
     let int_le = push_def(
         arena,
         declarations,
-        |b| {
-            let i = b.c0(int);
-            let t0 = b.type_n(0);
-            let it = b.arrow(i, t0);
-            b.arrow(i, it)
+        |builder| {
+            let int_type = builder.c0(int);
+            let t0 = builder.type_n(0);
+            let it = builder.arrow(int_type, t0);
+            builder.arrow(int_type, it)
         },
-        |b| {
-            let i = b.c0(int);
-            let n = b.c0(nat);
-            b.lam("a", i, |b| {
-                b.lam("y", i, |b| {
-                    b.sigma("k", n, |b| {
-                        let a = b.var("a");
-                        let y = b.var("y");
-                        let k = b.var("k");
-                        let nk = b.app1(int_nonneg, k);
-                        let lhs = b.app2(int_add, a, nk);
-                        b.id(i, lhs, y)
+        |builder| {
+            let int_type = builder.c0(int);
+            let nat_type = builder.c0(nat);
+            builder.lam("a", int_type, |builder| {
+                builder.lam("y", int_type, |builder| {
+                    builder.sigma("k", nat_type, |builder| {
+                        let left_term = builder.var("a");
+                        let right_term = builder.var("y");
+                        let step_nat = builder.var("k");
+                        let nk = builder.app1(int_nonneg, step_nat);
+                        let lhs = builder.app2(int_add, left_term, nk);
+                        builder.id(int_type, lhs, right_term)
                     })
                 })
             })
@@ -577,21 +577,21 @@ pub(super) fn emit_core(
     let int_lt = push_def(
         arena,
         declarations,
-        |b| {
-            let i = b.c0(int);
-            let t0 = b.type_n(0);
-            let it = b.arrow(i, t0);
-            b.arrow(i, it)
+        |builder| {
+            let int_type = builder.c0(int);
+            let t0 = builder.type_n(0);
+            let it = builder.arrow(int_type, t0);
+            builder.arrow(int_type, it)
         },
-        |b| {
-            let i = b.c0(int);
-            b.lam("a", i, |b| {
-                b.lam("y", i, |b| {
-                    let a = b.var("a");
-                    let y = b.var("y");
-                    let one = b.c0(int_one);
-                    let a1 = b.app2(int_add, a, one);
-                    b.app2(int_le, a1, y)
+        |builder| {
+            let int_type = builder.c0(int);
+            builder.lam("a", int_type, |builder| {
+                builder.lam("y", int_type, |builder| {
+                    let left_term = builder.var("a");
+                    let right_term = builder.var("y");
+                    let one = builder.c0(int_one);
+                    let a1 = builder.app2(int_add, left_term, one);
+                    builder.app2(int_le, a1, right_term)
                 })
             })
         },

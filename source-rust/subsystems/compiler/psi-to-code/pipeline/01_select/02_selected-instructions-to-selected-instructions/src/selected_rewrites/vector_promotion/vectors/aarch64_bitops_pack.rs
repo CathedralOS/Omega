@@ -26,10 +26,9 @@ impl Binary {
 fn inst_is_unconstrained(inst: &SelectedInstruction) -> bool {
     inst.implicit_uses.is_empty()
         && inst.implicit_defs.is_empty()
-        && inst
-            .operands
-            .iter()
-            .all(|o| o.fixed_view.is_none() && o.tied_to.is_none() && !o.early_clobber)
+        && inst.operands.iter().all(|operand| {
+            operand.fixed_view.is_none() && operand.tied_to.is_none() && !operand.early_clobber
+        })
 }
 
 fn row_is_clean_packed(row: &RegisterInstructionConstraint, expected_operands: usize) -> bool {
@@ -37,18 +36,18 @@ fn row_is_clean_packed(row: &RegisterInstructionConstraint, expected_operands: u
         && expected_operands >= 2
         && row.implicit_uses.is_empty()
         && row.implicit_defs.is_empty()
-        && row
-            .operands
-            .iter()
-            .all(|o| o.fixed_view.is_none() && o.tied_to.is_none() && !o.early_clobber)
+        && row.operands.iter().all(|operand| {
+            operand.fixed_view.is_none() && operand.tied_to.is_none() && !operand.early_clobber
+        })
         && row.operands[..expected_operands - 1]
             .iter()
-            .all(|o| o.access == RegisterOperandAccess::Use)
+            .all(|operand| operand.access == RegisterOperandAccess::Use)
         && row.operands[expected_operands - 1].access == RegisterOperandAccess::Def
-        && row
-            .operands
-            .first()
-            .is_some_and(|first| row.operands.iter().all(|o| o.class == first.class))
+        && row.operands.first().is_some_and(|first| {
+            row.operands
+                .iter()
+                .all(|operand| operand.class == first.class)
+        })
 }
 
 fn can_transfer_producers(
@@ -163,7 +162,7 @@ pub(super) fn fold_block(
     let mut changed = false;
 
     for index in 0..block.instructions.len() {
-        let (kind, left, right, dst, op_class, track) = {
+        let (kind, left, right, destination, op_class, track) = {
             let inst = &block.instructions[index];
             if !inst_is_unconstrained(inst) {
                 continue;
@@ -179,19 +178,19 @@ pub(super) fn fold_block(
             {
                 continue;
             }
-            let (left, right, dst) = (
+            let (left, right, destination) = (
                 lhs.virtual_register,
                 rhs.virtual_register,
                 result.virtual_register,
             );
-            if multi_def(left) || multi_def(right) || multi_def(dst) {
+            if multi_def(left) || multi_def(right) || multi_def(destination) {
                 continue;
             }
-            let track = uses.get(dst.0) == Some(&1)
+            let track = uses.get(destination.0) == Some(&1)
                 && inst.provenance.edges.is_empty()
                 && !inst.provenance.has_any_obligations()
                 && inst.provenance.work_settles_only_claimed_sites();
-            (inst.kind, left, right, dst, lhs.class, track)
+            (inst.kind, left, right, destination, lhs.class, track)
         };
         let producer = Binary { index, left, right };
         let orders = [(left, right), (right, left)];
@@ -212,22 +211,27 @@ pub(super) fn fold_block(
                 } else {
                     None
                 };
-                if let Some((xor, and, mask, a, b)) = blend
+                if let Some((xor, and, mask, first_value, second_value)) = blend
                     && let Some((key, row)) = bsl_target
                     && row.operands[0].class == op_class
-                    && !origin_index.has_other(block.instructions[index].id, dst)
+                    && !origin_index.has_other(block.instructions[index].id, destination)
                     && clobbers_safe_at(block, index, &row.clobbers)
                     && can_transfer_producers(&block.instructions, &[xor, and], index)
                 {
                     let inst = &mut block.instructions[index];
                     let inst_id = inst.id;
                     inst.kind = K::PackedBitSelectI16x8Reg;
-                    replace_operands(inst, key, row, &[mask, a, b, dst]);
-                    rehomed_origins.push((dst, inst_id, 3));
+                    replace_operands(
+                        inst,
+                        key,
+                        row,
+                        &[mask, first_value, second_value, destination],
+                    );
+                    rehomed_origins.push((destination, inst_id, 3));
                     transfer_producers(&mut block.instructions, &[xor, and], index);
                     changed = true;
                 } else if track {
-                    xors.insert(dst.0, producer);
+                    xors.insert(destination.0, producer);
                     has_tracked_xor = true;
                 }
             }
@@ -235,9 +239,9 @@ pub(super) fn fold_block(
                 let clear = if bic_target.is_some() && has_tracked_xor && has_tracked_ones {
                     orders.into_iter().find_map(|(inverted, value)| {
                         let xor = *xors.get(inverted.0)?;
-                        [xor.left, xor.right].into_iter().find_map(|v| {
-                            ones.get(v.0)?;
-                            Some((xor.index, xor.other(v)?, value))
+                        [xor.left, xor.right].into_iter().find_map(|operand| {
+                            ones.get(operand.0)?;
+                            Some((xor.index, xor.other(operand)?, value))
                         })
                     })
                 } else {
@@ -251,7 +255,7 @@ pub(super) fn fold_block(
                 {
                     let inst = &mut block.instructions[index];
                     inst.kind = K::PackedBitAndNotI16x8Reg;
-                    replace_operands(inst, key, row, &[mask, value, dst]);
+                    replace_operands(inst, key, row, &[mask, value, destination]);
                     transfer_producers(&mut block.instructions, &[xor], index);
                     changed = true;
                     if track
@@ -263,7 +267,7 @@ pub(super) fn fold_block(
                             .work_settles_only_claimed_sites()
                     {
                         andnots.insert(
-                            dst.0,
+                            destination.0,
                             Binary {
                                 index,
                                 left: mask,
@@ -273,13 +277,13 @@ pub(super) fn fold_block(
                         has_tracked_andnot = true;
                     }
                 } else if track && bsl_target.is_some() {
-                    ands.insert(dst.0, producer);
+                    ands.insert(destination.0, producer);
                     has_tracked_and = true;
                 }
             }
             K::PackedBitAndNotI16x8Reg | K::PackedBitAndNotU32x4Reg => {
                 if track && bsl_target.is_some() {
-                    andnots.insert(dst.0, producer);
+                    andnots.insert(destination.0, producer);
                     has_tracked_andnot = true;
                 }
             }
@@ -297,15 +301,15 @@ pub(super) fn fold_block(
                 if let Some((and_idx, andnot_idx, mask, if_true, if_false)) = blend
                     && let Some((key, row)) = bsl_target
                     && row.operands[0].class == op_class
-                    && !origin_index.has_other(block.instructions[index].id, dst)
+                    && !origin_index.has_other(block.instructions[index].id, destination)
                     && clobbers_safe_at(block, index, &row.clobbers)
                     && can_transfer_producers(&block.instructions, &[and_idx, andnot_idx], index)
                 {
                     let inst = &mut block.instructions[index];
                     let inst_id = inst.id;
                     inst.kind = K::PackedBitSelectI16x8Reg;
-                    replace_operands(inst, key, row, &[mask, if_true, if_false, dst]);
-                    rehomed_origins.push((dst, inst_id, 3));
+                    replace_operands(inst, key, row, &[mask, if_true, if_false, destination]);
+                    rehomed_origins.push((destination, inst_id, 3));
                     transfer_producers(&mut block.instructions, &[and_idx, andnot_idx], index);
                     changed = true;
                 }
@@ -316,7 +320,7 @@ pub(super) fn fold_block(
             | K::PackedCmpEqU64x2Reg
                 if left == right && bic_target.is_some() =>
             {
-                ones.insert(dst.0, ());
+                ones.insert(destination.0, ());
                 has_tracked_ones = true;
             }
             _ => {}

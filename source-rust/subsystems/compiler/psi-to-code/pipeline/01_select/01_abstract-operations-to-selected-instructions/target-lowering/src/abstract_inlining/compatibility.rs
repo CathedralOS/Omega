@@ -476,11 +476,11 @@ fn callee_place_multiplicity(
         {
             return Some(param.multiplicity);
         }
-        for op in &block.operations {
-            if let Some((_, res)) = operation_structural_result(op)
-                && res.place == place
+        for operation in &block.operations {
+            if let Some((_, result_info)) = operation_structural_result(operation)
+                && result_info.place == place
             {
-                return Some(res.multiplicity);
+                return Some(result_info.multiplicity);
             }
         }
     }
@@ -803,8 +803,8 @@ pub(super) fn call_site_arguments_compatible(
                 AbstractOperation::EstablishRecord { fields, .. }
                 | AbstractOperation::EstablishCase { fields, .. } => {
                     for field in fields {
-                        if let RecordFieldValue::Structural(src) = &field.value
-                            && let Some((_, arg)) = param_arg_by_place.get(&src.place)
+                        if let RecordFieldValue::Structural(source_arg) = &field.value
+                            && let Some((_, arg)) = param_arg_by_place.get(&source_arg.place)
                             && arg.path.iter().any(|seg| {
                                 matches!(seg, StructuralPathSegment::RuntimeIndex { .. })
                             })
@@ -814,8 +814,8 @@ pub(super) fn call_site_arguments_compatible(
                     }
                 }
                 AbstractOperation::EstablishStructuralArray { elements, .. } => {
-                    for src in elements {
-                        if let Some((_, arg)) = param_arg_by_place.get(&src.place)
+                    for source_arg in elements {
+                        if let Some((_, arg)) = param_arg_by_place.get(&source_arg.place)
                             && arg.path.iter().any(|seg| {
                                 matches!(seg, StructuralPathSegment::RuntimeIndex { .. })
                             })
@@ -939,9 +939,19 @@ pub(super) fn call_site_arguments_compatible(
                         }
                     }
                 }
-                AbstractOperation::PackedIntegerTernary { a, b, c, .. }
-                | AbstractOperation::PackedFloatTernary { a, b, c, .. } => {
-                    for source in [a, b, c] {
+                AbstractOperation::PackedIntegerTernary {
+                    a: first_operand,
+                    b: second_operand,
+                    c: third_operand,
+                    ..
+                }
+                | AbstractOperation::PackedFloatTernary {
+                    a: first_operand,
+                    b: second_operand,
+                    c: third_operand,
+                    ..
+                } => {
+                    for source in [first_operand, second_operand, third_operand] {
                         if let Some((_, arg)) = param_arg_by_place.get(&source.place)
                             && arg.path.iter().any(|seg| {
                                 matches!(seg, StructuralPathSegment::RuntimeIndex { .. })

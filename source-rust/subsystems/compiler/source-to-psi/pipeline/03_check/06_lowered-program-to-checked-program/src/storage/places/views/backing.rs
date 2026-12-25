@@ -103,19 +103,20 @@ impl Backing {
         &'l self,
         other: &'r Self,
     ) -> Option<(&'l Lineage, &'r Lineage)> {
-        let ([a], [b]) = (self.regions.as_slice(), other.regions.as_slice()) else {
+        let ([left_lineage], [right_lineage]) = (self.regions.as_slice(), other.regions.as_slice())
+        else {
             return None;
         };
-        if !a.place_is_exact
-            || !b.place_is_exact
-            || a.place.root != b.place.root
-            || a.origin != b.origin
-            || a.place.segments.contains(&Segment::Referent)
-            || b.place.segments.contains(&Segment::Referent)
+        if !left_lineage.place_is_exact
+            || !right_lineage.place_is_exact
+            || left_lineage.place.root != right_lineage.place.root
+            || left_lineage.origin != right_lineage.origin
+            || left_lineage.place.segments.contains(&Segment::Referent)
+            || right_lineage.place.segments.contains(&Segment::Referent)
         {
             return None;
         }
-        Some((&a.place, &b.place))
+        Some((&left_lineage.place, &right_lineage.place))
     }
 
     /// Two exact addresses in the same storage can differ at a captured
@@ -128,42 +129,43 @@ impl Backing {
         terminal_semantics::plain_affine::IndexSelector,
         terminal_semantics::plain_affine::IndexSelector,
     )> {
-        let ([a], [b]) = (self.regions.as_slice(), other.regions.as_slice()) else {
+        let ([left_lineage], [right_lineage]) = (self.regions.as_slice(), other.regions.as_slice())
+        else {
             return None;
         };
-        if !a.place_is_exact
-            || !b.place_is_exact
-            || a.native_storage
-            || b.native_storage
-            || a.index_can_change_on_reentry
-            || b.index_can_change_on_reentry
-            || a.place.root != b.place.root
+        if !left_lineage.place_is_exact
+            || !right_lineage.place_is_exact
+            || left_lineage.native_storage
+            || right_lineage.native_storage
+            || left_lineage.index_can_change_on_reentry
+            || right_lineage.index_can_change_on_reentry
+            || left_lineage.place.root != right_lineage.place.root
             || self.native_operand.is_some()
             || other.native_operand.is_some()
         {
             return None;
         }
-        let i = a
+        let diff_index = left_lineage
             .place
             .segments
             .iter()
-            .zip(&b.place.segments)
-            .position(|(a, b)| a != b)?;
+            .zip(&right_lineage.place.segments)
+            .position(|(left_segment, right_segment)| left_segment != right_segment)?;
         // A reference or a window before the indices may select different
         // bases at the two captures. Inline fields of one root are stable.
-        if !a.place.segments[..i]
+        if !left_lineage.place.segments[..diff_index]
             .iter()
-            .all(|s| matches!(s, Segment::Field(_) | Segment::FixedIndex(_)))
-            || !a.place.segments[i + 1..]
+            .all(|segment| matches!(segment, Segment::Field(_) | Segment::FixedIndex(_)))
+            || !left_lineage.place.segments[diff_index + 1..]
                 .iter()
-                .chain(&b.place.segments[i + 1..])
-                .all(|s| matches!(s, Segment::Field(_)))
+                .chain(&right_lineage.place.segments[diff_index + 1..])
+                .all(|segment| matches!(segment, Segment::Field(_)))
         {
             return None;
         }
         Some((
-            backing_index_selector(&a.place.segments[i])?,
-            backing_index_selector(&b.place.segments[i])?,
+            backing_index_selector(&left_lineage.place.segments[diff_index])?,
+            backing_index_selector(&right_lineage.place.segments[diff_index])?,
         ))
     }
 
@@ -178,18 +180,19 @@ impl Backing {
         (ValueId, ValueId),
         [Option<terminal_semantics::descriptor_lifetimes::DescriptorPosition>; 2],
     )> {
-        let ([a], [b]) = (self.regions.as_slice(), other.regions.as_slice()) else {
+        let ([left_lineage], [right_lineage]) = (self.regions.as_slice(), other.regions.as_slice())
+        else {
             return None;
         };
-        if a.native_storage
-            || b.native_storage
-            || a.index_can_change_on_reentry
-            || b.index_can_change_on_reentry
-            || a.place.root != b.place.root
+        if left_lineage.native_storage
+            || right_lineage.native_storage
+            || left_lineage.index_can_change_on_reentry
+            || right_lineage.index_can_change_on_reentry
+            || left_lineage.place.root != right_lineage.place.root
             || self.native_operand.is_some()
             || other.native_operand.is_some()
-            || a.place.segments.contains(&Segment::Referent)
-            || b.place.segments.contains(&Segment::Referent)
+            || left_lineage.place.segments.contains(&Segment::Referent)
+            || right_lineage.place.segments.contains(&Segment::Referent)
         {
             return None;
         }
@@ -205,8 +208,8 @@ impl Backing {
                     _ => None,
                 })
         }
-        let left = projection_of(a)?;
-        let right = projection_of(b)?;
+        let left = projection_of(left_lineage)?;
+        let right = projection_of(right_lineage)?;
         let (left_range, right_range) = left.competing_windows(right)?;
         Some((
             left_range,
@@ -954,15 +957,15 @@ impl Backing {
             }
             (
                 Some(DescriptorCallOrigin::Argument {
-                    source: a,
+                    source: parent_source,
                     projection: left,
                 }),
                 Some(DescriptorCallOrigin::Argument {
-                    source: b,
+                    source: child_source,
                     projection: right,
                 }),
             ) => {
-                a == b
+                parent_source == child_source
                     && Self::retains_indices(&parent.place, left)
                     && left.captured_address_is_prefix_of(right)
             }
@@ -1365,15 +1368,15 @@ impl<'a> Storage<'a> {
             (None, None) => true,
             (
                 Some(DescriptorCallOrigin::Argument {
-                    source: a,
+                    source: parent_source,
                     projection: left,
                 }),
                 Some(DescriptorCallOrigin::Argument {
-                    source: b,
+                    source: child_source,
                     projection: right,
                 }),
-            ) if a == b
-                && *a == parent.place.root
+            ) if parent_source == child_source
+                && *parent_source == parent.place.root
                 && !left.indirect
                 && !right.indirect
                 && left.window.is_none()
@@ -1502,14 +1505,14 @@ impl<'a> Storage<'a> {
             }
             (
                 Some(DescriptorCallOrigin::Argument {
-                    source: a,
+                    source: parent_source,
                     projection: left,
                 }),
                 Some(DescriptorCallOrigin::Argument {
-                    source: b,
+                    source: child_source,
                     projection: right,
                 }),
-            ) if a == b
+            ) if parent_source == child_source
                 && !parent.index_can_change_on_reentry
                 && left.captured_address_is_prefix_of(right) =>
             {
@@ -1721,8 +1724,8 @@ impl<'a> Storage<'a> {
                     let formation_place = if formation_machine == self.machine {
                         self.operation(operation, concerns)
                             .ok()
-                            .and_then(|op| op.result.as_structural())
-                            .map_or(descriptor.root, |res| res.place)
+                            .and_then(|lowered_op| lowered_op.result.as_structural())
+                            .map_or(descriptor.root, |result_place| result_place.place)
                     } else {
                         descriptor.root
                     };
@@ -1766,7 +1769,7 @@ impl<'a> Storage<'a> {
                             .operations
                             .iter()
                             .enumerate()
-                            .find_map(|(pos, op)| match &op.kind {
+                            .find_map(|(operation_index, candidate)| match &candidate.kind {
                                 // A local access view (`resident: None`) aliases the guest
                                 // source place's own storage, so writes through it invalidate
                                 // facts on that source. A resident access view (`resident: Some(_)`)
@@ -1776,7 +1779,7 @@ impl<'a> Storage<'a> {
                                 terminal_psi::OperationKind::EstablishAccessReference {
                                     source,
                                     resident: None,
-                                } if op.id == *operation => Some((block.id, pos, source)),
+                                } if candidate.id == *operation => Some((block.id, operation_index, source)),
                                 terminal_psi::OperationKind::CpuSupports { .. } | terminal_psi::OperationKind::ActivateTaskRegister { .. } | terminal_psi::OperationKind::PackedIntegerUnary { .. } | terminal_psi::OperationKind::PackedIntegerBinary { .. } | terminal_psi::OperationKind::PackedIntegerTernary { .. } | terminal_psi::OperationKind::PackedFloatUnary { .. } | terminal_psi::OperationKind::PackedFloatBinary { .. } | terminal_psi::OperationKind::PackedFloatTernary { .. } | terminal_psi::OperationKind::ReadTaskRegister { .. } | terminal_psi::OperationKind::ReloadSegmentDescriptors { .. } | terminal_psi::OperationKind::ReadSegmentSelector { .. } | terminal_psi::OperationKind::ReadScalarApplication { .. } | terminal_psi::OperationKind::EstablishNativeCodeLayout { .. } | terminal_psi::OperationKind::MachineAddress { .. } | terminal_psi::OperationKind::BorrowAt { .. } | terminal_psi::OperationKind::UpgradeMutability { .. } | terminal_psi::OperationKind::StorageAddress { .. } | terminal_psi::OperationKind::StorageAlignment { .. } | terminal_psi::OperationKind::FixedArrayLength { .. } | terminal_psi::OperationKind::GlobalDescriptorTable { .. } | terminal_psi::OperationKind::FxState { .. } | terminal_psi::OperationKind::EstablishAccessReference { .. } | terminal_psi::OperationKind::EstablishReference { .. } | terminal_psi::OperationKind::ReleaseReference { .. } | terminal_psi::OperationKind::EstablishScalarArray { .. } | terminal_psi::OperationKind::EstablishActivationClaim { .. } | terminal_psi::OperationKind::ReleaseActivationClaim { .. } | terminal_psi::OperationKind::SplitActivationClaim { .. } | terminal_psi::OperationKind::MergeActivationClaim { .. } | terminal_psi::OperationKind::EstablishStructuralArray { .. } | terminal_psi::OperationKind::EstablishZeroedStructural { .. } | terminal_psi::OperationKind::EstablishStructuralLocal { .. } | terminal_psi::OperationKind::EstablishPrimitiveLocal { .. } | terminal_psi::OperationKind::PrimitiveScalarRead { .. } | terminal_psi::OperationKind::StructuralByteSequenceFieldLength { .. } | terminal_psi::OperationKind::StructuralByteSequenceFieldByteStore { .. } | terminal_psi::OperationKind::WriteOnlyPrimitiveStore { .. } | terminal_psi::OperationKind::ByteSequenceStore { .. } | terminal_psi::OperationKind::StructuralByteSequenceFieldStore { .. } | terminal_psi::OperationKind::StructuralByteViewFieldStore { .. } | terminal_psi::OperationKind::StructuralByteSequenceFieldRead { .. } | terminal_psi::OperationKind::StructuralScalarFieldStore { .. } | terminal_psi::OperationKind::MoveStructuralField { .. } | terminal_psi::OperationKind::StoreStructuralField { .. } | terminal_psi::OperationKind::EstablishScalarCase { .. } | terminal_psi::OperationKind::EstablishStructuralCase { .. } | terminal_psi::OperationKind::StructuralCaseMembership { .. } | terminal_psi::OperationKind::MoveStructuralValue { .. } | terminal_psi::OperationKind::DecomposeStructuralValue { .. } | terminal_psi::OperationKind::TransformContent { .. } | terminal_psi::OperationKind::StructuralLeafCopy { .. } | terminal_psi::OperationKind::StructuralCaseLeafCopy { .. } | terminal_psi::OperationKind::EstablishByteSequenceConcatenation { .. } | terminal_psi::OperationKind::EstablishByteSequenceLiteral { .. } | terminal_psi::OperationKind::ByteSequenceLength { .. } | terminal_psi::OperationKind::ByteSequenceRead { .. } | terminal_psi::OperationKind::ByteSequenceWrite { .. } | terminal_psi::OperationKind::ByteSequenceSubslice { .. } | terminal_psi::OperationKind::ByteSequencePredicate { .. } | terminal_psi::OperationKind::ByteSequenceEqual { .. } | terminal_psi::OperationKind::EstablishElementView { .. } | terminal_psi::OperationKind::EstablishMutableElementView { .. } | terminal_psi::OperationKind::ElementViewLength { .. } | terminal_psi::OperationKind::ElementViewRead { .. } | terminal_psi::OperationKind::ElementViewSubslice { .. } | terminal_psi::OperationKind::ElementViewFixedArray { .. } | terminal_psi::OperationKind::ElementViewWrite { .. } | terminal_psi::OperationKind::EstablishTrivialAffineLocal { .. } | terminal_psi::OperationKind::EstablishRecord { .. } | terminal_psi::OperationKind::SelectMachine { .. } | terminal_psi::OperationKind::CallMachine { .. } | terminal_psi::OperationKind::Call { .. } | terminal_psi::OperationKind::CallUnit { .. } | terminal_psi::OperationKind::CallStructuralScalar { .. } | terminal_psi::OperationKind::CallStructural { .. } | terminal_psi::OperationKind::CallStructuralWithScalarArguments { .. } | terminal_psi::OperationKind::BoundaryCall { .. } | terminal_psi::OperationKind::PortWrite { .. } | terminal_psi::OperationKind::RegisterAccess { .. } | terminal_psi::OperationKind::IntegerConstant { .. } | terminal_psi::OperationKind::BooleanConstant { .. } | terminal_psi::OperationKind::IeeeFloatConstant { .. } | terminal_psi::OperationKind::FloatResultPolicy { .. } | terminal_psi::OperationKind::IeeeFloatCompare { .. } | terminal_psi::OperationKind::ScalarRepresentationView { .. } | terminal_psi::OperationKind::NearestIeeeFloatFusedMultiplyAdd { .. } | terminal_psi::OperationKind::BooleanStructuralField { .. } | terminal_psi::OperationKind::ScalarStructuralField { .. } | terminal_psi::OperationKind::BooleanNot { .. } | terminal_psi::OperationKind::BooleanEqual { .. } | terminal_psi::OperationKind::IntegerEqual { .. } | terminal_psi::OperationKind::IntegerLessThan { .. } | terminal_psi::OperationKind::IntegerLessOrEqual { .. } | terminal_psi::OperationKind::IntegerBitwiseNot { .. } | terminal_psi::OperationKind::IntegerBitOp { .. } | terminal_psi::OperationKind::IntegerWiden { .. } | terminal_psi::OperationKind::IntegerExactCast { .. } | terminal_psi::OperationKind::IntegerBitwiseAnd { .. } | terminal_psi::OperationKind::IntegerBitwiseOr { .. } | terminal_psi::OperationKind::IntegerBitwiseXor { .. } | terminal_psi::OperationKind::WrappingIntegerShiftLeft { .. } | terminal_psi::OperationKind::WrappingIntegerShiftRight { .. } | terminal_psi::OperationKind::ExactIntegerShiftLeft { .. } | terminal_psi::OperationKind::ExactIntegerShiftRight { .. } | terminal_psi::OperationKind::ExactIntegerAdd { .. } | terminal_psi::OperationKind::ExactIntegerSubtract { .. } | terminal_psi::OperationKind::ExactIntegerMultiply { .. } | terminal_psi::OperationKind::ExactIntegerDivide { .. } | terminal_psi::OperationKind::ExactIntegerRemainder { .. } | terminal_psi::OperationKind::WrappingIntegerDivide { .. } | terminal_psi::OperationKind::WrappingIntegerRemainder { .. } | terminal_psi::OperationKind::SaturatingIntegerDivide { .. } | terminal_psi::OperationKind::SaturatingIntegerRemainder { .. } | terminal_psi::OperationKind::WrappingIntegerAdd { .. } | terminal_psi::OperationKind::SaturatingIntegerAdd { .. } | terminal_psi::OperationKind::WrappingIntegerSubtract { .. } | terminal_psi::OperationKind::SaturatingIntegerSubtract { .. } | terminal_psi::OperationKind::WrappingIntegerMultiply { .. } | terminal_psi::OperationKind::SaturatingIntegerMultiply { .. } | terminal_psi::OperationKind::TrappingInteger { .. } | terminal_psi::OperationKind::AtomicAccess { .. } | terminal_psi::OperationKind::AtomicFence { .. } => None,
                             })
                     })

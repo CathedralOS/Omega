@@ -172,8 +172,8 @@ pub fn resolved_text<'a>(
     }
     let arch = source.text().target.architecture;
     let align_slack = usize::from(arch == target::Architecture::Aarch64) * 3;
-    let extra_capacity = routines.iter().try_fold(0usize, |acc, routine| {
-        let mut total = acc
+    let extra_capacity = routines.iter().try_fold(0usize, |accumulator, routine| {
+        let mut total = accumulator
             .checked_add(routine.bytes().len())?
             .checked_add(align_slack)?;
         for stub in routine.split_switch_stubs() {
@@ -330,16 +330,17 @@ pub fn resolved_text<'a>(
         }
     }
     if !switch_stubs.is_empty() {
-        if !switch_stubs.is_sorted_by_key(|&(k, _)| k) {
-            switch_stubs.sort_unstable_by_key(|&(k, _)| k);
+        if !switch_stubs.is_sorted_by_key(|&(call_key, _)| call_key) {
+            switch_stubs.sort_unstable_by_key(|&(call_key, _)| call_key);
         }
         for internal_call in &source.text().resolved_internal_machine_calls {
-            let Ok(pos) = switch_stubs
-                .binary_search_by_key(&(internal_call.caller, internal_call.callee), |&(k, _)| k)
-            else {
+            let Ok(position) = switch_stubs.binary_search_by_key(
+                &(internal_call.caller, internal_call.callee),
+                |&(call_key, _)| call_key,
+            ) else {
                 continue;
             };
-            let stub_start = switch_stubs[pos].1;
+            let stub_start = switch_stubs[position].1;
             let offset = host(internal_call.field_section_offset)?;
             retarget_call(arch, &mut resolved, offset, stub_start)?;
         }

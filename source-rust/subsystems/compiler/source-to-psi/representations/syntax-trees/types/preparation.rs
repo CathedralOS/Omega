@@ -1507,7 +1507,7 @@ impl TypeReferenceTable {
             }
             let (arenas, index) = self.preparation.arenas_and_index_mut();
             if let Some(old_pair) = index.generic_application_origins.remove(&destination) {
-                for handle in old_pair.into_iter().filter(|h| h.is_valid()) {
+                for handle in old_pair.into_iter().filter(|handle| handle.is_valid()) {
                     let target = arenas.generic_application_origins.get(handle).application;
                     decrement_target(&mut index.generic_application_targets, target);
                     arenas.generic_application_origins.free(handle);

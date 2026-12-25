@@ -234,9 +234,9 @@ fn decode_hex_array<const N: usize>(value: &str) -> Option<[u8; N]> {
     }
     let mut decoded = [0u8; N];
     let (pairs, _) = bytes.as_chunks::<2>();
-    for (slot, &[hi, lo]) in decoded.iter_mut().zip(pairs) {
-        let high = hex_value(hi)?;
-        let low = hex_value(lo)?;
+    for (slot, &[high_byte, low_byte]) in decoded.iter_mut().zip(pairs) {
+        let high = hex_value(high_byte)?;
+        let low = hex_value(low_byte)?;
         *slot = (high << 4) | low;
     }
     Some(decoded)

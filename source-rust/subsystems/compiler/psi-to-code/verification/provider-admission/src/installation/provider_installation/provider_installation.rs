@@ -256,7 +256,7 @@ fn select_provider_candidates(
     let mut installed_candidates = Vec::with_capacity(selected.len().min(candidates.len()));
     let selected_lookup = SelectedLookup::new(selected);
     if candidates.len() <= 1 || candidates.is_sorted_by_key(|candidate| candidate.boundary) {
-        for chunk in candidates.chunk_by(|a, b| a.boundary == b.boundary) {
+        for chunk in candidates.chunk_by(|left, right| left.boundary == right.boundary) {
             select_boundary_chunk(
                 chunk,
                 identities,
@@ -269,7 +269,7 @@ fn select_provider_candidates(
         let mut sorted_candidates: Vec<&terminal_psi::ProviderCandidateConformance> =
             candidates.iter().collect();
         sorted_candidates.sort_unstable_by_key(|candidate| candidate.boundary);
-        for chunk in sorted_candidates.chunk_by(|a, b| a.boundary == b.boundary) {
+        for chunk in sorted_candidates.chunk_by(|left, right| left.boundary == right.boundary) {
             select_boundary_chunk(
                 chunk,
                 identities,

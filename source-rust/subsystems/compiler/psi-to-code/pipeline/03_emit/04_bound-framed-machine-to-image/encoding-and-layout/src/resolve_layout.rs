@@ -344,26 +344,29 @@ pub enum FunctionTextLayoutError {
 }
 
 impl std::fmt::Display for FunctionTextLayoutError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Layout(error) => write!(f, "resolved layout failed: {error:?}"),
+            Self::Layout(error) => write!(formatter, "resolved layout failed: {error:?}"),
             Self::Realization(error) => {
-                write!(f, "function-relative realization failed: {error:?}")
+                write!(formatter, "function-relative realization failed: {error:?}")
             }
             Self::Fragment(error) => write!(
-                f,
+                formatter,
                 "native artifact function-fragment emission failed: {error}"
             ),
             Self::Frame(error) => write!(
-                f,
+                formatter,
                 "native artifact function-fragment frame application failed: {error}"
             ),
             Self::Placement(error) => {
-                write!(f, "native artifact framed text placement failed: {error}")
+                write!(
+                    formatter,
+                    "native artifact framed text placement failed: {error}"
+                )
             }
             Self::Object(error) => {
                 write!(
-                    f,
+                    formatter,
                     "native artifact fragment object placement failed: {error}"
                 )
             }
@@ -407,22 +410,25 @@ fn select_policy_from_selected(
             && function.blocks[0].id == function.entry_block
             && matches!(function.blocks[0].terminator, Term::Return { .. })
     };
-    let single_entry_count = functions.iter().filter(|f| is_single_return(f)).count();
+    let single_entry_count = functions
+        .iter()
+        .filter(|function| is_single_return(function))
+        .count();
     if single_entry_count == functions.len() {
         Ok(SelectedFunctionLayoutPolicy::SingleEntryBlockV1)
     } else if single_entry_count == 0
-        && functions.iter().all(|f| {
+        && functions.iter().all(|function| {
             matches!(
-                f.blocks.first().map(|b| &b.terminator),
+                function.blocks.first().map(|block| &block.terminator),
                 Some(Term::ConditionalBranch { .. })
             )
         })
     {
         Ok(SelectedFunctionLayoutPolicy::EntryThenZeroFallthroughThenNonzeroV1)
     } else if single_entry_count == 0
-        && functions.iter().all(|f| {
+        && functions.iter().all(|function| {
             matches!(
-                f.blocks.first().map(|b| &b.terminator),
+                function.blocks.first().map(|block| &block.terminator),
                 Some(
                     Term::ConditionalBranchU64LessThan { .. }
                         | Term::ConditionalBranchI64LessThan { .. }
@@ -431,10 +437,13 @@ fn select_policy_from_selected(
         })
     {
         Ok(SelectedFunctionLayoutPolicy::EntryThenNotLessFallthroughThenLessV1)
-    } else if let Some(function) = functions
-        .iter()
-        .find(|f| f.blocks.is_empty() || !f.blocks.iter().any(|b| b.id == f.entry_block))
-    {
+    } else if let Some(function) = functions.iter().find(|function| {
+        function.blocks.is_empty()
+            || !function
+                .blocks
+                .iter()
+                .any(|block| block.id == function.entry_block)
+    }) {
         Err(OptimizedResolvedSelectedFormLayoutError::UnsupportedFunctionShape(function.machine))
     } else {
         Ok(SelectedFunctionLayoutPolicy::PerFunctionCanonicalShapeV1)

@@ -313,20 +313,21 @@ fn reference_captures(
         .map(|row| (row.id, Definition::Fresh))
         .collect();
     for block in &machine.blocks {
-        for op in &block.operations {
-            if let Some(result) = op.result.as_scalar()
-                && reference_view_offset_is_zero(op, result.id)
+        for operation in &block.operations {
+            if let Some(result) = operation.result.as_scalar()
+                && reference_view_offset_is_zero(operation, result.id)
             {
                 zero_offsets.insert(result.id);
             }
-            match &op.kind {
+            match &operation.kind {
                 Op::ReleaseReference { .. } => continue,
                 // An explicit move can introduce a temporary before the
                 // vacant store. It transfers the descriptor unchanged.
                 Op::MoveStructuralValue { source }
                     if whole_move(source)
-                        && op.result.structural().is_some_and(|r| {
-                            machine.structural_place_type(source.place) == Some(r.structural_type)
+                        && operation.result.structural().is_some_and(|result| {
+                            machine.structural_place_type(source.place)
+                                == Some(result.structural_type)
                         }) =>
                 {
                     continue;
@@ -349,11 +350,11 @@ fn reference_captures(
                 }
                 _ => {}
             }
-            op.kind.visit_storage_uses_with_arguments(
+            operation.kind.visit_storage_uses_with_arguments(
                 |_| true,
                 |storage, _| {
-                    if !matches!(storage, StructuralStorageUse::Projection(p)
-                        if p.path.first() == Some(&StructuralPathSegment::Referent))
+                    if !matches!(storage, StructuralStorageUse::Projection(projection)
+                        if projection.path.first() == Some(&StructuralPathSegment::Referent))
                         && let Some(root) = crate::storage::storage_use_root(storage)
                         && let Some(home) = homes.get_mut(&root)
                     {
@@ -474,8 +475,9 @@ pub fn reference_byte_window_goal(
     let layouts = reference_byte_window_layouts(module, root, &source.path, reference)?;
     let start = ScalarTerm::value(*start, ScalarType::Integer(count));
     let end = ScalarTerm::value(*end, ScalarType::Integer(count));
-    let literal =
-        |n: u64| ScalarTerm::integer(count, IntegerValue::Unsigned(u128::from(n))).expect("u64");
+    let literal = |value: u64| {
+        ScalarTerm::integer(count, IntegerValue::Unsigned(u128::from(value))).expect("u64")
+    };
     let size = ScalarTerm::exact_integer_subtract(count, end.clone(), start.clone())
         .map_err(|_| "invalid byte window extent")?;
     let mut clauses = vec![Proposition::LessOrEqual(start.clone(), end.clone())];

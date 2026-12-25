@@ -84,7 +84,7 @@ pub fn prepare_exit_requirements(
             let machine_block = if let Some(candidate) = machine
                 .blocks
                 .get(block_index)
-                .filter(|b| b.block == block.id)
+                .filter(|entry| entry.block == block.id)
             {
                 candidate
             } else {
@@ -98,8 +98,9 @@ pub fn prepare_exit_requirements(
                     entries.sort_unstable();
                     entries
                 });
-                let pos = index.partition_point(|&(candidate_id, _)| candidate_id < block.id);
-                match index.get(pos) {
+                let block_position =
+                    index.partition_point(|&(candidate_id, _)| candidate_id < block.id);
+                match index.get(block_position) {
                     Some(&(candidate_id, machine_block_index)) if candidate_id == block.id => {
                         machine.blocks.at(machine_block_index)
                     }
@@ -360,7 +361,7 @@ fn lookup_virtual_register(
         return registers
             .binary_search_by_key(&id, |register| register.id)
             .ok()
-            .map(|pos| &registers[pos]);
+            .map(|register_position| &registers[register_position]);
     }
     registers.iter().find(|register| register.id == id)
 }

@@ -113,13 +113,13 @@ impl ValueRange {
 
     /// Exact (Stage-03 overflow-checked) integer addition within `carrier`.
     pub const fn add_exact(self, other: Self, carrier: Self) -> Option<Self> {
-        let (Some(lo), Some(hi)) = (
+        let (Some(low), Some(high)) = (
             self.min.checked_add(other.min),
             self.max.checked_add(other.max),
         ) else {
             return Some(carrier);
         };
-        match Self::new(lo, hi) {
+        match Self::new(low, high) {
             Some(sum) => sum.intersect(carrier),
             None => None,
         }
@@ -128,13 +128,16 @@ impl ValueRange {
     /// Wrapping integer addition within `carrier`: returns the tight sum when
     /// no wrap is possible, otherwise widens soundly to `carrier`.
     pub const fn add_wrapping(self, other: Self, carrier: Self) -> Self {
-        if let (Some(lo), Some(hi)) = (
+        if let (Some(low), Some(high)) = (
             self.min.checked_add(other.min),
             self.max.checked_add(other.max),
-        ) && lo >= carrier.min
-            && hi <= carrier.max
+        ) && low >= carrier.min
+            && high <= carrier.max
         {
-            Self { min: lo, max: hi }
+            Self {
+                min: low,
+                max: high,
+            }
         } else {
             carrier
         }
@@ -142,13 +145,13 @@ impl ValueRange {
 
     /// Exact (Stage-03 overflow-checked) integer subtraction within `carrier`.
     pub const fn sub_exact(self, other: Self, carrier: Self) -> Option<Self> {
-        let (Some(lo), Some(hi)) = (
+        let (Some(low), Some(high)) = (
             self.min.checked_sub(other.max),
             self.max.checked_sub(other.min),
         ) else {
             return Some(carrier);
         };
-        match Self::new(lo, hi) {
+        match Self::new(low, high) {
             Some(diff) => diff.intersect(carrier),
             None => None,
         }
@@ -156,13 +159,16 @@ impl ValueRange {
 
     /// Wrapping integer subtraction within `carrier`.
     pub const fn sub_wrapping(self, other: Self, carrier: Self) -> Self {
-        if let (Some(lo), Some(hi)) = (
+        if let (Some(low), Some(high)) = (
             self.min.checked_sub(other.max),
             self.max.checked_sub(other.min),
-        ) && lo >= carrier.min
-            && hi <= carrier.max
+        ) && low >= carrier.min
+            && high <= carrier.max
         {
-            Self { min: lo, max: hi }
+            Self {
+                min: low,
+                max: high,
+            }
         } else {
             carrier
         }
@@ -170,7 +176,7 @@ impl ValueRange {
 
     /// Exact (Stage-03 overflow-checked) integer multiplication within `carrier`.
     pub const fn mul_exact(self, other: Self, carrier: Self) -> Option<Self> {
-        let (Some(a), Some(b), Some(c), Some(d)) = (
+        let (Some(lower_left), Some(lower_right), Some(upper_left), Some(upper_right)) = (
             self.min.checked_mul(other.min),
             self.min.checked_mul(other.max),
             self.max.checked_mul(other.min),
@@ -178,9 +184,9 @@ impl ValueRange {
         ) else {
             return Some(carrier);
         };
-        let lo = min4(a, b, c, d);
-        let hi = max4(a, b, c, d);
-        match Self::new(lo, hi) {
+        let low = min4(lower_left, lower_right, upper_left, upper_right);
+        let high = max4(lower_left, lower_right, upper_left, upper_right);
+        match Self::new(low, high) {
             Some(prod) => prod.intersect(carrier),
             None => None,
         }
@@ -188,16 +194,19 @@ impl ValueRange {
 
     /// Wrapping integer multiplication within `carrier`.
     pub const fn mul_wrapping(self, other: Self, carrier: Self) -> Self {
-        if let (Some(a), Some(b), Some(c), Some(d)) = (
+        if let (Some(lower_left), Some(lower_right), Some(upper_left), Some(upper_right)) = (
             self.min.checked_mul(other.min),
             self.min.checked_mul(other.max),
             self.max.checked_mul(other.min),
             self.max.checked_mul(other.max),
         ) {
-            let lo = min4(a, b, c, d);
-            let hi = max4(a, b, c, d);
-            if lo >= carrier.min && hi <= carrier.max {
-                return Self { min: lo, max: hi };
+            let low = min4(lower_left, lower_right, upper_left, upper_right);
+            let high = max4(lower_left, lower_right, upper_left, upper_right);
+            if low >= carrier.min && high <= carrier.max {
+                return Self {
+                    min: low,
+                    max: high,
+                };
             }
         }
         carrier
@@ -208,13 +217,13 @@ impl ValueRange {
         if other.min <= 0 {
             return None;
         }
-        let a = self.min / other.min;
-        let b = self.min / other.max;
-        let c = self.max / other.min;
-        let d = self.max / other.max;
-        let lo = min4(a, b, c, d);
-        let hi = max4(a, b, c, d);
-        match Self::new(lo, hi) {
+        let lower_left = self.min / other.min;
+        let lower_right = self.min / other.max;
+        let upper_left = self.max / other.min;
+        let upper_right = self.max / other.max;
+        let low = min4(lower_left, lower_right, upper_left, upper_right);
+        let high = max4(lower_left, lower_right, upper_left, upper_right);
+        match Self::new(low, high) {
             Some(quot) => quot.intersect(carrier),
             None => None,
         }
@@ -229,15 +238,15 @@ impl ValueRange {
     }
 
     const fn remainder_with_limit(self, max_mag: i128, carrier: Self) -> Option<Self> {
-        let (lo, hi) = if self.min >= 0 {
+        let (low, high) = if self.min >= 0 {
             (0, min2(self.max, max_mag))
         } else if self.max <= 0 {
             (max2(self.min, -max_mag), 0)
         } else {
             (max2(self.min, -max_mag), min2(self.max, max_mag))
         };
-        match Self::new(lo, hi) {
-            Some(rem) => rem.intersect(carrier),
+        match Self::new(low, high) {
+            Some(remainder) => remainder.intersect(carrier),
             None => None,
         }
     }
@@ -289,7 +298,7 @@ impl ValueRange {
             None
         };
         match bound {
-            Some(r) => r,
+            Some(range) => range,
             None => carrier,
         }
     }
@@ -303,10 +312,13 @@ impl ValueRange {
             && self.max <= u64::MAX as i128
             && other.max <= u64::MAX as i128
         {
-            let lo = max2(self.min, other.min);
-            let hi = next_pow2_minus_1_nonneg(self.max | other.max);
-            if lo >= carrier.min && hi <= carrier.max && lo <= hi {
-                return Self { min: lo, max: hi };
+            let low = max2(self.min, other.min);
+            let high = next_pow2_minus_1_nonneg(self.max | other.max);
+            if low >= carrier.min && high <= carrier.max && low <= high {
+                return Self {
+                    min: low,
+                    max: high,
+                };
             }
         }
         carrier
@@ -321,9 +333,9 @@ impl ValueRange {
             && self.max <= u64::MAX as i128
             && other.max <= u64::MAX as i128
         {
-            let hi = next_pow2_minus_1_nonneg(self.max | other.max);
-            if carrier.min <= 0 && hi <= carrier.max {
-                return Self { min: 0, max: hi };
+            let high = next_pow2_minus_1_nonneg(self.max | other.max);
+            if carrier.min <= 0 && high <= carrier.max {
+                return Self { min: 0, max: high };
             }
         }
         carrier
@@ -357,13 +369,13 @@ impl ValueRange {
         if !signed || self.min >= 0 {
             Self::new(self.min >> k_max, self.max >> k_min)
         } else {
-            let lo = self.min >> k_min;
-            let hi = if self.max < 0 {
+            let low = self.min >> k_min;
+            let high = if self.max < 0 {
                 self.max >> k_max
             } else {
                 self.max >> k_min
             };
-            Self::new(lo, hi)
+            Self::new(low, high)
         }
     }
 
@@ -380,10 +392,13 @@ impl ValueRange {
             let k_min = shift.min as u32;
             let k_max = shift.max as u32;
             if self.max <= (carrier.max >> k_max) {
-                let lo = self.min << k_min;
-                let hi = self.max << k_max;
-                if lo >= carrier.min && hi <= carrier.max {
-                    return Self { min: lo, max: hi };
+                let low = self.min << k_min;
+                let high = self.max << k_max;
+                if low >= carrier.min && high <= carrier.max {
+                    return Self {
+                        min: low,
+                        max: high,
+                    };
                 }
             }
         }
@@ -392,16 +407,22 @@ impl ValueRange {
 
     /// Saturating addition clamped to `carrier`.
     pub const fn saturating_add(self, other: Self, carrier: Self) -> Self {
-        let lo = clamp_i128(self.min.saturating_add(other.min), carrier.min, carrier.max);
-        let hi = clamp_i128(self.max.saturating_add(other.max), carrier.min, carrier.max);
-        Self { min: lo, max: hi }
+        let low = clamp_i128(self.min.saturating_add(other.min), carrier.min, carrier.max);
+        let high = clamp_i128(self.max.saturating_add(other.max), carrier.min, carrier.max);
+        Self {
+            min: low,
+            max: high,
+        }
     }
 
     /// Saturating subtraction clamped to `carrier`.
     pub const fn saturating_sub(self, other: Self, carrier: Self) -> Self {
-        let lo = clamp_i128(self.min.saturating_sub(other.max), carrier.min, carrier.max);
-        let hi = clamp_i128(self.max.saturating_sub(other.min), carrier.min, carrier.max);
-        Self { min: lo, max: hi }
+        let low = clamp_i128(self.min.saturating_sub(other.max), carrier.min, carrier.max);
+        let high = clamp_i128(self.max.saturating_sub(other.min), carrier.min, carrier.max);
+        Self {
+            min: low,
+            max: high,
+        }
     }
 
     /// Saturation is monotone. Clamp the extrema, even when the entire result
@@ -496,15 +517,15 @@ impl ValueRange {
     ) -> (Option<Self>, Option<Self>) {
         if branch_taken {
             let left = match other.max.checked_sub(1) {
-                Some(hi) => self.intersect(Self {
+                Some(high) => self.intersect(Self {
                     min: i128::MIN,
-                    max: hi,
+                    max: high,
                 }),
                 None => None,
             };
             let right = match self.min.checked_add(1) {
-                Some(lo) => other.intersect(Self {
-                    min: lo,
+                Some(low) => other.intersect(Self {
+                    min: low,
                     max: i128::MAX,
                 }),
                 None => None,
@@ -543,16 +564,16 @@ impl ValueRange {
         } else {
             // !(self <= other) <=> self > other
             let left = match other.min.checked_add(1) {
-                Some(lo) => self.intersect(Self {
-                    min: lo,
+                Some(low) => self.intersect(Self {
+                    min: low,
                     max: i128::MAX,
                 }),
                 None => None,
             };
             let right = match self.max.checked_sub(1) {
-                Some(hi) => other.intersect(Self {
+                Some(high) => other.intersect(Self {
                     min: i128::MIN,
-                    max: hi,
+                    max: high,
                 }),
                 None => None,
             };
@@ -573,10 +594,16 @@ impl ValueRange {
     /// Returns the singleton interval `[v, v]` for a constant representable in `i128`.
     pub const fn from_constant(value: IntegerValue) -> Option<Self> {
         match value {
-            IntegerValue::Signed(v) => Some(Self { min: v, max: v }),
-            IntegerValue::Unsigned(v) if v <= i128::MAX as u128 => {
-                let v = v as i128;
-                Some(Self { min: v, max: v })
+            IntegerValue::Signed(signed_value) => Some(Self {
+                min: signed_value,
+                max: signed_value,
+            }),
+            IntegerValue::Unsigned(unsigned_value) if unsigned_value <= i128::MAX as u128 => {
+                let signed_value = unsigned_value as i128;
+                Some(Self {
+                    min: signed_value,
+                    max: signed_value,
+                })
             }
             IntegerValue::Unsigned(_) => None,
         }
@@ -631,57 +658,61 @@ impl ValueRange {
         if self.min < i64::MIN as i128 || self.max > i64::MAX as i128 {
             return None;
         }
-        let lo = signed_bits_of_i64(self.min as i64);
-        let hi = signed_bits_of_i64(self.max as i64);
-        Some(if lo > hi { lo } else { hi })
+        let low_bits = signed_bits_of_i64(self.min as i64);
+        let high_bits = signed_bits_of_i64(self.max as i64);
+        Some(if low_bits > high_bits {
+            low_bits
+        } else {
+            high_bits
+        })
     }
 }
 
-const fn signed_bits_of_i64(v: i64) -> u8 {
-    if v == 0 {
+const fn signed_bits_of_i64(value: i64) -> u8 {
+    if value == 0 {
         1
-    } else if v > 0 {
-        let bits = (64 - v.leading_zeros()) as u8 + 1;
+    } else if value > 0 {
+        let bits = (64 - value.leading_zeros()) as u8 + 1;
         if bits > 64 { 64 } else { bits }
     } else {
-        let bits = (64 - (!v).leading_zeros()) as u8 + 1;
+        let bits = (64 - (!value).leading_zeros()) as u8 + 1;
         if bits > 64 { 64 } else { bits }
     }
 }
 
-const fn min2(a: i128, b: i128) -> i128 {
-    if a < b { a } else { b }
+const fn min2(left: i128, right: i128) -> i128 {
+    if left < right { left } else { right }
 }
 
-const fn max2(a: i128, b: i128) -> i128 {
-    if a > b { a } else { b }
+const fn max2(left: i128, right: i128) -> i128 {
+    if left > right { left } else { right }
 }
 
-const fn min4(a: i128, b: i128, c: i128, d: i128) -> i128 {
-    min2(min2(a, b), min2(c, d))
+const fn min4(first: i128, second: i128, third: i128, fourth: i128) -> i128 {
+    min2(min2(first, second), min2(third, fourth))
 }
 
-const fn max4(a: i128, b: i128, c: i128, d: i128) -> i128 {
-    max2(max2(a, b), max2(c, d))
+const fn max4(first: i128, second: i128, third: i128, fourth: i128) -> i128 {
+    max2(max2(first, second), max2(third, fourth))
 }
 
-const fn clamp_i128(v: i128, lo: i128, hi: i128) -> i128 {
-    if v < lo {
-        lo
-    } else if v > hi {
-        hi
+const fn clamp_i128(value: i128, low: i128, high: i128) -> i128 {
+    if value < low {
+        low
+    } else if value > high {
+        high
     } else {
-        v
+        value
     }
 }
 
-const fn next_pow2_minus_1_nonneg(v: i128) -> i128 {
-    if v <= 0 {
+const fn next_pow2_minus_1_nonneg(value: i128) -> i128 {
+    if value <= 0 {
         0
-    } else if v >= u64::MAX as i128 {
+    } else if value >= u64::MAX as i128 {
         u64::MAX as i128
     } else {
-        let bits = 64 - (v as u64).leading_zeros();
+        let bits = 64 - (value as u64).leading_zeros();
         if bits >= 64 {
             u64::MAX as i128
         } else {
@@ -690,17 +721,17 @@ const fn next_pow2_minus_1_nonneg(v: i128) -> i128 {
     }
 }
 
-const fn exclude_point(range: ValueRange, c: i128) -> Option<ValueRange> {
-    if range.min == c && range.max == c {
+const fn exclude_point(range: ValueRange, excluded: i128) -> Option<ValueRange> {
+    if range.min == excluded && range.max == excluded {
         None
-    } else if range.min == c {
-        match c.checked_add(1) {
-            Some(lo) => ValueRange::new(lo, range.max),
+    } else if range.min == excluded {
+        match excluded.checked_add(1) {
+            Some(low) => ValueRange::new(low, range.max),
             None => None,
         }
-    } else if range.max == c {
-        match c.checked_sub(1) {
-            Some(hi) => ValueRange::new(range.min, hi),
+    } else if range.max == excluded {
+        match excluded.checked_sub(1) {
+            Some(high) => ValueRange::new(range.min, high),
             None => None,
         }
     } else {
@@ -722,7 +753,7 @@ impl MachineValueRanges {
         self.parameters
             .binary_search_by_key(&value, |(id, _)| *id)
             .ok()
-            .map(|idx| self.parameters[idx].1)
+            .map(|parameter_index| self.parameters[parameter_index].1)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -1181,7 +1212,7 @@ fn extract_machine_facts(
             }
             param_bounds
                 .into_iter()
-                .filter_map(|(id, range)| range.map(|r| (id, r)))
+                .filter_map(|(id, range)| range.map(|resolved_range| (id, resolved_range)))
                 .collect()
         }
     };
@@ -1212,15 +1243,17 @@ fn extract_machine_facts(
 }
 
 fn tighten(bounds: &mut [(ValueId, Option<ValueRange>)], id: ValueId, bound: ValueRange) {
-    if let Ok(idx) = bounds.binary_search_by_key(&id, |(k, _)| *k) {
-        bounds[idx].1 = bounds[idx].1.and_then(|current| current.intersect(bound));
+    if let Ok(bound_index) = bounds.binary_search_by_key(&id, |(entry_id, _)| *entry_id) {
+        bounds[bound_index].1 = bounds[bound_index]
+            .1
+            .and_then(|current| current.intersect(bound));
     }
 }
 
 fn integer_value_to_i128(value: IntegerValue) -> Option<i128> {
     match value {
-        IntegerValue::Signed(v) => Some(v),
-        IntegerValue::Unsigned(v) => i128::try_from(v).ok(),
+        IntegerValue::Signed(signed_value) => Some(signed_value),
+        IntegerValue::Unsigned(unsigned_value) => i128::try_from(unsigned_value).ok(),
     }
 }
 
@@ -1229,7 +1262,9 @@ fn math_literal_to_i128(lit: IntegerMathLiteral) -> Option<i128> {
         if lit.magnitude() == (i128::MAX as u128) + 1 {
             Some(i128::MIN)
         } else {
-            i128::try_from(lit.magnitude()).ok().map(|v| -v)
+            i128::try_from(lit.magnitude())
+                .ok()
+                .map(|magnitude| -magnitude)
         }
     } else {
         i128::try_from(lit.magnitude()).ok()
@@ -1249,8 +1284,8 @@ fn scalar_term_value(term: &ScalarTerm) -> Option<ValueId> {
 fn scalar_term_const(term: &ScalarTerm) -> Option<i128> {
     if let ScalarTerm::Integer { value, .. } = term {
         integer_value_to_i128(*value)
-    } else if let ScalarTerm::Boolean(b) = term {
-        Some(i128::from(*b))
+    } else if let ScalarTerm::Boolean(boolean_value) = term {
+        Some(i128::from(*boolean_value))
     } else if let ScalarTerm::IntegerWiden { operand, .. } = term {
         scalar_term_const(operand)
     } else {

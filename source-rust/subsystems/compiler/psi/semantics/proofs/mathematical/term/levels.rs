@@ -82,27 +82,27 @@ fn map_parameters<E>(
             Level::Successor(_) | Level::Maximum(_, _) => {}
         },
         Level::Maximum(left, right) => match (left.as_ref(), right.as_ref()) {
-            (Level::Constant(l), Level::Constant(r)) => {
+            (Level::Constant(left_value), Level::Constant(right_value)) => {
                 return Ok(Level::Maximum(
-                    Box::new(Level::Constant(*l)),
-                    Box::new(Level::Constant(*r)),
+                    Box::new(Level::Constant(*left_value)),
+                    Box::new(Level::Constant(*right_value)),
                 ));
             }
-            (Level::Constant(l), Level::Parameter(r)) => {
+            (Level::Constant(left_value), Level::Parameter(right_param)) => {
                 return Ok(Level::Maximum(
-                    Box::new(Level::Constant(*l)),
-                    Box::new(parameter(*r)?),
+                    Box::new(Level::Constant(*left_value)),
+                    Box::new(parameter(*right_param)?),
                 ));
             }
-            (Level::Parameter(l), Level::Constant(r)) => {
+            (Level::Parameter(left_param), Level::Constant(right_value)) => {
                 return Ok(Level::Maximum(
-                    Box::new(parameter(*l)?),
-                    Box::new(Level::Constant(*r)),
+                    Box::new(parameter(*left_param)?),
+                    Box::new(Level::Constant(*right_value)),
                 ));
             }
-            (Level::Parameter(l), Level::Parameter(r)) => {
-                let left = parameter(*l)?;
-                let right = parameter(*r)?;
+            (Level::Parameter(left_param), Level::Parameter(right_param)) => {
+                let left = parameter(*left_param)?;
+                let right = parameter(*right_param)?;
                 return Ok(Level::Maximum(Box::new(left), Box::new(right)));
             }
             _ => {}
@@ -447,27 +447,29 @@ impl NormalLevel {
             } else if last_index <= 1 {
                 Err(1)
             } else {
-                match self.inline[1..last_index].binary_search_by_key(&param, |&(p, _)| p) {
-                    Ok(idx) => Ok(1 + idx),
-                    Err(idx) => Err(1 + idx),
+                match self.inline[1..last_index]
+                    .binary_search_by_key(&param, |&(entry_param, _)| entry_param)
+                {
+                    Ok(index) => Ok(1 + index),
+                    Err(index) => Err(1 + index),
                 }
             };
             match lookup {
-                Ok(idx) => {
-                    if offset > self.inline[idx].1 {
-                        self.inline[idx].1 = offset;
+                Ok(index) => {
+                    if offset > self.inline[index].1 {
+                        self.inline[index].1 = offset;
                     }
                 }
-                Err(idx) => {
+                Err(index) => {
                     if self.inline_len < INLINE_LEVEL_PARAMS {
-                        self.inline.copy_within(idx..self.inline_len, idx + 1);
-                        self.inline[idx] = (param, offset);
+                        self.inline.copy_within(index..self.inline_len, index + 1);
+                        self.inline[index] = (param, offset);
                         self.inline_len += 1;
                     } else {
                         self.spill.reserve(INLINE_LEVEL_PARAMS + 1);
-                        self.spill.extend_from_slice(&self.inline[..idx]);
+                        self.spill.extend_from_slice(&self.inline[..index]);
                         self.spill.push((param, offset));
-                        self.spill.extend_from_slice(&self.inline[idx..]);
+                        self.spill.extend_from_slice(&self.inline[index..]);
                     }
                 }
             }
@@ -497,18 +499,20 @@ impl NormalLevel {
             } else if last_index <= 1 {
                 Err(1)
             } else {
-                match self.spill[1..last_index].binary_search_by_key(&param, |&(p, _)| p) {
-                    Ok(idx) => Ok(1 + idx),
-                    Err(idx) => Err(1 + idx),
+                match self.spill[1..last_index]
+                    .binary_search_by_key(&param, |&(entry_param, _)| entry_param)
+                {
+                    Ok(index) => Ok(1 + index),
+                    Err(index) => Err(1 + index),
                 }
             };
             match lookup {
-                Ok(idx) => {
-                    if offset > self.spill[idx].1 {
-                        self.spill[idx].1 = offset;
+                Ok(index) => {
+                    if offset > self.spill[index].1 {
+                        self.spill[index].1 = offset;
                     }
                 }
-                Err(idx) => self.spill.insert(idx, (param, offset)),
+                Err(index) => self.spill.insert(index, (param, offset)),
             }
         }
     }
@@ -564,13 +568,14 @@ pub(crate) fn levels_equal(mut left: &Level, mut right: &Level) -> bool {
     if std::ptr::eq(left, right) {
         return true;
     }
-    while let (Level::Successor(l), Level::Successor(r)) = (left, right) {
-        left = l;
-        right = r;
+    while let (Level::Successor(left_inner), Level::Successor(right_inner)) = (left, right) {
+        left = left_inner;
+        right = right_inner;
     }
     match (left, right) {
-        (Level::Constant(l), Level::Constant(r)) | (Level::Parameter(l), Level::Parameter(r)) => {
-            l == r
+        (Level::Constant(left_value), Level::Constant(right_value))
+        | (Level::Parameter(left_value), Level::Parameter(right_value)) => {
+            left_value == right_value
         }
         (Level::Constant(_), Level::Parameter(_)) | (Level::Parameter(_), Level::Constant(_)) => {
             false
@@ -583,14 +588,18 @@ pub(crate) fn level_leq(mut left: &Level, mut right: &Level) -> bool {
     if std::ptr::eq(left, right) {
         return true;
     }
-    while let (Level::Successor(l), Level::Successor(r)) = (left, right) {
-        left = l;
-        right = r;
+    while let (Level::Successor(left_inner), Level::Successor(right_inner)) = (left, right) {
+        left = left_inner;
+        right = right_inner;
     }
     match (left, right) {
-        (Level::Constant(l), Level::Constant(r)) => return l <= r,
+        (Level::Constant(left_value), Level::Constant(right_value)) => {
+            return left_value <= right_value;
+        }
         (Level::Constant(0), _) => return true,
-        (Level::Parameter(l), Level::Parameter(r)) => return l == r,
+        (Level::Parameter(left_param), Level::Parameter(right_param)) => {
+            return left_param == right_param;
+        }
         _ => {}
     }
     let left = normal_form(left);
@@ -599,18 +608,18 @@ pub(crate) fn level_leq(mut left: &Level, mut right: &Level) -> bool {
         return false;
     }
     let right_offsets = right.offsets();
-    let mut ri = 0;
+    let mut right_index = 0;
     for &(param, left_offset) in left.offsets() {
-        while ri < right_offsets.len() && right_offsets[ri].0 < param {
-            ri += 1;
+        while right_index < right_offsets.len() && right_offsets[right_index].0 < param {
+            right_index += 1;
         }
-        if ri >= right_offsets.len()
-            || right_offsets[ri].0 != param
-            || left_offset > right_offsets[ri].1
+        if right_index >= right_offsets.len()
+            || right_offsets[right_index].0 != param
+            || left_offset > right_offsets[right_index].1
         {
             return false;
         }
-        ri += 1;
+        right_index += 1;
     }
     true
 }
@@ -632,12 +641,12 @@ mod tests {
     fn normal_level_handles_inline_and_spill_parameter_sets() {
         // 6 distinct parameters spill beyond INLINE_LEVEL_PARAMS (4) in both orders.
         let mut lhs = Level::Parameter(5);
-        for p in [3, 1, 4, 0, 2] {
-            lhs = lhs.maximum(Level::Parameter(p));
+        for param in [3, 1, 4, 0, 2] {
+            lhs = lhs.maximum(Level::Parameter(param));
         }
         let mut rhs = Level::Parameter(0);
-        for p in 1..=5 {
-            rhs = rhs.maximum(Level::Parameter(p));
+        for param in 1..=5 {
+            rhs = rhs.maximum(Level::Parameter(param));
         }
         assert!(levels_equal(&lhs, &rhs));
         assert!(level_leq(&lhs, &rhs));

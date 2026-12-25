@@ -390,7 +390,7 @@ fn read_projection(
             .map(|ident| ident.as_str(syntax))
             .collect();
         let all_distinct = (0..subject_lifetimes.len())
-            .all(|i| !subject_lifetimes[i + 1..].contains(&subject_lifetimes[i]));
+            .all(|index| !subject_lifetimes[index + 1..].contains(&subject_lifetimes[index]));
         let all_declared = subject_lifetimes
             .iter()
             .all(|life| declared_machine_lifetimes.contains(life));

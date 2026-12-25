@@ -435,7 +435,7 @@ impl<'a> StructuralLayoutResolver<'a> {
                     &mut |field| match field {
                         StructuralFieldType::Structural(nested) => match shapes.get(*nested) {
                             Some(Ok(shape)) => Ok(Some(*shape)),
-                            Some(Err(err)) => Err(*err),
+                            Some(Err(error)) => Err(*error),
                             None => Err(TerminalLayoutError::UnknownStructuralType(*nested)),
                         },
                         StructuralFieldType::Scalar(_)
@@ -578,7 +578,7 @@ impl<'a> StructuralLayouts<'a> {
                     length: terminal_psi::ArrayExtent::Literal(length),
                 } => {
                     empty |= length == 0;
-                    count = count.and_then(|n| n.checked_mul(length));
+                    count = count.and_then(|total| total.checked_mul(length));
                     current = element;
                 }
                 StructuralTypeShape::PrimitiveScalar(scalar) if current != root => {
@@ -1566,7 +1566,7 @@ pub fn checked_align_up_u32(value: u32, alignment: u32) -> Option<u32> {
     }
     if alignment.is_power_of_two() {
         let mask = alignment - 1;
-        return value.checked_add(mask).map(|v| v & !mask);
+        return value.checked_add(mask).map(|rounded| rounded & !mask);
     }
     let remainder = value % alignment;
     if remainder == 0 {
@@ -1786,7 +1786,7 @@ mod storage_layout_tests {
 
     #[test]
     fn scalar_array_offsets_use_aligned_slots_and_retain_the_stored_extent() {
-        let id = |n| StructuralTypeId::new(n).unwrap();
+        let id = |raw_id| StructuralTypeId::new(raw_id).unwrap();
         let scalar = ScalarType::Integer(
             semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Signed, 17)
                 .unwrap(),
@@ -1814,7 +1814,7 @@ mod storage_layout_tests {
 
     #[test]
     fn only_package_references_reserve_a_scalar_codec_for_an_unknown_referent() {
-        let id = |n| StructuralTypeId::new(n).unwrap();
+        let id = |raw_id| StructuralTypeId::new(raw_id).unwrap();
         let reference = |referent| StructuralTypeShape::Reference {
             referent,
             access: StructuralAccess::MutableBorrow,

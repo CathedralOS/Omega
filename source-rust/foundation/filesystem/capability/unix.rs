@@ -18,8 +18,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 // Upper cap on a single symlink target read via `readlinkat` (16x Linux `PATH_MAX`).
 const MAX_SYMLINK_TARGET_BYTES: usize = 64 * 1024;
 
-fn os_str_to_cstring(s: &OsStr) -> io::Result<CString> {
-    CString::new(s.as_bytes()).map_err(|_| {
+fn os_str_to_cstring(value: &OsStr) -> io::Result<CString> {
+    CString::new(value.as_bytes()).map_err(|_| {
         io::Error::new(
             io::ErrorKind::InvalidInput,
             "path component contains an interior NUL byte",
@@ -134,12 +134,12 @@ fn resolve_confined_from<T>(
                 Ok(child) => {
                     dir_stack.push(child);
                 }
-                Err(err)
-                    if err.raw_os_error() == Some(libc::ELOOP)
-                        || err.kind() == io::ErrorKind::NotADirectory =>
+                Err(error)
+                    if error.raw_os_error() == Some(libc::ELOOP)
+                        || error.kind() == io::ErrorKind::NotADirectory =>
                 {
                     let Ok(target) = readlinkat_name(current_fd, &cname) else {
-                        return Err(err);
+                        return Err(error);
                     };
                     symlinks_followed += 1;
                     if symlinks_followed > MAX_SYMLINK_HOPS {
@@ -150,7 +150,7 @@ fn resolve_confined_from<T>(
                     }
                     push_confined_symlink_target(&target, &mut queue)?;
                 }
-                Err(err) => return Err(err),
+                Err(error) => return Err(error),
             }
         } else {
             match on_leaf(current_fd, &cname)? {
@@ -177,16 +177,16 @@ fn open_dir_confined(root_fd: RawFd, path: &Path) -> io::Result<OwnedFd> {
         dup_fd,
         |parent, cname| match openat_dir_nofollow(parent, cname) {
             Ok(fd) => Ok(LeafOutcome::Done(fd)),
-            Err(err)
-                if err.raw_os_error() == Some(libc::ELOOP)
-                    || err.kind() == io::ErrorKind::NotADirectory =>
+            Err(error)
+                if error.raw_os_error() == Some(libc::ELOOP)
+                    || error.kind() == io::ErrorKind::NotADirectory =>
             {
                 match readlinkat_name(parent, cname) {
                     Ok(target) => Ok(LeafOutcome::Symlink(target)),
-                    Err(_) => Err(err),
+                    Err(_) => Err(error),
                 }
             }
-            Err(err) => Err(err),
+            Err(error) => Err(error),
         },
     )
 }
@@ -258,14 +258,14 @@ fn open_with_confined(
                 // SAFETY: `fd` is freshly opened and exclusively owned.
                 return Ok(LeafOutcome::Done(unsafe { std::fs::File::from_raw_fd(fd) }));
             }
-            let err = io::Error::last_os_error();
+            let error = io::Error::last_os_error();
             if !options.create_new
-                && err.raw_os_error() == Some(libc::ELOOP)
+                && error.raw_os_error() == Some(libc::ELOOP)
                 && let Ok(target) = readlinkat_name(parent, cname)
             {
                 return Ok(LeafOutcome::Symlink(target));
             }
-            Err(err)
+            Err(error)
         },
     )
 }
@@ -828,9 +828,9 @@ impl DirInner {
                     let cname = os_str_to_cstring(part)?;
                     // SAFETY: `current` is a live directory fd and `cname` is NUL-terminated.
                     if unsafe { libc::mkdirat(current.as_raw_fd(), cname.as_ptr(), mode) } != 0 {
-                        let err = io::Error::last_os_error();
-                        if err.kind() != io::ErrorKind::AlreadyExists {
-                            return Err(err);
+                        let error = io::Error::last_os_error();
+                        if error.kind() != io::ErrorKind::AlreadyExists {
+                            return Err(error);
                         }
                     }
                     current = DirectoryDescriptor::Owned(openat_dir_nofollow(
@@ -1092,8 +1092,8 @@ impl DirInner {
             let name = entry.file_name();
             let meta = match entry.metadata() {
                 Ok(meta) => meta,
-                Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
-                Err(err) => return Err(err),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error),
             };
             if meta.dev() == self_meta.dev() && meta.ino() == self_meta.ino() {
                 let cname = os_str_to_cstring(&name)?;

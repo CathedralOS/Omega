@@ -616,8 +616,8 @@ fn recover_single_function_pass(
                 None,
                 home_reuse.scratch_mut(),
             )
-            .map_err(|err| {
-                RuntimeSpillAllocationError::Homes(remap_home_error_function(err, func_idx))
+            .map_err(|error| {
+                RuntimeSpillAllocationError::Homes(remap_home_error_function(error, func_idx))
             })?,
         };
         Ok(SingleFunctionRecovered {
@@ -696,18 +696,18 @@ fn recover_single_function_pass(
             | crate::allocation::RegisterHomeError::TiedRegistersInterfere { .. }
             | crate::allocation::RegisterHomeError::NoCommonTiedComponent { .. } => None,
         };
-        if let Some(f) = failure_function
-            && batch_indices.get(f).is_none_or(Option::is_none)
-            && let Some(func_ranges) = current_facts.range_functions().get(f)
+        if let Some(failed_index) = failure_function
+            && batch_indices.get(failed_index).is_none_or(Option::is_none)
+            && let Some(func_ranges) = current_facts.range_functions().get(failed_index)
         {
-            let func_body = selected.plan().functions.get(f);
+            let func_body = selected.plan().functions.get(failed_index);
             let topology = cached_topology.get_or_insert_with(|| {
                 std::sync::Arc::new(candidates::compute_loop_topology(func_ranges, func_body))
             });
             focus.clear();
-            let push_failure = |err: &crate::allocation::RegisterHomeError,
+            let push_failure = |home_error: &crate::allocation::RegisterHomeError,
                                 out: &mut Vec<VirtualRegisterId>| {
-                match err {
+                match home_error {
                     crate::allocation::RegisterHomeError::NoCompatibleHome {
                         function,
                         register,
@@ -720,7 +720,7 @@ fn recover_single_function_pass(
                         function,
                         register,
                         ..
-                    } if *function == f => out.push(VirtualRegisterId(*register)),
+                    } if *function == failed_index => out.push(VirtualRegisterId(*register)),
                     crate::allocation::RegisterHomeError::RootMismatch
                     | crate::allocation::RegisterHomeError::FunctionMismatch { .. }
                     | crate::allocation::RegisterHomeError::VirtualRegisterMismatch { .. }
@@ -737,18 +737,18 @@ fn recover_single_function_pass(
                 }
             };
             push_failure(&failure, focus);
-            for err in &pending_pressure {
-                push_failure(err, focus);
+            for pending_error in &pending_pressure {
+                push_failure(pending_error, focus);
             }
-            if f >= batch_indices.len() {
-                batch_indices.resize_with(f + 1, || None);
+            if failed_index >= batch_indices.len() {
+                batch_indices.resize_with(failed_index + 1, || None);
             }
-            batch_indices[f] = Some(BatchFunctionIndex::build_reusing(
+            batch_indices[failed_index] = Some(BatchFunctionIndex::build_reusing(
                 func_ranges,
                 func_body,
                 current_facts
                     .legality_functions()
-                    .get(f)
+                    .get(failed_index)
                     .map(|legality| legality.as_ref()),
                 Some(environment.physical()),
                 Some(topology),
@@ -892,7 +892,9 @@ fn recover_single_function_pass(
             // temporaries color in one pass without follow-up spill rounds.
             let headroom = domain
                 .as_ref()
-                .map(|d| select_cold_headroom_candidates(d, roster, usize::MAX))
+                .map(|failed_domain| {
+                    select_cold_headroom_candidates(failed_domain, roster, usize::MAX)
+                })
                 .unwrap_or_default();
             let step_dom = step_dominance(&mut dominance, &selected, pressured)?;
             crate::allocation::rewrites::runtime_rematerialization::rewrite::rematerialize_local_batch_with_headroom(

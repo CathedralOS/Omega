@@ -688,9 +688,9 @@ impl AffineLinearExpr {
 
 fn gcd_u128(mut first: u128, mut second: u128) -> u128 {
     while second != 0 {
-        let rem = first % second;
+        let remainder = first % second;
         first = second;
-        second = rem;
+        second = remainder;
     }
     first
 }
@@ -1406,14 +1406,20 @@ impl<'input> SideTableTyper<'input> {
             }
         }
         let resolved_source = source.or_else(|| self.data_sources.get(symbol_id).copied());
-        if let Some(src) = source {
-            self.data_sources.insert(symbol_id, src);
+        if let Some(source_id) = source {
+            self.data_sources.insert(symbol_id, source_id);
         }
-        if let Some(src) = resolved_source {
-            match self.data_symbols_by_source_name.get_mut(src.0 as u32, name) {
+        if let Some(source_id) = resolved_source {
+            match self
+                .data_symbols_by_source_name
+                .get_mut(source_id.0 as u32, name)
+            {
                 None => {
-                    self.data_symbols_by_source_name
-                        .insert(src.0 as u32, name, Some(symbol_id));
+                    self.data_symbols_by_source_name.insert(
+                        source_id.0 as u32,
+                        name,
+                        Some(symbol_id),
+                    );
                 }
                 Some(slot) => {
                     if *slot != Some(symbol_id) {

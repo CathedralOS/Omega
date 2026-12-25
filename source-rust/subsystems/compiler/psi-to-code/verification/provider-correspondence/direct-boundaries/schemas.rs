@@ -231,11 +231,11 @@ impl SeenBoundaryIds {
     }
 
     fn mix(id: BoundaryMachineId) -> usize {
-        let mut x = id.get();
-        x ^= x >> 33;
-        x = x.wrapping_mul(0xff51_afd7_ed55_8ccd);
-        x ^= x >> 33;
-        x as usize
+        let mut hash = id.get();
+        hash ^= hash >> 33;
+        hash = hash.wrapping_mul(0xff51_afd7_ed55_8ccd);
+        hash ^= hash >> 33;
+        hash as usize
     }
 
     fn contains(&self, id: BoundaryMachineId) -> bool {
@@ -243,16 +243,16 @@ impl SeenBoundaryIds {
             return self.entries.contains(&id);
         };
         let mask = slots.len() - 1;
-        let mut pos = Self::mix(id) & mask;
+        let mut slot_position = Self::mix(id) & mask;
         loop {
-            let slot = slots[pos];
+            let slot = slots[slot_position];
             if slot == SEEN_SLOT_EMPTY {
                 return false;
             }
             if self.entries[slot as usize] == id {
                 return true;
             }
-            pos = (pos + 1) & mask;
+            slot_position = (slot_position + 1) & mask;
         }
     }
 
@@ -272,20 +272,20 @@ impl SeenBoundaryIds {
         }
         let slots = self.slots.as_mut().expect("promoted slots exist");
         let mask = slots.len() - 1;
-        let mut pos = Self::mix(id) & mask;
+        let mut slot_position = Self::mix(id) & mask;
         loop {
-            let slot = slots[pos];
+            let slot = slots[slot_position];
             if slot == SEEN_SLOT_EMPTY {
                 let compact =
                     u32::try_from(self.entries.len()).expect("boundary count fits in u32");
                 self.entries.push(id);
-                slots[pos] = compact;
+                slots[slot_position] = compact;
                 return;
             }
             if self.entries[slot as usize] == id {
                 return;
             }
-            pos = (pos + 1) & mask;
+            slot_position = (slot_position + 1) & mask;
         }
     }
 
@@ -294,11 +294,11 @@ impl SeenBoundaryIds {
         let mask = capacity - 1;
         for (entry_index, &id) in self.entries.iter().enumerate() {
             let compact = u32::try_from(entry_index).expect("boundary count fits in u32");
-            let mut pos = Self::mix(id) & mask;
-            while slots[pos] != SEEN_SLOT_EMPTY {
-                pos = (pos + 1) & mask;
+            let mut slot_position = Self::mix(id) & mask;
+            while slots[slot_position] != SEEN_SLOT_EMPTY {
+                slot_position = (slot_position + 1) & mask;
             }
-            slots[pos] = compact;
+            slots[slot_position] = compact;
         }
         self.slots = Some(slots);
     }

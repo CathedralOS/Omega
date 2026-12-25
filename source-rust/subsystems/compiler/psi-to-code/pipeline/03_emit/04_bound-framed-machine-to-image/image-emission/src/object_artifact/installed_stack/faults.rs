@@ -54,24 +54,27 @@ impl<'a, T> UniqueMachineLookup<'a, T> {
                         Ok(row)
                     };
                 }
-                let pos = rows.partition_point(|row| key(row) < machine);
-                let Some(row) = rows.get(pos) else {
+                let position = rows.partition_point(|row| key(row) < machine);
+                let Some(row) = rows.get(position) else {
                     return Err(Error::Mismatch(missing));
                 };
                 if key(row) != machine {
                     return Err(Error::Mismatch(missing));
                 }
-                if rows.get(pos + 1).is_some_and(|next| key(next) == machine) {
+                if rows
+                    .get(position + 1)
+                    .is_some_and(|next| key(next) == machine)
+                {
                     return Err(Error::Mismatch(duplicate));
                 }
                 Ok(row)
             }
             Self::SortedIndex { rows, order } => {
-                let pos = order.partition_point(|&(candidate, _)| candidate < machine);
-                match order.get(pos) {
+                let position = order.partition_point(|&(candidate, _)| candidate < machine);
+                match order.get(position) {
                     Some(&(candidate, row_index)) if candidate == machine => {
                         if order
-                            .get(pos + 1)
+                            .get(position + 1)
                             .is_some_and(|&(next_machine, _)| next_machine == machine)
                         {
                             return Err(Error::Mismatch(duplicate));

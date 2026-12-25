@@ -183,7 +183,7 @@ pub fn publish_declared_entry_contents(
             if !entries[..declared_len]
                 .binary_search_by_key(&old.claim, |entry| entry.claim)
                 .ok()
-                .is_some_and(|idx| !(entries[idx] != *old))
+                .is_some_and(|entry_index| !(entries[entry_index] != *old))
             {
                 return Err("retained content conflicts with its structural entry claim");
             }

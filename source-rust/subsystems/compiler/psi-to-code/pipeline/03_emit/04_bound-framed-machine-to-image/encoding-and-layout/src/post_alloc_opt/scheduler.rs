@@ -73,9 +73,9 @@ fn schedule_region_into_with_model_and_scratch(
     order_out: &mut [usize; MAX_SCHED_REGION],
     scratch: &mut SchedulerScratch,
 ) -> bool {
-    let n = insns.len();
-    debug_assert!(n <= MAX_SCHED_REGION);
-    if n < 3 {
+    let instruction_count = insns.len();
+    debug_assert!(instruction_count <= MAX_SCHED_REGION);
+    if instruction_count < 3 {
         return false;
     }
 
@@ -86,76 +86,79 @@ fn schedule_region_into_with_model_and_scratch(
     let mut in_degree = [0_u8; MAX_SCHED_REGION];
 
     let has_barrier = insns.iter().any(|insn| insn.is_barrier);
-    for i in 0..n {
-        let a = insns[i];
-        let a_has_mem = !matches!(a.mem, MemAccess::None);
-        if !has_barrier && a.writes == 0 && a.reads == 0 && !a_has_mem {
+    for first_index in 0..instruction_count {
+        let first_insn = insns[first_index];
+        let first_has_mem = !matches!(first_insn.mem, MemAccess::None);
+        if !has_barrier && first_insn.writes == 0 && first_insn.reads == 0 && !first_has_mem {
             continue;
         }
         let mut modified_between = 0_u128;
-        for j in (i + 1)..n {
-            let b = insns[j];
+        for second_index in (first_index + 1)..instruction_count {
+            let second_insn = insns[second_index];
             let mut dep_latency: Option<u16> = None;
 
             // Barrier serialization: neither side may reorder across a barrier.
-            if a.is_barrier || b.is_barrier {
+            if first_insn.is_barrier || second_insn.is_barrier {
                 dep_latency = Some(1);
             }
-            // Register RAW: `a` writes a register `b` reads.
-            if (a.writes & b.reads) != 0 {
-                dep_latency = Some(dep_latency.map_or(a.latency, |cur| cur.max(a.latency)));
+            // Register RAW: `first_insn` writes a register `second_insn` reads.
+            if (first_insn.writes & second_insn.reads) != 0 {
+                dep_latency = Some(dep_latency.map_or(first_insn.latency, |current| {
+                    current.max(first_insn.latency)
+                }));
             }
-            // Register WAW: `a` and `b` write the same register.
-            if (a.writes & b.writes) != 0 {
-                dep_latency = Some(dep_latency.map_or(1, |cur| cur.max(1)));
+            // Register WAW: `first_insn` and `second_insn` write the same register.
+            if (first_insn.writes & second_insn.writes) != 0 {
+                dep_latency = Some(dep_latency.map_or(1, |current| current.max(1)));
             }
-            // Register WAR: `a` reads a register `b` writes.
-            if (a.reads & b.writes) != 0 {
+            // Register WAR: `first_insn` reads a register `second_insn` writes.
+            if (first_insn.reads & second_insn.writes) != 0 {
                 dep_latency = Some(dep_latency.unwrap_or(0));
             }
 
             // Conservative memory dependencies.
-            if a_has_mem {
-                match (a.mem, b.mem) {
-                    (MemAccess::Store(la), MemAccess::Load(lb))
-                        if mem_may_alias_across(la, lb, modified_between) =>
+            if first_has_mem {
+                match (first_insn.mem, second_insn.mem) {
+                    (MemAccess::Store(first_loc), MemAccess::Load(second_loc))
+                        if mem_may_alias_across(first_loc, second_loc, modified_between) =>
                     {
-                        dep_latency = Some(dep_latency.map_or(4, |cur| cur.max(4)));
+                        dep_latency = Some(dep_latency.map_or(4, |current| current.max(4)));
                     }
-                    (MemAccess::Load(la), MemAccess::Store(lb))
-                        if mem_may_alias_across(la, lb, modified_between) =>
+                    (MemAccess::Load(first_loc), MemAccess::Store(second_loc))
+                        if mem_may_alias_across(first_loc, second_loc, modified_between) =>
                     {
                         dep_latency = Some(dep_latency.unwrap_or(0));
                     }
-                    (MemAccess::Store(la), MemAccess::Store(lb))
-                        if mem_may_alias_across(la, lb, modified_between) =>
+                    (MemAccess::Store(first_loc), MemAccess::Store(second_loc))
+                        if mem_may_alias_across(first_loc, second_loc, modified_between) =>
                     {
-                        dep_latency = Some(dep_latency.map_or(1, |cur| cur.max(1)));
+                        dep_latency = Some(dep_latency.map_or(1, |current| current.max(1)));
                     }
                     _ => {}
                 }
-                modified_between |= b.writes;
+                modified_between |= second_insn.writes;
             }
 
             if let Some(lat) = dep_latency {
-                succ_mask[i] |= 1_u64 << j;
-                edge_lat[i][j] = u8::try_from(lat).unwrap_or(u8::MAX);
-                in_degree[j] += 1;
+                succ_mask[first_index] |= 1_u64 << second_index;
+                edge_lat[first_index][second_index] = u8::try_from(lat).unwrap_or(u8::MAX);
+                in_degree[second_index] += 1;
             }
         }
     }
 
     // Critical-path height from each node to the end of the region.
     let mut height = [0_u32; MAX_SCHED_REGION];
-    for i in (0..n).rev() {
-        let mut h = u32::from(insns[i].latency);
-        let mut mask = succ_mask[i];
+    for node_index in (0..instruction_count).rev() {
+        let mut node_height = u32::from(insns[node_index].latency);
+        let mut mask = succ_mask[node_index];
         while mask != 0 {
-            let j = mask.trailing_zeros() as usize;
+            let succ_index = mask.trailing_zeros() as usize;
             mask &= mask - 1;
-            h = h.max(u32::from(edge_lat[i][j]) + height[j]);
+            node_height =
+                node_height.max(u32::from(edge_lat[node_index][succ_index]) + height[succ_index]);
         }
-        height[i] = h;
+        height[node_index] = node_height;
     }
 
     // List scheduler state on the stack, including cumulative and remaining
@@ -163,10 +166,10 @@ fn schedule_region_into_with_model_and_scratch(
     let mut ready = [0_u8; MAX_SCHED_REGION];
     let mut ready_len = 0usize;
     let mut remaining_pressure = PortPressure::new();
-    for (i, (&deg, insn)) in in_degree[..n].iter().zip(insns).enumerate() {
+    for (node_index, (&deg, insn)) in in_degree[..instruction_count].iter().zip(insns).enumerate() {
         remaining_pressure.add_entry(model.entry(insn.scheduling_class));
         if deg == 0 {
-            ready[ready_len] = i as u8;
+            ready[ready_len] = node_index as u8;
             ready_len += 1;
         }
     }
@@ -201,11 +204,11 @@ fn schedule_region_into_with_model_and_scratch(
                 )
             };
             let mut best_key = candidate_key(ready[0] as usize);
-            for (pos, &node_u8) in ready[..ready_len].iter().enumerate().skip(1) {
+            for (position, &node_u8) in ready[..ready_len].iter().enumerate().skip(1) {
                 let key = candidate_key(node_u8 as usize);
                 if key < best_key {
                     best_key = key;
-                    best_pos = pos;
+                    best_pos = position;
                 }
             }
             best_pos
@@ -237,11 +240,11 @@ fn schedule_region_into_with_model_and_scratch(
         }
     }
 
-    debug_assert_eq!(emitted, n);
-    order_out[..n]
+    debug_assert_eq!(emitted, instruction_count);
+    order_out[..instruction_count]
         .iter()
         .enumerate()
-        .any(|(idx, &node)| idx != node)
+        .any(|(index, &node)| index != node)
 }
 
 /// Schedule a straight-line pure region of decoded instructions.
@@ -250,21 +253,21 @@ fn schedule_region_into_with_model_and_scratch(
 /// reduces or hides stalls, or `None` if the schedule equals the original order.
 #[cfg(test)]
 pub(crate) fn schedule_region(insns: &[DecodedInsn]) -> Option<Vec<usize>> {
-    let n = insns.len();
-    if n < 3 {
+    let instruction_count = insns.len();
+    if instruction_count < 3 {
         return None;
     }
     let mut order = [0usize; MAX_SCHED_REGION];
-    schedule_region_into(insns, &mut order).then(|| order[..n].to_vec())
+    schedule_region_into(insns, &mut order).then(|| order[..instruction_count].to_vec())
 }
 
-fn mem_may_alias_across(a: MemLoc, b: MemLoc, modified_between: u128) -> bool {
-    match (a, b) {
-        (MemLoc::BaseOffset { base: b1, .. }, MemLoc::BaseOffset { base: b2, .. }) => {
-            if b1 != b2 || (modified_between & gpr_or_sp(u32::from(b1))) != 0 {
+fn mem_may_alias_across(first: MemLoc, second: MemLoc, modified_between: u128) -> bool {
+    match (first, second) {
+        (MemLoc::BaseOffset { base: base_one, .. }, MemLoc::BaseOffset { base: base_two, .. }) => {
+            if base_one != base_two || (modified_between & gpr_or_sp(u32::from(base_one))) != 0 {
                 return true;
             }
-            may_alias_loc(a, b)
+            may_alias_loc(first, second)
         }
         (MemLoc::Unknown, _) | (_, MemLoc::Unknown) => true,
     }

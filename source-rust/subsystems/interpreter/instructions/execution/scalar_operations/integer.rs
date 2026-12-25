@@ -353,7 +353,7 @@ impl TerminalExecution<'_> {
             .values
             .get(&operand)
             .ok_or(TerminalInterpretError::VerifiedValueMissing(operand))?;
-        let result = integer_bit_op(bit_operation, scalar_type, input)?;
+        let result = integer_bit_operation(bit_operation, scalar_type, input)?;
         self.store_scalar(operation, result)
     }
 
@@ -1719,7 +1719,7 @@ pub(super) fn try_integer_cast(
         .transpose()
 }
 
-fn integer_bit_op(
+fn integer_bit_operation(
     operation: ScalarBitOperation,
     scalar_type: IntegerType,
     operand: &TerminalScalarValue,
@@ -1777,7 +1777,7 @@ fn integer_bit_op(
 mod tests {
     use super::{
         bitwise_binary, bitwise_not, cast_integer_value, compare_integer_values,
-        host_address_ordering, integer_arithmetic, integer_bit_op, shift_integer_value,
+        host_address_ordering, integer_arithmetic, integer_bit_operation, shift_integer_value,
     };
     use crate::boundary::errors::{TerminalInterpretError, malformed};
     use crate::boundary::values::TerminalScalarValue;
@@ -2263,47 +2263,47 @@ mod tests {
         let oversized = integer(word, 1 << 32);
         for operation in [TrailingZeros, LeadingZeros, SwapBytes, CountOnes] {
             assert!(matches!(
-                integer_bit_op(operation, word, &oversized),
+                integer_bit_operation(operation, word, &oversized),
                 Err(TerminalInterpretError::VerifiedOperationMalformed { .. })
             ));
         }
         assert_eq!(
-            integer_bit_op(TrailingZeros, word, &integer(word, 0)),
+            integer_bit_operation(TrailingZeros, word, &integer(word, 0)),
             Ok(integer(word, 32))
         );
         let high_bit = integer(double_word, 1 << 63);
         assert_eq!(
-            integer_bit_op(LeadingZeros, double_word, &high_bit),
+            integer_bit_operation(LeadingZeros, double_word, &high_bit),
             Ok(integer(double_word, 0))
         );
         assert_eq!(
-            integer_bit_op(SwapBytes, double_word, &high_bit),
+            integer_bit_operation(SwapBytes, double_word, &high_bit),
             Ok(integer(double_word, 0x80))
         );
         assert_eq!(
-            integer_bit_op(CountOnes, word, &integer(word, 0x0f0f_55aa)),
+            integer_bit_operation(CountOnes, word, &integer(word, 0x0f0f_55aa)),
             Ok(integer(word, 16))
         );
         assert_eq!(
-            integer_bit_op(
+            integer_bit_operation(
                 CountOnes,
                 double_word,
                 &integer(double_word, u128::from(u64::MAX))
             ),
             Ok(integer(double_word, 64))
         );
-        assert!(integer_bit_op(SwapBytes, word, &high_bit).is_err());
+        assert!(integer_bit_operation(SwapBytes, word, &high_bit).is_err());
         let wide = TerminalScalarValue::WideInteger {
             scalar_type: double_word,
             value: Box::new(bignum::BigInt::from_u64(1).shl_bits(64)),
         };
-        assert!(integer_bit_op(LeadingZeros, double_word, &wide).is_err());
+        assert!(integer_bit_operation(LeadingZeros, double_word, &wide).is_err());
         let host = TerminalScalarValue::HostAddress {
             scalar_type: IntegerType::address(64).unwrap(),
             address: 0x7000,
         };
         assert_eq!(
-            integer_bit_op(SwapBytes, double_word, &host),
+            integer_bit_operation(SwapBytes, double_word, &host),
             Err(TerminalInterpretError::HostAddressMixed)
         );
     }

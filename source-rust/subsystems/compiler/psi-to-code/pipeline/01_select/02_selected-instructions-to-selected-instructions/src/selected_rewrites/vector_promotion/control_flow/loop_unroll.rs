@@ -317,20 +317,24 @@ fn find_step_increment(
                 continue;
             }
             match (inst.kind, inst.operands.as_slice()) {
-                (SelectedInstructionKind::WrappingAddI64Immediate { offset }, [lhs, dst])
-                    if lhs.access == RegisterOperandAccess::Use
-                        && lhs.virtual_register == induction_register
-                        && dst.access == RegisterOperandAccess::Def
-                        && dst.virtual_register == next_induction_register =>
+                (
+                    SelectedInstructionKind::WrappingAddI64Immediate { offset },
+                    [lhs, destination],
+                ) if lhs.access == RegisterOperandAccess::Use
+                    && lhs.virtual_register == induction_register
+                    && destination.access == RegisterOperandAccess::Def
+                    && destination.virtual_register == next_induction_register =>
                 {
                     let step = u64::try_from(offset).ok()?;
                     return (step > 0).then_some(step);
                 }
-                (SelectedInstructionKind::ExactAddI64Immediate { immediate, .. }, [lhs, dst])
-                    if lhs.access == RegisterOperandAccess::Use
-                        && lhs.virtual_register == induction_register
-                        && dst.access == RegisterOperandAccess::Def
-                        && dst.virtual_register == next_induction_register =>
+                (
+                    SelectedInstructionKind::ExactAddI64Immediate { immediate, .. },
+                    [lhs, destination],
+                ) if lhs.access == RegisterOperandAccess::Use
+                    && lhs.virtual_register == induction_register
+                    && destination.access == RegisterOperandAccess::Def
+                    && destination.virtual_register == next_induction_register =>
                 {
                     let step = integer_value_as_unsigned(immediate)?;
                     return (step > 0).then_some(step);
@@ -338,11 +342,11 @@ fn find_step_increment(
                 (
                     SelectedInstructionKind::WrappingAddI64
                     | SelectedInstructionKind::ExactAddI64 { .. },
-                    [lhs, rhs, dst],
+                    [lhs, rhs, destination],
                 ) if lhs.access == RegisterOperandAccess::Use
                     && rhs.access == RegisterOperandAccess::Use
-                    && dst.access == RegisterOperandAccess::Def
-                    && dst.virtual_register == next_induction_register =>
+                    && destination.access == RegisterOperandAccess::Def
+                    && destination.virtual_register == next_induction_register =>
                 {
                     if lhs.virtual_register == induction_register
                         && let Some(&step_val) = const_defs.get(rhs.virtual_register.0)
@@ -540,14 +544,14 @@ pub(super) fn unroll_tiny_constant_loops(
                 if body_start == header_idx {
                     return false;
                 }
-                let mut cur = body_start;
+                let mut current_block = body_start;
                 let mut expected_pred = header_idx;
                 for _ in 0..MAX_UNROLL_BODY_BLOCKS {
-                    if preds[cur].len() != 1 || preds[cur][0] != expected_pred {
+                    if preds[current_block].len() != 1 || preds[current_block][0] != expected_pred {
                         return false;
                     }
                     let SelectedTerminator::Jump { successor, .. } =
-                        &function.blocks[cur].terminator
+                        &function.blocks[current_block].terminator
                     else {
                         return false;
                     };
@@ -557,8 +561,8 @@ pub(super) fn unroll_tiny_constant_loops(
                     if next == header_idx {
                         return true;
                     }
-                    expected_pred = cur;
-                    cur = next;
+                    expected_pred = current_block;
+                    current_block = next;
                 }
                 false
             })
@@ -881,7 +885,7 @@ pub(super) fn unroll_tiny_constant_loops(
             // Check total instruction budget and body instruction legality.
             let body_instruction_count: usize = body_indices
                 .iter()
-                .map(|&idx| function.blocks[idx].instructions.len())
+                .map(|&block_index| function.blocks[block_index].instructions.len())
                 .sum();
             if body_instruction_count == 0
                 || body_instruction_count > MAX_UNROLL_BODY_INSTRUCTIONS
@@ -952,11 +956,11 @@ pub(super) fn unroll_tiny_constant_loops(
                         if block.instructions.iter().any(|inst| {
                             inst.operands
                                 .iter()
-                                .any(|op| op.virtual_register == bound_reg)
+                                .any(|operand| operand.virtual_register == bound_reg)
                         }) || terminator_instruction(&block.terminator)
                             .operands
                             .iter()
-                            .any(|op| op.virtual_register == bound_reg)
+                            .any(|operand| operand.virtual_register == bound_reg)
                         {
                             bound_used_outside_compare = true;
                             break 'scan_bound;
@@ -1011,7 +1015,7 @@ pub(super) fn unroll_tiny_constant_loops(
                     if inst
                         .operands
                         .iter()
-                        .any(|op| body_defined_vregs.contains(op.virtual_register.0))
+                        .any(|operand| body_defined_vregs.contains(operand.virtual_register.0))
                     {
                         continue 'header_loop;
                     }
@@ -1019,7 +1023,7 @@ pub(super) fn unroll_tiny_constant_loops(
                 if terminator_instruction(&block.terminator)
                     .operands
                     .iter()
-                    .any(|op| body_defined_vregs.contains(op.virtual_register.0))
+                    .any(|operand| body_defined_vregs.contains(operand.virtual_register.0))
                 {
                     continue 'header_loop;
                 }
@@ -1136,7 +1140,7 @@ pub(super) fn unroll_tiny_constant_loops(
             // Clone body instructions and terminators before mutating `function`.
             let cloned_body_blocks: Vec<Vec<SelectedInstruction>> = body_indices
                 .iter()
-                .map(|&idx| function.blocks[idx].instructions.clone())
+                .map(|&block_index| function.blocks[block_index].instructions.clone())
                 .collect();
             let mut merged_jump_prov =
                 terminator_instruction(&function.blocks[header_idx].terminator)
@@ -1145,10 +1149,10 @@ pub(super) fn unroll_tiny_constant_loops(
             for inst in &function.blocks[header_idx].instructions {
                 if_convert::merge_provenance_data(&mut merged_jump_prov, inst.provenance.clone());
             }
-            for &idx in &body_indices {
+            for &block_index in &body_indices {
                 if_convert::merge_provenance_data(
                     &mut merged_jump_prov,
-                    terminator_instruction(&function.blocks[idx].terminator)
+                    terminator_instruction(&function.blocks[block_index].terminator)
                         .provenance
                         .clone(),
                 );
@@ -1176,7 +1180,7 @@ pub(super) fn unroll_tiny_constant_loops(
 
             let iv_scalar_type = vreg_meta
                 .get(branch_match.induction_register.0)
-                .map(|&idx| function.virtual_registers[idx].scalar_type)
+                .map(|&vreg_index| function.virtual_registers[vreg_index].scalar_type)
                 .unwrap_or_else(|| {
                     ScalarType::Integer(
                         IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 scalar type"),
@@ -1263,7 +1267,7 @@ pub(super) fn unroll_tiny_constant_loops(
                                 next_vreg_id += 1;
                                 let meta = vreg_meta
                                     .get(old_def.0)
-                                    .map(|&idx| &function.virtual_registers[idx]);
+                                    .map(|&vreg_index| &function.virtual_registers[vreg_index]);
                                 new_vregs.push(VirtualRegister {
                                     id: fresh_def,
                                     class: meta.map_or(operand.class, |reg| reg.class),
@@ -1322,9 +1326,9 @@ pub(super) fn unroll_tiny_constant_loops(
                         continue;
                     }
                     for inst in &block.instructions {
-                        if inst.operands.iter().any(|op| {
-                            !matches!(op.access, RegisterOperandAccess::Def)
-                                && op.virtual_register == branch_match.induction_register
+                        if inst.operands.iter().any(|operand| {
+                            !matches!(operand.access, RegisterOperandAccess::Def)
+                                && operand.virtual_register == branch_match.induction_register
                         }) {
                             iv_used_after_loop = true;
                             break 'scan_iv;
@@ -1333,9 +1337,9 @@ pub(super) fn unroll_tiny_constant_loops(
                     if terminator_instruction(&block.terminator)
                         .operands
                         .iter()
-                        .any(|op| {
-                            !matches!(op.access, RegisterOperandAccess::Def)
-                                && op.virtual_register == branch_match.induction_register
+                        .any(|operand| {
+                            !matches!(operand.access, RegisterOperandAccess::Def)
+                                && operand.virtual_register == branch_match.induction_register
                         })
                     {
                         iv_used_after_loop = true;
@@ -1607,7 +1611,7 @@ pub(super) fn unroll_tiny_constant_loops(
             .blocks
             .iter()
             .enumerate()
-            .filter(|&(idx, _)| !removed_blocks[idx])
+            .filter(|&(block_index, _)| !removed_blocks[block_index])
             .map(|(_, block)| block.clone())
             .collect();
         function.blocks = SelectedBlocks::from(kept);

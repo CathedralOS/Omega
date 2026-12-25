@@ -204,8 +204,8 @@ impl Trial<'_, '_, '_> {
         }
         let mut changed = false;
         let missed_len = self.missed.len();
-        for pos in 0..missed_len {
-            let (_, index, peer) = self.missed[pos];
+        for entry_position in 0..missed_len {
+            let (_, index, peer) = self.missed[entry_position];
             let wanted = self.colors[peer];
             if wanted == self.colors[index] || !self.accepts(index, wanted) {
                 continue;

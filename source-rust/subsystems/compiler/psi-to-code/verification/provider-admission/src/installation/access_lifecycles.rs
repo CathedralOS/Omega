@@ -431,17 +431,17 @@ impl SeenSlotSet {
         }
     }
 
-    fn contains(&self, idx: usize) -> bool {
+    fn contains(&self, index: usize) -> bool {
         if self.overflow.is_empty() {
-            idx < 64 && (self.inline_mask & (1u64 << idx)) != 0
+            index < 64 && (self.inline_mask & (1u64 << index)) != 0
         } else {
-            self.overflow.get(idx).copied().unwrap_or(false)
+            self.overflow.get(index).copied().unwrap_or(false)
         }
     }
 
-    fn insert(&mut self, idx: usize) -> bool {
+    fn insert(&mut self, index: usize) -> bool {
         if self.overflow.is_empty() {
-            let bit = 1u64 << idx;
+            let bit = 1u64 << index;
             if self.inline_mask & bit != 0 {
                 return false;
             }
@@ -449,10 +449,10 @@ impl SeenSlotSet {
             self.count += 1;
             true
         } else {
-            if self.overflow[idx] {
+            if self.overflow[index] {
                 return false;
             }
-            self.overflow[idx] = true;
+            self.overflow[index] = true;
             self.count += 1;
             true
         }
@@ -848,7 +848,7 @@ fn resolve_unchanged_consumed_storage(
             return Ok((consumed, current_position));
         }
         let Some(OperationKind::MoveStructuralValue { source }) =
-            find_block_operation(machine, move_pos).map(|op| &op.kind)
+            find_block_operation(machine, move_pos).map(|operation| &operation.kind)
         else {
             return Ok((consumed, current_position));
         };
@@ -933,40 +933,39 @@ fn resolve_unchanged_profile_producer(
                     return Err(error);
                 }
                 let is_structural_local = find_block_operation(machine, local_producer)
-                    .is_some_and(|op| {
-                        matches!(op.kind, OperationKind::EstablishStructuralLocal {})
+                    .is_some_and(|operation| {
+                        matches!(operation.kind, OperationKind::EstablishStructuralLocal {})
                     });
                 if !is_structural_local {
                     return Err(error);
                 }
-                let mut initializers = machine.blocks.iter().flat_map(|block| {
-                    block
-                        .operations
-                        .iter()
-                        .enumerate()
-                        .filter_map(move |(ordinal, op)| {
-                            let OperationKind::StoreStructuralField {
-                                disposition: terminal_psi::StructuralStoreDisposition::Vacant,
-                                destination,
-                                path,
-                                field: None,
-                                value,
-                                ..
-                            } = &op.kind
-                            else {
-                                return None;
-                            };
-                            if *destination != location.root
-                                || !path.is_empty()
-                                || value.access != StructuralAccess::Owned
-                                || !value.path.is_empty()
-                            {
-                                return None;
-                            }
-                            let ordinal = u32::try_from(ordinal).ok()?;
-                            Some(((block.id, ordinal), value))
-                        })
-                });
+                let mut initializers =
+                    machine.blocks.iter().flat_map(|block| {
+                        block.operations.iter().enumerate().filter_map(
+                            move |(ordinal, operation)| {
+                                let OperationKind::StoreStructuralField {
+                                    disposition: terminal_psi::StructuralStoreDisposition::Vacant,
+                                    destination,
+                                    path,
+                                    field: None,
+                                    value,
+                                    ..
+                                } = &operation.kind
+                                else {
+                                    return None;
+                                };
+                                if *destination != location.root
+                                    || !path.is_empty()
+                                    || value.access != StructuralAccess::Owned
+                                    || !value.path.is_empty()
+                                {
+                                    return None;
+                                }
+                                let ordinal = u32::try_from(ordinal).ok()?;
+                                Some(((block.id, ordinal), value))
+                            },
+                        )
+                    });
                 let Some((store_pos, value)) = initializers.next() else {
                     return Err(error);
                 };

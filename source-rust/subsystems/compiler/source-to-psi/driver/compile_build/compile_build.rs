@@ -1036,15 +1036,15 @@ fn collect_evaluated_constant_reads(
             .item_symbol(dense_index, item_handle)
             .and_then(|symbol_id| prepared.symbol_const_id(symbol_id.raw()))
             .and_then(|value_id| match prepared.const_value(value_id)? {
-                PreparedConstValue::Uint(v) => {
-                    Some(numeric_literals::EvaluatedConstant::from(format!("u:{v}")))
-                }
-                PreparedConstValue::Int(v) => {
-                    Some(numeric_literals::EvaluatedConstant::from(format!("i:{v}")))
-                }
-                PreparedConstValue::Bool(v) => {
-                    Some(numeric_literals::EvaluatedConstant::from(format!("b:{v}")))
-                }
+                PreparedConstValue::Uint(value) => Some(numeric_literals::EvaluatedConstant::from(
+                    format!("u:{value}"),
+                )),
+                PreparedConstValue::Int(value) => Some(numeric_literals::EvaluatedConstant::from(
+                    format!("i:{value}"),
+                )),
+                PreparedConstValue::Bool(value) => Some(numeric_literals::EvaluatedConstant::from(
+                    format!("b:{value}"),
+                )),
                 PreparedConstValue::FloatBits(bits) => Some(
                     numeric_literals::EvaluatedConstant::from(format!("f64bits:{bits:016x}")),
                 ),
@@ -1627,15 +1627,15 @@ fn root_item_ranges(
             (index, anchor.source_id, anchor.span.start)
         })
         .collect();
-    order.sort_unstable_by_key(|&(_, src, start)| (src.0, start));
+    order.sort_unstable_by_key(|&(_, source_id, start)| (source_id.0, start));
     let mut ranges = vec![(source_text::SourceId(0), 0usize, 0usize); handles.len()];
-    for pos in 0..order.len() {
-        let (index, src, start) = order[pos];
+    for order_index in 0..order.len() {
+        let (index, source_id, start) = order[order_index];
         let end = order
-            .get(pos + 1)
-            .filter(|&&(_, next_src, _)| next_src == src)
+            .get(order_index + 1)
+            .filter(|&&(_, next_src, _)| next_src == source_id)
             .map_or(usize::MAX, |&(_, _, next_start)| next_start);
-        ranges[index] = (src, start, end);
+        ranges[index] = (source_id, start, end);
     }
     ranges
 }
@@ -1668,8 +1668,8 @@ fn prune_unreachable_deferred_build_declarations(
     let ranges = root_item_ranges(&program.ast);
 
     let mut is_deferred = vec![false; root_handles.len()];
-    for (index, &(src, start, end)) in ranges.iter().enumerate() {
-        if deferred.has_declaration_in_range(src, start, end) {
+    for (index, &(source_id, start, end)) in ranges.iter().enumerate() {
+        if deferred.has_declaration_in_range(source_id, start, end) {
             is_deferred[index] = true;
         }
     }

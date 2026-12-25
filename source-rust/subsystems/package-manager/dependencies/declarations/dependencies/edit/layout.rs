@@ -46,7 +46,7 @@ impl BuildLayout {
         } else {
             ""
         };
-        let line_count = statement.bytes().filter(|&b| b == b'\n').count() + 1;
+        let line_count = statement.bytes().filter(|&byte| byte == b'\n').count() + 1;
         let indent_len = insertion_prefix.len() + extra_indent.len();
         let mut replacement = String::with_capacity(
             source.len() + statement.len() + line_count * (indent_len + newline.len()),

@@ -426,7 +426,7 @@ fn schema_context(
             }
             let place = u64::try_from(places.len())
                 .ok()
-                .and_then(|n| n.checked_add(1))
+                .and_then(|zero_based| zero_based.checked_add(1))
                 .and_then(PlaceId::new)
                 .ok_or_else(|| {
                     fault(site, "static place namespace exceeds its coordinate width")
@@ -521,7 +521,7 @@ fn schema_context(
                 .count();
             let result = u64::try_from(relevant)
                 .ok()
-                .and_then(|n| n.checked_add(1))
+                .and_then(|zero_based| zero_based.checked_add(1))
                 .and_then(ValueId::new)
                 .ok_or_else(|| {
                     fault(site, "static result namespace exceeds its coordinate width")
@@ -539,7 +539,7 @@ fn schema_context(
             }
             let result = u64::try_from(places.len())
                 .ok()
-                .and_then(|n| n.checked_add(1))
+                .and_then(|zero_based| zero_based.checked_add(1))
                 .and_then(PlaceId::new)
                 .ok_or_else(|| {
                     fault(
@@ -1394,7 +1394,7 @@ pub(crate) fn admit(elaboration: &Elaboration) -> Checked<()> {
         for (position, goal) in goals.iter().enumerate() {
             let obligation = u64::try_from(position)
                 .ok()
-                .and_then(|n| n.checked_add(1))
+                .and_then(|zero_based| zero_based.checked_add(1))
                 .and_then(ObligationId::new)
                 .ok_or_else(|| {
                     fault(

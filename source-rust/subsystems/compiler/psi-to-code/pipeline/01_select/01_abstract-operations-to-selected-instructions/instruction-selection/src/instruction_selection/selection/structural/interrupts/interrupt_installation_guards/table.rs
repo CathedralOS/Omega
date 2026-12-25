@@ -255,7 +255,11 @@ mod tests {
         let condition_reg = condition_reg.expect("branch condition register");
         let max_reg = emitted
             .iter()
-            .flat_map(|ins| ins.operands.iter().map(|op| op.virtual_register.0 as usize))
+            .flat_map(|ins| {
+                ins.operands
+                    .iter()
+                    .map(|operand| operand.virtual_register.0 as usize)
+            })
             .chain([attr_reg.0 as usize, condition_reg.0 as usize])
             .max()
             .unwrap_or(0)

@@ -443,30 +443,30 @@ const fn stp_xzr_neg(rn: u8, imm7: u32) -> u32 {
 }
 
 fn emit_zero_tail_at(words: &mut Vec<u32>, base: u8, start_offset: u32, remaining: u32) {
-    let mut off = start_offset;
+    let mut offset = start_offset;
     let mut left = remaining;
     while left >= 16 {
-        words.push(stp_xzr_imm(base, off));
-        off += 16;
+        words.push(stp_xzr_imm(base, offset));
+        offset += 16;
         left -= 16;
     }
     if left >= 8 {
-        words.push(str_x_uoff(enc::ZR, base, off));
-        off += 8;
+        words.push(str_x_uoff(enc::ZR, base, offset));
+        offset += 8;
         left -= 8;
     }
     if left >= 4 {
-        words.push(str_w_uoff(enc::ZR, base, off));
-        off += 4;
+        words.push(str_w_uoff(enc::ZR, base, offset));
+        offset += 4;
         left -= 4;
     }
     if left >= 2 {
-        words.push(strh_uoff(enc::ZR, base, off));
-        off += 2;
+        words.push(strh_uoff(enc::ZR, base, offset));
+        offset += 2;
         left -= 2;
     }
     if left >= 1 {
-        words.push(strb_uoff(enc::ZR, base, off));
+        words.push(strb_uoff(enc::ZR, base, offset));
     }
 }
 
@@ -483,18 +483,22 @@ fn specialize_zero_bytes(
     let w0 = read_word(0);
     let w1 = read_word(4);
     let w3 = read_word(12);
-    let cur = (w0 & 0x1f) as u8;
+    let cursor = (w0 & 0x1f) as u8;
     let count = ((w1 >> 16) & 0x1f) as u8;
-    let dst = ((w3 >> 16) & 0x1f) as u8;
-    let regs = [dst, count, cur];
-    if regs.iter().any(|&reg| reg >= 31) || dst == count || dst == cur || count == cur {
+    let destination = ((w3 >> 16) & 0x1f) as u8;
+    let regs = [destination, count, cursor];
+    if regs.iter().any(|&reg| reg >= 31)
+        || destination == count
+        || destination == cursor
+        || count == cursor
+    {
         return None;
     }
-    let canonical = enc::to_bytes(&encode_zero_bytes_words(dst, count, cur));
+    let canonical = enc::to_bytes(&encode_zero_bytes_words(destination, count, cursor));
     if bytes.as_slice() != canonical.as_slice() {
         return None;
     }
-    let canonical_clobber = 1u32 << cur;
+    let canonical_clobber = 1u32 << cursor;
     let Some(length) = constants[usize::from(count)] else {
         return Some(Aarch64ByteLoopResult {
             changed: false,
@@ -510,7 +514,7 @@ fn specialize_zero_bytes(
     }
     let mut words = Vec::with_capacity(18);
     let clobbered_gpr_mask = if length <= STRAIGHT_LINE_LIMIT {
-        emit_zero_tail_at(&mut words, dst, 0, length as u32);
+        emit_zero_tail_at(&mut words, destination, 0, length as u32);
         0
     } else {
         let full_bytes = length & !31;
@@ -518,33 +522,33 @@ fn specialize_zero_bytes(
         if full_bytes <= 4095 {
             // 8-instruction tight 32-byte loop (32 B): zero wrap branch since full_bytes <= 4095.
             words.extend([
-                enc::movz(cur, 0, 0),                       // 0: cur = 0
-                enc::rrr(0x8b00_0000, cur, cur, dst),       // 1: cur = dst + off
-                stp_xzr_neg(cur, 0),                        // 2: stp xzr, xzr, [cur]
-                stp_xzr_neg(cur, 2),                        // 3: stp xzr, xzr, [cur, #16]
-                enc::rrr(0xcb00_0000, cur, cur, dst),       // 4: cur = off
-                enc::rri12(0x9100_0000, cur, cur, 32),      // 5: cur = off + 32
-                enc::cmp_imm(true, cur, full_bytes as u16), // 6: cur vs full_bytes
-                enc::b_cond(enc::LO, -6),                   // 7 -> 1
+                enc::movz(cursor, 0, 0),                            // 0: cur = 0
+                enc::rrr(0x8b00_0000, cursor, cursor, destination), // 1: cur = dst + off
+                stp_xzr_neg(cursor, 0),                             // 2: stp xzr, xzr, [cur]
+                stp_xzr_neg(cursor, 2),                             // 3: stp xzr, xzr, [cur, #16]
+                enc::rrr(0xcb00_0000, cursor, cursor, destination), // 4: cur = off
+                enc::rri12(0x9100_0000, cursor, cursor, 32),        // 5: cur = off + 32
+                enc::cmp_imm(true, cursor, full_bytes as u16),      // 6: cur vs full_bytes
+                enc::b_cond(enc::LO, -6),                           // 7 -> 1
             ]);
         } else {
             // 10-instruction wrap-safe 32-byte loop reusing `count` as the limit.
             words.extend([
-                enc::movz(cur, 32, 0),                 // 0: cur = 32
-                enc::rrr(0x8b00_0000, cur, cur, dst),  // 1: cur = dst + off + 32
-                stp_xzr_neg(cur, 0x7c),                // 2: stp xzr, xzr, [cur, #-32]
-                stp_xzr_neg(cur, 0x7e),                // 3: stp xzr, xzr, [cur, #-16]
-                enc::rrr(0xcb00_0000, cur, cur, dst),  // 4: cur = off + 32
-                enc::rri12(0xb100_0000, cur, cur, 32), // 5: adds cur, cur, #32
-                enc::b_cond(enc::HS, 3),               // 6 -> 9
-                enc::cmp_reg(cur, count),              // 7: cur vs count
-                enc::b_cond(enc::LS, -7),              // 8 -> 1
-                enc::rri12(0xd100_0000, cur, cur, 32), // 9: cur == full_bytes
+                enc::movz(cursor, 32, 0),                           // 0: cur = 32
+                enc::rrr(0x8b00_0000, cursor, cursor, destination), // 1: cur = dst + off + 32
+                stp_xzr_neg(cursor, 0x7c),                          // 2: stp xzr, xzr, [cur, #-32]
+                stp_xzr_neg(cursor, 0x7e),                          // 3: stp xzr, xzr, [cur, #-16]
+                enc::rrr(0xcb00_0000, cursor, cursor, destination), // 4: cur = off + 32
+                enc::rri12(0xb100_0000, cursor, cursor, 32),        // 5: adds cur, cur, #32
+                enc::b_cond(enc::HS, 3),                            // 6 -> 9
+                enc::cmp_reg(cursor, count),                        // 7: cur vs count
+                enc::b_cond(enc::LS, -7),                           // 8 -> 1
+                enc::rri12(0xd100_0000, cursor, cursor, 32),        // 9: cur == full_bytes
             ]);
         }
         if remaining != 0 {
-            words.push(enc::rrr(0x8b00_0000, cur, cur, dst));
-            emit_zero_tail_at(&mut words, cur, 0, remaining);
+            words.push(enc::rrr(0x8b00_0000, cursor, cursor, destination));
+            emit_zero_tail_at(&mut words, cursor, 0, remaining);
         }
         canonical_clobber
     };

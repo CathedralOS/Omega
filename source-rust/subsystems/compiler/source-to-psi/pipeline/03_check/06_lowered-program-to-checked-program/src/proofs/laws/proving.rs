@@ -385,14 +385,14 @@ impl Proving<'_> {
         };
         let Term::Id {
             ty: prop_2,
-            left: p,
-            right: q,
+            left: left_var,
+            right: right_var,
         } = self.arena.get(eq)
         else {
             return Ok(None);
         };
-        if !matches!(self.arena.get(p), Term::Variable(1))
-            || !matches!(self.arena.get(q), Term::Variable(0))
+        if !matches!(self.arena.get(left_var), Term::Variable(1))
+            || !matches!(self.arena.get(right_var), Term::Variable(0))
         {
             return Ok(None);
         }
@@ -503,12 +503,14 @@ impl Proving<'_> {
             else {
                 continue;
             };
-            let Some((family, [a, b])) =
+            let Some((family, [left_rep, right_rep])) =
                 projected_representatives(self.arena, context.signature(), ty, left, right)
             else {
                 continue;
             };
-            let related = self.arena.apply_arguments(family.relation, &[a, b]);
+            let related = self
+                .arena
+                .apply_arguments(family.relation, &[left_rep, right_rep]);
             let related_normal =
                 normal(self.arena, context, self.definitions, related, &mut budget)?;
             if self.arena.structurally_equal(related_normal, goal_normal) {
@@ -521,8 +523,8 @@ impl Proving<'_> {
                 return Ok(Some(family.effective(
                     self.arena,
                     &relation_laws,
-                    a,
-                    b,
+                    left_rep,
+                    right_rep,
                     item,
                 )));
             }
@@ -566,11 +568,11 @@ impl Proving<'_> {
         // Under `s`: the goal with `s` for the value, and `value = s`.
         let stated = abstracted(self.arena, goal, value);
         let lifted = shift(self.arena, value, 0, 1);
-        let s = variable(self.arena, 0);
+        let fresh_subject = variable(self.arena, 0);
         let equation = self.arena.insert(Term::Id {
             ty: subject,
             left: lifted,
-            right: s,
+            right: fresh_subject,
         });
         let count = frame.telescope.len();
         let mut telescope = frame.telescope;

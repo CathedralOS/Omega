@@ -110,18 +110,18 @@ fn is_adjacent(literal: &ScalarTerm, candidate: &ScalarTerm, increasing: bool) -
             return false;
         }
         return match (*lit_val, *cand_val) {
-            (IntegerValue::Signed(a), IntegerValue::Signed(b)) => {
+            (IntegerValue::Signed(left_value), IntegerValue::Signed(right_value)) => {
                 if increasing {
-                    a.checked_add(1) == Some(b)
+                    left_value.checked_add(1) == Some(right_value)
                 } else {
-                    a.checked_sub(1) == Some(b)
+                    left_value.checked_sub(1) == Some(right_value)
                 }
             }
-            (IntegerValue::Unsigned(a), IntegerValue::Unsigned(b)) => {
+            (IntegerValue::Unsigned(left_value), IntegerValue::Unsigned(right_value)) => {
                 if increasing {
-                    a.checked_add(1) == Some(b)
+                    left_value.checked_add(1) == Some(right_value)
                 } else {
-                    a.checked_sub(1) == Some(b)
+                    left_value.checked_sub(1) == Some(right_value)
                 }
             }
             _ => false,

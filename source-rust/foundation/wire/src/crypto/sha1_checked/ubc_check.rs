@@ -700,11 +700,11 @@ pub const SHA1_DVS: [Info; 32] = [
 /// on an expanded 80-word SHA-1 message schedule, returning a bitmask where bit
 /// `i` remains set only when `SHA1_DVS[i]` requires a recompression check.
 #[inline]
-pub const fn ubc_check(w: &[u32; 80]) -> u32 {
+pub const fn ubc_check(schedule: &[u32; 80]) -> u32 {
     // Start with all 32 DV bits set and clear each DV whose unavoidable
     // schedule bit-relation fails using branchless `wrapping_sub` masks.
     let mut mask: u32 = !0;
-    mask &= ((w[44] ^ w[45]) >> 29 & 1).wrapping_sub(1)
+    mask &= ((schedule[44] ^ schedule[45]) >> 29 & 1).wrapping_sub(1)
         | !(DV_I_48_0_BIT
             | DV_I_51_0_BIT
             | DV_I_52_0_BIT
@@ -712,464 +712,481 @@ pub const fn ubc_check(w: &[u32; 80]) -> u32 {
             | DV_II_46_0_BIT
             | DV_II_50_0_BIT
             | DV_II_51_0_BIT);
-    mask &= ((w[49] ^ w[50]) >> 29 & 1).wrapping_sub(1)
+    mask &= ((schedule[49] ^ schedule[50]) >> 29 & 1).wrapping_sub(1)
         | !(DV_I_46_0_BIT
             | DV_II_45_0_BIT
             | DV_II_50_0_BIT
             | DV_II_51_0_BIT
             | DV_II_55_0_BIT
             | DV_II_56_0_BIT);
-    mask &= ((w[48] ^ w[49]) >> 29 & 1).wrapping_sub(1)
+    mask &= ((schedule[48] ^ schedule[49]) >> 29 & 1).wrapping_sub(1)
         | !(DV_I_45_0_BIT
             | DV_I_52_0_BIT
             | DV_II_49_0_BIT
             | DV_II_50_0_BIT
             | DV_II_54_0_BIT
             | DV_II_55_0_BIT);
-    mask &= ((w[47] ^ w[50] >> 25) & (1 << 4)).wrapping_sub((1) << 4)
+    mask &= ((schedule[47] ^ schedule[50] >> 25) & (1 << 4)).wrapping_sub((1) << 4)
         | !(DV_I_47_0_BIT
             | DV_I_49_0_BIT
             | DV_I_51_0_BIT
             | DV_II_45_0_BIT
             | DV_II_51_0_BIT
             | DV_II_56_0_BIT);
-    mask &= ((w[47] ^ w[48]) >> 29 & 1).wrapping_sub(1)
+    mask &= ((schedule[47] ^ schedule[48]) >> 29 & 1).wrapping_sub(1)
         | !(DV_I_44_0_BIT
             | DV_I_51_0_BIT
             | DV_II_48_0_BIT
             | DV_II_49_0_BIT
             | DV_II_53_0_BIT
             | DV_II_54_0_BIT);
-    mask &= ((w[46] >> 4 ^ w[49] >> 29) & 1).wrapping_sub(1)
+    mask &= ((schedule[46] >> 4 ^ schedule[49] >> 29) & 1).wrapping_sub(1)
         | !(DV_I_46_0_BIT
             | DV_I_48_0_BIT
             | DV_I_50_0_BIT
             | DV_I_52_0_BIT
             | DV_II_50_0_BIT
             | DV_II_55_0_BIT);
-    mask &= ((w[46] ^ w[47]) >> 29 & 1).wrapping_sub(1)
+    mask &= ((schedule[46] ^ schedule[47]) >> 29 & 1).wrapping_sub(1)
         | !(DV_I_43_0_BIT
             | DV_I_50_0_BIT
             | DV_II_47_0_BIT
             | DV_II_48_0_BIT
             | DV_II_52_0_BIT
             | DV_II_53_0_BIT);
-    mask &= ((w[45] >> 4 ^ w[48] >> 29) & 1).wrapping_sub(1)
+    mask &= ((schedule[45] >> 4 ^ schedule[48] >> 29) & 1).wrapping_sub(1)
         | !(DV_I_45_0_BIT
             | DV_I_47_0_BIT
             | DV_I_49_0_BIT
             | DV_I_51_0_BIT
             | DV_II_49_0_BIT
             | DV_II_54_0_BIT);
-    mask &= ((w[45] ^ w[46]) >> 29 & 1).wrapping_sub(1)
+    mask &= ((schedule[45] ^ schedule[46]) >> 29 & 1).wrapping_sub(1)
         | !(DV_I_49_0_BIT
             | DV_I_52_0_BIT
             | DV_II_46_0_BIT
             | DV_II_47_0_BIT
             | DV_II_51_0_BIT
             | DV_II_52_0_BIT);
-    mask &= ((w[44] >> 4 ^ w[47] >> 29) & 1).wrapping_sub(1)
+    mask &= ((schedule[44] >> 4 ^ schedule[47] >> 29) & 1).wrapping_sub(1)
         | !(DV_I_44_0_BIT
             | DV_I_46_0_BIT
             | DV_I_48_0_BIT
             | DV_I_50_0_BIT
             | DV_II_48_0_BIT
             | DV_II_53_0_BIT);
-    mask &= ((w[43] >> 4 ^ w[46] >> 29) & 1).wrapping_sub(1)
+    mask &= ((schedule[43] >> 4 ^ schedule[46] >> 29) & 1).wrapping_sub(1)
         | !(DV_I_43_0_BIT
             | DV_I_45_0_BIT
             | DV_I_47_0_BIT
             | DV_I_49_0_BIT
             | DV_II_47_0_BIT
             | DV_II_52_0_BIT);
-    mask &= ((w[43] ^ w[44]) >> 29 & 1).wrapping_sub(1)
+    mask &= ((schedule[43] ^ schedule[44]) >> 29 & 1).wrapping_sub(1)
         | !(DV_I_47_0_BIT
             | DV_I_50_0_BIT
             | DV_I_51_0_BIT
             | DV_II_45_0_BIT
             | DV_II_49_0_BIT
             | DV_II_50_0_BIT);
-    mask &= ((w[42] >> 4 ^ w[45] >> 29) & 1).wrapping_sub(1)
+    mask &= ((schedule[42] >> 4 ^ schedule[45] >> 29) & 1).wrapping_sub(1)
         | !(DV_I_44_0_BIT
             | DV_I_46_0_BIT
             | DV_I_48_0_BIT
             | DV_I_52_0_BIT
             | DV_II_46_0_BIT
             | DV_II_51_0_BIT);
-    mask &= ((w[41] >> 4 ^ w[44] >> 29) & 1).wrapping_sub(1)
+    mask &= ((schedule[41] >> 4 ^ schedule[44] >> 29) & 1).wrapping_sub(1)
         | !(DV_I_43_0_BIT
             | DV_I_45_0_BIT
             | DV_I_47_0_BIT
             | DV_I_51_0_BIT
             | DV_II_45_0_BIT
             | DV_II_50_0_BIT);
-    mask &= ((w[40] ^ w[41]) >> 29 & 1).wrapping_sub(1)
+    mask &= ((schedule[40] ^ schedule[41]) >> 29 & 1).wrapping_sub(1)
         | !(DV_I_44_0_BIT
             | DV_I_47_0_BIT
             | DV_I_48_0_BIT
             | DV_II_46_0_BIT
             | DV_II_47_0_BIT
             | DV_II_56_0_BIT);
-    mask &= ((w[54] ^ w[55]) >> 29 & 1).wrapping_sub(1)
+    mask &= ((schedule[54] ^ schedule[55]) >> 29 & 1).wrapping_sub(1)
         | !(DV_I_51_0_BIT | DV_II_47_0_BIT | DV_II_50_0_BIT | DV_II_55_0_BIT | DV_II_56_0_BIT);
-    mask &= ((w[53] ^ w[54]) >> 29 & 1).wrapping_sub(1)
+    mask &= ((schedule[53] ^ schedule[54]) >> 29 & 1).wrapping_sub(1)
         | !(DV_I_50_0_BIT | DV_II_46_0_BIT | DV_II_49_0_BIT | DV_II_54_0_BIT | DV_II_55_0_BIT);
-    mask &= ((w[52] ^ w[53]) >> 29 & 1).wrapping_sub(1)
+    mask &= ((schedule[52] ^ schedule[53]) >> 29 & 1).wrapping_sub(1)
         | !(DV_I_49_0_BIT | DV_II_45_0_BIT | DV_II_48_0_BIT | DV_II_53_0_BIT | DV_II_54_0_BIT);
-    mask &= ((w[50] ^ w[53] >> 25) & (1 << 4)).wrapping_sub(1 << 4)
+    mask &= ((schedule[50] ^ schedule[53] >> 25) & (1 << 4)).wrapping_sub(1 << 4)
         | !(DV_I_50_0_BIT | DV_I_52_0_BIT | DV_II_46_0_BIT | DV_II_48_0_BIT | DV_II_54_0_BIT);
-    mask &= ((w[50] ^ w[51]) >> 29 & 1).wrapping_sub(1)
+    mask &= ((schedule[50] ^ schedule[51]) >> 29 & 1).wrapping_sub(1)
         | !(DV_I_47_0_BIT | DV_II_46_0_BIT | DV_II_51_0_BIT | DV_II_52_0_BIT | DV_II_56_0_BIT);
-    mask &= ((w[49] ^ w[52] >> 25) & (1 << 4)).wrapping_sub(1 << 4)
+    mask &= ((schedule[49] ^ schedule[52] >> 25) & (1 << 4)).wrapping_sub(1 << 4)
         | !(DV_I_49_0_BIT | DV_I_51_0_BIT | DV_II_45_0_BIT | DV_II_47_0_BIT | DV_II_53_0_BIT);
-    mask &= ((w[48] ^ w[51] >> 25) & (1 << 4)).wrapping_sub(1 << 4)
+    mask &= ((schedule[48] ^ schedule[51] >> 25) & (1 << 4)).wrapping_sub(1 << 4)
         | !(DV_I_48_0_BIT | DV_I_50_0_BIT | DV_I_52_0_BIT | DV_II_46_0_BIT | DV_II_52_0_BIT);
-    mask &= ((w[42] ^ w[43]) >> 29 & 1).wrapping_sub(1)
+    mask &= ((schedule[42] ^ schedule[43]) >> 29 & 1).wrapping_sub(1)
         | !(DV_I_46_0_BIT | DV_I_49_0_BIT | DV_I_50_0_BIT | DV_II_48_0_BIT | DV_II_49_0_BIT);
-    mask &= ((w[41] ^ w[42]) >> 29 & 1).wrapping_sub(1)
+    mask &= ((schedule[41] ^ schedule[42]) >> 29 & 1).wrapping_sub(1)
         | !(DV_I_45_0_BIT | DV_I_48_0_BIT | DV_I_49_0_BIT | DV_II_47_0_BIT | DV_II_48_0_BIT);
-    mask &= ((w[40] >> 4 ^ w[43] >> 29) & 1).wrapping_sub(1)
+    mask &= ((schedule[40] >> 4 ^ schedule[43] >> 29) & 1).wrapping_sub(1)
         | !(DV_I_44_0_BIT | DV_I_46_0_BIT | DV_I_50_0_BIT | DV_II_49_0_BIT | DV_II_56_0_BIT);
-    mask &= ((w[39] >> 4 ^ w[42] >> 29) & 1).wrapping_sub(1)
+    mask &= ((schedule[39] >> 4 ^ schedule[42] >> 29) & 1).wrapping_sub(1)
         | !(DV_I_43_0_BIT | DV_I_45_0_BIT | DV_I_49_0_BIT | DV_II_48_0_BIT | DV_II_55_0_BIT);
     if mask & (DV_I_44_0_BIT | DV_I_48_0_BIT | DV_II_47_0_BIT | DV_II_54_0_BIT | DV_II_56_0_BIT)
         != 0
     {
-        mask &= ((w[38] >> 4 ^ w[41] >> 29) & 1).wrapping_sub(1)
+        mask &= ((schedule[38] >> 4 ^ schedule[41] >> 29) & 1).wrapping_sub(1)
             | !(DV_I_44_0_BIT | DV_I_48_0_BIT | DV_II_47_0_BIT | DV_II_54_0_BIT | DV_II_56_0_BIT)
     }
-    mask &= ((w[37] >> 4 ^ w[40] >> 29) & 1).wrapping_sub(1)
+    mask &= ((schedule[37] >> 4 ^ schedule[40] >> 29) & 1).wrapping_sub(1)
         | !(DV_I_43_0_BIT | DV_I_47_0_BIT | DV_II_46_0_BIT | DV_II_53_0_BIT | DV_II_55_0_BIT);
     if mask & (DV_I_52_0_BIT | DV_II_48_0_BIT | DV_II_51_0_BIT | DV_II_56_0_BIT) != 0 {
-        mask &= ((w[55] ^ w[56]) >> 29 & 1).wrapping_sub(1)
+        mask &= ((schedule[55] ^ schedule[56]) >> 29 & 1).wrapping_sub(1)
             | !(DV_I_52_0_BIT | DV_II_48_0_BIT | DV_II_51_0_BIT | DV_II_56_0_BIT)
     }
     if mask & (DV_I_52_0_BIT | DV_II_48_0_BIT | DV_II_50_0_BIT | DV_II_56_0_BIT) != 0 {
-        mask &= ((w[52] ^ w[55] >> 25) & (1 << 4)).wrapping_sub(1 << 4)
+        mask &= ((schedule[52] ^ schedule[55] >> 25) & (1 << 4)).wrapping_sub(1 << 4)
             | !(DV_I_52_0_BIT | DV_II_48_0_BIT | DV_II_50_0_BIT | DV_II_56_0_BIT)
     }
     if mask & (DV_I_51_0_BIT | DV_II_47_0_BIT | DV_II_49_0_BIT | DV_II_55_0_BIT) != 0 {
-        mask &= ((w[51] ^ w[54] >> 25) & (1 << 4)).wrapping_sub(1 << 4)
+        mask &= ((schedule[51] ^ schedule[54] >> 25) & (1 << 4)).wrapping_sub(1 << 4)
             | !(DV_I_51_0_BIT | DV_II_47_0_BIT | DV_II_49_0_BIT | DV_II_55_0_BIT)
     }
     if mask & (DV_I_48_0_BIT | DV_II_47_0_BIT | DV_II_52_0_BIT | DV_II_53_0_BIT) != 0 {
-        mask &= ((w[51] ^ w[52]) >> 29 & 1).wrapping_sub(1)
+        mask &= ((schedule[51] ^ schedule[52]) >> 29 & 1).wrapping_sub(1)
             | !(DV_I_48_0_BIT | DV_II_47_0_BIT | DV_II_52_0_BIT | DV_II_53_0_BIT)
     }
     if mask & (DV_I_46_0_BIT | DV_I_49_0_BIT | DV_II_45_0_BIT | DV_II_48_0_BIT) != 0 {
-        mask &= ((w[36] >> 4 ^ w[40] >> 29) & 1).wrapping_sub(1)
+        mask &= ((schedule[36] >> 4 ^ schedule[40] >> 29) & 1).wrapping_sub(1)
             | !(DV_I_46_0_BIT | DV_I_49_0_BIT | DV_II_45_0_BIT | DV_II_48_0_BIT)
     }
     if mask & (DV_I_52_0_BIT | DV_II_48_0_BIT | DV_II_49_0_BIT) != 0 {
-        mask &= (0u32).wrapping_sub((w[53] ^ w[56]) >> 29 & 1)
+        mask &= (0u32).wrapping_sub((schedule[53] ^ schedule[56]) >> 29 & 1)
             | !(DV_I_52_0_BIT | DV_II_48_0_BIT | DV_II_49_0_BIT)
     }
     if mask & (DV_I_50_0_BIT | DV_II_46_0_BIT | DV_II_47_0_BIT) != 0 {
-        mask &= (0u32).wrapping_sub((w[51] ^ w[54]) >> 29 & 1)
+        mask &= (0u32).wrapping_sub((schedule[51] ^ schedule[54]) >> 29 & 1)
             | !(DV_I_50_0_BIT | DV_II_46_0_BIT | DV_II_47_0_BIT)
     }
     if mask & (DV_I_49_0_BIT | DV_I_51_0_BIT | DV_II_45_0_BIT) != 0 {
-        mask &= (0u32).wrapping_sub((w[50] ^ w[52]) >> 29 & 1)
+        mask &= (0u32).wrapping_sub((schedule[50] ^ schedule[52]) >> 29 & 1)
             | !(DV_I_49_0_BIT | DV_I_51_0_BIT | DV_II_45_0_BIT)
     }
     if mask & (DV_I_48_0_BIT | DV_I_50_0_BIT | DV_I_52_0_BIT) != 0 {
-        mask &= (0u32).wrapping_sub((w[49] ^ w[51]) >> 29 & 1)
+        mask &= (0u32).wrapping_sub((schedule[49] ^ schedule[51]) >> 29 & 1)
             | !(DV_I_48_0_BIT | DV_I_50_0_BIT | DV_I_52_0_BIT)
     }
     if mask & (DV_I_47_0_BIT | DV_I_49_0_BIT | DV_I_51_0_BIT) != 0 {
-        mask &= (0u32).wrapping_sub((w[48] ^ w[50]) >> 29 & 1)
+        mask &= (0u32).wrapping_sub((schedule[48] ^ schedule[50]) >> 29 & 1)
             | !(DV_I_47_0_BIT | DV_I_49_0_BIT | DV_I_51_0_BIT)
     }
     if mask & (DV_I_46_0_BIT | DV_I_48_0_BIT | DV_I_50_0_BIT) != 0 {
-        mask &= (0u32).wrapping_sub((w[47] ^ w[49]) >> 29 & 1)
+        mask &= (0u32).wrapping_sub((schedule[47] ^ schedule[49]) >> 29 & 1)
             | !(DV_I_46_0_BIT | DV_I_48_0_BIT | DV_I_50_0_BIT)
     }
     if mask & (DV_I_45_0_BIT | DV_I_47_0_BIT | DV_I_49_0_BIT) != 0 {
-        mask &= (0u32).wrapping_sub((w[46] ^ w[48]) >> 29 & 1)
+        mask &= (0u32).wrapping_sub((schedule[46] ^ schedule[48]) >> 29 & 1)
             | !(DV_I_45_0_BIT | DV_I_47_0_BIT | DV_I_49_0_BIT)
     }
-    mask &= ((w[45] ^ w[47]) & (1 << 6)).wrapping_sub(1 << 6)
+    mask &= ((schedule[45] ^ schedule[47]) & (1 << 6)).wrapping_sub(1 << 6)
         | !(DV_I_47_2_BIT | DV_I_49_2_BIT | DV_I_51_2_BIT);
     if mask & (DV_I_44_0_BIT | DV_I_46_0_BIT | DV_I_48_0_BIT) != 0 {
-        mask &= (0u32).wrapping_sub((w[45] ^ w[47]) >> 29 & 1)
+        mask &= (0u32).wrapping_sub((schedule[45] ^ schedule[47]) >> 29 & 1)
             | !(DV_I_44_0_BIT | DV_I_46_0_BIT | DV_I_48_0_BIT)
     }
-    mask &= ((w[44] ^ w[46]) >> 6 & 1).wrapping_sub(1)
+    mask &= ((schedule[44] ^ schedule[46]) >> 6 & 1).wrapping_sub(1)
         | !(DV_I_46_2_BIT | DV_I_48_2_BIT | DV_I_50_2_BIT);
     if mask & (DV_I_43_0_BIT | DV_I_45_0_BIT | DV_I_47_0_BIT) != 0 {
-        mask &= (0u32).wrapping_sub((w[44] ^ w[46]) >> 29 & 1)
+        mask &= (0u32).wrapping_sub((schedule[44] ^ schedule[46]) >> 29 & 1)
             | !(DV_I_43_0_BIT | DV_I_45_0_BIT | DV_I_47_0_BIT)
     }
-    mask &= (0u32).wrapping_sub((w[41] ^ w[42] >> 5) & (1 << 1))
+    mask &= (0u32).wrapping_sub((schedule[41] ^ schedule[42] >> 5) & (1 << 1))
         | !(DV_I_48_2_BIT | DV_II_46_2_BIT | DV_II_51_2_BIT);
-    mask &= (0u32).wrapping_sub((w[40] ^ w[41] >> 5) & (1 << 1))
+    mask &= (0u32).wrapping_sub((schedule[40] ^ schedule[41] >> 5) & (1 << 1))
         | !(DV_I_47_2_BIT | DV_I_51_2_BIT | DV_II_50_2_BIT);
     if mask & (DV_I_44_0_BIT | DV_I_46_0_BIT | DV_II_56_0_BIT) != 0 {
-        mask &= (0u32).wrapping_sub((w[40] ^ w[42]) >> 4 & 1)
+        mask &= (0u32).wrapping_sub((schedule[40] ^ schedule[42]) >> 4 & 1)
             | !(DV_I_44_0_BIT | DV_I_46_0_BIT | DV_II_56_0_BIT)
     }
-    mask &= (0u32).wrapping_sub((w[39] ^ w[40] >> 5) & (1 << 1))
+    mask &= (0u32).wrapping_sub((schedule[39] ^ schedule[40] >> 5) & (1 << 1))
         | !(DV_I_46_2_BIT | DV_I_50_2_BIT | DV_II_49_2_BIT);
     if mask & (DV_I_43_0_BIT | DV_I_45_0_BIT | DV_II_55_0_BIT) != 0 {
-        mask &= (0u32).wrapping_sub((w[39] ^ w[41]) >> 4 & 1)
+        mask &= (0u32).wrapping_sub((schedule[39] ^ schedule[41]) >> 4 & 1)
             | !(DV_I_43_0_BIT | DV_I_45_0_BIT | DV_II_55_0_BIT)
     }
     if mask & (DV_I_44_0_BIT | DV_II_54_0_BIT | DV_II_56_0_BIT) != 0 {
-        mask &= (0u32).wrapping_sub((w[38] ^ w[40]) >> 4 & 1)
+        mask &= (0u32).wrapping_sub((schedule[38] ^ schedule[40]) >> 4 & 1)
             | !(DV_I_44_0_BIT | DV_II_54_0_BIT | DV_II_56_0_BIT)
     }
     if mask & (DV_I_43_0_BIT | DV_II_53_0_BIT | DV_II_55_0_BIT) != 0 {
-        mask &= (0u32).wrapping_sub((w[37] ^ w[39]) >> 4 & 1)
+        mask &= (0u32).wrapping_sub((schedule[37] ^ schedule[39]) >> 4 & 1)
             | !(DV_I_43_0_BIT | DV_II_53_0_BIT | DV_II_55_0_BIT)
     }
-    mask &= (0u32).wrapping_sub((w[36] ^ w[37] >> 5) & (1 << 1))
+    mask &= (0u32).wrapping_sub((schedule[36] ^ schedule[37] >> 5) & (1 << 1))
         | !(DV_I_47_2_BIT | DV_I_50_2_BIT | DV_II_46_2_BIT);
     if mask & (DV_I_45_0_BIT | DV_I_48_0_BIT | DV_II_47_0_BIT) != 0 {
-        mask &= ((w[35] >> 4 ^ w[39] >> 29) & 1).wrapping_sub(1)
+        mask &= ((schedule[35] >> 4 ^ schedule[39] >> 29) & 1).wrapping_sub(1)
             | !(DV_I_45_0_BIT | DV_I_48_0_BIT | DV_II_47_0_BIT)
     }
     if mask & (DV_I_48_0_BIT | DV_II_48_0_BIT) != 0 {
-        mask &=
-            (0u32).wrapping_sub((w[63] ^ w[64] >> 5) & (1 << 0)) | !(DV_I_48_0_BIT | DV_II_48_0_BIT)
+        mask &= (0u32).wrapping_sub((schedule[63] ^ schedule[64] >> 5) & (1 << 0))
+            | !(DV_I_48_0_BIT | DV_II_48_0_BIT)
     }
     if mask & (DV_I_45_0_BIT | DV_II_45_0_BIT) != 0 {
-        mask &=
-            (0u32).wrapping_sub((w[63] ^ w[64] >> 5) & (1 << 1)) | !(DV_I_45_0_BIT | DV_II_45_0_BIT)
+        mask &= (0u32).wrapping_sub((schedule[63] ^ schedule[64] >> 5) & (1 << 1))
+            | !(DV_I_45_0_BIT | DV_II_45_0_BIT)
     }
     if mask & (DV_I_47_0_BIT | DV_II_47_0_BIT) != 0 {
-        mask &=
-            (0u32).wrapping_sub((w[62] ^ w[63] >> 5) & (1 << 0)) | !(DV_I_47_0_BIT | DV_II_47_0_BIT)
+        mask &= (0u32).wrapping_sub((schedule[62] ^ schedule[63] >> 5) & (1 << 0))
+            | !(DV_I_47_0_BIT | DV_II_47_0_BIT)
     }
     if mask & (DV_I_46_0_BIT | DV_II_46_0_BIT) != 0 {
-        mask &=
-            (0u32).wrapping_sub((w[61] ^ w[62] >> 5) & (1 << 0)) | !(DV_I_46_0_BIT | DV_II_46_0_BIT)
+        mask &= (0u32).wrapping_sub((schedule[61] ^ schedule[62] >> 5) & (1 << 0))
+            | !(DV_I_46_0_BIT | DV_II_46_0_BIT)
     }
-    mask &=
-        (0u32).wrapping_sub((w[61] ^ w[62] >> 5) & (1 << 2)) | !(DV_I_46_2_BIT | DV_II_46_2_BIT);
+    mask &= (0u32).wrapping_sub((schedule[61] ^ schedule[62] >> 5) & (1 << 2))
+        | !(DV_I_46_2_BIT | DV_II_46_2_BIT);
     if mask & (DV_I_45_0_BIT | DV_II_45_0_BIT) != 0 {
-        mask &=
-            (0u32).wrapping_sub((w[60] ^ w[61] >> 5) & (1 << 0)) | !(DV_I_45_0_BIT | DV_II_45_0_BIT)
+        mask &= (0u32).wrapping_sub((schedule[60] ^ schedule[61] >> 5) & (1 << 0))
+            | !(DV_I_45_0_BIT | DV_II_45_0_BIT)
     }
     if mask & (DV_II_51_0_BIT | DV_II_54_0_BIT) != 0 {
-        mask &= ((w[58] ^ w[59]) >> 29 & 1).wrapping_sub(1) | !(DV_II_51_0_BIT | DV_II_54_0_BIT)
+        mask &= ((schedule[58] ^ schedule[59]) >> 29 & 1).wrapping_sub(1)
+            | !(DV_II_51_0_BIT | DV_II_54_0_BIT)
     }
     if mask & (DV_II_50_0_BIT | DV_II_53_0_BIT) != 0 {
-        mask &= ((w[57] ^ w[58]) >> 29 & 1).wrapping_sub(1) | !(DV_II_50_0_BIT | DV_II_53_0_BIT)
+        mask &= ((schedule[57] ^ schedule[58]) >> 29 & 1).wrapping_sub(1)
+            | !(DV_II_50_0_BIT | DV_II_53_0_BIT)
     }
     if mask & (DV_II_52_0_BIT | DV_II_54_0_BIT) != 0 {
-        mask &= ((w[56] ^ w[59] >> 25) & (1 << 4)).wrapping_sub(1 << 4)
+        mask &= ((schedule[56] ^ schedule[59] >> 25) & (1 << 4)).wrapping_sub(1 << 4)
             | !(DV_II_52_0_BIT | DV_II_54_0_BIT)
     }
     if mask & (DV_II_51_0_BIT | DV_II_52_0_BIT) != 0 {
-        mask &= (0u32).wrapping_sub((w[56] ^ w[59]) >> 29 & 1) | !(DV_II_51_0_BIT | DV_II_52_0_BIT)
+        mask &= (0u32).wrapping_sub((schedule[56] ^ schedule[59]) >> 29 & 1)
+            | !(DV_II_51_0_BIT | DV_II_52_0_BIT)
     }
     if mask & (DV_II_49_0_BIT | DV_II_52_0_BIT) != 0 {
-        mask &= ((w[56] ^ w[57]) >> 29 & 1).wrapping_sub(1) | !(DV_II_49_0_BIT | DV_II_52_0_BIT)
+        mask &= ((schedule[56] ^ schedule[57]) >> 29 & 1).wrapping_sub(1)
+            | !(DV_II_49_0_BIT | DV_II_52_0_BIT)
     }
     if mask & (DV_II_51_0_BIT | DV_II_53_0_BIT) != 0 {
-        mask &= ((w[55] ^ w[58] >> 25) & (1 << 4)).wrapping_sub(1 << 4)
+        mask &= ((schedule[55] ^ schedule[58] >> 25) & (1 << 4)).wrapping_sub(1 << 4)
             | !(DV_II_51_0_BIT | DV_II_53_0_BIT)
     }
     if mask & (DV_II_50_0_BIT | DV_II_52_0_BIT) != 0 {
-        mask &= ((w[54] ^ w[57] >> 25) & (1 << 4)).wrapping_sub(1 << 4)
+        mask &= ((schedule[54] ^ schedule[57] >> 25) & (1 << 4)).wrapping_sub(1 << 4)
             | !(DV_II_50_0_BIT | DV_II_52_0_BIT)
     }
     if mask & (DV_II_49_0_BIT | DV_II_51_0_BIT) != 0 {
-        mask &= ((w[53] ^ w[56] >> 25) & (1 << 4)).wrapping_sub(1 << 4)
+        mask &= ((schedule[53] ^ schedule[56] >> 25) & (1 << 4)).wrapping_sub(1 << 4)
             | !(DV_II_49_0_BIT | DV_II_51_0_BIT)
     }
-    mask &=
-        ((w[51] ^ w[50] >> 5) & (1 << 1)).wrapping_sub(1 << 1) | !(DV_I_50_2_BIT | DV_II_46_2_BIT);
-    mask &= ((w[48] ^ w[50]) & (1 << 6)).wrapping_sub(1 << 6) | !(DV_I_50_2_BIT | DV_II_46_2_BIT);
+    mask &= ((schedule[51] ^ schedule[50] >> 5) & (1 << 1)).wrapping_sub(1 << 1)
+        | !(DV_I_50_2_BIT | DV_II_46_2_BIT);
+    mask &= ((schedule[48] ^ schedule[50]) & (1 << 6)).wrapping_sub(1 << 6)
+        | !(DV_I_50_2_BIT | DV_II_46_2_BIT);
     if mask & (DV_I_51_0_BIT | DV_I_52_0_BIT) != 0 {
-        mask &= (0u32).wrapping_sub((w[48] ^ w[55]) >> 29 & 1) | !(DV_I_51_0_BIT | DV_I_52_0_BIT)
+        mask &= (0u32).wrapping_sub((schedule[48] ^ schedule[55]) >> 29 & 1)
+            | !(DV_I_51_0_BIT | DV_I_52_0_BIT)
     }
-    mask &= ((w[47] ^ w[49]) & (1 << 6)).wrapping_sub(1 << 6) | !(DV_I_49_2_BIT | DV_I_51_2_BIT);
+    mask &= ((schedule[47] ^ schedule[49]) & (1 << 6)).wrapping_sub(1 << 6)
+        | !(DV_I_49_2_BIT | DV_I_51_2_BIT);
+    mask &= ((schedule[48] ^ schedule[47] >> 5) & (1 << 1)).wrapping_sub(1 << 1)
+        | !(DV_I_47_2_BIT | DV_II_51_2_BIT);
+    mask &= ((schedule[46] ^ schedule[48]) & (1 << 6)).wrapping_sub(1 << 6)
+        | !(DV_I_48_2_BIT | DV_I_50_2_BIT);
+    mask &= ((schedule[47] ^ schedule[46] >> 5) & (1 << 1)).wrapping_sub(1 << 1)
+        | !(DV_I_46_2_BIT | DV_II_50_2_BIT);
+    mask &= (0u32).wrapping_sub((schedule[44] ^ schedule[45] >> 5) & (1 << 1))
+        | !(DV_I_51_2_BIT | DV_II_49_2_BIT);
+    mask &= ((schedule[43] ^ schedule[45]) & (1 << 6)).wrapping_sub(1 << 6)
+        | !(DV_I_47_2_BIT | DV_I_49_2_BIT);
     mask &=
-        ((w[48] ^ w[47] >> 5) & (1 << 1)).wrapping_sub(1 << 1) | !(DV_I_47_2_BIT | DV_II_51_2_BIT);
-    mask &= ((w[46] ^ w[48]) & (1 << 6)).wrapping_sub(1 << 6) | !(DV_I_48_2_BIT | DV_I_50_2_BIT);
-    mask &=
-        ((w[47] ^ w[46] >> 5) & (1 << 1)).wrapping_sub(1 << 1) | !(DV_I_46_2_BIT | DV_II_50_2_BIT);
-    mask &=
-        (0u32).wrapping_sub((w[44] ^ w[45] >> 5) & (1 << 1)) | !(DV_I_51_2_BIT | DV_II_49_2_BIT);
-    mask &= ((w[43] ^ w[45]) & (1 << 6)).wrapping_sub(1 << 6) | !(DV_I_47_2_BIT | DV_I_49_2_BIT);
-    mask &= ((w[42] ^ w[44]) >> 6 & 1).wrapping_sub(1) | !(DV_I_46_2_BIT | DV_I_48_2_BIT);
-    mask &=
-        ((w[43] ^ w[42] >> 5) & (1 << 1)).wrapping_sub(1 << 1) | !(DV_II_46_2_BIT | DV_II_51_2_BIT);
-    mask &=
-        ((w[42] ^ w[41] >> 5) & (1 << 1)).wrapping_sub(1 << 1) | !(DV_I_51_2_BIT | DV_II_50_2_BIT);
-    mask &=
-        ((w[41] ^ w[40] >> 5) & (1 << 1)).wrapping_sub(1 << 1) | !(DV_I_50_2_BIT | DV_II_49_2_BIT);
+        ((schedule[42] ^ schedule[44]) >> 6 & 1).wrapping_sub(1) | !(DV_I_46_2_BIT | DV_I_48_2_BIT);
+    mask &= ((schedule[43] ^ schedule[42] >> 5) & (1 << 1)).wrapping_sub(1 << 1)
+        | !(DV_II_46_2_BIT | DV_II_51_2_BIT);
+    mask &= ((schedule[42] ^ schedule[41] >> 5) & (1 << 1)).wrapping_sub(1 << 1)
+        | !(DV_I_51_2_BIT | DV_II_50_2_BIT);
+    mask &= ((schedule[41] ^ schedule[40] >> 5) & (1 << 1)).wrapping_sub(1 << 1)
+        | !(DV_I_50_2_BIT | DV_II_49_2_BIT);
     if mask & (DV_I_52_0_BIT | DV_II_51_0_BIT) != 0 {
-        mask &= ((w[39] ^ w[43] >> 25) & (1 << 4)).wrapping_sub(1 << 4)
+        mask &= ((schedule[39] ^ schedule[43] >> 25) & (1 << 4)).wrapping_sub(1 << 4)
             | !(DV_I_52_0_BIT | DV_II_51_0_BIT)
     }
     if mask & (DV_I_51_0_BIT | DV_II_50_0_BIT) != 0 {
-        mask &= ((w[38] ^ w[42] >> 25) & (1 << 4)).wrapping_sub(1 << 4)
+        mask &= ((schedule[38] ^ schedule[42] >> 25) & (1 << 4)).wrapping_sub(1 << 4)
             | !(DV_I_51_0_BIT | DV_II_50_0_BIT)
     }
     if mask & (DV_I_48_2_BIT | DV_I_51_2_BIT) != 0 {
-        mask &=
-            (0u32).wrapping_sub((w[37] ^ w[38] >> 5) & (1 << 1)) | !(DV_I_48_2_BIT | DV_I_51_2_BIT)
+        mask &= (0u32).wrapping_sub((schedule[37] ^ schedule[38] >> 5) & (1 << 1))
+            | !(DV_I_48_2_BIT | DV_I_51_2_BIT)
     }
     if mask & (DV_I_50_0_BIT | DV_II_49_0_BIT) != 0 {
-        mask &= ((w[37] ^ w[41] >> 25) & (1 << 4)).wrapping_sub(1 << 4)
+        mask &= ((schedule[37] ^ schedule[41] >> 25) & (1 << 4)).wrapping_sub(1 << 4)
             | !(DV_I_50_0_BIT | DV_II_49_0_BIT)
     }
     if mask & (DV_II_52_0_BIT | DV_II_54_0_BIT) != 0 {
-        mask &= (0u32).wrapping_sub((w[36] ^ w[38]) & (1 << 4)) | !(DV_II_52_0_BIT | DV_II_54_0_BIT)
+        mask &= (0u32).wrapping_sub((schedule[36] ^ schedule[38]) & (1 << 4))
+            | !(DV_II_52_0_BIT | DV_II_54_0_BIT)
     }
-    mask &= (0u32).wrapping_sub((w[35] ^ w[36] >> 5) & (1 << 1)) | !(DV_I_46_2_BIT | DV_I_49_2_BIT);
+    mask &= (0u32).wrapping_sub((schedule[35] ^ schedule[36] >> 5) & (1 << 1))
+        | !(DV_I_46_2_BIT | DV_I_49_2_BIT);
     if mask & (DV_I_51_0_BIT | DV_II_47_0_BIT) != 0 {
-        mask &= ((w[35] ^ w[39] >> 25) & (1 << 3)).wrapping_sub(1 << 3)
+        mask &= ((schedule[35] ^ schedule[39] >> 25) & (1 << 3)).wrapping_sub(1 << 3)
             | !(DV_I_51_0_BIT | DV_II_47_0_BIT)
     }
     if mask != 0 {
         if mask & DV_I_43_0_BIT != 0
-            && ((w[61] ^ w[62] >> 5) & (1 << 1) == 0
-                || (w[59] ^ w[63] >> 25) & (1 << 5) != 0
-                || (w[58] ^ w[63] >> 30) & (1 << 0) == 0)
+            && ((schedule[61] ^ schedule[62] >> 5) & (1 << 1) == 0
+                || (schedule[59] ^ schedule[63] >> 25) & (1 << 5) != 0
+                || (schedule[58] ^ schedule[63] >> 30) & (1 << 0) == 0)
         {
             mask &= !DV_I_43_0_BIT
         }
         if mask & DV_I_44_0_BIT != 0
-            && ((w[62] ^ w[63] >> 5) & (1 << 1) == 0
-                || (w[60] ^ w[64] >> 25) & (1 << 5) != 0
-                || (w[59] ^ w[64] >> 30) & (1 << 0) == 0)
+            && ((schedule[62] ^ schedule[63] >> 5) & (1 << 1) == 0
+                || (schedule[60] ^ schedule[64] >> 25) & (1 << 5) != 0
+                || (schedule[59] ^ schedule[64] >> 30) & (1 << 0) == 0)
         {
             mask &= !DV_I_44_0_BIT
         }
         if mask & DV_I_46_2_BIT != 0 {
-            mask &= !((w[40] ^ w[42]) >> 2) | !DV_I_46_2_BIT
+            mask &= !((schedule[40] ^ schedule[42]) >> 2) | !DV_I_46_2_BIT
         }
         if mask & DV_I_47_2_BIT != 0
-            && ((w[62] ^ w[63] >> 5) & (1 << 2) == 0 || (w[41] ^ w[43]) & (1 << 6) != 0)
+            && ((schedule[62] ^ schedule[63] >> 5) & (1 << 2) == 0
+                || (schedule[41] ^ schedule[43]) & (1 << 6) != 0)
         {
             mask &= !DV_I_47_2_BIT
         }
         if mask & DV_I_48_2_BIT != 0
-            && ((w[63] ^ w[64] >> 5) & (1 << 2) == 0 || (w[48] ^ w[49] << 5) & (1 << 6) != 0)
+            && ((schedule[63] ^ schedule[64] >> 5) & (1 << 2) == 0
+                || (schedule[48] ^ schedule[49] << 5) & (1 << 6) != 0)
         {
             mask &= !DV_I_48_2_BIT
         }
         if mask & DV_I_49_2_BIT != 0
-            && ((w[49] ^ w[50] << 5) & (1 << 6) != 0
-                || (w[42] ^ w[50]) & (1 << 1) == 0
-                || (w[39] ^ w[40] << 5) & (1 << 6) != 0
-                || (w[38] ^ w[40]) & (1 << 1) == 0)
+            && ((schedule[49] ^ schedule[50] << 5) & (1 << 6) != 0
+                || (schedule[42] ^ schedule[50]) & (1 << 1) == 0
+                || (schedule[39] ^ schedule[40] << 5) & (1 << 6) != 0
+                || (schedule[38] ^ schedule[40]) & (1 << 1) == 0)
         {
             mask &= !DV_I_49_2_BIT
         }
         if mask & DV_I_50_0_BIT != 0 {
-            mask &= (w[36] ^ w[37]) << 7 | !DV_I_50_0_BIT
+            mask &= (schedule[36] ^ schedule[37]) << 7 | !DV_I_50_0_BIT
         }
         if mask & DV_I_50_2_BIT != 0 {
-            mask &= (w[43] ^ w[51]) << 11 | !DV_I_50_2_BIT
+            mask &= (schedule[43] ^ schedule[51]) << 11 | !DV_I_50_2_BIT
         }
         if mask & DV_I_51_0_BIT != 0 {
-            mask &= (w[37] ^ w[38]) << 9 | !DV_I_51_0_BIT
+            mask &= (schedule[37] ^ schedule[38]) << 9 | !DV_I_51_0_BIT
         }
         if mask & DV_I_51_2_BIT != 0
-            && ((w[51] ^ w[52] << 5) & (1 << 6) != 0
-                || (w[49] ^ w[51]) & (1 << 6) != 0
-                || (w[37] ^ w[37] >> 5) & (1 << 1) != 0
-                || (w[35] ^ w[39] >> 25) & (1 << 5) != 0)
+            && ((schedule[51] ^ schedule[52] << 5) & (1 << 6) != 0
+                || (schedule[49] ^ schedule[51]) & (1 << 6) != 0
+                || (schedule[37] ^ schedule[37] >> 5) & (1 << 1) != 0
+                || (schedule[35] ^ schedule[39] >> 25) & (1 << 5) != 0)
         {
             mask &= !DV_I_51_2_BIT
         }
         if mask & DV_I_52_0_BIT != 0 {
-            mask &= (w[38] ^ w[39]) << 11 | !DV_I_52_0_BIT
+            mask &= (schedule[38] ^ schedule[39]) << 11 | !DV_I_52_0_BIT
         }
         if mask & DV_II_46_2_BIT != 0 {
-            mask &= (w[47] ^ w[51]) << 17 | !DV_II_46_2_BIT
+            mask &= (schedule[47] ^ schedule[51]) << 17 | !DV_II_46_2_BIT
         }
         if mask & DV_II_48_0_BIT != 0
-            && ((w[36] ^ w[40] >> 25) & (1 << 3) != 0 || (w[35] ^ w[40] << 2) & (1 << 30) == 0)
+            && ((schedule[36] ^ schedule[40] >> 25) & (1 << 3) != 0
+                || (schedule[35] ^ schedule[40] << 2) & (1 << 30) == 0)
         {
             mask &= !DV_II_48_0_BIT
         }
         if mask & DV_II_49_0_BIT != 0
-            && ((w[37] ^ w[41] >> 25) & (1 << 3) != 0 || (w[36] ^ w[41] << 2) & (1 << 30) == 0)
+            && ((schedule[37] ^ schedule[41] >> 25) & (1 << 3) != 0
+                || (schedule[36] ^ schedule[41] << 2) & (1 << 30) == 0)
         {
             mask &= !DV_II_49_0_BIT
         }
         if mask & DV_II_49_2_BIT != 0
-            && ((w[53] ^ w[54] << 5) & (1 << 6) != 0
-                || (w[51] ^ w[53]) & (1 << 6) != 0
-                || (w[50] ^ w[54]) & (1 << 1) == 0
-                || (w[45] ^ w[46] << 5) & (1 << 6) != 0
-                || (w[37] ^ w[41] >> 25) & (1 << 5) != 0
-                || (w[36] ^ w[41] >> 30) & (1 << 0) == 0)
+            && ((schedule[53] ^ schedule[54] << 5) & (1 << 6) != 0
+                || (schedule[51] ^ schedule[53]) & (1 << 6) != 0
+                || (schedule[50] ^ schedule[54]) & (1 << 1) == 0
+                || (schedule[45] ^ schedule[46] << 5) & (1 << 6) != 0
+                || (schedule[37] ^ schedule[41] >> 25) & (1 << 5) != 0
+                || (schedule[36] ^ schedule[41] >> 30) & (1 << 0) == 0)
         {
             mask &= !DV_II_49_2_BIT
         }
         if mask & DV_II_50_0_BIT != 0
-            && ((w[55] ^ w[58]) & (1 << 29) == 0
-                || (w[38] ^ w[42] >> 25) & (1 << 3) != 0
-                || (w[37] ^ w[42] << 2) & (1 << 30) == 0)
+            && ((schedule[55] ^ schedule[58]) & (1 << 29) == 0
+                || (schedule[38] ^ schedule[42] >> 25) & (1 << 3) != 0
+                || (schedule[37] ^ schedule[42] << 2) & (1 << 30) == 0)
         {
             mask &= !DV_II_50_0_BIT
         }
         if mask & DV_II_50_2_BIT != 0
-            && ((w[54] ^ w[55] << 5) & (1 << 6) != 0
-                || (w[52] ^ w[54]) & (1 << 6) != 0
-                || (w[51] ^ w[55]) & (1 << 1) == 0
-                || (w[45] ^ w[47]) & (1 << 1) == 0
-                || (w[38] ^ w[42] >> 25) & (1 << 5) != 0
-                || (w[37] ^ w[42] >> 30) & (1 << 0) == 0)
+            && ((schedule[54] ^ schedule[55] << 5) & (1 << 6) != 0
+                || (schedule[52] ^ schedule[54]) & (1 << 6) != 0
+                || (schedule[51] ^ schedule[55]) & (1 << 1) == 0
+                || (schedule[45] ^ schedule[47]) & (1 << 1) == 0
+                || (schedule[38] ^ schedule[42] >> 25) & (1 << 5) != 0
+                || (schedule[37] ^ schedule[42] >> 30) & (1 << 0) == 0)
         {
             mask &= !DV_II_50_2_BIT
         }
         if mask & DV_II_51_0_BIT != 0
-            && ((w[39] ^ w[43] >> 25) & (1 << 3) != 0 || (w[38] ^ w[43] << 2) & (1 << 30) == 0)
+            && ((schedule[39] ^ schedule[43] >> 25) & (1 << 3) != 0
+                || (schedule[38] ^ schedule[43] << 2) & (1 << 30) == 0)
         {
             mask &= !DV_II_51_0_BIT
         }
         if mask & DV_II_51_2_BIT != 0
-            && ((w[55] ^ w[56] << 5) & (1 << 6) != 0
-                || (w[53] ^ w[55]) & (1 << 6) != 0
-                || (w[52] ^ w[56]) & (1 << 1) == 0
-                || (w[46] ^ w[48]) & (1 << 1) == 0
-                || (w[39] ^ w[43] >> 25) & (1 << 5) != 0
-                || (w[38] ^ w[43] >> 30) & (1 << 0) == 0)
+            && ((schedule[55] ^ schedule[56] << 5) & (1 << 6) != 0
+                || (schedule[53] ^ schedule[55]) & (1 << 6) != 0
+                || (schedule[52] ^ schedule[56]) & (1 << 1) == 0
+                || (schedule[46] ^ schedule[48]) & (1 << 1) == 0
+                || (schedule[39] ^ schedule[43] >> 25) & (1 << 5) != 0
+                || (schedule[38] ^ schedule[43] >> 30) & (1 << 0) == 0)
         {
             mask &= !DV_II_51_2_BIT
         }
         if mask & DV_II_52_0_BIT != 0
-            && ((w[59] ^ w[60]) & (1 << 29) != 0
-                || (w[40] ^ w[44] >> 25) & (1 << 3) != 0
-                || (w[40] ^ w[44] >> 25) & (1 << 4) != 0
-                || (w[39] ^ w[44] << 2) & (1 << 30) == 0)
+            && ((schedule[59] ^ schedule[60]) & (1 << 29) != 0
+                || (schedule[40] ^ schedule[44] >> 25) & (1 << 3) != 0
+                || (schedule[40] ^ schedule[44] >> 25) & (1 << 4) != 0
+                || (schedule[39] ^ schedule[44] << 2) & (1 << 30) == 0)
         {
             mask &= !DV_II_52_0_BIT
         }
         if mask & DV_II_53_0_BIT != 0
-            && ((w[58] ^ w[61]) & (1 << 29) == 0
-                || (w[57] ^ w[61] >> 25) & (1 << 4) != 0
-                || (w[41] ^ w[45] >> 25) & (1 << 3) != 0
-                || (w[41] ^ w[45] >> 25) & (1 << 4) != 0)
+            && ((schedule[58] ^ schedule[61]) & (1 << 29) == 0
+                || (schedule[57] ^ schedule[61] >> 25) & (1 << 4) != 0
+                || (schedule[41] ^ schedule[45] >> 25) & (1 << 3) != 0
+                || (schedule[41] ^ schedule[45] >> 25) & (1 << 4) != 0)
         {
             mask &= !DV_II_53_0_BIT
         }
         if mask & DV_II_54_0_BIT != 0
-            && ((w[58] ^ w[62] >> 25) & (1 << 4) != 0
-                || (w[42] ^ w[46] >> 25) & (1 << 3) != 0
-                || (w[42] ^ w[46] >> 25) & (1 << 4) != 0)
+            && ((schedule[58] ^ schedule[62] >> 25) & (1 << 4) != 0
+                || (schedule[42] ^ schedule[46] >> 25) & (1 << 3) != 0
+                || (schedule[42] ^ schedule[46] >> 25) & (1 << 4) != 0)
         {
             mask &= !DV_II_54_0_BIT
         }
         if mask & DV_II_55_0_BIT != 0
-            && ((w[59] ^ w[63] >> 25) & (1 << 4) != 0
-                || (w[57] ^ w[59] >> 25) & (1 << 4) != 0
-                || (w[43] ^ w[47] >> 25) & (1 << 3) != 0
-                || (w[43] ^ w[47] >> 25) & (1 << 4) != 0)
+            && ((schedule[59] ^ schedule[63] >> 25) & (1 << 4) != 0
+                || (schedule[57] ^ schedule[59] >> 25) & (1 << 4) != 0
+                || (schedule[43] ^ schedule[47] >> 25) & (1 << 3) != 0
+                || (schedule[43] ^ schedule[47] >> 25) & (1 << 4) != 0)
         {
             mask &= !DV_II_55_0_BIT
         }
         if mask & DV_II_56_0_BIT != 0
-            && ((w[60] ^ w[64] >> 25) & (1 << 4) != 0
-                || (w[44] ^ w[48] >> 25) & (1 << 3) != 0
-                || (w[44] ^ w[48] >> 25) & (1 << 4) != 0)
+            && ((schedule[60] ^ schedule[64] >> 25) & (1 << 4) != 0
+                || (schedule[44] ^ schedule[48] >> 25) & (1 << 3) != 0
+                || (schedule[44] ^ schedule[48] >> 25) & (1 << 4) != 0)
         {
             mask &= !DV_II_56_0_BIT
         }

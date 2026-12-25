@@ -117,7 +117,7 @@ fn homes_admitted_by_legality(
                 .assignments
                 .binary_search_by_key(&register.virtual_register, |entry| entry.virtual_register)
                 .ok()
-                .map(|pos| &homes.assignments[pos])
+                .map(|position| &homes.assignments[position])
         } else {
             homes
                 .assignments
@@ -625,7 +625,7 @@ fn compute_terminal_register_homes_mode(
         })
         .flatten();
     let mut local_scratch = PlacementScratch::default();
-    let functions = if let Some(ctx) = ipra_ctx {
+    let functions = if let Some(ipra_context) = ipra_ctx {
         let order = ipra::CallGraphOrder::compute(selected_plan);
         let mut local_ipra = ipra::IpraClobberTable::default();
         let mut allocated: Vec<Option<FunctionRegisterHomes>> = vec![None; count];
@@ -634,7 +634,7 @@ fn compute_terminal_register_homes_mode(
             let index = entry.index;
             let ipra_eligible = entry.ipra_eligible;
             let (avoid_mask, avoid_views) = if entry.preserve_arg_regs {
-                ctx.argument_views(selected_plan, legality.plan().functions[index].machine)
+                ipra_context.argument_views(selected_plan, legality.plan().functions[index].machine)
             } else {
                 (RegisterMask::EMPTY, &[][..])
             };
@@ -649,7 +649,7 @@ fn compute_terminal_register_homes_mode(
                             fn_legality,
                             fn_ranges,
                             environment.physical(),
-                            &ctx,
+                            &ipra_context,
                             reuse.ipra(),
                         ) {
                             std::borrow::Cow::Owned(refined) => Some(refined),
@@ -672,7 +672,7 @@ fn compute_terminal_register_homes_mode(
                             sel,
                             &homes,
                             environment.physical(),
-                            &ctx,
+                            &ipra_context,
                             selected_plan.uses_private_windows_x64(sel.machine),
                         );
                     }
@@ -685,7 +685,7 @@ fn compute_terminal_register_homes_mode(
                             fn_legality,
                             fn_ranges,
                             environment.physical(),
-                            &ctx,
+                            &ipra_context,
                             &local_ipra,
                         )
                     });
@@ -708,7 +708,7 @@ fn compute_terminal_register_homes_mode(
                             sel,
                             &homes,
                             environment.physical(),
-                            &ctx,
+                            &ipra_context,
                             selected_plan.uses_private_windows_x64(sel.machine),
                         );
                     }
@@ -880,11 +880,11 @@ mod tests {
         check_pressure_probe(&legality, &ranges, env.physical());
 
         let mut reuse = FunctionHomeReuse::default();
-        let err = reuse
+        let error = reuse
             .compute(env.identity(), 1, &legality, &ranges, None, env.physical())
             .expect_err("conflicting single-candidate pair must fail placement");
         assert!(matches!(
-            err,
+            error,
             RegisterHomeError::NoCompatibleHome {
                 function: 1,
                 register: 1
@@ -898,8 +898,8 @@ mod tests {
         let (retained_err, retained_pressure) = reuse
             .take_matching_failure(env.identity(), 1, &legality, None, &ranges)
             .expect("identical legality and ranges should reuse the retained failure");
-        assert_eq!(retained_err, err);
-        assert_eq!(retained_pressure, vec![err.clone()]);
+        assert_eq!(retained_err, error);
+        assert_eq!(retained_pressure, vec![error.clone()]);
         assert!(
             reuse
                 .take_matching_failure(env.identity(), 1, &legality, None, &ranges)
@@ -909,7 +909,7 @@ mod tests {
         let err_again = reuse
             .compute(env.identity(), 1, &legality, &ranges, None, env.physical())
             .unwrap_err();
-        assert_eq!(err_again, err);
+        assert_eq!(err_again, error);
         reuse.insert_cached(
             env.identity(),
             1,
@@ -941,8 +941,8 @@ mod tests {
             .model()
             .views
             .iter()
-            .filter(|v| v.class == gpr_class && v.allocatable)
-            .map(|v| v.id)
+            .filter(|view| view.class == gpr_class && view.allocatable)
+            .map(|view| view.id)
             .collect();
         let view_a = class_views[0];
         let view_b = class_views[1];

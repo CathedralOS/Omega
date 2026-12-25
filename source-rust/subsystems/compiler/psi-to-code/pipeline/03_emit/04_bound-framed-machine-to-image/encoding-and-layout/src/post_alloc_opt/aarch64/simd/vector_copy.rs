@@ -119,8 +119,8 @@ fn step_row(row_bytes: &[u8], state: &mut ConstState) {
             if rd < 31 {
                 if rm == 31 {
                     state.set(rd, 0);
-                } else if let Some(val) = state.get(rm) {
-                    state.set(rd, val);
+                } else if let Some(constant) = state.get(rm) {
+                    state.set(rd, constant);
                 } else {
                     state.invalidate_mask(1u32 << rd);
                 }
@@ -133,8 +133,8 @@ fn step_row(row_bytes: &[u8], state: &mut ConstState) {
             if rd < 31 {
                 if rm == 31 {
                     state.set(rd, 0);
-                } else if let Some(val) = state.get(rm) {
-                    state.set(rd, val & 0xffff_ffff);
+                } else if let Some(constant) = state.get(rm) {
+                    state.set(rd, constant & 0xffff_ffff);
                 } else {
                     state.invalidate_mask(1u32 << rd);
                 }
@@ -172,12 +172,12 @@ fn transfer_block(
             // targets are modeled by `SuccessorGraph`. Keep constants alive for
             // direct branches; fail closed on indirect or call-like rows.
             if row.bytes.len().is_multiple_of(4)
-                && row.bytes.as_chunks::<4>().0.iter().all(|c| {
-                    let w = u32::from_le_bytes(*c);
-                    (w & 0xfc00_0000) == 0x1400_0000 // b
-                        || (w & 0xff00_0010) == 0x5400_0000 // b.cond
-                        || (w & 0x7e00_0000) == 0x3400_0000 // cbz/cbnz
-                        || (w & 0x7e00_0000) == 0x3600_0000 // tbz/tbnz
+                && row.bytes.as_chunks::<4>().0.iter().all(|chunk| {
+                    let word = u32::from_le_bytes(*chunk);
+                    (word & 0xfc00_0000) == 0x1400_0000 // b
+                        || (word & 0xff00_0010) == 0x5400_0000 // b.cond
+                        || (word & 0x7e00_0000) == 0x3400_0000 // cbz/cbnz
+                        || (word & 0x7e00_0000) == 0x3600_0000 // tbz/tbnz
                 })
             {
                 continue;
@@ -192,24 +192,24 @@ fn transfer_block(
             if specialize {
                 let mut loop_bytes = row.bytes.to_vec();
                 let options = state.as_options();
-                if let Some(res) = isa_aarch64::specialize_aarch64_vector_byte_loop(
+                if let Some(specialization) = isa_aarch64::specialize_aarch64_vector_byte_loop(
                     row.alternative,
                     &mut loop_bytes,
                     &options,
                 ) {
-                    if res.changed {
+                    if specialization.changed {
                         row.bytes = loop_bytes.into();
                         *changed = true;
                     }
-                    state.invalidate_mask(res.clobbered_gpr_mask);
+                    state.invalidate_mask(specialization.clobbered_gpr_mask);
                     continue;
                 }
-            } else if let Some(res) = isa_aarch64::specialize_aarch64_vector_byte_loop(
+            } else if let Some(specialization) = isa_aarch64::specialize_aarch64_vector_byte_loop(
                 row.alternative,
                 &mut row.bytes.to_vec(),
                 &[None; 31],
             ) {
-                state.invalidate_mask(res.clobbered_gpr_mask);
+                state.invalidate_mask(specialization.clobbered_gpr_mask);
                 continue;
             }
             state.clear();

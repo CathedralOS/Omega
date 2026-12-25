@@ -57,9 +57,9 @@ pub(crate) fn hex_digest_bytes(bytes: &[u8]) -> Option<[u8; 32]> {
     }
     let mut digest = [0u8; 32];
     let (pairs, _) = bytes.as_chunks::<2>();
-    for (slot, &[hi, lo]) in digest.iter_mut().zip(pairs) {
-        let high = LOWER_HEX_NIBBLE[hi as usize];
-        let low = LOWER_HEX_NIBBLE[lo as usize];
+    for (slot, &[high_byte, low_byte]) in digest.iter_mut().zip(pairs) {
+        let high = LOWER_HEX_NIBBLE[high_byte as usize];
+        let low = LOWER_HEX_NIBBLE[low_byte as usize];
         if (high | low) & 0xf0 != 0 {
             return None;
         }

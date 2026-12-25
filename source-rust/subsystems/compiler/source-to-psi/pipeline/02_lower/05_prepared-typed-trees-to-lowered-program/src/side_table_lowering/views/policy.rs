@@ -200,7 +200,7 @@ pub(super) fn placement(
             fields[slot].value_type,
             ValueType::Record(owner, ..)
                 if matches!(
-                    context.records.get(owner).map(|r| &r.shape),
+                    context.records.get(owner).map(|record| &record.shape),
                     Some(StorageShape::FixedArray { .. })
                 )
         );
@@ -209,10 +209,10 @@ pub(super) fn placement(
             let (leaf_bytes, leaf_align) = leaf_layout(context, &fields[slot])?;
             let element_is_scalar = match fields[slot].value_type {
                 ValueType::Record(owner, ..) => matches!(
-                    context.records.get(owner).map(|r| &r.shape),
+                    context.records.get(owner).map(|record| &record.shape),
                     Some(StorageShape::FixedArray { element, .. })
                         if matches!(
-                            context.records.get(*element).map(|e| &e.shape),
+                            context.records.get(*element).map(|element_record| &element_record.shape),
                             Some(StorageShape::PrimitiveScalar { .. })
                         )
                 ),

@@ -593,21 +593,23 @@ pub(super) fn promote_loop_scalar_fields_with_cfg(
             }
             for &block_idx in &ordered_loop_blocks {
                 for inst in &function.blocks[block_idx].instructions {
-                    for op in &inst.operands {
+                    for operand in &inst.operands {
                         if matches!(
-                            op.access,
+                            operand.access,
                             RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                         ) {
-                            loop_defs.insert(op.virtual_register.0);
+                            loop_defs.insert(operand.virtual_register.0);
                         }
                     }
                 }
-                for op in &terminator_instruction(&function.blocks[block_idx].terminator).operands {
+                for operand in
+                    &terminator_instruction(&function.blocks[block_idx].terminator).operands
+                {
                     if matches!(
-                        op.access,
+                        operand.access,
                         RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                     ) {
-                        loop_defs.insert(op.virtual_register.0);
+                        loop_defs.insert(operand.virtual_register.0);
                     }
                 }
             }
@@ -681,50 +683,51 @@ pub(super) fn promote_loop_scalar_fields_with_cfg(
                         && inst.operands[0].access == RegisterOperandAccess::Use
                         && inst.operands[1].access == RegisterOperandAccess::Def
                     {
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        if !is_multi_def_cur(dst) {
-                            loop_ptr_edges.push((src, dst, None));
+                        let source = inst.operands[0].virtual_register;
+                        let destination = inst.operands[1].virtual_register;
+                        if !is_multi_def_cur(destination) {
+                            loop_ptr_edges.push((source, destination, None));
                         }
                     } else if let SelectedInstructionKind::AddressOffset { byte_offset } = inst.kind
                         && inst.operands.len() == 2
                         && inst.operands[0].access == RegisterOperandAccess::Use
                         && inst.operands[1].access == RegisterOperandAccess::Def
                     {
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        if !is_multi_def_cur(dst) {
-                            loop_ptr_edges.push((src, dst, Some(byte_offset)));
+                        let source = inst.operands[0].virtual_register;
+                        let destination = inst.operands[1].virtual_register;
+                        if !is_multi_def_cur(destination) {
+                            loop_ptr_edges.push((source, destination, Some(byte_offset)));
                         }
                     }
                 }
             }
             if !loop_ptr_edges.is_empty() && loop_ptr_origins.len() > 0 {
                 // O(E log E) sorted-edge BFS worklist replacing O(E^2) full-edge passes.
-                loop_ptr_edges.sort_unstable_by_key(|&(src, _, _)| src);
+                loop_ptr_edges.sort_unstable_by_key(|&(source, _, _)| source);
                 let mut queue: Vec<VirtualRegisterId> = Vec::new();
                 let mut prev_src: Option<VirtualRegisterId> = None;
-                for &(src, _, _) in &loop_ptr_edges {
-                    if prev_src != Some(src) {
-                        prev_src = Some(src);
-                        if loop_ptr_origins.get(&src).is_some() {
-                            queue.push(src);
+                for &(source, _, _) in &loop_ptr_edges {
+                    if prev_src != Some(source) {
+                        prev_src = Some(source);
+                        if loop_ptr_origins.get(&source).is_some() {
+                            queue.push(source);
                         }
                     }
                 }
                 let mut q_head = 0usize;
                 while q_head < queue.len() {
-                    let src = queue[q_head];
+                    let source = queue[q_head];
                     q_head += 1;
-                    let Some(&(root, base_off)) = loop_ptr_origins.get(&src) else {
+                    let Some(&(root, base_off)) = loop_ptr_origins.get(&source) else {
                         continue;
                     };
-                    let start = loop_ptr_edges.partition_point(|&(s, _, _)| s < src);
-                    for &(s, dst, maybe_offset) in &loop_ptr_edges[start..] {
-                        if s != src {
+                    let start =
+                        loop_ptr_edges.partition_point(|&(edge_source, _, _)| edge_source < source);
+                    for &(edge_source, destination, maybe_offset) in &loop_ptr_edges[start..] {
+                        if edge_source != source {
                             break;
                         }
-                        if loop_ptr_origins.get(&dst).is_some() {
+                        if loop_ptr_origins.get(&destination).is_some() {
                             continue;
                         }
                         let origin = match maybe_offset {
@@ -736,8 +739,8 @@ pub(super) fn promote_loop_scalar_fields_with_cfg(
                                 (root, total_off)
                             }
                         };
-                        loop_ptr_origins.insert(dst, origin);
-                        queue.push(dst);
+                        loop_ptr_origins.insert(destination, origin);
+                        queue.push(destination);
                     }
                 }
             }
@@ -776,12 +779,13 @@ pub(super) fn promote_loop_scalar_fields_with_cfg(
                             break;
                         }
                         if !is_jump {
-                            let has_structural_binding = edge.structural_bindings.iter().any(|b| {
-                                !matches!(
-                                    b.transport,
-                                    selected_instructions::SelectedStructuralTransport::Unused
-                                )
-                            });
+                            let has_structural_binding =
+                                edge.structural_bindings.iter().any(|binding| {
+                                    !matches!(
+                                        binding.transport,
+                                        selected_instructions::SelectedStructuralTransport::Unused
+                                    )
+                                });
                             let target_settled = has_settlements
                                 && settled_blocks.contains(function.blocks[target_idx].id.0);
                             let can_prepend = preds.neighbors(target_idx).len() == 1
@@ -920,7 +924,7 @@ pub(super) fn promote_loop_scalar_fields_with_cfg(
                         block_index_by_id,
                         succ.block,
                     )
-                    .is_some_and(|idx| in_loop[idx]);
+                    .is_some_and(|block_index| in_loop[block_index]);
                     if src_in_loop && !target_in_loop {
                         continue;
                     }
@@ -970,7 +974,7 @@ pub(super) fn promote_loop_scalar_fields_with_cfg(
                         block_index_by_id,
                         succ.block,
                     )
-                    .is_some_and(|idx| in_loop[idx]);
+                    .is_some_and(|block_index| in_loop[block_index]);
                     for binding in &succ.structural_bindings {
                         match binding.transport {
                             SelectedStructuralTransport::Unused => {}
@@ -1083,8 +1087,10 @@ pub(super) fn promote_loop_scalar_fields_with_cfg(
                     if memory_access_is_disqualifying_other_op(&inst.kind) {
                         let mut matched_known_root = false;
                         let mut saw_external_root = false;
-                        for op in &inst.operands {
-                            if let Some(&(root, _)) = loop_ptr_origins.get(&op.virtual_register) {
+                        for operand in &inst.operands {
+                            if let Some(&(root, _)) =
+                                loop_ptr_origins.get(&operand.virtual_register)
+                            {
                                 if matches!(root, LicmPtrRoot::External(_)) {
                                     saw_external_root = true;
                                 } else {
@@ -1693,9 +1699,9 @@ pub(super) fn promote_loop_scalar_fields_with_cfg(
                                         edge.block,
                                     );
                                     let has_structural_binding =
-                                        edge.structural_bindings.iter().any(|b| {
+                                        edge.structural_bindings.iter().any(|binding| {
                                             !matches!(
-                                    b.transport,
+                                    binding.transport,
                                     selected_instructions::SelectedStructuralTransport::Unused
                                 )
                                         });

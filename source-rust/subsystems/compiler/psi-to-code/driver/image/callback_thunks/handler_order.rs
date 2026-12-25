@@ -25,8 +25,8 @@ impl HandlerDependencyCsr {
         }
         let mut targets = vec![0u32; running as usize];
         for &(source, target) in edges {
-            let pos = offsets[source as usize + 1] as usize;
-            targets[pos] = target;
+            let target_position = offsets[source as usize + 1] as usize;
+            targets[target_position] = target;
             offsets[source as usize + 1] += 1;
         }
         Self { offsets, targets }

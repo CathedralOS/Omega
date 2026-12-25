@@ -191,7 +191,7 @@ mod tests {
         instructions: Vec<SelectedInstruction>,
     ) -> SelectedFunction {
         let keys = environment.selected_keys();
-        let ret = SelectedInstruction {
+        let return_inst = SelectedInstruction {
             id: SelectedInstructionId(instructions.len() as u32),
             kind: SelectedInstructionKind::ReturnUnit,
             constraint: keys.return_unit,
@@ -222,7 +222,7 @@ mod tests {
                 origin: SelectedBlockOrigin::Source(BlockId::new(1).unwrap()),
                 instructions,
                 terminator: SelectedTerminator::Return {
-                    instruction: ret,
+                    instruction: return_inst,
                     psi_return_edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
                 },
             }]
@@ -234,10 +234,10 @@ mod tests {
     fn rejects_stack_slot_for_non_escaping_float_place() {
         let environment = baseline_target_register_environment(NativeTarget::linux_x64()).unwrap();
         let place = PlaceId::new(7).unwrap();
-        let op = OperationId::new(1).unwrap();
+        let operation = OperationId::new(1).unwrap();
         let slot = SelectedLocalStorageSlot {
             id: LocalStorageSlotId::Structural {
-                operation: op,
+                operation: operation,
                 place,
             },
             byte_size: 8,
@@ -255,14 +255,14 @@ mod tests {
             ),
             escapes_address: false,
         }];
-        let err = verify_stage01_register_residency(
+        let error = verify_stage01_register_residency(
             &function,
             &facts,
             &VectorSsaPlan::default(),
             environment.constraints(),
         );
         assert!(
-            err.is_err(),
+            error.is_err(),
             "non-escaping float stack slot must be rejected"
         );
 
@@ -360,14 +360,14 @@ mod tests {
             provenance: SelectedInstructionProvenance::default(),
         };
         let function = minimal_function(&environment, Vec::new(), vregs, vec![bad_copy]);
-        let err = verify_stage01_register_residency(
+        let error = verify_stage01_register_residency(
             &function,
             &[],
             &VectorSsaPlan::default(),
             environment.constraints(),
         );
         assert!(
-            err.is_err(),
+            error.is_err(),
             "float/vector virtual register entering GPR operand must be rejected"
         );
     }

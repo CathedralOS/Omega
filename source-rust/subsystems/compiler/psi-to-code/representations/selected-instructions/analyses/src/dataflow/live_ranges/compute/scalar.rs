@@ -127,11 +127,11 @@ pub fn compute_scalar_ranges(
         touched.sort_unstable();
         let frag_start = virtual_fragments.len();
         for block in touched.drain(..) {
-            let idx = block as usize;
+            let block_index = block as usize;
             virtual_fragments.push(LiveRangeFragment {
-                block: block_domains[idx].block,
+                block: block_domains[block_index].block,
                 start: LiveRangePoint(if block == definition { start } else { 0 }),
-                end: LiveRangePoint(std::mem::take(&mut ends[idx])),
+                end: LiveRangePoint(std::mem::take(&mut ends[block_index])),
             });
         }
         let fragments_slice = selected_instructions::LiveRangeSlice::from_parts(
@@ -144,9 +144,9 @@ pub fn compute_scalar_ranges(
             virtual_fragments[fragments_slice.as_range()]
                 .iter()
                 .any(|fragment| {
-                    let b = fragment.block.0 as usize;
-                    let block_calls =
-                        &call_points[call_offsets[b] as usize..call_offsets[b + 1] as usize];
+                    let block_index = fragment.block.0 as usize;
+                    let block_calls = &call_points[call_offsets[block_index] as usize
+                        ..call_offsets[block_index + 1] as usize];
                     let next = block_calls.partition_point(|point| *point <= fragment.start);
                     block_calls
                         .get(next)

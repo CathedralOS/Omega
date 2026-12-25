@@ -265,20 +265,20 @@ fn needs_address_register(architecture: Architecture, offset: u32, size: u8) -> 
 
 impl AdapterOperation {
     pub fn effects(&self, architecture: Architecture) -> calling_conventions::StateEffectsEvidence {
-        let mut e = Effects::with_capacity(1);
-        self.record_effects(architecture, &mut e);
-        e.finish()
+        let mut effects = Effects::with_capacity(1);
+        self.record_effects(architecture, &mut effects);
+        effects.finish()
     }
 
-    fn record_effects(&self, architecture: Architecture, e: &mut Effects) {
+    fn record_effects(&self, architecture: Architecture, effects: &mut Effects) {
         use AdapterOperation as Op;
         use MachineRegister as R;
         use calling_conventions::MachineState as State;
         match *self {
             Op::Frame { bytes, .. } if bytes != 0 => {
-                e.stack(architecture, true);
+                effects.stack(architecture, true);
                 if architecture == Architecture::X86_64 {
-                    e.clobber(State::Flags);
+                    effects.clobber(State::Flags);
                 }
             }
             Op::Frame { .. } => {}
@@ -289,15 +289,15 @@ impl AdapterOperation {
                 load,
                 scratch,
             } => {
-                e.stack(architecture, false);
+                effects.stack(architecture, false);
                 if needs_address_register(architecture, offset, size) {
-                    e.write(scratch);
-                    e.read(scratch);
+                    effects.write(scratch);
+                    effects.read(scratch);
                 }
                 if load {
-                    e.write(register);
+                    effects.write(register);
                 } else {
-                    e.read(register);
+                    effects.read(register);
                 }
             }
             Op::PointerMemory {
@@ -307,37 +307,37 @@ impl AdapterOperation {
                 size,
                 load,
             } => {
-                e.read(base);
+                effects.read(base);
                 if needs_address_register(architecture, offset, size) {
-                    e.write(base);
+                    effects.write(base);
                 }
                 if load {
-                    e.write(register);
+                    effects.write(register);
                 } else {
-                    e.read(register);
+                    effects.read(register);
                 }
             }
             Op::FrameAddress { register, offset } => {
-                e.stack(architecture, false);
-                e.write(register);
+                effects.stack(architecture, false);
+                effects.write(register);
                 // AArch64 `ADD` immediate encodes only a 12-bit value (optionally shifted by 12);
                 // any offset outside a single `ADD` emits a follow-up that reads `register` back.
                 if architecture == Architecture::Aarch64
                     && ((offset >> 12) > 4095 || (offset >= 4096 && offset & 4095 != 0))
                 {
-                    e.read(register);
+                    effects.read(register);
                 }
             }
             Op::AlignedFrameAddress { register, .. } => {
-                e.stack(architecture, false);
-                e.write(register);
-                e.read(register);
+                effects.stack(architecture, false);
+                effects.write(register);
+                effects.read(register);
                 if architecture == Architecture::X86_64 {
-                    e.clobber(State::Flags);
+                    effects.clobber(State::Flags);
                 }
             }
             Op::Constant { register, value } => {
-                e.write(register);
+                effects.write(register);
                 if architecture == Architecture::Aarch64 {
                     // Canonical AArch64 materialization uses a single MOVZ or MOVN
                     // whenever at most one 16-bit chunk differs from all-0 or all-1;
@@ -352,29 +352,29 @@ impl AdapterOperation {
                     let nonzero = chunks.iter().filter(|&&chunk| chunk != 0).count();
                     let non_ones = chunks.iter().filter(|&&chunk| chunk != u16::MAX).count();
                     if nonzero.min(non_ones) > 1 {
-                        e.read(register);
+                        effects.read(register);
                     }
                 }
             }
             Op::SignExtend { register, .. } => {
-                e.read(register);
-                e.write(register);
+                effects.read(register);
+                effects.write(register);
             }
             Op::Call => {
                 if architecture == Architecture::X86_64 {
-                    e.stack(architecture, true);
+                    effects.stack(architecture, true);
                 } else {
-                    e.write(R::Aarch64X(30));
+                    effects.write(R::Aarch64X(30));
                 }
-                e.clobber(State::InstructionPointer);
+                effects.clobber(State::InstructionPointer);
             }
             Op::Return => {
                 if architecture == Architecture::X86_64 {
-                    e.stack(architecture, true);
+                    effects.stack(architecture, true);
                 } else {
-                    e.read(R::Aarch64X(30));
+                    effects.read(R::Aarch64X(30));
                 }
-                e.clobber(State::InstructionPointer);
+                effects.clobber(State::InstructionPointer);
             }
             Op::InterruptReturn => {
                 for state in [
@@ -383,30 +383,30 @@ impl AdapterOperation {
                     State::StackPointer,
                     State::SegmentState,
                 ] {
-                    e.clobber(state);
+                    effects.clobber(state);
                 }
             }
-            Op::ClearDirection => e.clobber(State::Flags),
+            Op::ClearDirection => effects.clobber(State::Flags),
             Op::SaveFloatingControl { scratch, .. } => {
-                e.stack(architecture, false);
+                effects.stack(architecture, false);
                 if architecture == Architecture::Aarch64 {
-                    e.write(scratch);
+                    effects.write(scratch);
                 }
             }
             Op::InstallCanonicalFloatingControl { .. } => {
                 if architecture == Architecture::X86_64 {
-                    e.stack(architecture, false);
+                    effects.stack(architecture, false);
                 }
             }
             Op::RestoreFloatingControl { scratch, .. } => {
-                e.stack(architecture, false);
+                effects.stack(architecture, false);
                 if architecture == Architecture::Aarch64 {
-                    e.write(scratch);
-                    e.read(scratch);
+                    effects.write(scratch);
+                    effects.read(scratch);
                 }
             }
             Op::X86PushPop { register, pop } => {
-                e.stack(architecture, true);
+                effects.stack(architecture, true);
                 let Some(&register) = [
                     R::X86Rax,
                     R::X86Rcx,
@@ -429,39 +429,39 @@ impl AdapterOperation {
                     return;
                 };
                 if pop {
-                    e.write(register);
+                    effects.write(register);
                 } else {
-                    e.read(register);
+                    effects.read(register);
                 }
             }
             Op::X86AdjustStack { .. } => {
-                e.stack(architecture, true);
-                e.clobber(State::Flags);
+                effects.stack(architecture, true);
+                effects.clobber(State::Flags);
             }
             Op::X86RequireEqual { register, .. } => {
-                e.read(register);
-                e.clobber(State::Flags);
-                e.clobber(State::InstructionPointer);
+                effects.read(register);
+                effects.clobber(State::Flags);
+                effects.clobber(State::InstructionPointer);
             }
             Op::X86IncrementChecked { register } => {
-                e.read(register);
-                e.write(register);
-                e.clobber(State::Flags);
-                e.clobber(State::InstructionPointer);
+                effects.read(register);
+                effects.write(register);
+                effects.clobber(State::Flags);
+                effects.clobber(State::InstructionPointer);
             }
             Op::X86DescriptorStore { .. } => {
-                e.stack(architecture, false);
-                e.use_state(State::ControlState);
+                effects.stack(architecture, false);
+                effects.use_state(State::ControlState);
             }
             Op::X86CompareEax { .. } => {
-                e.read(R::X86Rax);
-                e.clobber(State::Flags);
+                effects.read(R::X86Rax);
+                effects.clobber(State::Flags);
             }
             Op::X86Require(_) | Op::X86Stop => {
-                e.clobber(State::Flags);
-                e.clobber(State::InstructionPointer);
+                effects.clobber(State::Flags);
+                effects.clobber(State::InstructionPointer);
             }
-            Op::X86Fixed(template) => template.effects(e),
+            Op::X86Fixed(template) => template.effects(effects),
             Op::X86Scalar32(operation) => {
                 use Scalar32Operation as S;
                 match operation {
@@ -469,30 +469,30 @@ impl AdapterOperation {
                         destination,
                         source,
                     } => {
-                        e.read(source);
-                        e.write(destination);
+                        effects.read(source);
+                        effects.write(destination);
                     }
                     S::Or {
                         destination,
                         source,
                     } => {
-                        e.read(source);
-                        e.read(destination);
-                        e.write(destination);
-                        e.clobber(State::Flags);
+                        effects.read(source);
+                        effects.read(destination);
+                        effects.write(destination);
+                        effects.clobber(State::Flags);
                     }
                     S::And { register, .. } | S::ShiftLeft { register, .. } => {
-                        e.read(register);
-                        e.write(register);
-                        e.clobber(State::Flags);
+                        effects.read(register);
+                        effects.write(register);
+                        effects.clobber(State::Flags);
                     }
                     S::Compare { register, .. } | S::Test { register, .. } => {
-                        e.read(register);
-                        e.clobber(State::Flags);
+                        effects.read(register);
+                        effects.clobber(State::Flags);
                     }
                     S::ByteSwap { register } => {
-                        e.read(register);
-                        e.write(register);
+                        effects.read(register);
+                        effects.write(register);
                     }
                 }
             }
@@ -501,84 +501,84 @@ impl AdapterOperation {
 }
 
 impl X86AdapterTemplate {
-    fn effects(self, e: &mut Effects) {
+    fn effects(self, effects: &mut Effects) {
         use MachineRegister as R;
         use calling_conventions::MachineState as State;
         match self {
             Self::AlignStack => {
-                e.stack(Architecture::X86_64, true);
-                e.clobber(State::Flags);
+                effects.stack(Architecture::X86_64, true);
+                effects.clobber(State::Flags);
             }
             Self::MaskAndTestIst => {
-                e.read(R::X86Rax);
-                e.write(R::X86Rax);
-                e.clobber(State::Flags);
+                effects.read(R::X86Rax);
+                effects.write(R::X86Rax);
+                effects.clobber(State::Flags);
             }
             Self::ShiftHighGateAddress | Self::HighDescriptorBase | Self::SelectorLimit => {
-                e.read(R::X86Rax);
-                e.write(R::X86Rax);
-                e.write(R::X86Rcx);
-                e.clobber(State::Flags);
+                effects.read(R::X86Rax);
+                effects.write(R::X86Rax);
+                effects.write(R::X86Rcx);
+                effects.clobber(State::Flags);
             }
             Self::MergeMiddleGateAddress => {
-                e.read(R::X86Rax);
-                e.read(R::X86Rcx);
-                e.write(R::X86Rax);
-                e.write(R::X86Rcx);
-                e.clobber(State::Flags);
+                effects.read(R::X86Rax);
+                effects.read(R::X86Rcx);
+                effects.write(R::X86Rax);
+                effects.write(R::X86Rcx);
+                effects.clobber(State::Flags);
             }
             Self::MergeLowGateAddress => {
-                e.read(R::X86Rax);
-                e.read(R::X86Rcx);
-                e.write(R::X86Rax);
-                e.clobber(State::Flags);
+                effects.read(R::X86Rax);
+                effects.read(R::X86Rcx);
+                effects.write(R::X86Rax);
+                effects.clobber(State::Flags);
             }
             Self::ReadTaskSelector => {
-                e.use_state(State::ControlState);
-                e.write(R::X86Rax);
-                e.read(R::X86Rax);
+                effects.use_state(State::ControlState);
+                effects.write(R::X86Rax);
+                effects.read(R::X86Rax);
             }
             Self::TestSelectorAlignment | Self::TestSelectorNonzero | Self::CompareActiveRoot => {
-                e.read(R::X86Rax);
-                e.clobber(State::Flags);
+                effects.read(R::X86Rax);
+                effects.clobber(State::Flags);
             }
             Self::CompareDescriptorLimit => {
-                e.read(R::X86Rax);
-                e.read(R::X86Rdx);
-                e.clobber(State::Flags);
+                effects.read(R::X86Rax);
+                effects.read(R::X86Rdx);
+                effects.clobber(State::Flags);
             }
             Self::AddDescriptorBase => {
-                e.read(R::X86Rcx);
-                e.read(R::X86Rdx);
-                e.write(R::X86Rdx);
-                e.clobber(State::Flags);
+                effects.read(R::X86Rcx);
+                effects.read(R::X86Rdx);
+                effects.write(R::X86Rdx);
+                effects.clobber(State::Flags);
             }
             Self::MergeDescriptorBase => {
-                e.read(R::X86Rax);
-                e.read(R::X86Rcx);
-                e.write(R::X86Rcx);
-                e.clobber(State::Flags);
+                effects.read(R::X86Rax);
+                effects.read(R::X86Rcx);
+                effects.write(R::X86Rcx);
+                effects.clobber(State::Flags);
             }
             Self::FinishDescriptorBase => {
-                e.read(R::X86Rax);
-                e.read(R::X86Rcx);
-                e.write(R::X86Rax);
-                e.write(R::X86Rdx);
-                e.clobber(State::Flags);
+                effects.read(R::X86Rax);
+                effects.read(R::X86Rcx);
+                effects.write(R::X86Rax);
+                effects.write(R::X86Rdx);
+                effects.clobber(State::Flags);
             }
             Self::LoadIstTop => {
-                e.read(R::X86Rdx);
-                e.read(R::X86Rcx);
-                e.write(R::X86Rdx);
+                effects.read(R::X86Rdx);
+                effects.read(R::X86Rcx);
+                effects.write(R::X86Rdx);
             }
             Self::LoadIstRoot => {
-                e.read(R::X86Rdx);
-                e.write(R::X86Rdx);
+                effects.read(R::X86Rdx);
+                effects.write(R::X86Rdx);
             }
             Self::CompareProvider => {
-                e.read(R::X86Rax);
-                e.read(R::X86Rcx);
-                e.clobber(State::Flags);
+                effects.read(R::X86Rax);
+                effects.read(R::X86Rcx);
+                effects.clobber(State::Flags);
             }
         }
     }

@@ -65,7 +65,9 @@ enum CompareOperand {
 fn integer_value_to_u64(value: IntegerValue) -> Option<u64> {
     match value {
         IntegerValue::Unsigned(unsigned_value) => u64::try_from(unsigned_value).ok(),
-        IntegerValue::Signed(signed_value) => i64::try_from(signed_value).ok().map(|v| v as u64),
+        IntegerValue::Signed(signed_value) => {
+            i64::try_from(signed_value).ok().map(|value| value as u64)
+        }
     }
 }
 
@@ -137,7 +139,7 @@ fn build_select_dag_node(
             | SelectI64Condition::U64GreaterOrEqual => None,
         };
         if let Some((is_min, signed)) = min_max {
-            let op = match (is_min, signed, lane_bytes) {
+            let operation = match (is_min, signed, lane_bytes) {
                 (true, false, 1) => VectorBinaryOp::MinU8x16,
                 (false, false, 1) => VectorBinaryOp::MaxU8x16,
                 (true, true, 1) => VectorBinaryOp::MinI8x16,
@@ -153,7 +155,7 @@ fn build_select_dag_node(
                 _ => return None,
             };
             return Some(VecDagNode::Binary {
-                op,
+                op: operation,
                 lhs: cmp_lhs_node,
                 rhs: cmp_rhs_node,
             });
@@ -907,53 +909,53 @@ pub(super) fn analyze_loop_at_header(
                         if inst.operands.len() != 2 {
                             return None;
                         }
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        if dst == iv {
-                            if iv_incremented_to == Some(src) && !iv_updated_in_place {
+                        let source = inst.operands[0].virtual_register;
+                        let destination = inst.operands[1].virtual_register;
+                        if destination == iv {
+                            if iv_incremented_to == Some(source) && !iv_updated_in_place {
                                 iv_updated_in_place = true;
                                 continue;
                             }
                             return None;
                         }
-                        if signed_word == Some(src) {
-                            signed_word = Some(dst);
+                        if signed_word == Some(source) {
+                            signed_word = Some(destination);
                         }
-                        if has_select && let Some(&ext) = value_ext.get(&src) {
-                            value_ext.insert(dst, ext);
+                        if has_select && let Some(&ext) = value_ext.get(&source) {
+                            value_ext.insert(destination, ext);
                         }
-                        if let Some(&entry) = offset_iv.get(&src) {
-                            offset_iv.insert(dst, entry);
+                        if let Some(&entry) = offset_iv.get(&source) {
+                            offset_iv.insert(destination, entry);
                         }
-                        if iv_aliases.contains(&src) {
-                            iv_aliases.insert(dst);
-                        } else if iv_incremented_to == Some(src) {
-                            iv_incremented_to = Some(dst);
-                        } else if offset_iv.contains_key(&src) {
+                        if iv_aliases.contains(&source) {
+                            iv_aliases.insert(destination);
+                        } else if iv_incremented_to == Some(source) {
+                            iv_incremented_to = Some(destination);
+                        } else if offset_iv.contains_key(&source) {
                             // Propagated above.
                         } else if let Some((masked, source)) = masked_count
-                            && src == masked
+                            && source == masked
                         {
                             // A fixed count register (CL on x86) can require a copy.
                             // Preserve both the width and the original invariant.
-                            masked_count = Some((dst, source));
+                            masked_count = Some((destination, source));
                         } else if let Some((result, node, shift)) = shifted_word
-                            && src == result
+                            && source == result
                         {
-                            shifted_word = Some((dst, node, shift));
-                        } else if let Some(&node) = dag_of.get(&src) {
-                            dag_of.insert(dst, node);
-                        } else if let Some(&entry) = desc_loads.get(&src) {
-                            desc_loads.insert(dst, entry);
-                        } else if let Some(&entry) = indexed_addr.get(&src) {
-                            indexed_addr.insert(dst, entry);
-                        } else if let Some(&entry) = slot_ptr_vregs.get(&src) {
-                            slot_ptr_vregs.insert(dst, entry);
-                        } else if let Some(&value) = uniform.get(&src) {
-                            uniform.insert(dst, value);
-                        } else if !loop_defs.contains(&src) {
-                            if let Some(original) = invariant(src) {
-                                uniform.insert(dst, original);
+                            shifted_word = Some((destination, node, shift));
+                        } else if let Some(&node) = dag_of.get(&source) {
+                            dag_of.insert(destination, node);
+                        } else if let Some(&entry) = desc_loads.get(&source) {
+                            desc_loads.insert(destination, entry);
+                        } else if let Some(&entry) = indexed_addr.get(&source) {
+                            indexed_addr.insert(destination, entry);
+                        } else if let Some(&entry) = slot_ptr_vregs.get(&source) {
+                            slot_ptr_vregs.insert(destination, entry);
+                        } else if let Some(&value) = uniform.get(&source) {
+                            uniform.insert(destination, value);
+                        } else if !loop_defs.contains(&source) {
+                            if let Some(original) = invariant(source) {
+                                uniform.insert(destination, original);
                             }
                         } else {
                             return None;
@@ -979,16 +981,20 @@ pub(super) fn analyze_loop_at_header(
                         if inst.operands.len() != 1 {
                             return None;
                         }
-                        let dst = inst.operands[0].virtual_register;
-                        let val = match value {
-                            IntegerValue::Unsigned(v) => u64::try_from(v).ok()?,
-                            IntegerValue::Signed(v) if v >= 0 => u64::try_from(v).ok()?,
-                            IntegerValue::Signed(v) => {
+                        let destination = inst.operands[0].virtual_register;
+                        let literal_bits = match value {
+                            IntegerValue::Unsigned(unsigned_value) => {
+                                u64::try_from(unsigned_value).ok()?
+                            }
+                            IntegerValue::Signed(signed_value) if signed_value >= 0 => {
+                                u64::try_from(signed_value).ok()?
+                            }
+                            IntegerValue::Signed(signed_value) => {
                                 broadcast_classes?;
-                                i64::try_from(v).ok()? as u64
+                                i64::try_from(signed_value).ok()? as u64
                             }
                         };
-                        uniform.insert(dst, UniformScalar::Literal(val));
+                        uniform.insert(destination, UniformScalar::Literal(literal_bits));
                     }
 
                     // 3. Descriptor base pointer load (`ptr = Load64 { byte_offset: 0 }(desc)`)
@@ -997,19 +1003,19 @@ pub(super) fn analyze_loop_at_header(
                         if inst.operands.len() != 2 {
                             return None;
                         }
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        if let Some(&(local, 0)) = slot_ptr_vregs.get(&src) {
+                        let source = inst.operands[0].virtual_register;
+                        let destination = inst.operands[1].virtual_register;
+                        if let Some(&(local, 0)) = slot_ptr_vregs.get(&source) {
                             let entry = *local_slot_addr.get(&local)?;
-                            indexed_addr.insert(dst, entry);
+                            indexed_addr.insert(destination, entry);
                             continue;
                         }
-                        if loop_defs.contains(&src) || src == iv {
+                        if loop_defs.contains(&source) || source == iv {
                             return None;
                         }
-                        let base = BasePointerSource::Descriptor { desc_vreg: src };
+                        let base = BasePointerSource::Descriptor { desc_vreg: source };
                         let place = resolve_memory_place(function, place_index, inst.id, base);
-                        desc_loads.insert(dst, (base, place));
+                        desc_loads.insert(destination, (base, place));
                     }
 
                     // 4. Induction variable increment (`i + 1`) and constant-offset tap index (`i + k`).
@@ -1017,57 +1023,61 @@ pub(super) fn analyze_loop_at_header(
                         if inst.operands.len() != 2 {
                             return None;
                         }
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        if !iv_aliases.contains(&src) {
+                        let source = inst.operands[0].virtual_register;
+                        let destination = inst.operands[1].virtual_register;
+                        if !iv_aliases.contains(&source) {
                             return None;
                         }
                         if offset == 1 {
-                            if dst == iv {
+                            if destination == iv {
                                 if iv_updated_in_place {
                                     return None;
                                 }
                                 iv_updated_in_place = true;
                             } else {
                                 if iv_incremented_to.is_none() {
-                                    iv_incremented_to = Some(dst);
+                                    iv_incremented_to = Some(destination);
                                 }
-                                offset_iv.insert(dst, (1, false));
+                                offset_iv.insert(destination, (1, false));
                             }
                         } else {
-                            if dst == iv || !inst.provenance.work_settles_only_claimed_sites() {
+                            if destination == iv
+                                || !inst.provenance.work_settles_only_claimed_sites()
+                            {
                                 return None;
                             }
-                            offset_iv.insert(dst, (offset as u32, false));
+                            offset_iv.insert(destination, (offset as u32, false));
                         }
                     }
                     SelectedInstructionKind::ExactAddI64Immediate { immediate, .. } => {
                         if inst.operands.len() != 2 {
                             return None;
                         }
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
+                        let source = inst.operands[0].virtual_register;
+                        let destination = inst.operands[1].virtual_register;
                         let tap_offset = positive_tap_offset(immediate)?;
-                        if !iv_aliases.contains(&src) {
+                        if !iv_aliases.contains(&source) {
                             return None;
                         }
                         if tap_offset == 1 {
-                            if dst == iv {
+                            if destination == iv {
                                 if iv_updated_in_place {
                                     return None;
                                 }
                                 iv_updated_in_place = true;
                             } else {
                                 if iv_incremented_to.is_none() {
-                                    iv_incremented_to = Some(dst);
+                                    iv_incremented_to = Some(destination);
                                 }
-                                offset_iv.insert(dst, (1, true));
+                                offset_iv.insert(destination, (1, true));
                             }
                         } else {
-                            if dst == iv || !inst.provenance.work_settles_only_claimed_sites() {
+                            if destination == iv
+                                || !inst.provenance.work_settles_only_claimed_sites()
+                            {
                                 return None;
                             }
-                            offset_iv.insert(dst, (tap_offset, true));
+                            offset_iv.insert(destination, (tap_offset, true));
                         }
                     }
 
@@ -1075,12 +1085,12 @@ pub(super) fn analyze_loop_at_header(
                     SelectedInstructionKind::ShiftLeftI64Immediate { shift }
                         if matches!(shift, 1 | 2) && inst.operands.len() == 2 =>
                     {
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        if iv_aliases.contains(&src) {
-                            scaled_iv.insert(dst, (shift, 0, true));
-                        } else if let Some(&(tap_elements, offset_exact)) = offset_iv.get(&src) {
-                            scaled_iv.insert(dst, (shift, tap_elements, offset_exact));
+                        let source = inst.operands[0].virtual_register;
+                        let destination = inst.operands[1].virtual_register;
+                        if iv_aliases.contains(&source) {
+                            scaled_iv.insert(destination, (shift, 0, true));
+                        } else if let Some(&(tap_elements, offset_exact)) = offset_iv.get(&source) {
+                            scaled_iv.insert(destination, (shift, tap_elements, offset_exact));
                         } else {
                             return None;
                         }
@@ -1092,7 +1102,7 @@ pub(super) fn analyze_loop_at_header(
                     {
                         let base_reg = inst.operands[0].virtual_register;
                         let idx_reg = inst.operands[1].virtual_register;
-                        let dst = inst.operands[2].virtual_register;
+                        let destination = inst.operands[2].virtual_register;
                         let (tap_elements, offset_exact) = if iv_aliases.contains(&idx_reg) {
                             (0, true)
                         } else if let Some(&entry) = offset_iv.get(&idx_reg) {
@@ -1101,7 +1111,10 @@ pub(super) fn analyze_loop_at_header(
                             return None;
                         };
                         let (base, place) = resolve_base(base_reg, &desc_loads)?;
-                        indexed_addr.insert(dst, (base, place, shift, tap_elements, offset_exact));
+                        indexed_addr.insert(
+                            destination,
+                            (base, place, shift, tap_elements, offset_exact),
+                        );
                     }
                     SelectedInstructionKind::ShiftedAluI64 {
                         op: selected_instructions::ShiftedAluOp::Add,
@@ -1110,7 +1123,7 @@ pub(super) fn analyze_loop_at_header(
                     } if matches!(shift, 1 | 2) && inst.operands.len() == 3 => {
                         let base_reg = inst.operands[0].virtual_register;
                         let idx_reg = inst.operands[1].virtual_register;
-                        let dst = inst.operands[2].virtual_register;
+                        let destination = inst.operands[2].virtual_register;
                         let (tap_elements, offset_exact) = if iv_aliases.contains(&idx_reg) {
                             (0, true)
                         } else if let Some(&entry) = offset_iv.get(&idx_reg) {
@@ -1119,12 +1132,15 @@ pub(super) fn analyze_loop_at_header(
                             return None;
                         };
                         let (base, place) = resolve_base(base_reg, &desc_loads)?;
-                        indexed_addr.insert(dst, (base, place, shift, tap_elements, offset_exact));
+                        indexed_addr.insert(
+                            destination,
+                            (base, place, shift, tap_elements, offset_exact),
+                        );
                     }
                     SelectedInstructionKind::ByteViewAddress if inst.operands.len() == 3 => {
                         let lhs = inst.operands[0].virtual_register;
                         let rhs = inst.operands[1].virtual_register;
-                        let dst = inst.operands[2].virtual_register;
+                        let destination = inst.operands[2].virtual_register;
                         let entry = match_base_plus_index(
                             lhs,
                             rhs,
@@ -1135,7 +1151,7 @@ pub(super) fn analyze_loop_at_header(
                             &loop_defs,
                             iv,
                         )?;
-                        indexed_addr.insert(dst, entry);
+                        indexed_addr.insert(destination, entry);
                     }
 
                     // 7. Loop-local dead element-reference stack slot addressing, writes, and reads.
@@ -1163,12 +1179,12 @@ pub(super) fn analyze_loop_at_header(
                     } if slots_used_outside_loop.binary_search(&local).is_err()
                         && !inst.operands.is_empty() =>
                     {
-                        let val = inst.operands[0].virtual_register;
+                        let value = inst.operands[0].virtual_register;
                         if byte_offset == 0 {
-                            let entry = *indexed_addr.get(&val)?;
+                            let entry = *indexed_addr.get(&value)?;
                             local_slot_addr.insert(local, entry);
                         } else if byte_offset == 8
-                            && matches!(uniform.get(&val), Some(UniformScalar::Literal(_)))
+                            && matches!(uniform.get(&value), Some(UniformScalar::Literal(_)))
                         {
                             // Metadata word of temporary element-reference descriptor — dead outside loop.
                         } else {
@@ -1184,12 +1200,12 @@ pub(super) fn analyze_loop_at_header(
                         let (local, base_off) =
                             *slot_ptr_vregs.get(&inst.operands[0].virtual_register)?;
                         let total_off = base_off.checked_add(byte_offset)?;
-                        let val = inst.operands[1].virtual_register;
+                        let value = inst.operands[1].virtual_register;
                         if total_off == 0 {
-                            let entry = *indexed_addr.get(&val)?;
+                            let entry = *indexed_addr.get(&value)?;
                             local_slot_addr.insert(local, entry);
                         } else if total_off == 8
-                            && matches!(uniform.get(&val), Some(UniformScalar::Literal(_)))
+                            && matches!(uniform.get(&value), Some(UniformScalar::Literal(_)))
                         {
                             // Metadata word of temporary element-reference descriptor — dead outside loop.
                         } else {
@@ -1202,9 +1218,9 @@ pub(super) fn analyze_loop_at_header(
                     } if slots_used_outside_loop.binary_search(&local).is_err()
                         && inst.operands.len() == 1 =>
                     {
-                        let dst = inst.operands[0].virtual_register;
+                        let destination = inst.operands[0].virtual_register;
                         let entry = *local_slot_addr.get(&local)?;
-                        indexed_addr.insert(dst, entry);
+                        indexed_addr.insert(destination, entry);
                     }
 
                     // 8. Unit-stride (or constant-offset multi-tap) element loads.
@@ -1467,15 +1483,16 @@ pub(super) fn analyze_loop_at_header(
                     }
                     SelectedInstructionKind::BitwiseAndI64Mask { width }
                         if inst.operands.len() == 2
-                            && inferred_elem_size
-                                .is_some_and(|e| u16::from(width) == u16::from(e) * 8) =>
+                            && inferred_elem_size.is_some_and(|elem_size| {
+                                u16::from(width) == u16::from(elem_size) * 8
+                            }) =>
                     {
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        let node = *dag_of.get(&src)?;
-                        dag_of.insert(dst, node);
+                        let source = inst.operands[0].virtual_register;
+                        let destination = inst.operands[1].virtual_register;
+                        let node = *dag_of.get(&source)?;
+                        dag_of.insert(destination, node);
                         if has_select {
-                            value_ext.insert(dst, ValueExtension::ZeroExtended);
+                            value_ext.insert(destination, ValueExtension::ZeroExtended);
                         }
                     }
 
@@ -1483,10 +1500,10 @@ pub(super) fn analyze_loop_at_header(
                         if inst.operands.len() == 2
                             && indexed_addr.contains_key(&inst.operands[0].virtual_register) =>
                     {
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
+                        let source = inst.operands[0].virtual_register;
+                        let destination = inst.operands[1].virtual_register;
                         let (base, place, shift, tap_elements, offset_exact) =
-                            *indexed_addr.get(&src)?;
+                            *indexed_addr.get(&source)?;
                         let stride = 1u32 << shift;
                         if !byte_offset.is_multiple_of(stride) {
                             return None;
@@ -1494,11 +1511,12 @@ pub(super) fn analyze_loop_at_header(
                         let total_tap = tap_elements.checked_add(byte_offset / stride)?;
                         if total_tap
                             .checked_mul(stride)
-                            .is_none_or(|b| b > MAX_TAP_BYTES)
+                            .is_none_or(|byte_span| byte_span > MAX_TAP_BYTES)
                         {
                             return None;
                         }
-                        indexed_addr.insert(dst, (base, place, shift, total_tap, offset_exact));
+                        indexed_addr
+                            .insert(destination, (base, place, shift, total_tap, offset_exact));
                     }
                     SelectedInstructionKind::AddressOffset { .. }
                         if can_narrow && scale_word.is_none() && clamped.is_none() =>
@@ -1768,7 +1786,7 @@ pub(super) fn analyze_loop_at_header(
                         }
                         let lhs = left.virtual_register;
                         let rhs = right.virtual_register;
-                        let dst = result.virtual_register;
+                        let destination = result.virtual_register;
                         if matches!(
                             inst.kind,
                             SelectedInstructionKind::WrappingAddI64
@@ -1778,38 +1796,40 @@ pub(super) fn analyze_loop_at_header(
                                 matches!(inst.kind, SelectedInstructionKind::ExactAddI64 { .. });
                             // Case A: `iv + k` (`k == 1` may serve as both IV increment and tap offset)
                             let iv_plus_literal = if iv_aliases.contains(&lhs)
-                                && let Some(&UniformScalar::Literal(k)) = uniform.get(&rhs)
-                                && k > 0
-                                && u32::try_from(k).is_ok()
+                                && let Some(&UniformScalar::Literal(literal_value)) =
+                                    uniform.get(&rhs)
+                                && literal_value > 0
+                                && u32::try_from(literal_value).is_ok()
                             {
-                                Some(k as u32)
+                                Some(literal_value as u32)
                             } else if iv_aliases.contains(&rhs)
-                                && let Some(&UniformScalar::Literal(k)) = uniform.get(&lhs)
-                                && k > 0
-                                && u32::try_from(k).is_ok()
+                                && let Some(&UniformScalar::Literal(literal_value)) =
+                                    uniform.get(&lhs)
+                                && literal_value > 0
+                                && u32::try_from(literal_value).is_ok()
                             {
-                                Some(k as u32)
+                                Some(literal_value as u32)
                             } else {
                                 None
                             };
                             if let Some(tap_offset) = iv_plus_literal {
                                 if tap_offset == 1 {
-                                    if dst == iv {
+                                    if destination == iv {
                                         if iv_updated_in_place {
                                             return None;
                                         }
                                         iv_updated_in_place = true;
                                     } else {
                                         if iv_incremented_to.is_none() {
-                                            iv_incremented_to = Some(dst);
+                                            iv_incremented_to = Some(destination);
                                         }
-                                        offset_iv.insert(dst, (1, is_exact));
+                                        offset_iv.insert(destination, (1, is_exact));
                                     }
                                     continue;
-                                } else if dst != iv
+                                } else if destination != iv
                                     && inst.provenance.work_settles_only_claimed_sites()
                                 {
-                                    offset_iv.insert(dst, (tap_offset, is_exact));
+                                    offset_iv.insert(destination, (tap_offset, is_exact));
                                     continue;
                                 } else {
                                     return None;
@@ -1822,7 +1842,10 @@ pub(super) fn analyze_loop_at_header(
                                 && (iv_aliases.contains(&lhs) || iv_aliases.contains(&rhs))
                             {
                                 let offset = if iv_aliases.contains(&lhs) { rhs } else { lhs };
-                                if offset_index.replace((dst, live_in(offset)?)).is_some() {
+                                if offset_index
+                                    .replace((destination, live_in(offset)?))
+                                    .is_some()
+                                {
                                     return None;
                                 }
                                 continue;
@@ -1838,7 +1861,7 @@ pub(super) fn analyze_loop_at_header(
                                 &loop_defs,
                                 iv,
                             ) {
-                                indexed_addr.insert(dst, entry);
+                                indexed_addr.insert(destination, entry);
                                 continue;
                             }
                         }
@@ -1846,7 +1869,7 @@ pub(super) fn analyze_loop_at_header(
                             if inst.id == sum.update {
                                 let term = *dag_of.get(&sum.term)?;
                                 reduction_root = Some(term);
-                                dag_of.insert(dst, term);
+                                dag_of.insert(destination, term);
                                 continue;
                             }
                             // Address and induction additions have already been consumed.
@@ -1859,7 +1882,7 @@ pub(super) fn analyze_loop_at_header(
                         }
                         // A product followed by an addition has two rounding
                         // points. Keep two ordered nodes even for a uniform factor.
-                        let op = match inst.kind {
+                        let binary_op = match inst.kind {
                             SelectedInstructionKind::NearestIeeeFloatArithmetic { form }
                             | SelectedInstructionKind::ScalarFloatBinaryReg { form } => {
                                 if form.format != IeeeFloatFormat::Binary32
@@ -1951,9 +1974,9 @@ pub(super) fn analyze_loop_at_header(
                                 )
                             }
                         };
-                        dag_of.insert(dst, dag.len());
+                        dag_of.insert(destination, dag.len());
                         dag.push(VecDagNode::Binary {
-                            op,
+                            op: binary_op,
                             lhs: left,
                             rhs: right,
                         });
@@ -1986,7 +2009,7 @@ pub(super) fn analyze_loop_at_header(
                                 } => ValueExtension::SignExtended,
                                 _ => ValueExtension::Unknown,
                             };
-                            value_ext.insert(dst, ext);
+                            value_ext.insert(destination, ext);
                         }
                     }
 
@@ -2395,8 +2418,10 @@ pub(super) fn analyze_loop_at_header(
             }
             VecDagNode::SignExtend { .. } => has_signed_map = true,
             VecDagNode::Broadcast(_) => {}
-            VecDagNode::Binary { op, .. } => {
-                op.kind_and_key(constraints).ok_or("missing_simd_key")?;
+            VecDagNode::Binary { op: binary_op, .. } => {
+                binary_op
+                    .kind_and_key(constraints)
+                    .ok_or("missing_simd_key")?;
                 has_binary_op = true;
             }
             VecDagNode::Select { compare, .. } => {

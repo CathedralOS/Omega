@@ -125,10 +125,9 @@ fn forwarded_qualifications(
                 *id == *field
                     && source.is_some_and(|source| {
                         (tail.is_empty() && source.qualifications.contains(&proof.domain))
-                            || source
-                                .projected_qualifications
-                                .iter()
-                                .any(|q| q.path == tail && q.domain == proof.domain)
+                            || source.projected_qualifications.iter().any(|qualification| {
+                                qualification.path == tail && qualification.domain == proof.domain
+                            })
                     })
             })
     })
@@ -251,8 +250,8 @@ fn declares_worker(
         .and_then(|boundary| boundary.declaration.as_ref())
         .ok_or("activation lost its checked preparation")?;
     let [
-        terminal_psi::ClosedReachArgument::Type(a),
-        terminal_psi::ClosedReachArgument::Type(r),
+        terminal_psi::ClosedReachArgument::Type(argument_type),
+        terminal_psi::ClosedReachArgument::Type(result_type),
         ..,
     ] = method.method_arguments.as_slice()
     else {
@@ -265,15 +264,17 @@ fn declares_worker(
             first,
         )
     };
-    let Some(count) = checked(arguments, *a, Some(first_argument_region)) else {
+    let Some(count) = checked(arguments, *argument_type, Some(first_argument_region)) else {
         return Ok(false);
     };
     let first_result_region = first_argument_region
         .checked_add(count)
         .ok_or("activation has too many declared regions")?;
-    Ok(checked(result, *r, Some(first_result_region)).is_some()
-        && declared_worker_operand(module, worker).as_deref() == Some(*entry)
-        && selected.storage.matches_type_operand(storage))
+    Ok(
+        checked(result, *result_type, Some(first_result_region)).is_some()
+            && declared_worker_operand(module, worker).as_deref() == Some(*entry)
+            && selected.storage.matches_type_operand(storage),
+    )
 }
 
 /// The result stores one of the owner's closed type arguments together with
@@ -339,7 +340,7 @@ fn declared_worker_operand(
     module: &TerminalModule,
     worker: &terminal_psi::CheckedMachineDeclaration,
 ) -> Option<String> {
-    let text = |id| module.identities.text(id).filter(|s| !s.is_empty());
+    let text = |id| module.identities.text(id).filter(|name| !name.is_empty());
     Some(compound(
         IndexForm::StaticApplication,
         [
@@ -373,7 +374,7 @@ pub fn prepare_shape(
         module
             .identities
             .text(id)
-            .filter(|s| !s.is_empty())
+            .filter(|name| !name.is_empty())
             .ok_or("prepare has an unresolved identity")
     };
     if checked.execution
@@ -554,9 +555,9 @@ fn same_preparation(
                 OwnedActivation(
                     ActivationOperation::StepFixed | ActivationOperation::StepFixedProgress,
                 ),
-                [a, r, w],
+                [op_args, op_result, op_worker],
             ) => {
-                (a, r, w) == (args, result, worker)
+                (op_args, op_result, op_worker) == (args, result, worker)
                     && matches!(plan, ClosedReachArgument::Const(plan) if
                         module.identities.text(*plan).and_then(TerminalActivationStorage::from_core_argument)
                             == Some(TerminalActivationStorage::Fixed))
@@ -565,27 +566,29 @@ fn same_preparation(
                 OwnedActivation(
                     ActivationOperation::StepSplit | ActivationOperation::StepSplitProgress,
                 ),
-                [a, r, w],
+                [op_args, op_result, op_worker],
             ) => {
-                (a, r, w) == (args, result, worker)
+                (op_args, op_result, op_worker) == (args, result, worker)
                     && matches!(plan, ClosedReachArgument::Const(plan) if
                         module.identities.text(*plan).and_then(TerminalActivationStorage::from_core_argument)
                             == Some(TerminalActivationStorage::Split))
             }
-            (OwnedActivation(ActivationOperation::Resume), [a, r, _, w, p]) => {
-                (a, r, w, p) == (args, result, worker, plan)
-            }
+            (
+                OwnedActivation(ActivationOperation::Resume),
+                [op_args, op_result, _, op_worker, op_plan],
+            ) => (op_args, op_result, op_worker, op_plan) == (args, result, worker, plan),
             (
                 OwnedActivation(
                     ActivationOperation::OpenLease
                     | ActivationOperation::LeaseGet
                     | ActivationOperation::ResumeLease,
                 ),
-                [a, r, _, _, _, w, p],
-            ) => (a, r, w, p) == (args, result, worker, plan),
-            (OwnedActivation(ActivationOperation::LeaseGetMutable), [a, r, _, _, w, p]) => {
-                (a, r, w, p) == (args, result, worker, plan)
-            }
+                [op_args, op_result, _, _, _, op_worker, op_plan],
+            ) => (op_args, op_result, op_worker, op_plan) == (args, result, worker, plan),
+            (
+                OwnedActivation(ActivationOperation::LeaseGetMutable),
+                [op_args, op_result, _, _, op_worker, op_plan],
+            ) => (op_args, op_result, op_worker, op_plan) == (args, result, worker, plan),
             _ => false,
         }
 }
@@ -743,12 +746,14 @@ pub fn scalar_identity(scalar: semantic_vocabulary::ScalarType) -> Option<String
     use semantic_vocabulary::{IeeeFloatFormat, IntegerSign, ScalarType};
     let atom: std::borrow::Cow<'static, str> = match scalar {
         ScalarType::BooleanBits(width) => std::borrow::Cow::Owned(format!("bool{}", width.bits())),
-        ScalarType::Integer(i) if i.is_address() => std::borrow::Cow::Borrowed("address"),
-        ScalarType::Integer(i) if i.is_unbounded() => match i.sign() {
+        ScalarType::Integer(integer) if integer.is_address() => {
+            std::borrow::Cow::Borrowed("address")
+        }
+        ScalarType::Integer(integer) if integer.is_unbounded() => match integer.sign() {
             IntegerSign::Signed => std::borrow::Cow::Borrowed("i"),
             IntegerSign::Unsigned => std::borrow::Cow::Borrowed("u"),
         },
-        ScalarType::Integer(i) => match (i.sign(), i.bits()?) {
+        ScalarType::Integer(integer) => match (integer.sign(), integer.bits()?) {
             (IntegerSign::Signed, 8) => std::borrow::Cow::Borrowed("i8"),
             (IntegerSign::Signed, 16) => std::borrow::Cow::Borrowed("i16"),
             (IntegerSign::Signed, 32) => std::borrow::Cow::Borrowed("i32"),
@@ -936,7 +941,7 @@ pub fn resume_permit(
         module
             .identities
             .text(id)
-            .filter(|s| !s.is_empty())
+            .filter(|name| !name.is_empty())
             .ok_or("resume has an unresolved binder")
     };
     let declared_reply = text(*value)?;
@@ -954,7 +959,7 @@ pub fn resume_permit(
     let permit = boundary
         .structural_parameters
         .get(1)
-        .filter(|p| p.position == 1)
+        .filter(|parameter| parameter.position == 1)
         .ok_or("resume needs its original answer permit")?;
     publication_shape(module, permit, *declared, *value, *reply, "AnswerRole", 1)
 }
@@ -1069,10 +1074,17 @@ fn publication_shape(
         return Err("a publication must store an ordinary shared reference");
     };
     if text(field.declaration_identity) != Some("toolchain::Publication::anchor")
-        || field.relevance.is_erased() || field.storage.is_some()
-        || !module.structural_type(referent).is_some_and(|t| matches!(t.shape,
-            StructuralTypeShape::PrimitiveScalar(semantic_vocabulary::ScalarType::Integer(i))
-                if i.sign() == semantic_vocabulary::IntegerSign::Unsigned && i.bits() == Some(8) && !i.is_address()))
+        || field.relevance.is_erased()
+        || field.storage.is_some()
+        || !module.structural_type(referent).is_some_and(|referent_type| {
+            matches!(
+                referent_type.shape,
+                StructuralTypeShape::PrimitiveScalar(semantic_vocabulary::ScalarType::Integer(integer))
+                    if integer.sign() == semantic_vocabulary::IntegerSign::Unsigned
+                        && integer.bits() == Some(8)
+                        && !integer.is_address()
+            )
+        })
     {
         return Err("the publication must borrow the slot's ordinary byte");
     }

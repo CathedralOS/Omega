@@ -367,7 +367,7 @@ impl CrossedEntries {
     /// Materializes a `&[bool]` slice on the stack for `block_count <= 64`
     /// (zero heap allocation) or into a temporary `Vec<bool>` for `> 64`,
     /// bridging to external `terminal_semantics` APIs that accept `&[bool]`.
-    pub(crate) fn with_bool_slice<R>(&self, f: impl FnOnce(&[bool]) -> R) -> R {
+    pub(crate) fn with_bool_slice<R>(&self, callback: impl FnOnce(&[bool]) -> R) -> R {
         if self.block_count <= 64 {
             let mut inline_bools = [false; 64];
             for bit_index in self.bits.iter_ones() {
@@ -375,7 +375,7 @@ impl CrossedEntries {
                     inline_bools[bit_index] = true;
                 }
             }
-            f(&inline_bools[..self.block_count])
+            callback(&inline_bools[..self.block_count])
         } else {
             let mut spill_bools = vec![false; self.block_count];
             for bit_index in self.bits.iter_ones() {
@@ -383,7 +383,7 @@ impl CrossedEntries {
                     spill_bools[bit_index] = true;
                 }
             }
-            f(&spill_bools)
+            callback(&spill_bools)
         }
     }
 }

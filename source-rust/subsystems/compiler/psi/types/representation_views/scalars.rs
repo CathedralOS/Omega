@@ -27,13 +27,13 @@ impl ScalarRepresentationViewPair {
         match (source, target) {
             (ScalarType::IeeeFloat(format), ScalarType::Integer(integer))
                 if !integer.is_address()
-                    && matches!(integer.bits(), Some(b) if b == format_bits(format)) =>
+                    && matches!(integer.bits(), Some(bits) if bits == format_bits(format)) =>
             {
                 Some(Self::FloatBits { format, integer })
             }
             (ScalarType::Integer(integer), ScalarType::IeeeFloat(format))
                 if !integer.is_address()
-                    && matches!(integer.bits(), Some(b) if b == format_bits(format)) =>
+                    && matches!(integer.bits(), Some(bits) if bits == format_bits(format)) =>
             {
                 Some(Self::BitsFloat { integer, format })
             }

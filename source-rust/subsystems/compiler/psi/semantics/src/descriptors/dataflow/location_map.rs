@@ -115,8 +115,8 @@ fn push_split_chunks_iter<Value>(
     };
     let base_size = total / chunk_count;
     let remainder = total % chunk_count;
-    for i in 0..chunk_count {
-        let len = base_size + usize::from(i < remainder);
+    for chunk_index in 0..chunk_count {
+        let len = base_size + usize::from(chunk_index < remainder);
         let mut chunk = Vec::with_capacity(len);
         for _ in 0..len {
             chunk.push(iter.next().expect("exact chunk count"));
@@ -144,7 +144,7 @@ impl<Value> PageData<Value> {
             },
             Self::Chunked(chunks) => {
                 let mut iter = chunks.iter();
-                let current = iter.next().map_or([].iter(), |c| c.iter());
+                let current = iter.next().map_or([].iter(), |chunk| chunk.iter());
                 PageRowsIter {
                     chunks: iter,
                     current,
@@ -217,21 +217,23 @@ impl<Value> PageData<Value> {
     fn iter_from(&self, start: &DescriptorLocation) -> PageRowsIter<'_, Value> {
         match self {
             Self::Flat(rows) => {
-                let pos = rows.partition_point(|(key, _)| key.as_ref() < start);
+                let start_index = rows.partition_point(|(key, _)| key.as_ref() < start);
                 PageRowsIter {
                     chunks: [].iter(),
-                    current: rows[pos..].iter(),
+                    current: rows[start_index..].iter(),
                 }
             }
             Self::Chunked(chunks) => {
-                let ci = chunks.partition_point(|chunk| chunk[chunk.len() - 1].0.as_ref() < start);
-                if ci >= chunks.len() {
+                let chunk_index =
+                    chunks.partition_point(|chunk| chunk[chunk.len() - 1].0.as_ref() < start);
+                if chunk_index >= chunks.len() {
                     return PageRowsIter::empty();
                 }
-                let pos = chunks[ci].partition_point(|(key, _)| key.as_ref() < start);
+                let start_index =
+                    chunks[chunk_index].partition_point(|(key, _)| key.as_ref() < start);
                 PageRowsIter {
-                    chunks: chunks[ci + 1..].iter(),
-                    current: chunks[ci][pos..].iter(),
+                    chunks: chunks[chunk_index + 1..].iter(),
+                    current: chunks[chunk_index][start_index..].iter(),
                 }
             }
         }
@@ -240,21 +242,22 @@ impl<Value> PageData<Value> {
     fn rows_from(&self, root: PlaceId) -> PageRowsIter<'_, Value> {
         match self {
             Self::Flat(rows) => {
-                let pos = rows.partition_point(|(key, _)| key.root < root);
+                let start_index = rows.partition_point(|(key, _)| key.root < root);
                 PageRowsIter {
                     chunks: [].iter(),
-                    current: rows[pos..].iter(),
+                    current: rows[start_index..].iter(),
                 }
             }
             Self::Chunked(chunks) => {
-                let ci = chunks.partition_point(|chunk| chunk[chunk.len() - 1].0.root < root);
-                if ci >= chunks.len() {
+                let chunk_index =
+                    chunks.partition_point(|chunk| chunk[chunk.len() - 1].0.root < root);
+                if chunk_index >= chunks.len() {
                     return PageRowsIter::empty();
                 }
-                let pos = chunks[ci].partition_point(|(key, _)| key.root < root);
+                let start_index = chunks[chunk_index].partition_point(|(key, _)| key.root < root);
                 PageRowsIter {
-                    chunks: chunks[ci + 1..].iter(),
-                    current: chunks[ci][pos..].iter(),
+                    chunks: chunks[chunk_index + 1..].iter(),
+                    current: chunks[chunk_index][start_index..].iter(),
                 }
             }
         }
@@ -265,22 +268,23 @@ impl<Value> PageData<Value> {
             |key: &DescriptorLocation| key.root < root || (key.root == root && key.path.is_empty());
         match self {
             Self::Flat(rows) => {
-                let pos = rows.partition_point(|(key, _)| before_projected(key));
+                let start_index = rows.partition_point(|(key, _)| before_projected(key));
                 PageRowsIter {
                     chunks: [].iter(),
-                    current: rows[pos..].iter(),
+                    current: rows[start_index..].iter(),
                 }
             }
             Self::Chunked(chunks) => {
-                let ci =
+                let chunk_index =
                     chunks.partition_point(|chunk| before_projected(&chunk[chunk.len() - 1].0));
-                if ci >= chunks.len() {
+                if chunk_index >= chunks.len() {
                     return PageRowsIter::empty();
                 }
-                let pos = chunks[ci].partition_point(|(key, _)| before_projected(key));
+                let start_index =
+                    chunks[chunk_index].partition_point(|(key, _)| before_projected(key));
                 PageRowsIter {
-                    chunks: chunks[ci + 1..].iter(),
-                    current: chunks[ci][pos..].iter(),
+                    chunks: chunks[chunk_index + 1..].iter(),
+                    current: chunks[chunk_index][start_index..].iter(),
                 }
             }
         }
@@ -298,21 +302,22 @@ impl<Value> PageData<Value> {
         };
         match self {
             Self::Flat(rows) => {
-                let pos = rows.partition_point(|(key, _)| before_seg(key));
+                let start_index = rows.partition_point(|(key, _)| before_seg(key));
                 PageRowsIter {
                     chunks: [].iter(),
-                    current: rows[pos..].iter(),
+                    current: rows[start_index..].iter(),
                 }
             }
             Self::Chunked(chunks) => {
-                let ci = chunks.partition_point(|chunk| before_seg(&chunk[chunk.len() - 1].0));
-                if ci >= chunks.len() {
+                let chunk_index =
+                    chunks.partition_point(|chunk| before_seg(&chunk[chunk.len() - 1].0));
+                if chunk_index >= chunks.len() {
                     return PageRowsIter::empty();
                 }
-                let pos = chunks[ci].partition_point(|(key, _)| before_seg(key));
+                let start_index = chunks[chunk_index].partition_point(|(key, _)| before_seg(key));
                 PageRowsIter {
-                    chunks: chunks[ci + 1..].iter(),
-                    current: chunks[ci][pos..].iter(),
+                    chunks: chunks[chunk_index + 1..].iter(),
+                    current: chunks[chunk_index][start_index..].iter(),
                 }
             }
         }
@@ -325,42 +330,52 @@ impl<Value> PageData<Value> {
         match (self, other) {
             (Self::Flat(left), Self::Flat(right)) => {
                 left.len() == right.len()
-                    && left
-                        .iter()
-                        .zip(right.iter())
-                        .all(|((lk, lv), (rk, rv))| eq_stored(lk, rk) && lv == rv)
+                    && left.iter().zip(right.iter()).all(
+                        |((left_key, left_value), (right_key, right_value))| {
+                            eq_stored(left_key, right_key) && left_value == right_value
+                        },
+                    )
             }
-            (Self::Chunked(lc), Self::Chunked(rc)) => {
-                let (mut li, mut lo) = (0usize, 0usize);
-                let (mut ri, mut ro) = (0usize, 0usize);
-                while li < lc.len() && ri < rc.len() {
-                    if lo == 0 && ro == 0 && Arc::ptr_eq(&lc[li], &rc[ri]) {
-                        li += 1;
-                        ri += 1;
+            (Self::Chunked(left_chunks), Self::Chunked(right_chunks)) => {
+                let (mut left_chunk_index, mut left_offset) = (0usize, 0usize);
+                let (mut right_chunk_index, mut right_offset) = (0usize, 0usize);
+                while left_chunk_index < left_chunks.len() && right_chunk_index < right_chunks.len()
+                {
+                    if left_offset == 0
+                        && right_offset == 0
+                        && Arc::ptr_eq(
+                            &left_chunks[left_chunk_index],
+                            &right_chunks[right_chunk_index],
+                        )
+                    {
+                        left_chunk_index += 1;
+                        right_chunk_index += 1;
                         continue;
                     }
-                    let l_chunk = lc[li].as_slice();
-                    let r_chunk = rc[ri].as_slice();
-                    let step = (l_chunk.len() - lo).min(r_chunk.len() - ro);
-                    if !l_chunk[lo..lo + step]
+                    let l_chunk = left_chunks[left_chunk_index].as_slice();
+                    let r_chunk = right_chunks[right_chunk_index].as_slice();
+                    let step = (l_chunk.len() - left_offset).min(r_chunk.len() - right_offset);
+                    if !l_chunk[left_offset..left_offset + step]
                         .iter()
-                        .zip(&r_chunk[ro..ro + step])
-                        .all(|((lk, lv), (rk, rv))| eq_stored(lk, rk) && lv == rv)
+                        .zip(&r_chunk[right_offset..right_offset + step])
+                        .all(|((left_key, left_value), (right_key, right_value))| {
+                            eq_stored(left_key, right_key) && left_value == right_value
+                        })
                     {
                         return false;
                     }
-                    lo += step;
-                    ro += step;
-                    if lo == l_chunk.len() {
-                        li += 1;
-                        lo = 0;
+                    left_offset += step;
+                    right_offset += step;
+                    if left_offset == l_chunk.len() {
+                        left_chunk_index += 1;
+                        left_offset = 0;
                     }
-                    if ro == r_chunk.len() {
-                        ri += 1;
-                        ro = 0;
+                    if right_offset == r_chunk.len() {
+                        right_chunk_index += 1;
+                        right_offset = 0;
                     }
                 }
-                li == lc.len() && ri == rc.len()
+                left_chunk_index == left_chunks.len() && right_chunk_index == right_chunks.len()
             }
             _ => {
                 let mut left = self.iter();
@@ -368,7 +383,8 @@ impl<Value> PageData<Value> {
                 loop {
                     match (left.next(), right.next()) {
                         (None, None) => return true,
-                        (Some((lk, lv)), Some((rk, rv))) if eq_stored(lk, rk) && lv == rv => {}
+                        (Some((left_key, left_value)), Some((right_key, right_value)))
+                            if eq_stored(left_key, right_key) && left_value == right_value => {}
                         _ => return false,
                     }
                 }
@@ -406,8 +422,8 @@ impl<'a, Value> Iterator for PageRowsIter<'a, Value> {
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         loop {
-            if let Some((k, v)) = self.current.next() {
-                return Some((k, v));
+            if let Some((key, value)) = self.current.next() {
+                return Some((key, value));
             }
             self.current = self.chunks.next()?.iter();
         }
@@ -572,9 +588,16 @@ impl<Value> LocationMap<Value> {
         mut visit: impl FnMut(&StoredLocation, Option<&Value>, Option<&Value>),
     ) {
         self.pages
-            .for_each_difference(&other.pages, &mut |_, a, b| match (a, b) {
-                (Some(a), Some(b)) => {
-                    visit_page_differences(a.as_ref(), b.as_ref(), &mut same, &mut visit);
+            .for_each_difference(&other.pages, &mut |_, left_page, right_page| match (
+                left_page, right_page,
+            ) {
+                (Some(left_page), Some(right_page)) => {
+                    visit_page_differences(
+                        left_page.as_ref(),
+                        right_page.as_ref(),
+                        &mut same,
+                        &mut visit,
+                    );
                 }
                 (Some(page), None) => {
                     for (key, value) in page.iter() {

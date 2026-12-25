@@ -157,7 +157,7 @@ impl AddressFoldSite {
         let visits = consumer_index - definition.unwrap_or(0);
         let steps = u64::try_from(visits)
             .ok()
-            .and_then(|n| n.checked_add(1))
+            .and_then(|visit_count| visit_count.checked_add(1))
             .ok_or(AddressFoldError::IdentityOverflow)?;
         let site = definition
             .filter(|&index| {

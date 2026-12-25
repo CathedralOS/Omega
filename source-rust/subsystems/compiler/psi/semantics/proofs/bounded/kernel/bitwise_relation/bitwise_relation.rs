@@ -144,10 +144,16 @@ pub(super) fn establishes(goal: &Proposition) -> Result<bool, ClosedIntegerEvalu
                     Word::Atom(bit) => {
                         values[slot] = if row & (1 << bit) == 0 { 0 } else { mask };
                     }
-                    Word::Not(x) => values[slot] = !values[x] & mask,
-                    Word::And(x, y) => values[slot] = values[x] & values[y],
-                    Word::Or(x, y) => values[slot] = values[x] | values[y],
-                    Word::Xor(x, y) => values[slot] = values[x] ^ values[y],
+                    Word::Not(first_slot) => values[slot] = !values[first_slot] & mask,
+                    Word::And(first_slot, second_slot) => {
+                        values[slot] = values[first_slot] & values[second_slot]
+                    }
+                    Word::Or(first_slot, second_slot) => {
+                        values[slot] = values[first_slot] | values[second_slot]
+                    }
+                    Word::Xor(first_slot, second_slot) => {
+                        values[slot] = values[first_slot] ^ values[second_slot]
+                    }
                 }
             }
             let (lhs, rhs) = (values[left] ^ bias, values[right] ^ bias);
@@ -427,9 +433,9 @@ fn compile<'a>(
                 let base = constants.len();
                 constants.resize(base + limbs, 0);
                 for (index, chunk) in bytes.chunks(8).enumerate() {
-                    let mut buf = [0u8; 8];
-                    buf[..chunk.len()].copy_from_slice(chunk);
-                    constants[base + index] = u64::from_le_bytes(buf);
+                    let mut limb_bytes = [0u8; 8];
+                    limb_bytes[..chunk.len()].copy_from_slice(chunk);
+                    constants[base + index] = u64::from_le_bytes(limb_bytes);
                 }
                 Word::Constant(base)
             }

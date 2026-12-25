@@ -6,18 +6,18 @@ use super::*;
 
 impl Denotation {
     fn bw_app1(&mut self, decl: u32, a: TermHandle) -> TermHandle {
-        let h = self.constant(decl);
-        self.app(h, a)
+        let head = self.constant(decl);
+        self.app(head, a)
     }
 
     fn bw_app2(&mut self, decl: u32, a: TermHandle, b: TermHandle) -> TermHandle {
-        let h = self.constant(decl);
-        self.arena.apply_binary(h, a, b)
+        let head = self.constant(decl);
+        self.arena.apply_binary(head, a, b)
     }
 
     fn bw_apps(&mut self, decl: u32, args: &[TermHandle]) -> TermHandle {
-        let h = self.constant(decl);
-        self.arena.apply_arguments(h, args)
+        let head = self.constant(decl);
+        self.arena.apply_arguments(head, args)
     }
 
     fn bw_orient_eq(
@@ -162,16 +162,16 @@ impl Denotation {
             let eq_ox = self.refl(int, next_t);
             return Ok(self.bw_apps(bw_laws.int_succ_double, &[n_t, n_t, next_t, eq_dx, eq_ox]));
         }
-        let h = n >> 1;
-        let h_t = self.bw_applied_u128(h)?;
+        let half = n >> 1;
+        let h_t = self.bw_applied_u128(half)?;
         if (n & 1) == 0 {
             let eq_dx = self.refl(int, n_t);
             let eq_ox = self.refl(int, next_t);
             Ok(self.bw_apps(bw_laws.int_succ_double, &[h_t, n_t, next_t, eq_dx, eq_ox]))
         } else {
-            let h1_t = self.bw_applied_u128(h + 1)?;
+            let h1_t = self.bw_applied_u128(half + 1)?;
             let eq_ox = self.refl(int, n_t);
-            let eq_h1 = self.bw_eval_succ_u128(h)?;
+            let eq_h1 = self.bw_eval_succ_u128(half)?;
             let eq_ds = self.refl(int, next_t);
             Ok(self.bw_apps(
                 bw_laws.int_succ_odd,
@@ -512,13 +512,13 @@ impl Denotation {
         goal: &Proposition,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
         let scalar_i128 = |term: &ScalarTerm, expected: IntegerType| -> Option<i128> {
-            if let Some((ty, val)) = term.integer_value() {
+            if let Some((ty, int_value)) = term.integer_value() {
                 if ty != expected {
                     return None;
                 }
-                return match val {
-                    IntegerValue::Signed(v) => Some(v),
-                    IntegerValue::Unsigned(v) => i128::try_from(v).ok(),
+                return match int_value {
+                    IntegerValue::Signed(raw_value) => Some(raw_value),
+                    IntegerValue::Unsigned(raw_value) => i128::try_from(raw_value).ok(),
                 };
             }
             let (ty, big) = term.integer_big()?;
@@ -563,10 +563,10 @@ impl Denotation {
                     Some((*scalar_type, false, comm, sib, None, &[][..]))
                 }
                 (_, [rest @ .., (def_prop, def_ev)]) => {
-                    let Proposition::Equal(res, expr) = def_prop else {
+                    let Proposition::Equal(result_term, expr) = def_prop else {
                         return Ok(None);
                     };
-                    if res != &witness.target {
+                    if result_term != &witness.target {
                         return Ok(None);
                     }
                     let (scalar_type, left, right, is_and) = match expr {
@@ -645,24 +645,24 @@ impl Denotation {
             return Ok(None);
         };
 
-        let (m_val, lit_info) = if let Some(m) = scalar_i128(sibling, integer_type) {
-            (m, None)
-        } else if let Some((lit_prop, lit_ev, lit_term)) = lit_defs.iter().find_map(|(p, ev)| {
-            let Proposition::Equal(l, r) = p else {
+        let (m_val, lit_info) = if let Some(mask_value) = scalar_i128(sibling, integer_type) {
+            (mask_value, None)
+        } else if let Some((lit_prop, lit_ev, lit_term)) = lit_defs.iter().find_map(|(prop, ev)| {
+            let Proposition::Equal(left_term, right_term) = prop else {
                 return None;
             };
-            if l == sibling {
-                Some((p, *ev, r))
-            } else if r == sibling {
-                Some((p, *ev, l))
+            if left_term == sibling {
+                Some((prop, *ev, right_term))
+            } else if right_term == sibling {
+                Some((prop, *ev, left_term))
             } else {
                 None
             }
         }) {
-            let Some(m) = scalar_i128(lit_term, integer_type) else {
+            let Some(mask_value) = scalar_i128(lit_term, integer_type) else {
                 return Ok(None);
             };
-            (m, Some((lit_prop, lit_ev, lit_term)))
+            (mask_value, Some((lit_prop, lit_ev, lit_term)))
         } else {
             return Ok(None);
         };
@@ -678,13 +678,13 @@ impl Denotation {
             return Ok(None);
         };
         let parse_bound = |prop: &Proposition| -> Option<(bool, i128)> {
-            let Proposition::LessOrEqual(l, r) = prop else {
+            let Proposition::LessOrEqual(left_term, right_term) = prop else {
                 return None;
             };
-            let (ep, is_lower) = if r == &witness.root {
-                (l, true)
-            } else if l == &witness.root {
-                (r, false)
+            let (ep, is_lower) = if right_term == &witness.root {
+                (left_term, true)
+            } else if left_term == &witness.root {
+                (right_term, false)
             } else {
                 return None;
             };
@@ -699,8 +699,8 @@ impl Denotation {
             return Ok(None);
         }
         let goal_is_lower = match goal {
-            Proposition::LessOrEqual(_, r) if r == &witness.target => true,
-            Proposition::LessOrEqual(l, _) if l == &witness.target => false,
+            Proposition::LessOrEqual(_, right_term) if right_term == &witness.target => true,
+            Proposition::LessOrEqual(left_term, _) if left_term == &witness.target => false,
             Proposition::Truth
             | Proposition::Falsehood
             | Proposition::Atom(_)
@@ -766,19 +766,19 @@ impl Denotation {
         // 3. Compute shared prefix parameters.
         // `k` is the number of low bits where `lower` and `upper` can differ, so
         // every `x` in `[lower, upper]` shares `prefix_u128` above bit `k`.
-        let k = (128 - (lower ^ upper).leading_zeros()) as usize;
-        let low_u128: u128 = if k >= 127 {
+        let prefix_bit_count = (128 - (lower ^ upper).leading_zeros()) as usize;
+        let low_u128: u128 = if prefix_bit_count >= 127 {
             i128::MAX as u128
         } else {
-            (1u128 << k) - 1
+            (1u128 << prefix_bit_count) - 1
         };
-        let pow_u128: u128 = 1u128 << k;
+        let pow_u128: u128 = 1u128 << prefix_bit_count;
         let lower_u128 = lower as u128;
         let upper_u128 = upper as u128;
         let m_u128 = m_val as u128;
         let prefix_u128 = lower_u128 & !low_u128;
-        let p_hi_u128 = lower_u128 >> k;
-        let m_hi_u128 = m_u128 >> k;
+        let p_hi_u128 = lower_u128 >> prefix_bit_count;
+        let m_hi_u128 = m_u128 >> prefix_bit_count;
         let m_lo_u128 = m_u128 & low_u128;
 
         let x_t = self.fixed_scalar_term(&witness.root)?;
@@ -811,7 +811,7 @@ impl Denotation {
             );
             (lower_lit, l_le_or)
         } else {
-            let k_nat = self.bw_nat_literal(k)?;
+            let k_nat = self.bw_nat_literal(prefix_bit_count)?;
             let pow_t = self.bw_app1(pow2.nat_pow2, k_nat);
             let pow_lit = self.bw_applied_u128(pow_u128)?;
             let prefix_lit = self.bw_applied_u128(prefix_u128)?;
@@ -885,7 +885,7 @@ impl Denotation {
             );
             let xlo_lt_pow_lit =
                 self.bw_apps(order.int_add_one_le_to_lt, &[x_lo, pow_lit, xlo1_le_pow]);
-            let pow_eq_lit = self.bw_pow2_eq_lit(k)?;
+            let pow_eq_lit = self.bw_pow2_eq_lit(prefix_bit_count)?;
             let lit_eq_pow = self.symmetry(int, pow_t, pow_lit, pow_eq_lit);
             let xlo_lt_pow = self.bw_apps(
                 order.int_lt_subst_right,
@@ -896,7 +896,7 @@ impl Denotation {
             let p_hi_pow = self.bw_app2(core.int_mul, p_hi_lit, pow_t);
             let x_full = self.bw_app2(core.int_add, p_hi_pow, x_lo);
             let eq_x_full = {
-                let p_hi_mul_eq = self.bw_eval_mul_pow2(p_hi_u128, k)?;
+                let p_hi_mul_eq = self.bw_eval_mul_pow2(p_hi_u128, prefix_bit_count)?;
                 let e1 = self.bw_cong_bin_left(
                     int,
                     core.int_add,
@@ -915,11 +915,11 @@ impl Denotation {
 
             // Prove `m_full = m_hi * nat_pow2 k + m_lo = m_lit`
             let m_hi_pow = self.bw_app2(core.int_mul, m_hi_lit, pow_t);
-            let m_shifted_u128 = m_hi_u128 << k;
+            let m_shifted_u128 = m_hi_u128 << prefix_bit_count;
             let m_shifted_lit = self.bw_applied_u128(m_shifted_u128)?;
             let m_full = self.bw_app2(core.int_add, m_hi_pow, m_lo_lit);
             let eq_m_full = {
-                let m_hi_mul_eq = self.bw_eval_mul_pow2(m_hi_u128, k)?;
+                let m_hi_mul_eq = self.bw_eval_mul_pow2(m_hi_u128, prefix_bit_count)?;
                 let e1 = self.bw_cong_bin_left(
                     int,
                     core.int_add,
@@ -977,7 +977,7 @@ impl Denotation {
                 p_hi_u128 | m_hi_u128
             };
             let hi_res_lit = self.bw_applied_u128(hi_res_u128)?;
-            let hi_shifted_u128 = hi_res_u128 << k;
+            let hi_shifted_u128 = hi_res_u128 << prefix_bit_count;
             let hi_shifted_lit = self.bw_applied_u128(hi_shifted_u128)?;
 
             let op_hi_pow = self.bw_app2(core.int_mul, op_hi, pow_t);
@@ -1000,7 +1000,7 @@ impl Denotation {
                     self.bw_cong_bin_left(int, core.int_mul, pow_t, op_hi, hi_res_lit, eval_hi);
                 let r1 =
                     self.bw_cong_bin_left(int, core.int_add, op_lo, op_hi_pow, hi_res_pow, r1_mul);
-                let eval_shift = self.bw_eval_mul_pow2(hi_res_u128, k)?;
+                let eval_shift = self.bw_eval_mul_pow2(hi_res_u128, prefix_bit_count)?;
                 let r2 = self.bw_cong_bin_left(
                     int,
                     core.int_add,
@@ -1234,10 +1234,12 @@ mod tests {
         let u128_ty = IntegerType::new(IntegerSign::Unsigned, 128).unwrap();
         let x_id = ValueId::new(1).unwrap();
         let r_id = ValueId::new(2).unwrap();
-        let x = ScalarTerm::value(x_id, ScalarType::Integer(u128_ty));
-        let r = ScalarTerm::value(r_id, ScalarType::Integer(u128_ty));
-        let lit = |v: u128| ScalarTerm::integer(u128_ty, IntegerValue::Unsigned(v)).unwrap();
-        let ctx = PropositionContext::from_value_types([
+        let input_term = ScalarTerm::value(x_id, ScalarType::Integer(u128_ty));
+        let result_term = ScalarTerm::value(r_id, ScalarType::Integer(u128_ty));
+        let lit = |raw_value: u128| {
+            ScalarTerm::integer(u128_ty, IntegerValue::Unsigned(raw_value)).unwrap()
+        };
+        let context = PropositionContext::from_value_types([
             (x_id, ScalarType::Integer(u128_ty)),
             (r_id, ScalarType::Integer(u128_ty)),
         ])
@@ -1246,17 +1248,17 @@ mod tests {
         // 1. 127-bit AND lower with shared prefix across high bits (commuted operands):
         //    L = (1 << 120) + 112, U = (1 << 120) + 127, mask = (1 << 120) + 63
         //    -> lower = (1 << 120) + 48, upper = (1 << 120) + 63
-        let hi: u128 = 1u128 << 120;
-        let l_val = hi + 112;
-        let u_val = hi + 127;
-        let m_val = hi + 63;
+        let high_base: u128 = 1u128 << 120;
+        let l_val = high_base + 112;
+        let u_val = high_base + 127;
+        let m_val = high_base + 63;
         let def_and = Proposition::Equal(
-            r.clone(),
-            ScalarTerm::integer_bitwise_and(u128_ty, lit(m_val), x.clone()).unwrap(),
+            result_term.clone(),
+            ScalarTerm::integer_bitwise_and(u128_ty, lit(m_val), input_term.clone()).unwrap(),
         );
-        let p_lo = Proposition::LessOrEqual(lit(l_val), x.clone());
-        let p_hi = Proposition::LessOrEqual(x.clone(), lit(u_val));
-        let goal_lo = Proposition::LessOrEqual(lit(hi + 48), r.clone());
+        let p_lo = Proposition::LessOrEqual(lit(l_val), input_term.clone());
+        let p_hi = Proposition::LessOrEqual(input_term.clone(), lit(u_val));
+        let goal_lo = Proposition::LessOrEqual(lit(high_base + 48), result_term.clone());
         let proof_lo = ProofNode {
             conclusion: goal_lo.clone(),
             rule: ProofRule::IntegerAffineBound {
@@ -1274,15 +1276,15 @@ mod tests {
                     ]),
                 }),
                 witness: Box::new(IntegerAffineWitness {
-                    root: x.clone(),
-                    target: r.clone(),
+                    root: input_term.clone(),
+                    target: result_term.clone(),
                     definition_axioms: vec![0],
                     literal_axioms: vec![None],
                 }),
             },
         };
-        let d = verify_bounded_proof_evidence(
-            &ctx,
+        let decision = verify_bounded_proof_evidence(
+            &context,
             &goal_lo,
             &[p_lo.clone(), p_hi.clone()],
             std::slice::from_ref(&def_and),
@@ -1291,17 +1293,18 @@ mod tests {
         )
         .expect("127-bit commuted bitwise AND lower bound verifies cleanly");
         assert!(
-            d.rules
+            decision
+                .rules
                 .contains(&AcceptedProofRule::IntegerBitwiseLiteralWithinPrefix)
         );
         assert_eq!(
-            proof_evidence_assumption_closure(&d.arena, &d.proof_evidence).len(),
+            proof_evidence_assumption_closure(&decision.arena, &decision.proof_evidence).len(),
             2,
             "only x and r appear as signature assumptions"
         );
 
         // 2. 127-bit AND upper bound (checks non-trivial binary addition of hi_shifted + m_lo):
-        let goal_hi = Proposition::LessOrEqual(r.clone(), lit(hi + 63));
+        let goal_hi = Proposition::LessOrEqual(result_term.clone(), lit(high_base + 63));
         let proof_hi = ProofNode {
             conclusion: goal_hi.clone(),
             rule: ProofRule::IntegerAffineBound {
@@ -1319,15 +1322,15 @@ mod tests {
                     ]),
                 }),
                 witness: Box::new(IntegerAffineWitness {
-                    root: x.clone(),
-                    target: r.clone(),
+                    root: input_term.clone(),
+                    target: result_term.clone(),
                     definition_axioms: vec![0],
                     literal_axioms: vec![None],
                 }),
             },
         };
         let d_hi = verify_bounded_proof_evidence(
-            &ctx,
+            &context,
             &goal_hi,
             &[p_lo.clone(), p_hi.clone()],
             std::slice::from_ref(&def_and),
@@ -1342,14 +1345,14 @@ mod tests {
         );
 
         // 3. Negative twin: near-miss lower bound `(1 << 120) + 49 <= r` is refused.
-        let bad_goal = Proposition::LessOrEqual(lit(hi + 49), r.clone());
+        let bad_goal = Proposition::LessOrEqual(lit(high_base + 49), result_term.clone());
         let bad_proof = ProofNode {
             conclusion: bad_goal.clone(),
             rule: proof_lo.rule,
         };
         assert!(
             verify_bounded_proof_evidence(
-                &ctx,
+                &context,
                 &bad_goal,
                 &[p_lo, p_hi],
                 std::slice::from_ref(&def_and),
@@ -1360,9 +1363,10 @@ mod tests {
         );
 
         // 4. OR upper bound on direct target `(x | 32)` with k = 127 (0..=i128::MAX).
-        let target_or = ScalarTerm::integer_bitwise_or(u128_ty, x.clone(), lit(32)).unwrap();
-        let p_lo2 = Proposition::LessOrEqual(lit(0), x.clone());
-        let p_hi2 = Proposition::LessOrEqual(x.clone(), lit(i128::MAX as u128));
+        let target_or =
+            ScalarTerm::integer_bitwise_or(u128_ty, input_term.clone(), lit(32)).unwrap();
+        let p_lo2 = Proposition::LessOrEqual(lit(0), input_term.clone());
+        let p_hi2 = Proposition::LessOrEqual(input_term.clone(), lit(i128::MAX as u128));
         let goal_or = Proposition::LessOrEqual(target_or.clone(), lit(i128::MAX as u128));
         let proof_or = ProofNode {
             conclusion: goal_or.clone(),
@@ -1381,7 +1385,7 @@ mod tests {
                     ]),
                 }),
                 witness: Box::new(IntegerAffineWitness {
-                    root: x,
+                    root: input_term,
                     target: target_or,
                     definition_axioms: vec![],
                     literal_axioms: vec![],
@@ -1389,7 +1393,7 @@ mod tests {
             },
         };
         let d2 = verify_bounded_proof_evidence(
-            &ctx,
+            &context,
             &goal_or,
             &[p_hi2, p_lo2],
             &[],

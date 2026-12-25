@@ -92,12 +92,12 @@ pub(crate) fn compute_block_order(
                 .blocks
                 .binary_search_by_key(&id, |block| block.block)
                 .ok()
-                .map(|pos| pos as u32)
+                .map(|position| position as u32)
         } else {
             block_index
-                .binary_search_by_key(&id, |(bid, _)| *bid)
+                .binary_search_by_key(&id, |(block_id, _)| *block_id)
                 .ok()
-                .map(|pos| block_index[pos].1)
+                .map(|position| block_index[position].1)
         }
     };
 
@@ -107,8 +107,8 @@ pub(crate) fn compute_block_order(
     let mut conditionals: Vec<(u32, u32, u32)> = Vec::new(); // (src, taken, fall)
     let mut jumps: Vec<(u32, u32)> = Vec::new(); // (src, dst)
 
-    for (src_idx, block) in fragment.blocks.iter().enumerate() {
-        let src = src_idx as u32;
+    for (source_index, block) in fragment.blocks.iter().enumerate() {
+        let source = source_index as u32;
         let non_last_len = block.instructions.len().saturating_sub(1);
         if block.instructions[..non_last_len]
             .iter()
@@ -125,22 +125,22 @@ pub(crate) fn compute_block_order(
                 .instructions
                 .iter()
                 .any(|row| profile::is_exiting_control(&row.control));
-            if !exits && src_idx + 1 < count {
-                let fall_idx = src_idx + 1;
-                if preceding[fall_idx] != NONE_BLOCK {
+            if !exits && source_index + 1 < count {
+                let fall_index = source_index + 1;
+                if preceding[fall_index] != NONE_BLOCK {
                     return identity();
                 }
-                following[src_idx] = fall_idx as u32;
-                preceding[fall_idx] = src;
+                following[source_index] = fall_index as u32;
+                preceding[fall_index] = source;
             }
             continue;
         };
         match branch {
             FunctionFragmentBranchEvidence::Jump(jump) => {
-                let Some(dst) = index_of(jump.target_block) else {
+                let Some(destination) = index_of(jump.target_block) else {
                     return identity();
                 };
-                jumps.push((src, dst));
+                jumps.push((source, destination));
             }
             FunctionFragmentBranchEvidence::Conditional(cond) => {
                 let Some(taken) = index_of(cond.when_taken_block) else {
@@ -149,12 +149,12 @@ pub(crate) fn compute_block_order(
                 let Some(fall) = index_of(cond.when_fallthrough_block) else {
                     return identity();
                 };
-                if fall == 0 || fall == src || preceding[fall as usize] != NONE_BLOCK {
+                if fall == 0 || fall == source || preceding[fall as usize] != NONE_BLOCK {
                     return identity();
                 }
-                following[src_idx] = fall;
-                preceding[fall as usize] = src;
-                conditionals.push((src, taken, fall));
+                following[source_index] = fall;
+                preceding[fall as usize] = source;
+                conditionals.push((source, taken, fall));
             }
         }
     }
@@ -162,7 +162,10 @@ pub(crate) fn compute_block_order(
     // Straight-line / fallthrough-only warm CFG has strictly ascending edges
     // (`src -> src + 1`), so layout is already canonical identity without
     // allocating `visited`, `placed`, or chain-ordering tables.
-    if conditionals.is_empty() && jumps.is_empty() && !weights.is_cold[1..].iter().any(|&c| c) {
+    if conditionals.is_empty()
+        && jumps.is_empty()
+        && !weights.is_cold[1..].iter().any(|&is_cold| is_cold)
+    {
         return identity();
     }
 
@@ -170,17 +173,17 @@ pub(crate) fn compute_block_order(
     let mut visited = vec![false; count];
     for (root, &pred) in preceding.iter().enumerate() {
         if pred == NONE_BLOCK {
-            let mut cur = root as u32;
-            while cur != NONE_BLOCK {
-                let idx = cur as usize;
-                if std::mem::replace(&mut visited[idx], true) {
+            let mut current = root as u32;
+            while current != NONE_BLOCK {
+                let block_index = current as usize;
+                if std::mem::replace(&mut visited[block_index], true) {
                     return identity();
                 }
-                cur = following[idx];
+                current = following[block_index];
             }
         }
     }
-    if visited.iter().any(|&v| !v) {
+    if visited.iter().any(|&seen| !seen) {
         return identity();
     }
 
@@ -190,24 +193,27 @@ pub(crate) fn compute_block_order(
     if !conditionals.is_empty() {
         let mut flip_candidates: Vec<(u32, u32, u32, bool, u64, u64)> = conditionals
             .iter()
-            .filter_map(|&(src, taken, fall)| {
-                let src_idx = src as usize;
-                let taken_idx = taken as usize;
-                let fall_idx = fall as usize;
-                if !can_flip(src_idx) {
+            .filter_map(|&(source, taken, fall)| {
+                let source_index = source as usize;
+                let taken_index = taken as usize;
+                let fall_index = fall as usize;
+                if !can_flip(source_index) {
                     return None;
                 }
-                let w_taken = weights.edge_weight(src_idx, taken_idx);
-                let w_fall = weights.edge_weight(src_idx, fall_idx);
-                let cold_fall_hot_taken = weights.is_cold[fall_idx] && !weights.is_cold[taken_idx];
-                if w_taken > w_fall || (cold_fall_hot_taken && w_taken >= w_fall) {
+                let taken_weight = weights.edge_weight(source_index, taken_index);
+                let fall_weight = weights.edge_weight(source_index, fall_index);
+                let cold_fall_hot_taken =
+                    weights.is_cold[fall_index] && !weights.is_cold[taken_index];
+                if taken_weight > fall_weight
+                    || (cold_fall_hot_taken && taken_weight >= fall_weight)
+                {
                     Some((
-                        src,
+                        source,
                         taken,
                         fall,
                         cold_fall_hot_taken,
-                        w_taken.saturating_sub(w_fall),
-                        w_taken,
+                        taken_weight.saturating_sub(fall_weight),
+                        taken_weight,
                     ))
                 } else {
                     None
@@ -215,29 +221,31 @@ pub(crate) fn compute_block_order(
             })
             .collect();
         if flip_candidates.len() > 1 {
-            flip_candidates.sort_unstable_by(|a, b| {
-                b.3.cmp(&a.3)
-                    .then_with(|| b.4.cmp(&a.4))
-                    .then_with(|| b.5.cmp(&a.5))
-                    .then_with(|| a.0.cmp(&b.0))
+            flip_candidates.sort_unstable_by(|left, right| {
+                right
+                    .3
+                    .cmp(&left.3)
+                    .then_with(|| right.4.cmp(&left.4))
+                    .then_with(|| right.5.cmp(&left.5))
+                    .then_with(|| left.0.cmp(&right.0))
             });
         }
 
-        for (src, taken, fall, _, _, _) in flip_candidates {
+        for (source, taken, fall, _, _, _) in flip_candidates {
             // Check legality: `taken` must not be entry (0), self, already preceded by
             // another chain edge, or the head of `src`'s own chain (which would form a cycle).
             if taken == 0
-                || taken == src
+                || taken == source
                 || preceding[taken as usize] != NONE_BLOCK
-                || chain_head(&preceding, src) == taken
+                || chain_head(&preceding, source) == taken
             {
                 continue;
             }
             // Commit the swap: detach `src -> fall`, attach `src -> taken`.
-            following[src as usize] = taken;
+            following[source as usize] = taken;
             preceding[fall as usize] = NONE_BLOCK;
-            preceding[taken as usize] = src;
-            flipped_conditionals[src as usize] = true;
+            preceding[taken as usize] = source;
+            flipped_conditionals[source as usize] = true;
         }
     }
 
@@ -246,34 +254,43 @@ pub(crate) fn compute_block_order(
     if !jumps.is_empty() {
         let mut jump_candidates: Vec<(u32, u32, u64)> = jumps
             .iter()
-            .map(|&(src, dst)| (src, dst, weights.edge_weight(src as usize, dst as usize)))
+            .map(|&(source, destination)| {
+                (
+                    source,
+                    destination,
+                    weights.edge_weight(source as usize, destination as usize),
+                )
+            })
             .collect();
         if jump_candidates.len() > 1 {
-            jump_candidates.sort_unstable_by(|a, b| {
-                b.2.cmp(&a.2)
+            jump_candidates.sort_unstable_by(|left, right| {
+                right
+                    .2
+                    .cmp(&left.2)
                     .then_with(|| {
-                        (!weights.is_cold[b.1 as usize]).cmp(&(!weights.is_cold[a.1 as usize]))
+                        (!weights.is_cold[right.1 as usize])
+                            .cmp(&(!weights.is_cold[left.1 as usize]))
                     })
-                    .then_with(|| a.0.cmp(&b.0))
+                    .then_with(|| left.0.cmp(&right.0))
             });
         }
 
-        for (src, dst, _weight) in jump_candidates {
-            if following[src as usize] != NONE_BLOCK
-                || dst == 0
-                || dst == src
-                || preceding[dst as usize] != NONE_BLOCK
-                || chain_head(&preceding, src) == dst
+        for (source, destination, _weight) in jump_candidates {
+            if following[source as usize] != NONE_BLOCK
+                || destination == 0
+                || destination == source
+                || preceding[destination as usize] != NONE_BLOCK
+                || chain_head(&preceding, source) == destination
             {
                 continue;
             }
             // A cold predecessor must not claim a warm join before its hot
             // predecessor, even when both jumps have the same edge weight.
-            if weights.is_cold[src as usize] != weights.is_cold[dst as usize] {
+            if weights.is_cold[source as usize] != weights.is_cold[destination as usize] {
                 continue;
             }
-            following[src as usize] = dst;
-            preceding[dst as usize] = src;
+            following[source as usize] = destination;
+            preceding[destination as usize] = source;
         }
     }
 
@@ -295,12 +312,12 @@ pub(crate) fn compute_block_order(
     visited.fill(false);
     let placed = &mut visited;
     let emit_chain = |root: u32, order: &mut Vec<usize>, placed: &mut [bool]| {
-        let mut cur = root;
-        while cur != NONE_BLOCK {
-            let idx = cur as usize;
-            order.push(idx);
-            placed[idx] = true;
-            cur = following[idx];
+        let mut current = root;
+        while current != NONE_BLOCK {
+            let block_index = current as usize;
+            order.push(block_index);
+            placed[block_index] = true;
+            current = following[block_index];
         }
     };
 
@@ -313,13 +330,13 @@ pub(crate) fn compute_block_order(
     } else if warm_heads.len() > 1 {
         // Build flat CSR incoming-edge table lazily with zero-scratch in-place scatter.
         let mut incoming_offsets = vec![0u32; count + 1];
-        for &(_src, dst) in &jumps {
-            let Some(next) = incoming_offsets[dst as usize].checked_add(1) else {
+        for &(_source, destination) in &jumps {
+            let Some(next) = incoming_offsets[destination as usize].checked_add(1) else {
                 return identity();
             };
-            incoming_offsets[dst as usize] = next;
+            incoming_offsets[destination as usize] = next;
         }
-        for &(_src, taken, fall) in &conditionals {
+        for &(_source, taken, fall) in &conditionals {
             let Some(next_taken) = incoming_offsets[taken as usize].checked_add(1) else {
                 return identity();
             };
@@ -340,37 +357,40 @@ pub(crate) fn compute_block_order(
         incoming_offsets[count] = total_incoming_u32;
         let total_incoming = total_incoming_u32 as usize;
         let mut incoming_edges = vec![(0u32, 0u64); total_incoming];
-        for &(src, taken, fall) in conditionals.iter().rev() {
+        for &(source, taken, fall) in conditionals.iter().rev() {
             let fall_slot = incoming_offsets[fall as usize] - 1;
             incoming_offsets[fall as usize] = fall_slot;
             incoming_edges[fall_slot as usize] =
-                (src, weights.edge_weight(src as usize, fall as usize));
+                (source, weights.edge_weight(source as usize, fall as usize));
             let taken_slot = incoming_offsets[taken as usize] - 1;
             incoming_offsets[taken as usize] = taken_slot;
             incoming_edges[taken_slot as usize] =
-                (src, weights.edge_weight(src as usize, taken as usize));
+                (source, weights.edge_weight(source as usize, taken as usize));
         }
-        for &(src, dst) in jumps.iter().rev() {
-            let slot = incoming_offsets[dst as usize] - 1;
-            incoming_offsets[dst as usize] = slot;
-            incoming_edges[slot as usize] = (src, weights.edge_weight(src as usize, dst as usize));
+        for &(source, destination) in jumps.iter().rev() {
+            let slot = incoming_offsets[destination as usize] - 1;
+            incoming_offsets[destination as usize] = slot;
+            incoming_edges[slot as usize] = (
+                source,
+                weights.edge_weight(source as usize, destination as usize),
+            );
         }
 
         while warm_heads.len() > 1 {
             let last_placed = *order.last().unwrap_or(&0) as u32;
-            let mut best_pos = 0usize;
+            let mut best_position = 0usize;
             let mut best_key = (0u64, 0u64, u32::MAX);
-            for (pos, &head) in warm_heads.iter().enumerate() {
+            for (position, &head) in warm_heads.iter().enumerate() {
                 let head_idx = head as usize;
                 let mut placed_affinity = 0u64;
                 let mut from_last = 0u64;
                 let start = incoming_offsets[head_idx] as usize;
                 let end = incoming_offsets[head_idx + 1] as usize;
-                for &(pred, w) in &incoming_edges[start..end] {
-                    if placed[pred as usize] {
-                        placed_affinity = placed_affinity.saturating_add(w);
-                        if pred == last_placed {
-                            from_last = from_last.saturating_add(w);
+                for &(predecessor, weight) in &incoming_edges[start..end] {
+                    if placed[predecessor as usize] {
+                        placed_affinity = placed_affinity.saturating_add(weight);
+                        if predecessor == last_placed {
+                            from_last = from_last.saturating_add(weight);
                         }
                     }
                 }
@@ -383,13 +403,13 @@ pub(crate) fn compute_block_order(
                     .saturating_add(from_last)
                     .saturating_add(loop_bonus);
                 let key = (score, from_last, u32::MAX - head);
-                if pos == 0 || key > best_key {
+                if position == 0 || key > best_key {
                     best_key = key;
-                    best_pos = pos;
+                    best_position = position;
                 }
             }
             // Selection breaks ties strictly by unique `head`, so O(1) `swap_remove` is deterministic.
-            let chosen = warm_heads.swap_remove(best_pos);
+            let chosen = warm_heads.swap_remove(best_position);
             emit_chain(chosen, &mut order, placed);
         }
         if let Some(last_head) = warm_heads.pop() {
@@ -495,18 +515,21 @@ pub(crate) fn reorder_function_fragment_with_scratch<'controls>(
         .iter()
         .enumerate()
         .any(|(new_idx, &old_idx)| new_idx != old_idx);
-    let any_flipped = scratch.flipped_conditionals.iter().any(|&f| f);
+    let any_flipped = scratch.flipped_conditionals.iter().any(|&flipped| flipped);
 
     let mut jump_elision_changed = false;
     if !order_changed && !any_flipped {
-        for (i, block) in fragment.blocks.iter().enumerate() {
+        for (block_index, block) in fragment.blocks.iter().enumerate() {
             let Some(row) = block.instructions.last() else {
                 continue;
             };
             let Some(FunctionFragmentBranchEvidence::Jump(jump)) = row.branch.as_deref() else {
                 continue;
             };
-            let next_block = fragment.blocks.get(i + 1).map(|b| b.block);
+            let next_block = fragment
+                .blocks
+                .get(block_index + 1)
+                .map(|block| block.block);
             let should_elide = next_block == Some(jump.target_block);
             if should_elide != row.bytes.is_empty() {
                 jump_elision_changed = true;
@@ -571,15 +594,15 @@ pub(crate) fn reorder_function_fragment_with_scratch<'controls>(
     scratch.block_ids.clear();
     scratch
         .block_ids
-        .extend(fragment.blocks.iter().map(|b| b.block));
-    for (i, block) in fragment.blocks.iter_mut().enumerate() {
+        .extend(fragment.blocks.iter().map(|block| block.block));
+    for (block_index, block) in fragment.blocks.iter_mut().enumerate() {
         let Some(row) = block.instructions.last_mut() else {
             continue;
         };
         let Some(FunctionFragmentBranchEvidence::Jump(jump)) = row.branch.as_deref() else {
             continue;
         };
-        let next_block = scratch.block_ids.get(i + 1).copied();
+        let next_block = scratch.block_ids.get(block_index + 1).copied();
         let form = resolved_controls
             .get(row.instruction)
             .ok_or(FunctionFragmentFrameApplicationError::ArtifactMismatch)?;
@@ -636,13 +659,13 @@ fn compute_block_order_static_into(
                 .blocks
                 .binary_search_by_key(&id, |block| block.block)
                 .ok()
-                .map(|pos| pos as u32)
+                .map(|position| position as u32)
         } else {
             scratch
                 .block_index
-                .binary_search_by_key(&id, |(bid, _)| *bid)
+                .binary_search_by_key(&id, |(block_id, _)| *block_id)
                 .ok()
-                .map(|pos| scratch.block_index[pos].1)
+                .map(|position| scratch.block_index[position].1)
         }
     };
 
@@ -657,8 +680,8 @@ fn compute_block_order_static_into(
     let conditionals = &mut scratch.conditionals;
     let jumps = &mut scratch.jumps;
 
-    for (src_idx, block) in fragment.blocks.iter().enumerate() {
-        let src = src_idx as u32;
+    for (source_index, block) in fragment.blocks.iter().enumerate() {
+        let source = source_index as u32;
         let non_last_len = block.instructions.len().saturating_sub(1);
         if block.instructions[..non_last_len]
             .iter()
@@ -676,24 +699,24 @@ fn compute_block_order_static_into(
                 .instructions
                 .iter()
                 .any(|row| profile::is_exiting_control(&row.control));
-            if !exits && src_idx + 1 < count {
-                let fall_idx = src_idx + 1;
-                if preceding[fall_idx] != NONE_BLOCK {
+            if !exits && source_index + 1 < count {
+                let fall_index = source_index + 1;
+                if preceding[fall_index] != NONE_BLOCK {
                     set_identity(&mut scratch.order, &mut scratch.flipped_conditionals);
                     return;
                 }
-                following[src_idx] = fall_idx as u32;
-                preceding[fall_idx] = src;
+                following[source_index] = fall_index as u32;
+                preceding[fall_index] = source;
             }
             continue;
         };
         match branch {
             FunctionFragmentBranchEvidence::Jump(jump) => {
-                let Some(dst) = index_of(jump.target_block) else {
+                let Some(destination) = index_of(jump.target_block) else {
                     set_identity(&mut scratch.order, &mut scratch.flipped_conditionals);
                     return;
                 };
-                jumps.push((src, dst));
+                jumps.push((source, destination));
             }
             FunctionFragmentBranchEvidence::Conditional(cond) => {
                 let Some(taken) = index_of(cond.when_taken_block) else {
@@ -704,18 +727,21 @@ fn compute_block_order_static_into(
                     set_identity(&mut scratch.order, &mut scratch.flipped_conditionals);
                     return;
                 };
-                if fall == 0 || fall == src || preceding[fall as usize] != NONE_BLOCK {
+                if fall == 0 || fall == source || preceding[fall as usize] != NONE_BLOCK {
                     set_identity(&mut scratch.order, &mut scratch.flipped_conditionals);
                     return;
                 }
-                following[src_idx] = fall;
-                preceding[fall as usize] = src;
-                conditionals.push((src, taken, fall));
+                following[source_index] = fall;
+                preceding[fall as usize] = source;
+                conditionals.push((source, taken, fall));
             }
         }
     }
 
-    if conditionals.is_empty() && jumps.is_empty() && !weights.is_cold[1..].iter().any(|&c| c) {
+    if conditionals.is_empty()
+        && jumps.is_empty()
+        && !weights.is_cold[1..].iter().any(|&is_cold| is_cold)
+    {
         set_identity(&mut scratch.order, &mut scratch.flipped_conditionals);
         return;
     }
@@ -724,18 +750,18 @@ fn compute_block_order_static_into(
     scratch.visited.resize(count, false);
     for (root, &pred) in preceding.iter().enumerate() {
         if pred == NONE_BLOCK {
-            let mut cur = root as u32;
-            while cur != NONE_BLOCK {
-                let idx = cur as usize;
-                if std::mem::replace(&mut scratch.visited[idx], true) {
+            let mut current = root as u32;
+            while current != NONE_BLOCK {
+                let block_index = current as usize;
+                if std::mem::replace(&mut scratch.visited[block_index], true) {
                     set_identity(&mut scratch.order, &mut scratch.flipped_conditionals);
                     return;
                 }
-                cur = following[idx];
+                current = following[block_index];
             }
         }
     }
-    if scratch.visited.iter().any(|&v| !v) {
+    if scratch.visited.iter().any(|&seen| !seen) {
         set_identity(&mut scratch.order, &mut scratch.flipped_conditionals);
         return;
     }
@@ -744,80 +770,85 @@ fn compute_block_order_static_into(
     scratch.flipped_conditionals.resize(count, false);
     if !conditionals.is_empty() {
         scratch.flip_candidates.clear();
-        for &(src, taken, fall) in conditionals.iter() {
-            let src_idx = src as usize;
-            let taken_idx = taken as usize;
-            let fall_idx = fall as usize;
-            if !can_flip(src_idx) {
+        for &(source, taken, fall) in conditionals.iter() {
+            let source_index = source as usize;
+            let taken_index = taken as usize;
+            let fall_index = fall as usize;
+            if !can_flip(source_index) {
                 continue;
             }
-            let w_taken = weights.edge_weight(src_idx, taken_idx);
-            let w_fall = weights.edge_weight(src_idx, fall_idx);
-            let cold_fall_hot_taken = weights.is_cold[fall_idx] && !weights.is_cold[taken_idx];
-            if w_taken > w_fall || (cold_fall_hot_taken && w_taken >= w_fall) {
+            let taken_weight = weights.edge_weight(source_index, taken_index);
+            let fall_weight = weights.edge_weight(source_index, fall_index);
+            let cold_fall_hot_taken = weights.is_cold[fall_index] && !weights.is_cold[taken_index];
+            if taken_weight > fall_weight || (cold_fall_hot_taken && taken_weight >= fall_weight) {
                 scratch.flip_candidates.push((
-                    src,
+                    source,
                     taken,
                     fall,
                     cold_fall_hot_taken,
-                    w_taken.saturating_sub(w_fall),
-                    w_taken,
+                    taken_weight.saturating_sub(fall_weight),
+                    taken_weight,
                 ));
             }
         }
         if scratch.flip_candidates.len() > 1 {
-            scratch.flip_candidates.sort_unstable_by(|a, b| {
-                b.3.cmp(&a.3)
-                    .then_with(|| b.4.cmp(&a.4))
-                    .then_with(|| b.5.cmp(&a.5))
-                    .then_with(|| a.0.cmp(&b.0))
+            scratch.flip_candidates.sort_unstable_by(|left, right| {
+                right
+                    .3
+                    .cmp(&left.3)
+                    .then_with(|| right.4.cmp(&left.4))
+                    .then_with(|| right.5.cmp(&left.5))
+                    .then_with(|| left.0.cmp(&right.0))
             });
         }
-        for &(src, taken, fall, _, _, _) in &scratch.flip_candidates {
+        for &(source, taken, fall, _, _, _) in &scratch.flip_candidates {
             if taken == 0
-                || taken == src
+                || taken == source
                 || preceding[taken as usize] != NONE_BLOCK
-                || chain_head(preceding, src) == taken
+                || chain_head(preceding, source) == taken
             {
                 continue;
             }
-            following[src as usize] = taken;
+            following[source as usize] = taken;
             preceding[fall as usize] = NONE_BLOCK;
-            preceding[taken as usize] = src;
-            scratch.flipped_conditionals[src as usize] = true;
+            preceding[taken as usize] = source;
+            scratch.flipped_conditionals[source as usize] = true;
         }
     }
 
     if !jumps.is_empty() {
         scratch.jump_candidates.clear();
-        for &(src, dst) in jumps.iter() {
+        for &(source, destination) in jumps.iter() {
             scratch.jump_candidates.push((
-                src,
-                dst,
-                weights.edge_weight(src as usize, dst as usize),
+                source,
+                destination,
+                weights.edge_weight(source as usize, destination as usize),
             ));
         }
         if scratch.jump_candidates.len() > 1 {
-            scratch.jump_candidates.sort_unstable_by(|a, b| {
-                b.2.cmp(&a.2)
+            scratch.jump_candidates.sort_unstable_by(|left, right| {
+                right
+                    .2
+                    .cmp(&left.2)
                     .then_with(|| {
-                        (!weights.is_cold[b.1 as usize]).cmp(&(!weights.is_cold[a.1 as usize]))
+                        (!weights.is_cold[right.1 as usize])
+                            .cmp(&(!weights.is_cold[left.1 as usize]))
                     })
-                    .then_with(|| a.0.cmp(&b.0))
+                    .then_with(|| left.0.cmp(&right.0))
             });
         }
-        for &(src, dst, _weight) in &scratch.jump_candidates {
-            if following[src as usize] != NONE_BLOCK
-                || dst == 0
-                || dst == src
-                || preceding[dst as usize] != NONE_BLOCK
-                || chain_head(preceding, src) == dst
-                || weights.is_cold[src as usize] != weights.is_cold[dst as usize]
+        for &(source, destination, _weight) in &scratch.jump_candidates {
+            if following[source as usize] != NONE_BLOCK
+                || destination == 0
+                || destination == source
+                || preceding[destination as usize] != NONE_BLOCK
+                || chain_head(preceding, source) == destination
+                || weights.is_cold[source as usize] != weights.is_cold[destination as usize]
             {
                 continue;
             }
-            following[src as usize] = dst;
-            preceding[dst as usize] = src;
+            following[source as usize] = destination;
+            preceding[destination as usize] = source;
         }
     }
 
@@ -838,12 +869,12 @@ fn compute_block_order_static_into(
     scratch.visited.fill(false);
     let placed = &mut scratch.visited;
     let emit_chain = |root: u32, order: &mut Vec<usize>, placed: &mut [bool]| {
-        let mut cur = root;
-        while cur != NONE_BLOCK {
-            let idx = cur as usize;
-            order.push(idx);
-            placed[idx] = true;
-            cur = following[idx];
+        let mut current = root;
+        while current != NONE_BLOCK {
+            let block_index = current as usize;
+            order.push(block_index);
+            placed[block_index] = true;
+            current = following[block_index];
         }
     };
     emit_chain(0, &mut scratch.order, placed);
@@ -853,14 +884,14 @@ fn compute_block_order_static_into(
     } else if scratch.warm_heads.len() > 1 {
         scratch.incoming_offsets.clear();
         scratch.incoming_offsets.resize(count + 1, 0);
-        for &(_src, dst) in jumps.iter() {
-            let Some(next) = scratch.incoming_offsets[dst as usize].checked_add(1) else {
+        for &(_source, destination) in jumps.iter() {
+            let Some(next) = scratch.incoming_offsets[destination as usize].checked_add(1) else {
                 set_identity(&mut scratch.order, &mut scratch.flipped_conditionals);
                 return;
             };
-            scratch.incoming_offsets[dst as usize] = next;
+            scratch.incoming_offsets[destination as usize] = next;
         }
-        for &(_src, taken, fall) in conditionals.iter() {
+        for &(_source, taken, fall) in conditionals.iter() {
             let Some(next_taken) = scratch.incoming_offsets[taken as usize].checked_add(1) else {
                 set_identity(&mut scratch.order, &mut scratch.flipped_conditionals);
                 return;
@@ -886,38 +917,40 @@ fn compute_block_order_static_into(
         scratch
             .incoming_edges
             .resize(total_incoming_u32 as usize, (0u32, 0u64));
-        for &(src, taken, fall) in conditionals.iter().rev() {
+        for &(source, taken, fall) in conditionals.iter().rev() {
             let fall_slot = scratch.incoming_offsets[fall as usize] - 1;
             scratch.incoming_offsets[fall as usize] = fall_slot;
             scratch.incoming_edges[fall_slot as usize] =
-                (src, weights.edge_weight(src as usize, fall as usize));
+                (source, weights.edge_weight(source as usize, fall as usize));
             let taken_slot = scratch.incoming_offsets[taken as usize] - 1;
             scratch.incoming_offsets[taken as usize] = taken_slot;
             scratch.incoming_edges[taken_slot as usize] =
-                (src, weights.edge_weight(src as usize, taken as usize));
+                (source, weights.edge_weight(source as usize, taken as usize));
         }
-        for &(src, dst) in jumps.iter().rev() {
-            let slot = scratch.incoming_offsets[dst as usize] - 1;
-            scratch.incoming_offsets[dst as usize] = slot;
-            scratch.incoming_edges[slot as usize] =
-                (src, weights.edge_weight(src as usize, dst as usize));
+        for &(source, destination) in jumps.iter().rev() {
+            let slot = scratch.incoming_offsets[destination as usize] - 1;
+            scratch.incoming_offsets[destination as usize] = slot;
+            scratch.incoming_edges[slot as usize] = (
+                source,
+                weights.edge_weight(source as usize, destination as usize),
+            );
         }
 
         while scratch.warm_heads.len() > 1 {
             let last_placed = *scratch.order.last().unwrap_or(&0) as u32;
-            let mut best_pos = 0usize;
+            let mut best_position = 0usize;
             let mut best_key = (0u64, 0u64, u32::MAX);
-            for (pos, &head) in scratch.warm_heads.iter().enumerate() {
+            for (position, &head) in scratch.warm_heads.iter().enumerate() {
                 let head_idx = head as usize;
                 let mut placed_affinity = 0u64;
                 let mut from_last = 0u64;
                 let start = scratch.incoming_offsets[head_idx] as usize;
                 let end = scratch.incoming_offsets[head_idx + 1] as usize;
-                for &(pred, w) in &scratch.incoming_edges[start..end] {
-                    if placed[pred as usize] {
-                        placed_affinity = placed_affinity.saturating_add(w);
-                        if pred == last_placed {
-                            from_last = from_last.saturating_add(w);
+                for &(predecessor, weight) in &scratch.incoming_edges[start..end] {
+                    if placed[predecessor as usize] {
+                        placed_affinity = placed_affinity.saturating_add(weight);
+                        if predecessor == last_placed {
+                            from_last = from_last.saturating_add(weight);
                         }
                     }
                 }
@@ -930,12 +963,12 @@ fn compute_block_order_static_into(
                     .saturating_add(from_last)
                     .saturating_add(loop_bonus);
                 let key = (score, from_last, u32::MAX - head);
-                if pos == 0 || key > best_key {
+                if position == 0 || key > best_key {
                     best_key = key;
-                    best_pos = pos;
+                    best_position = position;
                 }
             }
-            let chosen = scratch.warm_heads.swap_remove(best_pos);
+            let chosen = scratch.warm_heads.swap_remove(best_position);
             emit_chain(chosen, &mut scratch.order, placed);
         }
         if let Some(last_head) = scratch.warm_heads.pop() {
@@ -995,19 +1028,22 @@ pub(crate) fn reorder_function_fragment<'controls>(
         .iter()
         .enumerate()
         .any(|(new_idx, &old_idx)| new_idx != old_idx);
-    let any_flipped = plan.flipped_conditionals.iter().any(|&f| f);
+    let any_flipped = plan.flipped_conditionals.iter().any(|&flipped| flipped);
 
     // Check if any jump elision state would change even if order is unchanged.
     let mut jump_elision_changed = false;
     if !order_changed && !any_flipped {
-        for (i, block) in fragment.blocks.iter().enumerate() {
+        for (block_index, block) in fragment.blocks.iter().enumerate() {
             let Some(row) = block.instructions.last() else {
                 continue;
             };
             let Some(FunctionFragmentBranchEvidence::Jump(jump)) = row.branch.as_deref() else {
                 continue;
             };
-            let next_block = fragment.blocks.get(i + 1).map(|b| b.block);
+            let next_block = fragment
+                .blocks
+                .get(block_index + 1)
+                .map(|block| block.block);
             let should_elide = next_block == Some(jump.target_block);
             if should_elide != row.bytes.is_empty() {
                 jump_elision_changed = true;
@@ -1070,15 +1106,15 @@ pub(crate) fn reorder_function_fragment<'controls>(
     fragment.blocks = new_blocks;
 
     // 3. Update unconditional jump elision/un-elision for the new block adjacency.
-    let block_ids: Vec<SelectedBlockId> = fragment.blocks.iter().map(|b| b.block).collect();
-    for (i, block) in fragment.blocks.iter_mut().enumerate() {
+    let block_ids: Vec<SelectedBlockId> = fragment.blocks.iter().map(|block| block.block).collect();
+    for (block_index, block) in fragment.blocks.iter_mut().enumerate() {
         let Some(row) = block.instructions.last_mut() else {
             continue;
         };
         let Some(FunctionFragmentBranchEvidence::Jump(jump)) = row.branch.as_deref() else {
             continue;
         };
-        let next_block = block_ids.get(i + 1).copied();
+        let next_block = block_ids.get(block_index + 1).copied();
         let form = resolved_controls
             .get(row.instruction)
             .ok_or(FunctionFragmentFrameApplicationError::ArtifactMismatch)?;
@@ -1127,7 +1163,7 @@ fn rebuild_reordered_fragment(
     let prologue_len = fragment
         .blocks
         .first()
-        .map_or(old_bytes.len() as u64, |b| b.offset);
+        .map_or(old_bytes.len() as u64, |block| block.offset);
     let prologue_end = usize::try_from(prologue_len)
         .map_err(|_| FunctionFragmentFrameApplicationError::OffsetOverflow)?;
     let prologue = old_bytes
@@ -1160,9 +1196,9 @@ fn rebuild_reordered_fragment(
         let block_start = new_bytes.len() as u64;
         for row in &mut block.instructions {
             if !old_epilogues.is_empty()
-                && let Ok(pos) = old_epilogues
+                && let Ok(position) = old_epilogues
                     .binary_search_by_key(&(block.block, row.instruction), |&(key, _)| key)
-                && let Some(mut epilogue) = old_epilogues[pos].1.take()
+                && let Some(mut epilogue) = old_epilogues[position].1.take()
             {
                 matched_epilogues += 1;
                 let ep_start = usize::try_from(epilogue.function_offset)

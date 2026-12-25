@@ -1341,9 +1341,13 @@ impl<'a> SideTableContext<'a> {
         for (field, field_args) in collected_data_fields {
             let field_name = field.name.as_str(self.syntax).to_owned();
             if field.relevance == language_core::BindingRelevance::Erased {
-                let pos = fields.len() + erased_fields.len();
+                let field_position = fields.len() + erased_fields.len();
                 if field.mathematical_type.is_some() {
-                    erased_fields.push(self.erased_evidence_field(field_name, None, pos));
+                    erased_fields.push(self.erased_evidence_field(
+                        field_name,
+                        None,
+                        field_position,
+                    ));
                 } else {
                     erased_fields.push(self.erased_scalar_field(
                         machine_id,
@@ -1351,7 +1355,7 @@ impl<'a> SideTableContext<'a> {
                         field.type_reference,
                         &field_args,
                         None,
-                        pos,
+                        field_position,
                     )?);
                 }
                 continue;
@@ -1900,9 +1904,9 @@ impl<'a> SideTableContext<'a> {
                 };
                 if field.relevance == language_core::BindingRelevance::Erased {
                     let field_name = field.name.as_str(self.syntax).to_owned();
-                    let pos = fields.len() + erased.len();
+                    let field_position = fields.len() + erased.len();
                     if field.mathematical_type.is_some() {
-                        erased.push(self.erased_evidence_field(field_name, None, pos));
+                        erased.push(self.erased_evidence_field(field_name, None, field_position));
                         continue;
                     }
                     if let Some(field_type_id) = self.type_reference_type(field.type_reference)
@@ -1940,7 +1944,7 @@ impl<'a> SideTableContext<'a> {
                         field.type_reference,
                         type_args,
                         None,
-                        pos,
+                        field_position,
                     )?);
                     continue;
                 }

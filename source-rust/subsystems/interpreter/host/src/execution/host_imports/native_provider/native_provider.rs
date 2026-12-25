@@ -366,7 +366,7 @@ impl<'host> NativeImport<'host> {
                         .call
                         .result
                         .as_ref()
-                        .map(|p| p.shape)
+                        .map(|parameter| parameter.shape)
                         != Some(calling_conventions::ValueShape::integer(8, 8))
                 {
                     return Err(missing(
@@ -406,8 +406,8 @@ impl<'host> NativeImport<'host> {
                     if declaration.result_reference_regions.iter().any(|region| {
                         !region.path.is_empty() || region.access != access
                             || !matches!(region.origin, terminal_psi::TerminalDynamicReferenceOrigin::Parameter { argument_index }
-                                if declaration.structural_parameters.get(argument_index as usize).is_some_and(|p|
-                                    matches!(p.access, StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow)))
+                                if declaration.structural_parameters.get(argument_index as usize).is_some_and(|parameter|
+                                    matches!(parameter.access, StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow)))
                     }) {
                         return Err(missing("native reference result lacks exact captured-input pointer custody".into()));
                     }

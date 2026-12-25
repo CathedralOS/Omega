@@ -194,7 +194,9 @@ impl Signature {
         {
             Arc::clone(&self.constructors)
         } else {
-            let ctor_cut = self.constructors.partition_point(|&(idx, _)| idx < limit);
+            let ctor_cut = self
+                .constructors
+                .partition_point(|&(entry_index, _)| entry_index < limit);
             Arc::new(self.constructors[..ctor_cut].to_vec())
         };
         let recursors = if !self
@@ -204,7 +206,9 @@ impl Signature {
         {
             Arc::clone(&self.recursors)
         } else {
-            let rec_cut = self.recursors.partition_point(|&(idx, _)| idx < limit);
+            let rec_cut = self
+                .recursors
+                .partition_point(|&(entry_index, _)| entry_index < limit);
             Arc::new(self.recursors[..rec_cut].to_vec())
         };
         let declarations = if let Some(base) = &self.base {
@@ -230,11 +234,11 @@ impl Signature {
 
     #[inline]
     pub fn get(&self, index: u32) -> Option<&Declaration> {
-        let idx = index as usize;
-        if idx < self.base_len {
-            self.base.as_ref()?.get(idx)
+        let declaration_index = index as usize;
+        if declaration_index < self.base_len {
+            self.base.as_ref()?.get(declaration_index)
         } else {
-            self.declarations.get(idx - self.base_len)
+            self.declarations.get(declaration_index - self.base_len)
         }
     }
 

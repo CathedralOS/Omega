@@ -249,7 +249,7 @@ fn require_helper_associations(
                 continue;
             }
             if machine_reached
-                .binary_search_by_key(&operation.id, |(_, op)| *op)
+                .binary_search_by_key(&operation.id, |(_, reached_operation)| *reached_operation)
                 .is_err()
             {
                 continue;

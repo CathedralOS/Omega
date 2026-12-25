@@ -86,14 +86,14 @@ impl<'a> CallableHeaders<'a> {
     }
 
     fn insert(&mut self, callable: Callable, header: &'a ProofCallableHeader) {
-        let (table, idx) = match callable {
+        let (table, entry_index) = match callable {
             Callable::Machine(id) => (&mut self.machines, id.get() as usize),
             Callable::Boundary(id) => (&mut self.boundaries, id.get() as usize),
         };
-        if idx >= table.len() {
-            table.resize(idx + 1, None);
+        if entry_index >= table.len() {
+            table.resize(entry_index + 1, None);
         }
-        table[idx] = Some(header);
+        table[entry_index] = Some(header);
     }
 
     pub(super) fn get(&self, callable: Callable) -> &'a ProofCallableHeader {
@@ -253,14 +253,14 @@ impl<'source> CallGraph<'source> {
     }
 
     fn pending_for_caller(&mut self, caller: Callable) -> &mut PendingCallEdges<'source> {
-        let (table, idx) = match caller {
+        let (table, entry_index) = match caller {
             Callable::Machine(id) => (&mut self.pending_machines, id.get() as usize),
             Callable::Boundary(id) => (&mut self.pending_boundaries, id.get() as usize),
         };
-        if idx >= table.len() {
-            table.resize_with(idx + 1, Vec::new);
+        if entry_index >= table.len() {
+            table.resize_with(entry_index + 1, Vec::new);
         }
-        &mut table[idx]
+        &mut table[entry_index]
     }
 
     fn finalize_bucket(
@@ -321,22 +321,22 @@ impl<'source> CallGraph<'source> {
             .machines
             .iter()
             .enumerate()
-            .filter_map(|(idx, targets)| {
+            .filter_map(|(raw_index, targets)| {
                 if targets.is_empty() {
                     return None;
                 }
-                let id = semantic_vocabulary::MachineId::new(idx as u64)?;
+                let id = semantic_vocabulary::MachineId::new(raw_index as u64)?;
                 Some((Callable::Machine(id), targets.as_slice()))
             });
         let boundaries = self
             .boundaries
             .iter()
             .enumerate()
-            .filter_map(|(idx, targets)| {
+            .filter_map(|(raw_index, targets)| {
                 if targets.is_empty() {
                     return None;
                 }
-                let id = semantic_vocabulary::BoundaryMachineId::new(idx as u64)?;
+                let id = semantic_vocabulary::BoundaryMachineId::new(raw_index as u64)?;
                 Some((Callable::Boundary(id), targets.as_slice()))
             });
         machines.chain(boundaries)
@@ -1056,8 +1056,8 @@ fn try_direct_collect_reach_and_services<'a>(
         installed.push((row.boundary, row.machine));
     }
     if installed.len() > 1 {
-        if !installed.is_sorted_by_key(|(b, _)| *b) {
-            installed.sort_unstable_by_key(|(b, _)| *b);
+        if !installed.is_sorted_by_key(|(boundary_id, _)| *boundary_id) {
+            installed.sort_unstable_by_key(|(boundary_id, _)| *boundary_id);
         }
         if installed.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return None;
@@ -1107,7 +1107,10 @@ fn try_direct_collect_reach_and_services<'a>(
      -> Option<&terminal_psi::BoundaryMachineDeclaration> {
         let boundary = fast_boundary(id)?;
         if matches!(
-            boundary.declaration.as_ref().map(|d| d.execution),
+            boundary
+                .declaration
+                .as_ref()
+                .map(|declaration| declaration.execution),
             Some(terminal_psi::CheckedBoundaryExecution::OwnedActivation(
                 language_core::sealed_intrinsics::ActivationOperation::StepFixed
                     | language_core::sealed_intrinsics::ActivationOperation::StepFixedProgress
@@ -1156,9 +1159,9 @@ fn try_direct_collect_reach_and_services<'a>(
     let lookup_installed =
         |id: semantic_vocabulary::BoundaryMachineId| -> Option<semantic_vocabulary::MachineId> {
             installed
-                .binary_search_by_key(&id, |(b, _)| *b)
+                .binary_search_by_key(&id, |(boundary_id, _)| *boundary_id)
                 .ok()
-                .map(|idx| installed[idx].1)
+                .map(|entry_index| installed[entry_index].1)
         };
 
     for &entry in entries {
@@ -1210,7 +1213,7 @@ fn try_direct_collect_reach_and_services<'a>(
                 let dense_blocks = blocks
                     .iter()
                     .enumerate()
-                    .all(|(pos, block)| block.id.get() as usize == pos + 1);
+                    .all(|(block_position, block)| block.id.get() as usize == block_position + 1);
                 if block_epoch.len() < block_count {
                     block_epoch.resize(block_count, 0);
                 }
@@ -1228,7 +1231,7 @@ fn try_direct_collect_reach_and_services<'a>(
                         blocks
                             .iter()
                             .enumerate()
-                            .map(|(pos, block)| (block.id, pos)),
+                            .map(|(block_position, block)| (block.id, block_position)),
                     );
                     if block_index_pairs.len() > 1
                         && !block_index_pairs.is_sorted_by_key(|&(id, _)| id)
@@ -1238,16 +1241,16 @@ fn try_direct_collect_reach_and_services<'a>(
                     block_index_pairs
                         .binary_search_by_key(&machine.entry, |&(id, _)| id)
                         .ok()
-                        .map(|idx| block_index_pairs[idx].1)
+                        .map(|entry_index| block_index_pairs[entry_index].1)
                 }?;
                 block_queue.clear();
                 block_epoch[entry_pos] = epoch;
                 block_queue.push(entry_pos);
                 let mut block_cursor = 0usize;
                 while block_cursor < block_queue.len() {
-                    let pos = block_queue[block_cursor];
+                    let block_position = block_queue[block_cursor];
                     block_cursor += 1;
-                    for (_, successor) in blocks[pos].terminator.successor_edge_iter() {
+                    for (_, successor) in blocks[block_position].terminator.successor_edge_iter() {
                         let succ_pos = if dense_blocks {
                             let raw = successor.get() as usize;
                             (raw >= 1 && raw <= block_count).then_some(raw - 1)
@@ -1255,13 +1258,13 @@ fn try_direct_collect_reach_and_services<'a>(
                             block_index_pairs
                                 .binary_search_by_key(&successor, |&(id, _)| id)
                                 .ok()
-                                .map(|idx| block_index_pairs[idx].1)
+                                .map(|entry_index| block_index_pairs[entry_index].1)
                         };
-                        if let Some(sp) = succ_pos
-                            && block_epoch[sp] != epoch
+                        if let Some(successor_position) = succ_pos
+                            && block_epoch[successor_position] != epoch
                         {
-                            block_epoch[sp] = epoch;
-                            block_queue.push(sp);
+                            block_epoch[successor_position] = epoch;
+                            block_queue.push(successor_position);
                         }
                     }
                 }
@@ -1500,12 +1503,12 @@ fn try_direct_collect_reach_and_services<'a>(
                     );
                     match scalar {
                         Callable::Machine(machine) => {
-                            let pos = direct_machine_position(&machines, machine)?;
-                            if !root_seen[pos] {
-                                root_seen[pos] = true;
+                            let machine_position = direct_machine_position(&machines, machine)?;
+                            if !root_seen[machine_position] {
+                                root_seen[machine_position] = true;
                                 added_root = true;
-                                if !queued[pos] {
-                                    queued[pos] = true;
+                                if !queued[machine_position] {
+                                    queued[machine_position] = true;
                                     queue.push(machine);
                                 }
                             }
@@ -1516,12 +1519,13 @@ fn try_direct_collect_reach_and_services<'a>(
                                 implementations_sorted,
                                 boundary,
                             ) {
-                                let pos = direct_machine_position(&machines, body.machine)?;
-                                if !root_seen[pos] {
-                                    root_seen[pos] = true;
+                                let machine_position =
+                                    direct_machine_position(&machines, body.machine)?;
+                                if !root_seen[machine_position] {
+                                    root_seen[machine_position] = true;
                                     added_root = true;
-                                    if !queued[pos] {
-                                        queued[pos] = true;
+                                    if !queued[machine_position] {
+                                        queued[machine_position] = true;
                                         queue.push(body.machine);
                                     }
                                 }
@@ -1618,9 +1622,9 @@ pub fn check_provider_reach_roots(
     }
     let check_unsafe = !unsafe_services.is_empty()
         || module.machines.iter().any(|machine| {
-            machine.operations().any(|op| {
+            machine.operations().any(|operation| {
                 matches!(
-                    op.kind,
+                    operation.kind,
                     terminal_psi::OperationKind::BorrowAt { .. }
                         | terminal_psi::OperationKind::UpgradeMutability { .. }
                 )
@@ -1692,7 +1696,10 @@ pub fn check_provider_reach_roots(
             raw_registered.dedup();
         }
         for (key, alias) in raw_registered {
-            if let Some((_, aliases)) = registered.last_mut().filter(|(k, _)| *k == key) {
+            if let Some((_, aliases)) = registered
+                .last_mut()
+                .filter(|(registered_key, _)| *registered_key == key)
+            {
                 aliases.push(alias);
             } else {
                 registered.push((key, vec![alias]));

@@ -267,8 +267,9 @@ pub fn plan_import_program(
                         }
                         break;
                     }
-                    let idx = candidate as usize;
-                    if retained_digests[idx] == digest && retained[idx] == import {
+                    let bucket_index = candidate as usize;
+                    if retained_digests[bucket_index] == digest && retained[bucket_index] == import
+                    {
                         break;
                     }
                     slot = (slot + 1) & mask;

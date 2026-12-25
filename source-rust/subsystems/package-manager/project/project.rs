@@ -1402,9 +1402,9 @@ fn open_products_with_scoped(
                 begin_local_project_preparation(root, profiles, offline)
             }
         })
-        .map_err(|e| error(e.into()))?;
+        .map_err(|failure| error(failure.into()))?;
     let mut session = PackageBuildSession::create(&build_directory.join("package-manager"))
-        .map_err(|e| error(e.into()))?;
+        .map_err(|failure| error(failure.into()))?;
     let result = (|| -> Result<_, PackageCommandError> {
         let rejected: Vec<_> = preparation
             .requested_target_errors()

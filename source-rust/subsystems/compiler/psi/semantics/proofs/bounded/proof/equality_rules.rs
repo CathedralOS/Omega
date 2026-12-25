@@ -31,14 +31,16 @@ fn same_integer_identity<'a>(
         return None;
     };
     let (scalar_type, left, right, truth_on_left) = true_integer_comparison(comparison)?;
-    let (ty, x, y) = identity.integer_subjects()?;
-    (ty == scalar_type && x == left && y == right).then_some(IntegerComparisonBridge {
-        ty,
-        left: x,
-        right: y,
-        comparison_first,
-        truth_on_left,
-    })
+    let (ty, subject_left, subject_right) = identity.integer_subjects()?;
+    (ty == scalar_type && subject_left == left && subject_right == right).then_some(
+        IntegerComparisonBridge {
+            ty,
+            left: subject_left,
+            right: subject_right,
+            comparison_first,
+            truth_on_left,
+        },
+    )
 }
 
 pub(crate) fn true_integer_comparison(
@@ -160,11 +162,11 @@ pub fn closed_projection_comparison<'a>(
         let Proposition::DeclarationIdentity(clause) = eq else {
             return None;
         };
-        let (a, b) = clause.float_projection_pair()?;
-        let (subject, literal) = match (a, b) {
+        let (left_operand, right_operand) = clause.float_projection_pair()?;
+        let (subject, literal) = match (left_operand, right_operand) {
             (ScalarTerm::IeeeFloatLiteral(_), ScalarTerm::IeeeFloatLiteral(_)) => return None,
-            (_, ScalarTerm::IeeeFloatLiteral(_)) => (a, b),
-            (ScalarTerm::IeeeFloatLiteral(_), _) => (b, a),
+            (_, ScalarTerm::IeeeFloatLiteral(_)) => (left_operand, right_operand),
+            (ScalarTerm::IeeeFloatLiteral(_), _) => (right_operand, left_operand),
             _ => return None,
         };
         let mut matched = false;
@@ -281,12 +283,12 @@ pub(crate) fn equality_transitivity_relation(
             if first_middle != second_middle {
                 return Err(ProofError::EqualityMiddleMismatch);
             }
-            let (lo, hi) = if left > right {
+            let (ordered_left, ordered_right) = if left > right {
                 (right, left)
             } else {
                 (left, right)
             };
-            matches!(conclusion, Proposition::IntegerMathEqual(a, b) if a == lo && b == hi)
+            matches!(conclusion, Proposition::IntegerMathEqual(a, b) if a == ordered_left && b == ordered_right)
                 .then_some(())
                 .ok_or(ProofError::EqualityConclusionMismatch)
         }
@@ -313,10 +315,14 @@ pub(crate) fn equality_transitivity_relation(
                         continue;
                     }
                     shared_middle = true;
-                    let a = left_terms[1 - left_index];
-                    let b = right_terms[1 - right_index];
-                    let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
-                    if lo == expected.left() && hi == expected.right() {
+                    let left_other = left_terms[1 - left_index];
+                    let right_other = right_terms[1 - right_index];
+                    let (ordered_left, ordered_right) = if left_other <= right_other {
+                        (left_other, right_other)
+                    } else {
+                        (right_other, left_other)
+                    };
+                    if ordered_left == expected.left() && ordered_right == expected.right() {
                         return Ok(());
                     }
                 }

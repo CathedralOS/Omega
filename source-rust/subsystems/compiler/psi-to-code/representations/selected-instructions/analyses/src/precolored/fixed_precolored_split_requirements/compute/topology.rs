@@ -187,7 +187,7 @@ pub(super) fn tree<'a>(
         let incoming = connectors
             .binary_search_by_key(&fragment.block, |&(target, _)| target)
             .ok()
-            .and_then(|pos| connectors[pos].1.take());
+            .and_then(|entry_position| connectors[entry_position].1.take());
         // Every incoming connector must come from a block already admitted
         // earlier in `range.fragments`, rejecting back-edges and out-of-order trees.
         match incoming {

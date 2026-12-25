@@ -860,9 +860,9 @@ impl<'a> Lowering<'a> {
                 continue;
             };
             if closure.iter().any(|row| {
-                row.predicate
-                    .as_ref()
-                    .is_some_and(|p| p.proposition != semantic_vocabulary::Proposition::Truth)
+                row.predicate.as_ref().is_some_and(|predicate| {
+                    predicate.proposition != semantic_vocabulary::Proposition::Truth
+                })
             }) {
                 return Ok(true);
             }

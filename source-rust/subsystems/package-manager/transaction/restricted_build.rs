@@ -212,7 +212,7 @@ impl BuildPhaseGrants {
                 let text = describe(site, &request).map_err(failure)?;
                 bytes = bytes
                     .checked_add(text.len())
-                    .filter(|&n| n <= super::state::LIMITS.maximum_bytes)
+                    .filter(|&byte_count| byte_count <= super::state::LIMITS.maximum_bytes)
                     .ok_or_else(|| failure("Build review exceeds its byte limit"))?;
                 upsert_request(&mut rows, key, text);
                 if rows.len() > MAX_REQUESTS {
@@ -318,7 +318,7 @@ pub(super) fn render(rows: &Requests, accepted: &[Key]) -> Result<String, Packag
         let extra = row
             .len()
             .checked_add(row.lines().count().saturating_mul(3))
-            .and_then(|n| n.checked_add(120))
+            .and_then(|length| length.checked_add(120))
             .ok_or_else(|| failure("Build review length overflow"))?;
         if text.len().saturating_add(extra) > super::state::LIMITS.maximum_bytes {
             return Err(failure("Build review exceeds its byte limit"));

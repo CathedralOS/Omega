@@ -179,10 +179,15 @@ pub(in crate::auto_vectorize) fn normalize(
     }
 }
 
-fn fused(dag: &[VecDagNode], op: VectorBinaryOp, lhs: usize, rhs: usize) -> Option<Operation> {
+fn fused(
+    dag: &[VecDagNode],
+    binary_op: VectorBinaryOp,
+    lhs: usize,
+    rhs: usize,
+) -> Option<Operation> {
     use VecDagNode::Widening;
     use VectorBinaryOp as Binary;
-    match op {
+    match binary_op {
         Binary::MulI16x8 | Binary::MulI32x4 => {
             let Widening(Operation::Extend(first, left)) = dag[lhs] else {
                 return None;
@@ -310,12 +315,17 @@ pub(in crate::auto_vectorize) fn select(
                 VecDagNode::Widening(Operation::Extend(Extension::UnsignedByteToWord, bytes));
             continue;
         }
-        if let VecDagNode::Binary { op, lhs, rhs } = dag[index] {
+        if let VecDagNode::Binary {
+            op: binary_op,
+            lhs,
+            rhs,
+        } = dag[index]
+        {
             if raw(&dag[lhs]) || raw(&dag[rhs]) {
                 return None;
             }
             if allow_fused
-                && let Some(operation) = fused(dag, op, lhs, rhs)
+                && let Some(operation) = fused(dag, binary_op, lhs, rhs)
                 && operation.instruction(constraints).is_some()
             {
                 dag[index] = VecDagNode::Widening(operation);

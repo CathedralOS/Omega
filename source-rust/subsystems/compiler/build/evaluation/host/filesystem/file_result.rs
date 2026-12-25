@@ -156,7 +156,10 @@ impl FileResult {
         let operand = if matches!(operation, Operation::ReadFile | Operation::CloseFile) {
             let parameter = structural_parameters
                 .iter()
-                .find(|p| p.position == 0 && p.access == terminal_psi::StructuralAccess::Owned)
+                .find(|parameter| {
+                    parameter.position == 0
+                        && parameter.access == terminal_psi::StructuralAccess::Owned
+                })
                 .ok_or("missing checked File operand")?;
             Some((
                 parameter.structural_type,
@@ -251,7 +254,7 @@ impl FileResult {
         let [TerminalBoundaryStorageBuffer::Structural(buffer)] = buffers else {
             return Err("missing File storage operand".into());
         };
-        if values.first().map(|v| v.structural_type) != Some(ty)
+        if values.first().map(|value| value.structural_type) != Some(ty)
             || buffer.argument_index() != 0
             || buffer.structural_type() != ty
             || buffer.access() != terminal_psi::StructuralAccess::Owned

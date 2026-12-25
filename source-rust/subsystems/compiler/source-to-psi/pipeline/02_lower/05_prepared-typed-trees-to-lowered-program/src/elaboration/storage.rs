@@ -1453,7 +1453,7 @@ fn expand_displaced_stores(
         }
         let has_store = machine
             .operations()
-            .any(|op| matches!(op.kind, OperationKind::StoreStructuralField { .. }));
+            .any(|operation| matches!(operation.kind, OperationKind::StoreStructuralField { .. }));
         if !has_store {
             continue;
         }
@@ -1486,14 +1486,14 @@ fn expand_displaced_stores(
             }
         }
         let mut candidates = Vec::new();
-        for op in machine.operations() {
+        for operation in machine.operations() {
             let OperationKind::StoreStructuralField {
                 destination,
                 path,
                 field,
                 value,
                 ..
-            } = &op.kind
+            } = &operation.kind
             else {
                 continue;
             };
@@ -1531,7 +1531,7 @@ fn expand_displaced_stores(
                 continue;
             }
             candidates.push((
-                op.id,
+                operation.id,
                 *destination,
                 path.clone(),
                 *field,

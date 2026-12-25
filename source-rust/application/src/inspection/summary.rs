@@ -111,8 +111,8 @@ pub fn terminal_summary(selected_machine: &str, module: &TerminalModule) -> Stri
                 .identities
                 .text(declaration.identity)
                 .unwrap_or_default(),
-            bracketed(&declaration.parents, |f, parent| write!(
-                f,
+            bracketed(&declaration.parents, |formatter, parent| write!(
+                formatter,
                 "service:{}",
                 parent.get()
             ))
@@ -129,8 +129,8 @@ pub fn terminal_summary(selected_machine: &str, module: &TerminalModule) -> Stri
                 .unwrap_or_default(),
             attachment_identity(module, boundary.attachment),
             service_ceiling(module, &boundary.published_service_ceiling),
-            bracketed(&boundary.requires, |f, requirement| write!(
-                f,
+            bracketed(&boundary.requires, |formatter, requirement| write!(
+                formatter,
                 "argument:{}:domain:{}:path:{:?}",
                 requirement.argument_index,
                 requirement.domain.get(),
@@ -188,50 +188,65 @@ fn scalar_formals(values: &[terminal_psi::ValueDeclaration]) -> impl fmt::Displa
 }
 
 fn format_type_shape(shape: &StructuralTypeShape) -> impl fmt::Display + '_ {
-    fmt::from_fn(move |f| match shape {
-        StructuralTypeShape::TypeParameter => f.write_str("unresolved type parameter"),
-        StructuralTypeShape::Opaque => f.write_str("opaque"),
+    fmt::from_fn(move |formatter| match shape {
+        StructuralTypeShape::TypeParameter => formatter.write_str("unresolved type parameter"),
+        StructuralTypeShape::Opaque => formatter.write_str("opaque"),
         StructuralTypeShape::BorrowingOpaque { lifetime_count } => {
-            write!(f, "opaque ({lifetime_count} retained lifetime parameters)")
+            write!(
+                formatter,
+                "opaque ({lifetime_count} retained lifetime parameters)"
+            )
         }
         StructuralTypeShape::Reference { referent, access } => {
             write!(
-                f,
+                formatter,
                 "reference(referent=type:{},access={access:?})",
                 referent.get()
             )
         }
         StructuralTypeShape::PrimitiveScalar(scalar_type) => {
-            write!(f, "primitive_scalar({})", scalar_name(*scalar_type))
+            write!(formatter, "primitive_scalar({})", scalar_name(*scalar_type))
         }
-        StructuralTypeShape::AtomicCell(cell) => write!(f, "atomic_cell({cell:?})"),
+        StructuralTypeShape::AtomicCell(cell) => write!(formatter, "atomic_cell({cell:?})"),
         StructuralTypeShape::ByteSequence(carrier) => match carrier {
-            ByteSequenceCarrier::BorrowedView { .. } => f.write_str("byte_sequence(borrowed_view)"),
+            ByteSequenceCarrier::BorrowedView { .. } => {
+                formatter.write_str("byte_sequence(borrowed_view)")
+            }
             ByteSequenceCarrier::BoundedView { capacity, .. } => {
-                write!(f, "byte_sequence(bounded_view,capacity={capacity})")
+                write!(formatter, "byte_sequence(bounded_view,capacity={capacity})")
             }
             ByteSequenceCarrier::BoundedOwned { capacity } => {
-                write!(f, "byte_sequence(bounded_owned,capacity={capacity})")
+                write!(
+                    formatter,
+                    "byte_sequence(bounded_owned,capacity={capacity})"
+                )
             }
         },
-        StructuralTypeShape::Record { fields, .. } => write!(f, "record(fields={})", fields.len()),
+        StructuralTypeShape::Record { fields, .. } => {
+            write!(formatter, "record(fields={})", fields.len())
+        }
         StructuralTypeShape::FixedArray { element, length } => {
             write!(
-                f,
+                formatter,
                 "fixed_array(element=type:{},length={length})",
                 element.get()
             )
         }
         StructuralTypeShape::ElementView { element, .. } => {
-            write!(f, "element_view(element=type:{})", element.get())
+            write!(formatter, "element_view(element=type:{})", element.get())
         }
-        StructuralTypeShape::Sum { cases } => write!(f, "sum(cases={})", cases.len()),
+        StructuralTypeShape::Sum { cases } => write!(formatter, "sum(cases={})", cases.len()),
         StructuralTypeShape::Mixed { fields, cases } => {
-            write!(f, "mixed(fields={},cases={})", fields.len(), cases.len())
+            write!(
+                formatter,
+                "mixed(fields={},cases={})",
+                fields.len(),
+                cases.len()
+            )
         }
         StructuralTypeShape::TargetSum { fields, cases, .. } => {
             write!(
-                f,
+                formatter,
                 "target_sum(fields={},cases={})",
                 fields.len(),
                 cases.len()
@@ -284,8 +299,8 @@ fn write_machine_summary(
             parameter.place.get(),
             structural_type_identity(module, parameter.structural_type).unwrap_or("unknown"),
             parameter.multiplicity,
-            bracketed(&parameter.qualifications, |f, domain| write!(
-                f,
+            bracketed(&parameter.qualifications, |formatter, domain| write!(
+                formatter,
                 "domain:{}",
                 domain.get()
             )),
@@ -411,8 +426,8 @@ fn write_operation_summary(
                 callee.get(),
                 callee_attachment,
                 argument_places(structural_arguments),
-                bracketed(claim_transfers, |f, transfer| write!(
-                    f,
+                bracketed(claim_transfers, |formatter, transfer| write!(
+                    formatter,
                     "claim:{}->argument:{}",
                     transfer.claim.get(),
                     transfer.argument_index
@@ -443,8 +458,8 @@ fn write_operation_summary(
                 boundary.get(),
                 identity,
                 argument_places(structural_arguments),
-                bracketed(completion_receipts, |f, receipt| write!(
-                    f,
+                bracketed(completion_receipts, |formatter, receipt| write!(
+                    formatter,
                     "claim:{}->argument:{}",
                     receipt.claim.get(),
                     receipt.argument_index
@@ -596,15 +611,15 @@ fn bracketed<'a, T>(
     items: &'a [T],
     render: impl Fn(&mut fmt::Formatter<'_>, &'a T) -> fmt::Result + 'a,
 ) -> impl fmt::Display + 'a {
-    fmt::from_fn(move |f| {
-        f.write_char('[')?;
+    fmt::from_fn(move |formatter| {
+        formatter.write_char('[')?;
         for (index, item) in items.iter().enumerate() {
             if index > 0 {
-                f.write_char(',')?;
+                formatter.write_char(',')?;
             }
-            render(f, item)?;
+            render(formatter, item)?;
         }
-        f.write_char(']')
+        formatter.write_char(']')
     })
 }
 
@@ -618,9 +633,9 @@ fn service_ceiling<'a>(
     module: &'a TerminalModule,
     ceiling: &'a [ServiceId],
 ) -> impl fmt::Display + 'a {
-    bracketed(ceiling, move |f, service| {
+    bracketed(ceiling, move |formatter, service| {
         write!(
-            f,
+            formatter,
             "service:{}:{}",
             service.get(),
             service_identity(module, *service).unwrap_or("unknown")
@@ -629,8 +644,8 @@ fn service_ceiling<'a>(
 }
 
 fn argument_places(arguments: &[StructuralArgument]) -> impl fmt::Display + '_ {
-    bracketed(arguments, |f, argument| {
-        write!(f, "place:{}", argument.place.get())
+    bracketed(arguments, |formatter, argument| {
+        write!(formatter, "place:{}", argument.place.get())
     })
 }
 
@@ -650,13 +665,13 @@ fn proof_formals<'a>(
     module: &'a TerminalModule,
     formals: &'a [terminal_psi::ErasedProofFormal],
 ) -> impl fmt::Display + 'a {
-    bracketed(formals, move |f, formal| {
+    bracketed(formals, move |formatter, formal| {
         let (kind, position) = match formal.source {
             terminal_psi::ProofFormalSource::ValueParameter(position) => ("parameter", position),
             terminal_psi::ProofFormalSource::GenericParameter(position) => ("generic", position),
         };
         write!(
-            f,
+            formatter,
             "source:{kind}:{position}:{}",
             module
                 .identities

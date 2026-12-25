@@ -1411,7 +1411,9 @@ pub(super) fn fold_body_expression_const(
                         &mut fractional,
                         &mut fractional_expr,
                     )
-                    .map(|(n, d)| (n, d, fractional, fractional_expr))
+                    .map(|(numerator, denominator)| {
+                        (numerator, denominator, fractional, fractional_expr)
+                    })
                 }
             {
                 if let Some((kind, detail)) = integer_landing_refusal(

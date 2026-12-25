@@ -31,8 +31,12 @@ mod descriptor;
 
 pub(crate) mod installed_table;
 
-fn mov_reg(bytes: &mut Vec<u8>, src: u8, dst: u8, wide: bool) {
-    bytes.extend([rex(wide, src, 0, dst), 0x89, modrm(3, src, dst)]);
+fn mov_reg(bytes: &mut Vec<u8>, source: u8, destination: u8, wide: bool) {
+    bytes.extend([
+        rex(wide, source, 0, destination),
+        0x89,
+        modrm(3, source, destination),
+    ]);
 }
 
 fn bswap(bytes: &mut Vec<u8>, reg: u8, wide: bool) {
@@ -43,24 +47,24 @@ fn bswap(bytes: &mut Vec<u8>, reg: u8, wide: bool) {
     bytes.extend([0x0f, 0xc8 | (reg & 7)]);
 }
 
-pub(crate) fn encode(op: Operation, regs: &[u8]) -> Result<Vec<u8>, Error> {
+pub(crate) fn encode(operation: Operation, regs: &[u8]) -> Result<Vec<u8>, Error> {
     if matches!(
-        op,
+        operation,
         Operation::TaskRegisterActivate
             | Operation::TaskRegisterRead
             | Operation::SegmentReload(_)
             | Operation::SegmentRead(_)
     ) {
-        return descriptor::encode(op, regs);
+        return descriptor::encode(operation, regs);
     }
-    if let Operation::MemoryFence(kind) = op {
+    if let Operation::MemoryFence(kind) = operation {
         if !regs.is_empty() {
             return Err(Error::OperandCountMismatch);
         }
         return super::super::memory_fence::encode(kind).ok_or(Error::AlternativeMismatch);
     }
-    family(op)?;
-    match op {
+    family(operation)?;
+    match operation {
         Operation::GlobalDescriptorTable(dir) => {
             let &[ptr] = regs else {
                 return Err(Error::OperandCountMismatch);
@@ -168,8 +172,13 @@ pub(crate) fn encode(op: Operation, regs: &[u8]) -> Result<Vec<u8>, Error> {
                 (14, 13), // r14
                 (15, 14), // r15
             ];
-            for (dst, slot) in NON_RAX_SLOTS {
-                bytes.extend([rex(true, dst, 0, 0), 0x8b, modrm(1, dst, 0), slot * 8]);
+            for (destination, slot) in NON_RAX_SLOTS {
+                bytes.extend([
+                    rex(true, destination, 0, 0),
+                    0x8b,
+                    modrm(1, destination, 0),
+                    slot * 8,
+                ]);
             }
             // `mov rax, [rax]`
             bytes.extend([rex(true, 0, 0, 0), 0x8b, modrm(0, 0, 0)]);
@@ -249,8 +258,13 @@ pub(crate) fn encode(op: Operation, regs: &[u8]) -> Result<Vec<u8>, Error> {
                 (14, 13), // r14
                 (15, 14), // r15
             ];
-            for (dst, slot) in PRE_STACK_SWITCH_SLOTS {
-                bytes.extend([rex(true, dst, 0, 0), 0x8b, modrm(1, dst, 0), slot * 8]);
+            for (destination, slot) in PRE_STACK_SWITCH_SLOTS {
+                bytes.extend([
+                    rex(true, destination, 0, 0),
+                    0x8b,
+                    modrm(1, destination, 0),
+                    slot * 8,
+                ]);
             }
             // Switch `rsp` to `user_rsp`, then restore `r10` and `rax` last.
             mov_reg(&mut bytes, 10, 4, true);
@@ -262,22 +276,25 @@ pub(crate) fn encode(op: Operation, regs: &[u8]) -> Result<Vec<u8>, Error> {
             bytes.extend([0x48, 0x0f, 0x07]);
             Ok(bytes)
         }
-        Operation::SystemRead(SystemRegister::Control(c))
-        | Operation::SystemWrite(SystemRegister::Control(c)) => {
+        Operation::SystemRead(SystemRegister::Control(control))
+        | Operation::SystemWrite(SystemRegister::Control(control)) => {
             let &[operand] = regs else {
                 return Err(Error::OperandCountMismatch);
             };
-            if operand > 15 || (op.produces_value() && operand == 4) || !op.is_admitted() {
+            if operand > 15
+                || (operation.produces_value() && operand == 4)
+                || !operation.is_admitted()
+            {
                 return Err(Error::EncodedFormMismatch);
             }
-            let sel = match c {
+            let sel = match control {
                 ControlRegister::Cr0 => 0,
                 ControlRegister::Cr2 => 2,
                 ControlRegister::Cr3 => 3,
                 ControlRegister::Cr4 => 4,
             };
             let mut bytes = Vec::with_capacity(10);
-            if op.produces_value() {
+            if operation.produces_value() {
                 bytes.extend([0x41, 0x0f, 0x20, 0xc2 | (sel << 3)]);
                 mov_reg(&mut bytes, 10, 15, true);
                 mov_reg(&mut bytes, 15, operand, true);
@@ -287,11 +304,11 @@ pub(crate) fn encode(op: Operation, regs: &[u8]) -> Result<Vec<u8>, Error> {
             }
             Ok(bytes)
         }
-        Operation::InterruptControl(k) => {
+        Operation::InterruptControl(interrupt_kind) => {
             if !regs.is_empty() {
                 return Err(Error::OperandCountMismatch);
             }
-            Ok(vec![if k == InterruptControlKind::Disable {
+            Ok(vec![if interrupt_kind == InterruptControlKind::Disable {
                 0xfa
             } else {
                 0xfb
@@ -343,16 +360,16 @@ pub(crate) fn encode(op: Operation, regs: &[u8]) -> Result<Vec<u8>, Error> {
             Ok(vec![0xcd, vector])
         }
         Operation::SystemRead(SystemRegister::Rflags) => {
-            let &[dst] = regs else {
+            let &[destination] = regs else {
                 return Err(Error::OperandCountMismatch);
             };
-            if dst > 15 || dst == 4 {
+            if destination > 15 || destination == 4 {
                 return Err(Error::EncodedFormMismatch);
             }
             let mut bytes = Vec::with_capacity(9);
             bytes.extend([0x9c, 0x41, 0x5a]);
             mov_reg(&mut bytes, 10, 15, true);
-            mov_reg(&mut bytes, 15, dst, true);
+            mov_reg(&mut bytes, 15, destination, true);
             Ok(bytes)
         }
         Operation::SystemWrite(SystemRegister::Rflags) => {
@@ -378,24 +395,24 @@ pub(crate) fn encode(op: Operation, regs: &[u8]) -> Result<Vec<u8>, Error> {
             cpu_features::encode(feature, destination)
         }
         Operation::TimeStampCounterRead => {
-            let &[dst] = regs else {
+            let &[destination] = regs else {
                 return Err(Error::OperandCountMismatch);
             };
-            if dst > 15 || dst == 4 {
+            if destination > 15 || destination == 4 {
                 return Err(Error::EncodedFormMismatch);
             }
             let mut bytes = Vec::with_capacity(11);
             // `rdtsc` splits the 64-bit counter across `edx:eax`. `bswap edx`
             // (zero-extending the upper 32 bits) followed by `bswap rdx` shifts
-            // `edx` into bits 32..63 without modifying RFLAGS, and `lea dst, [rax + rdx]`
+            // `edx` into bits 32..63 without modifying RFLAGS, and `lea destination, [rax + rdx]`
             // combines both halves flag-free.
             bytes.extend([0x0f, 0x31]);
             bswap(&mut bytes, 2, false);
             bswap(&mut bytes, 2, true);
             bytes.extend([
-                0x48 | ((dst >> 3) << 2),
+                0x48 | ((destination >> 3) << 2),
                 0x8d,
-                0x04 | ((dst & 7) << 3),
+                0x04 | ((destination & 7) << 3),
                 0x10,
             ]);
             Ok(bytes)
@@ -411,14 +428,14 @@ pub(crate) fn encode(op: Operation, regs: &[u8]) -> Result<Vec<u8>, Error> {
             let &[first, second] = regs else {
                 return Err(Error::OperandCountMismatch);
             };
-            if first > 15 || second > 15 || (op.produces_value() && second == 4) {
+            if first > 15 || second > 15 || (operation.produces_value() && second == 4) {
                 return Err(Error::EncodedFormMismatch);
             }
             let mut bytes = Vec::with_capacity(24);
             // Stage `(first, second)` into scratch pair `(r10, r11)` without
             // clobbering either input before moving them into hardware-fixed
             // `dx`/`ax`/`cx` registers.
-            if !op.produces_value() && second == 10 && first != 10 {
+            if !operation.produces_value() && second == 10 && first != 10 {
                 if first == 11 {
                     mov_reg(&mut bytes, 11, 0, true);
                     mov_reg(&mut bytes, 10, 11, true);
@@ -429,11 +446,11 @@ pub(crate) fn encode(op: Operation, regs: &[u8]) -> Result<Vec<u8>, Error> {
                 }
             } else {
                 mov_reg(&mut bytes, first, 10, true);
-                if !op.produces_value() {
+                if !operation.produces_value() {
                     mov_reg(&mut bytes, second, 11, true);
                 }
             }
-            match op {
+            match operation {
                 Operation::PortRead => {
                     mov_reg(&mut bytes, 10, 2, false);
                     bytes.extend([
@@ -528,17 +545,20 @@ pub(crate) fn encode(op: Operation, regs: &[u8]) -> Result<Vec<u8>, Error> {
     }
 }
 
-pub(crate) fn footprint(op: Operation, operands: &[RegisterViewId]) -> X86_64SelectedFormFootprint {
-    let inputs = op.input_carriers().len();
+pub(crate) fn footprint(
+    operation: Operation,
+    operands: &[RegisterViewId],
+) -> X86_64SelectedFormFootprint {
+    let inputs = operation.input_carriers().len();
     X86_64SelectedFormFootprint {
         register_reads: operands[..inputs].to_vec(),
-        register_writes: if op.produces_value() {
+        register_writes: if operation.produces_value() {
             vec![operands[inputs]]
         } else {
             Vec::new()
         },
         writes_rflags: matches!(
-            op,
+            operation,
             Operation::SystemWrite(SystemRegister::Rflags)
                 | Operation::InterruptControl(_)
                 | Operation::PrivilegeExit(_)
@@ -546,18 +566,18 @@ pub(crate) fn footprint(op: Operation, operands: &[RegisterViewId]) -> X86_64Sel
                 | Operation::SegmentReload(_)
                 | Operation::CpuFeatureProbe(_)
         ),
-        encoded: effects(op),
+        encoded: effects(operation),
     }
 }
 
 pub(crate) fn validate(
     physical: &ValidatedPhysicalRegisterModel,
-    op: Operation,
+    operation: Operation,
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
     bytes: &[u8],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    let kind = SelectedInstructionKind::RegisterAccess { operation: op };
+    let kind = SelectedInstructionKind::RegisterAccess { operation };
     super::super::request_validation::validate_request(physical, kind, alternative, operands)?;
     let mut regs = [0u8; 6];
     let count = operands.len();
@@ -567,12 +587,12 @@ pub(crate) fn validate(
     for (slot, &id) in regs[..count].iter_mut().zip(operands) {
         *slot = super::super::request_validation::resolve_gpr64_code(physical, id)?;
     }
-    if bytes != encode(op, &regs[..count])? {
+    if bytes != encode(operation, &regs[..count])? {
         return Err(Error::EncodedFormMismatch);
     }
     Ok(ValidatedX86_64SelectedFormEncoding {
         bytes: bytes.to_vec(),
-        footprint: footprint(op, operands),
+        footprint: footprint(operation, operands),
     })
 }
 
@@ -585,8 +605,8 @@ mod tests {
         let physical = crate::validated_x86_64_physical_register_model();
         let rax = physical.model().view_named("rax").unwrap().id;
         for feature in target::X86TargetFeature::ALL {
-            let op = Operation::CpuFeatureProbe(target::CpuFeature::X86_64(feature));
-            let fp = footprint(op, &[rax]);
+            let operation = Operation::CpuFeatureProbe(target::CpuFeature::X86_64(feature));
+            let fp = footprint(operation, &[rax]);
             assert!(fp.writes_rflags, "{feature:?} must report writes_rflags");
         }
     }

@@ -644,11 +644,11 @@ pub(super) fn lower_rational_math_comparison(
         let common = left_den_val.gcd(&right_den_val);
         let scale_left = right_den_val
             .div_rem(&common)
-            .and_then(|(q, _)| big_int_to_math_term(&q))
+            .and_then(|(quotient, _)| big_int_to_math_term(&quotient))
             .unwrap_or(right_den);
         let scale_right = left_den_val
             .div_rem(&common)
-            .and_then(|(q, _)| big_int_to_math_term(&q))
+            .and_then(|(quotient, _)| big_int_to_math_term(&quotient))
             .unwrap_or(left_den);
         let lhs = multiply_math_terms(left_num, scale_left);
         let rhs = multiply_math_terms(right_num, scale_right);
@@ -919,14 +919,14 @@ pub(super) fn lower_integer_math_term(
                 && let Some(const_val) = context.prepared.symbol_const_value(symbol_id.raw())
             {
                 match const_val {
-                    prepared_source::side_table::PreparedConstValue::Uint(v) => {
+                    prepared_source::side_table::PreparedConstValue::Uint(uint_value) => {
                         return Ok(IntegerMathTerm::literal(IntegerValue::Unsigned(
-                            u128::from(v),
+                            u128::from(uint_value),
                         )));
                     }
-                    prepared_source::side_table::PreparedConstValue::Int(v) => {
+                    prepared_source::side_table::PreparedConstValue::Int(int_value) => {
                         return Ok(IntegerMathTerm::literal(IntegerValue::Signed(i128::from(
-                            v,
+                            int_value,
                         ))));
                     }
                     _ => {}
@@ -1065,8 +1065,8 @@ pub(super) fn try_lower_boolean_equality_proposition(
         .map(Some);
     }
     let Some((bool_val, other_expr)) = (match (left_bool, right_bool) {
-        (Some(val), None) if is_proposition_like_expr(context, right) => Some((val, right)),
-        (None, Some(val)) if is_proposition_like_expr(context, left) => Some((val, left)),
+        (Some(flag), None) if is_proposition_like_expr(context, right) => Some((flag, right)),
+        (None, Some(flag)) if is_proposition_like_expr(context, left) => Some((flag, left)),
         _ => None,
     }) else {
         return Ok(None);
@@ -1139,9 +1139,9 @@ pub(super) fn lower_dereferenced_scalar_term(
             {
                 return Ok((ScalarTerm::value(value, scalar), scalar));
             }
-            if let Some(pos) = scope.lookup_formal(name)
-                && let Some(place_id) = scope.formal_places.get(pos).copied().flatten()
-                && let Some(scalar_type) = scope.formal_types[pos].scalar()
+            if let Some(formal_position) = scope.lookup_formal(name)
+                && let Some(place_id) = scope.formal_places.get(formal_position).copied().flatten()
+                && let Some(scalar_type) = scope.formal_types[formal_position].scalar()
             {
                 return Ok((
                     scalar_field_term(scope.place_version, place_id, Vec::new(), scalar_type),
@@ -1478,8 +1478,8 @@ pub(super) fn try_eval_carrier_or_bounds_member(
     let int_info = match scalar {
         Some(ScalarType::Integer(int_ty)) => Some(int_ty),
         _ => generic_width_info.as_ref().and_then(|(sign, bits, _)| {
-            let b = u16::try_from((*bits)?).ok()?;
-            IntegerType::new(*sign, b).ok()
+            let bit_width = u16::try_from((*bits)?).ok()?;
+            IntegerType::new(*sign, bit_width).ok()
         }),
     };
     if query == IntrinsicDeclaration::IntegerCarrier {
@@ -1677,16 +1677,16 @@ fn resolve_open_borrowed_clause_projection(
                     substituted,
                 );
             }
-            let pos = scope.lookup_formal(name).ok_or_else(|| {
+            let formal_position = scope.lookup_formal(name).ok_or_else(|| {
                 unavailable("borrowed argument in callback relation must name a formal")
             })?;
             let place = scope
                 .formal_places
-                .get(pos)
+                .get(formal_position)
                 .copied()
                 .flatten()
                 .ok_or_else(|| unavailable("borrowed formal has no storage place"))?;
-            Ok((place, Vec::new(), scope.formal_types[pos]))
+            Ok((place, Vec::new(), scope.formal_types[formal_position]))
         }
         ExpressionNode::Member(member_handle) => {
             let member = context.syntax.expressions.member(*member_handle);
@@ -1697,7 +1697,11 @@ fn resolve_open_borrowed_clause_projection(
                     "borrowed field projection requires a record subject",
                 ));
             };
-            let owner_record = match context.records.get(owner_record).map(|r| &r.shape) {
+            let owner_record = match context
+                .records
+                .get(owner_record)
+                .map(|record| &record.shape)
+            {
                 Some(StorageShape::Reference {
                     referent,
                     access:
@@ -1731,7 +1735,11 @@ fn resolve_open_borrowed_clause_projection(
                     "borrowed indexed projection requires a collection subject",
                 ));
             };
-            let owner_record = match context.records.get(owner_record).map(|r| &r.shape) {
+            let owner_record = match context
+                .records
+                .get(owner_record)
+                .map(|record| &record.shape)
+            {
                 Some(StorageShape::Reference {
                     referent,
                     access:
@@ -1743,7 +1751,10 @@ fn resolve_open_borrowed_clause_projection(
                 }
                 _ => owner_record,
             };
-            let (element, qualification) = match context.records.get(owner_record).map(|r| &r.shape)
+            let (element, qualification) = match context
+                .records
+                .get(owner_record)
+                .map(|record| &record.shape)
             {
                 Some(StorageShape::FixedArray {
                     element,
@@ -1764,9 +1775,9 @@ fn resolve_open_borrowed_clause_projection(
             let projection = match context.syntax.expressions.expression(indexed.index) {
                 ExpressionNode::Integer(literal) => literal
                     .value_u64()
-                    .map(|idx| {
+                    .map(|fixed_index| {
                         ScalarReadProjection::Static(CanonicalStructuralPathSegment::FixedIndex(
-                            idx,
+                            fixed_index,
                         ))
                     })
                     .ok_or_else(|| unavailable("indexed borrow literal out of range"))?,
@@ -1815,7 +1826,12 @@ fn lower_open_callback_result_relation(
             Unserved::Contract(what),
         )
     };
-    if !req_sig.erased.is_empty() || req_sig.borrowed.iter().any(|b| b.access.is_exclusive()) {
+    if !req_sig.erased.is_empty()
+        || req_sig
+            .borrowed
+            .iter()
+            .any(|borrowed_param| borrowed_param.access.is_exclusive())
+    {
         return Err(unavailable(
             "callback result relation over mutable or erased arguments is not supported yet",
         ));
@@ -2212,8 +2228,8 @@ pub(super) fn resolve_type_expr_to_type_id(
             }
             let (inner_ty, _) = resolve_type_expr_to_type_id(context, scope, borrow.target)?;
             // Match a Reference row in type_pool pointing to `inner_ty` if present.
-            for idx in 1..=context.typed.type_pool.len() as u32 {
-                if let Some(tid) = TypeId::new(idx)
+            for type_index in 1..=context.typed.type_pool.len() as u32 {
+                if let Some(tid) = TypeId::new(type_index)
                     && let Some(row) = context.typed.type_pool.row(tid)
                     && row.kind == TypeKind::Reference
                     && row.data_first == inner_ty.raw()
@@ -2397,8 +2413,8 @@ pub(super) fn type_ids_equivalent(
 
 fn integer_value_to_u64(value: &semantic_vocabulary::IntegerValue) -> Option<u64> {
     match value {
-        semantic_vocabulary::IntegerValue::Unsigned(v) => u64::try_from(*v).ok(),
-        semantic_vocabulary::IntegerValue::Signed(v) => u64::try_from(*v).ok(),
+        semantic_vocabulary::IntegerValue::Unsigned(uint_value) => u64::try_from(*uint_value).ok(),
+        semantic_vocabulary::IntegerValue::Signed(int_value) => u64::try_from(*int_value).ok(),
     }
 }
 
@@ -2426,9 +2442,9 @@ fn resolve_static_arg_u64(
             syntax_trees::types::TypeReferenceNode::ConstExpression(expr_handle) => {
                 if let ExpressionNode::Integer(lit) =
                     context.syntax.expressions.expression(*expr_handle)
-                    && let Some(val) = lit.value_bignum()
+                    && let Some(bignum) = lit.value_bignum()
                 {
-                    return u64::try_from(&val).ok();
+                    return u64::try_from(&bignum).ok();
                 }
                 if let ExpressionNode::Name { members, .. } =
                     context.syntax.expressions.expression(*expr_handle)
@@ -2452,16 +2468,20 @@ fn resolve_static_arg_u64(
             && let Some(const_id) = context.prepared.symbol_const_id(sym.raw())
         {
             return match context.prepared.const_value(const_id)? {
-                prepared_source::side_table::PreparedConstValue::Uint(v) => Some(v),
-                prepared_source::side_table::PreparedConstValue::Int(v) => u64::try_from(v).ok(),
+                prepared_source::side_table::PreparedConstValue::Uint(uint_value) => {
+                    Some(uint_value)
+                }
+                prepared_source::side_table::PreparedConstValue::Int(int_value) => {
+                    u64::try_from(int_value).ok()
+                }
                 _ => None,
             };
         }
         if let Some(raw_ty) = context.type_reference_type(arg.type_reference)
             && let Some(spec_raw) = specialized_type_argument(context, scope, raw_ty.raw())
-            && let Some(val) = context.resolve_raw_const_arg_u64(spec_raw)
+            && let Some(resolved_value) = context.resolve_raw_const_arg_u64(spec_raw)
         {
-            return Some(val);
+            return Some(resolved_value);
         }
     }
     if arg.path.len() == 1 {
@@ -2479,8 +2499,12 @@ fn resolve_static_arg_u64(
             && let Some(const_id) = context.prepared.symbol_const_id(sym.raw())
         {
             return match context.prepared.const_value(const_id)? {
-                prepared_source::side_table::PreparedConstValue::Uint(v) => Some(v),
-                prepared_source::side_table::PreparedConstValue::Int(v) => u64::try_from(v).ok(),
+                prepared_source::side_table::PreparedConstValue::Uint(uint_value) => {
+                    Some(uint_value)
+                }
+                prepared_source::side_table::PreparedConstValue::Int(int_value) => {
+                    u64::try_from(int_value).ok()
+                }
                 _ => None,
             };
         }
@@ -2943,7 +2967,9 @@ pub(super) fn try_compare_fixed_array_type_expr(
     }
     let lhs_len = resolve_array_extent_u64(context, scope, lhs_ty)?;
     let rhs_len = match length {
-        syntax_trees::types::FixedArrayLength::Literal(n) => u64::try_from(*n).ok()?,
+        syntax_trees::types::FixedArrayLength::Literal(literal_length) => {
+            u64::try_from(*literal_length).ok()?
+        }
         syntax_trees::types::FixedArrayLength::ConstParameter(_) => context.extent_for_symbol(
             scope.machine_id,
             context
@@ -2957,13 +2983,13 @@ pub(super) fn try_compare_fixed_array_type_expr(
                     let (term, _) = lower_scalar_term(context, scope, *len_expr, None).ok()?;
                     match term {
                         ScalarTerm::Integer {
-                            value: IntegerValue::Unsigned(v),
+                            value: IntegerValue::Unsigned(uint_value),
                             ..
-                        } => u64::try_from(v).ok()?,
+                        } => u64::try_from(uint_value).ok()?,
                         ScalarTerm::Integer {
-                            value: IntegerValue::Signed(v),
+                            value: IntegerValue::Signed(int_value),
                             ..
-                        } if v >= 0 => u64::try_from(v).ok()?,
+                        } if int_value >= 0 => u64::try_from(int_value).ok()?,
                         _ => return None,
                     }
                 }

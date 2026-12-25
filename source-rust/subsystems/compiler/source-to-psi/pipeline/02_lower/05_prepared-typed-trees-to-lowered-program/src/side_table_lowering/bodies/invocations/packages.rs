@@ -95,9 +95,11 @@ impl BodyLowerer<'_, '_> {
                 let mut domain_changed = false;
                 for domain in qual.domains.members() {
                     let mut mapped = domain;
-                    if let Some(pos) = domain.identity.0.checked_sub(1)
-                        && let Some((sym, canonical_args, labels, arg_identities)) =
-                            context.generic_access_domains.get(pos as usize).cloned()
+                    if let Some(domain_index) = domain.identity.0.checked_sub(1)
+                        && let Some((sym, canonical_args, labels, arg_identities)) = context
+                            .generic_access_domains
+                            .get(domain_index as usize)
+                            .cloned()
                         && sym == domain.declaration.arena_index()
                     {
                         let mut new_ids = arg_identities.clone();
@@ -116,8 +118,9 @@ impl BodyLowerer<'_, '_> {
                             let new_pos = if let Some(existing) = context
                                 .generic_access_domains
                                 .iter()
-                                .position(|(s, _, _, ids)| *s == sym && ids == &new_ids)
-                            {
+                                .position(|(domain_symbol, _, _, ids)| {
+                                    *domain_symbol == sym && ids == &new_ids
+                                }) {
                                 existing
                             } else {
                                 let next = context.generic_access_domains.len();
@@ -135,10 +138,14 @@ impl BodyLowerer<'_, '_> {
                             };
                             let carrier = match *value_type {
                                 ValueType::Record(rec, _, _) => Some(ValueType::record(rec)),
-                                ValueType::Scalar(s, _) => Some(ValueType::plain(s)),
+                                ValueType::Scalar(scalar, _) => Some(ValueType::plain(scalar)),
                                 ValueType::Rigid(_) => None,
                             };
-                            if !context.issued_domains.iter().any(|(d, _)| *d == mapped) {
+                            if !context
+                                .issued_domains
+                                .iter()
+                                .any(|(issued_domain, _)| *issued_domain == mapped)
+                            {
                                 context.issued_domains.push((mapped, carrier));
                             }
                             domain_changed = true;
@@ -155,7 +162,7 @@ impl BodyLowerer<'_, '_> {
                         ValueType::Record(rec, _, regions) => {
                             ValueType::Record(rec, new_qual, regions)
                         }
-                        ValueType::Scalar(s, _) => ValueType::Scalar(s, new_qual),
+                        ValueType::Scalar(scalar, _) => ValueType::Scalar(scalar, new_qual),
                         other => other,
                     };
                 }
@@ -365,9 +372,11 @@ impl BodyLowerer<'_, '_> {
                                 }
                             }
                             (ValueType::Record(binder, ..), ValueType::Scalar(scalar, qual)) => {
-                                if let Some(idx) = binders.iter().position(|id| id == binder) {
+                                if let Some(binder_index) =
+                                    binders.iter().position(|id| id == binder)
+                                {
                                     supplied_witnesses
-                                        .push((idx, ValueType::Scalar(*scalar, *qual)));
+                                        .push((binder_index, ValueType::Scalar(*scalar, *qual)));
                                 }
                             }
                             _ => {}

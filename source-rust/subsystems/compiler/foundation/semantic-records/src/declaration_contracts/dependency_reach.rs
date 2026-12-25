@@ -392,7 +392,9 @@ impl DependencyCallOrigins {
 
     /// Number of distinct call sites recorded in this table.
     pub fn len(&self) -> usize {
-        self.entries.chunk_by(|a, b| a.0 == b.0).count()
+        self.entries
+            .chunk_by(|left, right| left.0 == right.0)
+            .count()
     }
 
     pub fn get(&self, key: &DependencyCallSite) -> Option<DependencyCallOriginList<'_>> {
@@ -447,7 +449,7 @@ impl DependencyCallOrigins {
 
     pub fn values(&self) -> impl Iterator<Item = DependencyCallOriginList<'_>> + '_ {
         self.entries
-            .chunk_by(|a, b| a.0 == b.0)
+            .chunk_by(|left, right| left.0 == right.0)
             .map(|entries| DependencyCallOriginList { entries })
     }
 }

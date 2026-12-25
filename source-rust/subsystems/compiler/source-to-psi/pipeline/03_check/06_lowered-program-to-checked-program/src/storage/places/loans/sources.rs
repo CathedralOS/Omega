@@ -753,8 +753,10 @@ impl<'a> super::super::Storage<'a> {
                             DescriptorPathSegment::Field(id) => {
                                 Some(terminal_check_tables::bindings::Segment::Field(*id))
                             }
-                            DescriptorPathSegment::FixedIndex(idx) => {
-                                Some(terminal_check_tables::bindings::Segment::FixedIndex(*idx))
+                            DescriptorPathSegment::FixedIndex(element_index) => {
+                                Some(terminal_check_tables::bindings::Segment::FixedIndex(
+                                    *element_index,
+                                ))
                             }
                             DescriptorPathSegment::Case(id) => {
                                 Some(terminal_check_tables::bindings::Segment::Case(*id))

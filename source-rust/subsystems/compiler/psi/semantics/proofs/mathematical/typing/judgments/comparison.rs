@@ -410,7 +410,7 @@ fn try_delta_congruent(
     let mut inline_len = 0usize;
     let mut overflow: Vec<(TermHandle, TermHandle)> = Vec::new();
     let mut pair = Some((left, right));
-    while let Some((l, r)) = pair.take().or_else(|| {
+    while let Some((current_left, current_right)) = pair.take().or_else(|| {
         if !overflow.is_empty() {
             overflow.pop()
         } else if inline_len > 0 {
@@ -420,63 +420,91 @@ fn try_delta_congruent(
             None
         }
     }) {
-        if l == r || arena.structurally_equal_dag(l, r) {
+        if current_left == current_right
+            || arena.structurally_equal_dag(current_left, current_right)
+        {
             continue;
         }
-        match (arena.node(l), arena.node(r)) {
+        match (arena.node(current_left), arena.node(current_right)) {
             (
                 Term::Apply {
-                    function: lf,
-                    argument: la,
+                    function: left_function,
+                    argument: left_argument,
                 },
                 Term::Apply {
-                    function: rf,
-                    argument: ra,
+                    function: right_function,
+                    argument: right_argument,
                 },
             ) => {
-                let (lf, la, rf, ra) = (*lf, *la, *rf, *ra);
+                let (left_function, left_argument, right_function, right_argument) = (
+                    *left_function,
+                    *left_argument,
+                    *right_function,
+                    *right_argument,
+                );
                 if inline_len < inline.len() && overflow.is_empty() {
-                    inline[inline_len] = (la, ra);
+                    inline[inline_len] = (left_argument, right_argument);
                     inline_len += 1;
                 } else {
-                    overflow.push((la, ra));
+                    overflow.push((left_argument, right_argument));
                 }
-                pair = Some((lf, rf));
+                pair = Some((left_function, right_function));
             }
             (
                 Term::Constant {
-                    declaration: ld,
-                    levels: ll,
+                    declaration: left_declaration,
+                    levels: left_levels,
                 },
                 Term::Constant {
-                    declaration: rd,
-                    levels: rl,
+                    declaration: right_declaration,
+                    levels: right_levels,
                 },
-            ) if ld == rd => {
-                if ll.len() == rl.len() && ll.iter().zip(rl).all(|(a, b)| levels_equal(a, b)) {
+            ) if left_declaration == right_declaration => {
+                if left_levels.len() == right_levels.len()
+                    && left_levels
+                        .iter()
+                        .zip(right_levels)
+                        .all(|(left_level, right_level)| levels_equal(left_level, right_level))
+                {
                     continue;
                 }
                 return Ok(false);
             }
             _ => {
-                let lu = unfold_value_definition(arena, signature, l, retained, caller_retained);
-                let ru = unfold_value_definition(arena, signature, r, retained, caller_retained);
-                let Some(next_pair) = (match (lu, ru) {
-                    (Some((ld, lb)), Some((rd, rb))) => {
+                let left_unfolded = unfold_value_definition(
+                    arena,
+                    signature,
+                    current_left,
+                    retained,
+                    caller_retained,
+                );
+                let right_unfolded = unfold_value_definition(
+                    arena,
+                    signature,
+                    current_right,
+                    retained,
+                    caller_retained,
+                );
+                let Some(next_pair) = (match (left_unfolded, right_unfolded) {
+                    (Some((left_decl, left_body)), Some((right_decl, right_body))) => {
                         budget.consume()?;
-                        if ld >= rd {
-                            Some((lb, r))
+                        if left_decl >= right_decl {
+                            Some((left_body, current_right))
                         } else {
-                            Some((l, rb))
+                            Some((current_left, right_body))
                         }
                     }
-                    (Some((_, lb)), None) if can_align_with(arena, lb, r) => {
+                    (Some((_, left_body)), None)
+                        if can_align_with(arena, left_body, current_right) =>
+                    {
                         budget.consume()?;
-                        Some((lb, r))
+                        Some((left_body, current_right))
                     }
-                    (None, Some((_, rb))) if can_align_with(arena, rb, l) => {
+                    (None, Some((_, right_body)))
+                        if can_align_with(arena, right_body, current_left) =>
+                    {
                         budget.consume()?;
-                        Some((l, rb))
+                        Some((current_left, right_body))
                     }
                     _ => None,
                 }) else {
@@ -502,52 +530,69 @@ fn shared_unfoldable_spine(
 ) -> Option<(TermHandle, Vec<Terms>)> {
     // First walk heads without allocating; only build `Vec<Terms>` when both
     // spines share the same unfoldable constant head with equal levels.
-    let mut l = left;
-    let mut r = right;
+    let mut current_left = left;
+    let mut current_right = right;
     let mut depth = 0usize;
     loop {
-        match (arena.node(l), arena.node(r)) {
-            (Term::Apply { function: lf, .. }, Term::Apply { function: rf, .. }) => {
+        match (arena.node(current_left), arena.node(current_right)) {
+            (
+                Term::Apply {
+                    function: left_function,
+                    ..
+                },
+                Term::Apply {
+                    function: right_function,
+                    ..
+                },
+            ) => {
                 depth += 1;
-                l = *lf;
-                r = *rf;
+                current_left = *left_function;
+                current_right = *right_function;
             }
             (
                 Term::Constant {
-                    declaration: ld,
-                    levels: ll,
+                    declaration: left_declaration,
+                    levels: left_levels,
                 },
                 Term::Constant {
-                    declaration: rd,
-                    levels: rl,
+                    declaration: right_declaration,
+                    levels: right_levels,
                 },
-            ) if depth > 0 && ld == rd && !retained.retains(*ld, caller_retained) => {
-                if !(signature.get(*ld).is_some_and(|decl| decl.body.is_some())
-                    && ll.len() == rl.len()
-                    && ll.iter().zip(rl).all(|(a, b)| levels_equal(a, b)))
+            ) if depth > 0
+                && left_declaration == right_declaration
+                && !retained.retains(*left_declaration, caller_retained) =>
+            {
+                if !(signature
+                    .get(*left_declaration)
+                    .is_some_and(|decl| decl.body.is_some())
+                    && left_levels.len() == right_levels.len()
+                    && left_levels
+                        .iter()
+                        .zip(right_levels)
+                        .all(|(left_level, right_level)| levels_equal(left_level, right_level)))
                 {
                     return None;
                 }
-                let head_term = l;
+                let head_term = current_left;
                 let mut arguments = Vec::with_capacity(depth);
-                let (mut l, mut r) = (left, right);
+                let (mut walk_left, mut walk_right) = (left, right);
                 for _ in 0..depth {
                     let (
                         Term::Apply {
-                            function: lf,
-                            argument: la,
+                            function: left_function,
+                            argument: left_argument,
                         },
                         Term::Apply {
-                            function: rf,
-                            argument: ra,
+                            function: right_function,
+                            argument: right_argument,
                         },
-                    ) = (arena.node(l), arena.node(r))
+                    ) = (arena.node(walk_left), arena.node(walk_right))
                     else {
                         unreachable!()
                     };
-                    arguments.push(terms(*la, *ra));
-                    l = *lf;
-                    r = *rf;
+                    arguments.push(terms(*left_argument, *right_argument));
+                    walk_left = *left_function;
+                    walk_right = *right_function;
                 }
                 return Some((head_term, arguments));
             }
@@ -802,24 +847,24 @@ fn enter_heads(
         ),
         (
             &Term::CaseTwo {
-                motive: lm,
-                zero_branch: lz,
-                one_branch: lo,
-                scrutinee: ls,
+                motive: left_motive,
+                zero_branch: left_zero,
+                one_branch: left_one,
+                scrutinee: left_scrutinee,
             },
             &Term::CaseTwo {
-                motive: rm,
-                zero_branch: rz,
-                one_branch: ro,
-                scrutinee: rs,
+                motive: right_motive,
+                zero_branch: right_zero,
+                one_branch: right_one,
+                scrutinee: right_scrutinee,
             },
         ) => motives(
-            terms(lm, rm),
+            terms(left_motive, right_motive),
             Elimination::Two {
-                motive: lm,
-                zero: terms(lz, rz),
-                one: terms(lo, ro),
-                scrutinees: terms(ls, rs),
+                motive: left_motive,
+                zero: terms(left_zero, right_zero),
+                one: terms(left_one, right_one),
+                scrutinees: terms(left_scrutinee, right_scrutinee),
             },
             retained,
         ),

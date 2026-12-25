@@ -535,7 +535,9 @@ impl VisitedBlocks {
                 if (*mask & bit) != 0 {
                     let recorded = overrides
                         .iter()
-                        .find_map(|&(b, r)| (b == block).then_some(r))
+                        .find_map(|&(override_block, register)| {
+                            (override_block == block).then_some(register)
+                        })
                         .or(*common_vreg);
                     if recorded == Some(vreg) {
                         VisitState::AlreadyVisitedSameRegister
@@ -585,13 +587,16 @@ impl<'a> PendingBlocks<'a> {
     #[inline]
     fn push(&mut self, block: usize, pointer: &'a PhysicalOperandFootprint) {
         match self {
-            Self::Inline { buf, len } => {
+            Self::Inline {
+                buf: inline_entries,
+                len,
+            } => {
                 if *len < INLINE_PENDING_LIMIT {
-                    buf[*len] = Some((block, pointer));
+                    inline_entries[*len] = Some((block, pointer));
                     *len += 1;
                 } else {
                     let mut heap = Vec::with_capacity(INLINE_PENDING_LIMIT * 2);
-                    heap.extend(buf[..*len].iter().flatten().copied());
+                    heap.extend(inline_entries[..*len].iter().flatten().copied());
                     heap.push((block, pointer));
                     *self = Self::Heap(heap);
                 }
@@ -603,12 +608,15 @@ impl<'a> PendingBlocks<'a> {
     #[inline]
     fn pop(&mut self) -> Option<(usize, &'a PhysicalOperandFootprint)> {
         match self {
-            Self::Inline { buf, len } => {
+            Self::Inline {
+                buf: inline_entries,
+                len,
+            } => {
                 if *len == 0 {
                     None
                 } else {
                     *len -= 1;
-                    buf[*len].take()
+                    inline_entries[*len].take()
                 }
             }
             Self::Heap(heap) => heap.pop(),

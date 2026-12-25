@@ -71,10 +71,10 @@ impl State {
 
     fn join(&mut self, incoming: &Self) -> bool {
         let mut changed = false;
-        if let ControlState::Arbitrary(op) = incoming.control
+        if let ControlState::Arbitrary(operation) = incoming.control
             && self.control == ControlState::Canonical
         {
-            self.control = ControlState::Arbitrary(op);
+            self.control = ControlState::Arbitrary(operation);
             changed = true;
         }
         if !self.canonical_images.is_empty() {
@@ -132,7 +132,8 @@ fn descriptor_place_is_immutable(
             return false;
         }
         for (used, access) in operation.kind.storage_uses() {
-            let pure_read = access.is_some_and(|op| op.reads_and_writes() == (true, false));
+            let pure_read =
+                access.is_some_and(|access_mode| access_mode.reads_and_writes() == (true, false));
             if pure_read {
                 continue;
             }
@@ -479,9 +480,9 @@ fn is_exclusive_root(machine: &TerminalMachine, place: PlaceId) -> bool {
         .or_else(|| machine.structural_places.iter().find(|row| row.id == place));
     row.is_some_and(|row| match row.kind {
         StructuralPlaceKind::OperationResult { producer, .. } => {
-            machine.operation(producer).is_some_and(|op| {
+            machine.operation(producer).is_some_and(|producer_op| {
                 matches!(
-                    op.kind,
+                    producer_op.kind,
                     OperationKind::EstablishStructuralLocal {}
                         | OperationKind::EstablishZeroedStructural {}
                         | OperationKind::EstablishRecord { .. }
@@ -544,7 +545,8 @@ fn invalidated_roots(machine: &TerminalMachine, operation: &Operation, out: &mut
         out.push(resolve_root_place(machine, result.place));
     }
     for (used, access) in operation.kind.storage_uses() {
-        let pure_read = access.is_some_and(|op| op.reads_and_writes() == (true, false));
+        let pure_read =
+            access.is_some_and(|access_mode| access_mode.reads_and_writes() == (true, false));
         if pure_read {
             continue;
         }
@@ -651,9 +653,9 @@ impl FxStatePool {
 }
 
 fn validate_machine(machine: &TerminalMachine, pool: &mut FxStatePool) -> Checked<()> {
-    let has_fx_restore = machine.operations().any(|op| {
+    let has_fx_restore = machine.operations().any(|operation| {
         matches!(
-            op.kind,
+            operation.kind,
             OperationKind::FxState {
                 operation: FxStateOperation::Restore,
                 ..
@@ -688,13 +690,13 @@ fn validate_machine(machine: &TerminalMachine, pool: &mut FxStatePool) -> Checke
             return (slot < machine.blocks.len()).then_some(slot);
         }
         if !sorted_blocks.is_empty() {
-            let pos = sorted_blocks.partition_point(|&(bid, _)| bid < id);
+            let position = sorted_blocks.partition_point(|&(bid, _)| bid < id);
             return sorted_blocks
-                .get(pos)
+                .get(position)
                 .filter(|&&(bid, _)| bid == id)
-                .map(|&(_, idx)| idx);
+                .map(|&(_, block_index)| block_index);
         }
-        machine.blocks.iter().position(|b| b.id == id)
+        machine.blocks.iter().position(|block| block.id == id)
     };
     let Some(entry_idx) = block_index(machine.entry) else {
         return Ok(());
@@ -704,11 +706,11 @@ fn validate_machine(machine: &TerminalMachine, pool: &mut FxStatePool) -> Checke
     pool.alloc_entry_slot(entry_idx);
     pool.push_worklist(entry_idx);
 
-    while let Some(idx) = pool.pop_worklist() {
-        if !pool.load_working(idx) {
+    while let Some(current_block_index) = pool.pop_worklist() {
+        if !pool.load_working(current_block_index) {
             continue;
         }
-        let block = &machine.blocks[idx];
+        let block = &machine.blocks[current_block_index];
         let mut halted = false;
         for operation in &block.operations {
             match &operation.kind {

@@ -314,7 +314,7 @@ pub(crate) fn plan_call(
         let (input_array, input_pointer) = input_table.ok_or(Error::IncompatiblePlan)?;
         let offset = u32::try_from(ordinal)
             .ok()
-            .and_then(|n| n.checked_mul(8))
+            .and_then(|ordinal_u32| ordinal_u32.checked_mul(8))
             .ok_or(Error::FrameOverflow)?;
         encoding.memory(&mut bytes, address_scratch, input_array, 8, true)?;
         encoding.pointer_memory(&mut bytes, offset, 8, true)?;

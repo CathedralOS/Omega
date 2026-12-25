@@ -306,12 +306,12 @@ impl Facts<'_> {
                 for &store_idx in &stores[..usize::from(width) - 1] {
                     if (!rows[store_idx].provenance.work.is_empty()
                         || rows[store_idx].provenance.has_any_obligations())
-                        && (store_idx + 1..last_idx).any(|k| {
-                            !stores[..usize::from(width)].contains(&k)
-                                && (!rows[k].provenance.work.is_empty()
-                                    || rows[k].provenance.has_any_obligations()
-                                    || rows[k].kind.is_call_or_barrier()
-                                    || rows[k].kind.effect().may_trap)
+                        && (store_idx + 1..last_idx).any(|between_index| {
+                            !stores[..usize::from(width)].contains(&between_index)
+                                && (!rows[between_index].provenance.work.is_empty()
+                                    || rows[between_index].provenance.has_any_obligations()
+                                    || rows[between_index].kind.is_call_or_barrier()
+                                    || rows[between_index].kind.effect().may_trap)
                         })
                     {
                         return None;
@@ -390,7 +390,7 @@ pub(super) fn fuse(
     let mut next_vreg_id = function
         .virtual_registers
         .iter()
-        .map(|v| v.id.0)
+        .map(|virtual_register| virtual_register.id.0)
         .max()
         .map_or(0, |max_id| max_id.saturating_add(1));
     let mut remap = selected_instructions::scratch::StampMap::new();

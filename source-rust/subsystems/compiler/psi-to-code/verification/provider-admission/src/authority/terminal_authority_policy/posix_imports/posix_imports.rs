@@ -66,9 +66,9 @@ fn verify_calls(
                 .into_iter()
                 .flat_map(|block| block.boundary_invocations())
                 .filter(|call| call.boundary == declaration.id);
-            let selected = block.operations.iter().filter_map(|op| {
-                let (site, args) = selected_call(op, declaration.id)?;
-                Some((site, args, op.invocation_arguments()))
+            let selected = block.operations.iter().filter_map(|operation| {
+                let (site, args) = selected_call(operation, declaration.id)?;
+                Some((site, args, operation.invocation_arguments()))
             });
             for (site, args, structures) in selected {
                 let call = original.next()?;
@@ -165,7 +165,7 @@ pub(crate) fn classify_checked_calls(
         }
         if let Some(checked) = settlements
             .iter()
-            .find(|s| s.boundary == leaf.boundary)
+            .find(|settlement| settlement.boundary == leaf.boundary)
             .and_then(|settlement| {
                 checked_mechanism(contract, artifact, plan, leaf.boundary, raw, settlement)
             })

@@ -97,7 +97,7 @@ impl WasmImportPlan {
                 .cmp(module.as_ref())
                 .then_with(|| existing.name.as_ref().cmp(name.as_ref()))
         }) {
-            Ok(pos) => self.by_module_name[pos],
+            Ok(position) => self.by_module_name[position],
             Err(insert_at) => {
                 let type_idx = intern_type_ref(types, &sig);
                 let fidx = self.imports.len() as u32;
@@ -132,7 +132,7 @@ impl WasmImportPlan {
     pub fn get_by_boundary(&self, boundary: BoundaryMachineId) -> Option<&AdmittedWasmImport> {
         self.by_boundary
             .get(&boundary)
-            .map(|&idx| &self.entries[idx])
+            .map(|&entry_index| &self.entries[entry_index])
     }
 
     pub fn proc_exit_func(&self) -> Option<u32> {
@@ -151,22 +151,22 @@ impl WasmImportPlan {
 }
 
 pub fn intern_type_vec(types: &mut Vec<FuncType>, sig: FuncType) -> u32 {
-    if let Some(pos) = types.iter().position(|t| t == &sig) {
-        pos as u32
+    if let Some(position) = types.iter().position(|existing| existing == &sig) {
+        position as u32
     } else {
-        let pos = types.len() as u32;
+        let position = types.len() as u32;
         types.push(sig);
-        pos
+        position
     }
 }
 
 pub fn intern_type_ref(types: &mut Vec<FuncType>, sig: &FuncType) -> u32 {
-    if let Some(pos) = types.iter().position(|t| t == sig) {
-        pos as u32
+    if let Some(position) = types.iter().position(|existing| existing == sig) {
+        position as u32
     } else {
-        let pos = types.len() as u32;
+        let position = types.len() as u32;
         types.push(sig.clone());
-        pos
+        position
     }
 }
 

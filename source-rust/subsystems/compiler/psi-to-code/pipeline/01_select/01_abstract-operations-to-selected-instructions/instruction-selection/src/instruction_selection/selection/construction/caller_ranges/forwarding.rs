@@ -256,29 +256,30 @@ mod tests {
     #[test]
     fn forwarding_waits_for_every_input_in_reverse_order() {
         let mut graph = Forwarding::default();
-        let (a, b, c, d) = (parameter(1), parameter(2), parameter(3), parameter(4));
+        let (first, second, third, fourth) =
+            (parameter(1), parameter(2), parameter(3), parameter(4));
         let wide = ValueRange { min: 256, max: 256 };
         graph.record(
-            d,
+            fourth,
             WORD,
             2,
-            [arg(1, Some(c), WORD), arg(2, None, wide)].into_iter(),
+            [arg(1, Some(third), WORD), arg(2, None, wide)].into_iter(),
         );
         graph.record(
-            c,
+            third,
             WORD,
             2,
-            [arg(1, Some(a), WORD), arg(2, Some(b), WORD)].into_iter(),
+            [arg(1, Some(first), WORD), arg(2, Some(second), WORD)].into_iter(),
         );
-        graph.record(b, WORD, 1, [arg(1, Some(a), WORD)].into_iter());
-        graph.record(a, WORD, 1, [arg(1, None, BYTE)].into_iter());
+        graph.record(second, WORD, 1, [arg(1, Some(first), WORD)].into_iter());
+        graph.record(first, WORD, 1, [arg(1, None, BYTE)].into_iter());
         assert_eq!(
             graph.resolve(),
             vec![
-                (a, BYTE),
-                (b, BYTE),
-                (c, BYTE),
-                (d, ValueRange { min: 0, max: 256 })
+                (first, BYTE),
+                (second, BYTE),
+                (third, BYTE),
+                (fourth, ValueRange { min: 0, max: 256 })
             ]
         );
     }
@@ -354,7 +355,8 @@ mod tests {
         for copies in 0..512_u16 {
             let sends = |from: usize, to: usize| copies & (1 << (from * 3 + to)) != 0;
             for initial in 1..8_u8 {
-                let mut reachable: [u8; 3] = std::array::from_fn(|i| initial & (1 << i));
+                let mut reachable: [u8; 3] =
+                    std::array::from_fn(|bit_index| initial & (1 << bit_index));
                 for _ in 0..3 {
                     let prior = reachable;
                     for (to, set) in reachable.iter_mut().enumerate() {
@@ -404,34 +406,34 @@ mod tests {
 
     #[test]
     fn a_missing_base_case_or_recursive_call_blocks_loop_inference() {
-        let (a, b, c) = (block_parameter(0), block_parameter(1), block_parameter(2));
+        let (first, second, third) = (block_parameter(0), block_parameter(1), block_parameter(2));
         let callee = parameter(2);
         let mut graph = Forwarding::default();
-        graph.record(a, WORD, 1, [arg(1, Some(b), WORD)].into_iter());
-        graph.record(b, WORD, 1, [arg(1, Some(a), WORD)].into_iter());
+        graph.record(first, WORD, 1, [arg(1, Some(second), WORD)].into_iter());
+        graph.record(second, WORD, 1, [arg(1, Some(first), WORD)].into_iter());
         // A later cycle with an independent seed cannot ignore a predecessor
         // which has no base case of its own.
         graph.record(
-            c,
+            third,
             WORD,
             3,
             [
-                arg(1, Some(b), WORD),
-                arg(2, Some(c), WORD),
+                arg(1, Some(second), WORD),
+                arg(2, Some(third), WORD),
                 arg(3, None, BYTE),
             ]
             .into_iter(),
         );
-        graph.record(callee, WORD, 1, [arg(1, Some(c), WORD)].into_iter());
+        graph.record(callee, WORD, 1, [arg(1, Some(third), WORD)].into_iter());
         assert!(graph.resolve().is_empty());
 
         let mut graph = Forwarding::default();
-        graph.record(a, WORD, 1, [arg(1, Some(callee), WORD)].into_iter());
+        graph.record(first, WORD, 1, [arg(1, Some(callee), WORD)].into_iter());
         graph.record(
             callee,
             WORD,
             2,
-            [arg(1, None, BYTE), arg(2, Some(a), WORD)].into_iter(),
+            [arg(1, None, BYTE), arg(2, Some(first), WORD)].into_iter(),
         );
         assert!(graph.resolve().is_empty());
     }
@@ -439,34 +441,50 @@ mod tests {
     #[test]
     fn circular_or_missing_proofs_cannot_bound_a_word() {
         let mut graph = Forwarding::default();
-        let (a, b, c, d) = (parameter(1), parameter(2), parameter(3), parameter(4));
+        let (first, second, third, fourth) =
+            (parameter(1), parameter(2), parameter(3), parameter(4));
         graph.record(
-            a,
+            first,
             WORD,
             2,
-            [arg(1, Some(b), WORD), arg(2, None, BYTE)].into_iter(),
+            [arg(1, Some(second), WORD), arg(2, None, BYTE)].into_iter(),
         );
-        graph.record(b, WORD, 1, [arg(1, Some(a), WORD)].into_iter());
-        graph.record(c, WORD, 2, [arg(1, Some(b), WORD), None].into_iter());
-        graph.record(d, WORD, 1, [arg(1, Some(c), WORD)].into_iter());
+        graph.record(second, WORD, 1, [arg(1, Some(first), WORD)].into_iter());
+        graph.record(
+            third,
+            WORD,
+            2,
+            [arg(1, Some(second), WORD), None].into_iter(),
+        );
+        graph.record(fourth, WORD, 1, [arg(1, Some(third), WORD)].into_iter());
         assert!(graph.resolve().is_empty());
     }
 
     #[test]
     fn a_different_slot_or_value_cannot_borrow_a_bound() {
         let mut graph = Forwarding::default();
-        let (a, b, c) = (parameter(1), parameter(2), parameter(3));
-        graph.record(a, WORD, 1, [arg(1, None, BYTE)].into_iter());
+        let (first, second, third) = (parameter(1), parameter(2), parameter(3));
+        graph.record(first, WORD, 1, [arg(1, None, BYTE)].into_iter());
         let other_slot = Parameter {
             definition: ValueDefinitionSite::FunctionParameter(1),
-            ..a
+            ..first
         };
         let other_value = Parameter {
             value: ValueId::new(2).unwrap(),
-            ..a
+            ..first
         };
-        graph.record(b, WORD, 1, [arg(1, Some(other_slot), WORD)].into_iter());
-        graph.record(c, WORD, 1, [arg(1, Some(other_value), WORD)].into_iter());
-        assert_eq!(graph.resolve(), vec![(a, BYTE)]);
+        graph.record(
+            second,
+            WORD,
+            1,
+            [arg(1, Some(other_slot), WORD)].into_iter(),
+        );
+        graph.record(
+            third,
+            WORD,
+            1,
+            [arg(1, Some(other_value), WORD)].into_iter(),
+        );
+        assert_eq!(graph.resolve(), vec![(first, BYTE)]);
     }
 }

@@ -101,8 +101,14 @@ impl Denotation {
             None
         } else {
             let (goal_lower, goal_lit) = match goal {
-                Proposition::LessOrEqual(l, r) if r == &witness.target => (true, l),
-                Proposition::LessOrEqual(l, r) if l == &witness.target => (false, r),
+                Proposition::LessOrEqual(left_term, right_term)
+                    if right_term == &witness.target =>
+                {
+                    (true, left_term)
+                }
+                Proposition::LessOrEqual(left_term, right_term) if left_term == &witness.target => {
+                    (false, right_term)
+                }
                 Proposition::Truth
                 | Proposition::Falsehood
                 | Proposition::Atom(_)
@@ -186,58 +192,67 @@ impl Denotation {
                 rest_ev
             };
             match part {
-                Proposition::LessOrEqual(l, r) if r == &witness.root => {
-                    let Some((ty, v)) = l.integer_big() else {
+                Proposition::LessOrEqual(left_term, right_term) if right_term == &witness.root => {
+                    let Some((ty, raw_value)) = left_term.integer_big() else {
                         return Ok(None);
                     };
                     if ty != value_type || val_bound.is_some() {
                         return Ok(None);
                     }
-                    let lt = self.fixed_scalar_term(l)?;
-                    val_bound = Some((true, v, lt, ev));
+                    let lt = self.fixed_scalar_term(left_term)?;
+                    val_bound = Some((true, raw_value, lt, ev));
                 }
-                Proposition::LessOrEqual(l, r) if l == &witness.root => {
-                    let Some((ty, v)) = r.integer_big() else {
+                Proposition::LessOrEqual(left_term, right_term) if left_term == &witness.root => {
+                    let Some((ty, raw_value)) = right_term.integer_big() else {
                         return Ok(None);
                     };
                     if ty != value_type || val_bound.is_some() {
                         return Ok(None);
                     }
-                    let rt = self.fixed_scalar_term(r)?;
-                    val_bound = Some((false, v, rt, ev));
+                    let rt = self.fixed_scalar_term(right_term)?;
+                    val_bound = Some((false, raw_value, rt, ev));
                 }
-                Proposition::Equal(l, r) if l == count || r == count => {
-                    let lit = if l == count { r } else { l };
-                    let Some((ty, v)) = lit.integer_big() else {
+                Proposition::Equal(left_term, right_term)
+                    if left_term == count || right_term == count =>
+                {
+                    let lit = if left_term == count {
+                        right_term
+                    } else {
+                        left_term
+                    };
+                    let Some((ty, raw_value)) = lit.integer_big() else {
                         return Ok(None);
                     };
                     if ty != count_type || exact_count.is_some() {
                         return Ok(None);
                     }
                     let lt = self.fixed_scalar_term(lit)?;
-                    exact_count = Some((v, lt, part, ev));
+                    exact_count = Some((raw_value, lt, part, ev));
                 }
-                Proposition::LessOrEqual(l, r) if r == count => {
-                    let Some((ty, v)) = l.integer_big() else {
+                Proposition::LessOrEqual(left_term, right_term) if right_term == count => {
+                    let Some((ty, raw_value)) = left_term.integer_big() else {
                         return Ok(None);
                     };
-                    if ty != count_type || v.is_negative() {
+                    if ty != count_type || raw_value.is_negative() {
                         return Ok(None);
                     }
-                    if !count_lo.as_ref().is_some_and(|(prior, _, _)| *prior >= v) {
-                        let lt = self.fixed_scalar_term(l)?;
-                        count_lo = Some((v, lt, ev));
+                    if !count_lo
+                        .as_ref()
+                        .is_some_and(|(prior, _, _)| *prior >= raw_value)
+                    {
+                        let lt = self.fixed_scalar_term(left_term)?;
+                        count_lo = Some((raw_value, lt, ev));
                     }
                 }
-                Proposition::LessOrEqual(l, r) if l == count => {
-                    let Some((ty, v)) = r.integer_big() else {
+                Proposition::LessOrEqual(left_term, right_term) if left_term == count => {
+                    let Some((ty, raw_value)) = right_term.integer_big() else {
                         return Ok(None);
                     };
                     if ty != count_type || count_hi.is_some() {
                         return Ok(None);
                     }
-                    let rt = self.fixed_scalar_term(r)?;
-                    count_hi = Some((v, rt, ev));
+                    let rt = self.fixed_scalar_term(right_term)?;
+                    count_hi = Some((raw_value, rt, ev));
                 }
                 Proposition::Truth
                 | Proposition::Falsehood
@@ -299,11 +314,11 @@ impl Denotation {
             };
             let refl = self.le_refl(count_t)?;
             (c_u32, refl, c_u32, refl)
-        } else if let Some((val, lit_t, eq_prop, eq_ev)) = exact_count {
+        } else if let Some((count_value, lit_t, eq_prop, eq_ev)) = exact_count {
             if count_hi.is_some() {
                 return Ok(None);
             }
-            let Some(c_u64) = val.to_u64() else {
+            let Some(c_u64) = count_value.to_u64() else {
                 return Ok(None);
             };
             let Ok(c_u32) = u32::try_from(c_u64) else {
@@ -324,25 +339,25 @@ impl Denotation {
                 .apply_arguments(eq_to_le, &[count_t, lit_t, eq_cl]);
             (c_u32, le1, c_u32, le2)
         } else {
-            let (lo_v, lo_ev) = if let Some((v, _, ev)) = count_lo {
-                (v, ev)
+            let (lo_v, lo_ev) = if let Some((raw_value, _, ev)) = count_lo {
+                (raw_value, ev)
             } else if count_type.sign() == IntegerSign::Unsigned {
                 let (ep, ev) = self.carrier_bound(count, true, &count_type)?;
-                let Some((_, v)) = ep.integer_big() else {
+                let Some((_, raw_value)) = ep.integer_big() else {
                     return Ok(None);
                 };
-                (v, ev)
+                (raw_value, ev)
             } else {
                 return Ok(None);
             };
-            let (hi_v, hi_ev) = if let Some((v, _, ev)) = count_hi {
-                (v, ev)
+            let (hi_v, hi_ev) = if let Some((raw_value, _, ev)) = count_hi {
+                (raw_value, ev)
             } else {
                 let (ep, ev) = self.carrier_bound(count, false, &count_type)?;
-                let Some((_, v)) = ep.integer_big() else {
+                let Some((_, raw_value)) = ep.integer_big() else {
                     return Ok(None);
                 };
-                (v, ev)
+                (raw_value, ev)
             };
             let (Some(lo_u64), Some(hi_u64)) = (lo_v.to_u64(), hi_v.to_u64()) else {
                 return Ok(None);
@@ -418,12 +433,16 @@ impl Denotation {
         if left_shift {
             // Goal is `IntegerMathLessOrEqual(lit, shifted)` or `IntegerMathLessOrEqual(shifted, lit)`.
             let (goal_lower, goal_lit_t, goal_shift_t) = match goal {
-                Proposition::IntegerMathLessOrEqual(l, r) if root_is_lower => {
-                    (true, self.math_term(l)?, self.math_term(r)?)
-                }
-                Proposition::IntegerMathLessOrEqual(l, r) if !root_is_lower => {
-                    (false, self.math_term(r)?, self.math_term(l)?)
-                }
+                Proposition::IntegerMathLessOrEqual(left_term, right_term) if root_is_lower => (
+                    true,
+                    self.math_term(left_term)?,
+                    self.math_term(right_term)?,
+                ),
+                Proposition::IntegerMathLessOrEqual(left_term, right_term) if !root_is_lower => (
+                    false,
+                    self.math_term(right_term)?,
+                    self.math_term(left_term)?,
+                ),
                 Proposition::Truth
                 | Proposition::Falsehood
                 | Proposition::Atom(_)
@@ -777,35 +796,45 @@ impl Denotation {
         let (lower, g_val, g_t, goal_prod_t) = match goal {
             Proposition::IntegerMathLessOrEqual(lhs, rhs) if policy == MulPolicy::Exact => {
                 if matches!(rhs, IntegerMathTerm::Multiply(..))
-                    && let Some(val) = eval_closed_math(lhs)?
+                    && let Some(literal_value) = eval_closed_math(lhs)?
                 {
-                    (true, val, self.math_term(lhs)?, self.math_term(rhs)?)
+                    (
+                        true,
+                        literal_value,
+                        self.math_term(lhs)?,
+                        self.math_term(rhs)?,
+                    )
                 } else if matches!(lhs, IntegerMathTerm::Multiply(..))
-                    && let Some(val) = eval_closed_math(rhs)?
+                    && let Some(literal_value) = eval_closed_math(rhs)?
                 {
-                    (false, val, self.math_term(rhs)?, self.math_term(lhs)?)
+                    (
+                        false,
+                        literal_value,
+                        self.math_term(rhs)?,
+                        self.math_term(lhs)?,
+                    )
                 } else {
                     return Ok(None);
                 }
             }
             Proposition::LessOrEqual(lhs, rhs) => {
                 if rhs == &witness.target
-                    && let Some((ty, val)) = lhs.integer_big()
+                    && let Some((ty, literal_value)) = lhs.integer_big()
                     && ty == *scalar_type
                 {
                     (
                         true,
-                        val,
+                        literal_value,
                         self.fixed_scalar_term(lhs)?,
                         self.fixed_scalar_term(rhs)?,
                     )
                 } else if lhs == &witness.target
-                    && let Some((ty, val)) = rhs.integer_big()
+                    && let Some((ty, literal_value)) = rhs.integer_big()
                     && ty == *scalar_type
                 {
                     (
                         false,
-                        val,
+                        literal_value,
                         self.fixed_scalar_term(rhs)?,
                         self.fixed_scalar_term(lhs)?,
                     )
@@ -887,11 +916,12 @@ impl Denotation {
             let max_val = pvs.iter().max().expect("four product corners").clone();
             // Reject out-of-range or mismatched wrapping goals before proving
             // the four corner products (which can involve wide carrier bounds).
-            let (Some(lo), Some(hi)) = (scalar_type.minimum_big(), scalar_type.maximum_big())
+            let (Some(min_bound), Some(max_bound)) =
+                (scalar_type.minimum_big(), scalar_type.maximum_big())
             else {
                 return Ok(None);
             };
-            if min_val < lo || max_val > hi {
+            if min_val < min_bound || max_val > max_bound {
                 return Ok(None);
             }
             if (lower && min_val != g_val) || (!lower && max_val != g_val) {
@@ -1009,28 +1039,33 @@ impl Denotation {
             }
             .expect("four product corners")
             .clone();
-            let (Some(lo), Some(hi)) = (scalar_type.minimum_big(), scalar_type.maximum_big())
+            let (Some(min_bound), Some(max_bound)) =
+                (scalar_type.minimum_big(), scalar_type.maximum_big())
             else {
                 return Ok(None);
             };
-            let clamped = if ep < lo {
-                &lo
-            } else if ep > hi {
-                &hi
+            let clamped = if ep < min_bound {
+                &min_bound
+            } else if ep > max_bound {
+                &max_bound
             } else {
                 &ep
             };
             if clamped != &g_val {
                 return Ok(None);
             }
-            let lo_t = self.math_literal(lo.clone())?;
-            let hi_t = self.math_literal(hi.clone())?;
+            let lo_t = self.math_literal(min_bound.clone())?;
+            let hi_t = self.math_literal(max_bound.clone())?;
             let clamped_prod = self.clamp_range_term(lo_t, hi_t, prod)?;
             if !self.arena.structurally_equal(goal_prod_t, clamped_prod) {
                 return Ok(None);
             }
             let ep_t = self.math_literal(ep.clone())?;
-            (ep, ep_t, Some((lo, hi, lo_t, hi_t, clamped_prod)))
+            (
+                ep,
+                ep_t,
+                Some((min_bound, max_bound, lo_t, hi_t, clamped_prod)),
+            )
         } else {
             if !self.arena.structurally_equal(goal_prod_t, prod) {
                 return Ok(None);
@@ -1097,7 +1132,7 @@ impl Denotation {
                 corner_evs[3],
             ],
         );
-        let Some((lo, hi, lo_t, hi_t, clamped_prod)) = sat_bounds else {
+        let Some((min_bound, max_bound, lo_t, hi_t, clamped_prod)) = sat_bounds else {
             return Ok(Some(raw_ev));
         };
         let (_, _, clamp) = self.integer_clamp_laws()?;
@@ -1111,7 +1146,7 @@ impl Denotation {
                 .apply_arguments(mono, &[lo_t, hi_t, prod, raw_t, raw_ev])
         };
         let Some((clamped_val, clamped_t, eq_clamp)) =
-            self.clamp_range_numeral_eq(&lo, &hi, &raw_val)?
+            self.clamp_range_numeral_eq(&min_bound, &max_bound, &raw_val)?
         else {
             return Ok(None);
         };
@@ -1301,15 +1336,15 @@ impl Denotation {
         else {
             return Ok(None);
         };
-        let a = self.fixed_scalar_term(left)?;
-        let b = self.fixed_scalar_term(right)?;
+        let left_term = self.fixed_scalar_term(left)?;
+        let right_term = self.fixed_scalar_term(right)?;
         let c_t = self.fixed_scalar_term(g_lit)?;
         let Some(quot_ord) = self.direct_quotient_core_bound(
             lower,
             &c_val,
             c_t,
-            a,
-            b,
+            left_term,
+            right_term,
             (&left_lo, left_lo_t, left_lo_ev),
             (&left_hi, left_hi_t, left_hi_ev),
             (&right_lo, right_lo_t, right_lo_ev),
@@ -1321,22 +1356,23 @@ impl Denotation {
         match kind {
             QuotKind::Exact => Ok(Some(quot_ord)),
             QuotKind::SignedWrap => {
-                let (Some(lo), Some(hi)) = (scalar_type.minimum_big(), scalar_type.maximum_big())
+                let (Some(min_bound), Some(max_bound)) =
+                    (scalar_type.minimum_big(), scalar_type.maximum_big())
                 else {
                     return Ok(None);
                 };
                 let (core, _, wrap_laws) = self.integer_wrap_laws()?;
                 let int = self.constant(core.int);
-                let lo_t = self.math_literal(lo.clone())?;
-                let hi_t = self.math_literal(hi.clone())?;
-                let modulus = hi.sub(&lo).add(&BigInt::from(1u64));
+                let lo_t = self.math_literal(min_bound.clone())?;
+                let hi_t = self.math_literal(max_bound.clone())?;
+                let modulus = max_bound.sub(&min_bound).add(&BigInt::from(1u64));
                 let mod_t = self.math_literal(modulus.clone())?;
                 let Some(lo_le_q) = self.direct_quotient_core_bound(
                     true,
-                    &lo,
+                    &min_bound,
                     lo_t,
-                    a,
-                    b,
+                    left_term,
+                    right_term,
                     (&left_lo, left_lo_t, left_lo_ev),
                     (&left_hi, left_hi_t, left_hi_ev),
                     (&right_lo, right_lo_t, right_lo_ev),
@@ -1347,10 +1383,10 @@ impl Denotation {
                 };
                 let Some(q_le_hi) = self.direct_quotient_core_bound(
                     false,
-                    &hi,
+                    &max_bound,
                     hi_t,
-                    a,
-                    b,
+                    left_term,
+                    right_term,
                     (&left_lo, left_lo_t, left_lo_ev),
                     (&left_hi, left_hi_t, left_hi_ev),
                     (&right_lo, right_lo_t, right_lo_ev),
@@ -1359,13 +1395,13 @@ impl Denotation {
                 else {
                     return Ok(None);
                 };
-                let quot_t = self.int_quot_terms(a, b)?;
-                let lom_val = lo.add(&modulus);
+                let quot_t = self.int_quot_terms(left_term, right_term)?;
+                let lom_val = min_bound.add(&modulus);
                 let lom_lit_t = self.math_literal(lom_val.clone())?;
                 let lom_expr_t = self.binary_terms(BinaryOp::Add, lo_t, mod_t)?;
-                let lom_eq = self.rem_eval_add_big(&lo, &modulus)?;
+                let lom_eq = self.rem_eval_add_big(&min_bound, &modulus)?;
                 let sym_lom = self.symmetry(int, lom_expr_t, lom_lit_t, lom_eq);
-                let Some(hi_lt_lom_lit) = self.big_lt_numeral(&hi, &lom_val)? else {
+                let Some(hi_lt_lom_lit) = self.big_lt_numeral(&max_bound, &lom_val)? else {
                     return Ok(None);
                 };
                 let hi_lt_lom = self.ord_subst(
@@ -1389,14 +1425,15 @@ impl Denotation {
                     .map(Some)
             }
             QuotKind::SignedSat => {
-                let (Some(lo), Some(hi)) = (scalar_type.minimum_big(), scalar_type.maximum_big())
+                let (Some(min_bound), Some(max_bound)) =
+                    (scalar_type.minimum_big(), scalar_type.maximum_big())
                 else {
                     return Ok(None);
                 };
                 let (_, _, clamp_laws) = self.integer_clamp_laws()?;
-                let lo_t = self.math_literal(lo.clone())?;
-                let hi_t = self.math_literal(hi.clone())?;
-                let quot_t = self.int_quot_terms(a, b)?;
+                let lo_t = self.math_literal(min_bound.clone())?;
+                let hi_t = self.math_literal(max_bound.clone())?;
+                let quot_t = self.int_quot_terms(left_term, right_term)?;
                 let mono_clamp = self.constant(clamp_laws.int_clamp_range_mono);
                 let clamped_ord = if lower {
                     self.arena
@@ -1406,7 +1443,7 @@ impl Denotation {
                         .apply_arguments(mono_clamp, &[lo_t, hi_t, quot_t, c_t, quot_ord])
                 };
                 let Some((clamped_val, clamped_t, clamped_eq)) =
-                    self.clamp_range_numeral_eq(&lo, &hi, &c_val)?
+                    self.clamp_range_numeral_eq(&min_bound, &max_bound, &c_val)?
                 else {
                     return Ok(None);
                 };
@@ -1930,9 +1967,9 @@ impl Denotation {
                 let add_fn = self.constant(core.int_add);
                 if *a > b_abs {
                     // a = d + b_abs => a + (-b_abs) = (d + b_abs) - b_abs = d
-                    let d = a.sub(&b_abs);
+                    let difference = a.sub(&b_abs);
                     let (d_app, b_app, a_s, eq_db) =
-                        self.rem_eval_add_applied_big_inner(&d, &b_abs)?;
+                        self.rem_eval_add_applied_big_inner(&difference, &b_abs)?;
                     let b_s = self.app(neg_fn, b_app);
                     let db = self.binary_terms(BinaryOp::Add, d_app, b_app)?;
                     let sym_db = self.symmetry(int, db, a_s, eq_db);
@@ -1959,8 +1996,9 @@ impl Denotation {
                 } else {
                     // b_abs = a + d => a + (-b_abs) = a + ((-a) + (-d)) = (a + (-a)) + (-d) = 0 + (-d) = -d
                     let zero = self.constant(core.int_zero);
-                    let d = b_abs.sub(a);
-                    let (a_s, d_app, b_app, eq_ad) = self.rem_eval_add_applied_big_inner(a, &d)?;
+                    let difference = b_abs.sub(a);
+                    let (a_s, d_app, b_app, eq_ad) =
+                        self.rem_eval_add_applied_big_inner(a, &difference)?;
                     let b_s = self.app(neg_fn, b_app);
                     let ad = self.binary_terms(BinaryOp::Add, a_s, d_app)?;
                     let sym_ad = self.symmetry(int, ad, b_app, eq_ad);
@@ -2185,7 +2223,7 @@ impl Denotation {
         extra_evidences: &[(&Proposition, TermHandle)],
         current_bound: Option<(bool, bool, &BigInt, TermHandle)>,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
-        let (Some(lo), Some(hi)) = (ity.minimum_big(), ity.maximum_big()) else {
+        let (Some(min_bound), Some(max_bound)) = (ity.minimum_big(), ity.maximum_big()) else {
             return Ok(None);
         };
         let delta = if is_sub {
@@ -2198,20 +2236,20 @@ impl Denotation {
         // Find lower bound `op_lo_val <= op_t` with `op_lo_val + delta >= lo`.
         let op_lo = if !delta.is_negative() {
             let (_, ev) = self.carrier_bound(operand, true, &ity)?;
-            Some((lo.clone(), ev))
-        } else if let Some((v, ev)) = extra_evidences.iter().find_map(|(prop, ev)| {
-            let Proposition::LessOrEqual(l, r) = prop else {
+            Some((min_bound.clone(), ev))
+        } else if let Some((bound_value, ev)) = extra_evidences.iter().find_map(|(prop, ev)| {
+            let Proposition::LessOrEqual(left_term, right_term) = prop else {
                 return None;
             };
-            if r != operand {
+            if right_term != operand {
                 return None;
             }
-            let (ty, val) = l.integer_big()?;
-            (ty == ity && val.add(&delta) >= lo).then_some((val, *ev))
+            let (ty, literal_value) = left_term.integer_big()?;
+            (ty == ity && literal_value.add(&delta) >= min_bound).then_some((literal_value, *ev))
         }) {
-            Some((v, ev))
+            Some((bound_value, ev))
         } else if let Some((true, strict, cur_val, cur_ev)) = current_bound
-            && cur_val.add(&delta) >= lo
+            && cur_val.add(&delta) >= min_bound
         {
             let le_ev = if strict {
                 let op_t = self.fixed_scalar_term(operand)?;
@@ -2232,20 +2270,20 @@ impl Denotation {
         // Find upper bound `op_t <= op_hi_val` with `op_hi_val + delta <= hi`.
         let op_hi = if delta.is_negative() || delta.is_zero() {
             let (_, ev) = self.carrier_bound(operand, false, &ity)?;
-            Some((hi.clone(), ev))
-        } else if let Some((v, ev)) = extra_evidences.iter().find_map(|(prop, ev)| {
-            let Proposition::LessOrEqual(l, r) = prop else {
+            Some((max_bound.clone(), ev))
+        } else if let Some((bound_value, ev)) = extra_evidences.iter().find_map(|(prop, ev)| {
+            let Proposition::LessOrEqual(left_term, right_term) = prop else {
                 return None;
             };
-            if l != operand {
+            if left_term != operand {
                 return None;
             }
-            let (ty, val) = r.integer_big()?;
-            (ty == ity && val.add(&delta) <= hi).then_some((val, *ev))
+            let (ty, literal_value) = right_term.integer_big()?;
+            (ty == ity && literal_value.add(&delta) <= max_bound).then_some((literal_value, *ev))
         }) {
-            Some((v, ev))
+            Some((bound_value, ev))
         } else if let Some((false, strict, cur_val, cur_ev)) = current_bound
-            && cur_val.add(&delta) <= hi
+            && cur_val.add(&delta) <= max_bound
         {
             let le_ev = if strict {
                 let op_t = self.fixed_scalar_term(operand)?;

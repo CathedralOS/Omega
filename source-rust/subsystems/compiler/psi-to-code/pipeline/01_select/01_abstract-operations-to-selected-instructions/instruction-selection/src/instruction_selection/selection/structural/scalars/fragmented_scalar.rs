@@ -195,8 +195,8 @@ pub(crate) fn mask_low_bits_into(
         8 => Some(SelectedInstructionKind::ZeroExtendU8),
         16 => Some(SelectedInstructionKind::ZeroExtendU16),
         32 => Some(SelectedInstructionKind::ZeroExtendU32),
-        w if (1..=max_mask_width).contains(&w) => {
-            Some(SelectedInstructionKind::BitwiseAndI64Mask { width: w as u8 })
+        width if (1..=max_mask_width).contains(&width) => {
+            Some(SelectedInstructionKind::BitwiseAndI64Mask { width: width as u8 })
         }
         _ => None,
     };

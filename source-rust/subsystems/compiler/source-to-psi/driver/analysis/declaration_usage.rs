@@ -244,13 +244,13 @@ impl DeclarationUsageAdvisories {
 
                 item_spans.sort_unstable_by_key(|&(source_id, start, _)| (source_id.0, start));
                 let enclosing_item = |span: source_text::SourceSpan| -> Option<usize> {
-                    let pos = item_spans.partition_point(|&(source_id, start, _)| {
+                    let insert_position = item_spans.partition_point(|&(source_id, start, _)| {
                         (source_id.0, start) <= (span.source_id.0, span.span.start)
                     });
-                    if pos == 0 {
+                    if insert_position == 0 {
                         return None;
                     }
-                    let (owner_source, _, item_idx) = item_spans[pos - 1];
+                    let (owner_source, _, item_idx) = item_spans[insert_position - 1];
                     (owner_source == span.source_id).then_some(item_idx)
                 };
 

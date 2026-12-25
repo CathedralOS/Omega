@@ -132,8 +132,8 @@ impl TerminalExecution<'_> {
                 carrier_index,
             });
         }
-        if selectors.len() > 1 && !selectors.is_sorted_by_key(|s| s.call) {
-            selectors.sort_unstable_by_key(|s| s.call);
+        if selectors.len() > 1 && !selectors.is_sorted_by_key(|entry| entry.call) {
+            selectors.sort_unstable_by_key(|entry| entry.call);
         }
         if selectors
             .windows(2)
@@ -180,13 +180,14 @@ impl TerminalExecution<'_> {
         } else if last_index <= 1 {
             1
         } else {
-            1 + selectors[1..last_index]
-                .partition_point(|s| (s.call.caller, s.call.site, s.call.callee) < key)
+            1 + selectors[1..last_index].partition_point(|entry| {
+                (entry.call.caller, entry.call.site, entry.call.callee) < key
+            })
         };
         while let Some(selector) = self
             .call_observations
             .as_ref()
-            .and_then(|o| o.selectors.get(index))
+            .and_then(|state| state.selectors.get(index))
             .copied()
         {
             if (
@@ -241,9 +242,9 @@ impl TerminalExecution<'_> {
                         .types
                         .opaque_representations
                         .iter()
-                        .any(|r| {
-                            r.opaque == formal.structural_type
-                                || r.carrier == formal.structural_type
+                        .any(|entry| {
+                            entry.opaque == formal.structural_type
+                                || entry.carrier == formal.structural_type
                         })
                 {
                     return Err(unsupported());
@@ -283,19 +284,19 @@ impl TerminalExecution<'_> {
         };
         let cells = u64::try_from(fields)
             .ok()
-            .and_then(|n| n.checked_add(2))
+            .and_then(|count_value| count_value.checked_add(2))
             .ok_or_else(malformed)?;
         let bytes = (size_of::<ObservedTerminalCall>() + size_of::<EvaluationStorageLease>())
             .checked_add(size_of::<TerminalBoundaryStorageValue>())
-            .and_then(|n| {
+            .and_then(|count_value| {
                 fields
                     .checked_mul(
                         size_of::<TerminalBoundaryStorageValue>()
                             + 2 * size_of::<CanonicalStructuralPathSegment>(),
                     )
-                    .and_then(|fields| n.checked_add(fields))
+                    .and_then(|fields| count_value.checked_add(fields))
             })
-            .and_then(|n| u64::try_from(n).ok())
+            .and_then(|count_value| u64::try_from(count_value).ok())
             .ok_or_else(malformed)?;
         let account = self.account.as_ref().ok_or_else(unsupported)?;
         // The meter already charged the executed call. Retaining its arguments

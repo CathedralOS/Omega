@@ -499,11 +499,11 @@ mod tests {
             definition_site: ValueDefinitionSite::Node { block: b1, node },
             scalar_type: ClosedScalarType::Integer(ty),
         };
-        let row = |op, result, kind| LegalizedScalarInstruction {
-            operation: OperationId::new(op).unwrap(),
+        let row = |operation, result, kind| LegalizedScalarInstruction {
+            operation: OperationId::new(operation).unwrap(),
             effect: EffectLink {
-                input: op,
-                output: op + 1,
+                input: operation,
+                output: operation + 1,
             },
             result,
             ownership: Vec::new(),
@@ -715,8 +715,8 @@ mod tests {
             definition_site: ValueDefinitionSite::Node { block: b1, node },
             scalar_type: ClosedScalarType::Integer(u64_ty),
         };
-        let row = |op, result, kind| LegalizedScalarInstruction {
-            operation: OperationId::new(op).unwrap(),
+        let row = |operation, result, kind| LegalizedScalarInstruction {
+            operation: OperationId::new(operation).unwrap(),
             effect,
             result,
             ownership: Vec::new(),
@@ -870,8 +870,8 @@ mod tests {
                 node,
             },
         };
-        let row = |op, result, kind| LegalizedScalarInstruction {
-            operation: OperationId::new(op).unwrap(),
+        let row = |operation, result, kind| LegalizedScalarInstruction {
+            operation: OperationId::new(operation).unwrap(),
             result,
             kind,
             effect,

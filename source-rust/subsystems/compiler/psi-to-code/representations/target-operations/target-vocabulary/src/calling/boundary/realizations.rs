@@ -483,12 +483,17 @@ impl NormalizedForeignCallBinding {
                     },
                 )),
                 target::Architecture::Wasm32 | target::Architecture::Wasm64 => {
-                    let ptr = target.native_target().pointer_size as u32;
+                    let pointer_bytes = target.native_target().pointer_size as u32;
                     Some((
                         *table_operand as usize,
                         ValuePlacement {
-                            shape: ValueShape::integer(ptr, ptr as u16),
-                            locations: vec![ValueLocation::stack(0, 0, ptr, ptr as u16)],
+                            shape: ValueShape::integer(pointer_bytes, pointer_bytes as u16),
+                            locations: vec![ValueLocation::stack(
+                                0,
+                                0,
+                                pointer_bytes,
+                                pointer_bytes as u16,
+                            )],
                         },
                     ))
                 }

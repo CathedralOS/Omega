@@ -348,7 +348,7 @@ impl ProgramInstallation {
         let output = grant
             .image
             .run(worker, &arguments, files, timeout)
-            .map_err(|e| e.to_string())?;
+            .map_err(|error| error.to_string())?;
         if !output.outputs.is_empty() {
             match &grant.files {
                 Some(files) => files

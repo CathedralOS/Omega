@@ -388,7 +388,7 @@ impl<'a> DefaultRequirements<'a> {
                         && domain
                             .predicate
                             .as_ref()
-                            .is_some_and(|p| p.proposition == Proposition::Truth)
+                            .is_some_and(|predicate| predicate.proposition == Proposition::Truth)
                     {
                         continue;
                     }
@@ -448,7 +448,7 @@ impl<'a> DefaultRequirements<'a> {
                 .machine
                 .result
                 .structural()
-                .is_some_and(|r| r.place == *place)
+                .is_some_and(|result| result.place == *place)
             {
                 continue;
             }
@@ -496,7 +496,7 @@ impl<'a> DefaultRequirements<'a> {
                 .machine
                 .result
                 .structural()
-                .is_some_and(|r| r.place == *place)
+                .is_some_and(|result| result.place == *place)
             {
                 continue;
             }
@@ -739,7 +739,7 @@ impl<'a> DefaultRequirements<'a> {
                     let prefix = selected
                         .iter()
                         .enumerate()
-                        .take_while(|(i, index)| **index == *i as u64)
+                        .take_while(|(position, index)| **index == *position as u64)
                         .count();
                     let representative = prefix as u64;
                     for &index in &selected[..prefix] {

@@ -449,12 +449,12 @@ pub(crate) fn publish(
             Vec::with_capacity(active.len());
         let mut missing_positions: Vec<usize> = Vec::new();
         let mut missing_slots: Vec<usize> = Vec::new();
-        for (pos, &slot) in active.iter().enumerate() {
+        for (position, &slot) in active.iter().enumerate() {
             if let Some(plan) = saved_claims.get_mut(slot).and_then(Option::take) {
                 plans.push(Some(Ok(Some(plan))));
             } else {
                 plans.push(None);
-                missing_positions.push(pos);
+                missing_positions.push(position);
                 missing_slots.push(slot);
             }
         }
@@ -476,9 +476,9 @@ pub(crate) fn publish(
             };
             carried_out = returned_carried;
             dirty.clear();
-            for (pos, result) in missing_positions.into_iter().zip(computed) {
-                let machine_id = module.machines[active[pos]].id;
-                plans[pos] = Some(match result {
+            for (position, result) in missing_positions.into_iter().zip(computed) {
+                let machine_id = module.machines[active[position]].id;
+                plans[position] = Some(match result {
                     Ok(plan) => Ok(Some(plan)),
                     // Defer unavailable-storage ownership refusals to Stage 06 (`verdict/affine.rs`)
                     // so the sole checker emits the canonical source-mapped diagnostic rather than

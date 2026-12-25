@@ -541,10 +541,10 @@ impl SourceCompletionAccounting {
         } else if !other.constant_reaches.is_empty()
             && !Arc::ptr_eq(&self.constant_reaches, &other.constant_reaches)
         {
-            let dst = Arc::make_mut(&mut self.constant_reaches);
+            let destination = Arc::make_mut(&mut self.constant_reaches);
             match Arc::try_unwrap(other.constant_reaches) {
-                Ok(owned) => dst.merge_owned(owned),
-                Err(shared) => dst.merge_cloned(&shared),
+                Ok(owned) => destination.merge_owned(owned),
+                Err(shared) => destination.merge_cloned(&shared),
             }
         }
         if self.receipts.is_empty() {

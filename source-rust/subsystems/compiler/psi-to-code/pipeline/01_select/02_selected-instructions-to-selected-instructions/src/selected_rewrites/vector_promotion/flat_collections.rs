@@ -184,16 +184,16 @@ pub(super) type SlotMap<T> = FlatMap<LocalStorageSlotId, T>;
 pub(super) struct FlatMapEntry<'a, K, V> {
     entries: &'a mut Vec<(K, V)>,
     key: K,
-    pos: Result<usize, usize>,
+    position: Result<usize, usize>,
 }
 
 impl<'a, K, V> FlatMapEntry<'a, K, V> {
     pub(super) fn or_insert(self, default: V) -> &'a mut V {
-        match self.pos {
-            Ok(i) => &mut self.entries[i].1,
-            Err(i) => {
-                self.entries.insert(i, (self.key, default));
-                &mut self.entries[i].1
+        match self.position {
+            Ok(entry_index) => &mut self.entries[entry_index].1,
+            Err(insert_index) => {
+                self.entries.insert(insert_index, (self.key, default));
+                &mut self.entries[insert_index].1
             }
         }
     }
@@ -201,11 +201,11 @@ impl<'a, K, V> FlatMapEntry<'a, K, V> {
 
 impl<'a, K, V: Default> FlatMapEntry<'a, K, V> {
     pub(super) fn or_default(self) -> &'a mut V {
-        match self.pos {
-            Ok(i) => &mut self.entries[i].1,
-            Err(i) => {
-                self.entries.insert(i, (self.key, V::default()));
-                &mut self.entries[i].1
+        match self.position {
+            Ok(entry_index) => &mut self.entries[entry_index].1,
+            Err(insert_index) => {
+                self.entries.insert(insert_index, (self.key, V::default()));
+                &mut self.entries[insert_index].1
             }
         }
     }
@@ -230,21 +230,23 @@ impl<K: Ord, V> FlatMap<K, V> {
     }
 
     pub(super) fn contains_key(&self, key: &K) -> bool {
-        self.entries.binary_search_by(|(k, _)| k.cmp(key)).is_ok()
+        self.entries
+            .binary_search_by(|(entry_key, _)| entry_key.cmp(key))
+            .is_ok()
     }
 
     pub(super) fn get(&self, key: &K) -> Option<&V> {
         self.entries
-            .binary_search_by(|(k, _)| k.cmp(key))
+            .binary_search_by(|(entry_key, _)| entry_key.cmp(key))
             .ok()
-            .map(|i| &self.entries[i].1)
+            .map(|entry_index| &self.entries[entry_index].1)
     }
 
     pub(super) fn get_mut(&mut self, key: &K) -> Option<&mut V> {
         self.entries
-            .binary_search_by(|(k, _)| k.cmp(key))
+            .binary_search_by(|(entry_key, _)| entry_key.cmp(key))
             .ok()
-            .map(|i| &mut self.entries[i].1)
+            .map(|entry_index| &mut self.entries[entry_index].1)
     }
 
     pub(super) fn insert(&mut self, key: K, value: V) {
@@ -256,9 +258,12 @@ impl<K: Ord, V> FlatMap<K, V> {
             self.entries.push((key, value));
             return;
         }
-        match self.entries.binary_search_by(|(k, _)| k.cmp(&key)) {
-            Ok(i) => self.entries[i].1 = value,
-            Err(i) => self.entries.insert(i, (key, value)),
+        match self
+            .entries
+            .binary_search_by(|(entry_key, _)| entry_key.cmp(&key))
+        {
+            Ok(entry_index) => self.entries[entry_index].1 = value,
+            Err(insert_index) => self.entries.insert(insert_index, (key, value)),
         }
     }
 
@@ -287,7 +292,9 @@ impl<K: Ord, V> FlatMap<K, V> {
             }
             return;
         }
-        let start = self.entries.partition_point(|(k, _)| *k < first_key);
+        let start = self
+            .entries
+            .partition_point(|(entry_key, _)| *entry_key < first_key);
         let mut merged = Vec::with_capacity(self.entries.len() + batch.len());
         merged.extend(self.entries.drain(..start));
         let mut existing = self.entries.drain(..).peekable();
@@ -314,19 +321,20 @@ impl<K: Ord, V> FlatMap<K, V> {
     }
 
     pub(super) fn entry(&mut self, key: K) -> FlatMapEntry<'_, K, V> {
-        let pos = if self
+        let position = if self
             .entries
             .last()
             .is_none_or(|(last_key, _)| *last_key < key)
         {
             Err(self.entries.len())
         } else {
-            self.entries.binary_search_by(|(k, _)| k.cmp(&key))
+            self.entries
+                .binary_search_by(|(entry_key, _)| entry_key.cmp(&key))
         };
         FlatMapEntry {
             entries: &mut self.entries,
             key,
-            pos,
+            position,
         }
     }
 
@@ -340,9 +348,9 @@ impl<K: Ord, V> FlatMap<K, V> {
 
     pub(super) fn remove(&mut self, key: &K) -> Option<V> {
         self.entries
-            .binary_search_by(|(k, _)| k.cmp(key))
+            .binary_search_by(|(entry_key, _)| entry_key.cmp(key))
             .ok()
-            .map(|i| self.entries.remove(i).1)
+            .map(|entry_index| self.entries.remove(entry_index).1)
     }
 
     pub(super) fn retain(&mut self, mut keep: impl FnMut(&K, &mut V) -> bool) {
@@ -361,7 +369,10 @@ impl<K: Ord, V> FlatMap<K, V> {
             self.entries.push((key, value));
             return None;
         }
-        match self.entries.binary_search_by(|(k, _)| k.cmp(&key)) {
+        match self
+            .entries
+            .binary_search_by(|(entry_key, _)| entry_key.cmp(&key))
+        {
             Ok(entry_index) => Some(self.entries[entry_index].1),
             Err(insert_index) => {
                 self.entries.insert(insert_index, (key, value));
@@ -371,12 +382,16 @@ impl<K: Ord, V> FlatMap<K, V> {
     }
 
     pub(super) fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
-        self.entries.iter().map(|(k, v)| (k, v))
+        self.entries
+            .iter()
+            .map(|(entry_key, entry_value)| (entry_key, entry_value))
     }
 
     #[inline]
     pub(super) fn range_from(&self, mut before: impl FnMut(&K) -> bool) -> &[(K, V)] {
-        let start_index = self.entries.partition_point(|(k, _)| before(k));
+        let start_index = self
+            .entries
+            .partition_point(|(entry_key, _)| before(entry_key));
         &self.entries[start_index..]
     }
 
@@ -384,7 +399,7 @@ impl<K: Ord, V> FlatMap<K, V> {
     where
         K: Copy,
     {
-        self.entries.iter().map(|(k, _)| *k)
+        self.entries.iter().map(|(entry_key, _)| *entry_key)
     }
 }
 
@@ -456,8 +471,8 @@ impl<K: Ord> FlatSet<K> {
         }
         match self.entries.binary_search(&key) {
             Ok(_) => false,
-            Err(i) => {
-                self.entries.insert(i, key);
+            Err(insert_index) => {
+                self.entries.insert(insert_index, key);
                 true
             }
         }

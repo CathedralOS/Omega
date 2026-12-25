@@ -371,9 +371,9 @@ impl<'a> Permissions<'_, 'a> {
                 sites.push((*position, call.owner));
                 continue;
             }
-            if let Some(op) = operation
-                && call.owner == terminal_psi::InvocationOwner::Operation(op.id)
-                && let OperationKind::BoundaryCall { boundary, .. } = &op.kind
+            if let Some(call_operation) = operation
+                && call.owner == terminal_psi::InvocationOwner::Operation(call_operation.id)
+                && let OperationKind::BoundaryCall { boundary, .. } = &call_operation.kind
                 && boundary_accesses::routed_bodies(&self.routed_providers, *boundary).is_some()
             {
                 // This exact installation's body is itself checked on the public
@@ -382,9 +382,9 @@ impl<'a> Permissions<'_, 'a> {
                 sites.push((*position, call.owner));
                 continue;
             }
-            if let Some(op) = operation
-                && call.owner == terminal_psi::InvocationOwner::Operation(op.id)
-                && let OperationKind::BoundaryCall { boundary, .. } = &op.kind
+            if let Some(call_operation) = operation
+                && call.owner == terminal_psi::InvocationOwner::Operation(call_operation.id)
+                && let OperationKind::BoundaryCall { boundary, .. } = &call_operation.kind
                 && self
                     .module
                     .boundary_machine(*boundary)
@@ -403,23 +403,32 @@ impl<'a> Permissions<'_, 'a> {
                 sites.push((*position, call.owner));
                 continue;
             }
-            if let Some(accesses) = operation.and_then(|op| {
-                self.compiler_owned_argument_accesses(op, call)
-                    .or_else(|| self.access_view_accessor_argument_accesses(op, call))
+            if let Some(accesses) = operation.and_then(|call_operation| {
+                self.compiler_owned_argument_accesses(call_operation, call)
+                    .or_else(|| self.access_view_accessor_argument_accesses(call_operation, call))
             }) {
                 argument_accesses.extend(accesses.into_iter().map(|actual| (*position, actual)));
                 sites.push((*position, call.owner));
                 continue;
             }
-            if let Some(op) = operation
-                && self.ungoverned_boundary_call(machine, *position, op, call, scalar_type, true)?
+            if let Some(call_operation) = operation
+                && self.ungoverned_boundary_call(
+                    machine,
+                    *position,
+                    call_operation,
+                    call,
+                    scalar_type,
+                    true,
+                )?
             {
                 sites.push((*position, call.owner));
                 continue;
             }
-            if let Some(accesses) = operation.and_then(|op| {
-                self.closed_argument_accesses(op, call, scalar_type)
-                    .or_else(|| self.non_unsafe_boundary_accesses(op, call, scalar_type))
+            if let Some(accesses) = operation.and_then(|call_operation| {
+                self.closed_argument_accesses(call_operation, call, scalar_type)
+                    .or_else(|| {
+                        self.non_unsafe_boundary_accesses(call_operation, call, scalar_type)
+                    })
             }) {
                 argument_accesses.extend(accesses.into_iter().map(|actual| (*position, actual)));
                 sites.push((*position, call.owner));
@@ -1302,7 +1311,7 @@ impl<'a> Permissions<'_, 'a> {
             .block(machine, position.0)?
             .operations
             .get(position.1 as usize)
-            .and_then(|op| ByteSequenceAccess::for_operation(&op.kind));
+            .and_then(|operation| ByteSequenceAccess::for_operation(&operation.kind));
         self.memory_query(machine, position, operation, query, bytes)
     }
 
@@ -1587,7 +1596,7 @@ impl<'a> Permissions<'_, 'a> {
                 && self
                     .analysis
                     .storage_access(identity, (position, input))
-                    .is_some_and(|(op, _)| op == AccessOperation::Read)
+                    .is_some_and(|(access_operation, _)| access_operation == AccessOperation::Read)
             {
                 continue;
             }

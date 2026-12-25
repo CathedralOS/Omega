@@ -453,44 +453,46 @@ pub(super) fn machine_candidates(
                             out.push((positions[pos_idx as usize], locs));
                         }
                     }
-                    for &(pos, ref set) in &compact.authorized.overflow {
+                    for &(position, ref set) in &compact.authorized.overflow {
                         let mut locs = Vec::new();
                         set.for_each_bit(|id| {
                             locs.push(compact.authorized.locs[id as usize].clone());
                         });
                         if !locs.is_empty() {
                             sort_dedup_if_needed(&mut locs);
-                            out.push((pos, locs));
+                            out.push((position, locs));
                         }
                     }
                     if !compact.authorized.overflow.is_empty()
-                        && !out.is_sorted_by_key(|(pos, _)| *pos)
+                        && !out.is_sorted_by_key(|(position, _)| *position)
                     {
-                        out.sort_unstable_by_key(|(pos, _)| *pos);
+                        out.sort_unstable_by_key(|(position, _)| *position);
                     }
                     out
                 };
-                let surv = compact.surviving.as_ref().map(|s| {
+                let surv = compact.surviving.as_ref().map(|surviving| {
                     let mut out: FlatLocationMap =
-                        Vec::with_capacity(s.by_pos.len() + s.overflow.len());
-                    for &(pos_idx, ref set) in &s.by_pos {
+                        Vec::with_capacity(surviving.by_pos.len() + surviving.overflow.len());
+                    for &(pos_idx, ref set) in &surviving.by_pos {
                         let mut locs = Vec::new();
-                        set.for_each_bit(|id| locs.push(s.locs[id as usize].clone()));
+                        set.for_each_bit(|id| locs.push(surviving.locs[id as usize].clone()));
                         if !locs.is_empty() {
                             sort_dedup_if_needed(&mut locs);
                             out.push((positions[pos_idx as usize], locs));
                         }
                     }
-                    for &(pos, ref set) in &s.overflow {
+                    for &(position, ref set) in &surviving.overflow {
                         let mut locs = Vec::new();
-                        set.for_each_bit(|id| locs.push(s.locs[id as usize].clone()));
+                        set.for_each_bit(|id| locs.push(surviving.locs[id as usize].clone()));
                         if !locs.is_empty() {
                             sort_dedup_if_needed(&mut locs);
-                            out.push((pos, locs));
+                            out.push((position, locs));
                         }
                     }
-                    if !s.overflow.is_empty() && !out.is_sorted_by_key(|(pos, _)| *pos) {
-                        out.sort_unstable_by_key(|(pos, _)| *pos);
+                    if !surviving.overflow.is_empty()
+                        && !out.is_sorted_by_key(|(position, _)| *position)
+                    {
+                        out.sort_unstable_by_key(|(position, _)| *position);
                     }
                     out
                 });
@@ -513,8 +515,8 @@ pub(super) fn machine_candidates(
             .enumerate()
             .map(|(ret_idx, (at, inputs))| {
                 let pos_idx = predecessors.position_index(*at);
-                if let Some(idx) = pos_idx {
-                    retained_by_pos[idx as usize] = ret_idx as u32;
+                if let Some(position_index) = pos_idx {
+                    retained_by_pos[position_index as usize] = ret_idx as u32;
                 } else {
                     retained_overflow.insert((at.0.get(), u64::from(at.1)), ret_idx as u32);
                 }
@@ -522,8 +524,8 @@ pub(super) fn machine_candidates(
             })
             .collect();
         let lookup_retained_idx = |at: DescriptorPosition| -> Option<usize> {
-            if let Some(idx) = predecessors.position_index(at) {
-                let raw = retained_by_pos[idx as usize];
+            if let Some(position_index) = predecessors.position_index(at) {
+                let raw = retained_by_pos[position_index as usize];
                 (raw != u32::MAX).then_some(raw as usize)
             } else if !retained_overflow.is_empty() {
                 retained_overflow
@@ -540,10 +542,10 @@ pub(super) fn machine_candidates(
         for (index, parent) in lifetimes.iter().enumerate() {
             if parent.authorized.len() <= indexed_retained.len() {
                 for (at, authorities) in &parent.authorized {
-                    let Some(idx) = lookup_retained_idx(*at) else {
+                    let Some(retained_index) = lookup_retained_idx(*at) else {
                         continue;
                     };
-                    for (input, child) in indexed_retained[idx].2 {
+                    for (input, child) in indexed_retained[retained_index].2 {
                         if authorities.contains(input) && lenders[*child].last() != Some(&index) {
                             lenders[*child].push(index);
                             any_lender = true;
@@ -706,7 +708,7 @@ pub(super) fn machine_candidates(
             } else {
                 for &(at, pos_idx, inputs) in &indexed_retained {
                     let auth_set = match pos_idx {
-                        Some(idx) => parent.authorized.set_at_pos(idx),
+                        Some(position_index) => parent.authorized.set_at_pos(position_index),
                         None => parent.authorized.set_at_overflow(at),
                     };
                     if let Some(auth_set) = auth_set {
@@ -815,7 +817,7 @@ pub(super) fn machine_candidates(
             } else {
                 for &(at, pos_idx, inputs) in &indexed_retained {
                     let auth_set = match pos_idx {
-                        Some(idx) => parent.rep.authorized.set_at_pos(idx),
+                        Some(position_index) => parent.rep.authorized.set_at_pos(position_index),
                         None => parent.rep.authorized.set_at_overflow(at),
                     };
                     if let Some(auth_set) = auth_set {
@@ -824,7 +826,7 @@ pub(super) fn machine_candidates(
                 }
             }
         }
-        for windows in windows_at.chunk_by(|a, b| a.0 == b.0) {
+        for windows in windows_at.chunk_by(|left, right| left.0 == right.0) {
             if windows.len() < 2 {
                 continue;
             }
@@ -841,7 +843,7 @@ pub(super) fn machine_candidates(
             // unique innermost window once per distinct home in `windows`.
             let mut innermost_by_home: Vec<(&DescriptorLocation, Option<&SharedWindow>)> =
                 Vec::new();
-            for owners in windows.chunk_by(|a, b| a.1 == b.1) {
+            for owners in windows.chunk_by(|left, right| left.1 == right.1) {
                 let home = owners[0].1;
                 let winner = if owners.len() == 1 {
                     Some(&owners[0].3)
@@ -860,10 +862,10 @@ pub(super) fn machine_candidates(
                 innermost_by_home.push((home, winner));
             }
             let innermost = |name: &DescriptorLocation| -> Option<&SharedWindow> {
-                let idx = innermost_by_home
+                let home_index = innermost_by_home
                     .binary_search_by_key(&name, |(home, _)| *home)
                     .ok()?;
-                innermost_by_home[idx].1
+                innermost_by_home[home_index].1
             };
             let mut index = 0;
             edges.retain(|(child, parent)| {
@@ -975,9 +977,9 @@ pub(super) fn machine_candidates(
             }
         }
     }
-    for (idx, dep_bucket) in dependencies.by_pos[..positions.len()].iter().enumerate() {
+    for (position_index, dep_bucket) in dependencies.by_pos[..positions.len()].iter().enumerate() {
         if !dep_bucket.is_empty() {
-            scratch.dead_or_dep.mark(idx as u32);
+            scratch.dead_or_dep.mark(position_index as u32);
             any_dead_or_dep = true;
         }
     }
@@ -986,13 +988,13 @@ pub(super) fn machine_candidates(
             let active = predecessors.position_index(at).map_or_else(
                 || {
                     overflow_dead_grouped
-                        .binary_search_by_key(&at, |(p, _)| *p)
+                        .binary_search_by_key(&at, |(position, _)| *position)
                         .is_ok()
                         || dependencies
                             .get(at, &predecessors)
                             .is_some_and(|deps| !deps.is_empty())
                 },
-                |idx| scratch.dead_or_dep.is_marked(idx),
+                |position_index| scratch.dead_or_dep.is_marked(position_index),
             );
             if active {
                 live.entry_mut(at, &predecessors).extend(locations);
@@ -1078,7 +1080,7 @@ pub(super) fn machine_candidates(
         let mut iter = raw_dead_by_pos.drain(..).peekable();
         while let Some(&(pos_idx, _)) = iter.peek() {
             let mut locs = Vec::new();
-            while let Some((_, loc)) = iter.next_if(|(p, _)| *p == pos_idx) {
+            while let Some((_, loc)) = iter.next_if(|(position, _)| *position == pos_idx) {
                 locs.push(loc);
             }
             dead_entries.push((positions[pos_idx as usize], locs));

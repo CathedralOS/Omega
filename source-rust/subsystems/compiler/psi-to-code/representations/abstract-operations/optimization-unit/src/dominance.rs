@@ -97,9 +97,9 @@ impl AdjacencyCsr {
             let target_u32 = target as u32;
             for &predecessor in &inc_sources[start..end] {
                 let pred = predecessor as usize;
-                let pos = cursor[pred] as usize;
-                targets[pos] = target_u32;
-                cursor[pred] = (pos + 1) as u32;
+                let target_position = cursor[pred] as usize;
+                targets[target_position] = target_u32;
+                cursor[pred] = (target_position + 1) as u32;
             }
         }
         Self { offsets, targets }
@@ -154,7 +154,7 @@ pub(super) fn solve(
                 let p_start = inc_offsets[position] as usize;
                 let p_end = inc_offsets[position + 1] as usize;
                 let predecessors = &inc_sources[p_start..p_end];
-                let mut acc = if let Some(&first) = predecessors.first() {
+                let mut dominators = if let Some(&first) = predecessors.first() {
                     let mut bits = rows[first as usize];
                     for &predecessor in &predecessors[1..] {
                         bits &= rows[predecessor as usize];
@@ -163,9 +163,9 @@ pub(super) fn solve(
                 } else {
                     0u64
                 };
-                acc |= 1u64 << position;
-                if rows[position] != acc {
-                    rows[position] = acc;
+                dominators |= 1u64 << position;
+                if rows[position] != dominators {
+                    rows[position] = dominators;
                     for &successor in outgoing.neighbors(position) {
                         let succ = successor as usize;
                         if !dirty[succ] {

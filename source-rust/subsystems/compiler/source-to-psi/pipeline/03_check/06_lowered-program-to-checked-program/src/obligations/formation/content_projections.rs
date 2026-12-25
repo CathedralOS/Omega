@@ -115,9 +115,9 @@ fn decimal(value: &str) -> Option<IntegerMathTerm> {
         return None;
     }
     let parse_chunk = |digits: &[u8]| -> u128 {
-        digits
-            .iter()
-            .fold(0u128, |acc, &digit| acc * 10 + u128::from(digit - b'0'))
+        digits.iter().fold(0u128, |accumulator, &digit| {
+            accumulator * 10 + u128::from(digit - b'0')
+        })
     };
     // Each 38-digit chunk fits u128; short numerals avoid chunk-loop overhead.
     if bytes.len() <= 38 {
@@ -190,11 +190,15 @@ fn scalar(
         Scalar::Successor(term) => {
             IntegerMathTerm::Add(operand(scope, term)?, Box::new(literal(1)))
         }
-        Scalar::Add(a, b) => IntegerMathTerm::Add(operand(scope, a)?, operand(scope, b)?),
-        Scalar::Multiply(a, b) => IntegerMathTerm::Multiply(operand(scope, a)?, operand(scope, b)?),
-        Scalar::Subtract(a, b) => {
-            let left = operand(scope, a)?;
-            let right = operand(scope, b)?;
+        Scalar::Add(left, right) => {
+            IntegerMathTerm::Add(operand(scope, left)?, operand(scope, right)?)
+        }
+        Scalar::Multiply(left, right) => {
+            IntegerMathTerm::Multiply(operand(scope, left)?, operand(scope, right)?)
+        }
+        Scalar::Subtract(left, right) => {
+            let left = operand(scope, left)?;
+            let right = operand(scope, right)?;
             scope.prove(&Proposition::IntegerMathLessOrEqual(
                 (*right).clone(),
                 (*left).clone(),

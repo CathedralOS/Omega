@@ -91,11 +91,11 @@ impl ScalarSpills {
                 };
                 let operation =
                     call.and_then(|at| machine.block(&saved.current)?.operations.get(at));
-                if let Some((op, crossing)) =
-                    operation.and_then(|op| Some((op, op.suspension_crossing?)))
+                if let Some((operation, crossing)) = operation
+                    .and_then(|operation| Some((operation, operation.suspension_crossing?)))
                 {
                     let plans = &program.catalogs.execution.suspension_call_plans;
-                    let key = find_sorted_by_key(plans, &(op.id, crossing), |plan| {
+                    let key = find_sorted_by_key(plans, &(operation.id, crossing), |plan| {
                         (plan.operation, plan.crossing)
                     })
                     .ok_or(malformed())?;
@@ -119,7 +119,7 @@ impl ScalarSpills {
                     let value = execution
                         .call_stack
                         .get(frame)
-                        .and_then(|f| f.values.get(&id))
+                        .and_then(|frame| frame.values.get(&id))
                         .ok_or(malformed())?;
                     (value.scalar_type(), encode(execution, value)?)
                 };

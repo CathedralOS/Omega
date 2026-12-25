@@ -26,13 +26,13 @@ impl TerminalScalarBacking for OverlayScalar {
         }
         let bits = self.bits.borrow();
         let mut value = 0_u128;
-        for (i, &bit) in self.field.bits.iter().enumerate() {
+        for (bit_index, &bit) in self.field.bits.iter().enumerate() {
             let Some(&stored_bit) = bits.get(bit) else {
                 return Err(TerminalEffectRejection::new(
                     "invalid overlay field representation",
                 ));
             };
-            value |= u128::from(stored_bit) << i;
+            value |= u128::from(stored_bit) << bit_index;
         }
         decode(self.field.scalar, value)
             .map_err(|_| TerminalEffectRejection::new("invalid overlay field representation"))
@@ -51,8 +51,8 @@ impl TerminalScalarBacking for OverlayScalar {
         if self.field.bits.iter().any(|&bit| bit >= bits.len()) {
             return Err(TerminalEffectRejection::new("invalid overlay field write"));
         }
-        for (i, &bit) in self.field.bits.iter().enumerate() {
-            bits[bit] = (value >> i) & 1 != 0;
+        for (bit_index, &bit) in self.field.bits.iter().enumerate() {
+            bits[bit] = (value >> bit_index) & 1 != 0;
         }
         Ok(())
     }
@@ -85,7 +85,10 @@ impl ScalarStorageRows<StructuralScalarRuntimeField> {
                 root.structural_type,
                 path,
             )?;
-            if let Some(first) = layouts.group(parent, cell.field).and_then(|g| g.first()) {
+            if let Some(first) = layouts
+                .group(parent, cell.field)
+                .and_then(|group| group.first())
+            {
                 groups.push((
                     parent,
                     StructuralScalarRuntimeField::member(cell.parent.clone(), first.field),
@@ -136,7 +139,7 @@ impl ScalarStorageRows<StructuralScalarRuntimeField> {
             .iter()
             .flat_map(|field| field.bits.iter())
             .max()
-            .and_then(|i| i.checked_add(1))
+            .and_then(|bit_index| bit_index.checked_add(1))
             .ok_or(malformed())?;
         // Verify every field in the group agrees on all overlapping bits before
         // promoting any local cell, so contradictory initializers fail closed.
@@ -145,12 +148,12 @@ impl ScalarStorageRows<StructuralScalarRuntimeField> {
         let mut seen_by_field = vec![0usize; extent];
         for (field_ordinal, (_, field, value)) in coordinates.iter().enumerate() {
             let field_stamp = field_ordinal + 1;
-            for (i, &bit) in field.bits.iter().enumerate() {
+            for (bit_index, &bit) in field.bits.iter().enumerate() {
                 if seen_by_field[bit] == field_stamp {
                     return Err(malformed());
                 }
                 seen_by_field[bit] = field_stamp;
-                let next = (*value >> i) & 1 != 0;
+                let next = (*value >> bit_index) & 1 != 0;
                 if initialized[bit] && bits[bit] != next {
                     return Err(TerminalInterpretError::StructuralContentsResultInvalid {
                         reason: "requested overlay field values disagree on shared bits",

@@ -139,16 +139,16 @@ mod tests {
     fn foldable_tail_guards_inlined_obligations_on_producer_and_separator() {
         let gpr = RegisterClassId(0);
         let key = RegisterConstraintKey::instruction(1);
-        let op = |operand, vreg, access| SelectedOperand {
+        let make_operand = |operand, virtual_register, access| SelectedOperand {
             operand,
-            virtual_register: VirtualRegisterId(vreg),
+            virtual_register: VirtualRegisterId(virtual_register),
             access,
             class: gpr,
             fixed_view: None,
             tied_to: None,
             early_clobber: false,
         };
-        let inst = |id, kind, operands, provenance| SelectedInstruction {
+        let make_instruction = |id, kind, operands, provenance| SelectedInstruction {
             id: SelectedInstructionId(id),
             kind,
             constraint: key,
@@ -158,11 +158,11 @@ mod tests {
             clobbers: Default::default(),
             provenance,
         };
-        let op_id = OperationId::new(1).unwrap();
+        let operation_id = OperationId::new(1).unwrap();
         let mut work_prov = SelectedInstructionProvenance::default();
-        work_prov.operations.push(op_id);
+        work_prov.operations.push(operation_id);
         work_prov.work.push(WorkSettlement {
-            site: PsiProvenance::Operation(op_id),
+            site: PsiProvenance::Operation(operation_id),
             units: 1,
         });
         let mut inlined_obl_prov = SelectedInstructionProvenance::default();
@@ -172,31 +172,31 @@ mod tests {
         let run = |prod_prov: SelectedInstructionProvenance,
                    sep_prov: SelectedInstructionProvenance| {
             let instructions = vec![
-                inst(
+                make_instruction(
                     1,
                     SelectedInstructionKind::MaterializeI64 {
                         value: semantic_vocabulary::IntegerValue::Unsigned(7),
                     },
-                    vec![op(0, 1, RegisterOperandAccess::Def)].into(),
+                    vec![make_operand(0, 1, RegisterOperandAccess::Def)].into(),
                     prod_prov,
                 ),
-                inst(
+                make_instruction(
                     2,
                     SelectedInstructionKind::Load64 { byte_offset: 0 },
                     vec![
-                        op(0, 0, RegisterOperandAccess::Use),
-                        op(1, 2, RegisterOperandAccess::Def),
+                        make_operand(0, 0, RegisterOperandAccess::Use),
+                        make_operand(1, 2, RegisterOperandAccess::Def),
                     ]
                     .into(),
                     sep_prov,
                 ),
-                inst(
+                make_instruction(
                     3,
                     SelectedInstructionKind::WrappingAddI64,
                     vec![
-                        op(0, 1, RegisterOperandAccess::Use),
-                        op(1, 2, RegisterOperandAccess::Use),
-                        op(2, 3, RegisterOperandAccess::Def),
+                        make_operand(0, 1, RegisterOperandAccess::Use),
+                        make_operand(1, 2, RegisterOperandAccess::Use),
+                        make_operand(2, 3, RegisterOperandAccess::Def),
                     ]
                     .into(),
                     SelectedInstructionProvenance::default(),

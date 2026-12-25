@@ -395,12 +395,16 @@ fn fill_finish(
         ),
     };
     scratch.clear_effects();
-    scratch
-        .register_reads
-        .extend(reads.iter().map(|&i| operands[usize::from(i)]));
-    scratch
-        .register_writes
-        .extend(writes.iter().map(|&i| operands[usize::from(i)]));
+    scratch.register_reads.extend(
+        reads
+            .iter()
+            .map(|&operand_index| operands[usize::from(operand_index)]),
+    );
+    scratch.register_writes.extend(
+        writes
+            .iter()
+            .map(|&operand_index| operands[usize::from(operand_index)]),
+    );
     // Over-aligned frame addresses emit an `and` mask that clobbers RFLAGS;
     // unaligned (`alignment_bytes == 1`) accesses use `lea` or `[rsp + disp]`.
     scratch.writes_rflags = alignment_bytes != 1;
@@ -468,7 +472,7 @@ pub fn encode_into(
                 .map_err(|_| Error::EncodedFormMismatch)?;
             } else {
                 let offset = u32::try_from(disp).map_err(|_| Error::EncodedFormMismatch)?;
-                let tmp = crate::encode_x86_64_aligned_frame_address(
+                let address_bytes = crate::encode_x86_64_aligned_frame_address(
                     physical,
                     req.data_or_addr,
                     offset,
@@ -476,7 +480,7 @@ pub fn encode_into(
                     req.member_offset,
                 )
                 .map_err(|_| Error::EncodedFormMismatch)?;
-                scratch.bytes.extend_from_slice(&tmp);
+                scratch.bytes.extend_from_slice(&address_bytes);
             }
         }
         FrameAccess::Load { width } => {
@@ -492,7 +496,7 @@ pub fn encode_into(
                 .map_err(|_| Error::EncodedFormMismatch)?;
             } else {
                 let offset = u32::try_from(disp).map_err(|_| Error::EncodedFormMismatch)?;
-                let tmp = crate::encode_x86_64_aligned_frame_address(
+                let address_bytes = crate::encode_x86_64_aligned_frame_address(
                     physical,
                     req.data_or_addr,
                     offset,
@@ -500,7 +504,7 @@ pub fn encode_into(
                     req.member_offset,
                 )
                 .map_err(|_| Error::EncodedFormMismatch)?;
-                scratch.bytes.extend_from_slice(&tmp);
+                scratch.bytes.extend_from_slice(&address_bytes);
                 scratch.bytes.extend_from_slice(
                     &crate::encode_x86_64_pointer_memory(
                         physical,
@@ -528,7 +532,7 @@ pub fn encode_into(
             } else {
                 let addr_scratch = req.scratch.expect("store carries address scratch");
                 let offset = u32::try_from(disp).map_err(|_| Error::EncodedFormMismatch)?;
-                let tmp = crate::encode_x86_64_aligned_frame_address(
+                let address_bytes = crate::encode_x86_64_aligned_frame_address(
                     physical,
                     addr_scratch,
                     offset,
@@ -536,7 +540,7 @@ pub fn encode_into(
                     req.member_offset,
                 )
                 .map_err(|_| Error::EncodedFormMismatch)?;
-                scratch.bytes.extend_from_slice(&tmp);
+                scratch.bytes.extend_from_slice(&address_bytes);
                 scratch.bytes.extend_from_slice(
                     &crate::encode_x86_64_pointer_memory(
                         physical,
@@ -579,7 +583,7 @@ pub fn encode_into(
             } else {
                 let addr_scratch = req.scratch.expect("packed frame access carries scratch");
                 let offset = u32::try_from(disp).map_err(|_| Error::EncodedFormMismatch)?;
-                let tmp = crate::encode_x86_64_aligned_frame_address(
+                let address_bytes = crate::encode_x86_64_aligned_frame_address(
                     physical,
                     addr_scratch,
                     offset,
@@ -587,7 +591,7 @@ pub fn encode_into(
                     req.member_offset,
                 )
                 .map_err(|_| Error::EncodedFormMismatch)?;
-                scratch.bytes.extend_from_slice(&tmp);
+                scratch.bytes.extend_from_slice(&address_bytes);
                 scratch.bytes.extend_from_slice(
                     &crate::encode_x86_64_pointer_memory(
                         physical,

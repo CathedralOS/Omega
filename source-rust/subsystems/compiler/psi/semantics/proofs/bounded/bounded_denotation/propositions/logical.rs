@@ -60,17 +60,17 @@ impl LogicalTable {
 
     #[inline]
     fn hash_logical(kind: LogicalKind, children: &[SyntaxKey]) -> u64 {
-        let mut h: u64 = match kind {
+        let mut hash_state: u64 = match kind {
             LogicalKind::Conjunction => 0x9e37_79b9_7f4a_7c15,
             LogicalKind::Disjunction => 0xbf58_476d_1ce4_e5b9,
             LogicalKind::Implication => 0x94d0_49bb_1331_11eb,
         };
-        h ^= (children.len() as u64).wrapping_mul(0x517c_c1b7_2722_0a95);
+        hash_state ^= (children.len() as u64).wrapping_mul(0x517c_c1b7_2722_0a95);
         for &child in children {
-            h = h.rotate_left(5) ^ (child.0 as u64);
-            h = h.wrapping_mul(0x517c_c1b7_2722_0a95);
+            hash_state = hash_state.rotate_left(5) ^ (child.0 as u64);
+            hash_state = hash_state.wrapping_mul(0x517c_c1b7_2722_0a95);
         }
-        h ^ (h >> 32)
+        hash_state ^ (hash_state >> 32)
     }
 
     fn alloc(&mut self) -> SyntaxKey {
@@ -231,19 +231,19 @@ impl<T: Copy, const N: usize> InlineStack<T, N> {
 }
 
 pub(super) fn denote(
-    d: &mut Denotation,
+    denotation: &mut Denotation,
     prop: &Proposition,
 ) -> Result<TermHandle, BoundedDenotationError> {
     if !matches!(
         prop,
         Proposition::Conjunction(_) | Proposition::Disjunction(_) | Proposition::Implication { .. }
     ) {
-        let key = d.denotations.intern_atom(prop);
-        if let Some(term) = d.denotations.get(key) {
+        let key = denotation.denotations.intern_atom(prop);
+        if let Some(term) = denotation.denotations.get(key) {
             return Ok(term);
         }
-        let term = d.denote_leaf(prop)?;
-        d.denotations.publish(key, term);
+        let term = denotation.denote_leaf(prop)?;
+        denotation.denotations.publish(key, term);
         return Ok(term);
     }
 
@@ -254,7 +254,7 @@ pub(super) fn denote(
 
     while let Some(item) = work.pop() {
         match item {
-            Work::Enter(p) => match p {
+            Work::Enter(current_prop) => match current_prop {
                 Proposition::Conjunction(cs) => {
                     if cs.len() < 2 {
                         return Err(BoundedDenotationError::ProofEvidence(
@@ -309,12 +309,12 @@ pub(super) fn denote(
                 | Proposition::Universal { .. }
                 | Proposition::PortWritten { .. }
                 | Proposition::ModelSpecificWritten { .. } => {
-                    let key = d.denotations.intern_atom(p);
-                    let term = if let Some(term) = d.denotations.get(key) {
+                    let key = denotation.denotations.intern_atom(current_prop);
+                    let term = if let Some(term) = denotation.denotations.get(key) {
                         term
                     } else {
-                        let term = d.denote_leaf(p)?;
-                        d.denotations.publish(key, term);
+                        let term = denotation.denote_leaf(current_prop)?;
+                        denotation.denotations.publish(key, term);
                         term
                     };
                     values.push((key, term));
@@ -324,46 +324,56 @@ pub(super) fn denote(
                 let (key, term) = if count <= 16 {
                     let mut child_keys = [SyntaxKey(0); 16];
                     let mut child_terms = [TermHandle::invalid(); 16];
-                    for idx in (0..count).rev() {
-                        let (k, t) = values.pop().expect("logical child");
-                        child_keys[idx] = k;
-                        child_terms[idx] = t;
+                    for child_index in (0..count).rev() {
+                        let (child_key, child_term) = values.pop().expect("logical child");
+                        child_keys[child_index] = child_key;
+                        child_terms[child_index] = child_term;
                     }
-                    let key = d.denotations.intern_logical(kind, &child_keys[..count]);
-                    let term = if let Some(term) = d.denotations.get(key) {
+                    let key = denotation
+                        .denotations
+                        .intern_logical(kind, &child_keys[..count]);
+                    let term = if let Some(term) = denotation.denotations.get(key) {
                         term
                     } else {
                         let term = match kind {
                             LogicalKind::Conjunction => {
-                                d.conjunction_terms_slice(&child_terms[..count])
+                                denotation.conjunction_terms_slice(&child_terms[..count])
                             }
                             LogicalKind::Disjunction => {
-                                d.disjunction_terms_slice(&child_terms[..count])
+                                denotation.disjunction_terms_slice(&child_terms[..count])
                             }
-                            LogicalKind::Implication => d.pi(child_terms[0], child_terms[1]),
+                            LogicalKind::Implication => {
+                                denotation.pi(child_terms[0], child_terms[1])
+                            }
                         };
-                        d.denotations.publish(key, term);
+                        denotation.denotations.publish(key, term);
                         term
                     };
                     (key, term)
                 } else {
                     let mut child_keys = vec![SyntaxKey(0); count];
                     let mut child_terms = vec![TermHandle::invalid(); count];
-                    for idx in (0..count).rev() {
-                        let (k, t) = values.pop().expect("logical child");
-                        child_keys[idx] = k;
-                        child_terms[idx] = t;
+                    for child_index in (0..count).rev() {
+                        let (child_key, child_term) = values.pop().expect("logical child");
+                        child_keys[child_index] = child_key;
+                        child_terms[child_index] = child_term;
                     }
-                    let key = d.denotations.intern_logical(kind, &child_keys);
-                    let term = if let Some(term) = d.denotations.get(key) {
+                    let key = denotation.denotations.intern_logical(kind, &child_keys);
+                    let term = if let Some(term) = denotation.denotations.get(key) {
                         term
                     } else {
                         let term = match kind {
-                            LogicalKind::Conjunction => d.conjunction_terms_slice(&child_terms),
-                            LogicalKind::Disjunction => d.disjunction_terms_slice(&child_terms),
-                            LogicalKind::Implication => d.pi(child_terms[0], child_terms[1]),
+                            LogicalKind::Conjunction => {
+                                denotation.conjunction_terms_slice(&child_terms)
+                            }
+                            LogicalKind::Disjunction => {
+                                denotation.disjunction_terms_slice(&child_terms)
+                            }
+                            LogicalKind::Implication => {
+                                denotation.pi(child_terms[0], child_terms[1])
+                            }
                         };
-                        d.denotations.publish(key, term);
+                        denotation.denotations.publish(key, term);
                         term
                     };
                     (key, term)

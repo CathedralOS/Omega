@@ -213,12 +213,12 @@ impl<'a> Storage<'a> {
                                 ))
                         && let Some(est_pos) = after.checked_sub(1)
                         && let Ok(block) = self.block(est_block)
-                        && let Some(op) = block.operations.get(est_pos)
-                        && op.id == operation
+                        && let Some(operation_entry) = block.operations.get(est_pos)
+                        && operation_entry.id == operation
                         && let terminal_psi::OperationKind::EstablishAccessReference {
                             source: source_arg,
                             resident: None,
-                        } = &op.kind
+                        } = &operation_entry.kind
                     {
                         let source_lineage =
                             self.stored_at(source_arg.place, &source_arg.path, concerns)?;

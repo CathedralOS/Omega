@@ -1488,7 +1488,7 @@ pub(crate) fn record_selected_formation_calls(
             let owner = DescriptorInvocationOwner::Operation(*psi_operation);
             let owner_insert_pos = match known_owners.binary_search(&owner) {
                 Ok(_) => continue,
-                Err(pos) => pos,
+                Err(insert_position) => insert_position,
             };
             let source = match cached_source {
                 Some(source) => source,

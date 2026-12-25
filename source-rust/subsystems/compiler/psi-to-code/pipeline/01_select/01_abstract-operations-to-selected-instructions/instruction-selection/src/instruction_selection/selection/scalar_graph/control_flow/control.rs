@@ -580,7 +580,7 @@ pub(crate) fn build(
                 // `base`, reuse those live flags directly instead of re-testing
                 // the materialized boolean against zero.
                 let live_flag_predicate = builder.instructions.last().and_then(|last| {
-                    if last.operands.first().map(|op| op.virtual_register) != Some(input) {
+                    if last.operands.first().map(|operand| operand.virtual_register) != Some(input) {
                         return None;
                     }
                     #[allow(
@@ -653,11 +653,9 @@ pub(crate) fn build(
                     selected_instructions::SelectedInstructionProvenanceData {
                         operations: not_rows.iter().map(|row| row.operation).collect(),
                         values: std::iter::once(base)
-                            .chain(
-                                not_rows
-                                    .iter()
-                                    .filter_map(|row| row.result.as_ref().map(|r| r.value)),
-                            )
+                            .chain(not_rows.iter().filter_map(|row| {
+                                row.result.as_ref().map(|result_info| result_info.value)
+                            }))
                             .collect(),
                         work: not_rows
                             .iter()
@@ -860,7 +858,7 @@ fn successor_with_known_condition(
                     .pointers
                     .iter()
                     .find(|(place, _)| *place == semantic.argument.place)
-                    .map(|(_, ptr)| *ptr)
+                    .map(|(_, pointer_reg)| *pointer_reg)
                     .ok_or_else(SelectedInstructionError::custody)?;
                 arg_regs = super::super::structural::vector_ssa::load_chunks_from_memory(
                     builder,
@@ -1845,7 +1843,10 @@ mod tests {
 
         // Positive (short-circuit): `v_param` is required, and `v_cond` is only forwarded as a
         // `Boolean` binding on `when_true`, so Stage 05 materializes `1` on that edge and fuses `Compare`.
-        assert_eq!(branch_suffix_start(&source, &block, |v| v == v_param), 0);
+        assert_eq!(
+            branch_suffix_start(&source, &block, |value_id| value_id == v_param),
+            0
+        );
 
         // Negative: when another block reads `v_cond` directly outside the conditional edge bindings,
         // `Compare` must materialize the boolean value first.
@@ -1883,7 +1884,8 @@ mod tests {
         let external_source = NativeFunction::new(&with_external_use, &geometry);
         let v_ext = ValueId::new(5).unwrap();
         assert_eq!(
-            branch_suffix_start(&external_source, &block, |v| v == v_param || v == v_ext),
+            branch_suffix_start(&external_source, &block, |value_id| value_id == v_param
+                || value_id == v_ext),
             1
         );
     }
@@ -2032,7 +2034,8 @@ mod tests {
         assert!(!dead_req.contains(&v_not));
         let dead_src = NativeFunction::new(&dead_fn, &geometry);
         assert_eq!(
-            branch_suffix_start(&dead_src, &dead_fn.blocks[0], |v| dead_req.contains(&v)),
+            branch_suffix_start(&dead_src, &dead_fn.blocks[0], |value_id| dead_req
+                .contains(&value_id)),
             0
         );
 
@@ -2042,7 +2045,8 @@ mod tests {
         assert!(live_req.contains(&v_not));
         let live_src = NativeFunction::new(&live_fn, &geometry);
         assert_eq!(
-            branch_suffix_start(&live_src, &live_fn.blocks[0], |v| live_req.contains(&v)),
+            branch_suffix_start(&live_src, &live_fn.blocks[0], |value_id| live_req
+                .contains(&value_id)),
             1
         );
     }
@@ -2109,7 +2113,7 @@ mod tests {
         let edge = EdgeId::new(1).unwrap();
         let make_function = |kind: PrivilegeExitKind, with_regs: bool| {
             let operands: Vec<ValueId> = (1..=kind.input_count() as u64)
-                .map(|i| ValueId::new(i).unwrap())
+                .map(|raw_id| ValueId::new(raw_id).unwrap())
                 .collect();
             let block = LegalizedScalarBlock {
                 id: BlockId::new(1).unwrap(),
@@ -2210,11 +2214,11 @@ mod tests {
             let source = NativeFunction::new(&function, &geometry);
             with_builder(NativeTarget::linux_x64(), |builder, _| {
                 let mut expected_regs = Vec::new();
-                for i in 1..=kind.input_count() as u64 {
-                    let val = ValueId::new(i).unwrap();
-                    let site = ValueDefinitionSite::FunctionParameter(i as u32);
-                    let reg = builder.register(val, site, u64_closed).unwrap();
-                    builder.definitions.push((val, reg, site, u64_closed));
+                for raw_id in 1..=kind.input_count() as u64 {
+                    let value_id = ValueId::new(raw_id).unwrap();
+                    let site = ValueDefinitionSite::FunctionParameter(raw_id as u32);
+                    let reg = builder.register(value_id, site, u64_closed).unwrap();
+                    builder.definitions.push((value_id, reg, site, u64_closed));
                     expected_regs.push(reg);
                 }
                 let ptr_val = ValueId::new(99).unwrap();
@@ -2256,7 +2260,7 @@ mod tests {
                 let actual_regs: Vec<_> = instruction
                     .operands
                     .iter()
-                    .map(|op| op.virtual_register)
+                    .map(|operand| operand.virtual_register)
                     .collect();
                 assert_eq!(actual_regs.len(), kind.input_count() + 1);
                 assert_eq!(
@@ -2285,11 +2289,11 @@ mod tests {
             let arm_geometry = NativeGeometry::new(&types, NativeTarget::linux_arm64()).unwrap();
             let arm_source = NativeFunction::new(&function, &arm_geometry);
             with_builder(NativeTarget::linux_arm64(), |builder, _| {
-                for i in 1..=kind.input_count() as u64 {
-                    let val = ValueId::new(i).unwrap();
-                    let site = ValueDefinitionSite::FunctionParameter(i as u32);
-                    let reg = builder.register(val, site, u64_closed).unwrap();
-                    builder.definitions.push((val, reg, site, u64_closed));
+                for raw_id in 1..=kind.input_count() as u64 {
+                    let value_id = ValueId::new(raw_id).unwrap();
+                    let site = ValueDefinitionSite::FunctionParameter(raw_id as u32);
+                    let reg = builder.register(value_id, site, u64_closed).unwrap();
+                    builder.definitions.push((value_id, reg, site, u64_closed));
                 }
                 let ptr_reg = builder
                     .register(
@@ -2320,11 +2324,11 @@ mod tests {
         let geometry = NativeGeometry::new(&types, NativeTarget::linux_x64()).unwrap();
         let source = NativeFunction::new(&missing_fn, &geometry);
         with_builder(NativeTarget::linux_x64(), |builder, _| {
-            for i in 1..=3u64 {
-                let val = ValueId::new(i).unwrap();
-                let site = ValueDefinitionSite::FunctionParameter(i as u32);
-                let reg = builder.register(val, site, u64_closed).unwrap();
-                builder.definitions.push((val, reg, site, u64_closed));
+            for raw_id in 1..=3u64 {
+                let value_id = ValueId::new(raw_id).unwrap();
+                let site = ValueDefinitionSite::FunctionParameter(raw_id as u32);
+                let reg = builder.register(value_id, site, u64_closed).unwrap();
+                builder.definitions.push((value_id, reg, site, u64_closed));
             }
             assert!(
                 super::build(
@@ -2453,7 +2457,9 @@ mod tests {
                     machine_control: ServiceId::new(1).unwrap(),
                     interrupt_control: ServiceId::new(2).unwrap(),
                     kind: PrivilegeExitKind::InterruptReturnFullContext,
-                    operands: (1..=5).map(|i| ValueId::new(i).unwrap()).collect(),
+                    operands: (1..=5)
+                        .map(|raw_id| ValueId::new(raw_id).unwrap())
+                        .collect(),
                     restored_registers: Some(
                         legalized_operations::LegalizedPrivilegeExitRegisters {
                             source: frame_place,
@@ -2858,7 +2864,7 @@ mod tests {
             },
         )
         .unwrap();
-        let make_dummy_fn = |b: LegalizedScalarBlock| LegalizedScalarFunction {
+        let make_dummy_fn = |entry_block: LegalizedScalarBlock| LegalizedScalarFunction {
             machine: MachineId::new(1).unwrap(),
             attachment: None,
             provenance: Default::default(),
@@ -2866,7 +2872,7 @@ mod tests {
             parameters: vec![],
             entry_block: b1,
             structural: None,
-            blocks: vec![b, empty_return(b2, 3), empty_return(b3, 4)],
+            blocks: vec![entry_block, empty_return(b2, 3), empty_return(b3, 4)],
         };
         let shared = |mut function: LegalizedScalarFunction| {
             let LegalizedScalarTerminator::Return(returned) = &mut function.blocks[1].terminator

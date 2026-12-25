@@ -19,14 +19,20 @@ pub(super) struct NumeralPositions {
 
 impl Denotation {
     pub(super) fn numeral_zero(&mut self) -> Result<u32, BoundedDenotationError> {
-        self.interned_slot(|s| &mut s.tables.numeral_zero, Self::integer_constant)
-    }
-    pub(super) fn numeral_ctor(&mut self, c: NumeralCtor) -> Result<u32, BoundedDenotationError> {
         self.interned_slot(
-            |s| &mut s.tables.numeral_ctors[c.slot()],
-            |s| {
-                let int = s.integer_constant()?;
-                Ok(s.pi(int, int))
+            |denotation| &mut denotation.tables.numeral_zero,
+            Self::integer_constant,
+        )
+    }
+    pub(super) fn numeral_ctor(
+        &mut self,
+        ctor: NumeralCtor,
+    ) -> Result<u32, BoundedDenotationError> {
+        self.interned_slot(
+            |denotation| &mut denotation.tables.numeral_ctors[ctor.slot()],
+            |denotation| {
+                let int = denotation.integer_constant()?;
+                Ok(denotation.pi(int, int))
             },
         )
     }
@@ -234,7 +240,8 @@ impl Denotation {
         lower: TermHandle,
         upper: TermHandle,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let (Some(lo), Some(hi)) = (self.closed_math_value(lower), self.closed_math_value(upper))
+        let (Some(low_val), Some(high_val)) =
+            (self.closed_math_value(lower), self.closed_math_value(upper))
         else {
             return Err(BoundedDenotationError::Unsupported(
                 "discreteness needs fixed literals",
@@ -248,9 +255,9 @@ impl Denotation {
         let predecessor = self
             .numeral_binary_equation_big(
                 BinaryOp::Sub,
-                hi,
+                high_val,
                 BigInt::from_u64(1),
-                lo,
+                low_val,
                 upper,
                 one,
                 lower,
@@ -270,13 +277,13 @@ impl Denotation {
         &mut self,
         bits: impl Iterator<Item = bool>,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let mut cur = self.binary_term(false, 0)?;
+        let mut current = self.binary_term(false, 0)?;
         let dbl_fn = self.numeral_ctor_term(NumeralCtor::Double)?;
         let odd_fn = self.numeral_ctor_term(NumeralCtor::Odd)?;
         for bit in bits {
-            cur = self.app(if bit { odd_fn } else { dbl_fn }, cur);
+            current = self.app(if bit { odd_fn } else { dbl_fn }, current);
         }
-        Ok(cur)
+        Ok(current)
     }
 
     fn applied_binary_u128(&mut self, mag: u128) -> Result<TermHandle, BoundedDenotationError> {
@@ -296,41 +303,41 @@ impl Denotation {
             let (_, order) = self.ensure_integer_order_laws()?;
             let pos_double = self.constant(order.int_pos_double);
             let pos_odd = self.constant(order.int_pos_odd);
-            let mut cur = one_app;
+            let mut current = one_app;
             let mut positive = self.constant(order.int_zero_lt_one);
             for bit in bits.skip(1) {
                 if bit {
-                    positive = self.arena.apply_binary(pos_odd, cur, positive);
-                    cur = self.app(odd_fn, cur);
+                    positive = self.arena.apply_binary(pos_odd, current, positive);
+                    current = self.app(odd_fn, current);
                 } else {
-                    positive = self.arena.apply_binary(pos_double, cur, positive);
-                    cur = self.app(dbl_fn, cur);
+                    positive = self.arena.apply_binary(pos_double, current, positive);
+                    current = self.app(dbl_fn, current);
                 }
             }
-            return Ok((cur, positive));
+            return Ok((current, positive));
         }
         let dbl_zero = self.app(dbl_fn, zero);
         let ev0 = self.law(CoreLaw::EvenBeforeOdd, &[zero])?;
         let dz = self.law(CoreLaw::DoubleZero, &[])?;
         let zero_lt_one = self.ord_subst(true, true, dbl_zero, zero, one_app, dz, ev0)?;
-        let mut cur = one_app;
+        let mut current = one_app;
         let mut positive = zero_lt_one;
         for bit in bits.skip(1) {
-            let doubled = self.app(dbl_fn, cur);
-            let one_lt_even = self.law(CoreLaw::OddBeforeNextEven, &[zero, cur, positive])?;
+            let doubled = self.app(dbl_fn, current);
+            let one_lt_even = self.law(CoreLaw::OddBeforeNextEven, &[zero, current, positive])?;
             positive =
                 self.ord_trans(true, true, zero, one_app, doubled, zero_lt_one, one_lt_even)?;
             if bit {
-                let next = self.app(odd_fn, cur);
-                let even_lt_odd = self.law(CoreLaw::EvenBeforeOdd, &[cur])?;
+                let next = self.app(odd_fn, current);
+                let even_lt_odd = self.law(CoreLaw::EvenBeforeOdd, &[current])?;
                 positive =
                     self.ord_trans(true, true, zero, doubled, next, positive, even_lt_odd)?;
-                cur = next;
+                current = next;
             } else {
-                cur = doubled;
+                current = doubled;
             }
         }
-        Ok((cur, positive))
+        Ok((current, positive))
     }
 
     /// Each binary prefix already denotes its exact integer. Starting with
@@ -645,33 +652,33 @@ impl Denotation {
         lo: IntegerValue,
         hi: IntegerValue,
     ) -> Result<(TermHandle, TermHandle, TermHandle), BoundedDenotationError> {
-        let ((nl, l), (nu, u)) = (integer_parts(lo), integer_parts(hi));
+        let ((nl, low_mag), (nu, high_mag)) = (integer_parts(lo), integer_parts(hi));
         if !nl {
-            return self.positive_order_applied(l, u);
+            return self.positive_order_applied(low_mag, high_mag);
         }
         let neg_fn = self.numeral_ctor_term(NumeralCtor::Negate)?;
-        if nu || u == 0 {
-            let (pl, pr, ord) = self.positive_order_applied(u, l)?;
+        if nu || high_mag == 0 {
+            let (pl, pr, ord) = self.positive_order_applied(high_mag, low_mag)?;
             let ord = self.law(CoreLaw::NegateOrder, &[pl, pr, ord])?;
             let neg_l = self.app(neg_fn, pr);
             let neg_u = self.app(neg_fn, pl);
-            if u != 0 {
+            if high_mag != 0 {
                 return Ok((neg_l, neg_u, ord));
             }
             let nz = self.law(CoreLaw::NegateZero, &[])?;
-            let res = self.ord_subst(true, false, neg_u, pl, neg_l, nz, ord)?;
-            return Ok((neg_l, pl, res));
+            let proof = self.ord_subst(true, false, neg_u, pl, neg_l, nz, ord)?;
+            return Ok((neg_l, pl, proof));
         }
-        let lv = if l == 1_u128 << 127 {
+        let lv = if low_mag == 1_u128 << 127 {
             i128::MIN
         } else {
-            -(l as i128)
+            -(low_mag as i128)
         };
-        let (lt, z, first) =
+        let (lt, zero_term, first) =
             self.literal_order_applied(IntegerValue::Signed(lv), IntegerValue::Signed(0))?;
-        let (_, rt, second) = self.positive_order_applied(0, u)?;
-        let res = self.ord_trans(true, true, lt, z, rt, first, second)?;
-        Ok((lt, rt, res))
+        let (_, rt, second) = self.positive_order_applied(0, high_mag)?;
+        let proof = self.ord_trans(true, true, lt, zero_term, rt, first, second)?;
+        Ok((lt, rt, proof))
     }
 
     pub(super) fn literal_order(
@@ -705,8 +712,8 @@ impl Denotation {
             }
             std::cmp::Ordering::Less => {
                 let (lt, ut) = (self.binary_term(nl, lm)?, self.binary_term(nu, um)?);
-                let s = self.literal_order(lo, hi)?;
-                self.le_of_lt(lt, ut, s).map(Some)
+                let order_proof = self.literal_order(lo, hi)?;
+                self.le_of_lt(lt, ut, order_proof).map(Some)
             }
         }
     }
@@ -717,28 +724,36 @@ impl Denotation {
         ev: TermHandle,
         goal: &Proposition,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let (Proposition::LessOrEqual(l, r), Proposition::LessThan(sl, sr)) = (prem, goal) else {
+        let (Proposition::LessOrEqual(prem_left, prem_right), Proposition::LessThan(sl, sr)) =
+            (prem, goal)
+        else {
             return Err(BoundedDenotationError::Unsupported(
                 "checked discreteness has integer order endpoints",
             ));
         };
         let (pt, gt) = (self.denote(prem)?, self.denote(goal)?);
         let (
-            Some(IntegerRelation::LessOrEqual { left: a, right: b }),
-            Some(IntegerRelation::LessThan { left: c, right: d }),
+            Some(IntegerRelation::LessOrEqual {
+                left: rel_left,
+                right: rel_right,
+            }),
+            Some(IntegerRelation::LessThan {
+                left: goal_left,
+                right: goal_right,
+            }),
         ) = (self.integer_relation(pt), self.integer_relation(gt))
         else {
             return Err(BoundedDenotationError::Unsupported(
                 "checked discreteness denotes in Int",
             ));
         };
-        if r == sr {
-            let adj = self.literal_adjacent(c, a)?;
-            self.ord_trans(true, false, c, a, b, adj, ev)
+        if prem_right == sr {
+            let adj = self.literal_adjacent(goal_left, rel_left)?;
+            self.ord_trans(true, false, goal_left, rel_left, rel_right, adj, ev)
         } else {
-            debug_assert_eq!(l, sl);
-            let adj = self.literal_adjacent(b, d)?;
-            self.ord_trans(false, true, a, b, d, ev, adj)
+            debug_assert_eq!(prem_left, sl);
+            let adj = self.literal_adjacent(rel_right, goal_right)?;
+            self.ord_trans(false, true, rel_left, rel_right, goal_right, ev, adj)
         }
     }
 
@@ -753,7 +768,10 @@ impl Denotation {
         if let Proposition::IntegerMathLessOrEqual(IntegerMathTerm::Add(left, _one), right) = goal {
             let (pt, gt) = (self.denote(prem)?, self.denote(goal)?);
             let (
-                Some(IntegerRelation::LessThan { left: a, right: b }),
+                Some(IntegerRelation::LessThan {
+                    left: rel_left,
+                    right: rel_right,
+                }),
                 Some(IntegerRelation::LessOrEqual {
                     left: sum_t,
                     right: b_goal,
@@ -766,17 +784,18 @@ impl Denotation {
             };
             let (_, order) = self.ensure_integer_order_laws()?;
             let law = self.constant(order.int_lt_to_add_one_le);
-            let derived = self.arena.apply_arguments(law, &[a, b, ev]);
+            let derived = self.arena.apply_arguments(law, &[rel_left, rel_right, ev]);
             let one = self.binary_term(false, 1)?;
-            let add_a_one = self.binary_terms(BinaryOp::Add, a, one)?;
+            let add_a_one = self.binary_terms(BinaryOp::Add, rel_left, one)?;
             if self.arena.structurally_equal(add_a_one, sum_t)
-                && self.arena.structurally_equal(b, b_goal)
+                && self.arena.structurally_equal(rel_right, b_goal)
             {
                 return Ok(derived);
             }
-            let (Some(a_val), Some(sum_val)) =
-                (self.closed_math_value(a), self.closed_math_value(sum_t))
-            else {
+            let (Some(a_val), Some(sum_val)) = (
+                self.closed_math_value(rel_left),
+                self.closed_math_value(sum_t),
+            ) else {
                 let _ = (left, right);
                 return Err(BoundedDenotationError::Unsupported(
                     "open discreteness endpoint mismatch",
@@ -788,23 +807,28 @@ impl Denotation {
                     a_val,
                     BigInt::from_u64(1),
                     sum_val,
-                    a,
+                    rel_left,
                     one,
                     sum_t,
                 )?
                 .ok_or(BoundedDenotationError::Unsupported(
                     "open discreteness literal sum mismatch",
                 ))?;
-            return self.ord_subst(false, true, add_a_one, sum_t, b, eq, derived);
+            return self.ord_subst(false, true, add_a_one, sum_t, rel_right, eq, derived);
         }
-        let (Proposition::LessThan(l, r), Proposition::LessOrEqual(bl, br)) = (prem, goal) else {
+        let (Proposition::LessThan(prem_left, prem_right), Proposition::LessOrEqual(bl, br)) =
+            (prem, goal)
+        else {
             return Err(BoundedDenotationError::Unsupported(
                 "checked discreteness requires strict premise and nonstrict conclusion",
             ));
         };
         let (pt, gt) = (self.denote(prem)?, self.denote(goal)?);
         let (
-            Some(IntegerRelation::LessThan { left: a, right: b }),
+            Some(IntegerRelation::LessThan {
+                left: rel_left,
+                right: rel_right,
+            }),
             Some(IntegerRelation::LessOrEqual { .. }),
         ) = (self.integer_relation(pt), self.integer_relation(gt))
         else {
@@ -813,9 +837,11 @@ impl Denotation {
             ));
         };
         let zero = self.integer_numeral(0)?;
-        if r == br {
+        if prem_right == br {
             // `k < x`: `k + 1 <= x` directly via checked `int_lt_to_add_one_le`.
-            let (Some((_, k)), Some((_, next))) = (l.integer_big(), bl.integer_big()) else {
+            let (Some((_, endpoint_value)), Some((_, next))) =
+                (prem_left.integer_big(), bl.integer_big())
+            else {
                 return Err(BoundedDenotationError::Unsupported(
                     "inward discreteness requires literal endpoint",
                 ));
@@ -825,64 +851,66 @@ impl Denotation {
             if self.tables.integer_theory.core().is_some() {
                 let (_, order) = self.ensure_integer_order_laws()?;
                 let law = self.constant(order.int_lt_to_add_one_le);
-                let derived = self.arena.apply_arguments(law, &[a, b, ev]);
+                let derived = self.arena.apply_arguments(law, &[rel_left, rel_right, ev]);
                 let eq = self
                     .numeral_binary_equation_big(
                         BinaryOp::Add,
-                        k,
+                        endpoint_value,
                         BigInt::from_u64(1),
                         next,
-                        a,
+                        rel_left,
                         one,
                         nt,
                     )?
                     .ok_or(BoundedDenotationError::Unsupported(
                         "inward discreteness requires adjacent endpoints",
                     ))?;
-                let sum = self.binary_terms(BinaryOp::Add, a, one)?;
-                return self.ord_subst(false, true, sum, nt, b, eq, derived);
+                let sum = self.binary_terms(BinaryOp::Add, rel_left, one)?;
+                return self.ord_subst(false, true, sum, nt, rel_right, eq, derived);
             }
             let eq = self
                 .numeral_binary_equation_big(
                     BinaryOp::Add,
                     BigInt::from_u64(1),
-                    k,
+                    endpoint_value,
                     next,
                     one,
-                    a,
+                    rel_left,
                     nt,
                 )?
                 .ok_or(BoundedDenotationError::Unsupported(
                     "inward discreteness requires adjacent endpoints",
                 ))?;
-            let (d, same) = (
-                self.binary_terms(BinaryOp::Sub, b, a)?,
-                self.binary_terms(BinaryOp::Sub, b, b)?,
+            let (difference, same) = (
+                self.binary_terms(BinaryOp::Sub, rel_right, rel_left)?,
+                self.binary_terms(BinaryOp::Sub, rel_right, rel_right)?,
             );
-            let order = self.law(CoreLaw::SubAntitone, &[b, a, b, ev])?;
-            let to_zero = self.law(CoreLaw::SubSelfZero, &[b])?;
-            let positive = self.ord_subst(true, true, same, zero, d, to_zero, order)?;
-            let unit = self.unit_from_zero(d, positive, false)?.ok_or(
+            let order = self.law(CoreLaw::SubAntitone, &[rel_right, rel_left, rel_right, ev])?;
+            let to_zero = self.law(CoreLaw::SubSelfZero, &[rel_right])?;
+            let positive = self.ord_subst(true, true, same, zero, difference, to_zero, order)?;
+            let unit = self.unit_from_zero(difference, positive, false)?.ok_or(
                 BoundedDenotationError::Unsupported(
                     "inward discreteness requires closed case-split subject",
                 ),
             )?;
-            let moved = self.law(CoreLaw::AddMonotone, &[one, d, a, unit])?;
+            let moved = self.law(CoreLaw::AddMonotone, &[one, difference, rel_left, unit])?;
             let (back, sum) = (
-                self.binary_terms(BinaryOp::Add, d, a)?,
-                self.binary_terms(BinaryOp::Add, one, a)?,
+                self.binary_terms(BinaryOp::Add, difference, rel_left)?,
+                self.binary_terms(BinaryOp::Add, one, rel_left)?,
             );
-            let cancel = self.law(CoreLaw::AddCancelSub, &[b, a])?;
-            let bound = self.ord_subst(false, false, back, b, sum, cancel, moved)?;
-            return self.ord_subst(false, true, sum, nt, b, eq, bound);
+            let cancel = self.law(CoreLaw::AddCancelSub, &[rel_right, rel_left])?;
+            let bound = self.ord_subst(false, false, back, rel_right, sum, cancel, moved)?;
+            return self.ord_subst(false, true, sum, nt, rel_right, eq, bound);
         }
-        if l != bl {
+        if prem_left != bl {
             return Err(BoundedDenotationError::Unsupported(
                 "inward discreteness endpoint mismatch",
             ));
         }
         // `x < k`: `x + 1 <= k`, so `x <= k - 1`.
-        let (Some((_, k)), Some((_, previous))) = (r.integer_big(), br.integer_big()) else {
+        let (Some((_, endpoint_value)), Some((_, previous))) =
+            (prem_right.integer_big(), br.integer_big())
+        else {
             return Err(BoundedDenotationError::Unsupported(
                 "inward discreteness requires literal endpoint",
             ));
@@ -892,58 +920,64 @@ impl Denotation {
             let one = self.integer_numeral(1)?;
             let (_, order) = self.ensure_integer_order_laws()?;
             let law = self.constant(order.int_lt_to_add_one_le);
-            let derived = self.arena.apply_arguments(law, &[a, b, ev]);
-            let sub_ord = self.law(CoreLaw::SubCancelAddLeft, &[a, b, one, derived])?;
+            let derived = self.arena.apply_arguments(law, &[rel_left, rel_right, ev]);
+            let sub_ord = self.law(
+                CoreLaw::SubCancelAddLeft,
+                &[rel_left, rel_right, one, derived],
+            )?;
             let eq = self
                 .numeral_binary_equation_big(
                     BinaryOp::Sub,
-                    k,
+                    endpoint_value,
                     BigInt::from_u64(1),
                     previous,
-                    b,
+                    rel_right,
                     one,
                     prev_t,
                 )?
                 .ok_or(BoundedDenotationError::Unsupported(
                     "inward discreteness requires adjacent endpoints",
                 ))?;
-            let diff = self.binary_terms(BinaryOp::Sub, b, one)?;
-            return self.ord_subst(false, false, diff, prev_t, a, eq, sub_ord);
+            let diff = self.binary_terms(BinaryOp::Sub, rel_right, one)?;
+            return self.ord_subst(false, false, diff, prev_t, rel_left, eq, sub_ord);
         }
         let minus_one = self.integer_numeral(-1)?;
         let eq = self
             .numeral_binary_equation_big(
                 BinaryOp::Add,
                 BigInt::from_i128(-1),
-                k,
+                endpoint_value,
                 previous,
                 minus_one,
-                b,
+                rel_right,
                 prev_t,
             )?
             .ok_or(BoundedDenotationError::Unsupported(
                 "inward discreteness requires adjacent endpoints",
             ))?;
-        let (d, same) = (
-            self.binary_terms(BinaryOp::Sub, a, b)?,
-            self.binary_terms(BinaryOp::Sub, a, a)?,
+        let (difference, same) = (
+            self.binary_terms(BinaryOp::Sub, rel_left, rel_right)?,
+            self.binary_terms(BinaryOp::Sub, rel_left, rel_left)?,
         );
-        let order = self.law(CoreLaw::SubAntitone, &[a, a, b, ev])?;
-        let to_zero = self.law(CoreLaw::SubSelfZero, &[a])?;
-        let negative = self.ord_subst(true, false, same, zero, d, to_zero, order)?;
-        let unit =
-            self.unit_from_zero(d, negative, true)?
-                .ok_or(BoundedDenotationError::Unsupported(
-                    "inward discreteness requires closed case-split subject",
-                ))?;
-        let moved = self.law(CoreLaw::AddMonotone, &[d, minus_one, b, unit])?;
+        let order = self.law(CoreLaw::SubAntitone, &[rel_left, rel_left, rel_right, ev])?;
+        let to_zero = self.law(CoreLaw::SubSelfZero, &[rel_left])?;
+        let negative = self.ord_subst(true, false, same, zero, difference, to_zero, order)?;
+        let unit = self.unit_from_zero(difference, negative, true)?.ok_or(
+            BoundedDenotationError::Unsupported(
+                "inward discreteness requires closed case-split subject",
+            ),
+        )?;
+        let moved = self.law(
+            CoreLaw::AddMonotone,
+            &[difference, minus_one, rel_right, unit],
+        )?;
         let (back, sum) = (
-            self.binary_terms(BinaryOp::Add, d, b)?,
-            self.binary_terms(BinaryOp::Add, minus_one, b)?,
+            self.binary_terms(BinaryOp::Add, difference, rel_right)?,
+            self.binary_terms(BinaryOp::Add, minus_one, rel_right)?,
         );
-        let cancel = self.law(CoreLaw::AddCancelSub, &[a, b])?;
-        let bound = self.ord_subst(false, true, back, a, sum, cancel, moved)?;
-        self.ord_subst(false, false, sum, prev_t, a, eq, bound)
+        let cancel = self.law(CoreLaw::AddCancelSub, &[rel_left, rel_right])?;
+        let bound = self.ord_subst(false, true, back, rel_left, sum, cancel, moved)?;
+        self.ord_subst(false, false, sum, prev_t, rel_left, eq, bound)
     }
 
     /// From `d < 0` (`negative`) prove `d <= -1`, or from `0 < d` prove
@@ -951,42 +985,44 @@ impl Denotation {
     /// side of zero, and zero itself, contradict the strict premise.
     pub(super) fn unit_from_zero(
         &mut self,
-        d: TermHandle,
+        difference: TermHandle,
         strict: TermHandle,
         negative: bool,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
         // The case types are read again under the branch binders, so `d`
         // must have no bound variable a binder would capture.
-        let lifted = shift(&mut self.arena, d, 0, 1);
-        if !self.arena.structurally_equal(lifted, d) {
+        let lifted = shift(&mut self.arena, difference, 0, 1);
+        if !self.arena.structurally_equal(lifted, difference) {
             return Ok(None);
         }
         let int = self.integer_constant()?;
-        let (z, one, m1, m2) = (
+        let (zero_term, one, m1, m2) = (
             self.integer_numeral(0)?,
             self.integer_numeral(1)?,
             self.integer_numeral(-1)?,
             self.integer_numeral(-2)?,
         );
         let goal = if negative {
-            self.order_term(false, d, m1)?
+            self.order_term(false, difference, m1)?
         } else {
-            self.order_term(false, one, d)?
+            self.order_term(false, one, difference)?
         };
         let (cm2, cm1, c0, c1) = (
-            self.order_term(false, d, m2)?,
-            self.id(int, d, m1),
-            self.id(int, d, z),
-            self.order_term(false, one, d)?,
+            self.order_term(false, difference, m2)?,
+            self.id(int, difference, m1),
+            self.id(int, difference, zero_term),
+            self.order_term(false, one, difference)?,
         );
         // Each branch binds its case's hypothesis as variable 0.
         let (hyp, held) = (self.var(0), shift(&mut self.arena, strict, 0, 1));
         // `held` is `d < 0` or `0 < d`; `at` replaces `d` by a literal in it.
-        let at = |s: &mut Self, value: TermHandle| -> Result<TermHandle, BoundedDenotationError> {
+        let at = |denotation: &mut Self,
+                  value: TermHandle|
+         -> Result<TermHandle, BoundedDenotationError> {
             if negative {
-                s.ord_subst(true, true, d, value, z, hyp, held)
+                denotation.ord_subst(true, true, difference, value, zero_term, hyp, held)
             } else {
-                s.ord_subst(true, false, d, value, z, hyp, held)
+                denotation.ord_subst(true, false, difference, value, zero_term, hyp, held)
             }
         };
         let m2_body = if negative {
@@ -995,37 +1031,37 @@ impl Denotation {
             else {
                 return Ok(None);
             };
-            self.ord_trans(false, false, d, m2, m1, hyp, m2_m1)?
+            self.ord_trans(false, false, difference, m2, m1, hyp, m2_m1)?
         } else {
             // `0 < d <= -2 < 0`.
             let m2_z = self.literal_order(IntegerValue::Signed(-2), IntegerValue::Signed(0))?;
-            let below = self.ord_trans(true, false, z, d, m2, held, hyp)?;
-            let loop_ = self.ord_trans(true, true, z, m2, z, below, m2_z)?;
-            let e = self.irreflexive(z, loop_)?;
-            self.empty_elim(goal, e)
+            let below = self.ord_trans(true, false, zero_term, difference, m2, held, hyp)?;
+            let loop_ = self.ord_trans(true, true, zero_term, m2, zero_term, below, m2_z)?;
+            let absurd = self.irreflexive(zero_term, loop_)?;
+            self.empty_elim(goal, absurd)
         };
         let m1_body = if negative {
-            self.le_of_eq(d, m1, hyp)?
+            self.le_of_eq(difference, m1, hyp)?
         } else {
             // `0 < -1 < 0`.
             let m1_z = self.literal_order(IntegerValue::Signed(-1), IntegerValue::Signed(0))?;
             let below = at(self, m1)?;
-            let loop_ = self.ord_trans(true, true, z, m1, z, below, m1_z)?;
-            let e = self.irreflexive(z, loop_)?;
-            self.empty_elim(goal, e)
+            let loop_ = self.ord_trans(true, true, zero_term, m1, zero_term, below, m1_z)?;
+            let absurd = self.irreflexive(zero_term, loop_)?;
+            self.empty_elim(goal, absurd)
         };
         let z_body = {
-            let loop_ = at(self, z)?;
-            let e = self.irreflexive(z, loop_)?;
-            self.empty_elim(goal, e)
+            let loop_ = at(self, zero_term)?;
+            let absurd = self.irreflexive(zero_term, loop_)?;
+            self.empty_elim(goal, absurd)
         };
         let one_body = if negative {
             // `1 <= d < 0 < 1`.
             let z_one = self.literal_order(IntegerValue::Unsigned(0), IntegerValue::Unsigned(1))?;
-            let below = self.ord_trans(false, true, one, d, z, hyp, held)?;
-            let loop_ = self.ord_trans(true, true, one, z, one, below, z_one)?;
-            let e = self.irreflexive(one, loop_)?;
-            self.empty_elim(goal, e)
+            let below = self.ord_trans(false, true, one, difference, zero_term, hyp, held)?;
+            let loop_ = self.ord_trans(true, true, one, zero_term, one, below, z_one)?;
+            let absurd = self.irreflexive(one, loop_)?;
+            self.empty_elim(goal, absurd)
         } else {
             hyp
         };
@@ -1035,7 +1071,7 @@ impl Denotation {
             self.lam(c0, z_body),
             self.lam(c1, one_body),
         );
-        let split = self.law(CoreLaw::DivisorCaseSplit, &[d])?;
+        let split = self.law(CoreLaw::DivisorCaseSplit, &[difference])?;
         let inner = self.tagged_sum(c0, c1);
         let mid = self.tagged_sum(cm1, inner);
         let s0 = self.var(0);
@@ -1088,14 +1124,14 @@ impl Denotation {
             return Ok(None);
         }
         let equation_position = self.interned_keyed(
-            |s| &mut s.tables.numeral_equations,
+            |denotation| &mut denotation.tables.numeral_equations,
             (operation, left_value, right_value, result_value),
-            |s| {
+            |denotation| {
                 let (integer_carrier, application) = (
-                    s.integer_constant()?,
-                    s.binary_terms(operation, left_term, right_term)?,
+                    denotation.integer_constant()?,
+                    denotation.binary_terms(operation, left_term, right_term)?,
                 );
-                Ok(s.id(integer_carrier, application, result_term))
+                Ok(denotation.id(integer_carrier, application, result_term))
             },
         )?;
         Ok(Some(self.constant(equation_position)))
@@ -1125,14 +1161,17 @@ impl Denotation {
         if exact_neg != quot_neg || exact_mag != qm {
             return Ok(None);
         }
-        let p = self.interned_keyed(
-            |s| &mut s.tables.numeral_quotients,
+        let position = self.interned_keyed(
+            |denotation| &mut denotation.tables.numeral_quotients,
             (ity, divd, divr, quot),
-            |s| {
-                let (int, app) = (s.integer_constant()?, s.int_quot_terms(dt, rt)?);
-                Ok(s.id(int, app, qt))
+            |denotation| {
+                let (int, app) = (
+                    denotation.integer_constant()?,
+                    denotation.int_quot_terms(dt, rt)?,
+                );
+                Ok(denotation.id(int, app, qt))
             },
         )?;
-        Ok(Some(self.constant(p)))
+        Ok(Some(self.constant(position)))
     }
 }

@@ -141,22 +141,28 @@ fn has_mathematical_with(carriers: &CarrierIndex, formals: &[ErasedProofFormal])
 }
 pub(crate) fn same_formals(
     left: &TerminalModule,
-    a: &[ErasedProofFormal],
+    left_formals: &[ErasedProofFormal],
     right: &TerminalModule,
-    b: &[ErasedProofFormal],
+    right_formals: &[ErasedProofFormal],
 ) -> Result<(), Error> {
-    if a.len() != b.len()
-        || a.iter().zip(b).any(|(a, b)| {
-            let left = left
-                .identities
-                .text(a.type_identity)
-                .filter(|s| !s.is_empty());
-            let right = right
-                .identities
-                .text(b.type_identity)
-                .filter(|s| !s.is_empty());
-            a.source != b.source || left.is_none() || right.is_none() || left != right
-        })
+    if left_formals.len() != right_formals.len()
+        || left_formals
+            .iter()
+            .zip(right_formals)
+            .any(|(left_formal, right_formal)| {
+                let left = left
+                    .identities
+                    .text(left_formal.type_identity)
+                    .filter(|text| !text.is_empty());
+                let right = right
+                    .identities
+                    .text(right_formal.type_identity)
+                    .filter(|text| !text.is_empty());
+                left_formal.source != right_formal.source
+                    || left.is_none()
+                    || right.is_none()
+                    || left != right
+            })
     {
         return Err(Error::SourceCarrierMismatch);
     }
@@ -164,45 +170,49 @@ pub(crate) fn same_formals(
 }
 fn same_declaration(
     left: &TerminalModule,
-    a: Option<&CheckedMachineDeclaration>,
+    left_declaration: Option<&CheckedMachineDeclaration>,
     right: &TerminalModule,
-    b: Option<&CheckedMachineDeclaration>,
+    right_declaration: Option<&CheckedMachineDeclaration>,
 ) -> Result<(), Error> {
-    match (a, b) {
-        (Some(a), Some(b)) if a.same_identity_as(&left.identities, b, &right.identities) => Ok(()),
+    match (left_declaration, right_declaration) {
+        (Some(left_decl), Some(right_decl))
+            if left_decl.same_identity_as(&left.identities, right_decl, &right.identities) =>
+        {
+            Ok(())
+        }
         _ => Err(Error::SourceCarrierMismatch),
     }
 }
 pub(crate) fn bind_slot(
     actual: &TerminalModule,
-    a: &Slot<'_>,
+    actual_slot: &Slot<'_>,
     expected: &TerminalModule,
-    b: &Slot<'_>,
+    expected_slot: &Slot<'_>,
 ) -> Result<(), Error> {
-    if a.target != b.target {
+    if actual_slot.target != expected_slot.target {
         return Err(Error::SourceCarrierMismatch);
     }
     same_declaration(
         actual,
-        a.owner.declaration.as_ref(),
+        actual_slot.owner.declaration.as_ref(),
         expected,
-        b.owner.declaration.as_ref(),
+        expected_slot.owner.declaration.as_ref(),
     )?;
-    if a.callee.is_some() || b.callee.is_some() {
-        same_declaration(actual, a.callee, expected, b.callee)?;
+    if actual_slot.callee.is_some() || expected_slot.callee.is_some() {
+        same_declaration(actual, actual_slot.callee, expected, expected_slot.callee)?;
     }
     same_formals(
         actual,
-        &a.owner.contract.erased_proof_formals,
+        &actual_slot.owner.contract.erased_proof_formals,
         expected,
-        &b.owner.contract.erased_proof_formals,
+        &expected_slot.owner.contract.erased_proof_formals,
     )?;
-    same_formals(actual, a.formals, expected, b.formals)?;
+    same_formals(actual, actual_slot.formals, expected, expected_slot.formals)?;
     same_formals(
         actual,
-        &a.block.erased_proof_formals,
+        &actual_slot.block.erased_proof_formals,
         expected,
-        &b.block.erased_proof_formals,
+        &expected_slot.block.erased_proof_formals,
     )
 }
 

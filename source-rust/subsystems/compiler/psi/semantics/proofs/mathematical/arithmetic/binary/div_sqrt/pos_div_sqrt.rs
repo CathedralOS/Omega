@@ -9,15 +9,15 @@ use super::*;
 pub(super) fn emit_pos_div_sqrt_ops(
     arena: &mut TermArena,
     declarations: &mut Vec<Declaration>,
-    c: IntegerCore,
-    o: IntegerOrderLaws,
-    ba: IntegerBinaryAddLaws,
+    core: IntegerCore,
+    order_laws: IntegerOrderLaws,
+    binary_add_laws: IntegerBinaryAddLaws,
     ops: BinaryOps,
     arith: BinaryArithOps,
     bridge: BinaryIntBridge,
-    nd: &NatDivOps,
-    ni: &NatIsqrtOps,
-    ph: &PosHomomorphisms,
+    nat_div_ops: &NatDivOps,
+    nat_isqrt_ops: &NatIsqrtOps,
+    pos_homomorphisms: &PosHomomorphisms,
 ) -> Option<BinaryDivSqrtOps> {
     let NatDivOps {
         nat_pair_ty,
@@ -30,322 +30,330 @@ pub(super) fn emit_pos_div_sqrt_ops(
         nat_div_rem,
         nat_div_rem_unique,
         ..
-    } = *nd;
+    } = *nat_div_ops;
     let NatIsqrtOps {
         nat_isqrt_rem,
         nat_isqrt_rem_unique,
-    } = *ni;
+    } = *nat_isqrt_ops;
     let PosHomomorphisms {
         pos_to_nat,
         pos_to_nat_eq_int,
         pos_to_int_add,
         pos_to_int_mul,
         pos_to_int_pos,
-    } = *ph;
-    let succ_double = |b: &Builder<'_>, x: TermHandle| super::succ_double(b, c, ba, x);
-    let succ_odd = |b: &Builder<'_>, x: TermHandle| super::succ_odd(b, c, ba, x);
+    } = *pos_homomorphisms;
+    let succ_double = |builder: &Builder<'_>, value_term: TermHandle| {
+        super::succ_double(builder, core, binary_add_laws, value_term)
+    };
+    let succ_odd = |builder: &Builder<'_>, value_term: TermHandle| {
+        super::succ_odd(builder, core, binary_add_laws, value_term)
+    };
     // 21. pos_cmp_lt_sound :
     //     Π(x y : BinPos). Π(acc : Cmp3). Id Cmp3 (pos_cmp_acc x y acc) CLt ->
     //       match acc { CLt => pos_to_int x <= pos_to_int y, CEq | CGt => pos_to_int x < pos_to_int y }
-    let cmp_lt_goal = |b: &Builder<'_>, acc: TermHandle, x: TermHandle, y: TermHandle| {
-        let cm = b.c0(ops.cmp3);
-        let crec1 = b.c_level(ops.cmp3_rec, 1);
-        let px = b.app1(bridge.pos_to_int, x);
-        let py = b.app1(bridge.pos_to_int, y);
-        b.apps(
+    let cmp_lt_goal = |builder: &Builder<'_>,
+                       accumulator: TermHandle,
+                       value_term: TermHandle,
+                       right_term: TermHandle| {
+        let cm = builder.c0(ops.cmp3);
+        let crec1 = builder.c_level(ops.cmp3_rec, 1);
+        let px = builder.app1(bridge.pos_to_int, value_term);
+        let py = builder.app1(bridge.pos_to_int, right_term);
+        builder.apps(
             crec1,
             &[
-                b.lam("_", cm, |b| b.type_n(0)),
-                b.app2(c.int_le, px, py),
-                b.app2(c.int_lt, px, py),
-                b.app2(c.int_lt, px, py),
-                acc,
+                builder.lam("_", cm, |builder| builder.type_n(0)),
+                builder.app2(core.int_le, px, py),
+                builder.app2(core.int_lt, px, py),
+                builder.app2(core.int_lt, px, py),
+                accumulator,
             ],
         )
     };
 
+    #[rustfmt::skip]
     let pos_cmp_lt_sound = push_def(
         arena,
         declarations,
-        |b| {
-            let p = b.c0(ops.bin_pos);
-            let cm = b.c0(ops.cmp3);
-            b.pi("x", p, |b| {
-                b.pi("y", p, |b| {
-                    b.pi("acc", cm, |b| {
-                        let x = b.var("x");
-                        let y = b.var("y");
-                        let acc = b.var("acc");
-                        b.arrow(
-                            b.id(
+        |builder| {
+            let bin_pos_type = builder.c0(ops.bin_pos);
+            let cm = builder.c0(ops.cmp3);
+            builder.pi("x", bin_pos_type, |builder| {
+                builder.pi("y", bin_pos_type, |builder| {
+                    builder.pi("acc", cm, |builder| {
+                        let value_term = builder.var("x");
+                        let right_term = builder.var("y");
+                        let accumulator = builder.var("acc");
+                        builder.arrow(
+                            builder.id(
                                 cm,
-                                b.apps(b.c0(ops.pos_cmp_acc), &[x, y, acc]),
-                                b.c0(ops.cmp_lt),
+                                builder.apps(builder.c0(ops.pos_cmp_acc), &[value_term, right_term, accumulator]),
+                                builder.c0(ops.cmp_lt),
                             ),
-                            cmp_lt_goal(b, acc, x, y),
+                            cmp_lt_goal(builder, accumulator, value_term, right_term),
                         )
                     })
                 })
             })
         },
-        |b| {
-            let p = b.c0(ops.bin_pos);
-            let i = b.c0(c.int);
-            let cm = b.c0(ops.cmp3);
-            let prec = b.c_level(ops.pos_rec, 0);
-            let crec = b.c_level(ops.cmp3_rec, 0);
+        |builder| {
+            let bin_pos_type = builder.c0(ops.bin_pos);
+            let int_type = builder.c0(core.int);
+            let cm = builder.c0(ops.cmp3);
+            let prec = builder.c_level(ops.pos_rec, 0);
+            let crec = builder.c_level(ops.cmp3_rec, 0);
 
             // Helper: `int_lt px py -> cmp_lt_goal acc x y` (works for ANY acc!)
-            let lt_to_goal = |b: &Builder<'_>,
-                              acc: TermHandle,
-                              x: TermHandle,
-                              y: TermHandle,
+            let lt_to_goal = |builder: &Builder<'_>,
+                              accumulator: TermHandle,
+                              value_term: TermHandle,
+                              right_term: TermHandle,
                               hlt: TermHandle| {
-                let px = b.app1(bridge.pos_to_int, x);
-                let py = b.app1(bridge.pos_to_int, y);
-                let mc = b.lam("a_", cm, |b| {
-                    cmp_lt_goal(b, b.var("a_"), b.shift(x, 0, 1), b.shift(y, 0, 1))
+                let px = builder.app1(bridge.pos_to_int, value_term);
+                let py = builder.app1(bridge.pos_to_int, right_term);
+                let mc = builder.lam("a_", cm, |builder| {
+                    cmp_lt_goal(builder, builder.var("a_"), builder.shift(value_term, 0, 1), builder.shift(right_term, 0, 1))
                 });
-                let hle = b.apps(b.c0(o.int_lt_to_le), &[px, py, hlt]);
-                b.apps(crec, &[mc, hle, hlt, hlt, acc])
+                let hle = builder.apps(builder.c0(order_laws.int_lt_to_le), &[px, py, hlt]);
+                builder.apps(crec, &[mc, hle, hlt, hlt, accumulator])
             };
             // Helper: double_le : x <= y -> 2x <= 2y
-            let double_le = |b: &Builder<'_>, x: TermHandle, y: TermHandle, h: TermHandle| {
-                let p1 = b.apps(b.c0(o.int_add_monotone_both), &[x, y, x, y, h, h]);
-                let p2 = b.apps(
-                    b.c0(o.int_le_subst_left),
+            let double_le = |builder: &Builder<'_>, value_term: TermHandle, right_term: TermHandle, hypothesis: TermHandle| {
+                let p1 = builder.apps(builder.c0(order_laws.int_add_monotone_both), &[value_term, right_term, value_term, right_term, hypothesis, hypothesis]);
+                let p2 = builder.apps(
+                    builder.c0(order_laws.int_le_subst_left),
                     &[
-                        b.app2(c.int_add, x, x),
-                        b.app1(c.int_double, x),
-                        b.app2(c.int_add, y, y),
-                        b.sym(
-                            i,
-                            b.app1(c.int_double, x),
-                            b.app2(c.int_add, x, x),
-                            b.app1(o.int_double_eq_add, x),
+                        builder.app2(core.int_add, value_term, value_term),
+                        builder.app1(core.int_double, value_term),
+                        builder.app2(core.int_add, right_term, right_term),
+                        builder.sym(
+                            int_type,
+                            builder.app1(core.int_double, value_term),
+                            builder.app2(core.int_add, value_term, value_term),
+                            builder.app1(order_laws.int_double_eq_add, value_term),
                         ),
                         p1,
                     ],
                 );
-                b.apps(
-                    b.c0(o.int_le_subst_right),
+                builder.apps(
+                    builder.c0(order_laws.int_le_subst_right),
                     &[
-                        b.app1(c.int_double, x),
-                        b.app2(c.int_add, y, y),
-                        b.app1(c.int_double, y),
-                        b.sym(
-                            i,
-                            b.app1(c.int_double, y),
-                            b.app2(c.int_add, y, y),
-                            b.app1(o.int_double_eq_add, y),
+                        builder.app1(core.int_double, value_term),
+                        builder.app2(core.int_add, right_term, right_term),
+                        builder.app1(core.int_double, right_term),
+                        builder.sym(
+                            int_type,
+                            builder.app1(core.int_double, right_term),
+                            builder.app2(core.int_add, right_term, right_term),
+                            builder.app1(order_laws.int_double_eq_add, right_term),
                         ),
                         p2,
                     ],
                 )
             };
             // Helper: double_lt : x < y -> 2x + 1 < 2y  (stronger: implies BOTH 2x < 2y and 2x+1 < 2y and 2x+1 < 2y+1!)
-            let odd_lt_double = |b: &Builder<'_>, x: TermHandle, y: TermHandle, hlt: TermHandle| {
+            let odd_lt_double = |builder: &Builder<'_>, value_term: TermHandle, right_term: TermHandle, hlt: TermHandle| {
                 // x + 1 <= y => 2(x + 1) <= 2y, and 2(x + 1) = succ (odd x) = odd x + 1!
-                let x1 = b.app2(c.int_add, x, b.c0(c.int_one));
-                let p1 = double_le(b, x1, y, hlt);
-                b.apps(
-                    b.c0(o.int_le_subst_left),
+                let x1 = builder.app2(core.int_add, value_term, builder.c0(core.int_one));
+                let p1 = double_le(builder, x1, right_term, hlt);
+                builder.apps(
+                    builder.c0(order_laws.int_le_subst_left),
                     &[
-                        b.app1(c.int_double, x1),
-                        b.app2(c.int_add, b.app1(c.int_odd, x), b.c0(c.int_one)),
-                        b.app1(c.int_double, y),
-                        b.sym(
-                            i,
-                            b.app1(c.int_succ, b.app1(c.int_odd, x)),
-                            b.app1(c.int_double, b.app1(c.int_succ, x)),
-                            succ_odd(b, x),
+                        builder.app1(core.int_double, x1),
+                        builder.app2(core.int_add, builder.app1(core.int_odd, value_term), builder.c0(core.int_one)),
+                        builder.app1(core.int_double, right_term),
+                        builder.sym(
+                            int_type,
+                            builder.app1(core.int_succ, builder.app1(core.int_odd, value_term)),
+                            builder.app1(core.int_double, builder.app1(core.int_succ, value_term)),
+                            succ_odd(builder, value_term),
                         ),
                         p1,
                     ],
                 )
             };
             // Helper: double_lt_odd : x <= y -> 2x < 2y + 1
-            let double_lt_odd = |b: &Builder<'_>, x: TermHandle, y: TermHandle, hle: TermHandle| {
+            let double_lt_odd = |builder: &Builder<'_>, value_term: TermHandle, right_term: TermHandle, hle: TermHandle| {
                 // 2x <= 2y => 2x + 1 <= 2y + 1 = odd y!
-                let p1 = b.apps(
-                    b.c0(o.int_add_monotone_both),
+                let p1 = builder.apps(
+                    builder.c0(order_laws.int_add_monotone_both),
                     &[
-                        b.app1(c.int_double, x),
-                        b.app1(c.int_double, y),
-                        b.c0(c.int_one),
-                        b.c0(c.int_one),
-                        double_le(b, x, y, hle),
-                        b.app1(o.int_le_refl, b.c0(c.int_one)),
+                        builder.app1(core.int_double, value_term),
+                        builder.app1(core.int_double, right_term),
+                        builder.c0(core.int_one),
+                        builder.c0(core.int_one),
+                        double_le(builder, value_term, right_term, hle),
+                        builder.app1(order_laws.int_le_refl, builder.c0(core.int_one)),
                     ],
                 );
-                b.apps(
-                    b.c0(o.int_le_subst_right),
+                builder.apps(
+                    builder.c0(order_laws.int_le_subst_right),
                     &[
-                        b.app2(c.int_add, b.app1(c.int_double, x), b.c0(c.int_one)),
-                        b.app2(c.int_add, b.app1(c.int_double, y), b.c0(c.int_one)),
-                        b.app1(c.int_odd, y),
-                        succ_double(b, y),
+                        builder.app2(core.int_add, builder.app1(core.int_double, value_term), builder.c0(core.int_one)),
+                        builder.app2(core.int_add, builder.app1(core.int_double, right_term), builder.c0(core.int_one)),
+                        builder.app1(core.int_odd, right_term),
+                        succ_double(builder, right_term),
                         p1,
                     ],
                 )
             };
             // Helper: odd_le : x <= y -> 2x + 1 <= 2y + 1
-            let odd_le = |b: &Builder<'_>, x: TermHandle, y: TermHandle, hle: TermHandle| {
-                let p1 = double_lt_odd(b, x, y, hle);
-                b.apps(
-                    b.c0(o.int_le_subst_left),
+            let odd_le = |builder: &Builder<'_>, value_term: TermHandle, right_term: TermHandle, hle: TermHandle| {
+                let p1 = double_lt_odd(builder, value_term, right_term, hle);
+                builder.apps(
+                    builder.c0(order_laws.int_le_subst_left),
                     &[
-                        b.app2(c.int_add, b.app1(c.int_double, x), b.c0(c.int_one)),
-                        b.app1(c.int_odd, x),
-                        b.app1(c.int_odd, y),
-                        succ_double(b, x),
+                        builder.app2(core.int_add, builder.app1(core.int_double, value_term), builder.c0(core.int_one)),
+                        builder.app1(core.int_odd, value_term),
+                        builder.app1(core.int_odd, right_term),
+                        succ_double(builder, value_term),
                         p1,
                     ],
                 )
             };
             // Helper: double_lt : x < y -> 2x < 2y
-            let double_lt = |b: &Builder<'_>, x: TermHandle, y: TermHandle, hlt: TermHandle| {
+            let double_lt = |builder: &Builder<'_>, value_term: TermHandle, right_term: TermHandle, hlt: TermHandle| {
                 // 2x < 2x + 1 < 2y
-                let p_ev = b.app1(o.int_even_before_odd, x);
-                let p_od = odd_lt_double(b, x, y, hlt);
-                b.apps(
-                    b.c0(o.int_lt_trans),
+                let p_ev = builder.app1(order_laws.int_even_before_odd, value_term);
+                let p_od = odd_lt_double(builder, value_term, right_term, hlt);
+                builder.apps(
+                    builder.c0(order_laws.int_lt_trans),
                     &[
-                        b.app1(c.int_double, x),
-                        b.app1(c.int_odd, x),
-                        b.app1(c.int_double, y),
+                        builder.app1(core.int_double, value_term),
+                        builder.app1(core.int_odd, value_term),
+                        builder.app1(core.int_double, right_term),
                         p_ev,
                         p_od,
                     ],
                 )
             };
             // Helper: odd_lt : x < y -> 2x + 1 < 2y + 1
-            let odd_lt = |b: &Builder<'_>, x: TermHandle, y: TermHandle, hlt: TermHandle| {
-                let p_od = odd_lt_double(b, x, y, hlt);
-                let p_ev = b.app1(o.int_even_before_odd, y);
-                b.apps(
-                    b.c0(o.int_lt_trans),
+            let odd_lt = |builder: &Builder<'_>, value_term: TermHandle, right_term: TermHandle, hlt: TermHandle| {
+                let p_od = odd_lt_double(builder, value_term, right_term, hlt);
+                let p_ev = builder.app1(order_laws.int_even_before_odd, right_term);
+                builder.apps(
+                    builder.c0(order_laws.int_lt_trans),
                     &[
-                        b.app1(c.int_odd, x),
-                        b.app1(c.int_double, y),
-                        b.app1(c.int_odd, y),
+                        builder.app1(core.int_odd, value_term),
+                        builder.app1(core.int_double, right_term),
+                        builder.app1(core.int_odd, right_term),
                         p_od,
                         p_ev,
                     ],
                 )
             };
 
-            let x_prop = |b: &Builder<'_>, x: TermHandle| {
-                b.pi("y", p, |b| {
-                    b.pi("acc", cm, |b| {
-                        let x2 = b.shift(x, 0, 2);
-                        let y = b.var("y");
-                        let acc = b.var("acc");
-                        b.arrow(
-                            b.id(
+            let x_prop = |builder: &Builder<'_>, value_term: TermHandle| {
+                builder.pi("y", bin_pos_type, |builder| {
+                    builder.pi("acc", cm, |builder| {
+                        let x2 = builder.shift(value_term, 0, 2);
+                        let right_term = builder.var("y");
+                        let accumulator = builder.var("acc");
+                        builder.arrow(
+                            builder.id(
                                 cm,
-                                b.apps(b.c0(ops.pos_cmp_acc), &[x2, y, acc]),
-                                b.c0(ops.cmp_lt),
+                                builder.apps(builder.c0(ops.pos_cmp_acc), &[x2, right_term, accumulator]),
+                                builder.c0(ops.cmp_lt),
                             ),
-                            cmp_lt_goal(b, acc, x2, y),
+                            cmp_lt_goal(builder, accumulator, x2, right_term),
                         )
                     })
                 })
             };
 
-            b.lam("x", p, |b| {
-                let mx = b.lam("x_", p, |b| x_prop(b, b.var("x_")));
+            builder.lam("x", bin_pos_type, |builder| {
+                let mx = builder.lam("x_", bin_pos_type, |builder| x_prop(builder, builder.var("x_")));
                 // x = POne:
-                let c1 = b.lam("y", p, |b| {
-                    let my = b.lam("y_", p, |b| {
-                        b.pi("acc", cm, |b| {
-                            let y = b.var("y_");
-                            let acc = b.var("acc");
-                            b.arrow(
-                                b.id(
+                let c1 = builder.lam("y", bin_pos_type, |builder| {
+                    let my = builder.lam("y_", bin_pos_type, |builder| {
+                        builder.pi("acc", cm, |builder| {
+                            let right_term = builder.var("y_");
+                            let accumulator = builder.var("acc");
+                            builder.arrow(
+                                builder.id(
                                     cm,
-                                    b.apps(b.c0(ops.pos_cmp_acc), &[b.c0(ops.pos_one), y, acc]),
-                                    b.c0(ops.cmp_lt),
+                                    builder.apps(builder.c0(ops.pos_cmp_acc), &[builder.c0(ops.pos_one), right_term, accumulator]),
+                                    builder.c0(ops.cmp_lt),
                                 ),
-                                cmp_lt_goal(b, acc, b.c0(ops.pos_one), y),
+                                cmp_lt_goal(builder, accumulator, builder.c0(ops.pos_one), right_term),
                             )
                         })
                     });
-                    let y1 = b.lam("acc", cm, |b| {
-                        let ma = b.lam("a_", cm, |b| {
-                            b.arrow(
-                                b.id(cm, b.var("a_"), b.c0(ops.cmp_lt)),
-                                cmp_lt_goal(b, b.var("a_"), b.c0(ops.pos_one), b.c0(ops.pos_one)),
+                    let y1 = builder.lam("acc", cm, |builder| {
+                        let ma = builder.lam("a_", cm, |builder| {
+                            builder.arrow(
+                                builder.id(cm, builder.var("a_"), builder.c0(ops.cmp_lt)),
+                                cmp_lt_goal(builder, builder.var("a_"), builder.c0(ops.pos_one), builder.c0(ops.pos_one)),
                             )
                         });
-                        let blt = b.lam("_", b.id(cm, b.c0(ops.cmp_lt), b.c0(ops.cmp_lt)), |b| {
-                            b.app1(o.int_le_refl, b.c0(c.int_one))
+                        let blt = builder.lam("_", builder.id(cm, builder.c0(ops.cmp_lt), builder.c0(ops.cmp_lt)), |builder| {
+                            builder.app1(order_laws.int_le_refl, builder.c0(core.int_one))
                         });
-                        let beq = b.lam("h", b.id(cm, b.c0(ops.cmp_eq), b.c0(ops.cmp_lt)), |b| {
+                        let beq = builder.lam("h", builder.id(cm, builder.c0(ops.cmp_eq), builder.c0(ops.cmp_lt)), |builder| {
                             cmp3_disc(
-                                b,
+                                builder,
                                 ops,
                                 1,
                                 0,
-                                b.app2(c.int_lt, b.c0(c.int_one), b.c0(c.int_one)),
-                                b.var("h"),
+                                builder.app2(core.int_lt, builder.c0(core.int_one), builder.c0(core.int_one)),
+                                builder.var("h"),
                             )
                         });
-                        let bgt = b.lam("h", b.id(cm, b.c0(ops.cmp_gt), b.c0(ops.cmp_lt)), |b| {
+                        let bgt = builder.lam("h", builder.id(cm, builder.c0(ops.cmp_gt), builder.c0(ops.cmp_lt)), |builder| {
                             cmp3_disc(
-                                b,
+                                builder,
                                 ops,
                                 2,
                                 0,
-                                b.app2(c.int_lt, b.c0(c.int_one), b.c0(c.int_one)),
-                                b.var("h"),
+                                builder.app2(core.int_lt, builder.c0(core.int_one), builder.c0(core.int_one)),
+                                builder.var("h"),
                             )
                         });
-                        b.apps(crec, &[ma, blt, beq, bgt, b.var("acc")])
+                        builder.apps(crec, &[ma, blt, beq, bgt, builder.var("acc")])
                     });
-                    let y_gt1 = |b: &Builder<'_>, odd: bool| {
+                    let y_gt1 = |builder: &Builder<'_>, odd: bool| {
                         let ctor = if odd { ops.pos_x1 } else { ops.pos_x0 };
-                        b.lam("b_", p, |b| {
-                            let ih_ty = b.pi("acc", cm, |b| {
-                                let y = b.var("b_");
-                                let acc = b.var("acc");
-                                b.arrow(
-                                    b.id(
+                        builder.lam("b_", bin_pos_type, |builder| {
+                            let ih_ty = builder.pi("acc", cm, |builder| {
+                                let right_term = builder.var("b_");
+                                let accumulator = builder.var("acc");
+                                builder.arrow(
+                                    builder.id(
                                         cm,
-                                        b.apps(b.c0(ops.pos_cmp_acc), &[b.c0(ops.pos_one), y, acc]),
-                                        b.c0(ops.cmp_lt),
+                                        builder.apps(builder.c0(ops.pos_cmp_acc), &[builder.c0(ops.pos_one), right_term, accumulator]),
+                                        builder.c0(ops.cmp_lt),
                                     ),
-                                    cmp_lt_goal(b, acc, b.c0(ops.pos_one), y),
+                                    cmp_lt_goal(builder, accumulator, builder.c0(ops.pos_one), right_term),
                                 )
                             });
-                            b.lam("_ihy", ih_ty, |b| {
-                                b.lam("acc", cm, |b| {
-                                    b.lam("_h", b.id(cm, b.c0(ops.cmp_lt), b.c0(ops.cmp_lt)), |b| {
-                                        let bv = b.var("b_");
-                                        let pb = b.app1(bridge.pos_to_int, bv);
+                            builder.lam("_ihy", ih_ty, |builder| {
+                                builder.lam("acc", cm, |builder| {
+                                    builder.lam("_h", builder.id(cm, builder.c0(ops.cmp_lt), builder.c0(ops.cmp_lt)), |builder| {
+                                        let bv = builder.var("b_");
+                                        let pb = builder.app1(bridge.pos_to_int, bv);
                                         // 0 < pb => 1 <= pb => 2 <= 2*pb => 1 < 2*pb (and 1 < 2*pb + 1)
-                                        let h1_le_b = b.app1(pos_to_int_pos, bv);
-                                        let h2_le_db = double_le(b, b.c0(c.int_one), pb, h1_le_b);
+                                        let h1_le_b = builder.app1(pos_to_int_pos, bv);
+                                        let h2_le_db = double_le(builder, builder.c0(core.int_one), pb, h1_le_b);
                                         let hlt_db = h2_le_db; // 1 + 1 == 2 == double 1 (Refl!)
                                         let hlt = if odd {
-                                            b.apps(
-                                                b.c0(o.int_lt_trans),
+                                            builder.apps(
+                                                builder.c0(order_laws.int_lt_trans),
                                                 &[
-                                                    b.c0(c.int_one),
-                                                    b.app1(c.int_double, pb),
-                                                    b.app1(c.int_odd, pb),
+                                                    builder.c0(core.int_one),
+                                                    builder.app1(core.int_double, pb),
+                                                    builder.app1(core.int_odd, pb),
                                                     hlt_db,
-                                                    b.app1(o.int_even_before_odd, pb),
+                                                    builder.app1(order_laws.int_even_before_odd, pb),
                                                 ],
                                             )
                                         } else {
                                             hlt_db
                                         };
                                         lt_to_goal(
-                                            b,
-                                            b.var("acc"),
-                                            b.c0(ops.pos_one),
-                                            b.app1(ctor, bv),
+                                            builder,
+                                            builder.var("acc"),
+                                            builder.c0(ops.pos_one),
+                                            builder.app1(ctor, bv),
                                             hlt,
                                         )
                                     })
@@ -353,260 +361,260 @@ pub(super) fn emit_pos_div_sqrt_ops(
                             })
                         })
                     };
-                    b.apps(prec, &[my, y1, y_gt1(b, false), y_gt1(b, true), b.var("y")])
+                    builder.apps(prec, &[my, y1, y_gt1(builder, false), y_gt1(builder, true), builder.var("y")])
                 });
 
                 // x = PX0 a or PX1 a:
-                let step_x = |b: &Builder<'_>, x_odd: bool| {
+                let step_x = |builder: &Builder<'_>, x_odd: bool| {
                     let x_ctor = if x_odd { ops.pos_x1 } else { ops.pos_x0 };
-                    b.lam("a", p, |b| {
-                        b.lam("ihx", x_prop(b, b.var("a")), |b| {
-                            b.lam("y", p, |b| {
-                                let my = b.lam("y_", p, |b| {
-                                    b.pi("acc", cm, |b| {
-                                        let xa = b.app1(x_ctor, b.var("a"));
-                                        let y = b.var("y_");
-                                        let acc = b.var("acc");
-                                        b.arrow(
-                                            b.id(
+                    builder.lam("a", bin_pos_type, |builder| {
+                        builder.lam("ihx", x_prop(builder, builder.var("a")), |builder| {
+                            builder.lam("y", bin_pos_type, |builder| {
+                                let my = builder.lam("y_", bin_pos_type, |builder| {
+                                    builder.pi("acc", cm, |builder| {
+                                        let xa = builder.app1(x_ctor, builder.var("a"));
+                                        let right_term = builder.var("y_");
+                                        let accumulator = builder.var("acc");
+                                        builder.arrow(
+                                            builder.id(
                                                 cm,
-                                                b.apps(b.c0(ops.pos_cmp_acc), &[xa, y, acc]),
-                                                b.c0(ops.cmp_lt),
+                                                builder.apps(builder.c0(ops.pos_cmp_acc), &[xa, right_term, accumulator]),
+                                                builder.c0(ops.cmp_lt),
                                             ),
-                                            cmp_lt_goal(b, acc, xa, y),
+                                            cmp_lt_goal(builder, accumulator, xa, right_term),
                                         )
                                     })
                                 });
                                 // y = POne: pos_cmp_acc returns CGt -> impossible!
-                                let y1 = b.lam("acc", cm, |b| {
-                                    b.lam("h", b.id(cm, b.c0(ops.cmp_gt), b.c0(ops.cmp_lt)), |b| {
+                                let y1 = builder.lam("acc", cm, |builder| {
+                                    builder.lam("h", builder.id(cm, builder.c0(ops.cmp_gt), builder.c0(ops.cmp_lt)), |builder| {
                                         cmp3_disc(
-                                            b,
+                                            builder,
                                             ops,
                                             2,
                                             0,
                                             cmp_lt_goal(
-                                                b,
-                                                b.var("acc"),
-                                                b.app1(x_ctor, b.var("a")),
-                                                b.c0(ops.pos_one),
+                                                builder,
+                                                builder.var("acc"),
+                                                builder.app1(x_ctor, builder.var("a")),
+                                                builder.c0(ops.pos_one),
                                             ),
-                                            b.var("h"),
+                                            builder.var("h"),
                                         )
                                     })
                                 });
-                                let step_y = |b: &Builder<'_>, y_odd: bool| {
-                                    b.lam("b_", p, |b| {
-                                        let ih_y = b.pi("acc", cm, |b| {
-                                            let xa = b.app1(x_ctor, b.var("a"));
-                                            let y = b.var("b_");
-                                            let acc = b.var("acc");
-                                            b.arrow(
-                                                b.id(
+                                let step_y = |builder: &Builder<'_>, y_odd: bool| {
+                                    builder.lam("b_", bin_pos_type, |builder| {
+                                        let ih_y = builder.pi("acc", cm, |builder| {
+                                            let xa = builder.app1(x_ctor, builder.var("a"));
+                                            let right_term = builder.var("b_");
+                                            let accumulator = builder.var("acc");
+                                            builder.arrow(
+                                                builder.id(
                                                     cm,
-                                                    b.apps(b.c0(ops.pos_cmp_acc), &[xa, y, acc]),
-                                                    b.c0(ops.cmp_lt),
+                                                    builder.apps(builder.c0(ops.pos_cmp_acc), &[xa, right_term, accumulator]),
+                                                    builder.c0(ops.cmp_lt),
                                                 ),
-                                                cmp_lt_goal(b, acc, xa, y),
+                                                cmp_lt_goal(builder, accumulator, xa, right_term),
                                             )
                                         });
-                                        b.lam("_ihy", ih_y, |b| {
-                                            b.lam("acc", cm, |b| {
-                                                let a = b.var("a");
-                                                let bv = b.var("b_");
-                                                let acc = b.var("acc");
+                                        builder.lam("_ihy", ih_y, |builder| {
+                                            builder.lam("acc", cm, |builder| {
+                                                let left_term = builder.var("a");
+                                                let bv = builder.var("b_");
+                                                let accumulator = builder.var("acc");
                                                 let rec_acc = match (x_odd, y_odd) {
-                                                    (false, false) | (true, true) => acc,
-                                                    (false, true) => b.c0(ops.cmp_lt),
-                                                    (true, false) => b.c0(ops.cmp_gt),
+                                                    (false, false) | (true, true) => accumulator,
+                                                    (false, true) => builder.c0(ops.cmp_lt),
+                                                    (true, false) => builder.c0(ops.cmp_gt),
                                                 };
-                                                b.lam(
+                                                builder.lam(
                                                     "h",
-                                                    b.id(
+                                                    builder.id(
                                                         cm,
-                                                        b.apps(
-                                                            b.c0(ops.pos_cmp_acc),
-                                                            &[a, bv, rec_acc],
+                                                        builder.apps(
+                                                            builder.c0(ops.pos_cmp_acc),
+                                                            &[left_term, bv, rec_acc],
                                                         ),
-                                                        b.c0(ops.cmp_lt),
+                                                        builder.c0(ops.cmp_lt),
                                                     ),
-                                                    |b| {
-                                                        let a = b.var("a");
-                                                        let bv = b.var("b_");
-                                                        let acc = b.var("acc");
-                                                        let pa = b.app1(bridge.pos_to_int, a);
-                                                        let pb = b.app1(bridge.pos_to_int, bv);
+                                                    |builder| {
+                                                        let left_term = builder.var("a");
+                                                        let bv = builder.var("b_");
+                                                        let accumulator = builder.var("acc");
+                                                        let pa = builder.app1(bridge.pos_to_int, left_term);
+                                                        let pb = builder.app1(bridge.pos_to_int, bv);
                                                         match (x_odd, y_odd) {
                                                             (false, false) => {
-                                                                let ih_res = b.apps(
-                                                                    b.var("ihx"),
-                                                                    &[bv, acc, b.var("h")],
+                                                                let ih_res = builder.apps(
+                                                                    builder.var("ihx"),
+                                                                    &[bv, accumulator, builder.var("h")],
                                                                 );
-                                                                let ma = b.lam("a_", cm, |b| {
-                                                                    let a1 = b.var("a");
-                                                                    let b1 = b.var("b_");
-                                                                    b.arrow(
+                                                                let ma = builder.lam("a_", cm, |builder| {
+                                                                    let a1 = builder.var("a");
+                                                                    let b1 = builder.var("b_");
+                                                                    builder.arrow(
                                                                         cmp_lt_goal(
-                                                                            b,
-                                                                            b.var("a_"),
+                                                                            builder,
+                                                                            builder.var("a_"),
                                                                             a1,
                                                                             b1,
                                                                         ),
                                                                         cmp_lt_goal(
-                                                                            b,
-                                                                            b.var("a_"),
-                                                                            b.app1(ops.pos_x0, a1),
-                                                                            b.app1(ops.pos_x0, b1),
+                                                                            builder,
+                                                                            builder.var("a_"),
+                                                                            builder.app1(ops.pos_x0, a1),
+                                                                            builder.app1(ops.pos_x0, b1),
                                                                         ),
                                                                     )
                                                                 });
-                                                                let blt = b.lam(
+                                                                let blt = builder.lam(
                                                                     "p_",
-                                                                    b.app2(c.int_le, pa, pb),
-                                                                    |b| {
+                                                                    builder.app2(core.int_le, pa, pb),
+                                                                    |builder| {
                                                                         double_le(
-                                                                            b,
-                                                                            b.app1(
+                                                                            builder,
+                                                                            builder.app1(
                                                                                 bridge.pos_to_int,
-                                                                                b.var("a"),
+                                                                                builder.var("a"),
                                                                             ),
-                                                                            b.app1(
+                                                                            builder.app1(
                                                                                 bridge.pos_to_int,
-                                                                                b.var("b_"),
+                                                                                builder.var("b_"),
                                                                             ),
-                                                                            b.var("p_"),
+                                                                            builder.var("p_"),
                                                                         )
                                                                     },
                                                                 );
-                                                                let blt2 = b.lam(
+                                                                let blt2 = builder.lam(
                                                                     "p_",
-                                                                    b.app2(c.int_lt, pa, pb),
-                                                                    |b| {
+                                                                    builder.app2(core.int_lt, pa, pb),
+                                                                    |builder| {
                                                                         double_lt(
-                                                                            b,
-                                                                            b.app1(
+                                                                            builder,
+                                                                            builder.app1(
                                                                                 bridge.pos_to_int,
-                                                                                b.var("a"),
+                                                                                builder.var("a"),
                                                                             ),
-                                                                            b.app1(
+                                                                            builder.app1(
                                                                                 bridge.pos_to_int,
-                                                                                b.var("b_"),
+                                                                                builder.var("b_"),
                                                                             ),
-                                                                            b.var("p_"),
+                                                                            builder.var("p_"),
                                                                         )
                                                                     },
                                                                 );
-                                                                b.apps(
+                                                                builder.apps(
                                                                     crec,
                                                                     &[
-                                                                        ma, blt, blt2, blt2, acc,
+                                                                        ma, blt, blt2, blt2, accumulator,
                                                                         ih_res,
                                                                     ],
                                                                 )
                                                             }
                                                             (true, true) => {
-                                                                let ih_res = b.apps(
-                                                                    b.var("ihx"),
-                                                                    &[bv, acc, b.var("h")],
+                                                                let ih_res = builder.apps(
+                                                                    builder.var("ihx"),
+                                                                    &[bv, accumulator, builder.var("h")],
                                                                 );
-                                                                let ma = b.lam("a_", cm, |b| {
-                                                                    let a1 = b.var("a");
-                                                                    let b1 = b.var("b_");
-                                                                    b.arrow(
+                                                                let ma = builder.lam("a_", cm, |builder| {
+                                                                    let a1 = builder.var("a");
+                                                                    let b1 = builder.var("b_");
+                                                                    builder.arrow(
                                                                         cmp_lt_goal(
-                                                                            b,
-                                                                            b.var("a_"),
+                                                                            builder,
+                                                                            builder.var("a_"),
                                                                             a1,
                                                                             b1,
                                                                         ),
                                                                         cmp_lt_goal(
-                                                                            b,
-                                                                            b.var("a_"),
-                                                                            b.app1(ops.pos_x1, a1),
-                                                                            b.app1(ops.pos_x1, b1),
+                                                                            builder,
+                                                                            builder.var("a_"),
+                                                                            builder.app1(ops.pos_x1, a1),
+                                                                            builder.app1(ops.pos_x1, b1),
                                                                         ),
                                                                     )
                                                                 });
-                                                                let blt = b.lam(
+                                                                let blt = builder.lam(
                                                                     "p_",
-                                                                    b.app2(c.int_le, pa, pb),
-                                                                    |b| {
+                                                                    builder.app2(core.int_le, pa, pb),
+                                                                    |builder| {
                                                                         odd_le(
-                                                                            b,
-                                                                            b.app1(
+                                                                            builder,
+                                                                            builder.app1(
                                                                                 bridge.pos_to_int,
-                                                                                b.var("a"),
+                                                                                builder.var("a"),
                                                                             ),
-                                                                            b.app1(
+                                                                            builder.app1(
                                                                                 bridge.pos_to_int,
-                                                                                b.var("b_"),
+                                                                                builder.var("b_"),
                                                                             ),
-                                                                            b.var("p_"),
+                                                                            builder.var("p_"),
                                                                         )
                                                                     },
                                                                 );
-                                                                let blt2 = b.lam(
+                                                                let blt2 = builder.lam(
                                                                     "p_",
-                                                                    b.app2(c.int_lt, pa, pb),
-                                                                    |b| {
+                                                                    builder.app2(core.int_lt, pa, pb),
+                                                                    |builder| {
                                                                         odd_lt(
-                                                                            b,
-                                                                            b.app1(
+                                                                            builder,
+                                                                            builder.app1(
                                                                                 bridge.pos_to_int,
-                                                                                b.var("a"),
+                                                                                builder.var("a"),
                                                                             ),
-                                                                            b.app1(
+                                                                            builder.app1(
                                                                                 bridge.pos_to_int,
-                                                                                b.var("b_"),
+                                                                                builder.var("b_"),
                                                                             ),
-                                                                            b.var("p_"),
+                                                                            builder.var("p_"),
                                                                         )
                                                                     },
                                                                 );
-                                                                b.apps(
+                                                                builder.apps(
                                                                     crec,
                                                                     &[
-                                                                        ma, blt, blt2, blt2, acc,
+                                                                        ma, blt, blt2, blt2, accumulator,
                                                                         ih_res,
                                                                     ],
                                                                 )
                                                             }
                                                             (false, true) => {
-                                                                let hle = b.apps(
-                                                                    b.var("ihx"),
+                                                                let hle = builder.apps(
+                                                                    builder.var("ihx"),
                                                                     &[
                                                                         bv,
-                                                                        b.c0(ops.cmp_lt),
-                                                                        b.var("h"),
+                                                                        builder.c0(ops.cmp_lt),
+                                                                        builder.var("h"),
                                                                     ],
                                                                 );
                                                                 let hlt =
-                                                                    double_lt_odd(b, pa, pb, hle);
+                                                                    double_lt_odd(builder, pa, pb, hle);
                                                                 lt_to_goal(
-                                                                    b,
-                                                                    acc,
-                                                                    b.app1(ops.pos_x0, a),
-                                                                    b.app1(ops.pos_x1, bv),
+                                                                    builder,
+                                                                    accumulator,
+                                                                    builder.app1(ops.pos_x0, left_term),
+                                                                    builder.app1(ops.pos_x1, bv),
                                                                     hlt,
                                                                 )
                                                             }
                                                             (true, false) => {
-                                                                let hlt_ab = b.apps(
-                                                                    b.var("ihx"),
+                                                                let hlt_ab = builder.apps(
+                                                                    builder.var("ihx"),
                                                                     &[
                                                                         bv,
-                                                                        b.c0(ops.cmp_gt),
-                                                                        b.var("h"),
+                                                                        builder.c0(ops.cmp_gt),
+                                                                        builder.var("h"),
                                                                     ],
                                                                 );
                                                                 let hlt = odd_lt_double(
-                                                                    b, pa, pb, hlt_ab,
+                                                                    builder, pa, pb, hlt_ab,
                                                                 );
                                                                 lt_to_goal(
-                                                                    b,
-                                                                    acc,
-                                                                    b.app1(ops.pos_x1, a),
-                                                                    b.app1(ops.pos_x0, bv),
+                                                                    builder,
+                                                                    accumulator,
+                                                                    builder.app1(ops.pos_x1, left_term),
+                                                                    builder.app1(ops.pos_x0, bv),
                                                                     hlt,
                                                                 )
                                                             }
@@ -617,121 +625,122 @@ pub(super) fn emit_pos_div_sqrt_ops(
                                         })
                                     })
                                 };
-                                b.apps(
+                                builder.apps(
                                     prec,
-                                    &[my, y1, step_y(b, false), step_y(b, true), b.var("y")],
+                                    &[my, y1, step_y(builder, false), step_y(builder, true), builder.var("y")],
                                 )
                             })
                         })
                     })
                 };
 
-                b.apps(
+                builder.apps(
                     prec,
-                    &[mx, c1, step_x(b, false), step_x(b, true), b.var("x")],
+                    &[mx, c1, step_x(builder, false), step_x(builder, true), builder.var("x")],
                 )
             })
         },
     )?;
 
     // 22. pos_lt_to_int_lt & pos_le_to_int_le
+    #[rustfmt::skip]
     let pos_lt_to_int_lt = push_def(
         arena,
         declarations,
-        |b| {
-            let p = b.c0(ops.bin_pos);
-            let two = b.two();
-            b.pi("x", p, |b| {
-                b.pi("y", p, |b| {
-                    let x = b.var("x");
-                    let y = b.var("y");
-                    b.arrow(
-                        b.id(two, b.app2(ops.pos_lt, x, y), b.two_one()),
-                        b.app2(
-                            c.int_lt,
-                            b.app1(bridge.pos_to_int, x),
-                            b.app1(bridge.pos_to_int, y),
+        |builder| {
+            let bin_pos_type = builder.c0(ops.bin_pos);
+            let two = builder.two();
+            builder.pi("x", bin_pos_type, |builder| {
+                builder.pi("y", bin_pos_type, |builder| {
+                    let value_term = builder.var("x");
+                    let right_term = builder.var("y");
+                    builder.arrow(
+                        builder.id(two, builder.app2(ops.pos_lt, value_term, right_term), builder.two_one()),
+                        builder.app2(
+                            core.int_lt,
+                            builder.app1(bridge.pos_to_int, value_term),
+                            builder.app1(bridge.pos_to_int, right_term),
                         ),
                     )
                 })
             })
         },
-        |b| {
-            let p = b.c0(ops.bin_pos);
-            let cm = b.c0(ops.cmp3);
-            let two = b.two();
-            let crec = b.c_level(ops.cmp3_rec, 0);
-            b.lam("x", p, |b| {
-                b.lam("y", p, |b| {
-                    let x = b.var("x");
-                    let y = b.var("y");
-                    b.lam("h", b.id(two, b.app2(ops.pos_lt, x, y), b.two_one()), |b| {
-                        let x = b.var("x");
-                        let y = b.var("y");
-                        let cmp_v = b.apps(b.c0(ops.pos_cmp_acc), &[x, y, b.c0(ops.cmp_eq)]);
-                        let mc = b.lam("c_", cm, |b| {
-                            let c_ = b.var("c_");
-                            let x1 = b.var("x");
-                            let y1 = b.var("y");
-                            b.arrow(
-                                b.id(cm, b.shift(cmp_v, 0, 1), c_),
-                                b.arrow(
-                                    b.id(two, b.app1(ops.cmp3_is_lt, c_), b.two_one()),
-                                    b.app2(
-                                        c.int_lt,
-                                        b.app1(bridge.pos_to_int, x1),
-                                        b.app1(bridge.pos_to_int, y1),
+        |builder| {
+            let bin_pos_type = builder.c0(ops.bin_pos);
+            let cm = builder.c0(ops.cmp3);
+            let two = builder.two();
+            let crec = builder.c_level(ops.cmp3_rec, 0);
+            builder.lam("x", bin_pos_type, |builder| {
+                builder.lam("y", bin_pos_type, |builder| {
+                    let value_term = builder.var("x");
+                    let right_term = builder.var("y");
+                    builder.lam("h", builder.id(two, builder.app2(ops.pos_lt, value_term, right_term), builder.two_one()), |builder| {
+                        let value_term = builder.var("x");
+                        let right_term = builder.var("y");
+                        let cmp_v = builder.apps(builder.c0(ops.pos_cmp_acc), &[value_term, right_term, builder.c0(ops.cmp_eq)]);
+                        let mc = builder.lam("c_", cm, |builder| {
+                            let c_ = builder.var("c_");
+                            let x1 = builder.var("x");
+                            let y1 = builder.var("y");
+                            builder.arrow(
+                                builder.id(cm, builder.shift(cmp_v, 0, 1), c_),
+                                builder.arrow(
+                                    builder.id(two, builder.app1(ops.cmp3_is_lt, c_), builder.two_one()),
+                                    builder.app2(
+                                        core.int_lt,
+                                        builder.app1(bridge.pos_to_int, x1),
+                                        builder.app1(bridge.pos_to_int, y1),
                                     ),
                                 ),
                             )
                         });
-                        let blt = b.lam("heq", b.id(cm, cmp_v, b.c0(ops.cmp_lt)), |b| {
-                            b.lam("_", b.id(two, b.two_one(), b.two_one()), |b| {
-                                b.apps(
-                                    b.c0(pos_cmp_lt_sound),
-                                    &[b.var("x"), b.var("y"), b.c0(ops.cmp_eq), b.var("heq")],
+                        let blt = builder.lam("heq", builder.id(cm, cmp_v, builder.c0(ops.cmp_lt)), |builder| {
+                            builder.lam("_", builder.id(two, builder.two_one(), builder.two_one()), |builder| {
+                                builder.apps(
+                                    builder.c0(pos_cmp_lt_sound),
+                                    &[builder.var("x"), builder.var("y"), builder.c0(ops.cmp_eq), builder.var("heq")],
                                 )
                             })
                         });
-                        let bad = |b: &Builder<'_>, ctor: u32| {
-                            b.lam("_", b.id(cm, cmp_v, b.c0(ctor)), |b| {
-                                b.lam("hz", b.id(two, b.two_zero(), b.two_one()), |b| {
-                                    let goal = b.app2(
-                                        c.int_lt,
-                                        b.app1(bridge.pos_to_int, b.var("x")),
-                                        b.app1(bridge.pos_to_int, b.var("y")),
+                        let bad = |builder: &Builder<'_>, ctor: u32| {
+                            builder.lam("_", builder.id(cm, cmp_v, builder.c0(ctor)), |builder| {
+                                builder.lam("hz", builder.id(two, builder.two_zero(), builder.two_one()), |builder| {
+                                    let goal = builder.app2(
+                                        core.int_lt,
+                                        builder.app1(bridge.pos_to_int, builder.var("x")),
+                                        builder.app1(bridge.pos_to_int, builder.var("y")),
                                     );
-                                    let mot = b.lam("_tw", two, |b| {
-                                        let tw = b.var("_tw");
-                                        b.lam("_tp", b.id(two, b.two_zero(), tw), |b| {
-                                            let dm = b.lam("_b", two, |b| b.type_n(0));
-                                            b.case_two(
+                                    let mot = builder.lam("_tw", two, |builder| {
+                                        let tw = builder.var("_tw");
+                                        builder.lam("_tp", builder.id(two, builder.two_zero(), tw), |builder| {
+                                            let dm = builder.lam("_b", two, |builder| builder.type_n(0));
+                                            builder.case_two(
                                                 dm,
-                                                b.id(two, b.two_zero(), b.two_zero()),
-                                                b.shift(goal, 0, 2),
-                                                b.var("_tw"),
+                                                builder.id(two, builder.two_zero(), builder.two_zero()),
+                                                builder.shift(goal, 0, 2),
+                                                builder.var("_tw"),
                                             )
                                         })
                                     });
-                                    b.id_elim(
+                                    builder.id_elim(
                                         mot,
-                                        b.refl(two, b.two_zero()),
-                                        b.two_one(),
-                                        b.var("hz"),
+                                        builder.refl(two, builder.two_zero()),
+                                        builder.two_one(),
+                                        builder.var("hz"),
                                     )
                                 })
                             })
                         };
-                        b.apps(
+                        builder.apps(
                             crec,
                             &[
                                 mc,
                                 blt,
-                                bad(b, ops.cmp_eq),
-                                bad(b, ops.cmp_gt),
+                                bad(builder, ops.cmp_eq),
+                                bad(builder, ops.cmp_gt),
                                 cmp_v,
-                                b.refl(cm, cmp_v),
-                                b.var("h"),
+                                builder.refl(cm, cmp_v),
+                                builder.var("h"),
                             ],
                         )
                     })
@@ -740,103 +749,104 @@ pub(super) fn emit_pos_div_sqrt_ops(
         },
     )?;
 
+    #[rustfmt::skip]
     let pos_le_to_int_le = push_def(
         arena,
         declarations,
-        |b| {
-            let p = b.c0(ops.bin_pos);
-            let two = b.two();
-            b.pi("x", p, |b| {
-                b.pi("y", p, |b| {
-                    let x = b.var("x");
-                    let y = b.var("y");
-                    b.arrow(
-                        b.id(two, b.app2(ops.pos_le, x, y), b.two_one()),
-                        b.app2(
-                            c.int_le,
-                            b.app1(bridge.pos_to_int, x),
-                            b.app1(bridge.pos_to_int, y),
+        |builder| {
+            let bin_pos_type = builder.c0(ops.bin_pos);
+            let two = builder.two();
+            builder.pi("x", bin_pos_type, |builder| {
+                builder.pi("y", bin_pos_type, |builder| {
+                    let value_term = builder.var("x");
+                    let right_term = builder.var("y");
+                    builder.arrow(
+                        builder.id(two, builder.app2(ops.pos_le, value_term, right_term), builder.two_one()),
+                        builder.app2(
+                            core.int_le,
+                            builder.app1(bridge.pos_to_int, value_term),
+                            builder.app1(bridge.pos_to_int, right_term),
                         ),
                     )
                 })
             })
         },
-        |b| {
-            let p = b.c0(ops.bin_pos);
-            let cm = b.c0(ops.cmp3);
-            let two = b.two();
-            let crec = b.c_level(ops.cmp3_rec, 0);
-            b.lam("x", p, |b| {
-                b.lam("y", p, |b| {
-                    let x = b.var("x");
-                    let y = b.var("y");
-                    b.lam("h", b.id(two, b.app2(ops.pos_le, x, y), b.two_one()), |b| {
-                        let x = b.var("x");
-                        let y = b.var("y");
-                        let cmp_v = b.apps(b.c0(ops.pos_cmp_acc), &[x, y, b.c0(ops.cmp_lt)]);
-                        let mc = b.lam("c_", cm, |b| {
-                            let c_ = b.var("c_");
-                            let x1 = b.var("x");
-                            let y1 = b.var("y");
-                            b.arrow(
-                                b.id(cm, b.shift(cmp_v, 0, 1), c_),
-                                b.arrow(
-                                    b.id(two, b.app1(ops.cmp3_is_lt, c_), b.two_one()),
-                                    b.app2(
-                                        c.int_le,
-                                        b.app1(bridge.pos_to_int, x1),
-                                        b.app1(bridge.pos_to_int, y1),
+        |builder| {
+            let bin_pos_type = builder.c0(ops.bin_pos);
+            let cm = builder.c0(ops.cmp3);
+            let two = builder.two();
+            let crec = builder.c_level(ops.cmp3_rec, 0);
+            builder.lam("x", bin_pos_type, |builder| {
+                builder.lam("y", bin_pos_type, |builder| {
+                    let value_term = builder.var("x");
+                    let right_term = builder.var("y");
+                    builder.lam("h", builder.id(two, builder.app2(ops.pos_le, value_term, right_term), builder.two_one()), |builder| {
+                        let value_term = builder.var("x");
+                        let right_term = builder.var("y");
+                        let cmp_v = builder.apps(builder.c0(ops.pos_cmp_acc), &[value_term, right_term, builder.c0(ops.cmp_lt)]);
+                        let mc = builder.lam("c_", cm, |builder| {
+                            let c_ = builder.var("c_");
+                            let x1 = builder.var("x");
+                            let y1 = builder.var("y");
+                            builder.arrow(
+                                builder.id(cm, builder.shift(cmp_v, 0, 1), c_),
+                                builder.arrow(
+                                    builder.id(two, builder.app1(ops.cmp3_is_lt, c_), builder.two_one()),
+                                    builder.app2(
+                                        core.int_le,
+                                        builder.app1(bridge.pos_to_int, x1),
+                                        builder.app1(bridge.pos_to_int, y1),
                                     ),
                                 ),
                             )
                         });
-                        let blt = b.lam("heq", b.id(cm, cmp_v, b.c0(ops.cmp_lt)), |b| {
-                            b.lam("_", b.id(two, b.two_one(), b.two_one()), |b| {
-                                b.apps(
-                                    b.c0(pos_cmp_lt_sound),
-                                    &[b.var("x"), b.var("y"), b.c0(ops.cmp_lt), b.var("heq")],
+                        let blt = builder.lam("heq", builder.id(cm, cmp_v, builder.c0(ops.cmp_lt)), |builder| {
+                            builder.lam("_", builder.id(two, builder.two_one(), builder.two_one()), |builder| {
+                                builder.apps(
+                                    builder.c0(pos_cmp_lt_sound),
+                                    &[builder.var("x"), builder.var("y"), builder.c0(ops.cmp_lt), builder.var("heq")],
                                 )
                             })
                         });
-                        let bad = |b: &Builder<'_>, ctor: u32| {
-                            b.lam("_", b.id(cm, cmp_v, b.c0(ctor)), |b| {
-                                b.lam("hz", b.id(two, b.two_zero(), b.two_one()), |b| {
-                                    let goal = b.app2(
-                                        c.int_le,
-                                        b.app1(bridge.pos_to_int, b.var("x")),
-                                        b.app1(bridge.pos_to_int, b.var("y")),
+                        let bad = |builder: &Builder<'_>, ctor: u32| {
+                            builder.lam("_", builder.id(cm, cmp_v, builder.c0(ctor)), |builder| {
+                                builder.lam("hz", builder.id(two, builder.two_zero(), builder.two_one()), |builder| {
+                                    let goal = builder.app2(
+                                        core.int_le,
+                                        builder.app1(bridge.pos_to_int, builder.var("x")),
+                                        builder.app1(bridge.pos_to_int, builder.var("y")),
                                     );
-                                    let mot = b.lam("_tw", two, |b| {
-                                        let tw = b.var("_tw");
-                                        b.lam("_tp", b.id(two, b.two_zero(), tw), |b| {
-                                            let dm = b.lam("_b", two, |b| b.type_n(0));
-                                            b.case_two(
+                                    let mot = builder.lam("_tw", two, |builder| {
+                                        let tw = builder.var("_tw");
+                                        builder.lam("_tp", builder.id(two, builder.two_zero(), tw), |builder| {
+                                            let dm = builder.lam("_b", two, |builder| builder.type_n(0));
+                                            builder.case_two(
                                                 dm,
-                                                b.id(two, b.two_zero(), b.two_zero()),
-                                                b.shift(goal, 0, 2),
-                                                b.var("_tw"),
+                                                builder.id(two, builder.two_zero(), builder.two_zero()),
+                                                builder.shift(goal, 0, 2),
+                                                builder.var("_tw"),
                                             )
                                         })
                                     });
-                                    b.id_elim(
+                                    builder.id_elim(
                                         mot,
-                                        b.refl(two, b.two_zero()),
-                                        b.two_one(),
-                                        b.var("hz"),
+                                        builder.refl(two, builder.two_zero()),
+                                        builder.two_one(),
+                                        builder.var("hz"),
                                     )
                                 })
                             })
                         };
-                        b.apps(
+                        builder.apps(
                             crec,
                             &[
                                 mc,
                                 blt,
-                                bad(b, ops.cmp_eq),
-                                bad(b, ops.cmp_gt),
+                                bad(builder, ops.cmp_eq),
+                                bad(builder, ops.cmp_gt),
                                 cmp_v,
-                                b.refl(cm, cmp_v),
-                                b.var("h"),
+                                builder.refl(cm, cmp_v),
+                                builder.var("h"),
                             ],
                         )
                     })
@@ -849,24 +859,30 @@ pub(super) fn emit_pos_div_sqrt_ops(
     let np_to_bdr = push_def(
         arena,
         declarations,
-        |b| b.arrow(b.c0(nat_pair_ty), b.c0(bin_div_rem_ty)),
-        |b| {
-            let n = b.c0(c.nat);
-            let np = b.c0(nat_pair_ty);
-            let bdr = b.c0(bin_div_rem_ty);
-            let nprec = b.c_level(np_rec, 0);
-            b.lam("p_", np, |b| {
-                let m = b.lam("_", np, |_| bdr);
-                let br = b.lam("q", n, |b| {
-                    b.lam("r", n, |b| {
-                        b.app2(
+        |builder| builder.arrow(builder.c0(nat_pair_ty), builder.c0(bin_div_rem_ty)),
+        |builder| {
+            let nat_type = builder.c0(core.nat);
+            let nat_pair_type = builder.c0(nat_pair_ty);
+            let bdr = builder.c0(bin_div_rem_ty);
+            let nprec = builder.c_level(np_rec, 0);
+            builder.lam("p_", nat_pair_type, |builder| {
+                let motive = builder.lam("_", nat_pair_type, |_| bdr);
+                let br = builder.lam("q", nat_type, |builder| {
+                    builder.lam("r", nat_type, |builder| {
+                        builder.app2(
                             bin_div_rem_mk,
-                            b.app1(bridge.int_to_bin, b.app1(c.int_nonneg, b.var("q"))),
-                            b.app1(bridge.int_to_bin, b.app1(c.int_nonneg, b.var("r"))),
+                            builder.app1(
+                                bridge.int_to_bin,
+                                builder.app1(core.int_nonneg, builder.var("q")),
+                            ),
+                            builder.app1(
+                                bridge.int_to_bin,
+                                builder.app1(core.int_nonneg, builder.var("r")),
+                            ),
                         )
                     })
                 });
-                b.apps(nprec, &[m, br, b.var("p_")])
+                builder.apps(nprec, &[motive, br, builder.var("p_")])
             })
         },
     )?;
@@ -874,22 +890,22 @@ pub(super) fn emit_pos_div_sqrt_ops(
     let pos_div_rem = push_def(
         arena,
         declarations,
-        |b| {
-            b.arrow(
-                b.c0(ops.bin_pos),
-                b.arrow(b.c0(ops.bin_pos), b.c0(bin_div_rem_ty)),
+        |builder| {
+            builder.arrow(
+                builder.c0(ops.bin_pos),
+                builder.arrow(builder.c0(ops.bin_pos), builder.c0(bin_div_rem_ty)),
             )
         },
-        |b| {
-            let p = b.c0(ops.bin_pos);
-            b.lam("a", p, |b| {
-                b.lam("b_", p, |b| {
-                    b.app1(
+        |builder| {
+            let bin_pos_type = builder.c0(ops.bin_pos);
+            builder.lam("a", bin_pos_type, |builder| {
+                builder.lam("b_", bin_pos_type, |builder| {
+                    builder.app1(
                         np_to_bdr,
-                        b.app2(
+                        builder.app2(
                             nat_div_rem,
-                            b.app1(pos_to_nat, b.var("a")),
-                            b.app1(pos_to_nat, b.var("b_")),
+                            builder.app1(pos_to_nat, builder.var("a")),
+                            builder.app1(pos_to_nat, builder.var("b_")),
                         ),
                     )
                 })
@@ -900,13 +916,13 @@ pub(super) fn emit_pos_div_sqrt_ops(
     let pos_isqrt_rem = push_def(
         arena,
         declarations,
-        |b| b.arrow(b.c0(ops.bin_pos), b.c0(bin_div_rem_ty)),
-        |b| {
-            let p = b.c0(ops.bin_pos);
-            b.lam("a", p, |b| {
-                b.app1(
+        |builder| builder.arrow(builder.c0(ops.bin_pos), builder.c0(bin_div_rem_ty)),
+        |builder| {
+            let bin_pos_type = builder.c0(ops.bin_pos);
+            builder.lam("a", bin_pos_type, |builder| {
+                builder.app1(
                     np_to_bdr,
-                    b.app1(nat_isqrt_rem, b.app1(pos_to_nat, b.var("a"))),
+                    builder.app1(nat_isqrt_rem, builder.app1(pos_to_nat, builder.var("a"))),
                 )
             })
         },
@@ -915,45 +931,46 @@ pub(super) fn emit_pos_div_sqrt_ops(
     // Helper: `bin_to_int_eq_add_nonneg`: given `bin_add (BPos x) r = BPos a` and `r = BZero | BPos rp`,
     // produce `int_add (pos_to_int x) (bin_to_int r) = pos_to_int a`!
     // Even simpler: eliminate `r : BinInt` directly inside `pos_div_rem_unique` and `pos_isqrt_rem_unique`!
+    #[rustfmt::skip]
     let pos_div_rem_unique = push_def(
         arena,
         declarations,
-        |b| {
-            let p = b.c0(ops.bin_pos);
-            let bi = b.c0(ops.bin_int);
-            let two = b.two();
-            let bdr = b.c0(bin_div_rem_ty);
-            b.pi("a", p, |b| {
-                b.pi("b_", p, |b| {
-                    b.pi("q", p, |b| {
-                        b.pi("r", bi, |b| {
-                            let a = b.var("a");
-                            let bv = b.var("b_");
-                            let q = b.var("q");
-                            let r = b.var("r");
-                            let qb = b.app1(ops.bin_pos_ctor, b.app2(arith.pos_mul, q, bv));
-                            b.arrow(
-                                b.id(
+        |builder| {
+            let bin_pos_type = builder.c0(ops.bin_pos);
+            let bi = builder.c0(ops.bin_int);
+            let two = builder.two();
+            let bdr = builder.c0(bin_div_rem_ty);
+            builder.pi("a", bin_pos_type, |builder| {
+                builder.pi("b_", bin_pos_type, |builder| {
+                    builder.pi("q", bin_pos_type, |builder| {
+                        builder.pi("r", bi, |builder| {
+                            let left_term = builder.var("a");
+                            let bv = builder.var("b_");
+                            let quotient_term = builder.var("q");
+                            let remainder_term = builder.var("r");
+                            let qb = builder.app1(ops.bin_pos_ctor, builder.app2(arith.pos_mul, quotient_term, bv));
+                            builder.arrow(
+                                builder.id(
                                     bi,
-                                    b.app2(arith.bin_add, qb, r),
-                                    b.app1(ops.bin_pos_ctor, a),
+                                    builder.app2(arith.bin_add, qb, remainder_term),
+                                    builder.app1(ops.bin_pos_ctor, left_term),
                                 ),
-                                b.arrow(
-                                    b.id(
+                                builder.arrow(
+                                    builder.id(
                                         two,
-                                        b.app2(ops.bin_le, b.c0(ops.bin_zero), r),
-                                        b.two_one(),
+                                        builder.app2(ops.bin_le, builder.c0(ops.bin_zero), remainder_term),
+                                        builder.two_one(),
                                     ),
-                                    b.arrow(
-                                        b.id(
+                                    builder.arrow(
+                                        builder.id(
                                             two,
-                                            b.app2(ops.bin_lt, r, b.app1(ops.bin_pos_ctor, bv)),
-                                            b.two_one(),
+                                            builder.app2(ops.bin_lt, remainder_term, builder.app1(ops.bin_pos_ctor, bv)),
+                                            builder.two_one(),
                                         ),
-                                        b.id(
+                                        builder.id(
                                             bdr,
-                                            b.app2(pos_div_rem, a, bv),
-                                            b.app2(bin_div_rem_mk, b.app1(ops.bin_pos_ctor, q), r),
+                                            builder.app2(pos_div_rem, left_term, bv),
+                                            builder.app2(bin_div_rem_mk, builder.app1(ops.bin_pos_ctor, quotient_term), remainder_term),
                                         ),
                                     ),
                                 ),
@@ -963,49 +980,49 @@ pub(super) fn emit_pos_div_sqrt_ops(
                 })
             })
         },
-        |b| {
-            let p = b.c0(ops.bin_pos);
-            let bi = b.c0(ops.bin_int);
-            let i = b.c0(c.int);
-            let np = b.c0(nat_pair_ty);
-            let two = b.two();
-            let bdr = b.c0(bin_div_rem_ty);
-            let brec = b.c_level(ops.bin_int_rec, 0);
-            b.lam("a", p, |b| {
-                b.lam("b_", p, |b| {
-                    b.lam("q", p, |b| {
-                        b.lam("r", bi, |b| {
-                            let mr = b.lam("r_", bi, |b| {
-                                let a = b.var("a");
-                                let bv = b.var("b_");
-                                let q = b.var("q");
-                                let r = b.var("r_");
-                                let qb = b.app1(ops.bin_pos_ctor, b.app2(arith.pos_mul, q, bv));
-                                b.arrow(
-                                    b.id(
+        |builder| {
+            let bin_pos_type = builder.c0(ops.bin_pos);
+            let bi = builder.c0(ops.bin_int);
+            let int_type = builder.c0(core.int);
+            let nat_pair_type = builder.c0(nat_pair_ty);
+            let two = builder.two();
+            let bdr = builder.c0(bin_div_rem_ty);
+            let brec = builder.c_level(ops.bin_int_rec, 0);
+            builder.lam("a", bin_pos_type, |builder| {
+                builder.lam("b_", bin_pos_type, |builder| {
+                    builder.lam("q", bin_pos_type, |builder| {
+                        builder.lam("r", bi, |builder| {
+                            let mr = builder.lam("r_", bi, |builder| {
+                                let left_term = builder.var("a");
+                                let bv = builder.var("b_");
+                                let quotient_term = builder.var("q");
+                                let remainder_term = builder.var("r_");
+                                let qb = builder.app1(ops.bin_pos_ctor, builder.app2(arith.pos_mul, quotient_term, bv));
+                                builder.arrow(
+                                    builder.id(
                                         bi,
-                                        b.app2(arith.bin_add, qb, r),
-                                        b.app1(ops.bin_pos_ctor, a),
+                                        builder.app2(arith.bin_add, qb, remainder_term),
+                                        builder.app1(ops.bin_pos_ctor, left_term),
                                     ),
-                                    b.arrow(
-                                        b.id(
+                                    builder.arrow(
+                                        builder.id(
                                             two,
-                                            b.app2(ops.bin_le, b.c0(ops.bin_zero), r),
-                                            b.two_one(),
+                                            builder.app2(ops.bin_le, builder.c0(ops.bin_zero), remainder_term),
+                                            builder.two_one(),
                                         ),
-                                        b.arrow(
-                                            b.id(
+                                        builder.arrow(
+                                            builder.id(
                                                 two,
-                                                b.app2(ops.bin_lt, r, b.app1(ops.bin_pos_ctor, bv)),
-                                                b.two_one(),
+                                                builder.app2(ops.bin_lt, remainder_term, builder.app1(ops.bin_pos_ctor, bv)),
+                                                builder.two_one(),
                                             ),
-                                            b.id(
+                                            builder.id(
                                                 bdr,
-                                                b.app2(pos_div_rem, a, bv),
-                                                b.app2(
+                                                builder.app2(pos_div_rem, left_term, bv),
+                                                builder.app2(
                                                     bin_div_rem_mk,
-                                                    b.app1(ops.bin_pos_ctor, q),
-                                                    r,
+                                                    builder.app1(ops.bin_pos_ctor, quotient_term),
+                                                    remainder_term,
                                                 ),
                                             ),
                                         ),
@@ -1014,176 +1031,176 @@ pub(super) fn emit_pos_div_sqrt_ops(
                             });
                             // Case r = BZero:
                             let rz = {
-                                let a = b.var("a");
-                                let bv = b.var("b_");
-                                let q = b.var("q");
-                                let qb = b.app1(ops.bin_pos_ctor, b.app2(arith.pos_mul, q, bv));
-                                b.lam("heq", b.id(bi, qb, b.app1(ops.bin_pos_ctor, a)), |b| {
-                                    b.lam("_hge", b.id(two, b.two_one(), b.two_one()), |b| {
-                                        b.lam("_hlt", b.id(two, b.two_one(), b.two_one()), |b| {
-                                            let a = b.var("a");
-                                            let bv = b.var("b_");
-                                            let q = b.var("q");
-                                            let an = b.app1(pos_to_nat, a);
-                                            let bn = b.app1(pos_to_nat, bv);
-                                            let qn = b.app1(pos_to_nat, q);
-                                            let na = b.app1(c.int_nonneg, an);
-                                            let nb = b.app1(c.int_nonneg, bn);
-                                            let nq = b.app1(c.int_nonneg, qn);
-                                            let pa = b.app1(bridge.pos_to_int, a);
-                                            let pb = b.app1(bridge.pos_to_int, bv);
-                                            let pq = b.app1(bridge.pos_to_int, q);
-                                            let e_mul_l = b.cong(
-                                                i,
-                                                i,
-                                                b.lam("_w", i, |b| {
-                                                    b.app2(
-                                                        c.int_mul,
-                                                        b.var("_w"),
-                                                        b.shift(nb, 0, 1),
+                                let left_term = builder.var("a");
+                                let bv = builder.var("b_");
+                                let quotient_term = builder.var("q");
+                                let qb = builder.app1(ops.bin_pos_ctor, builder.app2(arith.pos_mul, quotient_term, bv));
+                                builder.lam("heq", builder.id(bi, qb, builder.app1(ops.bin_pos_ctor, left_term)), |builder| {
+                                    builder.lam("_hge", builder.id(two, builder.two_one(), builder.two_one()), |builder| {
+                                        builder.lam("_hlt", builder.id(two, builder.two_one(), builder.two_one()), |builder| {
+                                            let left_term = builder.var("a");
+                                            let bv = builder.var("b_");
+                                            let quotient_term = builder.var("q");
+                                            let an = builder.app1(pos_to_nat, left_term);
+                                            let bn = builder.app1(pos_to_nat, bv);
+                                            let qn = builder.app1(pos_to_nat, quotient_term);
+                                            let na = builder.app1(core.int_nonneg, an);
+                                            let nb = builder.app1(core.int_nonneg, bn);
+                                            let nq = builder.app1(core.int_nonneg, qn);
+                                            let pa = builder.app1(bridge.pos_to_int, left_term);
+                                            let pb = builder.app1(bridge.pos_to_int, bv);
+                                            let pq = builder.app1(bridge.pos_to_int, quotient_term);
+                                            let e_mul_l = builder.cong(
+                                                int_type,
+                                                int_type,
+                                                builder.lam("_w", int_type, |builder| {
+                                                    builder.app2(
+                                                        core.int_mul,
+                                                        builder.var("_w"),
+                                                        builder.shift(nb, 0, 1),
                                                     )
                                                 }),
                                                 nq,
                                                 pq,
-                                                b.app1(pos_to_nat_eq_int, q),
+                                                builder.app1(pos_to_nat_eq_int, quotient_term),
                                             );
-                                            let e_mul_r = b.cong(
-                                                i,
-                                                i,
-                                                b.lam("_w", i, |b| {
-                                                    b.app2(
-                                                        c.int_mul,
-                                                        b.shift(pq, 0, 1),
-                                                        b.var("_w"),
+                                            let e_mul_r = builder.cong(
+                                                int_type,
+                                                int_type,
+                                                builder.lam("_w", int_type, |builder| {
+                                                    builder.app2(
+                                                        core.int_mul,
+                                                        builder.shift(pq, 0, 1),
+                                                        builder.var("_w"),
                                                     )
                                                 }),
                                                 nb,
                                                 pb,
-                                                b.app1(pos_to_nat_eq_int, bv),
+                                                builder.app1(pos_to_nat_eq_int, bv),
                                             );
-                                            let e_mul_bin = b.sym(
-                                                i,
-                                                b.app1(
+                                            let e_mul_bin = builder.sym(
+                                                int_type,
+                                                builder.app1(
                                                     bridge.pos_to_int,
-                                                    b.app2(arith.pos_mul, q, bv),
+                                                    builder.app2(arith.pos_mul, quotient_term, bv),
                                                 ),
-                                                b.app2(c.int_mul, pq, pb),
-                                                b.app2(pos_to_int_mul, q, bv),
+                                                builder.app2(core.int_mul, pq, pb),
+                                                builder.app2(pos_to_int_mul, quotient_term, bv),
                                             );
-                                            let e_heq = b.cong(
+                                            let e_heq = builder.cong(
                                                 bi,
-                                                i,
-                                                b.c0(bridge.bin_to_int),
-                                                b.app1(
+                                                int_type,
+                                                builder.c0(bridge.bin_to_int),
+                                                builder.app1(
                                                     ops.bin_pos_ctor,
-                                                    b.app2(arith.pos_mul, q, bv),
+                                                    builder.app2(arith.pos_mul, quotient_term, bv),
                                                 ),
-                                                b.app1(ops.bin_pos_ctor, a),
-                                                b.var("heq"),
+                                                builder.app1(ops.bin_pos_ctor, left_term),
+                                                builder.var("heq"),
                                             );
-                                            let eq_int = b.trans_chain(
-                                                i,
-                                                b.app2(
-                                                    c.int_add,
-                                                    b.app2(c.int_mul, nq, nb),
-                                                    b.c0(c.int_zero),
+                                            let eq_int = builder.trans_chain(
+                                                int_type,
+                                                builder.app2(
+                                                    core.int_add,
+                                                    builder.app2(core.int_mul, nq, nb),
+                                                    builder.c0(core.int_zero),
                                                 ),
                                                 &[
                                                     (
-                                                        b.app2(c.int_mul, nq, nb),
-                                                        b.app1(
-                                                            o.int_add_zero_right,
-                                                            b.app2(c.int_mul, nq, nb),
+                                                        builder.app2(core.int_mul, nq, nb),
+                                                        builder.app1(
+                                                            order_laws.int_add_zero_right,
+                                                            builder.app2(core.int_mul, nq, nb),
                                                         ),
                                                     ),
-                                                    (b.app2(c.int_mul, pq, nb), e_mul_l),
-                                                    (b.app2(c.int_mul, pq, pb), e_mul_r),
+                                                    (builder.app2(core.int_mul, pq, nb), e_mul_l),
+                                                    (builder.app2(core.int_mul, pq, pb), e_mul_r),
                                                     (
-                                                        b.app1(
+                                                        builder.app1(
                                                             bridge.pos_to_int,
-                                                            b.app2(arith.pos_mul, q, bv),
+                                                            builder.app2(arith.pos_mul, quotient_term, bv),
                                                         ),
                                                         e_mul_bin,
                                                     ),
                                                     (pa, e_heq),
                                                     (
                                                         na,
-                                                        b.sym(
-                                                            i,
+                                                        builder.sym(
+                                                            int_type,
                                                             na,
                                                             pa,
-                                                            b.app1(pos_to_nat_eq_int, a),
+                                                            builder.app1(pos_to_nat_eq_int, left_term),
                                                         ),
                                                     ),
                                                 ],
                                             );
-                                            let lt_b = b.apps(
-                                                b.c0(o.int_lt_subst_right),
+                                            let lt_b = builder.apps(
+                                                builder.c0(order_laws.int_lt_subst_right),
                                                 &[
-                                                    b.c0(c.int_zero),
+                                                    builder.c0(core.int_zero),
                                                     pb,
                                                     nb,
-                                                    b.sym(i, nb, pb, b.app1(pos_to_nat_eq_int, bv)),
-                                                    b.app1(pos_to_int_pos, bv),
+                                                    builder.sym(int_type, nb, pb, builder.app1(pos_to_nat_eq_int, bv)),
+                                                    builder.app1(pos_to_int_pos, bv),
                                                 ],
                                             );
-                                            let eq_np = b.apps(
-                                                b.c0(nat_div_rem_unique),
-                                                &[an, bn, qn, b.c0(c.nat_zero), eq_int, lt_b],
+                                            let eq_np = builder.apps(
+                                                builder.c0(nat_div_rem_unique),
+                                                &[an, bn, qn, builder.c0(core.nat_zero), eq_int, lt_b],
                                             );
-                                            let s1 = b.cong(
-                                                np,
+                                            let s1 = builder.cong(
+                                                nat_pair_type,
                                                 bdr,
-                                                b.c0(np_to_bdr),
-                                                b.app2(nat_div_rem, an, bn),
-                                                b.app2(np_mk, qn, b.c0(c.nat_zero)),
+                                                builder.c0(np_to_bdr),
+                                                builder.app2(nat_div_rem, an, bn),
+                                                builder.app2(np_mk, qn, builder.c0(core.nat_zero)),
                                                 eq_np,
                                             );
                                             // int_to_bin (NonNeg qn) = int_to_bin (pos_to_int q) = BPos q
-                                            let eq_q_bin = b.trans(
+                                            let eq_q_bin = builder.trans(
                                                 bi,
-                                                b.app1(bridge.int_to_bin, nq),
-                                                b.app1(bridge.int_to_bin, pq),
-                                                b.app1(ops.bin_pos_ctor, q),
-                                                b.cong(
-                                                    i,
+                                                builder.app1(bridge.int_to_bin, nq),
+                                                builder.app1(bridge.int_to_bin, pq),
+                                                builder.app1(ops.bin_pos_ctor, quotient_term),
+                                                builder.cong(
+                                                    int_type,
                                                     bi,
-                                                    b.c0(bridge.int_to_bin),
+                                                    builder.c0(bridge.int_to_bin),
                                                     nq,
                                                     pq,
-                                                    b.app1(pos_to_nat_eq_int, q),
+                                                    builder.app1(pos_to_nat_eq_int, quotient_term),
                                                 ),
-                                                b.app1(
+                                                builder.app1(
                                                     bridge.int_to_bin_bin_to_int,
-                                                    b.app1(ops.bin_pos_ctor, q),
+                                                    builder.app1(ops.bin_pos_ctor, quotient_term),
                                                 ),
                                             );
-                                            let s2 = b.cong(
+                                            let s2 = builder.cong(
                                                 bi,
                                                 bdr,
-                                                b.lam("_w", bi, |b| {
-                                                    b.app2(
+                                                builder.lam("_w", bi, |builder| {
+                                                    builder.app2(
                                                         bin_div_rem_mk,
-                                                        b.var("_w"),
-                                                        b.c0(ops.bin_zero),
+                                                        builder.var("_w"),
+                                                        builder.c0(ops.bin_zero),
                                                     )
                                                 }),
-                                                b.app1(bridge.int_to_bin, nq),
-                                                b.app1(ops.bin_pos_ctor, q),
+                                                builder.app1(bridge.int_to_bin, nq),
+                                                builder.app1(ops.bin_pos_ctor, quotient_term),
                                                 eq_q_bin,
                                             );
-                                            b.trans(
+                                            builder.trans(
                                                 bdr,
-                                                b.app2(pos_div_rem, a, bv),
-                                                b.app2(
+                                                builder.app2(pos_div_rem, left_term, bv),
+                                                builder.app2(
                                                     bin_div_rem_mk,
-                                                    b.app1(bridge.int_to_bin, nq),
-                                                    b.c0(ops.bin_zero),
+                                                    builder.app1(bridge.int_to_bin, nq),
+                                                    builder.c0(ops.bin_zero),
                                                 ),
-                                                b.app2(
+                                                builder.app2(
                                                     bin_div_rem_mk,
-                                                    b.app1(ops.bin_pos_ctor, q),
-                                                    b.c0(ops.bin_zero),
+                                                    builder.app1(ops.bin_pos_ctor, quotient_term),
+                                                    builder.c0(ops.bin_zero),
                                                 ),
                                                 s1,
                                                 s2,
@@ -1193,334 +1210,334 @@ pub(super) fn emit_pos_div_sqrt_ops(
                                 })
                             };
                             // Case r = BPos rp:
-                            let rp_br = b.lam("rp", p, |b| {
-                                let a = b.var("a");
-                                let bv = b.var("b_");
-                                let q = b.var("q");
-                                let rp = b.var("rp");
-                                let qb_r = b.app1(
+                            let rp_br = builder.lam("rp", bin_pos_type, |builder| {
+                                let left_term = builder.var("a");
+                                let bv = builder.var("b_");
+                                let quotient_term = builder.var("q");
+                                let rp = builder.var("rp");
+                                let qb_r = builder.app1(
                                     ops.bin_pos_ctor,
-                                    b.app2(arith.pos_add, b.app2(arith.pos_mul, q, bv), rp),
+                                    builder.app2(arith.pos_add, builder.app2(arith.pos_mul, quotient_term, bv), rp),
                                 );
-                                b.lam("heq", b.id(bi, qb_r, b.app1(ops.bin_pos_ctor, a)), |b| {
-                                    b.lam("_hge", b.id(two, b.two_one(), b.two_one()), |b| {
-                                        let rp = b.var("rp");
-                                        let bv = b.var("b_");
-                                        b.lam(
+                                builder.lam("heq", builder.id(bi, qb_r, builder.app1(ops.bin_pos_ctor, left_term)), |builder| {
+                                    builder.lam("_hge", builder.id(two, builder.two_one(), builder.two_one()), |builder| {
+                                        let rp = builder.var("rp");
+                                        let bv = builder.var("b_");
+                                        builder.lam(
                                             "hlt",
-                                            b.id(two, b.app2(ops.pos_lt, rp, bv), b.two_one()),
-                                            |b| {
-                                                let a = b.var("a");
-                                                let bv = b.var("b_");
-                                                let q = b.var("q");
-                                                let rp = b.var("rp");
-                                                let an = b.app1(pos_to_nat, a);
-                                                let bn = b.app1(pos_to_nat, bv);
-                                                let qn = b.app1(pos_to_nat, q);
-                                                let rn = b.app1(pos_to_nat, rp);
-                                                let na = b.app1(c.int_nonneg, an);
-                                                let nb = b.app1(c.int_nonneg, bn);
-                                                let nq = b.app1(c.int_nonneg, qn);
-                                                let nr = b.app1(c.int_nonneg, rn);
-                                                let pa = b.app1(bridge.pos_to_int, a);
-                                                let pb = b.app1(bridge.pos_to_int, bv);
-                                                let pq = b.app1(bridge.pos_to_int, q);
-                                                let pr = b.app1(bridge.pos_to_int, rp);
-                                                let qb_p = b.app2(arith.pos_mul, q, bv);
-                                                let e_q = b.cong(
-                                                    i,
-                                                    i,
-                                                    b.lam("_w", i, |b| {
-                                                        b.app2(
-                                                            c.int_add,
-                                                            b.app2(
-                                                                c.int_mul,
-                                                                b.var("_w"),
-                                                                b.shift(nb, 0, 1),
+                                            builder.id(two, builder.app2(ops.pos_lt, rp, bv), builder.two_one()),
+                                            |builder| {
+                                                let left_term = builder.var("a");
+                                                let bv = builder.var("b_");
+                                                let quotient_term = builder.var("q");
+                                                let rp = builder.var("rp");
+                                                let an = builder.app1(pos_to_nat, left_term);
+                                                let bn = builder.app1(pos_to_nat, bv);
+                                                let qn = builder.app1(pos_to_nat, quotient_term);
+                                                let rn = builder.app1(pos_to_nat, rp);
+                                                let na = builder.app1(core.int_nonneg, an);
+                                                let nb = builder.app1(core.int_nonneg, bn);
+                                                let nq = builder.app1(core.int_nonneg, qn);
+                                                let nr = builder.app1(core.int_nonneg, rn);
+                                                let pa = builder.app1(bridge.pos_to_int, left_term);
+                                                let pb = builder.app1(bridge.pos_to_int, bv);
+                                                let pq = builder.app1(bridge.pos_to_int, quotient_term);
+                                                let pr = builder.app1(bridge.pos_to_int, rp);
+                                                let qb_p = builder.app2(arith.pos_mul, quotient_term, bv);
+                                                let e_q = builder.cong(
+                                                    int_type,
+                                                    int_type,
+                                                    builder.lam("_w", int_type, |builder| {
+                                                        builder.app2(
+                                                            core.int_add,
+                                                            builder.app2(
+                                                                core.int_mul,
+                                                                builder.var("_w"),
+                                                                builder.shift(nb, 0, 1),
                                                             ),
-                                                            b.shift(nr, 0, 1),
+                                                            builder.shift(nr, 0, 1),
                                                         )
                                                     }),
                                                     nq,
                                                     pq,
-                                                    b.app1(pos_to_nat_eq_int, q),
+                                                    builder.app1(pos_to_nat_eq_int, quotient_term),
                                                 );
-                                                let e_b = b.cong(
-                                                    i,
-                                                    i,
-                                                    b.lam("_w", i, |b| {
-                                                        b.app2(
-                                                            c.int_add,
-                                                            b.app2(
-                                                                c.int_mul,
-                                                                b.shift(pq, 0, 1),
-                                                                b.var("_w"),
+                                                let e_b = builder.cong(
+                                                    int_type,
+                                                    int_type,
+                                                    builder.lam("_w", int_type, |builder| {
+                                                        builder.app2(
+                                                            core.int_add,
+                                                            builder.app2(
+                                                                core.int_mul,
+                                                                builder.shift(pq, 0, 1),
+                                                                builder.var("_w"),
                                                             ),
-                                                            b.shift(nr, 0, 1),
+                                                            builder.shift(nr, 0, 1),
                                                         )
                                                     }),
                                                     nb,
                                                     pb,
-                                                    b.app1(pos_to_nat_eq_int, bv),
+                                                    builder.app1(pos_to_nat_eq_int, bv),
                                                 );
-                                                let e_r = b.cong(
-                                                    i,
-                                                    i,
-                                                    b.lam("_w", i, |b| {
-                                                        b.app2(
-                                                            c.int_add,
-                                                            b.app2(
-                                                                c.int_mul,
-                                                                b.shift(pq, 0, 1),
-                                                                b.shift(pb, 0, 1),
+                                                let e_r = builder.cong(
+                                                    int_type,
+                                                    int_type,
+                                                    builder.lam("_w", int_type, |builder| {
+                                                        builder.app2(
+                                                            core.int_add,
+                                                            builder.app2(
+                                                                core.int_mul,
+                                                                builder.shift(pq, 0, 1),
+                                                                builder.shift(pb, 0, 1),
                                                             ),
-                                                            b.var("_w"),
+                                                            builder.var("_w"),
                                                         )
                                                     }),
                                                     nr,
                                                     pr,
-                                                    b.app1(pos_to_nat_eq_int, rp),
+                                                    builder.app1(pos_to_nat_eq_int, rp),
                                                 );
-                                                let e_mul = b.cong(
-                                                    i,
-                                                    i,
-                                                    b.lam("_w", i, |b| {
-                                                        b.app2(
-                                                            c.int_add,
-                                                            b.var("_w"),
-                                                            b.shift(pr, 0, 1),
+                                                let e_mul = builder.cong(
+                                                    int_type,
+                                                    int_type,
+                                                    builder.lam("_w", int_type, |builder| {
+                                                        builder.app2(
+                                                            core.int_add,
+                                                            builder.var("_w"),
+                                                            builder.shift(pr, 0, 1),
                                                         )
                                                     }),
-                                                    b.app2(c.int_mul, pq, pb),
-                                                    b.app1(bridge.pos_to_int, qb_p),
-                                                    b.sym(
-                                                        i,
-                                                        b.app1(bridge.pos_to_int, qb_p),
-                                                        b.app2(c.int_mul, pq, pb),
-                                                        b.app2(pos_to_int_mul, q, bv),
+                                                    builder.app2(core.int_mul, pq, pb),
+                                                    builder.app1(bridge.pos_to_int, qb_p),
+                                                    builder.sym(
+                                                        int_type,
+                                                        builder.app1(bridge.pos_to_int, qb_p),
+                                                        builder.app2(core.int_mul, pq, pb),
+                                                        builder.app2(pos_to_int_mul, quotient_term, bv),
                                                     ),
                                                 );
-                                                let e_add = b.sym(
-                                                    i,
-                                                    b.app1(
+                                                let e_add = builder.sym(
+                                                    int_type,
+                                                    builder.app1(
                                                         bridge.pos_to_int,
-                                                        b.app2(arith.pos_add, qb_p, rp),
+                                                        builder.app2(arith.pos_add, qb_p, rp),
                                                     ),
-                                                    b.app2(
-                                                        c.int_add,
-                                                        b.app1(bridge.pos_to_int, qb_p),
+                                                    builder.app2(
+                                                        core.int_add,
+                                                        builder.app1(bridge.pos_to_int, qb_p),
                                                         pr,
                                                     ),
-                                                    b.app2(pos_to_int_add, qb_p, rp),
+                                                    builder.app2(pos_to_int_add, qb_p, rp),
                                                 );
-                                                let e_heq = b.cong(
+                                                let e_heq = builder.cong(
                                                     bi,
-                                                    i,
-                                                    b.c0(bridge.bin_to_int),
-                                                    b.app1(
+                                                    int_type,
+                                                    builder.c0(bridge.bin_to_int),
+                                                    builder.app1(
                                                         ops.bin_pos_ctor,
-                                                        b.app2(arith.pos_add, qb_p, rp),
+                                                        builder.app2(arith.pos_add, qb_p, rp),
                                                     ),
-                                                    b.app1(ops.bin_pos_ctor, a),
-                                                    b.var("heq"),
+                                                    builder.app1(ops.bin_pos_ctor, left_term),
+                                                    builder.var("heq"),
                                                 );
-                                                let eq_int = b.trans_chain(
-                                                    i,
-                                                    b.app2(
-                                                        c.int_add,
-                                                        b.app2(c.int_mul, nq, nb),
+                                                let eq_int = builder.trans_chain(
+                                                    int_type,
+                                                    builder.app2(
+                                                        core.int_add,
+                                                        builder.app2(core.int_mul, nq, nb),
                                                         nr,
                                                     ),
                                                     &[
                                                         (
-                                                            b.app2(
-                                                                c.int_add,
-                                                                b.app2(c.int_mul, pq, nb),
+                                                            builder.app2(
+                                                                core.int_add,
+                                                                builder.app2(core.int_mul, pq, nb),
                                                                 nr,
                                                             ),
                                                             e_q,
                                                         ),
                                                         (
-                                                            b.app2(
-                                                                c.int_add,
-                                                                b.app2(c.int_mul, pq, pb),
+                                                            builder.app2(
+                                                                core.int_add,
+                                                                builder.app2(core.int_mul, pq, pb),
                                                                 nr,
                                                             ),
                                                             e_b,
                                                         ),
                                                         (
-                                                            b.app2(
-                                                                c.int_add,
-                                                                b.app2(c.int_mul, pq, pb),
+                                                            builder.app2(
+                                                                core.int_add,
+                                                                builder.app2(core.int_mul, pq, pb),
                                                                 pr,
                                                             ),
                                                             e_r,
                                                         ),
                                                         (
-                                                            b.app2(
-                                                                c.int_add,
-                                                                b.app1(bridge.pos_to_int, qb_p),
+                                                            builder.app2(
+                                                                core.int_add,
+                                                                builder.app1(bridge.pos_to_int, qb_p),
                                                                 pr,
                                                             ),
                                                             e_mul,
                                                         ),
                                                         (
-                                                            b.app1(
+                                                            builder.app1(
                                                                 bridge.pos_to_int,
-                                                                b.app2(arith.pos_add, qb_p, rp),
+                                                                builder.app2(arith.pos_add, qb_p, rp),
                                                             ),
                                                             e_add,
                                                         ),
                                                         (pa, e_heq),
                                                         (
                                                             na,
-                                                            b.sym(
-                                                                i,
+                                                            builder.sym(
+                                                                int_type,
                                                                 na,
                                                                 pa,
-                                                                b.app1(pos_to_nat_eq_int, a),
+                                                                builder.app1(pos_to_nat_eq_int, left_term),
                                                             ),
                                                         ),
                                                     ],
                                                 );
-                                                let lt_pr = b.apps(
-                                                    b.c0(pos_lt_to_int_lt),
-                                                    &[rp, bv, b.var("hlt")],
+                                                let lt_pr = builder.apps(
+                                                    builder.c0(pos_lt_to_int_lt),
+                                                    &[rp, bv, builder.var("hlt")],
                                                 );
-                                                let lt_1 = b.apps(
-                                                    b.c0(o.int_lt_subst_left),
+                                                let lt_1 = builder.apps(
+                                                    builder.c0(order_laws.int_lt_subst_left),
                                                     &[
                                                         pr,
                                                         nr,
                                                         pb,
-                                                        b.sym(
-                                                            i,
+                                                        builder.sym(
+                                                            int_type,
                                                             nr,
                                                             pr,
-                                                            b.app1(pos_to_nat_eq_int, rp),
+                                                            builder.app1(pos_to_nat_eq_int, rp),
                                                         ),
                                                         lt_pr,
                                                     ],
                                                 );
-                                                let lt_nr = b.apps(
-                                                    b.c0(o.int_lt_subst_right),
+                                                let lt_nr = builder.apps(
+                                                    builder.c0(order_laws.int_lt_subst_right),
                                                     &[
                                                         nr,
                                                         pb,
                                                         nb,
-                                                        b.sym(
-                                                            i,
+                                                        builder.sym(
+                                                            int_type,
                                                             nb,
                                                             pb,
-                                                            b.app1(pos_to_nat_eq_int, bv),
+                                                            builder.app1(pos_to_nat_eq_int, bv),
                                                         ),
                                                         lt_1,
                                                     ],
                                                 );
-                                                let eq_np = b.apps(
-                                                    b.c0(nat_div_rem_unique),
+                                                let eq_np = builder.apps(
+                                                    builder.c0(nat_div_rem_unique),
                                                     &[an, bn, qn, rn, eq_int, lt_nr],
                                                 );
-                                                let s1 = b.cong(
-                                                    np,
+                                                let s1 = builder.cong(
+                                                    nat_pair_type,
                                                     bdr,
-                                                    b.c0(np_to_bdr),
-                                                    b.app2(nat_div_rem, an, bn),
-                                                    b.app2(np_mk, qn, rn),
+                                                    builder.c0(np_to_bdr),
+                                                    builder.app2(nat_div_rem, an, bn),
+                                                    builder.app2(np_mk, qn, rn),
                                                     eq_np,
                                                 );
-                                                let eq_q_bin = b.trans(
+                                                let eq_q_bin = builder.trans(
                                                     bi,
-                                                    b.app1(bridge.int_to_bin, nq),
-                                                    b.app1(bridge.int_to_bin, pq),
-                                                    b.app1(ops.bin_pos_ctor, q),
-                                                    b.cong(
-                                                        i,
+                                                    builder.app1(bridge.int_to_bin, nq),
+                                                    builder.app1(bridge.int_to_bin, pq),
+                                                    builder.app1(ops.bin_pos_ctor, quotient_term),
+                                                    builder.cong(
+                                                        int_type,
                                                         bi,
-                                                        b.c0(bridge.int_to_bin),
+                                                        builder.c0(bridge.int_to_bin),
                                                         nq,
                                                         pq,
-                                                        b.app1(pos_to_nat_eq_int, q),
+                                                        builder.app1(pos_to_nat_eq_int, quotient_term),
                                                     ),
-                                                    b.app1(
+                                                    builder.app1(
                                                         bridge.int_to_bin_bin_to_int,
-                                                        b.app1(ops.bin_pos_ctor, q),
+                                                        builder.app1(ops.bin_pos_ctor, quotient_term),
                                                     ),
                                                 );
-                                                let eq_r_bin = b.trans(
+                                                let eq_r_bin = builder.trans(
                                                     bi,
-                                                    b.app1(bridge.int_to_bin, nr),
-                                                    b.app1(bridge.int_to_bin, pr),
-                                                    b.app1(ops.bin_pos_ctor, rp),
-                                                    b.cong(
-                                                        i,
+                                                    builder.app1(bridge.int_to_bin, nr),
+                                                    builder.app1(bridge.int_to_bin, pr),
+                                                    builder.app1(ops.bin_pos_ctor, rp),
+                                                    builder.cong(
+                                                        int_type,
                                                         bi,
-                                                        b.c0(bridge.int_to_bin),
+                                                        builder.c0(bridge.int_to_bin),
                                                         nr,
                                                         pr,
-                                                        b.app1(pos_to_nat_eq_int, rp),
+                                                        builder.app1(pos_to_nat_eq_int, rp),
                                                     ),
-                                                    b.app1(
+                                                    builder.app1(
                                                         bridge.int_to_bin_bin_to_int,
-                                                        b.app1(ops.bin_pos_ctor, rp),
+                                                        builder.app1(ops.bin_pos_ctor, rp),
                                                     ),
                                                 );
-                                                let s2 = b.cong(
+                                                let s2 = builder.cong(
                                                     bi,
                                                     bdr,
-                                                    b.lam("_w", bi, |b| {
-                                                        b.app2(
+                                                    builder.lam("_w", bi, |builder| {
+                                                        builder.app2(
                                                             bin_div_rem_mk,
-                                                            b.var("_w"),
-                                                            b.app1(
+                                                            builder.var("_w"),
+                                                            builder.app1(
                                                                 bridge.int_to_bin,
-                                                                b.shift(nr, 0, 1),
+                                                                builder.shift(nr, 0, 1),
                                                             ),
                                                         )
                                                     }),
-                                                    b.app1(bridge.int_to_bin, nq),
-                                                    b.app1(ops.bin_pos_ctor, q),
+                                                    builder.app1(bridge.int_to_bin, nq),
+                                                    builder.app1(ops.bin_pos_ctor, quotient_term),
                                                     eq_q_bin,
                                                 );
-                                                let s3 = b.cong(
+                                                let s3 = builder.cong(
                                                     bi,
                                                     bdr,
-                                                    b.lam("_w", bi, |b| {
-                                                        b.app2(
+                                                    builder.lam("_w", bi, |builder| {
+                                                        builder.app2(
                                                             bin_div_rem_mk,
-                                                            b.app1(ops.bin_pos_ctor, b.var("q")),
-                                                            b.var("_w"),
+                                                            builder.app1(ops.bin_pos_ctor, builder.var("q")),
+                                                            builder.var("_w"),
                                                         )
                                                     }),
-                                                    b.app1(bridge.int_to_bin, nr),
-                                                    b.app1(ops.bin_pos_ctor, rp),
+                                                    builder.app1(bridge.int_to_bin, nr),
+                                                    builder.app1(ops.bin_pos_ctor, rp),
                                                     eq_r_bin,
                                                 );
-                                                b.trans_chain(
+                                                builder.trans_chain(
                                                     bdr,
-                                                    b.app2(pos_div_rem, a, bv),
+                                                    builder.app2(pos_div_rem, left_term, bv),
                                                     &[
                                                         (
-                                                            b.app2(
+                                                            builder.app2(
                                                                 bin_div_rem_mk,
-                                                                b.app1(bridge.int_to_bin, nq),
-                                                                b.app1(bridge.int_to_bin, nr),
+                                                                builder.app1(bridge.int_to_bin, nq),
+                                                                builder.app1(bridge.int_to_bin, nr),
                                                             ),
                                                             s1,
                                                         ),
                                                         (
-                                                            b.app2(
+                                                            builder.app2(
                                                                 bin_div_rem_mk,
-                                                                b.app1(ops.bin_pos_ctor, q),
-                                                                b.app1(bridge.int_to_bin, nr),
+                                                                builder.app1(ops.bin_pos_ctor, quotient_term),
+                                                                builder.app1(bridge.int_to_bin, nr),
                                                             ),
                                                             s2,
                                                         ),
                                                         (
-                                                            b.app2(
+                                                            builder.app2(
                                                                 bin_div_rem_mk,
-                                                                b.app1(ops.bin_pos_ctor, q),
-                                                                b.app1(ops.bin_pos_ctor, rp),
+                                                                builder.app1(ops.bin_pos_ctor, quotient_term),
+                                                                builder.app1(ops.bin_pos_ctor, rp),
                                                             ),
                                                             s3,
                                                         ),
@@ -1532,65 +1549,65 @@ pub(super) fn emit_pos_div_sqrt_ops(
                                 })
                             });
                             // Case r = BNeg rn: bin_le BZero (BNeg rn) = Zero = One -> impossible!
-                            let rn_br = b.lam("rn", p, |b| {
-                                let a = b.var("a");
-                                let bv = b.var("b_");
-                                let q = b.var("q");
-                                let rn = b.var("rn");
-                                let qb = b.app1(ops.bin_pos_ctor, b.app2(arith.pos_mul, q, bv));
-                                b.lam(
+                            let rn_br = builder.lam("rn", bin_pos_type, |builder| {
+                                let left_term = builder.var("a");
+                                let bv = builder.var("b_");
+                                let quotient_term = builder.var("q");
+                                let rn = builder.var("rn");
+                                let qb = builder.app1(ops.bin_pos_ctor, builder.app2(arith.pos_mul, quotient_term, bv));
+                                builder.lam(
                                     "_heq",
-                                    b.id(
+                                    builder.id(
                                         bi,
-                                        b.app2(arith.bin_add, qb, b.app1(ops.bin_neg_ctor, rn)),
-                                        b.app1(ops.bin_pos_ctor, a),
+                                        builder.app2(arith.bin_add, qb, builder.app1(ops.bin_neg_ctor, rn)),
+                                        builder.app1(ops.bin_pos_ctor, left_term),
                                     ),
-                                    |b| {
-                                        b.lam("hz", b.id(two, b.two_zero(), b.two_one()), |b| {
-                                            b.lam(
+                                    |builder| {
+                                        builder.lam("hz", builder.id(two, builder.two_zero(), builder.two_one()), |builder| {
+                                            builder.lam(
                                                 "_hlt",
-                                                b.id(two, b.two_one(), b.two_one()),
-                                                |b| {
-                                                    let goal = b.id(
+                                                builder.id(two, builder.two_one(), builder.two_one()),
+                                                |builder| {
+                                                    let goal = builder.id(
                                                         bdr,
-                                                        b.app2(
+                                                        builder.app2(
                                                             pos_div_rem,
-                                                            b.var("a"),
-                                                            b.var("b_"),
+                                                            builder.var("a"),
+                                                            builder.var("b_"),
                                                         ),
-                                                        b.app2(
+                                                        builder.app2(
                                                             bin_div_rem_mk,
-                                                            b.app1(ops.bin_pos_ctor, b.var("q")),
-                                                            b.app1(ops.bin_neg_ctor, b.var("rn")),
+                                                            builder.app1(ops.bin_pos_ctor, builder.var("q")),
+                                                            builder.app1(ops.bin_neg_ctor, builder.var("rn")),
                                                         ),
                                                     );
-                                                    let mot = b.lam("_tw", two, |b| {
-                                                        let tw = b.var("_tw");
-                                                        b.lam(
+                                                    let mot = builder.lam("_tw", two, |builder| {
+                                                        let tw = builder.var("_tw");
+                                                        builder.lam(
                                                             "_tp",
-                                                            b.id(two, b.two_zero(), tw),
-                                                            |b| {
-                                                                let dm = b.lam("_b", two, |b| {
-                                                                    b.type_n(0)
+                                                            builder.id(two, builder.two_zero(), tw),
+                                                            |builder| {
+                                                                let dm = builder.lam("_b", two, |builder| {
+                                                                    builder.type_n(0)
                                                                 });
-                                                                b.case_two(
+                                                                builder.case_two(
                                                                     dm,
-                                                                    b.id(
+                                                                    builder.id(
                                                                         two,
-                                                                        b.two_zero(),
-                                                                        b.two_zero(),
+                                                                        builder.two_zero(),
+                                                                        builder.two_zero(),
                                                                     ),
-                                                                    b.shift(goal, 0, 2),
-                                                                    b.var("_tw"),
+                                                                    builder.shift(goal, 0, 2),
+                                                                    builder.var("_tw"),
                                                                 )
                                                             },
                                                         )
                                                     });
-                                                    b.id_elim(
+                                                    builder.id_elim(
                                                         mot,
-                                                        b.refl(two, b.two_zero()),
-                                                        b.two_one(),
-                                                        b.var("hz"),
+                                                        builder.refl(two, builder.two_zero()),
+                                                        builder.two_one(),
+                                                        builder.var("hz"),
                                                     )
                                                 },
                                             )
@@ -1598,7 +1615,7 @@ pub(super) fn emit_pos_div_sqrt_ops(
                                     },
                                 )
                             });
-                            b.apps(brec, &[mr, rz, rp_br, rn_br, b.var("r")])
+                            builder.apps(brec, &[mr, rz, rp_br, rn_br, builder.var("r")])
                         })
                     })
                 })
@@ -1606,43 +1623,44 @@ pub(super) fn emit_pos_div_sqrt_ops(
         },
     )?;
 
+    #[rustfmt::skip]
     let pos_isqrt_rem_unique = push_def(
         arena,
         declarations,
-        |b| {
-            let p = b.c0(ops.bin_pos);
-            let bi = b.c0(ops.bin_int);
-            let two = b.two();
-            let bdr = b.c0(bin_div_rem_ty);
-            b.pi("a", p, |b| {
-                b.pi("s", p, |b| {
-                    b.pi("r", bi, |b| {
-                        let a = b.var("a");
-                        let s = b.var("s");
-                        let r = b.var("r");
-                        let s2 = b.app1(ops.bin_pos_ctor, b.app2(arith.pos_mul, s, s));
-                        b.arrow(
-                            b.id(
+        |builder| {
+            let bin_pos_type = builder.c0(ops.bin_pos);
+            let bi = builder.c0(ops.bin_int);
+            let two = builder.two();
+            let bdr = builder.c0(bin_div_rem_ty);
+            builder.pi("a", bin_pos_type, |builder| {
+                builder.pi("s", bin_pos_type, |builder| {
+                    builder.pi("r", bi, |builder| {
+                        let left_term = builder.var("a");
+                        let sqrt_term = builder.var("s");
+                        let remainder_term = builder.var("r");
+                        let s2 = builder.app1(ops.bin_pos_ctor, builder.app2(arith.pos_mul, sqrt_term, sqrt_term));
+                        builder.arrow(
+                            builder.id(
                                 bi,
-                                b.app2(arith.bin_add, s2, r),
-                                b.app1(ops.bin_pos_ctor, a),
+                                builder.app2(arith.bin_add, s2, remainder_term),
+                                builder.app1(ops.bin_pos_ctor, left_term),
                             ),
-                            b.arrow(
-                                b.id(two, b.app2(ops.bin_le, b.c0(ops.bin_zero), r), b.two_one()),
-                                b.arrow(
-                                    b.id(
+                            builder.arrow(
+                                builder.id(two, builder.app2(ops.bin_le, builder.c0(ops.bin_zero), remainder_term), builder.two_one()),
+                                builder.arrow(
+                                    builder.id(
                                         two,
-                                        b.app2(
+                                        builder.app2(
                                             ops.bin_le,
-                                            r,
-                                            b.app1(ops.bin_pos_ctor, b.app1(ops.pos_x0, s)),
+                                            remainder_term,
+                                            builder.app1(ops.bin_pos_ctor, builder.app1(ops.pos_x0, sqrt_term)),
                                         ),
-                                        b.two_one(),
+                                        builder.two_one(),
                                     ),
-                                    b.id(
+                                    builder.id(
                                         bdr,
-                                        b.app1(pos_isqrt_rem, a),
-                                        b.app2(bin_div_rem_mk, b.app1(ops.bin_pos_ctor, s), r),
+                                        builder.app1(pos_isqrt_rem, left_term),
+                                        builder.app2(bin_div_rem_mk, builder.app1(ops.bin_pos_ctor, sqrt_term), remainder_term),
                                     ),
                                 ),
                             ),
@@ -1651,48 +1669,48 @@ pub(super) fn emit_pos_div_sqrt_ops(
                 })
             })
         },
-        |b| {
-            let p = b.c0(ops.bin_pos);
-            let bi = b.c0(ops.bin_int);
-            let i = b.c0(c.int);
-            let np = b.c0(nat_pair_ty);
-            let two = b.two();
-            let bdr = b.c0(bin_div_rem_ty);
-            let brec = b.c_level(ops.bin_int_rec, 0);
-            b.lam("a", p, |b| {
-                b.lam("s", p, |b| {
-                    b.lam("r", bi, |b| {
-                        let mr = b.lam("r_", bi, |b| {
-                            let a = b.var("a");
-                            let s = b.var("s");
-                            let r = b.var("r_");
-                            let s2 = b.app1(ops.bin_pos_ctor, b.app2(arith.pos_mul, s, s));
-                            b.arrow(
-                                b.id(
+        |builder| {
+            let bin_pos_type = builder.c0(ops.bin_pos);
+            let bi = builder.c0(ops.bin_int);
+            let int_type = builder.c0(core.int);
+            let nat_pair_type = builder.c0(nat_pair_ty);
+            let two = builder.two();
+            let bdr = builder.c0(bin_div_rem_ty);
+            let brec = builder.c_level(ops.bin_int_rec, 0);
+            builder.lam("a", bin_pos_type, |builder| {
+                builder.lam("s", bin_pos_type, |builder| {
+                    builder.lam("r", bi, |builder| {
+                        let mr = builder.lam("r_", bi, |builder| {
+                            let left_term = builder.var("a");
+                            let sqrt_term = builder.var("s");
+                            let remainder_term = builder.var("r_");
+                            let s2 = builder.app1(ops.bin_pos_ctor, builder.app2(arith.pos_mul, sqrt_term, sqrt_term));
+                            builder.arrow(
+                                builder.id(
                                     bi,
-                                    b.app2(arith.bin_add, s2, r),
-                                    b.app1(ops.bin_pos_ctor, a),
+                                    builder.app2(arith.bin_add, s2, remainder_term),
+                                    builder.app1(ops.bin_pos_ctor, left_term),
                                 ),
-                                b.arrow(
-                                    b.id(
+                                builder.arrow(
+                                    builder.id(
                                         two,
-                                        b.app2(ops.bin_le, b.c0(ops.bin_zero), r),
-                                        b.two_one(),
+                                        builder.app2(ops.bin_le, builder.c0(ops.bin_zero), remainder_term),
+                                        builder.two_one(),
                                     ),
-                                    b.arrow(
-                                        b.id(
+                                    builder.arrow(
+                                        builder.id(
                                             two,
-                                            b.app2(
+                                            builder.app2(
                                                 ops.bin_le,
-                                                r,
-                                                b.app1(ops.bin_pos_ctor, b.app1(ops.pos_x0, s)),
+                                                remainder_term,
+                                                builder.app1(ops.bin_pos_ctor, builder.app1(ops.pos_x0, sqrt_term)),
                                             ),
-                                            b.two_one(),
+                                            builder.two_one(),
                                         ),
-                                        b.id(
+                                        builder.id(
                                             bdr,
-                                            b.app1(pos_isqrt_rem, a),
-                                            b.app2(bin_div_rem_mk, b.app1(ops.bin_pos_ctor, s), r),
+                                            builder.app1(pos_isqrt_rem, left_term),
+                                            builder.app2(bin_div_rem_mk, builder.app1(ops.bin_pos_ctor, sqrt_term), remainder_term),
                                         ),
                                     ),
                                 ),
@@ -1700,131 +1718,131 @@ pub(super) fn emit_pos_div_sqrt_ops(
                         });
                         // Case r = BZero:
                         let rz = {
-                            let a = b.var("a");
-                            let s = b.var("s");
-                            let s2 = b.app1(ops.bin_pos_ctor, b.app2(arith.pos_mul, s, s));
-                            b.lam("heq", b.id(bi, s2, b.app1(ops.bin_pos_ctor, a)), |b| {
-                                b.lam("_hge", b.id(two, b.two_one(), b.two_one()), |b| {
-                                    b.lam("_hle", b.id(two, b.two_one(), b.two_one()), |b| {
-                                        let a = b.var("a");
-                                        let s = b.var("s");
-                                        let an = b.app1(pos_to_nat, a);
-                                        let sn = b.app1(pos_to_nat, s);
-                                        let na = b.app1(c.int_nonneg, an);
-                                        let ns = b.app1(c.int_nonneg, sn);
-                                        let pa = b.app1(bridge.pos_to_int, a);
-                                        let ps = b.app1(bridge.pos_to_int, s);
-                                        let e_sq = b.cong(
-                                            i,
-                                            i,
-                                            b.lam("_w", i, |b| {
-                                                b.app2(c.int_mul, b.var("_w"), b.var("_w"))
+                            let left_term = builder.var("a");
+                            let sqrt_term = builder.var("s");
+                            let s2 = builder.app1(ops.bin_pos_ctor, builder.app2(arith.pos_mul, sqrt_term, sqrt_term));
+                            builder.lam("heq", builder.id(bi, s2, builder.app1(ops.bin_pos_ctor, left_term)), |builder| {
+                                builder.lam("_hge", builder.id(two, builder.two_one(), builder.two_one()), |builder| {
+                                    builder.lam("_hle", builder.id(two, builder.two_one(), builder.two_one()), |builder| {
+                                        let left_term = builder.var("a");
+                                        let sqrt_term = builder.var("s");
+                                        let an = builder.app1(pos_to_nat, left_term);
+                                        let sn = builder.app1(pos_to_nat, sqrt_term);
+                                        let na = builder.app1(core.int_nonneg, an);
+                                        let ns = builder.app1(core.int_nonneg, sn);
+                                        let pa = builder.app1(bridge.pos_to_int, left_term);
+                                        let ps = builder.app1(bridge.pos_to_int, sqrt_term);
+                                        let e_sq = builder.cong(
+                                            int_type,
+                                            int_type,
+                                            builder.lam("_w", int_type, |builder| {
+                                                builder.app2(core.int_mul, builder.var("_w"), builder.var("_w"))
                                             }),
                                             ns,
                                             ps,
-                                            b.app1(pos_to_nat_eq_int, s),
+                                            builder.app1(pos_to_nat_eq_int, sqrt_term),
                                         );
-                                        let e_mul_bin = b.sym(
-                                            i,
-                                            b.app1(bridge.pos_to_int, b.app2(arith.pos_mul, s, s)),
-                                            b.app2(c.int_mul, ps, ps),
-                                            b.app2(pos_to_int_mul, s, s),
+                                        let e_mul_bin = builder.sym(
+                                            int_type,
+                                            builder.app1(bridge.pos_to_int, builder.app2(arith.pos_mul, sqrt_term, sqrt_term)),
+                                            builder.app2(core.int_mul, ps, ps),
+                                            builder.app2(pos_to_int_mul, sqrt_term, sqrt_term),
                                         );
-                                        let e_heq = b.cong(
+                                        let e_heq = builder.cong(
                                             bi,
-                                            i,
-                                            b.c0(bridge.bin_to_int),
-                                            b.app1(ops.bin_pos_ctor, b.app2(arith.pos_mul, s, s)),
-                                            b.app1(ops.bin_pos_ctor, a),
-                                            b.var("heq"),
+                                            int_type,
+                                            builder.c0(bridge.bin_to_int),
+                                            builder.app1(ops.bin_pos_ctor, builder.app2(arith.pos_mul, sqrt_term, sqrt_term)),
+                                            builder.app1(ops.bin_pos_ctor, left_term),
+                                            builder.var("heq"),
                                         );
-                                        let eq_int = b.trans_chain(
-                                            i,
-                                            b.app2(
-                                                c.int_add,
-                                                b.app2(c.int_mul, ns, ns),
-                                                b.c0(c.int_zero),
+                                        let eq_int = builder.trans_chain(
+                                            int_type,
+                                            builder.app2(
+                                                core.int_add,
+                                                builder.app2(core.int_mul, ns, ns),
+                                                builder.c0(core.int_zero),
                                             ),
                                             &[
                                                 (
-                                                    b.app2(c.int_mul, ns, ns),
-                                                    b.app1(
-                                                        o.int_add_zero_right,
-                                                        b.app2(c.int_mul, ns, ns),
+                                                    builder.app2(core.int_mul, ns, ns),
+                                                    builder.app1(
+                                                        order_laws.int_add_zero_right,
+                                                        builder.app2(core.int_mul, ns, ns),
                                                     ),
                                                 ),
-                                                (b.app2(c.int_mul, ps, ps), e_sq),
+                                                (builder.app2(core.int_mul, ps, ps), e_sq),
                                                 (
-                                                    b.app1(
+                                                    builder.app1(
                                                         bridge.pos_to_int,
-                                                        b.app2(arith.pos_mul, s, s),
+                                                        builder.app2(arith.pos_mul, sqrt_term, sqrt_term),
                                                     ),
                                                     e_mul_bin,
                                                 ),
                                                 (pa, e_heq),
                                                 (
                                                     na,
-                                                    b.sym(i, na, pa, b.app1(pos_to_nat_eq_int, a)),
+                                                    builder.sym(int_type, na, pa, builder.app1(pos_to_nat_eq_int, left_term)),
                                                 ),
                                             ],
                                         );
-                                        let le_2s = b.app1(nat_nonneg, b.app1(c.nat_double, sn));
-                                        let eq_np = b.apps(
-                                            b.c0(nat_isqrt_rem_unique),
-                                            &[an, sn, b.c0(c.nat_zero), eq_int, le_2s],
+                                        let le_2s = builder.app1(nat_nonneg, builder.app1(core.nat_double, sn));
+                                        let eq_np = builder.apps(
+                                            builder.c0(nat_isqrt_rem_unique),
+                                            &[an, sn, builder.c0(core.nat_zero), eq_int, le_2s],
                                         );
-                                        let s1 = b.cong(
-                                            np,
+                                        let s1 = builder.cong(
+                                            nat_pair_type,
                                             bdr,
-                                            b.c0(np_to_bdr),
-                                            b.app1(nat_isqrt_rem, an),
-                                            b.app2(np_mk, sn, b.c0(c.nat_zero)),
+                                            builder.c0(np_to_bdr),
+                                            builder.app1(nat_isqrt_rem, an),
+                                            builder.app2(np_mk, sn, builder.c0(core.nat_zero)),
                                             eq_np,
                                         );
-                                        let eq_s_bin = b.trans(
+                                        let eq_s_bin = builder.trans(
                                             bi,
-                                            b.app1(bridge.int_to_bin, ns),
-                                            b.app1(bridge.int_to_bin, ps),
-                                            b.app1(ops.bin_pos_ctor, s),
-                                            b.cong(
-                                                i,
+                                            builder.app1(bridge.int_to_bin, ns),
+                                            builder.app1(bridge.int_to_bin, ps),
+                                            builder.app1(ops.bin_pos_ctor, sqrt_term),
+                                            builder.cong(
+                                                int_type,
                                                 bi,
-                                                b.c0(bridge.int_to_bin),
+                                                builder.c0(bridge.int_to_bin),
                                                 ns,
                                                 ps,
-                                                b.app1(pos_to_nat_eq_int, s),
+                                                builder.app1(pos_to_nat_eq_int, sqrt_term),
                                             ),
-                                            b.app1(
+                                            builder.app1(
                                                 bridge.int_to_bin_bin_to_int,
-                                                b.app1(ops.bin_pos_ctor, s),
+                                                builder.app1(ops.bin_pos_ctor, sqrt_term),
                                             ),
                                         );
-                                        let s2 = b.cong(
+                                        let s2 = builder.cong(
                                             bi,
                                             bdr,
-                                            b.lam("_w", bi, |b| {
-                                                b.app2(
+                                            builder.lam("_w", bi, |builder| {
+                                                builder.app2(
                                                     bin_div_rem_mk,
-                                                    b.var("_w"),
-                                                    b.c0(ops.bin_zero),
+                                                    builder.var("_w"),
+                                                    builder.c0(ops.bin_zero),
                                                 )
                                             }),
-                                            b.app1(bridge.int_to_bin, ns),
-                                            b.app1(ops.bin_pos_ctor, s),
+                                            builder.app1(bridge.int_to_bin, ns),
+                                            builder.app1(ops.bin_pos_ctor, sqrt_term),
                                             eq_s_bin,
                                         );
-                                        b.trans(
+                                        builder.trans(
                                             bdr,
-                                            b.app1(pos_isqrt_rem, a),
-                                            b.app2(
+                                            builder.app1(pos_isqrt_rem, left_term),
+                                            builder.app2(
                                                 bin_div_rem_mk,
-                                                b.app1(bridge.int_to_bin, ns),
-                                                b.c0(ops.bin_zero),
+                                                builder.app1(bridge.int_to_bin, ns),
+                                                builder.c0(ops.bin_zero),
                                             ),
-                                            b.app2(
+                                            builder.app2(
                                                 bin_div_rem_mk,
-                                                b.app1(ops.bin_pos_ctor, s),
-                                                b.c0(ops.bin_zero),
+                                                builder.app1(ops.bin_pos_ctor, sqrt_term),
+                                                builder.c0(ops.bin_zero),
                                             ),
                                             s1,
                                             s2,
@@ -1834,303 +1852,303 @@ pub(super) fn emit_pos_div_sqrt_ops(
                             })
                         };
                         // Case r = BPos rp:
-                        let rp_br = b.lam("rp", p, |b| {
-                            let a = b.var("a");
-                            let s = b.var("s");
-                            let rp = b.var("rp");
-                            let s2_r = b.app1(
+                        let rp_br = builder.lam("rp", bin_pos_type, |builder| {
+                            let left_term = builder.var("a");
+                            let sqrt_term = builder.var("s");
+                            let rp = builder.var("rp");
+                            let s2_r = builder.app1(
                                 ops.bin_pos_ctor,
-                                b.app2(arith.pos_add, b.app2(arith.pos_mul, s, s), rp),
+                                builder.app2(arith.pos_add, builder.app2(arith.pos_mul, sqrt_term, sqrt_term), rp),
                             );
-                            b.lam("heq", b.id(bi, s2_r, b.app1(ops.bin_pos_ctor, a)), |b| {
-                                b.lam("_hge", b.id(two, b.two_one(), b.two_one()), |b| {
-                                    let rp = b.var("rp");
-                                    let s = b.var("s");
-                                    b.lam(
+                            builder.lam("heq", builder.id(bi, s2_r, builder.app1(ops.bin_pos_ctor, left_term)), |builder| {
+                                builder.lam("_hge", builder.id(two, builder.two_one(), builder.two_one()), |builder| {
+                                    let rp = builder.var("rp");
+                                    let sqrt_term = builder.var("s");
+                                    builder.lam(
                                         "hle",
-                                        b.id(
+                                        builder.id(
                                             two,
-                                            b.app2(ops.pos_le, rp, b.app1(ops.pos_x0, s)),
-                                            b.two_one(),
+                                            builder.app2(ops.pos_le, rp, builder.app1(ops.pos_x0, sqrt_term)),
+                                            builder.two_one(),
                                         ),
-                                        |b| {
-                                            let a = b.var("a");
-                                            let s = b.var("s");
-                                            let rp = b.var("rp");
-                                            let an = b.app1(pos_to_nat, a);
-                                            let sn = b.app1(pos_to_nat, s);
-                                            let rn = b.app1(pos_to_nat, rp);
-                                            let na = b.app1(c.int_nonneg, an);
-                                            let ns = b.app1(c.int_nonneg, sn);
-                                            let nr = b.app1(c.int_nonneg, rn);
-                                            let pa = b.app1(bridge.pos_to_int, a);
-                                            let ps = b.app1(bridge.pos_to_int, s);
-                                            let pr = b.app1(bridge.pos_to_int, rp);
-                                            let s2_p = b.app2(arith.pos_mul, s, s);
-                                            let e_sq = b.cong(
-                                                i,
-                                                i,
-                                                b.lam("_w", i, |b| {
-                                                    b.app2(
-                                                        c.int_add,
-                                                        b.app2(c.int_mul, b.var("_w"), b.var("_w")),
-                                                        b.shift(nr, 0, 1),
+                                        |builder| {
+                                            let left_term = builder.var("a");
+                                            let sqrt_term = builder.var("s");
+                                            let rp = builder.var("rp");
+                                            let an = builder.app1(pos_to_nat, left_term);
+                                            let sn = builder.app1(pos_to_nat, sqrt_term);
+                                            let rn = builder.app1(pos_to_nat, rp);
+                                            let na = builder.app1(core.int_nonneg, an);
+                                            let ns = builder.app1(core.int_nonneg, sn);
+                                            let nr = builder.app1(core.int_nonneg, rn);
+                                            let pa = builder.app1(bridge.pos_to_int, left_term);
+                                            let ps = builder.app1(bridge.pos_to_int, sqrt_term);
+                                            let pr = builder.app1(bridge.pos_to_int, rp);
+                                            let s2_p = builder.app2(arith.pos_mul, sqrt_term, sqrt_term);
+                                            let e_sq = builder.cong(
+                                                int_type,
+                                                int_type,
+                                                builder.lam("_w", int_type, |builder| {
+                                                    builder.app2(
+                                                        core.int_add,
+                                                        builder.app2(core.int_mul, builder.var("_w"), builder.var("_w")),
+                                                        builder.shift(nr, 0, 1),
                                                     )
                                                 }),
                                                 ns,
                                                 ps,
-                                                b.app1(pos_to_nat_eq_int, s),
+                                                builder.app1(pos_to_nat_eq_int, sqrt_term),
                                             );
-                                            let e_r = b.cong(
-                                                i,
-                                                i,
-                                                b.lam("_w", i, |b| {
-                                                    b.app2(
-                                                        c.int_add,
-                                                        b.app2(
-                                                            c.int_mul,
-                                                            b.shift(ps, 0, 1),
-                                                            b.shift(ps, 0, 1),
+                                            let e_r = builder.cong(
+                                                int_type,
+                                                int_type,
+                                                builder.lam("_w", int_type, |builder| {
+                                                    builder.app2(
+                                                        core.int_add,
+                                                        builder.app2(
+                                                            core.int_mul,
+                                                            builder.shift(ps, 0, 1),
+                                                            builder.shift(ps, 0, 1),
                                                         ),
-                                                        b.var("_w"),
+                                                        builder.var("_w"),
                                                     )
                                                 }),
                                                 nr,
                                                 pr,
-                                                b.app1(pos_to_nat_eq_int, rp),
+                                                builder.app1(pos_to_nat_eq_int, rp),
                                             );
-                                            let e_mul = b.cong(
-                                                i,
-                                                i,
-                                                b.lam("_w", i, |b| {
-                                                    b.app2(
-                                                        c.int_add,
-                                                        b.var("_w"),
-                                                        b.shift(pr, 0, 1),
+                                            let e_mul = builder.cong(
+                                                int_type,
+                                                int_type,
+                                                builder.lam("_w", int_type, |builder| {
+                                                    builder.app2(
+                                                        core.int_add,
+                                                        builder.var("_w"),
+                                                        builder.shift(pr, 0, 1),
                                                     )
                                                 }),
-                                                b.app2(c.int_mul, ps, ps),
-                                                b.app1(bridge.pos_to_int, s2_p),
-                                                b.sym(
-                                                    i,
-                                                    b.app1(bridge.pos_to_int, s2_p),
-                                                    b.app2(c.int_mul, ps, ps),
-                                                    b.app2(pos_to_int_mul, s, s),
+                                                builder.app2(core.int_mul, ps, ps),
+                                                builder.app1(bridge.pos_to_int, s2_p),
+                                                builder.sym(
+                                                    int_type,
+                                                    builder.app1(bridge.pos_to_int, s2_p),
+                                                    builder.app2(core.int_mul, ps, ps),
+                                                    builder.app2(pos_to_int_mul, sqrt_term, sqrt_term),
                                                 ),
                                             );
-                                            let e_add = b.sym(
-                                                i,
-                                                b.app1(
+                                            let e_add = builder.sym(
+                                                int_type,
+                                                builder.app1(
                                                     bridge.pos_to_int,
-                                                    b.app2(arith.pos_add, s2_p, rp),
+                                                    builder.app2(arith.pos_add, s2_p, rp),
                                                 ),
-                                                b.app2(
-                                                    c.int_add,
-                                                    b.app1(bridge.pos_to_int, s2_p),
+                                                builder.app2(
+                                                    core.int_add,
+                                                    builder.app1(bridge.pos_to_int, s2_p),
                                                     pr,
                                                 ),
-                                                b.app2(pos_to_int_add, s2_p, rp),
+                                                builder.app2(pos_to_int_add, s2_p, rp),
                                             );
-                                            let e_heq = b.cong(
+                                            let e_heq = builder.cong(
                                                 bi,
-                                                i,
-                                                b.c0(bridge.bin_to_int),
-                                                b.app1(
+                                                int_type,
+                                                builder.c0(bridge.bin_to_int),
+                                                builder.app1(
                                                     ops.bin_pos_ctor,
-                                                    b.app2(arith.pos_add, s2_p, rp),
+                                                    builder.app2(arith.pos_add, s2_p, rp),
                                                 ),
-                                                b.app1(ops.bin_pos_ctor, a),
-                                                b.var("heq"),
+                                                builder.app1(ops.bin_pos_ctor, left_term),
+                                                builder.var("heq"),
                                             );
-                                            let eq_int = b.trans_chain(
-                                                i,
-                                                b.app2(c.int_add, b.app2(c.int_mul, ns, ns), nr),
+                                            let eq_int = builder.trans_chain(
+                                                int_type,
+                                                builder.app2(core.int_add, builder.app2(core.int_mul, ns, ns), nr),
                                                 &[
                                                     (
-                                                        b.app2(
-                                                            c.int_add,
-                                                            b.app2(c.int_mul, ps, ps),
+                                                        builder.app2(
+                                                            core.int_add,
+                                                            builder.app2(core.int_mul, ps, ps),
                                                             nr,
                                                         ),
                                                         e_sq,
                                                     ),
                                                     (
-                                                        b.app2(
-                                                            c.int_add,
-                                                            b.app2(c.int_mul, ps, ps),
+                                                        builder.app2(
+                                                            core.int_add,
+                                                            builder.app2(core.int_mul, ps, ps),
                                                             pr,
                                                         ),
                                                         e_r,
                                                     ),
                                                     (
-                                                        b.app2(
-                                                            c.int_add,
-                                                            b.app1(bridge.pos_to_int, s2_p),
+                                                        builder.app2(
+                                                            core.int_add,
+                                                            builder.app1(bridge.pos_to_int, s2_p),
                                                             pr,
                                                         ),
                                                         e_mul,
                                                     ),
                                                     (
-                                                        b.app1(
+                                                        builder.app1(
                                                             bridge.pos_to_int,
-                                                            b.app2(arith.pos_add, s2_p, rp),
+                                                            builder.app2(arith.pos_add, s2_p, rp),
                                                         ),
                                                         e_add,
                                                     ),
                                                     (pa, e_heq),
                                                     (
                                                         na,
-                                                        b.sym(
-                                                            i,
+                                                        builder.sym(
+                                                            int_type,
                                                             na,
                                                             pa,
-                                                            b.app1(pos_to_nat_eq_int, a),
+                                                            builder.app1(pos_to_nat_eq_int, left_term),
                                                         ),
                                                     ),
                                                 ],
                                             );
-                                            let le_pr = b.apps(
-                                                b.c0(pos_le_to_int_le),
-                                                &[rp, b.app1(ops.pos_x0, s), b.var("hle")],
+                                            let le_pr = builder.apps(
+                                                builder.c0(pos_le_to_int_le),
+                                                &[rp, builder.app1(ops.pos_x0, sqrt_term), builder.var("hle")],
                                             );
-                                            let le_1 = b.apps(
-                                                b.c0(o.int_le_subst_left),
+                                            let le_1 = builder.apps(
+                                                builder.c0(order_laws.int_le_subst_left),
                                                 &[
                                                     pr,
                                                     nr,
-                                                    b.app1(c.int_double, ps),
-                                                    b.sym(i, nr, pr, b.app1(pos_to_nat_eq_int, rp)),
+                                                    builder.app1(core.int_double, ps),
+                                                    builder.sym(int_type, nr, pr, builder.app1(pos_to_nat_eq_int, rp)),
                                                     le_pr,
                                                 ],
                                             );
-                                            let le_nr = b.apps(
-                                                b.c0(o.int_le_subst_right),
+                                            let le_nr = builder.apps(
+                                                builder.c0(order_laws.int_le_subst_right),
                                                 &[
                                                     nr,
-                                                    b.app1(c.int_double, ps),
-                                                    b.app1(c.int_double, ns),
-                                                    b.cong(
-                                                        i,
-                                                        i,
-                                                        b.lam("_w", i, |b| {
-                                                            b.app1(c.int_double, b.var("_w"))
+                                                    builder.app1(core.int_double, ps),
+                                                    builder.app1(core.int_double, ns),
+                                                    builder.cong(
+                                                        int_type,
+                                                        int_type,
+                                                        builder.lam("_w", int_type, |builder| {
+                                                            builder.app1(core.int_double, builder.var("_w"))
                                                         }),
                                                         ps,
                                                         ns,
-                                                        b.sym(
-                                                            i,
+                                                        builder.sym(
+                                                            int_type,
                                                             ns,
                                                             ps,
-                                                            b.app1(pos_to_nat_eq_int, s),
+                                                            builder.app1(pos_to_nat_eq_int, sqrt_term),
                                                         ),
                                                     ),
                                                     le_1,
                                                 ],
                                             );
-                                            let eq_np = b.apps(
-                                                b.c0(nat_isqrt_rem_unique),
+                                            let eq_np = builder.apps(
+                                                builder.c0(nat_isqrt_rem_unique),
                                                 &[an, sn, rn, eq_int, le_nr],
                                             );
-                                            let s1 = b.cong(
-                                                np,
+                                            let s1 = builder.cong(
+                                                nat_pair_type,
                                                 bdr,
-                                                b.c0(np_to_bdr),
-                                                b.app1(nat_isqrt_rem, an),
-                                                b.app2(np_mk, sn, rn),
+                                                builder.c0(np_to_bdr),
+                                                builder.app1(nat_isqrt_rem, an),
+                                                builder.app2(np_mk, sn, rn),
                                                 eq_np,
                                             );
-                                            let eq_s_bin = b.trans(
+                                            let eq_s_bin = builder.trans(
                                                 bi,
-                                                b.app1(bridge.int_to_bin, ns),
-                                                b.app1(bridge.int_to_bin, ps),
-                                                b.app1(ops.bin_pos_ctor, s),
-                                                b.cong(
-                                                    i,
+                                                builder.app1(bridge.int_to_bin, ns),
+                                                builder.app1(bridge.int_to_bin, ps),
+                                                builder.app1(ops.bin_pos_ctor, sqrt_term),
+                                                builder.cong(
+                                                    int_type,
                                                     bi,
-                                                    b.c0(bridge.int_to_bin),
+                                                    builder.c0(bridge.int_to_bin),
                                                     ns,
                                                     ps,
-                                                    b.app1(pos_to_nat_eq_int, s),
+                                                    builder.app1(pos_to_nat_eq_int, sqrt_term),
                                                 ),
-                                                b.app1(
+                                                builder.app1(
                                                     bridge.int_to_bin_bin_to_int,
-                                                    b.app1(ops.bin_pos_ctor, s),
+                                                    builder.app1(ops.bin_pos_ctor, sqrt_term),
                                                 ),
                                             );
-                                            let eq_r_bin = b.trans(
+                                            let eq_r_bin = builder.trans(
                                                 bi,
-                                                b.app1(bridge.int_to_bin, nr),
-                                                b.app1(bridge.int_to_bin, pr),
-                                                b.app1(ops.bin_pos_ctor, rp),
-                                                b.cong(
-                                                    i,
+                                                builder.app1(bridge.int_to_bin, nr),
+                                                builder.app1(bridge.int_to_bin, pr),
+                                                builder.app1(ops.bin_pos_ctor, rp),
+                                                builder.cong(
+                                                    int_type,
                                                     bi,
-                                                    b.c0(bridge.int_to_bin),
+                                                    builder.c0(bridge.int_to_bin),
                                                     nr,
                                                     pr,
-                                                    b.app1(pos_to_nat_eq_int, rp),
+                                                    builder.app1(pos_to_nat_eq_int, rp),
                                                 ),
-                                                b.app1(
+                                                builder.app1(
                                                     bridge.int_to_bin_bin_to_int,
-                                                    b.app1(ops.bin_pos_ctor, rp),
+                                                    builder.app1(ops.bin_pos_ctor, rp),
                                                 ),
                                             );
-                                            let s2 = b.cong(
+                                            let s2 = builder.cong(
                                                 bi,
                                                 bdr,
-                                                b.lam("_w", bi, |b| {
-                                                    b.app2(
+                                                builder.lam("_w", bi, |builder| {
+                                                    builder.app2(
                                                         bin_div_rem_mk,
-                                                        b.var("_w"),
-                                                        b.app1(
+                                                        builder.var("_w"),
+                                                        builder.app1(
                                                             bridge.int_to_bin,
-                                                            b.shift(nr, 0, 1),
+                                                            builder.shift(nr, 0, 1),
                                                         ),
                                                     )
                                                 }),
-                                                b.app1(bridge.int_to_bin, ns),
-                                                b.app1(ops.bin_pos_ctor, s),
+                                                builder.app1(bridge.int_to_bin, ns),
+                                                builder.app1(ops.bin_pos_ctor, sqrt_term),
                                                 eq_s_bin,
                                             );
-                                            let s3 = b.cong(
+                                            let s3 = builder.cong(
                                                 bi,
                                                 bdr,
-                                                b.lam("_w", bi, |b| {
-                                                    b.app2(
+                                                builder.lam("_w", bi, |builder| {
+                                                    builder.app2(
                                                         bin_div_rem_mk,
-                                                        b.app1(ops.bin_pos_ctor, b.var("s")),
-                                                        b.var("_w"),
+                                                        builder.app1(ops.bin_pos_ctor, builder.var("s")),
+                                                        builder.var("_w"),
                                                     )
                                                 }),
-                                                b.app1(bridge.int_to_bin, nr),
-                                                b.app1(ops.bin_pos_ctor, rp),
+                                                builder.app1(bridge.int_to_bin, nr),
+                                                builder.app1(ops.bin_pos_ctor, rp),
                                                 eq_r_bin,
                                             );
-                                            b.trans_chain(
+                                            builder.trans_chain(
                                                 bdr,
-                                                b.app1(pos_isqrt_rem, a),
+                                                builder.app1(pos_isqrt_rem, left_term),
                                                 &[
                                                     (
-                                                        b.app2(
+                                                        builder.app2(
                                                             bin_div_rem_mk,
-                                                            b.app1(bridge.int_to_bin, ns),
-                                                            b.app1(bridge.int_to_bin, nr),
+                                                            builder.app1(bridge.int_to_bin, ns),
+                                                            builder.app1(bridge.int_to_bin, nr),
                                                         ),
                                                         s1,
                                                     ),
                                                     (
-                                                        b.app2(
+                                                        builder.app2(
                                                             bin_div_rem_mk,
-                                                            b.app1(ops.bin_pos_ctor, s),
-                                                            b.app1(bridge.int_to_bin, nr),
+                                                            builder.app1(ops.bin_pos_ctor, sqrt_term),
+                                                            builder.app1(bridge.int_to_bin, nr),
                                                         ),
                                                         s2,
                                                     ),
                                                     (
-                                                        b.app2(
+                                                        builder.app2(
                                                             bin_div_rem_mk,
-                                                            b.app1(ops.bin_pos_ctor, s),
-                                                            b.app1(ops.bin_pos_ctor, rp),
+                                                            builder.app1(ops.bin_pos_ctor, sqrt_term),
+                                                            builder.app1(ops.bin_pos_ctor, rp),
                                                         ),
                                                         s3,
                                                     ),
@@ -2142,54 +2160,54 @@ pub(super) fn emit_pos_div_sqrt_ops(
                             })
                         });
                         // Case r = BNeg rn: impossible!
-                        let rn_br = b.lam("rn", p, |b| {
-                            let a = b.var("a");
-                            let s = b.var("s");
-                            let rn = b.var("rn");
-                            let s2 = b.app1(ops.bin_pos_ctor, b.app2(arith.pos_mul, s, s));
-                            b.lam(
+                        let rn_br = builder.lam("rn", bin_pos_type, |builder| {
+                            let left_term = builder.var("a");
+                            let sqrt_term = builder.var("s");
+                            let rn = builder.var("rn");
+                            let s2 = builder.app1(ops.bin_pos_ctor, builder.app2(arith.pos_mul, sqrt_term, sqrt_term));
+                            builder.lam(
                                 "_heq",
-                                b.id(
+                                builder.id(
                                     bi,
-                                    b.app2(arith.bin_add, s2, b.app1(ops.bin_neg_ctor, rn)),
-                                    b.app1(ops.bin_pos_ctor, a),
+                                    builder.app2(arith.bin_add, s2, builder.app1(ops.bin_neg_ctor, rn)),
+                                    builder.app1(ops.bin_pos_ctor, left_term),
                                 ),
-                                |b| {
-                                    b.lam("hz", b.id(two, b.two_zero(), b.two_one()), |b| {
-                                        b.lam("_hle", b.id(two, b.two_one(), b.two_one()), |b| {
-                                            let goal = b.id(
+                                |builder| {
+                                    builder.lam("hz", builder.id(two, builder.two_zero(), builder.two_one()), |builder| {
+                                        builder.lam("_hle", builder.id(two, builder.two_one(), builder.two_one()), |builder| {
+                                            let goal = builder.id(
                                                 bdr,
-                                                b.app1(pos_isqrt_rem, b.var("a")),
-                                                b.app2(
+                                                builder.app1(pos_isqrt_rem, builder.var("a")),
+                                                builder.app2(
                                                     bin_div_rem_mk,
-                                                    b.app1(ops.bin_pos_ctor, b.var("s")),
-                                                    b.app1(ops.bin_neg_ctor, b.var("rn")),
+                                                    builder.app1(ops.bin_pos_ctor, builder.var("s")),
+                                                    builder.app1(ops.bin_neg_ctor, builder.var("rn")),
                                                 ),
                                             );
-                                            let mot = b.lam("_tw", two, |b| {
-                                                let tw = b.var("_tw");
-                                                b.lam("_tp", b.id(two, b.two_zero(), tw), |b| {
-                                                    let dm = b.lam("_b", two, |b| b.type_n(0));
-                                                    b.case_two(
+                                            let mot = builder.lam("_tw", two, |builder| {
+                                                let tw = builder.var("_tw");
+                                                builder.lam("_tp", builder.id(two, builder.two_zero(), tw), |builder| {
+                                                    let dm = builder.lam("_b", two, |builder| builder.type_n(0));
+                                                    builder.case_two(
                                                         dm,
-                                                        b.id(two, b.two_zero(), b.two_zero()),
-                                                        b.shift(goal, 0, 2),
-                                                        b.var("_tw"),
+                                                        builder.id(two, builder.two_zero(), builder.two_zero()),
+                                                        builder.shift(goal, 0, 2),
+                                                        builder.var("_tw"),
                                                     )
                                                 })
                                             });
-                                            b.id_elim(
+                                            builder.id_elim(
                                                 mot,
-                                                b.refl(two, b.two_zero()),
-                                                b.two_one(),
-                                                b.var("hz"),
+                                                builder.refl(two, builder.two_zero()),
+                                                builder.two_one(),
+                                                builder.var("hz"),
                                             )
                                         })
                                     })
                                 },
                             )
                         });
-                        b.apps(brec, &[mr, rz, rp_br, rn_br, b.var("r")])
+                        builder.apps(brec, &[mr, rz, rp_br, rn_br, builder.var("r")])
                     })
                 })
             })

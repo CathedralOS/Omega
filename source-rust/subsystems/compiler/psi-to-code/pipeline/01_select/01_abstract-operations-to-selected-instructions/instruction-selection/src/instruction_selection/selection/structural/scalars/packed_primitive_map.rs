@@ -1707,9 +1707,9 @@ pub(crate) fn packed_consumer_admits_vector(
         LegalizedScalarInstructionKind::PackedIntegerTernary {
             result,
             operation,
-            a,
-            b,
-            c,
+            a: first_operand,
+            b: second_operand,
+            c: third_operand,
         } => {
             if result.place == target {
                 return false;
@@ -1755,16 +1755,16 @@ pub(crate) fn packed_consumer_admits_vector(
                 ),
             };
             packed_reg_equivalent(sel_kind, keys).is_some()
-                && check_arg(a, a_bytes)
-                && check_arg(b, b_bytes)
-                && check_arg(c, c_bytes)
+                && check_arg(first_operand, a_bytes)
+                && check_arg(second_operand, b_bytes)
+                && check_arg(third_operand, c_bytes)
         }
         LegalizedScalarInstructionKind::PackedFloatTernary {
             result,
             operation,
-            a,
-            b,
-            c,
+            a: first_operand,
+            b: second_operand,
+            c: third_operand,
         } => {
             if result.place == target {
                 return false;
@@ -1784,23 +1784,23 @@ pub(crate) fn packed_consumer_admits_vector(
                 | semantic_vocabulary::PackedFloatTernaryOperation::BitSelectF32x8 => return false,
             };
             packed_reg_equivalent(sel_kind, keys).is_some()
-                && check_arg(a, 16)
-                && check_arg(b, 16)
-                && check_arg(c, 16)
+                && check_arg(first_operand, 16)
+                && check_arg(second_operand, 16)
+                && check_arg(third_operand, 16)
         }
         _ => false,
     }
 }
 
 pub(super) fn packed_int_reduce_op(
-    op: PackedIntegerUnaryOperation,
+    operation: PackedIntegerUnaryOperation,
 ) -> Option<selected_instructions::PackedIntReduceOp> {
     use selected_instructions::PackedIntReduceOp as R;
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "subset dispatch over packed integer binary/unary operation catalog"
     )]
-    Some(match op {
+    Some(match operation {
         PackedIntegerUnaryOperation::ReduceAddU8x16 => R::AddU8x16,
         PackedIntegerUnaryOperation::ReduceMinU8x16 => R::MinU8x16,
         PackedIntegerUnaryOperation::ReduceMaxU8x16 => R::MaxU8x16,
@@ -1819,11 +1819,11 @@ pub(super) fn packed_int_reduce_op(
 }
 
 pub(super) fn packed_float_reduce_op(
-    op: semantic_vocabulary::PackedFloatUnaryOperation,
+    operation: semantic_vocabulary::PackedFloatUnaryOperation,
 ) -> Option<selected_instructions::PackedFloatReduceOp> {
     use selected_instructions::PackedFloatReduceOp as R;
     use semantic_vocabulary::PackedFloatUnaryOperation as F;
-    Some(match op {
+    Some(match operation {
         F::HsumF32x4 => R::SumF32x4,
         F::HminF32x4 => R::MinF32x4,
         F::HmaxF32x4 => R::MaxF32x4,

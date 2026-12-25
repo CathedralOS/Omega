@@ -683,10 +683,13 @@ pub(crate) fn lower_open_generic_layout_requires(
                                 .static_argument_symbol(context.dense_index, operand)
                         };
                         if let Some(sym) = sym
-                            && let Some(&(_, _, val_id)) = layout_slots
-                                .iter()
-                                .find(|&&(s, m, _)| s == sym && m == measurement)
-                            && !out.iter().any(|&(h, _)| h == expr)
+                            && let Some(&(_, _, val_id)) =
+                                layout_slots
+                                    .iter()
+                                    .find(|&&(slot_symbol, slot_measurement, _)| {
+                                        slot_symbol == sym && slot_measurement == measurement
+                                    })
+                            && !out.iter().any(|&(expr_handle, _)| expr_handle == expr)
                         {
                             out.push((expr, ScalarTerm::value(val_id, u64_scalar)));
                         }
@@ -1150,12 +1153,12 @@ fn lower_nested_field_value_indices(
                 }
                 let static_arg = *static_args.get(position).ok_or_else(invalid)?;
                 if let Some(const_lit) = &static_arg.const_literal
-                    && let Some(val) = const_lit.value_u64()
+                    && let Some(literal_value) = const_lit.value_u64()
                 {
                     let ScalarType::Integer(integer_type) = scalar else {
                         return Err(invalid());
                     };
-                    ScalarTerm::integer_literal(integer_type, bignum::BigInt::from(val))
+                    ScalarTerm::integer_literal(integer_type, bignum::BigInt::from(literal_value))
                         .map_err(|_| invalid())?
                 } else if static_arg.type_reference.is_valid() {
                     match syntax
@@ -2081,7 +2084,7 @@ pub(super) fn bind_domain_constraint_arguments(
                                 let symbol =
                                     context.resolved.type_symbol(context.dense_index, arg_ref)?;
                                 lookup_const_item_scalar(context, base_scope, symbol)
-                                    .map(|(t, ty)| (Arc::from(""), t, ty))
+                                    .map(|(term, ty)| (Arc::from(""), term, ty))
                             })
                         {
                             domain_scope.const_bindings.push((
@@ -2107,7 +2110,7 @@ pub(super) fn bind_domain_constraint_arguments(
                         base_scope
                             .type_param_bindings
                             .iter()
-                            .find(|(p, _)| *p == sym)
+                            .find(|(param_symbol, _)| *param_symbol == sym)
                             .map(|&(_, ty)| ty)
                     })
                     .or_else(|| {

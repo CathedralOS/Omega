@@ -317,25 +317,25 @@ pub fn resolve_field_in_layout(
     match &layout.kind {
         WasmTypeLayoutKind::Record { fields } => fields
             .iter()
-            .find(|f| f.id == field_id)
-            .map(|f| (f.offset, f.size, &f.field_type)),
+            .find(|field| field.id == field_id)
+            .map(|field| (field.offset, field.size, &field.field_type)),
         WasmTypeLayoutKind::Sum {
             shared_fields,
             cases,
             ..
         } => {
-            if let Some(f) = shared_fields.iter().find(|f| f.id == field_id) {
-                return Some((f.offset, f.size, &f.field_type));
+            if let Some(field) = shared_fields.iter().find(|field| field.id == field_id) {
+                return Some((field.offset, field.size, &field.field_type));
             }
             if let Some(cid) = case_hint
-                && let Some(case) = cases.iter().find(|c| c.id == cid)
-                && let Some(f) = case.fields.iter().find(|f| f.id == field_id)
+                && let Some(case) = cases.iter().find(|case| case.id == cid)
+                && let Some(field) = case.fields.iter().find(|field| field.id == field_id)
             {
-                return Some((f.offset, f.size, &f.field_type));
+                return Some((field.offset, field.size, &field.field_type));
             }
             for case in cases {
-                if let Some(f) = case.fields.iter().find(|f| f.id == field_id) {
-                    return Some((f.offset, f.size, &f.field_type));
+                if let Some(field) = case.fields.iter().find(|field| field.id == field_id) {
+                    return Some((field.offset, field.size, &field.field_type));
                 }
             }
             None
@@ -406,7 +406,11 @@ pub fn emit_write_sum_tag(
     else {
         return false;
     };
-    let Some(tag_val) = cases.iter().find(|c| c.id == case_id).map(|c| c.tag_value) else {
+    let Some(tag_val) = cases
+        .iter()
+        .find(|case| case.id == case_id)
+        .map(|case| case.tag_value)
+    else {
         return false;
     };
     out.push(Instruction::LocalGet(addr_local));

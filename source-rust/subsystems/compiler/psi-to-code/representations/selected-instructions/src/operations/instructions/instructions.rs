@@ -2473,12 +2473,12 @@ pub fn aarch64_scalar_float_immediate_encoding(
             if !(0x3fc..=0x403).contains(&exp) {
                 return None;
             }
-            let a = ((bits >> 63) & 1) as u8;
-            let b = u8::from(exp < 0x400);
+            let sign_bit = ((bits >> 63) & 1) as u8;
+            let inverted_exp_top = u8::from(exp < 0x400);
             let cd = (exp & 0x3) as u8;
             let efgh = ((bits >> 48) & 0xf) as u8;
             Some(Aarch64ScalarFloatImmediate::FmovImm8(
-                (a << 7) | (b << 6) | (cd << 4) | efgh,
+                (sign_bit << 7) | (inverted_exp_top << 6) | (cd << 4) | efgh,
             ))
         }
         semantic_vocabulary::IeeeFloatFormat::Binary32 => {
@@ -2489,31 +2489,31 @@ pub fn aarch64_scalar_float_immediate_encoding(
             if !(0x7c..=0x83).contains(&exp) {
                 return None;
             }
-            let a = ((bits >> 31) & 1) as u8;
-            let b = u8::from(exp < 0x80);
+            let sign_bit = ((bits >> 31) & 1) as u8;
+            let inverted_exp_top = u8::from(exp < 0x80);
             let cd = (exp & 0x3) as u8;
             let efgh = ((bits >> 19) & 0xf) as u8;
             Some(Aarch64ScalarFloatImmediate::FmovImm8(
-                (a << 7) | (b << 6) | (cd << 4) | efgh,
+                (sign_bit << 7) | (inverted_exp_top << 6) | (cd << 4) | efgh,
             ))
         }
     }
 }
 
-/// Encodes `val` as the 13-bit `(N << 12) | (immr << 6) | imms` field of an
+/// Encodes `value` as the 13-bit `(N << 12) | (immr << 6) | imms` field of an
 /// ARMv8-A 64-bit logical immediate instruction (`AND`/`ORR`/`EOR Xd, Xn, #imm`),
-/// returning `None` when `val` is not a valid repeating bitmask immediate.
-pub const fn aarch64_logical_immediate_encoding(mut val: u64) -> Option<u32> {
-    if val == 0 || val == u64::MAX {
+/// returning `None` when `value` is not a valid repeating bitmask immediate.
+pub const fn aarch64_logical_immediate_encoding(mut value: u64) -> Option<u32> {
+    if value == 0 || value == u64::MAX {
         return None;
     }
     let mut size: u32 = 64;
     while size > 2 {
         let half = size / 2;
         let half_mask = (1u64 << half) - 1;
-        if (val & half_mask) == ((val >> half) & half_mask) {
+        if (value & half_mask) == ((value >> half) & half_mask) {
             size = half;
-            val &= half_mask;
+            value &= half_mask;
         } else {
             break;
         }
@@ -2523,7 +2523,7 @@ pub const fn aarch64_logical_immediate_encoding(mut val: u64) -> Option<u32> {
     } else {
         (1u64 << size) - 1
     };
-    let elem = val & elem_mask;
+    let elem = value & elem_mask;
     if elem == 0 || elem == elem_mask {
         return None;
     }
@@ -2547,11 +2547,11 @@ pub const fn aarch64_logical_immediate_encoding(mut val: u64) -> Option<u32> {
     if rot != expected {
         return None;
     }
-    let n = if size == 64 { 1 } else { 0 };
+    let n_bit = if size == 64 { 1 } else { 0 };
     // `size` is always a power of two in `{2, 4, 8, 16, 32, 64}`.
     let immr = (size - shift_right) & (size - 1);
     let imms = ((!(size * 2 - 1)) & 0x3f) | (ones - 1);
-    Some((n << 12) | (immr << 6) | imms)
+    Some((n_bit << 12) | (immr << 6) | imms)
 }
 
 /// One canonical constant recipe for the selector and encoder. An ORR with

@@ -366,7 +366,7 @@ pub struct PreparedWasmPublication<'artifact> {
 
 impl<'artifact> PreparedWasmPublication<'artifact> {
     pub fn new(artifact: &'artifact crate::RetainedWasmArtifact) -> Result<Self, String> {
-        artifact.validate().map_err(|err| err.to_owned())?;
+        artifact.validate().map_err(|error| error.to_owned())?;
         if Path::new(artifact.file_name()).components().count() != 1 {
             return Err("wasm artifact supplied a non-local output filename".to_owned());
         }

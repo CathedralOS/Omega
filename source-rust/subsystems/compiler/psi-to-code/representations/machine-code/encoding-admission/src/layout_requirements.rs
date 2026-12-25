@@ -38,18 +38,22 @@ pub fn prepare_function_control(
     }
 }
 pub fn prepare_block_control(block: &selected_instructions::SelectedBlock) -> EncodedLayoutBlock {
-    let successor = |s: &selected_instructions::SelectedSuccessor| EncodedLayoutSuccessor {
-        psi_edge: s.psi_edge,
-        block: s.block,
-    };
+    let successor =
+        |selected_successor: &selected_instructions::SelectedSuccessor| EncodedLayoutSuccessor {
+            psi_edge: selected_successor.psi_edge,
+            block: selected_successor.block,
+        };
     let instruction = prepare_row_control(selected_instructions::terminator_instruction(
         &block.terminator,
     ));
     let terminator = match &block.terminator {
         Term::Return { .. } => EncodedLayoutTerminator::Return { instruction },
-        Term::Jump { successor: s, .. } => EncodedLayoutTerminator::Jump {
+        Term::Jump {
+            successor: target_successor,
+            ..
+        } => EncodedLayoutTerminator::Jump {
             instruction,
-            successor: successor(s),
+            successor: successor(target_successor),
         },
         Term::ConditionalBranch {
             when_nonzero,

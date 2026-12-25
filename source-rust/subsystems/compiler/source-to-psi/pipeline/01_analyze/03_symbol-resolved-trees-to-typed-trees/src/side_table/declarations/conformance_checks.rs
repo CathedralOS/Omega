@@ -51,14 +51,14 @@ impl<'input> SideTableTyper<'input> {
                     if let ExpressionNode::Name { members, .. } =
                         self.ast.expressions.expression(bin.left)
                         && let [ident] = self.ast.expressions.identifier_path_members(*members)
-                        && let Some(pos) = param_names
+                        && let Some(param_position) = param_names
                             .iter()
                             .position(|name| name == ident.as_str(self.ast))
                         && let ExpressionNode::Integer(lit) =
                             self.ast.expressions.expression(bin.right)
                         && let Some(bound) = lit.value_u64()
                     {
-                        out.push((pos, is_upper, bound));
+                        out.push((param_position, is_upper, bound));
                     }
                 }
                 ExpressionNode::Match(_)
@@ -188,13 +188,13 @@ impl<'input> SideTableTyper<'input> {
                             substitute_type(&mut self.typed.type_pool, ty, trait_bindings)
                         });
                         let act_ty = self.lower_type_reference(aa, fallback_span);
-                        let Some(e) = exp_ty else {
+                        let Some(expected_type) = exp_ty else {
                             return false;
                         };
-                        let Some(a) = act_ty else {
+                        let Some(actual_type) = act_ty else {
                             return false;
                         };
-                        if !self.types_compatible_for_conformance(e, a, 0) {
+                        if !self.types_compatible_for_conformance(expected_type, actual_type, 0) {
                             return false;
                         }
                     }
@@ -232,9 +232,18 @@ impl<'input> SideTableTyper<'input> {
                 if exp_vec.len() != act_vec.len() {
                     return false;
                 }
-                exp_vec.into_iter().zip(act_vec).all(|(e, a)| {
-                    self.type_ref_domains_compatible(e, a, trait_bindings, fallback_span, depth + 1)
-                })
+                exp_vec
+                    .into_iter()
+                    .zip(act_vec)
+                    .all(|(expected_arg, actual_arg)| {
+                        self.type_ref_domains_compatible(
+                            expected_arg,
+                            actual_arg,
+                            trait_bindings,
+                            fallback_span,
+                            depth + 1,
+                        )
+                    })
             }
             (
                 TypeReferenceNode::Reference {
@@ -904,19 +913,21 @@ impl<'input> SideTableTyper<'input> {
                     let path = ast.expressions.identifier_path_members(*members);
                     if path.len() == 1 {
                         let name = path[0].as_str(ast);
-                        if let Some(pos) = param_names.iter().position(|p| p == name) {
-                            return format!("$p{pos}");
+                        if let Some(param_position) =
+                            param_names.iter().position(|param| param == name)
+                        {
+                            return format!("$p{param_position}");
                         }
                         return name.to_owned();
                     }
                     path.iter()
-                        .map(|i| i.as_str(ast))
+                        .map(|ident| ident.as_str(ast))
                         .collect::<Vec<_>>()
                         .join("::")
                 }
                 ExpressionNode::Integer(lit) => lit
                     .value_u64()
-                    .map(|v| v.to_string())
+                    .map(|value| value.to_string())
                     .unwrap_or_else(|| "int".to_owned()),
                 ExpressionNode::Binary(bin) => format!(
                     "({:?} {} {})",
@@ -982,11 +993,11 @@ impl<'input> SideTableTyper<'input> {
     ) {
         let sig = self.ast.items.state_signature(sig_handle);
         let type_params = self.ast.items.type_parameters(sig.type_parameters).to_vec();
-        for (idx, tp) in type_params.iter().enumerate() {
+        for (param_index, tp) in type_params.iter().enumerate() {
             let syntax_trees::item::TypeParameterKind::Const { type_reference } = tp.kind else {
                 continue;
             };
-            let Some(static_arg) = static_args.get(idx) else {
+            let Some(static_arg) = static_args.get(param_index) else {
                 continue;
             };
             let Some(supplied) = self
@@ -1018,10 +1029,10 @@ impl<'input> SideTableTyper<'input> {
                 .items
                 .state_parameters(expected_sig.parameters)
                 .iter()
-                .map(|&h| {
+                .map(|&param_handle| {
                     self.ast
                         .items
-                        .state_parameter(h)
+                        .state_parameter(param_handle)
                         .name
                         .as_str(self.ast)
                         .to_owned()
@@ -1045,10 +1056,10 @@ impl<'input> SideTableTyper<'input> {
                 .items
                 .state_parameters(first_state.parameters)
                 .iter()
-                .map(|&h| {
+                .map(|&param_handle| {
                     self.ast
                         .items
-                        .state_parameter(h)
+                        .state_parameter(param_handle)
                         .name
                         .as_str(self.ast)
                         .to_owned()

@@ -140,12 +140,12 @@ impl PropagationGraph {
             return false;
         }
         for &vertex in &self.self_early {
-            let idx = vertex as usize;
-            lists[idx].retain(|&candidate| {
+            let vertex_index = vertex as usize;
+            lists[vertex_index].retain(|&candidate| {
                 let view = &problem.views[candidate];
                 !overlap(&view.read, &view.write)
             });
-            if lists[idx].is_empty() {
+            if lists[vertex_index].is_empty() {
                 return false;
             }
         }
@@ -274,12 +274,12 @@ fn build_sorted_dedup_neighbors(problem: &Problem, lists: &Lists, count: usize) 
             bucket.sort_unstable();
         }
         let mut prev = u32::MAX;
-        for pos in start..end {
-            let val = raw_entries[pos];
-            if val != prev {
-                raw_entries[write] = val;
+        for entry_position in start..end {
+            let neighbor = raw_entries[entry_position];
+            if neighbor != prev {
+                raw_entries[write] = neighbor;
                 write += 1;
-                prev = val;
+                prev = neighbor;
             }
         }
         offsets.push(write as u32);

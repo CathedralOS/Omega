@@ -627,13 +627,13 @@ impl Instantiation {
             (
                 Shape::Reference {
                     referent: theirs,
-                    access: a,
+                    access: expected_access,
                 },
                 Shape::Reference {
                     referent: mine,
-                    access: b,
+                    access: actual_access,
                 },
-            ) if a == b => {
+            ) if expected_access == actual_access => {
                 self.structural_type(generic_source, module, generic, *theirs, *mine, visited)
             }
             (
@@ -706,7 +706,9 @@ impl Instantiation {
                     storage: actual_storage,
                 },
             ) if scalar_type == actual
-                && !storage.zip(actual_storage).is_some_and(|(a, b)| a != b) =>
+                && !storage.zip(actual_storage).is_some_and(
+                    |(expected_storage, actual_storage)| expected_storage != actual_storage,
+                ) =>
             {
                 *known = TypeArgument::Scalar {
                     scalar_type,

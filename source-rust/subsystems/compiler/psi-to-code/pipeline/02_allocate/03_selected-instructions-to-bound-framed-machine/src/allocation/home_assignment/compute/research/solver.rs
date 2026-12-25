@@ -114,9 +114,9 @@ impl U32Csr {
         let mut cursor = offsets[..row_count].to_vec();
         let mut data = vec![0u32; total as usize];
         for &(row, value) in pairs {
-            let r = row as usize;
-            data[cursor[r] as usize] = value;
-            cursor[r] += 1;
+            let row_index = row as usize;
+            data[cursor[row_index] as usize] = value;
+            cursor[row_index] += 1;
         }
         Self { offsets, data }
     }
@@ -154,8 +154,8 @@ impl U32Csr {
             data[start..end].sort_unstable();
             new_offsets.push(write as u32);
             let mut prev = u32::MAX;
-            for idx in start..end {
-                let nb = data[idx];
+            for entry_index in start..end {
+                let nb = data[entry_index];
                 if nb != prev {
                     data[write] = nb;
                     write += 1;
@@ -342,7 +342,11 @@ fn solve(problem: &Problem) -> (&'static str, Option<Cost>, usize) {
         rank[domain] = position as u32;
         let start = cand_views.len();
         cand_offsets.push(start as u32);
-        cand_views.extend(problem.domains[domain].iter().map(|&idx| idx as u32));
+        cand_views.extend(
+            problem.domains[domain]
+                .iter()
+                .map(|&view_index| view_index as u32),
+        );
         let end = cand_views.len();
         cand_views[start..end].sort_by_key(|&index| problem.views[index as usize].saved.len());
         // Every completion must pay for the units common to all candidates.
@@ -656,10 +660,10 @@ mod tests {
             .collect();
         // 64-domain 2-tree (chordal, treewidth 2): edges (i, i+1) and (i, i+2).
         let mut interference = Vec::new();
-        for i in 0..63 {
-            interference.push((i, i + 1));
-            if i + 2 < 64 {
-                interference.push((i, i + 2));
+        for vertex in 0..63 {
+            interference.push((vertex, vertex + 1));
+            if vertex + 2 < 64 {
+                interference.push((vertex, vertex + 2));
             }
         }
         let chordal = Problem {
@@ -674,8 +678,8 @@ mod tests {
 
         // Non-chordal 64-domain graph: 4-cycle (0-1-2-3-0) + 60-vertex chain (3-4-...-63).
         let mut nonchordal_edges = vec![(0, 1), (1, 2), (2, 3), (3, 0), (1, 0)];
-        for i in 3..63 {
-            nonchordal_edges.push((i, i + 1));
+        for vertex in 3..63 {
+            nonchordal_edges.push((vertex, vertex + 1));
         }
         let mut nonchordal = Problem {
             views: chordal.views,

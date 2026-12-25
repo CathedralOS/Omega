@@ -180,8 +180,8 @@ impl PartialEq<Vec<u8>> for ImageBytes {
 }
 
 impl fmt::Debug for ImageBytes {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Debug::fmt(self.as_slice(), f)
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self.as_slice(), formatter)
     }
 }
 

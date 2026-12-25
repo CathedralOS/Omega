@@ -252,15 +252,15 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
             input.resolved,
             input.typed,
         );
-        let mut ctx = SideTableContext::new(
+        let mut context = SideTableContext::new(
             input.syntax,
             input.dense_index,
             input.resolved,
             input.typed,
             input.prepared,
         );
-        ctx.defaults = &owned_defaults;
-        ctx
+        context.defaults = &owned_defaults;
+        context
     };
     context.prepared_provider_selections = prepared_provider_selections;
     context.target = target;
@@ -1429,12 +1429,12 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
                     cases: sum_cases,
                 }
             });
-            fields.sort_unstable_by_key(|f| f.field);
+            fields.sort_unstable_by_key(|field_entry| field_entry.field);
             let mut overlay_members: Vec<_> = entry
                 .overlay_members
                 .iter()
-                .filter_map(|&(pos, group)| {
-                    let &(record_field, _) = layout_row.field_pairs.get(pos as usize)?;
+                .filter_map(|&(field_position, group)| {
+                    let &(record_field, _) = layout_row.field_pairs.get(field_position as usize)?;
                     Some(terminal_psi::TargetOverlayMember {
                         field: record_field,
                         group,
@@ -1530,7 +1530,10 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
                             .map(|case| {
                                 (
                                     case.declaration_identity,
-                                    case.fields.iter().map(|f| f.declaration_identity).collect(),
+                                    case.fields
+                                        .iter()
+                                        .map(|field| field.declaration_identity)
+                                        .collect(),
                                 )
                             })
                             .collect()
@@ -1926,8 +1929,8 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
                 } else {
                     let mut inferred_services = Vec::new();
                     for block in &machine.blocks {
-                        for op in &block.operations {
-                            match op.kind {
+                        for operation in &block.operations {
+                            match operation.kind {
                                 terminal_psi::OperationKind::PortWrite { service, .. }
                                 | terminal_psi::OperationKind::GlobalDescriptorTable {
                                     service,
@@ -2287,13 +2290,14 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
                         {
                             let Some(src_coords) = origins
                                 .iter()
-                                .find(|(val, _)| *val == arg_val)
+                                .find(|(value_id, _)| *value_id == arg_val)
                                 .map(|(_, coords)| coords.clone())
                             else {
                                 continue;
                             };
-                            if let Some((_, dst_coords)) =
-                                origins.iter_mut().find(|(val, _)| *val == target_param.id)
+                            if let Some((_, dst_coords)) = origins
+                                .iter_mut()
+                                .find(|(value_id, _)| *value_id == target_param.id)
                             {
                                 for coord in src_coords {
                                     if !dst_coords.contains(&coord) {
@@ -2331,8 +2335,8 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
                     continue;
                 };
                 let mut added_coords: Vec<u32> = Vec::new();
-                let mut record_val = |val: semantic_vocabulary::ValueId| {
-                    if let Some((_, coords)) = origins.iter().find(|(id, _)| *id == val) {
+                let mut record_val = |value_id: semantic_vocabulary::ValueId| {
+                    if let Some((_, coords)) = origins.iter().find(|(id, _)| *id == value_id) {
                         for &coord in coords {
                             if !added_coords.contains(&coord) {
                                 added_coords.push(coord);
@@ -2696,7 +2700,7 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
                     .interfaces
                     .service_schemas
                     .iter()
-                    .any(|s| s.application == identity)
+                    .any(|schema| schema.application == identity)
                 {
                     let mut surface = service_surface::ServiceSurface::default();
                     let app_surface_id = surface.identities.intern(&app_str);
@@ -2819,7 +2823,9 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
                         .interfaces
                         .service_schemas
                         .iter()
-                        .any(|s| s.declaration == declaration_id && s.application == identity)
+                        .any(|schema| {
+                            schema.declaration == declaration_id && schema.application == identity
+                        })
                     {
                         let mut surface = service_surface::ServiceSurface::default();
                         let app_surface_id = surface.identities.intern(&app_text);
@@ -3007,10 +3013,10 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
             let source = context.machine_source_for_symbol(spec.policy_member_symbol.raw())?;
             let specialized = context.plans_for_source(source).find(|plan| {
                 plan.state_index == 0
-                    && plan.synthetic_spec.is_some_and(|idx| {
+                    && plan.synthetic_spec.is_some_and(|spec_index| {
                         context
                             .synthetic_conformance_specs
-                            .get(idx)
+                            .get(spec_index)
                             .is_some_and(|synth| {
                                 synth.calling_policy_owner_trait == Some(spec.owner_trait_symbol)
                             })
@@ -3100,18 +3106,18 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
                     context.boundary_requirement(conformance_item, method_name)
                 }
             };
-            if plan.synthetic_spec.is_some_and(|idx| {
+            if plan.synthetic_spec.is_some_and(|spec_index| {
                 context
                     .synthetic_conformance_specs
-                    .get(idx)
+                    .get(spec_index)
                     .is_some_and(|spec| !spec.symbolic_const_params.is_empty())
             }) {
                 return None;
             }
-            let boundary_id = plan.synthetic_spec.and_then(|idx| {
+            let boundary_id = plan.synthetic_spec.and_then(|spec_index| {
                 context
                     .synthetic_conformance_specs
-                    .get(idx)
+                    .get(spec_index)
                     .and_then(|spec| spec.boundary_id)
             });
             Some(SideTableLoweredConformanceMember {
@@ -3127,8 +3133,8 @@ pub(in crate::side_table_lowering) fn lower_from_side_tables_internal(
         let mut added_specialized = false;
         for plan in context.plans_for_source(context::MachineSource::Item(method.implementation)) {
             if plan.state_index == 0
-                && let Some(idx) = plan.synthetic_spec
-                && let Some(spec) = context.synthetic_conformance_specs.get(idx)
+                && let Some(spec_index) = plan.synthetic_spec
+                && let Some(spec) = context.synthetic_conformance_specs.get(spec_index)
                 && spec.symbolic_const_params.is_empty()
                 && let Some(boundary_id) = spec.boundary_id
             {

@@ -91,30 +91,31 @@ impl SameHomeComponents {
     fn row(&self, register: VirtualRegisterId) -> Option<usize> {
         self.root_by_id
             .get(register.0 as usize)
-            .filter(|&&r| r != u32::MAX)
-            .map(|&r| r as usize)
+            .filter(|&&row_index| row_index != u32::MAX)
+            .map(|&row_index| row_index as usize)
     }
 
     #[inline]
     pub(crate) fn leader(&self, register: VirtualRegisterId) -> VirtualRegisterId {
-        self.row(register).map_or(register, |r| self.registers[r])
+        self.row(register)
+            .map_or(register, |row_index| self.registers[row_index])
     }
 
     #[inline]
     pub(crate) fn has_multiple_members(&self, register: VirtualRegisterId) -> bool {
-        let Some(r) = self.row(register) else {
+        let Some(row_index) = self.row(register) else {
             return false;
         };
-        self.member_offsets[r + 1] - self.member_offsets[r] > 1
+        self.member_offsets[row_index + 1] - self.member_offsets[row_index] > 1
     }
 
     #[inline]
     pub(crate) fn members_slice(&self, register: VirtualRegisterId) -> ComponentMembers<'_> {
-        let Some(r) = self.row(register) else {
+        let Some(row_index) = self.row(register) else {
             return ComponentMembers::Single([register]);
         };
-        let start = self.member_offsets[r] as usize;
-        let end = self.member_offsets[r + 1] as usize;
+        let start = self.member_offsets[row_index] as usize;
+        let end = self.member_offsets[row_index + 1] as usize;
         ComponentMembers::Slice(&self.member_targets[start..end])
     }
 
@@ -126,10 +127,10 @@ impl SameHomeComponents {
     pub(crate) fn visit_members(
         &self,
         register: VirtualRegisterId,
-        mut f: impl FnMut(VirtualRegisterId),
+        mut visit: impl FnMut(VirtualRegisterId),
     ) {
         for &member in &*self.members_slice(register) {
-            f(member);
+            visit(member);
         }
     }
 }

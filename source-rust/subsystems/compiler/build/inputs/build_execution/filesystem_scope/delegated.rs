@@ -65,18 +65,18 @@ impl MemoryFilesystemTree {
             return Err(ErrorKind::IsADirectory);
         }
         // Reject if any ancestor component is an existing file.
-        for (idx, &byte) in path.iter().enumerate() {
+        for (byte_index, &byte) in path.iter().enumerate() {
             if byte == b'/' {
-                let ancestor = &path[..idx];
+                let ancestor = &path[..byte_index];
                 if self.contains_file(ancestor) {
                     return Err(ErrorKind::InvalidInput);
                 }
             }
         }
         // Ensure parent directories are recorded so directory lookups agree.
-        for (idx, &byte) in path.iter().enumerate() {
+        for (byte_index, &byte) in path.iter().enumerate() {
             if byte == b'/' {
-                self.insert_dir(&path[..idx]);
+                self.insert_dir(&path[..byte_index]);
             }
         }
         let content = Arc::from(bytes);
@@ -113,9 +113,9 @@ impl MemoryFilesystemTree {
         if self.contains_file(path) {
             return Err(ErrorKind::AlreadyExists);
         }
-        for (idx, &byte) in path.iter().enumerate() {
+        for (byte_index, &byte) in path.iter().enumerate() {
             if byte == b'/' {
-                let ancestor = &path[..idx];
+                let ancestor = &path[..byte_index];
                 if self.contains_file(ancestor) {
                     return Err(ErrorKind::InvalidInput);
                 }
@@ -318,7 +318,7 @@ impl DelegatedFilesystem {
                 Ok(directory
                     .write(account, path, bytes)?
                     .map(|_| ())
-                    .map_err(|e| e.kind()))
+                    .map_err(|error| error.kind()))
             }
         }
     }
@@ -348,7 +348,7 @@ impl DelegatedFilesystem {
                 Ok(directory
                     .create_dir(account, path)?
                     .map(|_| ())
-                    .map_err(|e| e.kind()))
+                    .map_err(|error| error.kind()))
             }
         }
     }

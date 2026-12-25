@@ -209,7 +209,11 @@ fn matches_ordinary_scalar_operand_views(
         .take(arity)
         .chain(["rax"])
         .zip(operand_views.iter().copied())
-        .all(|(name, view_id)| model.view_named(name).is_some_and(|v| v.id == view_id))
+        .all(|(name, view_id)| {
+            model
+                .view_named(name)
+                .is_some_and(|view| view.id == view_id)
+        })
 }
 
 fn expected_effects(
@@ -284,7 +288,7 @@ fn expected_call_mechanics(
         let arity = operand_views
             .len()
             .checked_sub(1)
-            .filter(|&a| a <= max_arity)
+            .filter(|&count| count <= max_arity)
             .ok_or(X86_64ScalarCallTemplateError::OperandViewMismatch)?;
         if !matches_ordinary_scalar_operand_views(abi, physical, arity, operand_views) {
             return Err(X86_64ScalarCallTemplateError::OperandViewMismatch);
@@ -447,7 +451,7 @@ pub fn encode_x86_64_selected_dynamic_call_template(
     }
     let offset = kind
         .call_target()
-        .and_then(|t| t.indirect_code_offset())
+        .and_then(|target| target.indirect_code_offset())
         .ok_or(X86_64ScalarCallTemplateError::InstructionKindMismatch)?;
     // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
     #[allow(clippy::wildcard_enum_match_arm)]
@@ -472,13 +476,13 @@ pub fn encode_x86_64_selected_dynamic_call_template(
     )
     .ok_or(X86_64ScalarCallTemplateError::OperandViewMismatch)?;
     let mut ordinary = views.into_owned();
-    let pos = ordinary
+    let selector_position = ordinary
         .iter()
-        .position(|v| *v == selector)
+        .position(|view| *view == selector)
         .ok_or(X86_64ScalarCallTemplateError::OperandViewMismatch)?;
-    ordinary.remove(pos);
+    ordinary.remove(selector_position);
     let baseline = expected_call_mechanics(abi, physical, kind, &ordinary)?;
-    if pos != baseline.external_operand_reads.len() {
+    if selector_position != baseline.external_operand_reads.len() {
         return Err(X86_64ScalarCallTemplateError::OperandViewMismatch);
     }
     let expected = selected_instructions::calls::dynamic::encoded_effects(
@@ -489,12 +493,34 @@ pub fn encode_x86_64_selected_dynamic_call_template(
     if *abi_effects != expected {
         return Err(X86_64ScalarCallTemplateError::EffectMismatch);
     }
-    let off = offset.to_le_bytes();
+    let offset_bytes = offset.to_le_bytes();
     // `movabs r10, offset; mov r11, [r11 + r10]; test r11, r11; jnz +2; ud2; call r11`:
     // loads the indirect code pointer from the selector base in `r11`, traps on null, then calls.
     let bytes = [
-        0x49, 0xba, off[0], off[1], off[2], off[3], off[4], off[5], off[6], off[7], 0x4f, 0x8b,
-        0x1c, 0x13, 0x4d, 0x85, 0xdb, 0x75, 0x02, 0x0f, 0x0b, 0x41, 0xff, 0xd3,
+        0x49,
+        0xba,
+        offset_bytes[0],
+        offset_bytes[1],
+        offset_bytes[2],
+        offset_bytes[3],
+        offset_bytes[4],
+        offset_bytes[5],
+        offset_bytes[6],
+        offset_bytes[7],
+        0x4f,
+        0x8b,
+        0x1c,
+        0x13,
+        0x4d,
+        0x85,
+        0xdb,
+        0x75,
+        0x02,
+        0x0f,
+        0x0b,
+        0x41,
+        0xff,
+        0xd3,
     ];
     Ok((bytes.to_vec(), effects.clone()))
 }

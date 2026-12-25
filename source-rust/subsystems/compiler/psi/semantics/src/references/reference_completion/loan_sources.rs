@@ -792,17 +792,15 @@ fn local_literal_source(
     )?;
     let birth = crate::exactly_one::exactly_one(
         machine.blocks.iter().flat_map(|block| {
-            block
-                .operations
-                .iter()
-                .enumerate()
-                .filter_map(move |(index, op)| match op.kind {
+            block.operations.iter().enumerate().filter_map(
+                move |(index, operation)| match operation.kind {
                     terminal_psi::OperationKind::EstablishByteSequenceLiteral {
                         destination,
                         ..
                     } if destination == place => Some((block.id, u32::try_from(index).ok()?)),
                     _ => None,
-                })
+                },
+            )
         }),
         |_| true,
     )?;
@@ -1125,7 +1123,12 @@ fn borrowed_loan_sources_with_resolve<'a>(
                             terminal_psi::OperationKind::EstablishActivationClaim { .. }
                         )
                     })
-                    .filter_map(|operation| operation.result.structural().map(|r| r.place))
+                    .filter_map(|operation| {
+                        operation
+                            .result
+                            .structural()
+                            .map(|result_value| result_value.place)
+                    })
                     .collect();
                 !claim_places.is_empty()
                     && origins.iter().all(|origin| match origin {

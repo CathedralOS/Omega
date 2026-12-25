@@ -795,13 +795,13 @@ impl FloatSemanticValueKind {
 }
 
 impl fmt::Display for FloatSemanticValueKind {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Format => f.write_str("FloatFormat"),
-            Self::Meaning => f.write_str("FloatMeaning"),
-            Self::Class => f.write_str("FloatClass"),
-            Self::Bool => f.write_str("bool"),
-            Self::Integer(carrier) => carrier.fmt(f),
+            Self::Format => formatter.write_str("FloatFormat"),
+            Self::Meaning => formatter.write_str("FloatMeaning"),
+            Self::Class => formatter.write_str("FloatClass"),
+            Self::Bool => formatter.write_str("bool"),
+            Self::Integer(carrier) => carrier.fmt(formatter),
         }
     }
 }
@@ -824,12 +824,12 @@ pub enum FloatSemanticName {
 }
 
 impl fmt::Display for FloatSemanticName {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Fixed(name) => f.write_str(name),
-            Self::FromInteger => f.write_str("from_integer"),
-            Self::ToIntegerExact(carrier) => write!(f, "to_{carrier}"),
-            Self::ToIntegerSaturating(carrier) => write!(f, "to_{carrier}_saturating"),
+            Self::Fixed(name) => formatter.write_str(name),
+            Self::FromInteger => formatter.write_str("from_integer"),
+            Self::ToIntegerExact(carrier) => write!(formatter, "to_{carrier}"),
+            Self::ToIntegerSaturating(carrier) => write!(formatter, "to_{carrier}_saturating"),
         }
     }
 }

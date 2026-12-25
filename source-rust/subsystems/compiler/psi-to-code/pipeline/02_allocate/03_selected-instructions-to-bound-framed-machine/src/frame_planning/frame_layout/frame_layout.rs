@@ -109,8 +109,8 @@ fn derive_frame_layout(
     environment: &ValidatedTargetRegisterEnvironment,
     policy: TargetFrameLayoutPolicy,
 ) -> Result<TargetFrameLayoutPlan, TargetFrameLayoutError> {
-    fn eq_arc<T: PartialEq>(a: &Arc<T>, b: &Arc<T>) -> bool {
-        Arc::ptr_eq(a, b) || **a == **b
+    fn eq_arc<T: PartialEq>(left: &Arc<T>, right: &Arc<T>) -> bool {
+        Arc::ptr_eq(left, right) || **left == **right
     }
     let machine_plan = machine;
     let requirement_plan: &register_homes::AllocatedCalleeSavedRequirementPlan = requirements;
@@ -476,9 +476,9 @@ fn function_layout(
         local_storage_slots
             .iter()
             .enumerate()
-            .filter(|(i, _)| {
+            .filter(|(slot_index, _)| {
                 local_overlays
-                    .get(*i)
+                    .get(*slot_index)
                     .copied()
                     .unwrap_or(machine_code::frame_demands::NO_LOCAL_OVERLAY)
                     == machine_code::frame_demands::NO_LOCAL_OVERLAY
@@ -582,7 +582,7 @@ fn place_local_slots(
         }
         local_storage_slots.push(placed);
     }
-    for (i, &owner) in local_overlays.iter().enumerate() {
+    for (slot_index, &owner) in local_overlays.iter().enumerate() {
         if owner == machine_code::frame_demands::NO_LOCAL_OVERLAY {
             continue;
         }
@@ -591,7 +591,7 @@ fn place_local_slots(
             .get(owner)
             .ok_or(TargetFrameLayoutError::NonCanonicalLayout)?;
         let member = local_storage
-            .get(i)
+            .get(slot_index)
             .ok_or(TargetFrameLayoutError::NonCanonicalLayout)?;
         if local_overlays
             .get(owner)
@@ -602,7 +602,7 @@ fn place_local_slots(
         {
             return Err(TargetFrameLayoutError::NonCanonicalLayout);
         }
-        local_storage_slots[i].frame_offset_bytes = home.frame_offset_bytes;
+        local_storage_slots[slot_index].frame_offset_bytes = home.frame_offset_bytes;
     }
     if stable_address_loans
         .iter()

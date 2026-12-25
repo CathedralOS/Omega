@@ -12,432 +12,650 @@ use super::ubc_check::Testt;
 const K: [u32; 4] = [0x5A827999, 0x6ED9EBA1, 0x8F1BBCDC, 0xCA62C1D6];
 
 #[inline(always)]
-fn mix(w: &mut [u32; 80], t: usize) -> u32 {
-    (w[t - 3] ^ w[t - 8] ^ w[t - 14] ^ w[t - 16]).rotate_left(1)
+fn mix(schedule: &mut [u32; 80], round_index: usize) -> u32 {
+    (schedule[round_index - 3]
+        ^ schedule[round_index - 8]
+        ^ schedule[round_index - 14]
+        ^ schedule[round_index - 16])
+        .rotate_left(1)
 }
 
 #[inline(always)]
-fn f1(b: u32, c: u32, d: u32) -> u32 {
-    d ^ b & (c ^ d)
+fn f1(state_b: u32, state_c: u32, state_d: u32) -> u32 {
+    state_d ^ state_b & (state_c ^ state_d)
 }
 
 #[inline(always)]
-fn f2(b: u32, c: u32, d: u32) -> u32 {
-    b ^ c ^ d
+fn f2(state_b: u32, state_c: u32, state_d: u32) -> u32 {
+    state_b ^ state_c ^ state_d
 }
 
 #[inline(always)]
-fn f3(b: u32, c: u32, d: u32) -> u32 {
-    (b & c).wrapping_add(d & (b ^ c))
+fn f3(state_b: u32, state_c: u32, state_d: u32) -> u32 {
+    (state_b & state_c).wrapping_add(state_d & (state_b ^ state_c))
 }
 
 #[inline(always)]
-fn f4(b: u32, c: u32, d: u32) -> u32 {
-    b ^ c ^ d
+fn f4(state_b: u32, state_c: u32, state_d: u32) -> u32 {
+    state_b ^ state_c ^ state_d
 }
 
 #[inline(always)]
-fn round3_step(a: u32, b: &mut u32, c: u32, d: u32, e: &mut u32, mt: u32) {
-    *e = e.wrapping_add(
-        a.rotate_left(5)
-            .wrapping_add(f3(*b, c, d))
+fn round3_step(
+    state_a: u32,
+    state_b: &mut u32,
+    state_c: u32,
+    state_d: u32,
+    state_e: &mut u32,
+    message_word: u32,
+) {
+    *state_e = state_e.wrapping_add(
+        state_a
+            .rotate_left(5)
+            .wrapping_add(f3(*state_b, state_c, state_d))
             .wrapping_add(K[2])
-            .wrapping_add(mt),
+            .wrapping_add(message_word),
     );
-    *b = b.rotate_left(30);
+    *state_b = state_b.rotate_left(30);
 }
 
 #[inline(always)]
-fn round4_step(a: u32, b: &mut u32, c: u32, d: u32, e: &mut u32, mt: u32) {
-    *e = e.wrapping_add(
-        a.rotate_left(5)
-            .wrapping_add(f4(*b, c, d))
+fn round4_step(
+    state_a: u32,
+    state_b: &mut u32,
+    state_c: u32,
+    state_d: u32,
+    state_e: &mut u32,
+    message_word: u32,
+) {
+    *state_e = state_e.wrapping_add(
+        state_a
+            .rotate_left(5)
+            .wrapping_add(f4(*state_b, state_c, state_d))
             .wrapping_add(K[3])
-            .wrapping_add(mt),
+            .wrapping_add(message_word),
     );
-    *b = b.rotate_left(30);
+    *state_b = state_b.rotate_left(30);
 }
 
 #[inline(always)]
-fn round1_step_bw(a: u32, b: &mut u32, c: u32, d: u32, e: &mut u32, mt: u32) {
-    *b = b.rotate_right(30);
-    *e = e.wrapping_sub(
-        a.rotate_left(5)
-            .wrapping_add(f1(*b, c, d))
+fn round1_step_bw(
+    state_a: u32,
+    state_b: &mut u32,
+    state_c: u32,
+    state_d: u32,
+    state_e: &mut u32,
+    message_word: u32,
+) {
+    *state_b = state_b.rotate_right(30);
+    *state_e = state_e.wrapping_sub(
+        state_a
+            .rotate_left(5)
+            .wrapping_add(f1(*state_b, state_c, state_d))
             .wrapping_add(K[0])
-            .wrapping_add(mt),
+            .wrapping_add(message_word),
     );
 }
 
 #[inline(always)]
-fn round2_step_bw(a: u32, b: &mut u32, c: u32, d: u32, e: &mut u32, mt: u32) {
-    *b = b.rotate_right(30);
-    *e = e.wrapping_sub(
-        a.rotate_left(5)
-            .wrapping_add(f2(*b, c, d))
+fn round2_step_bw(
+    state_a: u32,
+    state_b: &mut u32,
+    state_c: u32,
+    state_d: u32,
+    state_e: &mut u32,
+    message_word: u32,
+) {
+    *state_b = state_b.rotate_right(30);
+    *state_e = state_e.wrapping_sub(
+        state_a
+            .rotate_left(5)
+            .wrapping_add(f2(*state_b, state_c, state_d))
             .wrapping_add(K[1])
-            .wrapping_add(mt),
+            .wrapping_add(message_word),
     );
 }
 
 #[inline(always)]
-fn round3_step_bw(a: u32, b: &mut u32, c: u32, d: u32, e: &mut u32, mt: u32) {
-    *b = b.rotate_right(30);
-    *e = e.wrapping_sub(
-        a.rotate_left(5)
-            .wrapping_add(f3(*b, c, d))
+fn round3_step_bw(
+    state_a: u32,
+    state_b: &mut u32,
+    state_c: u32,
+    state_d: u32,
+    state_e: &mut u32,
+    message_word: u32,
+) {
+    *state_b = state_b.rotate_right(30);
+    *state_e = state_e.wrapping_sub(
+        state_a
+            .rotate_left(5)
+            .wrapping_add(f3(*state_b, state_c, state_d))
             .wrapping_add(K[2])
-            .wrapping_add(mt),
+            .wrapping_add(message_word),
     );
 }
 
 #[inline(always)]
-fn round4_step_bw(a: u32, b: &mut u32, c: u32, d: u32, e: &mut u32, mt: u32) {
-    *b = b.rotate_right(30);
-    *e = e.wrapping_sub(
-        a.rotate_left(5)
-            .wrapping_add(f4(*b, c, d))
+fn round4_step_bw(
+    state_a: u32,
+    state_b: &mut u32,
+    state_c: u32,
+    state_d: u32,
+    state_e: &mut u32,
+    message_word: u32,
+) {
+    *state_b = state_b.rotate_right(30);
+    *state_e = state_e.wrapping_sub(
+        state_a
+            .rotate_left(5)
+            .wrapping_add(f4(*state_b, state_c, state_d))
             .wrapping_add(K[3])
-            .wrapping_add(mt),
+            .wrapping_add(message_word),
     );
 }
 
 #[inline(always)]
-fn full_round3_step(a: u32, b: &mut u32, c: u32, d: u32, e: &mut u32, w: &mut [u32; 80], t: usize) {
-    w[t] = mix(w, t);
-    *e = e.wrapping_add(
-        w[t].wrapping_add(a.rotate_left(5))
-            .wrapping_add(f3(*b, c, d))
+fn full_round3_step(
+    state_a: u32,
+    state_b: &mut u32,
+    state_c: u32,
+    state_d: u32,
+    state_e: &mut u32,
+    schedule: &mut [u32; 80],
+    round_index: usize,
+) {
+    schedule[round_index] = mix(schedule, round_index);
+    *state_e = state_e.wrapping_add(
+        schedule[round_index]
+            .wrapping_add(state_a.rotate_left(5))
+            .wrapping_add(f3(*state_b, state_c, state_d))
             .wrapping_add(K[2]),
     );
-    *b = b.rotate_left(30);
+    *state_b = state_b.rotate_left(30);
 }
 
 #[inline(always)]
-fn full_round4_step(a: u32, b: &mut u32, c: u32, d: u32, e: &mut u32, w: &mut [u32; 80], t: usize) {
-    w[t] = mix(w, t);
-    *e = e.wrapping_add(
-        w[t].wrapping_add(a.rotate_left(5))
-            .wrapping_add(f4(*b, c, d))
+fn full_round4_step(
+    state_a: u32,
+    state_b: &mut u32,
+    state_c: u32,
+    state_d: u32,
+    state_e: &mut u32,
+    schedule: &mut [u32; 80],
+    round_index: usize,
+) {
+    schedule[round_index] = mix(schedule, round_index);
+    *state_e = state_e.wrapping_add(
+        schedule[round_index]
+            .wrapping_add(state_a.rotate_left(5))
+            .wrapping_add(f4(*state_b, state_c, state_d))
             .wrapping_add(K[3]),
     );
-    *b = b.rotate_left(30);
+    *state_b = state_b.rotate_left(30);
 }
 
 #[inline]
 fn round2_step4(
-    a: &mut u32,
-    b: &mut u32,
-    c: &mut u32,
-    d: &mut u32,
-    e: &mut u32,
-    w: &[u32; 80],
-    t: usize,
+    state_a: &mut u32,
+    state_b: &mut u32,
+    state_c: &mut u32,
+    state_d: &mut u32,
+    state_e: &mut u32,
+    schedule: &[u32; 80],
+    round_index: usize,
 ) {
     // 1
-    *e = e.wrapping_add(
-        w[t].wrapping_add(a.rotate_left(5))
-            .wrapping_add(f2(*b, *c, *d))
+    *state_e = state_e.wrapping_add(
+        schedule[round_index]
+            .wrapping_add(state_a.rotate_left(5))
+            .wrapping_add(f2(*state_b, *state_c, *state_d))
             .wrapping_add(K[1]),
     );
-    *b = b.rotate_left(30);
+    *state_b = state_b.rotate_left(30);
 
     // 2
-    *d = d.wrapping_add(
-        w[t + 1]
-            .wrapping_add(e.rotate_left(5))
-            .wrapping_add(f2(*a, *b, *c))
+    *state_d = state_d.wrapping_add(
+        schedule[round_index + 1]
+            .wrapping_add(state_e.rotate_left(5))
+            .wrapping_add(f2(*state_a, *state_b, *state_c))
             .wrapping_add(K[1]),
     );
-    *a = a.rotate_left(30);
+    *state_a = state_a.rotate_left(30);
 
     // 3
-    *c = c.wrapping_add(
-        w[t + 2]
-            .wrapping_add(d.rotate_left(5))
-            .wrapping_add(f2(*e, *a, *b))
+    *state_c = state_c.wrapping_add(
+        schedule[round_index + 2]
+            .wrapping_add(state_d.rotate_left(5))
+            .wrapping_add(f2(*state_e, *state_a, *state_b))
             .wrapping_add(K[1]),
     );
-    *e = e.rotate_left(30);
+    *state_e = state_e.rotate_left(30);
 
     // 4
-    *b = b.wrapping_add(
-        w[t + 3]
-            .wrapping_add(c.rotate_left(5))
-            .wrapping_add(f2(*d, *e, *a))
+    *state_b = state_b.wrapping_add(
+        schedule[round_index + 3]
+            .wrapping_add(state_c.rotate_left(5))
+            .wrapping_add(f2(*state_d, *state_e, *state_a))
             .wrapping_add(K[1]),
     );
-    *d = d.rotate_left(30);
+    *state_d = state_d.rotate_left(30);
 }
 
 #[inline]
 fn round3_step4(
-    a: &mut u32,
-    b: &mut u32,
-    c: &mut u32,
-    d: &mut u32,
-    e: &mut u32,
-    w: &[u32; 80],
-    t: usize,
+    state_a: &mut u32,
+    state_b: &mut u32,
+    state_c: &mut u32,
+    state_d: &mut u32,
+    state_e: &mut u32,
+    schedule: &[u32; 80],
+    round_index: usize,
 ) {
     // 1
-    *e = e.wrapping_add(
-        w[t].wrapping_add(a.rotate_left(5))
-            .wrapping_add(f3(*b, *c, *d))
+    *state_e = state_e.wrapping_add(
+        schedule[round_index]
+            .wrapping_add(state_a.rotate_left(5))
+            .wrapping_add(f3(*state_b, *state_c, *state_d))
             .wrapping_add(K[2]),
     );
-    *b = b.rotate_left(30);
+    *state_b = state_b.rotate_left(30);
 
     // 2
-    *d = d.wrapping_add(
-        w[t + 1]
-            .wrapping_add(e.rotate_left(5))
-            .wrapping_add(f3(*a, *b, *c))
+    *state_d = state_d.wrapping_add(
+        schedule[round_index + 1]
+            .wrapping_add(state_e.rotate_left(5))
+            .wrapping_add(f3(*state_a, *state_b, *state_c))
             .wrapping_add(K[2]),
     );
-    *a = a.rotate_left(30);
+    *state_a = state_a.rotate_left(30);
 
     // 3
-    *c = c.wrapping_add(
-        w[t + 2]
-            .wrapping_add(d.rotate_left(5))
-            .wrapping_add(f3(*e, *a, *b))
+    *state_c = state_c.wrapping_add(
+        schedule[round_index + 2]
+            .wrapping_add(state_d.rotate_left(5))
+            .wrapping_add(f3(*state_e, *state_a, *state_b))
             .wrapping_add(K[2]),
     );
-    *e = e.rotate_left(30);
+    *state_e = state_e.rotate_left(30);
 
     // 4
-    *b = b.wrapping_add(
-        w[t + 3]
-            .wrapping_add(c.rotate_left(5))
-            .wrapping_add(f3(*d, *e, *a))
+    *state_b = state_b.wrapping_add(
+        schedule[round_index + 3]
+            .wrapping_add(state_c.rotate_left(5))
+            .wrapping_add(f3(*state_d, *state_e, *state_a))
             .wrapping_add(K[2]),
     );
-    *d = d.rotate_left(30);
+    *state_d = state_d.rotate_left(30);
 }
 
 #[inline]
 fn round4_step4(
-    a: &mut u32,
-    b: &mut u32,
-    c: &mut u32,
-    d: &mut u32,
-    e: &mut u32,
-    w: &[u32; 80],
-    t: usize,
+    state_a: &mut u32,
+    state_b: &mut u32,
+    state_c: &mut u32,
+    state_d: &mut u32,
+    state_e: &mut u32,
+    schedule: &[u32; 80],
+    round_index: usize,
 ) {
     // 1
-    *e = e.wrapping_add(
-        w[t].wrapping_add(a.rotate_left(5))
-            .wrapping_add(f4(*b, *c, *d))
+    *state_e = state_e.wrapping_add(
+        schedule[round_index]
+            .wrapping_add(state_a.rotate_left(5))
+            .wrapping_add(f4(*state_b, *state_c, *state_d))
             .wrapping_add(K[3]),
     );
-    *b = b.rotate_left(30);
+    *state_b = state_b.rotate_left(30);
 
     // 2
-    *d = d.wrapping_add(
-        w[t + 1]
-            .wrapping_add(e.rotate_left(5))
-            .wrapping_add(f4(*a, *b, *c))
+    *state_d = state_d.wrapping_add(
+        schedule[round_index + 1]
+            .wrapping_add(state_e.rotate_left(5))
+            .wrapping_add(f4(*state_a, *state_b, *state_c))
             .wrapping_add(K[3]),
     );
-    *a = a.rotate_left(30);
+    *state_a = state_a.rotate_left(30);
 
     // 3
-    *c = c.wrapping_add(
-        w[t + 2]
-            .wrapping_add(d.rotate_left(5))
-            .wrapping_add(f4(*e, *a, *b))
+    *state_c = state_c.wrapping_add(
+        schedule[round_index + 2]
+            .wrapping_add(state_d.rotate_left(5))
+            .wrapping_add(f4(*state_e, *state_a, *state_b))
             .wrapping_add(K[3]),
     );
-    *e = e.rotate_left(30);
+    *state_e = state_e.rotate_left(30);
 
     // 4
-    *b = b.wrapping_add(
-        w[t + 3]
-            .wrapping_add(c.rotate_left(5))
-            .wrapping_add(f4(*d, *e, *a))
+    *state_b = state_b.wrapping_add(
+        schedule[round_index + 3]
+            .wrapping_add(state_c.rotate_left(5))
+            .wrapping_add(f4(*state_d, *state_e, *state_a))
             .wrapping_add(K[3]),
     );
-    *d = d.rotate_left(30);
+    *state_d = state_d.rotate_left(30);
 }
 
 #[inline(always)]
 fn round1_step4(
-    a: &mut u32,
-    b: &mut u32,
-    c: &mut u32,
-    d: &mut u32,
-    e: &mut u32,
-    w: &[u32; 80],
-    t: usize,
+    state_a: &mut u32,
+    state_b: &mut u32,
+    state_c: &mut u32,
+    state_d: &mut u32,
+    state_e: &mut u32,
+    schedule: &[u32; 80],
+    round_index: usize,
 ) {
     // 1
-    *e = e.wrapping_add(
-        w[t].wrapping_add(a.rotate_left(5))
-            .wrapping_add(f1(*b, *c, *d))
+    *state_e = state_e.wrapping_add(
+        schedule[round_index]
+            .wrapping_add(state_a.rotate_left(5))
+            .wrapping_add(f1(*state_b, *state_c, *state_d))
             .wrapping_add(K[0]),
     );
-    *b = b.rotate_left(30);
+    *state_b = state_b.rotate_left(30);
 
     // 2
-    *d = d.wrapping_add(
-        w[t + 1]
-            .wrapping_add(e.rotate_left(5))
-            .wrapping_add(f1(*a, *b, *c))
+    *state_d = state_d.wrapping_add(
+        schedule[round_index + 1]
+            .wrapping_add(state_e.rotate_left(5))
+            .wrapping_add(f1(*state_a, *state_b, *state_c))
             .wrapping_add(K[0]),
     );
-    *a = a.rotate_left(30);
+    *state_a = state_a.rotate_left(30);
 
     // 3
-    *c = c.wrapping_add(
-        w[t + 2]
-            .wrapping_add(d.rotate_left(5))
-            .wrapping_add(f1(*e, *a, *b))
+    *state_c = state_c.wrapping_add(
+        schedule[round_index + 2]
+            .wrapping_add(state_d.rotate_left(5))
+            .wrapping_add(f1(*state_e, *state_a, *state_b))
             .wrapping_add(K[0]),
     );
-    *e = e.rotate_left(30);
+    *state_e = state_e.rotate_left(30);
 
     // 4
-    *b = b.wrapping_add(
-        w[t + 3]
-            .wrapping_add(c.rotate_left(5))
-            .wrapping_add(f1(*d, *e, *a))
+    *state_b = state_b.wrapping_add(
+        schedule[round_index + 3]
+            .wrapping_add(state_c.rotate_left(5))
+            .wrapping_add(f1(*state_d, *state_e, *state_a))
             .wrapping_add(K[0]),
     );
-    *d = d.rotate_left(30);
+    *state_d = state_d.rotate_left(30);
 }
 
 #[inline]
 fn full_round1_step_expand4(
-    a: &mut u32,
-    b: &mut u32,
-    c: &mut u32,
-    d: &mut u32,
-    e: &mut u32,
-    w: &mut [u32; 80],
-    t: usize,
+    state_a: &mut u32,
+    state_b: &mut u32,
+    state_c: &mut u32,
+    state_d: &mut u32,
+    state_e: &mut u32,
+    schedule: &mut [u32; 80],
+    round_index: usize,
 ) {
-    w[t] = mix(w, t);
-    w[t + 1] = mix(w, t + 1);
-    w[t + 2] = mix(w, t + 2);
-    w[t + 3] = mix(w, t + 3);
-    round1_step4(a, b, c, d, e, w, t);
+    schedule[round_index] = mix(schedule, round_index);
+    schedule[round_index + 1] = mix(schedule, round_index + 1);
+    schedule[round_index + 2] = mix(schedule, round_index + 2);
+    schedule[round_index + 3] = mix(schedule, round_index + 3);
+    round1_step4(
+        state_a,
+        state_b,
+        state_c,
+        state_d,
+        state_e,
+        schedule,
+        round_index,
+    );
 }
 
 #[inline]
 fn full_round2_step4(
-    a: &mut u32,
-    b: &mut u32,
-    c: &mut u32,
-    d: &mut u32,
-    e: &mut u32,
-    w: &mut [u32; 80],
-    t: usize,
+    state_a: &mut u32,
+    state_b: &mut u32,
+    state_c: &mut u32,
+    state_d: &mut u32,
+    state_e: &mut u32,
+    schedule: &mut [u32; 80],
+    round_index: usize,
 ) {
-    w[t] = mix(w, t);
-    w[t + 1] = mix(w, t + 1);
-    w[t + 2] = mix(w, t + 2);
-    w[t + 3] = mix(w, t + 3);
-    round2_step4(a, b, c, d, e, w, t);
+    schedule[round_index] = mix(schedule, round_index);
+    schedule[round_index + 1] = mix(schedule, round_index + 1);
+    schedule[round_index + 2] = mix(schedule, round_index + 2);
+    schedule[round_index + 3] = mix(schedule, round_index + 3);
+    round2_step4(
+        state_a,
+        state_b,
+        state_c,
+        state_d,
+        state_e,
+        schedule,
+        round_index,
+    );
 }
 
 #[inline]
 fn full_round3_step4(
-    a: &mut u32,
-    b: &mut u32,
-    c: &mut u32,
-    d: &mut u32,
-    e: &mut u32,
-    w: &mut [u32; 80],
-    t: usize,
+    state_a: &mut u32,
+    state_b: &mut u32,
+    state_c: &mut u32,
+    state_d: &mut u32,
+    state_e: &mut u32,
+    schedule: &mut [u32; 80],
+    round_index: usize,
 ) {
-    w[t] = mix(w, t);
-    w[t + 1] = mix(w, t + 1);
-    w[t + 2] = mix(w, t + 2);
-    w[t + 3] = mix(w, t + 3);
-    round3_step4(a, b, c, d, e, w, t);
+    schedule[round_index] = mix(schedule, round_index);
+    schedule[round_index + 1] = mix(schedule, round_index + 1);
+    schedule[round_index + 2] = mix(schedule, round_index + 2);
+    schedule[round_index + 3] = mix(schedule, round_index + 3);
+    round3_step4(
+        state_a,
+        state_b,
+        state_c,
+        state_d,
+        state_e,
+        schedule,
+        round_index,
+    );
 }
 
 #[inline]
 fn full_round4_step4(
-    a: &mut u32,
-    b: &mut u32,
-    c: &mut u32,
-    d: &mut u32,
-    e: &mut u32,
-    w: &mut [u32; 80],
-    t: usize,
+    state_a: &mut u32,
+    state_b: &mut u32,
+    state_c: &mut u32,
+    state_d: &mut u32,
+    state_e: &mut u32,
+    schedule: &mut [u32; 80],
+    round_index: usize,
 ) {
-    w[t] = mix(w, t);
-    w[t + 1] = mix(w, t + 1);
-    w[t + 2] = mix(w, t + 2);
-    w[t + 3] = mix(w, t + 3);
-    round4_step4(a, b, c, d, e, w, t);
+    schedule[round_index] = mix(schedule, round_index);
+    schedule[round_index + 1] = mix(schedule, round_index + 1);
+    schedule[round_index + 2] = mix(schedule, round_index + 2);
+    schedule[round_index + 3] = mix(schedule, round_index + 3);
+    round4_step4(
+        state_a,
+        state_b,
+        state_c,
+        state_d,
+        state_e,
+        schedule,
+        round_index,
+    );
 }
 
 #[inline]
 fn round1_step_bw4(
-    a: &mut u32,
-    b: &mut u32,
-    c: &mut u32,
-    d: &mut u32,
-    e: &mut u32,
-    m: &[u32; 80],
-    t: usize,
+    state_a: &mut u32,
+    state_b: &mut u32,
+    state_c: &mut u32,
+    state_d: &mut u32,
+    state_e: &mut u32,
+    message_schedule: &[u32; 80],
+    round_index: usize,
 ) {
-    round1_step_bw(*a, b, *c, *d, e, m[t]);
-    round1_step_bw(*b, c, *d, *e, a, m[t - 1]);
-    round1_step_bw(*c, d, *e, *a, b, m[t - 2]);
-    round1_step_bw(*d, e, *a, *b, c, m[t - 3]);
+    round1_step_bw(
+        *state_a,
+        state_b,
+        *state_c,
+        *state_d,
+        state_e,
+        message_schedule[round_index],
+    );
+    round1_step_bw(
+        *state_b,
+        state_c,
+        *state_d,
+        *state_e,
+        state_a,
+        message_schedule[round_index - 1],
+    );
+    round1_step_bw(
+        *state_c,
+        state_d,
+        *state_e,
+        *state_a,
+        state_b,
+        message_schedule[round_index - 2],
+    );
+    round1_step_bw(
+        *state_d,
+        state_e,
+        *state_a,
+        *state_b,
+        state_c,
+        message_schedule[round_index - 3],
+    );
 }
 
 #[inline]
 fn round2_step_bw4(
-    a: &mut u32,
-    b: &mut u32,
-    c: &mut u32,
-    d: &mut u32,
-    e: &mut u32,
-    m: &[u32; 80],
-    t: usize,
+    state_a: &mut u32,
+    state_b: &mut u32,
+    state_c: &mut u32,
+    state_d: &mut u32,
+    state_e: &mut u32,
+    message_schedule: &[u32; 80],
+    round_index: usize,
 ) {
-    round2_step_bw(*a, b, *c, *d, e, m[t]);
-    round2_step_bw(*b, c, *d, *e, a, m[t - 1]);
-    round2_step_bw(*c, d, *e, *a, b, m[t - 2]);
-    round2_step_bw(*d, e, *a, *b, c, m[t - 3]);
+    round2_step_bw(
+        *state_a,
+        state_b,
+        *state_c,
+        *state_d,
+        state_e,
+        message_schedule[round_index],
+    );
+    round2_step_bw(
+        *state_b,
+        state_c,
+        *state_d,
+        *state_e,
+        state_a,
+        message_schedule[round_index - 1],
+    );
+    round2_step_bw(
+        *state_c,
+        state_d,
+        *state_e,
+        *state_a,
+        state_b,
+        message_schedule[round_index - 2],
+    );
+    round2_step_bw(
+        *state_d,
+        state_e,
+        *state_a,
+        *state_b,
+        state_c,
+        message_schedule[round_index - 3],
+    );
 }
 
 #[inline]
 fn round3_step_bw4(
-    a: &mut u32,
-    b: &mut u32,
-    c: &mut u32,
-    d: &mut u32,
-    e: &mut u32,
-    m: &[u32; 80],
-    t: usize,
+    state_a: &mut u32,
+    state_b: &mut u32,
+    state_c: &mut u32,
+    state_d: &mut u32,
+    state_e: &mut u32,
+    message_schedule: &[u32; 80],
+    round_index: usize,
 ) {
-    round3_step_bw(*a, b, *c, *d, e, m[t]);
-    round3_step_bw(*b, c, *d, *e, a, m[t - 1]);
-    round3_step_bw(*c, d, *e, *a, b, m[t - 2]);
-    round3_step_bw(*d, e, *a, *b, c, m[t - 3]);
+    round3_step_bw(
+        *state_a,
+        state_b,
+        *state_c,
+        *state_d,
+        state_e,
+        message_schedule[round_index],
+    );
+    round3_step_bw(
+        *state_b,
+        state_c,
+        *state_d,
+        *state_e,
+        state_a,
+        message_schedule[round_index - 1],
+    );
+    round3_step_bw(
+        *state_c,
+        state_d,
+        *state_e,
+        *state_a,
+        state_b,
+        message_schedule[round_index - 2],
+    );
+    round3_step_bw(
+        *state_d,
+        state_e,
+        *state_a,
+        *state_b,
+        state_c,
+        message_schedule[round_index - 3],
+    );
 }
 
 #[inline]
 fn round4_step_bw4(
-    a: &mut u32,
-    b: &mut u32,
-    c: &mut u32,
-    d: &mut u32,
-    e: &mut u32,
-    m: &[u32; 80],
-    t: usize,
+    state_a: &mut u32,
+    state_b: &mut u32,
+    state_c: &mut u32,
+    state_d: &mut u32,
+    state_e: &mut u32,
+    message_schedule: &[u32; 80],
+    round_index: usize,
 ) {
-    round4_step_bw(*a, b, *c, *d, e, m[t]);
-    round4_step_bw(*b, c, *d, *e, a, m[t - 1]);
-    round4_step_bw(*c, d, *e, *a, b, m[t - 2]);
-    round4_step_bw(*d, e, *a, *b, c, m[t - 3]);
+    round4_step_bw(
+        *state_a,
+        state_b,
+        *state_c,
+        *state_d,
+        state_e,
+        message_schedule[round_index],
+    );
+    round4_step_bw(
+        *state_b,
+        state_c,
+        *state_d,
+        *state_e,
+        state_a,
+        message_schedule[round_index - 1],
+    );
+    round4_step_bw(
+        *state_c,
+        state_d,
+        *state_e,
+        *state_a,
+        state_b,
+        message_schedule[round_index - 2],
+    );
+    round4_step_bw(
+        *state_d,
+        state_e,
+        *state_a,
+        *state_b,
+        state_c,
+        message_schedule[round_index - 3],
+    );
 }
 
 fn add_assign(left: &mut [u32; 5], right: [u32; 5]) {
@@ -448,84 +666,464 @@ fn add_assign(left: &mut [u32; 5], right: [u32; 5]) {
     left[4] = left[4].wrapping_add(right[4]);
 }
 
-fn compression_w(ihv: &mut [u32; 5], w: &[u32; 80]) {
-    let [mut a, mut b, mut c, mut d, mut e] = *ihv;
+fn compression_w(ihv: &mut [u32; 5], schedule: &[u32; 80]) {
+    let [
+        mut state_a,
+        mut state_b,
+        mut state_c,
+        mut state_d,
+        mut state_e,
+    ] = *ihv;
 
-    round1_step4(&mut a, &mut b, &mut c, &mut d, &mut e, w, 0);
-    round1_step4(&mut b, &mut c, &mut d, &mut e, &mut a, w, 4);
-    round1_step4(&mut c, &mut d, &mut e, &mut a, &mut b, w, 8);
-    round1_step4(&mut d, &mut e, &mut a, &mut b, &mut c, w, 12);
-    round1_step4(&mut e, &mut a, &mut b, &mut c, &mut d, w, 16);
+    round1_step4(
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        schedule,
+        0,
+    );
+    round1_step4(
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        schedule,
+        4,
+    );
+    round1_step4(
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        schedule,
+        8,
+    );
+    round1_step4(
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        schedule,
+        12,
+    );
+    round1_step4(
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        schedule,
+        16,
+    );
 
-    round2_step4(&mut a, &mut b, &mut c, &mut d, &mut e, w, 20);
-    round2_step4(&mut b, &mut c, &mut d, &mut e, &mut a, w, 24);
-    round2_step4(&mut c, &mut d, &mut e, &mut a, &mut b, w, 28);
-    round2_step4(&mut d, &mut e, &mut a, &mut b, &mut c, w, 32);
-    round2_step4(&mut e, &mut a, &mut b, &mut c, &mut d, w, 36);
+    round2_step4(
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        schedule,
+        20,
+    );
+    round2_step4(
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        schedule,
+        24,
+    );
+    round2_step4(
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        schedule,
+        28,
+    );
+    round2_step4(
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        schedule,
+        32,
+    );
+    round2_step4(
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        schedule,
+        36,
+    );
 
-    round3_step4(&mut a, &mut b, &mut c, &mut d, &mut e, w, 40);
-    round3_step4(&mut b, &mut c, &mut d, &mut e, &mut a, w, 44);
-    round3_step4(&mut c, &mut d, &mut e, &mut a, &mut b, w, 48);
-    round3_step4(&mut d, &mut e, &mut a, &mut b, &mut c, w, 52);
-    round3_step4(&mut e, &mut a, &mut b, &mut c, &mut d, w, 56);
+    round3_step4(
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        schedule,
+        40,
+    );
+    round3_step4(
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        schedule,
+        44,
+    );
+    round3_step4(
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        schedule,
+        48,
+    );
+    round3_step4(
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        schedule,
+        52,
+    );
+    round3_step4(
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        schedule,
+        56,
+    );
 
-    round4_step4(&mut a, &mut b, &mut c, &mut d, &mut e, w, 60);
-    round4_step4(&mut b, &mut c, &mut d, &mut e, &mut a, w, 64);
-    round4_step4(&mut c, &mut d, &mut e, &mut a, &mut b, w, 68);
-    round4_step4(&mut d, &mut e, &mut a, &mut b, &mut c, w, 72);
-    round4_step4(&mut e, &mut a, &mut b, &mut c, &mut d, w, 76);
+    round4_step4(
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        schedule,
+        60,
+    );
+    round4_step4(
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        schedule,
+        64,
+    );
+    round4_step4(
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        schedule,
+        68,
+    );
+    round4_step4(
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        schedule,
+        72,
+    );
+    round4_step4(
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        schedule,
+        76,
+    );
 
-    add_assign(ihv, [a, b, c, d, e]);
+    add_assign(ihv, [state_a, state_b, state_c, state_d, state_e]);
 }
 
 // Runs standard 80-round SHA-1 compression while expanding `w` in place and
 // returning the intermediate states at rounds 58 and 65, which are the two
 // pivot steps used by all 32 disturbance vectors in `ubc_check::SHA1_DVS`.
-fn compression_states(ihv: &mut [u32; 5], w: &mut [u32; 80]) -> ([u32; 5], [u32; 5]) {
-    let [mut a, mut b, mut c, mut d, mut e] = *ihv;
+fn compression_states(ihv: &mut [u32; 5], schedule: &mut [u32; 80]) -> ([u32; 5], [u32; 5]) {
+    let [
+        mut state_a,
+        mut state_b,
+        mut state_c,
+        mut state_d,
+        mut state_e,
+    ] = *ihv;
 
-    round1_step4(&mut a, &mut b, &mut c, &mut d, &mut e, w, 0);
-    round1_step4(&mut b, &mut c, &mut d, &mut e, &mut a, w, 4);
-    round1_step4(&mut c, &mut d, &mut e, &mut a, &mut b, w, 8);
-    round1_step4(&mut d, &mut e, &mut a, &mut b, &mut c, w, 12);
+    round1_step4(
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        schedule,
+        0,
+    );
+    round1_step4(
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        schedule,
+        4,
+    );
+    round1_step4(
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        schedule,
+        8,
+    );
+    round1_step4(
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        schedule,
+        12,
+    );
 
-    full_round1_step_expand4(&mut e, &mut a, &mut b, &mut c, &mut d, w, 16);
+    full_round1_step_expand4(
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        schedule,
+        16,
+    );
 
-    full_round2_step4(&mut a, &mut b, &mut c, &mut d, &mut e, w, 20);
-    full_round2_step4(&mut b, &mut c, &mut d, &mut e, &mut a, w, 24);
-    full_round2_step4(&mut c, &mut d, &mut e, &mut a, &mut b, w, 28);
-    full_round2_step4(&mut d, &mut e, &mut a, &mut b, &mut c, w, 32);
-    full_round2_step4(&mut e, &mut a, &mut b, &mut c, &mut d, w, 36);
+    full_round2_step4(
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        schedule,
+        20,
+    );
+    full_round2_step4(
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        schedule,
+        24,
+    );
+    full_round2_step4(
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        schedule,
+        28,
+    );
+    full_round2_step4(
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        schedule,
+        32,
+    );
+    full_round2_step4(
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        schedule,
+        36,
+    );
 
-    full_round3_step4(&mut a, &mut b, &mut c, &mut d, &mut e, w, 40);
-    full_round3_step4(&mut b, &mut c, &mut d, &mut e, &mut a, w, 44);
-    full_round3_step4(&mut c, &mut d, &mut e, &mut a, &mut b, w, 48);
-    full_round3_step4(&mut d, &mut e, &mut a, &mut b, &mut c, w, 52);
+    full_round3_step4(
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        schedule,
+        40,
+    );
+    full_round3_step4(
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        schedule,
+        44,
+    );
+    full_round3_step4(
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        schedule,
+        48,
+    );
+    full_round3_step4(
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        schedule,
+        52,
+    );
 
-    full_round3_step(e, &mut a, b, c, &mut d, w, 56);
-    full_round3_step(d, &mut e, a, b, &mut c, w, 57);
+    full_round3_step(
+        state_e,
+        &mut state_a,
+        state_b,
+        state_c,
+        &mut state_d,
+        schedule,
+        56,
+    );
+    full_round3_step(
+        state_d,
+        &mut state_e,
+        state_a,
+        state_b,
+        &mut state_c,
+        schedule,
+        57,
+    );
 
     // Store state58
-    let state_58 = [a, b, c, d, e];
+    let state_58 = [state_a, state_b, state_c, state_d, state_e];
 
-    full_round3_step(c, &mut d, e, a, &mut b, w, 58);
-    full_round3_step(b, &mut c, d, e, &mut a, w, 59);
+    full_round3_step(
+        state_c,
+        &mut state_d,
+        state_e,
+        state_a,
+        &mut state_b,
+        schedule,
+        58,
+    );
+    full_round3_step(
+        state_b,
+        &mut state_c,
+        state_d,
+        state_e,
+        &mut state_a,
+        schedule,
+        59,
+    );
 
-    full_round4_step4(&mut a, &mut b, &mut c, &mut d, &mut e, w, 60);
-    full_round4_step(b, &mut c, d, e, &mut a, w, 64);
+    full_round4_step4(
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        schedule,
+        60,
+    );
+    full_round4_step(
+        state_b,
+        &mut state_c,
+        state_d,
+        state_e,
+        &mut state_a,
+        schedule,
+        64,
+    );
 
     // Store state65
-    let state_65 = [a, b, c, d, e];
+    let state_65 = [state_a, state_b, state_c, state_d, state_e];
 
-    full_round4_step(a, &mut b, c, d, &mut e, w, 65);
-    full_round4_step(e, &mut a, b, c, &mut d, w, 66);
-    full_round4_step(d, &mut e, a, b, &mut c, w, 67);
+    full_round4_step(
+        state_a,
+        &mut state_b,
+        state_c,
+        state_d,
+        &mut state_e,
+        schedule,
+        65,
+    );
+    full_round4_step(
+        state_e,
+        &mut state_a,
+        state_b,
+        state_c,
+        &mut state_d,
+        schedule,
+        66,
+    );
+    full_round4_step(
+        state_d,
+        &mut state_e,
+        state_a,
+        state_b,
+        &mut state_c,
+        schedule,
+        67,
+    );
 
-    full_round4_step4(&mut c, &mut d, &mut e, &mut a, &mut b, w, 68);
-    full_round4_step4(&mut d, &mut e, &mut a, &mut b, &mut c, w, 72);
-    full_round4_step4(&mut e, &mut a, &mut b, &mut c, &mut d, w, 76);
+    full_round4_step4(
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        schedule,
+        68,
+    );
+    full_round4_step4(
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        schedule,
+        72,
+    );
+    full_round4_step4(
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        schedule,
+        76,
+    );
 
-    add_assign(ihv, [a, b, c, d, e]);
+    add_assign(ihv, [state_a, state_b, state_c, state_d, state_e]);
     (state_58, state_65)
 }
 
@@ -538,45 +1136,231 @@ fn recompress_fast_58(
     me2: &[u32; 80],
     state: &[u32; 5],
 ) {
-    let [mut a, mut b, mut c, mut d, mut e] = *state;
+    let [
+        mut state_a,
+        mut state_b,
+        mut state_c,
+        mut state_d,
+        mut state_e,
+    ] = *state;
 
-    round3_step_bw(d, &mut e, a, b, &mut c, me2[57]);
-    round3_step_bw(e, &mut a, b, c, &mut d, me2[56]);
+    round3_step_bw(
+        state_d,
+        &mut state_e,
+        state_a,
+        state_b,
+        &mut state_c,
+        me2[57],
+    );
+    round3_step_bw(
+        state_e,
+        &mut state_a,
+        state_b,
+        state_c,
+        &mut state_d,
+        me2[56],
+    );
 
-    round3_step_bw4(&mut a, &mut b, &mut c, &mut d, &mut e, me2, 55);
-    round3_step_bw4(&mut e, &mut a, &mut b, &mut c, &mut d, me2, 51);
-    round3_step_bw4(&mut d, &mut e, &mut a, &mut b, &mut c, me2, 47);
-    round3_step_bw4(&mut c, &mut d, &mut e, &mut a, &mut b, me2, 43);
+    round3_step_bw4(
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        me2,
+        55,
+    );
+    round3_step_bw4(
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        me2,
+        51,
+    );
+    round3_step_bw4(
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        me2,
+        47,
+    );
+    round3_step_bw4(
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        me2,
+        43,
+    );
 
-    round2_step_bw4(&mut b, &mut c, &mut d, &mut e, &mut a, me2, 39);
-    round2_step_bw4(&mut a, &mut b, &mut c, &mut d, &mut e, me2, 35);
-    round2_step_bw4(&mut e, &mut a, &mut b, &mut c, &mut d, me2, 31);
-    round2_step_bw4(&mut d, &mut e, &mut a, &mut b, &mut c, me2, 27);
-    round2_step_bw4(&mut c, &mut d, &mut e, &mut a, &mut b, me2, 23);
+    round2_step_bw4(
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        me2,
+        39,
+    );
+    round2_step_bw4(
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        me2,
+        35,
+    );
+    round2_step_bw4(
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        me2,
+        31,
+    );
+    round2_step_bw4(
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        me2,
+        27,
+    );
+    round2_step_bw4(
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        me2,
+        23,
+    );
 
-    round1_step_bw4(&mut b, &mut c, &mut d, &mut e, &mut a, me2, 19);
-    round1_step_bw4(&mut a, &mut b, &mut c, &mut d, &mut e, me2, 15);
-    round1_step_bw4(&mut e, &mut a, &mut b, &mut c, &mut d, me2, 11);
-    round1_step_bw4(&mut d, &mut e, &mut a, &mut b, &mut c, me2, 7);
-    round1_step_bw4(&mut c, &mut d, &mut e, &mut a, &mut b, me2, 3);
+    round1_step_bw4(
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        me2,
+        19,
+    );
+    round1_step_bw4(
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        me2,
+        15,
+    );
+    round1_step_bw4(
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        me2,
+        11,
+    );
+    round1_step_bw4(
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        me2,
+        7,
+    );
+    round1_step_bw4(
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        me2,
+        3,
+    );
 
-    *ihvin = [a, b, c, d, e];
-    [a, b, c, d, e] = *state;
+    *ihvin = [state_a, state_b, state_c, state_d, state_e];
+    [state_a, state_b, state_c, state_d, state_e] = *state;
 
-    round3_step(c, &mut d, e, a, &mut b, me2[58]);
-    round3_step(b, &mut c, d, e, &mut a, me2[59]);
+    round3_step(
+        state_c,
+        &mut state_d,
+        state_e,
+        state_a,
+        &mut state_b,
+        me2[58],
+    );
+    round3_step(
+        state_b,
+        &mut state_c,
+        state_d,
+        state_e,
+        &mut state_a,
+        me2[59],
+    );
 
-    round4_step4(&mut a, &mut b, &mut c, &mut d, &mut e, me2, 60);
-    round4_step4(&mut b, &mut c, &mut d, &mut e, &mut a, me2, 64);
-    round4_step4(&mut c, &mut d, &mut e, &mut a, &mut b, me2, 68);
-    round4_step4(&mut d, &mut e, &mut a, &mut b, &mut c, me2, 72);
-    round4_step4(&mut e, &mut a, &mut b, &mut c, &mut d, me2, 76);
+    round4_step4(
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        me2,
+        60,
+    );
+    round4_step4(
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        me2,
+        64,
+    );
+    round4_step4(
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        me2,
+        68,
+    );
+    round4_step4(
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        me2,
+        72,
+    );
+    round4_step4(
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        me2,
+        76,
+    );
 
-    ihvout[0] = ihvin[0].wrapping_add(a);
-    ihvout[1] = ihvin[1].wrapping_add(b);
-    ihvout[2] = ihvin[2].wrapping_add(c);
-    ihvout[3] = ihvin[3].wrapping_add(d);
-    ihvout[4] = ihvin[4].wrapping_add(e);
+    ihvout[0] = ihvin[0].wrapping_add(state_a);
+    ihvout[1] = ihvin[1].wrapping_add(state_b);
+    ihvout[2] = ihvin[2].wrapping_add(state_c);
+    ihvout[3] = ihvin[3].wrapping_add(state_d);
+    ihvout[4] = ihvin[4].wrapping_add(state_e);
 }
 
 // Same backward/forward recompression pivot as `recompress_fast_58`, starting
@@ -587,45 +1371,231 @@ fn recompress_fast_65(
     me2: &[u32; 80],
     state: &[u32; 5],
 ) {
-    let [mut a, mut b, mut c, mut d, mut e] = *state;
+    let [
+        mut state_a,
+        mut state_b,
+        mut state_c,
+        mut state_d,
+        mut state_e,
+    ] = *state;
 
-    round4_step_bw(b, &mut c, d, e, &mut a, me2[64]);
-    round4_step_bw4(&mut c, &mut d, &mut e, &mut a, &mut b, me2, 63);
+    round4_step_bw(
+        state_b,
+        &mut state_c,
+        state_d,
+        state_e,
+        &mut state_a,
+        me2[64],
+    );
+    round4_step_bw4(
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        me2,
+        63,
+    );
 
-    round3_step_bw4(&mut b, &mut c, &mut d, &mut e, &mut a, me2, 59);
-    round3_step_bw4(&mut a, &mut b, &mut c, &mut d, &mut e, me2, 55);
-    round3_step_bw4(&mut e, &mut a, &mut b, &mut c, &mut d, me2, 51);
-    round3_step_bw4(&mut d, &mut e, &mut a, &mut b, &mut c, me2, 47);
-    round3_step_bw4(&mut c, &mut d, &mut e, &mut a, &mut b, me2, 43);
+    round3_step_bw4(
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        me2,
+        59,
+    );
+    round3_step_bw4(
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        me2,
+        55,
+    );
+    round3_step_bw4(
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        me2,
+        51,
+    );
+    round3_step_bw4(
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        me2,
+        47,
+    );
+    round3_step_bw4(
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        me2,
+        43,
+    );
 
-    round2_step_bw4(&mut b, &mut c, &mut d, &mut e, &mut a, me2, 39);
-    round2_step_bw4(&mut a, &mut b, &mut c, &mut d, &mut e, me2, 35);
-    round2_step_bw4(&mut e, &mut a, &mut b, &mut c, &mut d, me2, 31);
-    round2_step_bw4(&mut d, &mut e, &mut a, &mut b, &mut c, me2, 27);
-    round2_step_bw4(&mut c, &mut d, &mut e, &mut a, &mut b, me2, 23);
+    round2_step_bw4(
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        me2,
+        39,
+    );
+    round2_step_bw4(
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        me2,
+        35,
+    );
+    round2_step_bw4(
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        me2,
+        31,
+    );
+    round2_step_bw4(
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        me2,
+        27,
+    );
+    round2_step_bw4(
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        me2,
+        23,
+    );
 
-    round1_step_bw4(&mut b, &mut c, &mut d, &mut e, &mut a, me2, 19);
-    round1_step_bw4(&mut a, &mut b, &mut c, &mut d, &mut e, me2, 15);
-    round1_step_bw4(&mut e, &mut a, &mut b, &mut c, &mut d, me2, 11);
-    round1_step_bw4(&mut d, &mut e, &mut a, &mut b, &mut c, me2, 7);
-    round1_step_bw4(&mut c, &mut d, &mut e, &mut a, &mut b, me2, 3);
+    round1_step_bw4(
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        me2,
+        19,
+    );
+    round1_step_bw4(
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        me2,
+        15,
+    );
+    round1_step_bw4(
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        me2,
+        11,
+    );
+    round1_step_bw4(
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        me2,
+        7,
+    );
+    round1_step_bw4(
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        me2,
+        3,
+    );
 
-    *ihvin = [a, b, c, d, e];
-    [a, b, c, d, e] = *state;
+    *ihvin = [state_a, state_b, state_c, state_d, state_e];
+    [state_a, state_b, state_c, state_d, state_e] = *state;
 
-    round4_step(a, &mut b, c, d, &mut e, me2[65]);
-    round4_step(e, &mut a, b, c, &mut d, me2[66]);
-    round4_step(d, &mut e, a, b, &mut c, me2[67]);
+    round4_step(
+        state_a,
+        &mut state_b,
+        state_c,
+        state_d,
+        &mut state_e,
+        me2[65],
+    );
+    round4_step(
+        state_e,
+        &mut state_a,
+        state_b,
+        state_c,
+        &mut state_d,
+        me2[66],
+    );
+    round4_step(
+        state_d,
+        &mut state_e,
+        state_a,
+        state_b,
+        &mut state_c,
+        me2[67],
+    );
 
-    round4_step4(&mut c, &mut d, &mut e, &mut a, &mut b, me2, 68);
-    round4_step4(&mut d, &mut e, &mut a, &mut b, &mut c, me2, 72);
-    round4_step4(&mut e, &mut a, &mut b, &mut c, &mut d, me2, 76);
+    round4_step4(
+        &mut state_c,
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        me2,
+        68,
+    );
+    round4_step4(
+        &mut state_d,
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        me2,
+        72,
+    );
+    round4_step4(
+        &mut state_e,
+        &mut state_a,
+        &mut state_b,
+        &mut state_c,
+        &mut state_d,
+        me2,
+        76,
+    );
 
-    ihvout[0] = ihvin[0].wrapping_add(a);
-    ihvout[1] = ihvin[1].wrapping_add(b);
-    ihvout[2] = ihvin[2].wrapping_add(c);
-    ihvout[3] = ihvin[3].wrapping_add(d);
-    ihvout[4] = ihvin[4].wrapping_add(e);
+    ihvout[0] = ihvin[0].wrapping_add(state_a);
+    ihvout[1] = ihvin[1].wrapping_add(state_b);
+    ihvout[2] = ihvin[2].wrapping_add(state_c);
+    ihvout[3] = ihvin[3].wrapping_add(state_d);
+    ihvout[4] = ihvin[4].wrapping_add(state_e);
 }
 
 fn recompression_step(
@@ -646,8 +1616,12 @@ fn recompression_step(
 }
 
 #[inline(always)]
-fn xor(a: &[u32; 5], b: &[u32; 5]) -> u32 {
-    a[0] ^ b[0] | a[1] ^ b[1] | a[2] ^ b[2] | a[3] ^ b[3] | a[4] ^ b[4]
+fn xor(left: &[u32; 5], right: &[u32; 5]) -> u32 {
+    left[0] ^ right[0]
+        | left[1] ^ right[1]
+        | left[2] ^ right[2]
+        | left[3] ^ right[3]
+        | left[4] ^ right[4]
 }
 
 // Kept out-of-line because `ubc_check` filters out almost all benign blocks.

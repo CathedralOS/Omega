@@ -46,16 +46,16 @@ impl ParkSites {
                 .interfaces
                 .boundary_machines
                 .iter()
-                .filter(|b| {
-                    b.declaration.as_ref().is_some_and(|d| {
-                        d.execution
+                .filter(|boundary| {
+                    boundary.declaration.as_ref().is_some_and(|declaration| {
+                        declaration.execution
                             == CheckedBoundaryExecution::OwnedActivation(ActivationOperation::Park)
                     })
                 })
-                .map(|b| {
+                .map(|boundary| {
                     (
-                        b.id,
-                        terminal_semantics::calls::owned_activation::park_shape(module, b),
+                        boundary.id,
+                        terminal_semantics::calls::owned_activation::park_shape(module, boundary),
                     )
                 })
                 .collect();

@@ -167,10 +167,10 @@ pub(crate) const NO_DEFINITION_ANCHOR: u32 = u32::MAX;
 
 #[inline]
 pub(crate) fn encode_definition_anchor(anchor: Option<usize>) -> Result<u32, RuntimeSpillError> {
-    let Some(idx) = anchor else {
+    let Some(inst_index) = anchor else {
         return Ok(NO_DEFINITION_ANCHOR);
     };
-    u32::try_from(idx)
+    u32::try_from(inst_index)
         .ok()
         .filter(|&slot| slot != NO_DEFINITION_ANCHOR)
         .ok_or(RuntimeSpillError::IdentityOverflow)
@@ -721,14 +721,14 @@ fn retain_immediate_post_def_uses(
     let mut retained_indices: Vec<usize> = Vec::new();
 
     let collect_retainable_ops = |block_index: usize,
-                                  idx: usize,
+                                  inst_index: usize,
                                   def_is_fixed: bool,
                                   added: &RetainedUseSet,
                                   ops: &mut Vec<u16>|
      -> Option<SelectedInstructionId> {
         ops.clear();
         let block = &function.blocks[block_index];
-        let inst = block.instructions.get(idx)?;
+        let inst = block.instructions.get(inst_index)?;
         if self_pass_edges.iter().any(|edge| {
             edge.block_index == block_index && edge.removed_instructions.contains(&inst.id)
         }) {
@@ -748,38 +748,38 @@ fn retain_immediate_post_def_uses(
             && (inst
                 .operands
                 .iter()
-                .any(|o| o.fixed_view.is_some() || o.early_clobber)
+                .any(|operand| operand.fixed_view.is_some() || operand.early_clobber)
                 || span_closes
                     .block_slice(block_index)
-                    .binary_search(&idx)
+                    .binary_search(&inst_index)
                     .is_ok())
         {
             return None;
         }
         let block_dedicated_ties = dedicated_tie_uses.block_slice(block_index);
-        for op in &inst.operands {
-            if op.virtual_register != register {
+        for operand in &inst.operands {
+            if operand.virtual_register != register {
                 continue;
             }
-            if op.access != RegisterOperandAccess::Use
-                || op.fixed_view.is_some()
-                || op.tied_to.is_some()
-                || op.early_clobber
+            if operand.access != RegisterOperandAccess::Use
+                || operand.fixed_view.is_some()
+                || operand.tied_to.is_some()
+                || operand.early_clobber
                 || block_dedicated_ties
-                    .binary_search(&(idx, op.operand))
+                    .binary_search(&(inst_index, operand.operand))
                     .is_ok()
                 || existing_retained
-                    .binary_search(&(inst.id, op.operand))
+                    .binary_search(&(inst.id, operand.operand))
                     .is_ok()
-                || added.contains((inst.id, op.operand))
+                || added.contains((inst.id, operand.operand))
                 || inst
                     .operands
                     .iter()
-                    .any(|other| other.tied_to == Some(op.operand))
+                    .any(|other| other.tied_to == Some(operand.operand))
             {
                 return None;
             }
-            ops.push(op.operand);
+            ops.push(operand.operand);
         }
         if ops.is_empty() {
             return None;
@@ -801,16 +801,16 @@ fn retain_immediate_post_def_uses(
                 let def_inst = &block.instructions[def_idx];
                 let mut def_op = None;
                 let mut invalid_def = false;
-                for op in &def_inst.operands {
-                    if op.virtual_register == register {
-                        if op.access != RegisterOperandAccess::Def
-                            || op.tied_to.is_some()
-                            || op.early_clobber
+                for operand in &def_inst.operands {
+                    if operand.virtual_register == register {
+                        if operand.access != RegisterOperandAccess::Def
+                            || operand.tied_to.is_some()
+                            || operand.early_clobber
                         {
                             invalid_def = true;
                             break;
                         }
-                        def_op = Some(op);
+                        def_op = Some(operand);
                     }
                 }
                 let Some(def_op) = def_op else {
@@ -839,17 +839,21 @@ fn retain_immediate_post_def_uses(
         }
         retained_indices.clear();
         retained_indices.push(use_idx);
-        for &op in &ops_buf {
-            added_retained.insert((first_id, op));
+        for &operand_index in &ops_buf {
+            added_retained.insert((first_id, operand_index));
             remaining_reloaded -= 1;
         }
 
         if !def_is_fixed && shared_reload[block_index] {
             let closes = span_closes.block_slice(block_index);
             let positions = &use_positions[block_index];
-            let mut close_cursor = closes.partition_point(|&c| c < use_idx);
-            let mut pinned_cursor = positions.pinned.partition_point(|&p| p <= use_idx);
-            let mut dedicated_cursor = positions.dedicated.partition_point(|&p| p <= use_idx);
+            let mut close_cursor = closes.partition_point(|&close_idx| close_idx < use_idx);
+            let mut pinned_cursor = positions
+                .pinned
+                .partition_point(|&pinned_idx| pinned_idx <= use_idx);
+            let mut dedicated_cursor = positions
+                .dedicated
+                .partition_point(|&dedicated_idx| dedicated_idx <= use_idx);
             let mut prev_idx = use_idx;
             for &next_idx in &positions.unpinned {
                 if next_idx <= prev_idx {
@@ -884,8 +888,8 @@ fn retain_immediate_post_def_uses(
                     break;
                 }
                 retained_indices.push(next_idx);
-                for &op in &ops_buf {
-                    added_retained.insert((next_id, op));
+                for &operand_index in &ops_buf {
+                    added_retained.insert((next_id, operand_index));
                     remaining_reloaded -= 1;
                 }
                 prev_idx = next_idx;
@@ -998,22 +1002,32 @@ fn mix_retained_use_key((instruction, operand): (SelectedInstructionId, u16)) ->
     state ^ (state >> 31)
 }
 
-/// Advances `cursor` over ascending `sorted` to check whether any element lies in `[lo, hi)`.
+/// Advances `cursor` over ascending `sorted` to check whether any element lies in `[lower, upper)`.
 #[inline]
-fn advance_any_in_half_open(sorted: &[usize], cursor: &mut usize, lo: usize, hi: usize) -> bool {
-    while *cursor < sorted.len() && sorted[*cursor] < lo {
+fn advance_any_in_half_open(
+    sorted: &[usize],
+    cursor: &mut usize,
+    lower: usize,
+    upper: usize,
+) -> bool {
+    while *cursor < sorted.len() && sorted[*cursor] < lower {
         *cursor += 1;
     }
-    sorted.get(*cursor).is_some_and(|&v| v < hi)
+    sorted.get(*cursor).is_some_and(|&entry| entry < upper)
 }
 
-/// Advances `cursor` over ascending `sorted` to check whether any element lies in `(lo, hi]`.
+/// Advances `cursor` over ascending `sorted` to check whether any element lies in `(lower, upper]`.
 #[inline]
-fn advance_any_in_open_closed(sorted: &[usize], cursor: &mut usize, lo: usize, hi: usize) -> bool {
-    while *cursor < sorted.len() && sorted[*cursor] <= lo {
+fn advance_any_in_open_closed(
+    sorted: &[usize],
+    cursor: &mut usize,
+    lower: usize,
+    upper: usize,
+) -> bool {
+    while *cursor < sorted.len() && sorted[*cursor] <= lower {
         *cursor += 1;
     }
-    sorted.get(*cursor).is_some_and(|&v| v <= hi)
+    sorted.get(*cursor).is_some_and(|&entry| entry <= upper)
 }
 
 /// Removes all elements of ascending `excluded` from ascending `values` in O(N + M) time.
@@ -1022,11 +1036,11 @@ fn retain_sorted_excluding(values: &mut Vec<usize>, excluded: &[usize]) {
         return;
     }
     let mut cursor = 0;
-    values.retain(|&val| {
-        while cursor < excluded.len() && excluded[cursor] < val {
+    values.retain(|&value| {
+        while cursor < excluded.len() && excluded[cursor] < value {
             cursor += 1;
         }
-        excluded.get(cursor) != Some(&val)
+        excluded.get(cursor) != Some(&value)
     });
 }
 

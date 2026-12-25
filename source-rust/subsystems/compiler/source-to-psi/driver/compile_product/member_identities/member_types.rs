@@ -615,7 +615,7 @@ impl Encoder<'_> {
                                     let ordinal = self.region_ordinal(lt.as_str(&program.ast));
                                     parts.push(schema_region(ordinal));
                                 }
-                                for (idx, (param, &arg_handle)) in
+                                for (arg_index, (param, &arg_handle)) in
                                     data_params.iter().zip(arg_handles).enumerate()
                                 {
                                     let encoded = match param.kind {
@@ -625,7 +625,7 @@ impl Encoder<'_> {
                                         TypeParameterKind::Const { .. }
                                         | TypeParameterKind::Value { .. } => {
                                             let arg_id = carrier_args
-                                                .and_then(|slice| slice.get(idx))
+                                                .and_then(|slice| slice.get(arg_index))
                                                 .copied()
                                                 .and_then(TypeId::new)
                                                 .ok_or("member type lost a const argument")?;

@@ -63,7 +63,7 @@ impl<'a> PlanDigestIndex<'a> {
         let mut digests: Vec<([u8; 32], usize)> = plans
             .iter()
             .enumerate()
-            .map(|(idx, plan)| (*plan.identity_digest().as_bytes(), idx))
+            .map(|(plan_index, plan)| (*plan.identity_digest().as_bytes(), plan_index))
             .collect();
         if !digests.is_sorted_by_key(|(digest, _)| *digest) {
             // Stable sort preserves first-match semantics if equal digests ever appear.
@@ -80,11 +80,11 @@ impl<'a> PlanDigestIndex<'a> {
             Self::Linear(plans) => plans.iter().find(|plan| plan.identity_digest() == target),
             Self::Sorted { plans, digests } => {
                 let target_bytes = *target.as_bytes();
-                let pos = digests.partition_point(|(digest, _)| *digest < target_bytes);
+                let digest_position = digests.partition_point(|(digest, _)| *digest < target_bytes);
                 digests
-                    .get(pos)
+                    .get(digest_position)
                     .filter(|(digest, _)| *digest == target_bytes)
-                    .map(|&(_, idx)| &plans[idx])
+                    .map(|&(_, plan_index)| &plans[plan_index])
             }
         }
     }
@@ -188,7 +188,7 @@ pub(crate) struct Emission<'request> {
 fn slot_index_lookup(slot_index: &[([u8; 32], usize)], slot: &[u8; 32]) -> Result<usize, usize> {
     slot_index
         .binary_search_by(|(existing, _)| existing.cmp(slot))
-        .map(|pos| slot_index[pos].1)
+        .map(|slot_position| slot_index[slot_position].1)
 }
 
 impl Emission<'_> {
@@ -199,7 +199,7 @@ impl Emission<'_> {
         originals: Option<Box<published_object_verification::RetainedPhysicalInputs>>,
     ) -> Result<(), Vec<Diagnostic>> {
         let slot = *product.locator().slot_commitment();
-        let insert_pos = match slot_index_lookup(&self.slot_index, &slot) {
+        let insert_position = match slot_index_lookup(&self.slot_index, &slot) {
             Ok(previous_idx) => {
                 let other = &self.products[previous_idx];
                 if other.locator() != product.locator()
@@ -212,7 +212,7 @@ impl Emission<'_> {
                 }
                 None
             }
-            Err(pos) => Some(pos),
+            Err(missing_position) => Some(missing_position),
         };
         if let Some(originals) = originals {
             self.originals.push((slot, originals));
@@ -220,8 +220,8 @@ impl Emission<'_> {
         let product_idx = self.products.len();
         self.products.push(Arc::clone(product));
         self.exclusion_receipts.push(Arc::clone(receipt));
-        if let Some(pos) = insert_pos {
-            self.slot_index.insert(pos, (slot, product_idx));
+        if let Some(insert_position) = insert_position {
+            self.slot_index.insert(insert_position, (slot, product_idx));
         }
         Ok(())
     }

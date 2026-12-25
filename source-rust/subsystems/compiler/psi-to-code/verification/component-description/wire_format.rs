@@ -35,16 +35,16 @@ fn read_identity(
         .map_err(|_| DescriptionDecodeRejection::IdentityInvalid("not utf-8"))
 }
 
-fn for_each_sorted<T: Ord>(items: &[T], mut f: impl FnMut(&T)) {
+fn for_each_sorted<T: Ord>(items: &[T], mut visit: impl FnMut(&T)) {
     if items.is_sorted() {
         for item in items {
-            f(item);
+            visit(item);
         }
     } else {
         let mut refs: Vec<&T> = items.iter().collect();
         refs.sort_unstable();
         for item in refs {
-            f(item);
+            visit(item);
         }
     }
 }

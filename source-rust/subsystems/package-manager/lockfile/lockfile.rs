@@ -74,10 +74,10 @@ impl PackageLockTarget {
             }
             for package in source.packages() {
                 for purpose in DependencyPurpose::ALL {
-                    if let Some(pos) =
+                    if let Some(position) =
                         find_sorted_by_key(&indexed, &(package.key(), purpose), |&(key, _)| key)
                     {
-                        let review = &review_list[indexed[pos].1];
+                        let review = &review_list[indexed[position].1];
                         occurrences.push(PackagePolicyOccurrence::from_review(
                             review,
                             compiler_identity,

@@ -801,14 +801,14 @@ fn verify_accepted_site_facts(
         }
         let valid = match (site.owner, site.subject, site.validity_scope) {
             (
-                SealedSiteOwner::Operation(op),
+                SealedSiteOwner::Operation(operation),
                 FactSubjectIdentity::OperationSite {
                     block_id,
                     operation_id,
                 },
                 FactValidityScope::PostOperation(scope),
             ) => {
-                op.get() == operation_id
+                operation.get() == operation_id
                     && scope == operation_id
                     && semantic_vocabulary::BlockId::new(block_id)
                         .and_then(|id| {
@@ -818,7 +818,7 @@ fn verify_accepted_site_facts(
                                 .machine(site.machine)?
                                 .block(&id)
                         })
-                        .is_some_and(|block| block_contains_operation(&block.operations, op))
+                        .is_some_and(|block| block_contains_operation(&block.operations, operation))
             }
             (
                 SealedSiteOwner::Terminator(block),

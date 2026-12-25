@@ -35,28 +35,28 @@ fn emit_vex_0f_xmm_xmm(
     }
 }
 
-fn emit_xor_gpr32_self(bytes: &mut Vec<u8>, dst: u8) {
-    if dst >= 8 {
+fn emit_xor_gpr32_self(bytes: &mut Vec<u8>, destination: u8) {
+    if destination >= 8 {
         bytes.push(0x45);
     }
-    bytes.extend([0x31, 0xc0 | ((dst & 7) << 3) | (dst & 7)]);
+    bytes.extend([0x31, 0xc0 | ((destination & 7) << 3) | (destination & 7)]);
 }
 
-fn emit_mov_gpr32_imm1(bytes: &mut Vec<u8>, dst: u8) {
-    if dst >= 8 {
+fn emit_mov_gpr32_imm1(bytes: &mut Vec<u8>, destination: u8) {
+    if destination >= 8 {
         bytes.push(0x41);
     }
-    bytes.extend([0xb8 | (dst & 7), 1, 0, 0, 0]);
+    bytes.extend([0xb8 | (destination & 7), 1, 0, 0, 0]);
 }
 
-fn emit_setcc_gpr8(bytes: &mut Vec<u8>, cc_opcode: u8, dst: u8) {
-    if dst >= 8 {
+fn emit_setcc_gpr8(bytes: &mut Vec<u8>, cc_opcode: u8, destination: u8) {
+    if destination >= 8 {
         bytes.push(0x41);
-    } else if dst >= 4 {
+    } else if destination >= 4 {
         // Explicit REX prefix selects spl/bpl/sil/dil instead of ah/ch/dh/bh.
         bytes.push(0x40);
     }
-    bytes.extend([0x0f, cc_opcode, 0xc0 | (dst & 7)]);
+    bytes.extend([0x0f, cc_opcode, 0xc0 | (destination & 7)]);
 }
 
 fn resolve_xmm(
@@ -129,13 +129,13 @@ fn canonical_bytes(
             let &[src_v, dst_v] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let src = resolve_xmm(physical, src_v)?;
-            let dst = resolve_xmm(physical, dst_v)?;
+            let source = resolve_xmm(physical, src_v)?;
+            let destination = resolve_xmm(physical, dst_v)?;
             let mut bytes = Vec::with_capacity(5);
             // Identity moves (`dst == src`) elide to zero bytes while preserving the read/write footprint.
-            if dst != src {
+            if destination != source {
                 // VEX.128.0F.WIG 28 /r: vmovaps dst, src (avoids AVX-SSE transition stall).
-                emit_vex_0f_xmm_xmm(&mut bytes, 0, 0x28, dst, 0, src, false);
+                emit_vex_0f_xmm_xmm(&mut bytes, 0, 0x28, destination, 0, source, false);
             }
             Ok((
                 bytes,
@@ -161,7 +161,7 @@ fn canonical_bytes(
             };
             let lhs = resolve_xmm(physical, lhs_v)?;
             let rhs = resolve_xmm(physical, rhs_v)?;
-            let dst = resolve_xmm(physical, dst_v)?;
+            let destination = resolve_xmm(physical, dst_v)?;
             let opcode = match form.operation {
                 FloatOp::Add => 0x58,
                 FloatOp::Multiply => 0x59,
@@ -191,7 +191,7 @@ fn canonical_bytes(
             // Preserves exact (lhs op rhs) order even when dst == rhs, with zero scratch clobbers.
             let pp = if form.is_binary32() { 2 } else { 3 };
             let mut bytes = Vec::with_capacity(5);
-            emit_vex_0f_xmm_xmm(&mut bytes, pp, opcode, dst, lhs, rhs, false);
+            emit_vex_0f_xmm_xmm(&mut bytes, pp, opcode, destination, lhs, rhs, false);
             let mut encoded = MachineEncodedEffects::fallthrough_v1(vec![0, 1], vec![2]);
             encoded.implicit_unit_uses = view_units(physical, "mxcsr");
             Ok((
@@ -216,8 +216,8 @@ fn canonical_bytes(
             let &[src_v, dst_v] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let src = resolve_xmm(physical, src_v)?;
-            let dst = resolve_xmm(physical, dst_v)?;
+            let source = resolve_xmm(physical, src_v)?;
+            let destination = resolve_xmm(physical, dst_v)?;
             let double = !form.is_binary32();
             let (pp, opcode) = match form.operation {
                 FloatOp::SquareRoot => (if double { 3 } else { 2 }, 0x51),
@@ -246,7 +246,7 @@ fn canonical_bytes(
             };
             let mut bytes = Vec::with_capacity(5);
             // Set vvvv = src to avoid a false dependency on the prior value of dst.
-            emit_vex_0f_xmm_xmm(&mut bytes, pp, opcode, dst, src, src, false);
+            emit_vex_0f_xmm_xmm(&mut bytes, pp, opcode, destination, source, source, false);
             let mut encoded = MachineEncodedEffects::fallthrough_v1(vec![0], vec![1]);
             encoded.implicit_unit_uses = view_units(physical, "mxcsr");
             Ok((
@@ -273,12 +273,12 @@ fn canonical_bytes(
             };
             let lhs = resolve_xmm(physical, lhs_v)?;
             let rhs = resolve_xmm(physical, rhs_v)?;
-            let dst = resolve_registers(physical, &[dst_v])?[0];
+            let destination = resolve_registers(physical, &[dst_v])?[0];
             let FloatOp::Compare(cmp) = form.operation else {
                 return Err(Error::EncodedFormMismatch);
             };
             let ucomi_pp = if form.is_binary32() { 0 } else { 1 };
-            let setcc_len = if dst >= 4 { 4u8 } else { 3u8 };
+            let setcc_len = if destination >= 4 { 4u8 } else { 3u8 };
             let mut bytes = Vec::with_capacity(17);
             // `vucomis{s,d}` sets ZF=1, PF=1, CF=1 on unordered (NaN). `Greater`/`GreaterOrEqual`
             // (and swapped `Less`/`LessOrEqual`) use `seta`/`setae` (`CF=0`), which are naturally
@@ -286,38 +286,38 @@ fn canonical_bytes(
             // `jp` when `PF=1` so NaN yields `false` for `==` and `true` for `!=`.
             match cmp {
                 Rel::Greater => {
-                    emit_xor_gpr32_self(&mut bytes, dst);
+                    emit_xor_gpr32_self(&mut bytes, destination);
                     emit_vex_0f_xmm_xmm(&mut bytes, ucomi_pp, 0x2e, lhs, 0, rhs, false);
-                    emit_setcc_gpr8(&mut bytes, 0x97, dst);
+                    emit_setcc_gpr8(&mut bytes, 0x97, destination);
                 }
                 Rel::GreaterOrEqual => {
-                    emit_xor_gpr32_self(&mut bytes, dst);
+                    emit_xor_gpr32_self(&mut bytes, destination);
                     emit_vex_0f_xmm_xmm(&mut bytes, ucomi_pp, 0x2e, lhs, 0, rhs, false);
-                    emit_setcc_gpr8(&mut bytes, 0x93, dst);
+                    emit_setcc_gpr8(&mut bytes, 0x93, destination);
                 }
                 Rel::Less => {
-                    emit_xor_gpr32_self(&mut bytes, dst);
+                    emit_xor_gpr32_self(&mut bytes, destination);
                     emit_vex_0f_xmm_xmm(&mut bytes, ucomi_pp, 0x2e, rhs, 0, lhs, false);
-                    emit_setcc_gpr8(&mut bytes, 0x97, dst);
+                    emit_setcc_gpr8(&mut bytes, 0x97, destination);
                 }
                 Rel::LessOrEqual => {
-                    emit_xor_gpr32_self(&mut bytes, dst);
+                    emit_xor_gpr32_self(&mut bytes, destination);
                     emit_vex_0f_xmm_xmm(&mut bytes, ucomi_pp, 0x2e, rhs, 0, lhs, false);
-                    emit_setcc_gpr8(&mut bytes, 0x93, dst);
+                    emit_setcc_gpr8(&mut bytes, 0x93, destination);
                 }
                 Rel::Equal => {
-                    emit_xor_gpr32_self(&mut bytes, dst);
+                    emit_xor_gpr32_self(&mut bytes, destination);
                     emit_vex_0f_xmm_xmm(&mut bytes, ucomi_pp, 0x2e, lhs, 0, rhs, false);
                     // Unordered (NaN) sets PF=1 and ZF=1; skip sete so dst remains 0.
                     bytes.extend([0x7a, setcc_len]);
-                    emit_setcc_gpr8(&mut bytes, 0x94, dst);
+                    emit_setcc_gpr8(&mut bytes, 0x94, destination);
                 }
                 Rel::NotEqual => {
-                    emit_mov_gpr32_imm1(&mut bytes, dst);
+                    emit_mov_gpr32_imm1(&mut bytes, destination);
                     emit_vex_0f_xmm_xmm(&mut bytes, ucomi_pp, 0x2e, lhs, 0, rhs, false);
                     // Unordered (NaN) sets PF=1 and ZF=1; skip setne so dst remains 1.
                     bytes.extend([0x7a, setcc_len]);
-                    emit_setcc_gpr8(&mut bytes, 0x95, dst);
+                    emit_setcc_gpr8(&mut bytes, 0x95, destination);
                 }
             }
             let mut encoded = MachineEncodedEffects::fallthrough_v1(vec![0, 1], vec![2]);
@@ -346,10 +346,18 @@ fn canonical_bytes(
             let &[dst_v] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
-            let dst = resolve_xmm(physical, dst_v)?;
+            let destination = resolve_xmm(physical, dst_v)?;
             let mut bytes = Vec::with_capacity(5);
             // VEX.128.66.0F.WIG EF /r: vpxor dst, dst, dst (0-latency zero idiom).
-            emit_vex_0f_xmm_xmm(&mut bytes, 1, 0xef, dst, dst, dst, false);
+            emit_vex_0f_xmm_xmm(
+                &mut bytes,
+                1,
+                0xef,
+                destination,
+                destination,
+                destination,
+                false,
+            );
             Ok((
                 bytes,
                 X86_64SelectedFormFootprint {

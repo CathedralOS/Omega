@@ -341,8 +341,8 @@ impl VisitedMachines {
         }
         match self.overflow.binary_search(&id) {
             Ok(_) => false,
-            Err(pos) => {
-                self.overflow.insert(pos, id);
+            Err(insert_position) => {
+                self.overflow.insert(insert_position, id);
                 true
             }
         }
@@ -511,8 +511,8 @@ impl ClosureIndex {
                 Vec::new()
             } else {
                 if !child_head.is_empty() {
-                    while let Some(idx) = worklist.pop() {
-                        let mut cursor = child_head[idx];
+                    while let Some(node_index) = worklist.pop() {
+                        let mut cursor = child_head[node_index];
                         while cursor != 0 {
                             let edge_slot = (cursor - 1) as usize;
                             let child_idx = child_node[edge_slot] as usize;
@@ -613,13 +613,17 @@ impl ClosureIndex {
             return &[];
         }
         let key = (machine, operation);
-        let start = self
-            .callback_targets
-            .partition_point(|&(m, op, _)| (m, op) < key);
+        let start =
+            self.callback_targets
+                .partition_point(|&(entry_machine, entry_operation, _)| {
+                    (entry_machine, entry_operation) < key
+                });
         let end = start
             + self.callback_targets[start..]
                 .iter()
-                .take_while(|&&(m, op, _)| (m, op) == key)
+                .take_while(|&&(entry_machine, entry_operation, _)| {
+                    (entry_machine, entry_operation) == key
+                })
                 .count();
         &self.callback_targets[start..end]
     }

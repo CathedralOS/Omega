@@ -42,7 +42,7 @@ pub(super) fn find_existing_function(
                 SignatureEntryKind::Function { machine, .. } if *machine == handle
             )
         })
-        .and_then(|pos| u32::try_from(pos).ok())
+        .and_then(|entry_index| u32::try_from(entry_index).ok())
 }
 
 pub(super) fn is_internal_helper_law(signature: &MathematicalSignature, law: &Law) -> bool {
@@ -241,7 +241,9 @@ pub(super) fn lower_carrier_function_body<'syntax>(
                 let subject = parameters.iter().position(|parameter| {
                     parameter.name.as_str(syntax) == subject_ident.as_str(syntax)
                 })?;
-                let others: Vec<usize> = (0..count).filter(|&idx| idx != subject).collect();
+                let others: Vec<usize> = (0..count)
+                    .filter(|&param_index| param_index != subject)
+                    .collect();
                 let rest = others.len() as u32;
                 let mut landing = ret_ty;
                 for &other_index in others.iter().rev() {
@@ -690,7 +692,11 @@ pub(super) fn lower_nested_function_body<'syntax>(
                 let shifted_hypotheses: Vec<Option<TermHandle>> = recursion
                     .map(|(_, _, _, hyps)| {
                         hyps.iter()
-                            .map(|opt| opt.map(|h| shift(&mut signature.arena, h, 0, introduced)))
+                            .map(|opt| {
+                                opt.map(|hypothesis| {
+                                    shift(&mut signature.arena, hypothesis, 0, introduced)
+                                })
+                            })
                             .collect()
                     })
                     .unwrap_or_default();
@@ -846,10 +852,10 @@ pub(super) fn lower_function_expr<'syntax>(
                     {
                         let sym = call_target_machine_symbol(context, member.receiver, call)?;
                         let item = context.item_for_symbol(sym)?;
-                        let Item::Machine(m) = syntax.items.item(item) else {
+                        let Item::Machine(machine) = syntax.items.item(item) else {
                             return None;
                         };
-                        let st = entry(syntax, m)?;
+                        let st = entry(syntax, machine)?;
                         data_symbol(context, st.return_type)
                     } else {
                         None
@@ -923,7 +929,7 @@ pub(super) fn lower_function_expr<'syntax>(
                 }
                 return Some(function);
             }
-            let rec_sym = symbol_opt.map(|s| s.raw()).or_else(|| {
+            let rec_sym = symbol_opt.map(|symbol| symbol.raw()).or_else(|| {
                 context
                     .effective_expression_type(None, expression)
                     .and_then(|ty| context.typed.type_pool.row(ty))
@@ -1195,7 +1201,7 @@ pub(super) fn lower_function_expr<'syntax>(
             .or_else(|| {
                 let item = context.item_for_symbol(target_symbol)?;
                 match syntax.items.item(item) {
-                    Item::Machine(m) => Some(m),
+                    Item::Machine(machine) => Some(machine),
                     _ => None,
                 }
             })?;

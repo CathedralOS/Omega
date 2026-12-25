@@ -339,13 +339,13 @@ impl PackageCallableSites {
             .contract(contract)
             .ok_or("package call lacks its opened contract")?;
         let mut stored_arguments = vec![None; interface.structural_parameters.len()];
-        for (i, public) in arguments {
+        for (parameter_index, public) in arguments {
             let formal = interface
                 .structural_parameters
-                .get(i)
+                .get(parameter_index)
                 .ok_or("package call names an absent parameter")?;
             if (formal.access == StructuralAccess::Owned && formal.structural_type != public)
-                || stored_arguments[i].replace(public).is_some()
+                || stored_arguments[parameter_index].replace(public).is_some()
             {
                 return Err("package call names an invalid opened argument");
             }

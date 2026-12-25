@@ -186,7 +186,7 @@ impl TargetBoundReach {
         self.steps
             .binary_search_by_key(&boundary, |(id, _)| *id)
             .ok()
-            .map(|i| &self.steps[i].1)
+            .map(|step_index| &self.steps[step_index].1)
     }
 
     pub const fn entry(&self) -> MachineId {

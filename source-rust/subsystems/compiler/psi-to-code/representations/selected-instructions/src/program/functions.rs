@@ -38,11 +38,11 @@ impl PartialEq for SelectedFunctions {
             && self.pages.iter().zip(&other.pages).all(|(left, right)| {
                 Arc::ptr_eq(left, right)
                     || (left.entries.len() == right.entries.len()
-                        && left
-                            .entries
-                            .iter()
-                            .zip(&right.entries)
-                            .all(|(a, b)| Arc::ptr_eq(a, b) || a == b))
+                        && left.entries.iter().zip(&right.entries).all(
+                            |(left_entry, right_entry)| {
+                                Arc::ptr_eq(left_entry, right_entry) || left_entry == right_entry
+                            },
+                        ))
             })
     }
 }
@@ -143,7 +143,7 @@ impl SelectedFunctions {
     pub fn function_parts_mut<R>(
         &mut self,
         index: usize,
-        f: impl FnOnce(
+        edit: impl FnOnce(
             &mut Vec<SelectedLocalStorageSlot>,
             &mut Vec<VirtualRegister>,
             &mut Vec<SelectedBoundarySettlement>,
@@ -155,7 +155,7 @@ impl SelectedFunctions {
                 .expect("function index must be in bounds"),
         );
         let contracts = Arc::make_mut(&mut function.contracts);
-        f(
+        edit(
             &mut contracts.local_storage_slots,
             &mut contracts.virtual_registers,
             &mut contracts.boundary_settlements,

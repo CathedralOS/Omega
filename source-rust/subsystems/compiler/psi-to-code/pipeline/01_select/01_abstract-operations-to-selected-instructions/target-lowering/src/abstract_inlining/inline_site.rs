@@ -40,9 +40,9 @@ pub(super) fn inline_call_site(
         } => {
             let outcome = match result {
                 AbstractStructuralCallResult::Unit => CallOutcome::Unit,
-                AbstractStructuralCallResult::Scalar(res) => CallOutcome::Scalar {
-                    value: res.value,
-                    scalar_type: res.scalar_type,
+                AbstractStructuralCallResult::Scalar(scalar_result) => CallOutcome::Scalar {
+                    value: scalar_result.value,
+                    scalar_type: scalar_result.scalar_type,
                 },
                 AbstractStructuralCallResult::Structural { result, .. } => {
                     CallOutcome::Structural {
@@ -84,11 +84,11 @@ pub(super) fn inline_call_site(
             let is_param = callee
                 .structural_parameters
                 .iter()
-                .any(|p| p.place == *source);
+                .any(|parameter| parameter.place == *source);
             if !is_param {
-                callee.blocks[0].operations.iter().find_map(|op| {
-                    operation_structural_result(op)
-                        .filter(|(_, res)| res.place == *source)
+                callee.blocks[0].operations.iter().find_map(|operation| {
+                    operation_structural_result(operation)
+                        .filter(|(_, scalar_result)| scalar_result.place == *source)
                         .map(|(op_id, _)| (*source, op_id))
                 })
             } else {
@@ -151,24 +151,24 @@ pub(super) fn inline_call_site(
 
     for block in &callee.blocks {
         let mapped_block = *block_map.get(&block.block).expect("remapped block");
-        for p in &block.parameters {
-            if !value_map.contains_key(&p.value) {
-                value_map.insert(p.value, alloc.alloc_value());
+        for parameter in &block.parameters {
+            if !value_map.contains_key(&parameter.value) {
+                value_map.insert(parameter.value, alloc.alloc_value());
             }
         }
-        for p in &block.structural_parameters {
-            let fresh = match place_map.get(&p.place) {
-                Some(PlaceSubst::Fresh(f)) => *f,
+        for parameter in &block.structural_parameters {
+            let fresh = match place_map.get(&parameter.place) {
+                Some(PlaceSubst::Fresh(fresh_place)) => *fresh_place,
                 Some(PlaceSubst::CallerArg { arg, .. }) => arg.place,
                 None => {
-                    let f = alloc.alloc_place();
-                    place_map.insert(p.place, PlaceSubst::Fresh(f));
-                    f
+                    let fresh_place = alloc.alloc_place();
+                    place_map.insert(parameter.place, PlaceSubst::Fresh(fresh_place));
+                    fresh_place
                 }
             };
-            let mut remapped_param = p.clone();
+            let mut remapped_param = parameter.clone();
             remapped_param.place = fresh;
-            let root = if p.access == StructuralAccess::Owned {
+            let root = if parameter.access == StructuralAccess::Owned {
                 StructuralWindowRoot::OwnedBlockParameter {
                     block: mapped_block,
                     parameter: remapped_param,
@@ -178,8 +178,8 @@ pub(super) fn inline_call_site(
             };
             new_window_roots.insert(fresh, root);
         }
-        for op in &block.operations {
-            if let Some(op_id) = op.psi_operation() {
+        for operation in &block.operations {
+            if let Some(op_id) = operation.psi_operation() {
                 let fresh_op = alloc.alloc_op();
                 op_map.insert(op_id, fresh_op);
                 let (origin_machine, origin_operation) = callee
@@ -194,22 +194,22 @@ pub(super) fn inline_call_site(
                         origin_operation,
                     });
             }
-            if let Some((val, _)) = optimization_unit::operation_definition(op)
-                && !value_map.contains_key(&val)
+            if let Some((value, _)) = optimization_unit::operation_definition(operation)
+                && !value_map.contains_key(&value)
             {
-                value_map.insert(val, alloc.alloc_value());
+                value_map.insert(value, alloc.alloc_value());
             }
-            if let Some((op_id, res)) = operation_structural_result(op) {
-                let fresh_place = match place_map.get(&res.place) {
-                    Some(PlaceSubst::Fresh(f)) => *f,
+            if let Some((op_id, scalar_result)) = operation_structural_result(operation) {
+                let fresh_place = match place_map.get(&scalar_result.place) {
+                    Some(PlaceSubst::Fresh(fresh_place)) => *fresh_place,
                     Some(PlaceSubst::CallerArg { arg, .. }) => arg.place,
                     None => {
-                        let f = alloc.alloc_place();
-                        place_map.insert(res.place, PlaceSubst::Fresh(f));
-                        f
+                        let fresh_place = alloc.alloc_place();
+                        place_map.insert(scalar_result.place, PlaceSubst::Fresh(fresh_place));
+                        fresh_place
                     }
                 };
-                let mut remapped_res = res.clone();
+                let mut remapped_res = scalar_result.clone();
                 remapped_res.place = fresh_place;
                 new_window_roots.insert(
                     fresh_place,
@@ -223,7 +223,7 @@ pub(super) fn inline_call_site(
                 clippy::wildcard_enum_match_arm,
                 reason = "only terminator operations carry Psi edges to remap"
             )]
-            match op {
+            match operation {
                 AbstractOperation::EstablishByteSequenceLiteral { place, .. }
                 | AbstractOperation::EstablishTrivialAffineLocal { place, .. } => {
                     if !place_map.contains_key(&place.id) {
@@ -286,11 +286,11 @@ pub(super) fn inline_call_site(
                     when_false,
                     ..
                 } => {
-                    for e in [when_true.psi_edge, when_false.psi_edge] {
+                    for edge in [when_true.psi_edge, when_false.psi_edge] {
                         let fresh_edge = alloc.alloc_edge();
-                        edge_map.insert(e, fresh_edge);
+                        edge_map.insert(edge, fresh_edge);
                         let (origin_machine, origin_edge) =
-                            callee.inlined_origins.resolve_edge(callee.machine, e);
+                            callee.inlined_origins.resolve_edge(callee.machine, edge);
                         caller.inlined_origins.edges.push(InlinedEdgeOrigin {
                             edge: fresh_edge,
                             origin_machine,
@@ -299,12 +299,12 @@ pub(super) fn inline_call_site(
                     }
                 }
                 AbstractOperation::StructuralCase { cases, .. } => {
-                    for c in cases {
+                    for case_edge in cases {
                         let fresh_edge = alloc.alloc_edge();
-                        edge_map.insert(c.psi_edge, fresh_edge);
+                        edge_map.insert(case_edge.psi_edge, fresh_edge);
                         let (origin_machine, origin_edge) = callee
                             .inlined_origins
-                            .resolve_edge(callee.machine, c.psi_edge);
+                            .resolve_edge(callee.machine, case_edge.psi_edge);
                         caller.inlined_origins.edges.push(InlinedEdgeOrigin {
                             edge: fresh_edge,
                             origin_machine,
@@ -371,8 +371,8 @@ pub(super) fn inline_call_site(
         let callee_block = &callee.blocks[0];
         let body_len = callee_block.operations.len() - 1;
         let mut spliced_ops: Vec<AbstractOperation> = Vec::with_capacity(body_len + 2);
-        for op in &callee_block.operations[..body_len] {
-            spliced_ops.push(remapper.map_operation(op));
+        for operation in &callee_block.operations[..body_len] {
+            spliced_ops.push(remapper.map_operation(operation));
         }
 
         let mut scalar_subst: Option<(ValueId, ValueId)> = None;
@@ -397,11 +397,11 @@ pub(super) fn inline_call_site(
                 CallOutcome::Structural { call_op, result },
             ) => {
                 for (local_op, place, ty) in trivial_affine_locals {
-                    let mut p = *place;
-                    p.id = remapper.map_fresh_place(place.id);
+                    let mut mapped_place = *place;
+                    mapped_place.id = remapper.map_fresh_place(place.id);
                     spliced_ops.push(AbstractOperation::EstablishTrivialAffineLocal {
                         psi_operation: remapper.map_op(*local_op),
-                        place: p,
+                        place: mapped_place,
                         structural_type: ty.clone(),
                     });
                 }
@@ -532,25 +532,25 @@ pub(super) fn inline_call_site(
         let mapped_params: Vec<AbstractParameter> = callee_block
             .parameters
             .iter()
-            .map(|p| AbstractParameter {
-                value: remapper.map_value(p.value),
-                scalar_type: p.scalar_type,
+            .map(|parameter| AbstractParameter {
+                value: remapper.map_value(parameter.value),
+                scalar_type: parameter.scalar_type,
             })
             .collect();
         let mapped_structural_params: Vec<StructuralParameterDeclaration> = callee_block
             .structural_parameters
             .iter()
-            .map(|p| {
-                let mut out = p.clone();
-                out.place = remapper.map_fresh_place(p.place);
+            .map(|parameter| {
+                let mut out = parameter.clone();
+                out.place = remapper.map_fresh_place(parameter.place);
                 out
             })
             .collect();
         let mut mapped_ops: Vec<AbstractOperation> =
             Vec::with_capacity(callee_block.operations.len() + 2);
         let body_len = callee_block.operations.len().saturating_sub(1);
-        for op in &callee_block.operations[..body_len] {
-            mapped_ops.push(remapper.map_operation(op));
+        for operation in &callee_block.operations[..body_len] {
+            mapped_ops.push(remapper.map_operation(operation));
         }
         if let Some(term) = callee_block.operations.last() {
             #[allow(
@@ -603,11 +603,11 @@ pub(super) fn inline_call_site(
                     ..
                 } => {
                     for (local_op, place, ty) in trivial_affine_locals {
-                        let mut p = *place;
-                        p.id = remapper.map_fresh_place(place.id);
+                        let mut mapped_place = *place;
+                        mapped_place.id = remapper.map_fresh_place(place.id);
                         mapped_ops.push(AbstractOperation::EstablishTrivialAffineLocal {
                             psi_operation: remapper.map_op(*local_op),
-                            place: p,
+                            place: mapped_place,
                             structural_type: ty.clone(),
                         });
                     }
@@ -651,8 +651,8 @@ pub(super) fn inline_call_site(
     });
 
     let prev_blocks = caller.blocks.len();
-    let new_ops: usize = new_blocks.iter().map(|b| b.operations.len()).sum();
-    let prev_tail_len = new_blocks.last().map_or(0, |b| b.operations.len());
+    let new_ops: usize = new_blocks.iter().map(|block| block.operations.len()).sum();
+    let prev_tail_len = new_blocks.last().map_or(0, |block| block.operations.len());
     let op_delta = new_ops as isize - prev_tail_len as isize;
     caller.blocks.extend(new_blocks);
 
@@ -707,12 +707,12 @@ fn substitute_caller_producer(
         }
     };
     for block in &mut caller.blocks {
-        for op in &mut block.operations {
+        for operation in &mut block.operations {
             #[allow(
                 clippy::wildcard_enum_match_arm,
                 reason = "only StoreStructuralField, WriteOnlyPrimitiveStore, StructuralScalarFieldStore, and MoveStructuralField hold StructuralWindowRoot"
             )]
-            match op {
+            match operation {
                 AbstractOperation::StoreStructuralField { destination, .. }
                 | AbstractOperation::WriteOnlyPrimitiveStore { destination, .. }
                 | AbstractOperation::StructuralScalarFieldStore { destination, .. }
@@ -733,7 +733,7 @@ fn value_pinned_by_boundary_evidence(caller: &AbstractFunction, target: ValueId)
         })
     };
     for block in &caller.blocks {
-        for op in &block.operations {
+        for operation in &block.operations {
             if let AbstractOperation::BoundaryCall {
                 arguments,
                 structural_arguments,
@@ -743,7 +743,7 @@ fn value_pinned_by_boundary_evidence(caller: &AbstractFunction, target: ValueId)
                 arguments,
                 structural_arguments,
                 ..
-            } = op
+            } = operation
                 && (arguments.contains(&target)
                     || structural_arguments
                         .iter()
@@ -760,9 +760,9 @@ fn substitute_caller_value(caller: &mut AbstractFunction, old_val: ValueId, new_
     if old_val == new_val {
         return;
     }
-    let sub = |v: &mut ValueId| {
-        if *v == old_val {
-            *v = new_val;
+    let sub = |value: &mut ValueId| {
+        if *value == old_val {
+            *value = new_val;
         }
     };
     let sub_path = |path: &mut [StructuralPathSegment]| {
@@ -779,11 +779,11 @@ fn substitute_caller_value(caller: &mut AbstractFunction, old_val: ValueId, new_
     };
     let sub_bseq = |operand: &mut ByteSequenceOperand| {
         sub_arg(operand.argument_mut());
-        operand.remap_length(&mut |v| if v == old_val { new_val } else { v });
+        operand.remap_length(&mut |value| if value == old_val { new_val } else { value });
     };
     let sub_fields = |fields: &mut [RecordFieldInitializer]| {
-        for f in fields {
-            match &mut f.value {
+        for field in fields {
+            match &mut field.value {
                 RecordFieldValue::Uninitialized => {}
                 RecordFieldValue::PendingScalar { value }
                 | RecordFieldValue::Scalar { value, .. } => {
@@ -796,15 +796,15 @@ fn substitute_caller_value(caller: &mut AbstractFunction, old_val: ValueId, new_
         }
     };
     let sub_bindings = |bindings: &mut [ValueBinding]| {
-        for b in bindings {
-            if b.argument == old_val {
-                b.argument = new_val;
+        for binding in bindings {
+            if binding.argument == old_val {
+                binding.argument = new_val;
             }
         }
     };
     let sub_sbindings = |bindings: &mut [AbstractStructuralBinding]| {
-        for b in bindings {
-            sub_arg(&mut b.argument);
+        for binding in bindings {
+            sub_arg(&mut binding.argument);
         }
     };
     let sub_succ = |succ: &mut AbstractSuccessor| {
@@ -813,8 +813,8 @@ fn substitute_caller_value(caller: &mut AbstractFunction, old_val: ValueId, new_
     };
 
     for block in &mut caller.blocks {
-        for op in &mut block.operations {
-            match op {
+        for operation in &mut block.operations {
+            match operation {
                 AbstractOperation::EstablishActivationClaim { committed, .. } => sub(committed),
                 AbstractOperation::SplitActivationClaim { committed_at, .. } => sub(committed_at),
                 AbstractOperation::ActivateTaskRegister {
@@ -873,13 +873,13 @@ fn substitute_caller_value(caller: &mut AbstractFunction, old_val: ValueId, new_
                 | AbstractOperation::ReleaseReference { path, .. }
                 | AbstractOperation::EliminateEmpty { path, .. } => sub_path(path),
                 AbstractOperation::EstablishScalarArray { elements, .. } => {
-                    for e in elements {
-                        sub(e);
+                    for element in elements {
+                        sub(element);
                     }
                 }
                 AbstractOperation::EstablishStructuralArray { elements, .. } => {
-                    for e in elements {
-                        sub_arg(e);
+                    for element in elements {
+                        sub_arg(element);
                     }
                 }
                 AbstractOperation::EstablishPrimitiveLocal { value, .. }
@@ -1011,8 +1011,8 @@ fn substitute_caller_value(caller: &mut AbstractFunction, old_val: ValueId, new_
                     source, parents, ..
                 } => {
                     sub_arg(source);
-                    for p in parents {
-                        sub_arg(p);
+                    for parent_arg in parents {
+                        sub_arg(parent_arg);
                     }
                 }
                 AbstractOperation::PackedIntegerBinary { left, right, .. }
@@ -1020,11 +1020,21 @@ fn substitute_caller_value(caller: &mut AbstractFunction, old_val: ValueId, new_
                     sub_arg(left);
                     sub_arg(right);
                 }
-                AbstractOperation::PackedIntegerTernary { a, b, c, .. }
-                | AbstractOperation::PackedFloatTernary { a, b, c, .. } => {
-                    sub_arg(a);
-                    sub_arg(b);
-                    sub_arg(c);
+                AbstractOperation::PackedIntegerTernary {
+                    a: first_operand,
+                    b: second_operand,
+                    c: third_operand,
+                    ..
+                }
+                | AbstractOperation::PackedFloatTernary {
+                    a: first_operand,
+                    b: second_operand,
+                    c: third_operand,
+                    ..
+                } => {
+                    sub_arg(first_operand);
+                    sub_arg(second_operand);
+                    sub_arg(third_operand);
                 }
                 AbstractOperation::StructuralLeafCopy { path, .. } => {
                     if let StructuralCopyPath::Ordinary(segs) = path {
@@ -1081,11 +1091,11 @@ fn substitute_caller_value(caller: &mut AbstractFunction, old_val: ValueId, new_
                     if let AbstractCallTarget::Callable { callee, .. } = callee {
                         sub(callee);
                     }
-                    for a in arguments {
-                        sub(a);
+                    for argument in arguments {
+                        sub(argument);
                     }
-                    for s in structural_arguments {
-                        sub_arg(s);
+                    for structural_arg in structural_arguments {
+                        sub_arg(structural_arg);
                     }
                 }
                 AbstractOperation::BoundaryCall {
@@ -1103,16 +1113,16 @@ fn substitute_caller_value(caller: &mut AbstractFunction, old_val: ValueId, new_
                     structural_arguments,
                     ..
                 } => {
-                    for a in arguments {
-                        sub(a);
+                    for argument in arguments {
+                        sub(argument);
                     }
-                    for s in structural_arguments {
-                        sub_arg(s);
+                    for structural_arg in structural_arguments {
+                        sub_arg(structural_arg);
                     }
                 }
                 AbstractOperation::Call { arguments, .. } => {
-                    for a in arguments {
-                        sub(a);
+                    for argument in arguments {
+                        sub(argument);
                     }
                 }
                 AbstractOperation::RegisterAccess { event, .. } => match event {
@@ -1149,7 +1159,8 @@ fn substitute_caller_value(caller: &mut AbstractFunction, old_val: ValueId, new_
                     }
                 }
                 AbstractOperation::FloatResultPolicy { policy, .. } => {
-                    policy.map_operands(&mut |v| if v == old_val { new_val } else { v });
+                    policy
+                        .map_operands(&mut |value| if value == old_val { new_val } else { value });
                 }
                 AbstractOperation::NearestIeeeFloatFusedMultiplyAdd {
                     left,
@@ -1218,8 +1229,8 @@ fn substitute_caller_value(caller: &mut AbstractFunction, old_val: ValueId, new_
                 }
                 AbstractOperation::StructuralCase { path, cases, .. } => {
                     sub_path(path);
-                    for c in cases {
-                        sub_sbindings(&mut c.structural_bindings);
+                    for case_edge in cases {
+                        sub_sbindings(&mut case_edge.structural_bindings);
                     }
                 }
                 AbstractOperation::Return { value, .. } => sub(value),
@@ -1229,8 +1240,8 @@ fn substitute_caller_value(caller: &mut AbstractFunction, old_val: ValueId, new_
                     ..
                 } => {
                     sub(address);
-                    if let Some(c) = element_count {
-                        sub(c);
+                    if let Some(count_value) = element_count {
+                        sub(count_value);
                     }
                 }
                 AbstractOperation::PrivilegeExit {
@@ -1238,8 +1249,8 @@ fn substitute_caller_value(caller: &mut AbstractFunction, old_val: ValueId, new_
                     restored_registers,
                     ..
                 } => {
-                    for o in operands {
-                        sub(o);
+                    for operand in operands {
+                        sub(operand);
                     }
                     if let Some(arg) = restored_registers {
                         sub_arg(arg);
@@ -1296,12 +1307,12 @@ pub(super) fn fold_impossible_cpu_feature_probes(
                 AbstractOperation::RegisterAccess {
                     psi_operation,
                     event: RegisterAccessEvent::CpuFeatureProbe(feature),
-                    result: Some(res),
+                    result: Some(result_value),
                     ..
                 } if cpu_feature_impossible_on_target(*feature, target) => {
                     let psi_op = *psi_operation;
-                    let result_val = res.value;
-                    let result_type = res.scalar_type;
+                    let result_val = result_value.value;
+                    let result_type = result_value.scalar_type;
                     *operation = AbstractOperation::BooleanConstant {
                         psi_operation: psi_op,
                         result: result_val,
@@ -1334,9 +1345,9 @@ pub(super) fn fold_impossible_cpu_feature_probes(
                         result, operand, ..
                     } => {
                         if !const_bools.contains_key(result)
-                            && let Some(&val) = const_bools.get(operand)
+                            && let Some(&value) = const_bools.get(operand)
                         {
-                            const_bools.insert(*result, !val);
+                            const_bools.insert(*result, !value);
                             progressed = true;
                         }
                     }
@@ -1347,10 +1358,10 @@ pub(super) fn fold_impossible_cpu_feature_probes(
                         ..
                     } => {
                         if !const_bools.contains_key(result)
-                            && let (Some(&l), Some(&r)) =
+                            && let (Some(&left_bool), Some(&right_bool)) =
                                 (const_bools.get(left), const_bools.get(right))
                         {
-                            const_bools.insert(*result, l == r);
+                            const_bools.insert(*result, left_bool == right_bool);
                             progressed = true;
                         }
                     }
@@ -1393,8 +1404,8 @@ pub(super) fn fold_impossible_cpu_feature_probes(
     }
     if folded_branch {
         let mut block_pos: DenseIdMap<BlockId, usize> = DenseIdMap::new();
-        for (idx, block) in function.blocks.iter().enumerate() {
-            block_pos.insert(block.block, idx);
+        for (block_index, block) in function.blocks.iter().enumerate() {
+            block_pos.insert(block.block, block_index);
         }
         let mut reachable = vec![false; function.blocks.len()];
         let mut worklist = Vec::new();
@@ -1403,9 +1414,9 @@ pub(super) fn fold_impossible_cpu_feature_probes(
             worklist.push(entry_idx);
         }
         let mut targets = Vec::new();
-        while let Some(idx) = worklist.pop() {
+        while let Some(block_index) = worklist.pop() {
             targets.clear();
-            block_successor_targets(&function.blocks[idx], &mut targets);
+            block_successor_targets(&function.blocks[block_index], &mut targets);
             for target_block in &targets {
                 if let Some(&next_idx) = block_pos.get(target_block)
                     && !reachable[next_idx]
@@ -1443,8 +1454,8 @@ pub(super) fn merge_trivial_jump_blocks(function: &mut AbstractFunction) {
     }
     let mut pred_counts: DenseIdMap<BlockId, usize> = DenseIdMap::new();
     let mut block_pos: DenseIdMap<BlockId, usize> = DenseIdMap::new();
-    for (idx, block) in function.blocks.iter().enumerate() {
-        block_pos.insert(block.block, idx);
+    for (block_index, block) in function.blocks.iter().enumerate() {
+        block_pos.insert(block.block, block_index);
         match block.operations.last() {
             Some(AbstractOperation::Jump { target, .. }) => {
                 let count = pred_counts.get(target).copied().unwrap_or(0) + 1;
@@ -1461,9 +1472,9 @@ pub(super) fn merge_trivial_jump_blocks(function: &mut AbstractFunction) {
                 }
             }
             Some(AbstractOperation::StructuralCase { cases, .. }) => {
-                for c in cases {
-                    let count = pred_counts.get(&c.target).copied().unwrap_or(0) + 1;
-                    pred_counts.insert(c.target, count);
+                for case_edge in cases {
+                    let count = pred_counts.get(&case_edge.target).copied().unwrap_or(0) + 1;
+                    pred_counts.insert(case_edge.target, count);
                 }
             }
             _ => {}

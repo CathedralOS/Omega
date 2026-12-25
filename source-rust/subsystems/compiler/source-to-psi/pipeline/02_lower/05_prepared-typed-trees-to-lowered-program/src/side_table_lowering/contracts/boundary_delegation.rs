@@ -161,7 +161,7 @@ fn project_delegated_crash_guards(
                     push_crash_route(out_routes, out_cause, CrashRouteGuard::Truth);
                     continue;
                 };
-                let Some(ctx) = boundary_requires_ctx else {
+                let Some(requires_context) = boundary_requires_ctx else {
                     push_crash_route(out_routes, out_cause, CrashRouteGuard::Truth);
                     continue;
                 };
@@ -174,7 +174,7 @@ fn project_delegated_crash_guards(
                     push_crash_route(out_routes, out_cause, CrashRouteGuard::Truth);
                     continue;
                 };
-                if ctx.validate(&substituted).is_ok() {
+                if requires_context.validate(&substituted).is_ok() {
                     push_crash_route(
                         out_routes,
                         out_cause,
@@ -241,7 +241,10 @@ pub(super) fn apply_boundary_delegations(
         let index = type_param_names.iter().position(|&name| name == binder)?;
         let raw_arg = type_args.get(index).copied()?;
         let param_idx = u32::try_from(index).ok()?;
-        if !delegated_callbacks.iter().any(|&(idx, _)| idx == param_idx) {
+        if !delegated_callbacks
+            .iter()
+            .any(|&(param_index, _)| param_index == param_idx)
+        {
             delegated_callbacks.push((param_idx, raw_arg));
         }
         Some((param_idx, raw_arg))
@@ -319,12 +322,12 @@ pub(super) fn apply_boundary_delegations(
         params.sort_unstable();
         params.dedup();
     }
-    delegated_callbacks.sort_unstable_by_key(|&(idx, _)| idx);
+    delegated_callbacks.sort_unstable_by_key(|&(param_index, _)| param_index);
 
     let snapshot_for = |param_idx: u32| -> Option<CallbackSnapshot> {
         let raw_arg = delegated_callbacks
             .iter()
-            .find_map(|&(idx, raw)| (idx == param_idx).then_some(raw))?;
+            .find_map(|&(param_index, raw)| (param_index == param_idx).then_some(raw))?;
         callback_snapshot(context, signatures, raw_arg, type_args)
     };
 
@@ -334,7 +337,7 @@ pub(super) fn apply_boundary_delegations(
     if !delegated_axis_params[0].is_empty() {
         let any_suspends = delegated_axis_params[0]
             .iter()
-            .any(|&idx| snapshot_for(idx).is_none_or(|snap| snap.suspends));
+            .any(|&param_index| snapshot_for(param_index).is_none_or(|snap| snap.suspends));
         signature.operational.suspension = Some(any_suspends);
         axes_by_type_param[0] = ContractDependency {
             concrete: false,
@@ -351,7 +354,7 @@ pub(super) fn apply_boundary_delegations(
     if !delegated_axis_params[1].is_empty() {
         let any_blocks = delegated_axis_params[1]
             .iter()
-            .any(|&idx| snapshot_for(idx).is_none_or(|snap| snap.blocks));
+            .any(|&param_index| snapshot_for(param_index).is_none_or(|snap| snap.blocks));
         signature.operational.blocking = Some(any_blocks);
         axes_by_type_param[1] = ContractDependency {
             concrete: false,
@@ -392,7 +395,7 @@ pub(super) fn apply_boundary_delegations(
     if !delegated_axis_params[4].is_empty() {
         let all_terminate = delegated_axis_params[4]
             .iter()
-            .all(|&idx| snapshot_for(idx).is_some_and(|snap| snap.terminates));
+            .all(|&param_index| snapshot_for(param_index).is_some_and(|snap| snap.terminates));
         signature.termination = if all_terminate {
             crate::body::Termination::Promised
         } else {
@@ -461,7 +464,10 @@ pub(in super::super) fn finalize_delegated_boundaries(
             for kind in &worker.parameter_order {
                 match kind {
                     terminal_psi::BoundaryParameterKind::Scalar => {
-                        let val_id = worker.parameters.get(next_scalar).map(|p| p.id);
+                        let val_id = worker
+                            .parameters
+                            .get(next_scalar)
+                            .map(|parameter| parameter.id);
                         next_scalar += 1;
                         formal_values.push(val_id);
                     }
@@ -513,17 +519,19 @@ pub(in super::super) fn finalize_delegated_boundaries(
             || eval.axes_by_type_param[0]
                 .parameters
                 .iter()
-                .any(|&idx| worker_for(idx).is_some_and(|w| w.suspends));
+                .any(|&param_index| worker_for(param_index).is_some_and(|worker| worker.suspends));
         let blocks = eval.axes_by_type_param[1].concrete
             || eval.axes_by_type_param[1]
                 .parameters
                 .iter()
-                .any(|&idx| worker_for(idx).is_some_and(|w| w.blocks));
+                .any(|&param_index| worker_for(param_index).is_some_and(|worker| worker.blocks));
         let may_diverge = eval.axes_by_type_param[4].concrete
             || eval.axes_by_type_param[4]
                 .parameters
                 .iter()
-                .any(|&idx| worker_for(idx).is_some_and(|w| !w.terminates));
+                .any(|&param_index| {
+                    worker_for(param_index).is_some_and(|worker| !worker.terminates)
+                });
 
         let mut crash_routes = eval.fixed_crashes.clone();
         for mapped in &eval.mapped_crashes {
@@ -563,9 +571,9 @@ pub(in super::super) fn finalize_delegated_boundaries(
                     contract_commitment: worker.contract,
                 };
                 let slot = if initially_empty {
-                    let pos = checked.method_arguments.len();
+                    let slot_index = checked.method_arguments.len();
                     checked.method_arguments.push(target_arg);
-                    pos
+                    slot_index
                 } else if checked
                     .method_arguments
                     .get(worker.type_param_index as usize)
@@ -579,9 +587,9 @@ pub(in super::super) fn finalize_delegated_boundaries(
                 {
                     existing
                 } else {
-                    let pos = checked.method_arguments.len();
+                    let slot_index = checked.method_arguments.len();
                     checked.method_arguments.push(target_arg);
-                    pos
+                    slot_index
                 };
                 if let Ok(slot_u32) = u32::try_from(slot) {
                     param_to_method_arg.push((worker.type_param_index, slot_u32));
@@ -600,9 +608,11 @@ pub(in super::super) fn finalize_delegated_boundaries(
                         .parameters
                         .iter()
                         .filter_map(|&param_idx| {
-                            param_to_method_arg
-                                .iter()
-                                .find_map(|&(p, m)| (p == param_idx).then_some(m))
+                            param_to_method_arg.iter().find_map(
+                                |&(param_index, method_arg_index)| {
+                                    (param_index == param_idx).then_some(method_arg_index)
+                                },
+                            )
                         })
                         .collect();
                     mapped_params.sort_unstable();

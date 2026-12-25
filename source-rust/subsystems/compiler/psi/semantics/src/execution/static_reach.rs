@@ -782,8 +782,8 @@ pub fn derive<'bounds>(
     for &(callee, _) in &pred_edges {
         pred_offsets[callee + 1] += 1;
     }
-    for idx in 0..machines.len() {
-        pred_offsets[idx + 1] += pred_offsets[idx];
+    for machine_index in 0..machines.len() {
+        pred_offsets[machine_index + 1] += pred_offsets[machine_index];
     }
     let pred_callers: Vec<usize> = pred_edges.into_iter().map(|(_, caller)| caller).collect();
     let propagate = |rows: &mut [Option<StaticReachTerm>],

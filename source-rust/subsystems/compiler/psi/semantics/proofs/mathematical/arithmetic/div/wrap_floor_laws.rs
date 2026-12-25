@@ -6,135 +6,246 @@ use super::*;
 pub(in crate::arithmetic) fn emit_wrap_laws(
     arena: &mut TermArena,
     declarations: &mut Vec<Declaration>,
-    c: IntegerCore,
-    o: IntegerOrderLaws,
-    m: IntegerMulLaws,
-    d: IntegerDivOps,
+    core: IntegerCore,
+    order_laws: IntegerOrderLaws,
+    mul_laws: IntegerMulLaws,
+    div_ops: IntegerDivOps,
     dl: IntegerDivLaws,
 ) -> Option<IntegerWrapLaws> {
     // 1. int_rem_small : Π(x mv : Int). int_le int_zero x -> int_lt x mv -> Id Int (int_rem x mv) x
     let int_rem_small = push_def(
         arena,
         declarations,
-        |b| {
-            let i = b.c0(c.int);
-            b.pi("x", i, |b| {
-                b.pi("mv", i, |b| {
-                    let x = b.var("x");
-                    let mv = b.var("mv");
-                    let z = b.c0(c.int_zero);
-                    let r = b.app2(d.int_rem, x, mv);
-                    b.arrow(
-                        b.app2(c.int_le, z, x),
-                        b.arrow(b.app2(c.int_lt, x, mv), b.id(i, r, x)),
+        |builder| {
+            let int_type = builder.c0(core.int);
+            builder.pi("x", int_type, |builder| {
+                builder.pi("mv", int_type, |builder| {
+                    let value_term = builder.var("x");
+                    let mv = builder.var("mv");
+                    let int_zero_term = builder.c0(core.int_zero);
+                    let remainder_term = builder.app2(div_ops.int_rem, value_term, mv);
+                    builder.arrow(
+                        builder.app2(core.int_le, int_zero_term, value_term),
+                        builder.arrow(
+                            builder.app2(core.int_lt, value_term, mv),
+                            builder.id(int_type, remainder_term, value_term),
+                        ),
                     )
                 })
             })
         },
-        |b| {
-            let i = b.c0(c.int);
-            b.lam("x", i, |b| {
-                b.lam("mv", i, |b| {
-                    let x = b.var("x");
-                    let z = b.c0(c.int_zero);
-                    let h0_ty = b.app2(c.int_le, z, x);
-                    b.lam("h0", h0_ty, |b| {
-                        let h1_ty = b.app2(c.int_lt, b.var("x"), b.var("mv"));
-                        b.lam("h1", h1_ty, |b| {
-                            let x = b.var("x");
-                            let mv = b.var("mv");
-                            let h0 = b.var("h0");
-                            let h1 = b.var("h1");
-                            let z = b.c0(c.int_zero);
-                            let one = b.c0(c.int_one);
-                            let z_lt_mv = b.apps(b.c0(o.int_le_lt_trans), &[z, x, mv, h0, h1]);
-                            let z1_le_mv = b.apps(b.c0(o.int_lt_to_add_one_le), &[z, mv, z_lt_mv]);
-                            let z1 = b.app2(c.int_add, z, one);
-                            let z1_eq_1 = b.app1(o.int_add_zero_left, one);
-                            let one_le_mv = b
-                                .apps(b.c0(o.int_le_subst_left), &[z1, one, mv, z1_eq_1, z1_le_mv]);
-                            let zm = b.app2(c.int_mul, z, mv);
-                            let zm_eq_z = b.app1(m.int_mul_zero_left, mv);
-                            let z_eq_zm = b.sym(i, zm, z, zm_eq_z);
-                            let zm_le_x =
-                                b.apps(b.c0(o.int_le_subst_left), &[z, zm, x, z_eq_zm, h0]);
-                            let q = b.app2(d.int_quot, x, mv);
-                            let z_le_q = b.apps(
-                                b.c0(dl.int_quot_bound_pos_lower),
-                                &[mv, x, z, one_le_mv, zm_le_x],
+        |builder| {
+            let int_type = builder.c0(core.int);
+            builder.lam("x", int_type, |builder| {
+                builder.lam("mv", int_type, |builder| {
+                    let value_term = builder.var("x");
+                    let int_zero_term = builder.c0(core.int_zero);
+                    let h0_ty = builder.app2(core.int_le, int_zero_term, value_term);
+                    builder.lam("h0", h0_ty, |builder| {
+                        let h1_ty = builder.app2(core.int_lt, builder.var("x"), builder.var("mv"));
+                        builder.lam("h1", h1_ty, |builder| {
+                            let value_term = builder.var("x");
+                            let mv = builder.var("mv");
+                            let h0 = builder.var("h0");
+                            let h1 = builder.var("h1");
+                            let int_zero_term = builder.c0(core.int_zero);
+                            let one = builder.c0(core.int_one);
+                            let z_lt_mv = builder.apps(
+                                builder.c0(order_laws.int_le_lt_trans),
+                                &[int_zero_term, value_term, mv, h0, h1],
                             );
-                            let z1m = b.app2(c.int_mul, z1, mv);
-                            let one_m = b.app2(c.int_mul, one, mv);
+                            let z1_le_mv = builder.apps(
+                                builder.c0(order_laws.int_lt_to_add_one_le),
+                                &[int_zero_term, mv, z_lt_mv],
+                            );
+                            let z1 = builder.app2(core.int_add, int_zero_term, one);
+                            let z1_eq_1 = builder.app1(order_laws.int_add_zero_left, one);
+                            let one_le_mv = builder.apps(
+                                builder.c0(order_laws.int_le_subst_left),
+                                &[z1, one, mv, z1_eq_1, z1_le_mv],
+                            );
+                            let zm = builder.app2(core.int_mul, int_zero_term, mv);
+                            let zm_eq_z = builder.app1(mul_laws.int_mul_zero_left, mv);
+                            let z_eq_zm = builder.sym(int_type, zm, int_zero_term, zm_eq_z);
+                            let zm_le_x = builder.apps(
+                                builder.c0(order_laws.int_le_subst_left),
+                                &[int_zero_term, zm, value_term, z_eq_zm, h0],
+                            );
+                            let quotient = builder.app2(div_ops.int_quot, value_term, mv);
+                            let z_le_q = builder.apps(
+                                builder.c0(dl.int_quot_bound_pos_lower),
+                                &[mv, value_term, int_zero_term, one_le_mv, zm_le_x],
+                            );
+                            let z1m = builder.app2(core.int_mul, z1, mv);
+                            let one_m = builder.app2(core.int_mul, one, mv);
                             let z1m_eq_1m = {
-                                let motive = b.lam("w", i, |b| {
-                                    let w = b.var("w");
-                                    let z1 = b.app2(c.int_add, b.c0(c.int_zero), b.c0(c.int_one));
-                                    b.lam("_p", b.id(i, z1, w), |b| {
-                                        let z1 =
-                                            b.app2(c.int_add, b.c0(c.int_zero), b.c0(c.int_one));
-                                        let z1m = b.app2(c.int_mul, z1, b.var("mv"));
-                                        let wm = b.app2(c.int_mul, b.var("w"), b.var("mv"));
-                                        b.id(i, z1m, wm)
-                                    })
+                                let motive = builder.lam("w", int_type, |builder| {
+                                    let witness = builder.var("w");
+                                    let z1 = builder.app2(
+                                        core.int_add,
+                                        builder.c0(core.int_zero),
+                                        builder.c0(core.int_one),
+                                    );
+                                    builder.lam(
+                                        "_p",
+                                        builder.id(int_type, z1, witness),
+                                        |builder| {
+                                            let z1 = builder.app2(
+                                                core.int_add,
+                                                builder.c0(core.int_zero),
+                                                builder.c0(core.int_one),
+                                            );
+                                            let z1m =
+                                                builder.app2(core.int_mul, z1, builder.var("mv"));
+                                            let wm = builder.app2(
+                                                core.int_mul,
+                                                builder.var("w"),
+                                                builder.var("mv"),
+                                            );
+                                            builder.id(int_type, z1m, wm)
+                                        },
+                                    )
                                 });
-                                b.id_elim(motive, b.refl(i, z1m), one, z1_eq_1)
+                                builder.id_elim(motive, builder.refl(int_type, z1m), one, z1_eq_1)
                             };
-                            let one_m_eq_mv = b.app1(m.int_mul_one_left, mv);
-                            let z1m_eq_mv = b.trans(i, z1m, one_m, mv, z1m_eq_1m, one_m_eq_mv);
-                            let mv_eq_z1m = b.sym(i, z1m, mv, z1m_eq_mv);
-                            let x_lt_z1m =
-                                b.apps(b.c0(o.int_lt_subst_right), &[x, mv, z1m, mv_eq_z1m, h1]);
-                            let z_le_z = b.app1(o.int_le_refl, z);
-                            let q_le_z = b.apps(
-                                b.c0(dl.int_quot_bound_pos_upper_strict),
-                                &[mv, x, z, z_le_z, one_le_mv, x_lt_z1m],
+                            let one_m_eq_mv = builder.app1(mul_laws.int_mul_one_left, mv);
+                            let z1m_eq_mv =
+                                builder.trans(int_type, z1m, one_m, mv, z1m_eq_1m, one_m_eq_mv);
+                            let mv_eq_z1m = builder.sym(int_type, z1m, mv, z1m_eq_mv);
+                            let x_lt_z1m = builder.apps(
+                                builder.c0(order_laws.int_lt_subst_right),
+                                &[value_term, mv, z1m, mv_eq_z1m, h1],
                             );
-                            let q_eq_z = b.apps(b.c0(o.int_le_antisym), &[q, z, q_le_z, z_le_q]);
-                            let r = b.app2(d.int_rem, x, mv);
-                            let qm = b.app2(c.int_mul, q, mv);
-                            let qm_plus_r = b.app2(c.int_add, qm, r);
-                            let qr_eq_x = b.app2(dl.int_quot_rem_eq, x, mv);
-                            let zm_plus_r = b.app2(c.int_add, zm, r);
-                            let z_plus_r = b.app2(c.int_add, z, r);
+                            let z_le_z = builder.app1(order_laws.int_le_refl, int_zero_term);
+                            let q_le_z = builder.apps(
+                                builder.c0(dl.int_quot_bound_pos_upper_strict),
+                                &[mv, value_term, int_zero_term, z_le_z, one_le_mv, x_lt_z1m],
+                            );
+                            let q_eq_z = builder.apps(
+                                builder.c0(order_laws.int_le_antisym),
+                                &[quotient, int_zero_term, q_le_z, z_le_q],
+                            );
+                            let remainder_term = builder.app2(div_ops.int_rem, value_term, mv);
+                            let qm = builder.app2(core.int_mul, quotient, mv);
+                            let qm_plus_r = builder.app2(core.int_add, qm, remainder_term);
+                            let qr_eq_x = builder.app2(dl.int_quot_rem_eq, value_term, mv);
+                            let zm_plus_r = builder.app2(core.int_add, zm, remainder_term);
+                            let z_plus_r =
+                                builder.app2(core.int_add, int_zero_term, remainder_term);
                             let qmr_eq_zmr = {
-                                let motive = b.lam("w", i, |b| {
-                                    let w = b.var("w");
-                                    let q = b.app2(d.int_quot, b.var("x"), b.var("mv"));
-                                    b.lam("_p", b.id(i, q, w), |b| {
-                                        let q = b.app2(d.int_quot, b.var("x"), b.var("mv"));
-                                        let r = b.app2(d.int_rem, b.var("x"), b.var("mv"));
-                                        let qmr =
-                                            b.app2(c.int_add, b.app2(c.int_mul, q, b.var("mv")), r);
-                                        let wmr = b.app2(
-                                            c.int_add,
-                                            b.app2(c.int_mul, b.var("w"), b.var("mv")),
-                                            r,
-                                        );
-                                        b.id(i, qmr, wmr)
-                                    })
+                                let motive = builder.lam("w", int_type, |builder| {
+                                    let witness = builder.var("w");
+                                    let quotient = builder.app2(
+                                        div_ops.int_quot,
+                                        builder.var("x"),
+                                        builder.var("mv"),
+                                    );
+                                    builder.lam(
+                                        "_p",
+                                        builder.id(int_type, quotient, witness),
+                                        |builder| {
+                                            let quotient = builder.app2(
+                                                div_ops.int_quot,
+                                                builder.var("x"),
+                                                builder.var("mv"),
+                                            );
+                                            let remainder_term = builder.app2(
+                                                div_ops.int_rem,
+                                                builder.var("x"),
+                                                builder.var("mv"),
+                                            );
+                                            let qmr = builder.app2(
+                                                core.int_add,
+                                                builder.app2(
+                                                    core.int_mul,
+                                                    quotient,
+                                                    builder.var("mv"),
+                                                ),
+                                                remainder_term,
+                                            );
+                                            let wmr = builder.app2(
+                                                core.int_add,
+                                                builder.app2(
+                                                    core.int_mul,
+                                                    builder.var("w"),
+                                                    builder.var("mv"),
+                                                ),
+                                                remainder_term,
+                                            );
+                                            builder.id(int_type, qmr, wmr)
+                                        },
+                                    )
                                 });
-                                b.id_elim(motive, b.refl(i, qm_plus_r), z, q_eq_z)
+                                builder.id_elim(
+                                    motive,
+                                    builder.refl(int_type, qm_plus_r),
+                                    int_zero_term,
+                                    q_eq_z,
+                                )
                             };
                             let zmr_eq_zr = {
-                                let motive = b.lam("w", i, |b| {
-                                    let w = b.var("w");
-                                    let zm = b.app2(c.int_mul, b.c0(c.int_zero), b.var("mv"));
-                                    b.lam("_p", b.id(i, zm, w), |b| {
-                                        let zm = b.app2(c.int_mul, b.c0(c.int_zero), b.var("mv"));
-                                        let r = b.app2(d.int_rem, b.var("x"), b.var("mv"));
-                                        let zmr = b.app2(c.int_add, zm, r);
-                                        let wr = b.app2(c.int_add, b.var("w"), r);
-                                        b.id(i, zmr, wr)
-                                    })
+                                let motive = builder.lam("w", int_type, |builder| {
+                                    let witness = builder.var("w");
+                                    let zm = builder.app2(
+                                        core.int_mul,
+                                        builder.c0(core.int_zero),
+                                        builder.var("mv"),
+                                    );
+                                    builder.lam(
+                                        "_p",
+                                        builder.id(int_type, zm, witness),
+                                        |builder| {
+                                            let zm = builder.app2(
+                                                core.int_mul,
+                                                builder.c0(core.int_zero),
+                                                builder.var("mv"),
+                                            );
+                                            let remainder_term = builder.app2(
+                                                div_ops.int_rem,
+                                                builder.var("x"),
+                                                builder.var("mv"),
+                                            );
+                                            let zmr =
+                                                builder.app2(core.int_add, zm, remainder_term);
+                                            let wr = builder.app2(
+                                                core.int_add,
+                                                builder.var("w"),
+                                                remainder_term,
+                                            );
+                                            builder.id(int_type, zmr, wr)
+                                        },
+                                    )
                                 });
-                                b.id_elim(motive, b.refl(i, zm_plus_r), z, zm_eq_z)
+                                builder.id_elim(
+                                    motive,
+                                    builder.refl(int_type, zm_plus_r),
+                                    int_zero_term,
+                                    zm_eq_z,
+                                )
                             };
-                            let zr_eq_r = b.app1(o.int_add_zero_left, r);
-                            let qmr_eq_zr =
-                                b.trans(i, qm_plus_r, zm_plus_r, z_plus_r, qmr_eq_zmr, zmr_eq_zr);
-                            let qmr_eq_r = b.trans(i, qm_plus_r, z_plus_r, r, qmr_eq_zr, zr_eq_r);
-                            let r_eq_qmr = b.sym(i, qm_plus_r, r, qmr_eq_r);
-                            b.trans(i, r, qm_plus_r, x, r_eq_qmr, qr_eq_x)
+                            let zr_eq_r =
+                                builder.app1(order_laws.int_add_zero_left, remainder_term);
+                            let qmr_eq_zr = builder.trans(
+                                int_type, qm_plus_r, zm_plus_r, z_plus_r, qmr_eq_zmr, zmr_eq_zr,
+                            );
+                            let qmr_eq_r = builder.trans(
+                                int_type,
+                                qm_plus_r,
+                                z_plus_r,
+                                remainder_term,
+                                qmr_eq_zr,
+                                zr_eq_r,
+                            );
+                            let r_eq_qmr =
+                                builder.sym(int_type, qm_plus_r, remainder_term, qmr_eq_r);
+                            builder.trans(
+                                int_type,
+                                remainder_term,
+                                qm_plus_r,
+                                value_term,
+                                r_eq_qmr,
+                                qr_eq_x,
+                            )
                         })
                     })
                 })
@@ -146,83 +257,132 @@ pub(in crate::arithmetic) fn emit_wrap_laws(
     let int_euc_mod_adjust_of_nonneg = push_def(
         arena,
         declarations,
-        |b| {
-            let i = b.c0(c.int);
-            b.pi("r", i, |b| {
-                b.pi("mv", i, |b| {
-                    let r = b.var("r");
-                    let mv = b.var("mv");
-                    let z = b.c0(c.int_zero);
-                    let adj = b.app2(d.int_euc_mod_adjust, r, mv);
-                    b.arrow(b.app2(c.int_le, z, r), b.id(i, adj, r))
+        |builder| {
+            let int_type = builder.c0(core.int);
+            builder.pi("r", int_type, |builder| {
+                builder.pi("mv", int_type, |builder| {
+                    let remainder_term = builder.var("r");
+                    let mv = builder.var("mv");
+                    let int_zero_term = builder.c0(core.int_zero);
+                    let adj = builder.app2(div_ops.int_euc_mod_adjust, remainder_term, mv);
+                    builder.arrow(
+                        builder.app2(core.int_le, int_zero_term, remainder_term),
+                        builder.id(int_type, adj, remainder_term),
+                    )
                 })
             })
         },
-        |b| {
-            let i = b.c0(c.int);
-            let n = b.c0(c.nat);
-            let irec0 = b.c_level(c.int_rec, 0);
-            let irec1 = b.c_level(c.int_rec, 1);
-            b.lam("r", i, |b| {
-                b.lam("mv", i, |b| {
-                    let r = b.var("r");
-                    let motive = b.lam("x", i, |b| {
-                        let x = b.var("x");
-                        let mv = b.var("mv");
-                        let z = b.c0(c.int_zero);
-                        let adj = b.app2(d.int_euc_mod_adjust, x, mv);
-                        b.arrow(b.app2(c.int_le, z, x), b.id(i, adj, x))
+        |builder| {
+            let int_type = builder.c0(core.int);
+            let nat_type = builder.c0(core.nat);
+            let irec0 = builder.c_level(core.int_rec, 0);
+            let irec1 = builder.c_level(core.int_rec, 1);
+            builder.lam("r", int_type, |builder| {
+                builder.lam("mv", int_type, |builder| {
+                    let remainder_term = builder.var("r");
+                    let motive = builder.lam("x", int_type, |builder| {
+                        let value_term = builder.var("x");
+                        let mv = builder.var("mv");
+                        let int_zero_term = builder.c0(core.int_zero);
+                        let adj = builder.app2(div_ops.int_euc_mod_adjust, value_term, mv);
+                        builder.arrow(
+                            builder.app2(core.int_le, int_zero_term, value_term),
+                            builder.id(int_type, adj, value_term),
+                        )
                     });
-                    let nonneg = b.lam("k", n, |b| {
-                        let nk = b.app1(c.int_nonneg, b.var("k"));
-                        let z = b.c0(c.int_zero);
-                        b.lam("_h", b.app2(c.int_le, z, nk), |b| {
-                            let nk = b.app1(c.int_nonneg, b.var("k"));
-                            b.refl(i, nk)
-                        })
+                    let nonneg = builder.lam("k", nat_type, |builder| {
+                        let nk = builder.app1(core.int_nonneg, builder.var("k"));
+                        let int_zero_term = builder.c0(core.int_zero);
+                        builder.lam(
+                            "_h",
+                            builder.app2(core.int_le, int_zero_term, nk),
+                            |builder| {
+                                let nk = builder.app1(core.int_nonneg, builder.var("k"));
+                                builder.refl(int_type, nk)
+                            },
+                        )
                     });
-                    let negsucc = b.lam("k", n, |b| {
-                        let nk = b.app1(c.int_negsucc, b.var("k"));
-                        let z = b.c0(c.int_zero);
-                        b.lam("h", b.app2(c.int_le, z, nk), |b| {
-                            let nk = b.app1(c.int_negsucc, b.var("k"));
-                            let z = b.c0(c.int_zero);
-                            let h = b.var("h");
-                            let nd = b.app1(c.int_nonneg, b.fst(h));
-                            let z_plus_nd = b.app2(c.int_add, z, nd);
-                            let z_eq = b.app1(o.int_add_zero_left, nd);
-                            let nd_eq_z = b.sym(i, z_plus_nd, nd, z_eq);
-                            let nd_eq_nk = b.trans(i, nd, z_plus_nd, nk, nd_eq_z, b.snd(h));
-                            let empty = b.empty();
-                            let box_empty = b.boxed(empty);
-                            let disc_motive = b.lam("_", i, |b| b.type_n(0));
-                            let disc_nonneg = b.lam("_m", n, |b| b.two());
-                            let disc_negsucc = b.lam("_m", n, |_| box_empty);
-                            let id_motive = b.lam("w", i, |b| {
-                                let w = b.var("w");
-                                let nd = b.app1(c.int_nonneg, b.fst(b.var("h")));
-                                b.lam("_p", b.id(i, nd, w), |b| {
-                                    b.apps(
-                                        irec1,
-                                        &[disc_motive, disc_nonneg, disc_negsucc, b.var("w")],
+                    let negsucc = builder.lam("k", nat_type, |builder| {
+                        let nk = builder.app1(core.int_negsucc, builder.var("k"));
+                        let int_zero_term = builder.c0(core.int_zero);
+                        builder.lam(
+                            "h",
+                            builder.app2(core.int_le, int_zero_term, nk),
+                            |builder| {
+                                let nk = builder.app1(core.int_negsucc, builder.var("k"));
+                                let int_zero_term = builder.c0(core.int_zero);
+                                let hypothesis = builder.var("h");
+                                let nd = builder.app1(core.int_nonneg, builder.fst(hypothesis));
+                                let z_plus_nd = builder.app2(core.int_add, int_zero_term, nd);
+                                let z_eq = builder.app1(order_laws.int_add_zero_left, nd);
+                                let nd_eq_z = builder.sym(int_type, z_plus_nd, nd, z_eq);
+                                let nd_eq_nk = builder.trans(
+                                    int_type,
+                                    nd,
+                                    z_plus_nd,
+                                    nk,
+                                    nd_eq_z,
+                                    builder.snd(hypothesis),
+                                );
+                                let empty = builder.empty();
+                                let box_empty = builder.boxed(empty);
+                                let disc_motive =
+                                    builder.lam("_", int_type, |builder| builder.type_n(0));
+                                let disc_nonneg =
+                                    builder.lam("_m", nat_type, |builder| builder.two());
+                                let disc_negsucc = builder.lam("_m", nat_type, |_| box_empty);
+                                let id_motive = builder.lam("w", int_type, |builder| {
+                                    let witness = builder.var("w");
+                                    let nd = builder
+                                        .app1(core.int_nonneg, builder.fst(builder.var("h")));
+                                    builder.lam(
+                                        "_p",
+                                        builder.id(int_type, nd, witness),
+                                        |builder| {
+                                            builder.apps(
+                                                irec1,
+                                                &[
+                                                    disc_motive,
+                                                    disc_nonneg,
+                                                    disc_negsucc,
+                                                    builder.var("w"),
+                                                ],
+                                            )
+                                        },
                                     )
-                                })
-                            });
-                            let boxed_absurd = b.id_elim(id_motive, b.two_zero(), nk, nd_eq_nk);
-                            let box_motive = b.lam("_bx", box_empty, |b| {
-                                let nk = b.app1(c.int_negsucc, b.var("k"));
-                                b.id(i, b.app2(d.int_euc_mod_adjust, nk, b.var("mv")), nk)
-                            });
-                            let box_body = b.lam("e", empty, |b| {
-                                let nk = b.app1(c.int_negsucc, b.var("k"));
-                                let target =
-                                    b.id(i, b.app2(d.int_euc_mod_adjust, nk, b.var("mv")), nk);
-                                b.empty_elim(target, b.var("e"))
-                            });
-                            b.box_elim(box_motive, box_body, boxed_absurd)
-                        })
+                                });
+                                let boxed_absurd =
+                                    builder.id_elim(id_motive, builder.two_zero(), nk, nd_eq_nk);
+                                let box_motive = builder.lam("_bx", box_empty, |builder| {
+                                    let nk = builder.app1(core.int_negsucc, builder.var("k"));
+                                    builder.id(
+                                        int_type,
+                                        builder.app2(
+                                            div_ops.int_euc_mod_adjust,
+                                            nk,
+                                            builder.var("mv"),
+                                        ),
+                                        nk,
+                                    )
+                                });
+                                let box_body = builder.lam("e", empty, |builder| {
+                                    let nk = builder.app1(core.int_negsucc, builder.var("k"));
+                                    let target = builder.id(
+                                        int_type,
+                                        builder.app2(
+                                            div_ops.int_euc_mod_adjust,
+                                            nk,
+                                            builder.var("mv"),
+                                        ),
+                                        nk,
+                                    );
+                                    builder.empty_elim(target, builder.var("e"))
+                                });
+                                builder.box_elim(box_motive, box_body, boxed_absurd)
+                            },
+                        )
                     });
-                    b.apps(irec0, &[motive, nonneg, negsucc, r])
+                    builder.apps(irec0, &[motive, nonneg, negsucc, remainder_term])
                 })
             })
         },
@@ -232,221 +392,419 @@ pub(in crate::arithmetic) fn emit_wrap_laws(
     let int_wrap_range_id = push_def(
         arena,
         declarations,
-        |b| {
-            let i = b.c0(c.int);
-            b.pi("lo", i, |b| {
-                b.pi("mv", i, |b| {
-                    b.pi("x", i, |b| {
-                        let lo = b.var("lo");
-                        let mv = b.var("mv");
-                        let x = b.var("x");
-                        let lom = b.app2(c.int_add, lo, mv);
-                        let w = b.apps(b.c0(d.int_wrap_range), &[lo, mv, x]);
-                        b.arrow(
-                            b.app2(c.int_le, lo, x),
-                            b.arrow(b.app2(c.int_lt, x, lom), b.id(i, w, x)),
+        |builder| {
+            let int_type = builder.c0(core.int);
+            builder.pi("lo", int_type, |builder| {
+                builder.pi("mv", int_type, |builder| {
+                    builder.pi("x", int_type, |builder| {
+                        let low_bound = builder.var("lo");
+                        let mv = builder.var("mv");
+                        let value_term = builder.var("x");
+                        let lom = builder.app2(core.int_add, low_bound, mv);
+                        let wrapped_term = builder.apps(
+                            builder.c0(div_ops.int_wrap_range),
+                            &[low_bound, mv, value_term],
+                        );
+                        builder.arrow(
+                            builder.app2(core.int_le, low_bound, value_term),
+                            builder.arrow(
+                                builder.app2(core.int_lt, value_term, lom),
+                                builder.id(int_type, wrapped_term, value_term),
+                            ),
                         )
                     })
                 })
             })
         },
-        |b| {
-            let i = b.c0(c.int);
-            b.lam("lo", i, |b| {
-                b.lam("mv", i, |b| {
-                    b.lam("x", i, |b| {
-                        let lo = b.var("lo");
-                        let x = b.var("x");
-                        b.lam("h_lo", b.app2(c.int_le, lo, x), |b| {
-                            let lom = b.app2(c.int_add, b.var("lo"), b.var("mv"));
-                            b.lam("h_hi", b.app2(c.int_lt, b.var("x"), lom), |b| {
-                                let lo = b.var("lo");
-                                let mv = b.var("mv");
-                                let x = b.var("x");
-                                let h_lo = b.var("h_lo");
-                                let h_hi = b.var("h_hi");
-                                let z = b.c0(c.int_zero);
-                                let one = b.c0(c.int_one);
-                                let neg_lo = b.app1(c.int_neg, lo);
-                                let lo_refl = b.app1(o.int_le_refl, lo);
-                                let xm = b.app2(c.int_sub, x, lo);
-                                let ll = b.app2(c.int_sub, lo, lo);
-                                let ll_le_xm = b.apps(
-                                    b.c0(o.int_sub_monotone_antitone),
-                                    &[lo, x, lo, lo, h_lo, lo_refl],
+        |builder| {
+            let int_type = builder.c0(core.int);
+            builder.lam("lo", int_type, |builder| {
+                builder.lam("mv", int_type, |builder| {
+                    builder.lam("x", int_type, |builder| {
+                        let low_bound = builder.var("lo");
+                        let value_term = builder.var("x");
+                        builder.lam(
+                            "h_lo",
+                            builder.app2(core.int_le, low_bound, value_term),
+                            |builder| {
+                                let lom = builder.app2(
+                                    core.int_add,
+                                    builder.var("lo"),
+                                    builder.var("mv"),
                                 );
-                                let ll_eq_z = b.app1(o.int_sub_self_zero, lo);
-                                let z_le_xm = b.apps(
-                                    b.c0(o.int_le_subst_left),
-                                    &[ll, z, xm, ll_eq_z, ll_le_xm],
-                                );
-
-                                // x < lo + mv  ==>  (x + 1) - lo <= (lo + mv) - lo  ==>  (x - lo) + 1 <= mv  ==>  xm < mv
-                                let lom = b.app2(c.int_add, lo, mv);
-                                let x1 = b.app2(c.int_add, x, one);
-                                let x1_le_lom =
-                                    b.apps(b.c0(o.int_lt_to_add_one_le), &[x, lom, h_hi]);
-                                let lhs0 = b.app2(c.int_sub, x1, lo);
-                                let rhs0 = b.app2(c.int_sub, lom, lo);
-                                let step_sub = b.apps(
-                                    b.c0(o.int_sub_monotone_antitone),
-                                    &[x1, lom, lo, lo, x1_le_lom, lo_refl],
-                                );
-
-                                let lhs1 = b.app2(c.int_add, x, b.app2(c.int_add, one, neg_lo));
-                                let lhs2 = b.app2(c.int_add, x, b.app2(c.int_add, neg_lo, one));
-                                let lhs3 = b.app2(c.int_add, xm, one);
-                                let l01 = b.apps(b.c0(o.int_add_assoc), &[x, one, neg_lo]);
-                                let c_1_nlo = b.app2(o.int_add_comm, one, neg_lo);
-                                let l12 = {
-                                    let to = b.app2(c.int_add, neg_lo, one);
-                                    let motive = b.lam("w", i, |b| {
-                                        let w = b.var("w");
-                                        let from = b.app2(
-                                            c.int_add,
-                                            b.c0(c.int_one),
-                                            b.app1(c.int_neg, b.var("lo")),
+                                builder.lam(
+                                    "h_hi",
+                                    builder.app2(core.int_lt, builder.var("x"), lom),
+                                    |builder| {
+                                        let low_bound = builder.var("lo");
+                                        let mv = builder.var("mv");
+                                        let value_term = builder.var("x");
+                                        let h_lo = builder.var("h_lo");
+                                        let h_hi = builder.var("h_hi");
+                                        let int_zero_term = builder.c0(core.int_zero);
+                                        let one = builder.c0(core.int_one);
+                                        let neg_lo = builder.app1(core.int_neg, low_bound);
+                                        let lo_refl =
+                                            builder.app1(order_laws.int_le_refl, low_bound);
+                                        let xm = builder.app2(core.int_sub, value_term, low_bound);
+                                        let ll = builder.app2(core.int_sub, low_bound, low_bound);
+                                        let ll_le_xm = builder.apps(
+                                            builder.c0(order_laws.int_sub_monotone_antitone),
+                                            &[
+                                                low_bound, value_term, low_bound, low_bound, h_lo,
+                                                lo_refl,
+                                            ],
                                         );
-                                        b.lam("_p", b.id(i, from, w), |b| {
-                                            let x = b.var("x");
-                                            let from = b.app2(
-                                                c.int_add,
-                                                b.c0(c.int_one),
-                                                b.app1(c.int_neg, b.var("lo")),
-                                            );
-                                            let s = b.app2(c.int_add, x, from);
-                                            let e = b.app2(c.int_add, x, b.var("w"));
-                                            b.id(i, s, e)
-                                        })
-                                    });
-                                    b.id_elim(motive, b.refl(i, lhs1), to, c_1_nlo)
-                                };
-                                let l32 = b.apps(b.c0(o.int_add_assoc), &[x, neg_lo, one]);
-                                let l23 = b.sym(i, lhs3, lhs2, l32);
-                                let l02 = b.trans(i, lhs0, lhs1, lhs2, l01, l12);
-                                let eq_lhs = b.trans(i, lhs0, lhs2, lhs3, l02, l23);
+                                        let ll_eq_z =
+                                            builder.app1(order_laws.int_sub_self_zero, low_bound);
+                                        let z_le_xm = builder.apps(
+                                            builder.c0(order_laws.int_le_subst_left),
+                                            &[ll, int_zero_term, xm, ll_eq_z, ll_le_xm],
+                                        );
 
-                                let mlo = b.app2(c.int_add, mv, lo);
-                                let rhs1 = b.app2(c.int_sub, mlo, lo);
-                                let rhs2 = b.app2(c.int_add, mv, b.app2(c.int_add, lo, neg_lo));
-                                let rhs3 = b.app2(c.int_add, mv, z);
-                                let c_lom = b.app2(o.int_add_comm, lo, mv);
-                                let r01 = {
-                                    let motive = b.lam("w", i, |b| {
-                                        let w = b.var("w");
-                                        let lom = b.app2(c.int_add, b.var("lo"), b.var("mv"));
-                                        b.lam("_p", b.id(i, lom, w), |b| {
-                                            let lo = b.var("lo");
-                                            let lom = b.app2(c.int_add, lo, b.var("mv"));
-                                            let s = b.app2(c.int_sub, lom, lo);
-                                            let e = b.app2(c.int_sub, b.var("w"), lo);
-                                            b.id(i, s, e)
-                                        })
-                                    });
-                                    b.id_elim(motive, b.refl(i, rhs0), mlo, c_lom)
-                                };
-                                let r12 = b.apps(b.c0(o.int_add_assoc), &[mv, lo, neg_lo]);
-                                let lo_nlo_eq0 = b.app1(o.int_add_neg_right, lo);
-                                let r23 = {
-                                    let motive = b.lam("w", i, |b| {
-                                        let w = b.var("w");
-                                        let lo = b.var("lo");
-                                        let from = b.app2(c.int_add, lo, b.app1(c.int_neg, lo));
-                                        b.lam("_p", b.id(i, from, w), |b| {
-                                            let mv = b.var("mv");
-                                            let lo = b.var("lo");
-                                            let from = b.app2(c.int_add, lo, b.app1(c.int_neg, lo));
-                                            let s = b.app2(c.int_add, mv, from);
-                                            let e = b.app2(c.int_add, mv, b.var("w"));
-                                            b.id(i, s, e)
-                                        })
-                                    });
-                                    b.id_elim(motive, b.refl(i, rhs2), z, lo_nlo_eq0)
-                                };
-                                let r34 = b.app1(o.int_add_zero_right, mv);
-                                let r02 = b.trans(i, rhs0, rhs1, rhs2, r01, r12);
-                                let r03 = b.trans(i, rhs0, rhs2, rhs3, r02, r23);
-                                let eq_rhs = b.trans(i, rhs0, rhs3, mv, r03, r34);
+                                        // x < lo + mv  ==>  (x + 1) - lo <= (lo + mv) - lo  ==>  (x - lo) + 1 <= mv  ==>  xm < mv
+                                        let lom = builder.app2(core.int_add, low_bound, mv);
+                                        let x1 = builder.app2(core.int_add, value_term, one);
+                                        let x1_le_lom = builder.apps(
+                                            builder.c0(order_laws.int_lt_to_add_one_le),
+                                            &[value_term, lom, h_hi],
+                                        );
+                                        let lhs0 = builder.app2(core.int_sub, x1, low_bound);
+                                        let rhs0 = builder.app2(core.int_sub, lom, low_bound);
+                                        let step_sub = builder.apps(
+                                            builder.c0(order_laws.int_sub_monotone_antitone),
+                                            &[x1, lom, low_bound, low_bound, x1_le_lom, lo_refl],
+                                        );
 
-                                let step_l = b.apps(
-                                    b.c0(o.int_le_subst_left),
-                                    &[lhs0, lhs3, rhs0, eq_lhs, step_sub],
-                                );
-                                let xm1_le_mv = b.apps(
-                                    b.c0(o.int_le_subst_right),
-                                    &[lhs3, rhs0, mv, eq_rhs, step_l],
-                                );
-                                let xm_lt_mv =
-                                    b.apps(b.c0(o.int_add_one_le_to_lt), &[xm, mv, xm1_le_mv]);
+                                        let lhs1 = builder.app2(
+                                            core.int_add,
+                                            value_term,
+                                            builder.app2(core.int_add, one, neg_lo),
+                                        );
+                                        let lhs2 = builder.app2(
+                                            core.int_add,
+                                            value_term,
+                                            builder.app2(core.int_add, neg_lo, one),
+                                        );
+                                        let lhs3 = builder.app2(core.int_add, xm, one);
+                                        let l01 = builder.apps(
+                                            builder.c0(order_laws.int_add_assoc),
+                                            &[value_term, one, neg_lo],
+                                        );
+                                        let c_1_nlo =
+                                            builder.app2(order_laws.int_add_comm, one, neg_lo);
+                                        let l12 = {
+                                            let to = builder.app2(core.int_add, neg_lo, one);
+                                            let motive = builder.lam("w", int_type, |builder| {
+                                                let witness = builder.var("w");
+                                                let from = builder.app2(
+                                                    core.int_add,
+                                                    builder.c0(core.int_one),
+                                                    builder.app1(core.int_neg, builder.var("lo")),
+                                                );
+                                                builder.lam(
+                                                    "_p",
+                                                    builder.id(int_type, from, witness),
+                                                    |builder| {
+                                                        let value_term = builder.var("x");
+                                                        let from = builder.app2(
+                                                            core.int_add,
+                                                            builder.c0(core.int_one),
+                                                            builder.app1(
+                                                                core.int_neg,
+                                                                builder.var("lo"),
+                                                            ),
+                                                        );
+                                                        let start_term = builder.app2(
+                                                            core.int_add,
+                                                            value_term,
+                                                            from,
+                                                        );
+                                                        let end_term = builder.app2(
+                                                            core.int_add,
+                                                            value_term,
+                                                            builder.var("w"),
+                                                        );
+                                                        builder.id(int_type, start_term, end_term)
+                                                    },
+                                                )
+                                            });
+                                            builder.id_elim(
+                                                motive,
+                                                builder.refl(int_type, lhs1),
+                                                to,
+                                                c_1_nlo,
+                                            )
+                                        };
+                                        let l32 = builder.apps(
+                                            builder.c0(order_laws.int_add_assoc),
+                                            &[value_term, neg_lo, one],
+                                        );
+                                        let l23 = builder.sym(int_type, lhs3, lhs2, l32);
+                                        let l02 =
+                                            builder.trans(int_type, lhs0, lhs1, lhs2, l01, l12);
+                                        let eq_lhs =
+                                            builder.trans(int_type, lhs0, lhs2, lhs3, l02, l23);
 
-                                let rem = b.app2(d.int_rem, xm, mv);
-                                let rem_eq_xm =
-                                    b.apps(b.c0(int_rem_small), &[xm, mv, z_le_xm, xm_lt_mv]);
-                                let adj_rem = b.app2(d.int_euc_mod_adjust, rem, mv);
-                                let adj_xm = b.app2(d.int_euc_mod_adjust, xm, mv);
-                                let adj_congr = {
-                                    let motive = b.lam("w", i, |b| {
-                                        let w = b.var("w");
-                                        let xm = b.app2(c.int_sub, b.var("x"), b.var("lo"));
-                                        let rem = b.app2(d.int_rem, xm, b.var("mv"));
-                                        b.lam("_p", b.id(i, rem, w), |b| {
-                                            let mv = b.var("mv");
-                                            let xm = b.app2(c.int_sub, b.var("x"), b.var("lo"));
-                                            let rem = b.app2(d.int_rem, xm, mv);
-                                            let s = b.app2(d.int_euc_mod_adjust, rem, mv);
-                                            let e = b.app2(d.int_euc_mod_adjust, b.var("w"), mv);
-                                            b.id(i, s, e)
-                                        })
-                                    });
-                                    b.id_elim(motive, b.refl(i, adj_rem), xm, rem_eq_xm)
-                                };
-                                let adj_xm_eq_xm =
-                                    b.apps(b.c0(int_euc_mod_adjust_of_nonneg), &[xm, mv, z_le_xm]);
-                                let adj_eq_xm =
-                                    b.trans(i, adj_rem, adj_xm, xm, adj_congr, adj_xm_eq_xm);
-                                let w_term = b.app2(c.int_add, lo, adj_rem);
-                                let lo_plus_xm = b.app2(c.int_add, lo, xm);
-                                let xm_plus_lo = b.app2(c.int_add, xm, lo);
-                                let w_eq_loxm = {
-                                    let motive = b.lam("w", i, |b| {
-                                        let w = b.var("w");
-                                        let lo = b.var("lo");
-                                        let mv = b.var("mv");
-                                        let xm = b.app2(c.int_sub, b.var("x"), lo);
-                                        let adj_rem = b.app2(
-                                            d.int_euc_mod_adjust,
-                                            b.app2(d.int_rem, xm, mv),
+                                        let mlo = builder.app2(core.int_add, mv, low_bound);
+                                        let rhs1 = builder.app2(core.int_sub, mlo, low_bound);
+                                        let rhs2 = builder.app2(
+                                            core.int_add,
                                             mv,
+                                            builder.app2(core.int_add, low_bound, neg_lo),
                                         );
-                                        b.lam("_p", b.id(i, adj_rem, w), |b| {
-                                            let lo = b.var("lo");
-                                            let mv = b.var("mv");
-                                            let xm = b.app2(c.int_sub, b.var("x"), lo);
-                                            let adj_rem = b.app2(
-                                                d.int_euc_mod_adjust,
-                                                b.app2(d.int_rem, xm, mv),
-                                                mv,
-                                            );
-                                            let s = b.app2(c.int_add, lo, adj_rem);
-                                            let e = b.app2(c.int_add, lo, b.var("w"));
-                                            b.id(i, s, e)
-                                        })
-                                    });
-                                    b.id_elim(motive, b.refl(i, w_term), xm, adj_eq_xm)
-                                };
-                                let loxm_eq_xmlo = b.app2(o.int_add_comm, lo, xm);
-                                let xmlo_eq_x = b.app2(o.int_add_cancel_sub, x, lo);
-                                let w_eq_xmlo = b.trans(
-                                    i,
-                                    w_term,
-                                    lo_plus_xm,
-                                    xm_plus_lo,
-                                    w_eq_loxm,
-                                    loxm_eq_xmlo,
-                                );
-                                b.trans(i, w_term, xm_plus_lo, x, w_eq_xmlo, xmlo_eq_x)
-                            })
-                        })
+                                        let rhs3 = builder.app2(core.int_add, mv, int_zero_term);
+                                        let c_lom =
+                                            builder.app2(order_laws.int_add_comm, low_bound, mv);
+                                        let r01 = {
+                                            let motive = builder.lam("w", int_type, |builder| {
+                                                let witness = builder.var("w");
+                                                let lom = builder.app2(
+                                                    core.int_add,
+                                                    builder.var("lo"),
+                                                    builder.var("mv"),
+                                                );
+                                                builder.lam(
+                                                    "_p",
+                                                    builder.id(int_type, lom, witness),
+                                                    |builder| {
+                                                        let low_bound = builder.var("lo");
+                                                        let lom = builder.app2(
+                                                            core.int_add,
+                                                            low_bound,
+                                                            builder.var("mv"),
+                                                        );
+                                                        let start_term = builder.app2(
+                                                            core.int_sub,
+                                                            lom,
+                                                            low_bound,
+                                                        );
+                                                        let end_term = builder.app2(
+                                                            core.int_sub,
+                                                            builder.var("w"),
+                                                            low_bound,
+                                                        );
+                                                        builder.id(int_type, start_term, end_term)
+                                                    },
+                                                )
+                                            });
+                                            builder.id_elim(
+                                                motive,
+                                                builder.refl(int_type, rhs0),
+                                                mlo,
+                                                c_lom,
+                                            )
+                                        };
+                                        let r12 = builder.apps(
+                                            builder.c0(order_laws.int_add_assoc),
+                                            &[mv, low_bound, neg_lo],
+                                        );
+                                        let lo_nlo_eq0 =
+                                            builder.app1(order_laws.int_add_neg_right, low_bound);
+                                        let r23 = {
+                                            let motive = builder.lam("w", int_type, |builder| {
+                                                let witness = builder.var("w");
+                                                let low_bound = builder.var("lo");
+                                                let from = builder.app2(
+                                                    core.int_add,
+                                                    low_bound,
+                                                    builder.app1(core.int_neg, low_bound),
+                                                );
+                                                builder.lam(
+                                                    "_p",
+                                                    builder.id(int_type, from, witness),
+                                                    |builder| {
+                                                        let mv = builder.var("mv");
+                                                        let low_bound = builder.var("lo");
+                                                        let from = builder.app2(
+                                                            core.int_add,
+                                                            low_bound,
+                                                            builder.app1(core.int_neg, low_bound),
+                                                        );
+                                                        let start_term =
+                                                            builder.app2(core.int_add, mv, from);
+                                                        let end_term = builder.app2(
+                                                            core.int_add,
+                                                            mv,
+                                                            builder.var("w"),
+                                                        );
+                                                        builder.id(int_type, start_term, end_term)
+                                                    },
+                                                )
+                                            });
+                                            builder.id_elim(
+                                                motive,
+                                                builder.refl(int_type, rhs2),
+                                                int_zero_term,
+                                                lo_nlo_eq0,
+                                            )
+                                        };
+                                        let r34 = builder.app1(order_laws.int_add_zero_right, mv);
+                                        let r02 =
+                                            builder.trans(int_type, rhs0, rhs1, rhs2, r01, r12);
+                                        let r03 =
+                                            builder.trans(int_type, rhs0, rhs2, rhs3, r02, r23);
+                                        let eq_rhs =
+                                            builder.trans(int_type, rhs0, rhs3, mv, r03, r34);
+
+                                        let step_l = builder.apps(
+                                            builder.c0(order_laws.int_le_subst_left),
+                                            &[lhs0, lhs3, rhs0, eq_lhs, step_sub],
+                                        );
+                                        let xm1_le_mv = builder.apps(
+                                            builder.c0(order_laws.int_le_subst_right),
+                                            &[lhs3, rhs0, mv, eq_rhs, step_l],
+                                        );
+                                        let xm_lt_mv = builder.apps(
+                                            builder.c0(order_laws.int_add_one_le_to_lt),
+                                            &[xm, mv, xm1_le_mv],
+                                        );
+
+                                        let remainder = builder.app2(div_ops.int_rem, xm, mv);
+                                        let rem_eq_xm = builder.apps(
+                                            builder.c0(int_rem_small),
+                                            &[xm, mv, z_le_xm, xm_lt_mv],
+                                        );
+                                        let adj_rem =
+                                            builder.app2(div_ops.int_euc_mod_adjust, remainder, mv);
+                                        let adj_xm =
+                                            builder.app2(div_ops.int_euc_mod_adjust, xm, mv);
+                                        let adj_congr = {
+                                            let motive = builder.lam("w", int_type, |builder| {
+                                                let witness = builder.var("w");
+                                                let xm = builder.app2(
+                                                    core.int_sub,
+                                                    builder.var("x"),
+                                                    builder.var("lo"),
+                                                );
+                                                let remainder = builder.app2(
+                                                    div_ops.int_rem,
+                                                    xm,
+                                                    builder.var("mv"),
+                                                );
+                                                builder.lam(
+                                                    "_p",
+                                                    builder.id(int_type, remainder, witness),
+                                                    |builder| {
+                                                        let mv = builder.var("mv");
+                                                        let xm = builder.app2(
+                                                            core.int_sub,
+                                                            builder.var("x"),
+                                                            builder.var("lo"),
+                                                        );
+                                                        let remainder =
+                                                            builder.app2(div_ops.int_rem, xm, mv);
+                                                        let start_term = builder.app2(
+                                                            div_ops.int_euc_mod_adjust,
+                                                            remainder,
+                                                            mv,
+                                                        );
+                                                        let end_term = builder.app2(
+                                                            div_ops.int_euc_mod_adjust,
+                                                            builder.var("w"),
+                                                            mv,
+                                                        );
+                                                        builder.id(int_type, start_term, end_term)
+                                                    },
+                                                )
+                                            });
+                                            builder.id_elim(
+                                                motive,
+                                                builder.refl(int_type, adj_rem),
+                                                xm,
+                                                rem_eq_xm,
+                                            )
+                                        };
+                                        let adj_xm_eq_xm = builder.apps(
+                                            builder.c0(int_euc_mod_adjust_of_nonneg),
+                                            &[xm, mv, z_le_xm],
+                                        );
+                                        let adj_eq_xm = builder.trans(
+                                            int_type,
+                                            adj_rem,
+                                            adj_xm,
+                                            xm,
+                                            adj_congr,
+                                            adj_xm_eq_xm,
+                                        );
+                                        let w_term = builder.app2(core.int_add, low_bound, adj_rem);
+                                        let lo_plus_xm = builder.app2(core.int_add, low_bound, xm);
+                                        let xm_plus_lo = builder.app2(core.int_add, xm, low_bound);
+                                        let w_eq_loxm = {
+                                            let motive = builder.lam("w", int_type, |builder| {
+                                                let witness = builder.var("w");
+                                                let low_bound = builder.var("lo");
+                                                let mv = builder.var("mv");
+                                                let xm = builder.app2(
+                                                    core.int_sub,
+                                                    builder.var("x"),
+                                                    low_bound,
+                                                );
+                                                let adj_rem = builder.app2(
+                                                    div_ops.int_euc_mod_adjust,
+                                                    builder.app2(div_ops.int_rem, xm, mv),
+                                                    mv,
+                                                );
+                                                builder.lam(
+                                                    "_p",
+                                                    builder.id(int_type, adj_rem, witness),
+                                                    |builder| {
+                                                        let low_bound = builder.var("lo");
+                                                        let mv = builder.var("mv");
+                                                        let xm = builder.app2(
+                                                            core.int_sub,
+                                                            builder.var("x"),
+                                                            low_bound,
+                                                        );
+                                                        let adj_rem = builder.app2(
+                                                            div_ops.int_euc_mod_adjust,
+                                                            builder.app2(div_ops.int_rem, xm, mv),
+                                                            mv,
+                                                        );
+                                                        let start_term = builder.app2(
+                                                            core.int_add,
+                                                            low_bound,
+                                                            adj_rem,
+                                                        );
+                                                        let end_term = builder.app2(
+                                                            core.int_add,
+                                                            low_bound,
+                                                            builder.var("w"),
+                                                        );
+                                                        builder.id(int_type, start_term, end_term)
+                                                    },
+                                                )
+                                            });
+                                            builder.id_elim(
+                                                motive,
+                                                builder.refl(int_type, w_term),
+                                                xm,
+                                                adj_eq_xm,
+                                            )
+                                        };
+                                        let loxm_eq_xmlo =
+                                            builder.app2(order_laws.int_add_comm, low_bound, xm);
+                                        let xmlo_eq_x = builder.app2(
+                                            order_laws.int_add_cancel_sub,
+                                            value_term,
+                                            low_bound,
+                                        );
+                                        let w_eq_xmlo = builder.trans(
+                                            int_type,
+                                            w_term,
+                                            lo_plus_xm,
+                                            xm_plus_lo,
+                                            w_eq_loxm,
+                                            loxm_eq_xmlo,
+                                        );
+                                        builder.trans(
+                                            int_type, w_term, xm_plus_lo, value_term, w_eq_xmlo,
+                                            xmlo_eq_x,
+                                        )
+                                    },
+                                )
+                            },
+                        )
                     })
                 })
             })
@@ -463,187 +821,257 @@ pub(in crate::arithmetic) fn emit_wrap_laws(
 pub(in crate::arithmetic) fn emit_floor_div_laws(
     arena: &mut TermArena,
     declarations: &mut Vec<Declaration>,
-    c: IntegerCore,
-    o: IntegerOrderLaws,
-    m: IntegerMulLaws,
+    core: IntegerCore,
+    order_laws: IntegerOrderLaws,
+    mul_laws: IntegerMulLaws,
     cmp: IntegerCompareOps,
-    d: IntegerDivOps,
+    div_ops: IntegerDivOps,
     dl: IntegerDivLaws,
 ) -> Option<IntegerFloorDivLaws> {
     // Helper 1: int_floor_div_mul_le : Π(x mv : Int). int_lt int_zero mv -> int_le (int_mul (int_floor_div x mv) mv) x
     let int_floor_div_mul_le = push_def(
         arena,
         declarations,
-        |b| {
-            let i = b.c0(c.int);
-            b.pi("x", i, |b| {
-                b.pi("mv", i, |b| {
-                    let x = b.var("x");
-                    let mv = b.var("mv");
-                    let z = b.c0(c.int_zero);
-                    let fd = b.app2(d.int_floor_div, x, mv);
-                    b.arrow(
-                        b.app2(c.int_lt, z, mv),
-                        b.app2(c.int_le, b.app2(c.int_mul, fd, mv), x),
+        |builder| {
+            let int_type = builder.c0(core.int);
+            builder.pi("x", int_type, |builder| {
+                builder.pi("mv", int_type, |builder| {
+                    let value_term = builder.var("x");
+                    let mv = builder.var("mv");
+                    let int_zero_term = builder.c0(core.int_zero);
+                    let fd = builder.app2(div_ops.int_floor_div, value_term, mv);
+                    builder.arrow(
+                        builder.app2(core.int_lt, int_zero_term, mv),
+                        builder.app2(core.int_le, builder.app2(core.int_mul, fd, mv), value_term),
                     )
                 })
             })
         },
-        |b| {
-            let i = b.c0(c.int);
-            let n = b.c0(c.nat);
-            let two = b.two();
-            let irec = b.c_level(c.int_rec, 0);
-            b.lam("x", i, |b| {
-                b.lam("mv", i, |b| {
-                    let mv = b.var("mv");
-                    let z = b.c0(c.int_zero);
-                    b.lam("hd", b.app2(c.int_lt, z, mv), |b| {
-                        let x = b.var("x");
-                        let mv = b.var("mv");
-                        let r = b.app2(d.int_rem, x, mv);
-                        let motive = b.lam("rv", i, |b| {
-                            let x = b.var("x");
-                            let mv = b.var("mv");
-                            let rv = b.var("rv");
-                            let q = b.app2(d.int_quot, x, mv);
-                            let r = b.app2(d.int_rem, x, mv);
-                            let one = b.c0(c.int_one);
-                            let qm1 = b.app2(c.int_sub, q, one);
-                            let ct_m = b.lam("_", two, |_| i);
-                            let fd_rv = b.case_two(ct_m, qm1, q, b.app1(cmp.int_is_nonneg, rv));
-                            b.arrow(
-                                b.id(i, r, rv),
-                                b.app2(c.int_le, b.app2(c.int_mul, fd_rv, mv), x),
-                            )
-                        });
-                        let nonneg_branch = b.lam("k", n, |b| {
-                            let x = b.var("x");
-                            let mv = b.var("mv");
-                            let k = b.var("k");
-                            let r = b.app2(d.int_rem, x, mv);
-                            let nk = b.app1(c.int_nonneg, k);
-                            b.lam("hr", b.id(i, r, nk), |b| {
-                                let x = b.var("x");
-                                let mv = b.var("mv");
-                                let k = b.var("k");
-                                let hr = b.var("hr");
-                                let z = b.c0(c.int_zero);
-                                let q = b.app2(d.int_quot, x, mv);
-                                let r = b.app2(d.int_rem, x, mv);
-                                let nk = b.app1(c.int_nonneg, k);
-                                let qd = b.app2(c.int_mul, q, mv);
-                                // 0 <= NonNeg k => 0 <= r => q*d + 0 <= q*d + r => q*d <= x
-                                let z_le_nk = b.pair(k, b.app1(o.int_add_zero_left, nk));
-                                let nk_eq_r = b.sym(i, r, nk, hr);
-                                let z_le_r = b.apps(
-                                    b.c0(o.int_le_subst_right),
-                                    &[z, nk, r, nk_eq_r, z_le_nk],
+        |builder| {
+            let int_type = builder.c0(core.int);
+            let nat_type = builder.c0(core.nat);
+            let two = builder.two();
+            let irec = builder.c_level(core.int_rec, 0);
+            builder.lam("x", int_type, |builder| {
+                builder.lam("mv", int_type, |builder| {
+                    let mv = builder.var("mv");
+                    let int_zero_term = builder.c0(core.int_zero);
+                    builder.lam(
+                        "hd",
+                        builder.app2(core.int_lt, int_zero_term, mv),
+                        |builder| {
+                            let value_term = builder.var("x");
+                            let mv = builder.var("mv");
+                            let remainder_term = builder.app2(div_ops.int_rem, value_term, mv);
+                            let motive = builder.lam("rv", int_type, |builder| {
+                                let value_term = builder.var("x");
+                                let mv = builder.var("mv");
+                                let rv = builder.var("rv");
+                                let quotient = builder.app2(div_ops.int_quot, value_term, mv);
+                                let remainder_term = builder.app2(div_ops.int_rem, value_term, mv);
+                                let one = builder.c0(core.int_one);
+                                let qm1 = builder.app2(core.int_sub, quotient, one);
+                                let ct_m = builder.lam("_", two, |_| int_type);
+                                let fd_rv = builder.case_two(
+                                    ct_m,
+                                    qm1,
+                                    quotient,
+                                    builder.app1(cmp.int_is_nonneg, rv),
                                 );
-                                let qd_le_qd = b.app1(o.int_le_refl, qd);
-                                let qd0_le_qdr = b.apps(
-                                    b.c0(o.int_add_monotone_both),
-                                    &[qd, qd, z, r, qd_le_qd, z_le_r],
-                                );
-                                let qd0 = b.app2(c.int_add, qd, z);
-                                let qdr = b.app2(c.int_add, qd, r);
-                                let qd_le_qdr = b.apps(
-                                    b.c0(o.int_le_subst_left),
-                                    &[qd0, qd, qdr, b.app1(o.int_add_zero_right, qd), qd0_le_qdr],
-                                );
-                                b.apps(
-                                    b.c0(o.int_le_subst_right),
-                                    &[qd, qdr, x, b.app2(dl.int_quot_rem_eq, x, mv), qd_le_qdr],
+                                builder.arrow(
+                                    builder.id(int_type, remainder_term, rv),
+                                    builder.app2(
+                                        core.int_le,
+                                        builder.app2(core.int_mul, fd_rv, mv),
+                                        value_term,
+                                    ),
                                 )
-                            })
-                        });
-                        let negsucc_branch = b.lam("k", n, |b| {
-                            let x = b.var("x");
-                            let mv = b.var("mv");
-                            let k = b.var("k");
-                            let r = b.app2(d.int_rem, x, mv);
-                            let nk = b.app1(c.int_negsucc, k);
-                            b.lam("_hr", b.id(i, r, nk), |b| {
-                                let x = b.var("x");
-                                let mv = b.var("mv");
-                                let hd = b.var("hd");
-                                let one = b.c0(c.int_one);
-                                let neg_one = b.app1(c.int_neg, one);
-                                let neg_d = b.app1(c.int_neg, mv);
-                                let q = b.app2(d.int_quot, x, mv);
-                                let r = b.app2(d.int_rem, x, mv);
-                                let qm1 = b.app2(c.int_sub, q, one);
-                                let qd = b.app2(c.int_mul, q, mv);
-                                let qm1_d = b.app2(c.int_mul, qm1, mv);
-                                let qdr = b.app2(c.int_add, qd, r);
-                                // -d < r => -d <= r => q*d + (-d) <= q*d + r = x
-                                let nd_lt_r = b.apps(b.c0(dl.int_rem_gt_neg_pos), &[x, mv, hd]);
-                                let nd_le_r = b.apps(b.c0(o.int_lt_to_le), &[neg_d, r, nd_lt_r]);
-                                let qd_le_qd = b.app1(o.int_le_refl, qd);
-                                let qd_nd = b.app2(c.int_add, qd, neg_d);
-                                let qd_nd_le_qdr = b.apps(
-                                    b.c0(o.int_add_monotone_both),
-                                    &[qd, qd, neg_d, r, qd_le_qd, nd_le_r],
-                                );
-                                let qd_nd_le_x = b.apps(
-                                    b.c0(o.int_le_subst_right),
-                                    &[
-                                        qd_nd,
-                                        qdr,
-                                        x,
-                                        b.app2(dl.int_quot_rem_eq, x, mv),
-                                        qd_nd_le_qdr,
-                                    ],
-                                );
-                                // (q - 1) * d = q * d + (-1) * d = q * d + (-(1 * d)) = q * d + (-d)
-                                let n1_d = b.app2(c.int_mul, neg_one, mv);
-                                let one_d = b.app2(c.int_mul, one, mv);
-                                let neg_one_d = b.app1(c.int_neg, one_d);
-                                let s1 = b.app2(c.int_add, qd, n1_d);
-                                let s2 = b.app2(c.int_add, qd, neg_one_d);
-                                let e01 =
-                                    b.apps(b.c0(m.int_mul_distrib_add_right), &[q, neg_one, mv]);
-                                let n1d_eq_n1_d = b.app2(m.int_mul_neg_left, one, mv);
-                                let e12 = b.cong(
-                                    i,
-                                    i,
-                                    b.lam("_t", i, |b| {
-                                        b.app2(c.int_add, b.shift(qd, 0, 1), b.var("_t"))
-                                    }),
-                                    n1_d,
-                                    neg_one_d,
-                                    n1d_eq_n1_d,
-                                );
-                                let neg_1d_eq_nd = b.cong(
-                                    i,
-                                    i,
-                                    b.c0(c.int_neg),
-                                    one_d,
-                                    mv,
-                                    b.app1(m.int_mul_one_left, mv),
-                                );
-                                let e23 = b.cong(
-                                    i,
-                                    i,
-                                    b.lam("_t", i, |b| {
-                                        b.app2(c.int_add, b.shift(qd, 0, 1), b.var("_t"))
-                                    }),
-                                    neg_one_d,
-                                    neg_d,
-                                    neg_1d_eq_nd,
-                                );
-                                let qm1d_eq =
-                                    b.trans_chain(i, qm1_d, &[(s1, e01), (s2, e12), (qd_nd, e23)]);
-                                let eq_sym = b.sym(i, qm1_d, qd_nd, qm1d_eq);
-                                b.apps(
-                                    b.c0(o.int_le_subst_left),
-                                    &[qd_nd, qm1_d, x, eq_sym, qd_nd_le_x],
+                            });
+                            let nonneg_branch = builder.lam("k", nat_type, |builder| {
+                                let value_term = builder.var("x");
+                                let mv = builder.var("mv");
+                                let step_nat = builder.var("k");
+                                let remainder_term = builder.app2(div_ops.int_rem, value_term, mv);
+                                let nk = builder.app1(core.int_nonneg, step_nat);
+                                builder.lam(
+                                    "hr",
+                                    builder.id(int_type, remainder_term, nk),
+                                    |builder| {
+                                        let value_term = builder.var("x");
+                                        let mv = builder.var("mv");
+                                        let step_nat = builder.var("k");
+                                        let hr = builder.var("hr");
+                                        let int_zero_term = builder.c0(core.int_zero);
+                                        let quotient =
+                                            builder.app2(div_ops.int_quot, value_term, mv);
+                                        let remainder_term =
+                                            builder.app2(div_ops.int_rem, value_term, mv);
+                                        let nk = builder.app1(core.int_nonneg, step_nat);
+                                        let qd = builder.app2(core.int_mul, quotient, mv);
+                                        // 0 <= NonNeg k => 0 <= r => q*d + 0 <= q*d + r => q*d <= x
+                                        let z_le_nk = builder.pair(
+                                            step_nat,
+                                            builder.app1(order_laws.int_add_zero_left, nk),
+                                        );
+                                        let nk_eq_r = builder.sym(int_type, remainder_term, nk, hr);
+                                        let z_le_r = builder.apps(
+                                            builder.c0(order_laws.int_le_subst_right),
+                                            &[int_zero_term, nk, remainder_term, nk_eq_r, z_le_nk],
+                                        );
+                                        let qd_le_qd = builder.app1(order_laws.int_le_refl, qd);
+                                        let qd0_le_qdr = builder.apps(
+                                            builder.c0(order_laws.int_add_monotone_both),
+                                            &[
+                                                qd,
+                                                qd,
+                                                int_zero_term,
+                                                remainder_term,
+                                                qd_le_qd,
+                                                z_le_r,
+                                            ],
+                                        );
+                                        let qd0 = builder.app2(core.int_add, qd, int_zero_term);
+                                        let qdr = builder.app2(core.int_add, qd, remainder_term);
+                                        let qd_le_qdr = builder.apps(
+                                            builder.c0(order_laws.int_le_subst_left),
+                                            &[
+                                                qd0,
+                                                qd,
+                                                qdr,
+                                                builder.app1(order_laws.int_add_zero_right, qd),
+                                                qd0_le_qdr,
+                                            ],
+                                        );
+                                        builder.apps(
+                                            builder.c0(order_laws.int_le_subst_right),
+                                            &[
+                                                qd,
+                                                qdr,
+                                                value_term,
+                                                builder.app2(dl.int_quot_rem_eq, value_term, mv),
+                                                qd_le_qdr,
+                                            ],
+                                        )
+                                    },
                                 )
-                            })
-                        });
-                        let rec = b.apps(irec, &[motive, nonneg_branch, negsucc_branch, r]);
-                        b.apps(rec, &[b.refl(i, r)])
-                    })
+                            });
+                            let negsucc_branch = builder.lam("k", nat_type, |builder| {
+                                let value_term = builder.var("x");
+                                let mv = builder.var("mv");
+                                let step_nat = builder.var("k");
+                                let remainder_term = builder.app2(div_ops.int_rem, value_term, mv);
+                                let nk = builder.app1(core.int_negsucc, step_nat);
+                                builder.lam(
+                                    "_hr",
+                                    builder.id(int_type, remainder_term, nk),
+                                    |builder| {
+                                        let value_term = builder.var("x");
+                                        let mv = builder.var("mv");
+                                        let hd = builder.var("hd");
+                                        let one = builder.c0(core.int_one);
+                                        let neg_one = builder.app1(core.int_neg, one);
+                                        let neg_d = builder.app1(core.int_neg, mv);
+                                        let quotient =
+                                            builder.app2(div_ops.int_quot, value_term, mv);
+                                        let remainder_term =
+                                            builder.app2(div_ops.int_rem, value_term, mv);
+                                        let qm1 = builder.app2(core.int_sub, quotient, one);
+                                        let qd = builder.app2(core.int_mul, quotient, mv);
+                                        let qm1_d = builder.app2(core.int_mul, qm1, mv);
+                                        let qdr = builder.app2(core.int_add, qd, remainder_term);
+                                        // -d < r => -d <= r => q*d + (-d) <= q*d + r = x
+                                        let nd_lt_r = builder.apps(
+                                            builder.c0(dl.int_rem_gt_neg_pos),
+                                            &[value_term, mv, hd],
+                                        );
+                                        let nd_le_r = builder.apps(
+                                            builder.c0(order_laws.int_lt_to_le),
+                                            &[neg_d, remainder_term, nd_lt_r],
+                                        );
+                                        let qd_le_qd = builder.app1(order_laws.int_le_refl, qd);
+                                        let qd_nd = builder.app2(core.int_add, qd, neg_d);
+                                        let qd_nd_le_qdr = builder.apps(
+                                            builder.c0(order_laws.int_add_monotone_both),
+                                            &[qd, qd, neg_d, remainder_term, qd_le_qd, nd_le_r],
+                                        );
+                                        let qd_nd_le_x = builder.apps(
+                                            builder.c0(order_laws.int_le_subst_right),
+                                            &[
+                                                qd_nd,
+                                                qdr,
+                                                value_term,
+                                                builder.app2(dl.int_quot_rem_eq, value_term, mv),
+                                                qd_nd_le_qdr,
+                                            ],
+                                        );
+                                        // (q - 1) * d = q * d + (-1) * d = q * d + (-(1 * d)) = q * d + (-d)
+                                        let n1_d = builder.app2(core.int_mul, neg_one, mv);
+                                        let one_d = builder.app2(core.int_mul, one, mv);
+                                        let neg_one_d = builder.app1(core.int_neg, one_d);
+                                        let s1 = builder.app2(core.int_add, qd, n1_d);
+                                        let s2 = builder.app2(core.int_add, qd, neg_one_d);
+                                        let e01 = builder.apps(
+                                            builder.c0(mul_laws.int_mul_distrib_add_right),
+                                            &[quotient, neg_one, mv],
+                                        );
+                                        let n1d_eq_n1_d =
+                                            builder.app2(mul_laws.int_mul_neg_left, one, mv);
+                                        let e12 = builder.cong(
+                                            int_type,
+                                            int_type,
+                                            builder.lam("_t", int_type, |builder| {
+                                                builder.app2(
+                                                    core.int_add,
+                                                    builder.shift(qd, 0, 1),
+                                                    builder.var("_t"),
+                                                )
+                                            }),
+                                            n1_d,
+                                            neg_one_d,
+                                            n1d_eq_n1_d,
+                                        );
+                                        let neg_1d_eq_nd = builder.cong(
+                                            int_type,
+                                            int_type,
+                                            builder.c0(core.int_neg),
+                                            one_d,
+                                            mv,
+                                            builder.app1(mul_laws.int_mul_one_left, mv),
+                                        );
+                                        let e23 = builder.cong(
+                                            int_type,
+                                            int_type,
+                                            builder.lam("_t", int_type, |builder| {
+                                                builder.app2(
+                                                    core.int_add,
+                                                    builder.shift(qd, 0, 1),
+                                                    builder.var("_t"),
+                                                )
+                                            }),
+                                            neg_one_d,
+                                            neg_d,
+                                            neg_1d_eq_nd,
+                                        );
+                                        let qm1d_eq = builder.trans_chain(
+                                            int_type,
+                                            qm1_d,
+                                            &[(s1, e01), (s2, e12), (qd_nd, e23)],
+                                        );
+                                        let eq_sym = builder.sym(int_type, qm1_d, qd_nd, qm1d_eq);
+                                        builder.apps(
+                                            builder.c0(order_laws.int_le_subst_left),
+                                            &[qd_nd, qm1_d, value_term, eq_sym, qd_nd_le_x],
+                                        )
+                                    },
+                                )
+                            });
+                            let rec = builder.apps(
+                                irec,
+                                &[motive, nonneg_branch, negsucc_branch, remainder_term],
+                            );
+                            builder.apps(rec, &[builder.refl(int_type, remainder_term)])
+                        },
+                    )
                 })
             })
         },
@@ -653,229 +1081,326 @@ pub(in crate::arithmetic) fn emit_floor_div_laws(
     let int_floor_div_lt_succ_mul = push_def(
         arena,
         declarations,
-        |b| {
-            let i = b.c0(c.int);
-            b.pi("x", i, |b| {
-                b.pi("mv", i, |b| {
-                    let x = b.var("x");
-                    let mv = b.var("mv");
-                    let z = b.c0(c.int_zero);
-                    let one = b.c0(c.int_one);
-                    let fd = b.app2(d.int_floor_div, x, mv);
-                    b.arrow(
-                        b.app2(c.int_lt, z, mv),
-                        b.app2(
-                            c.int_lt,
-                            x,
-                            b.app2(c.int_mul, b.app2(c.int_add, fd, one), mv),
+        |builder| {
+            let int_type = builder.c0(core.int);
+            builder.pi("x", int_type, |builder| {
+                builder.pi("mv", int_type, |builder| {
+                    let value_term = builder.var("x");
+                    let mv = builder.var("mv");
+                    let int_zero_term = builder.c0(core.int_zero);
+                    let one = builder.c0(core.int_one);
+                    let fd = builder.app2(div_ops.int_floor_div, value_term, mv);
+                    builder.arrow(
+                        builder.app2(core.int_lt, int_zero_term, mv),
+                        builder.app2(
+                            core.int_lt,
+                            value_term,
+                            builder.app2(core.int_mul, builder.app2(core.int_add, fd, one), mv),
                         ),
                     )
                 })
             })
         },
-        |b| {
-            let i = b.c0(c.int);
-            let n = b.c0(c.nat);
-            let two = b.two();
-            let irec = b.c_level(c.int_rec, 0);
-            b.lam("x", i, |b| {
-                b.lam("mv", i, |b| {
-                    let mv = b.var("mv");
-                    let z = b.c0(c.int_zero);
-                    b.lam("hd", b.app2(c.int_lt, z, mv), |b| {
-                        let x = b.var("x");
-                        let mv = b.var("mv");
-                        let r = b.app2(d.int_rem, x, mv);
-                        let motive = b.lam("rv", i, |b| {
-                            let x = b.var("x");
-                            let mv = b.var("mv");
-                            let rv = b.var("rv");
-                            let q = b.app2(d.int_quot, x, mv);
-                            let r = b.app2(d.int_rem, x, mv);
-                            let one = b.c0(c.int_one);
-                            let qm1 = b.app2(c.int_sub, q, one);
-                            let ct_m = b.lam("_", two, |_| i);
-                            let fd_rv = b.case_two(ct_m, qm1, q, b.app1(cmp.int_is_nonneg, rv));
-                            b.arrow(
-                                b.id(i, r, rv),
-                                b.app2(
-                                    c.int_lt,
-                                    x,
-                                    b.app2(c.int_mul, b.app2(c.int_add, fd_rv, one), mv),
-                                ),
-                            )
-                        });
-                        let nonneg_branch = b.lam("k", n, |b| {
-                            let x = b.var("x");
-                            let mv = b.var("mv");
-                            let k = b.var("k");
-                            let r = b.app2(d.int_rem, x, mv);
-                            let nk = b.app1(c.int_nonneg, k);
-                            b.lam("_hr", b.id(i, r, nk), |b| {
-                                let x = b.var("x");
-                                let mv = b.var("mv");
-                                let hd = b.var("hd");
-                                let one = b.c0(c.int_one);
-                                let q = b.app2(d.int_quot, x, mv);
-                                let r = b.app2(d.int_rem, x, mv);
-                                let qd = b.app2(c.int_mul, q, mv);
-                                let qdr = b.app2(c.int_add, qd, r);
-                                let qd_d = b.app2(c.int_add, qd, mv);
-                                let q1 = b.app2(c.int_add, q, one);
-                                let q1_d = b.app2(c.int_mul, q1, mv);
-                                // r < d => r + 1 <= d => (q*d + r) + 1 <= q*d + d => q*d + r < q*d + d
-                                let r_lt_d = b.apps(b.c0(dl.int_rem_lt_pos), &[x, mv, hd]);
-                                let r1_le_d =
-                                    b.apps(b.c0(o.int_lt_to_add_one_le), &[r, mv, r_lt_d]);
-                                let r1 = b.app2(c.int_add, r, one);
-                                let qd_le_qd = b.app1(o.int_le_refl, qd);
-                                let qd_r1_le = b.apps(
-                                    b.c0(o.int_add_monotone_both),
-                                    &[qd, qd, r1, mv, qd_le_qd, r1_le_d],
+        |builder| {
+            let int_type = builder.c0(core.int);
+            let nat_type = builder.c0(core.nat);
+            let two = builder.two();
+            let irec = builder.c_level(core.int_rec, 0);
+            builder.lam("x", int_type, |builder| {
+                builder.lam("mv", int_type, |builder| {
+                    let mv = builder.var("mv");
+                    let int_zero_term = builder.c0(core.int_zero);
+                    builder.lam(
+                        "hd",
+                        builder.app2(core.int_lt, int_zero_term, mv),
+                        |builder| {
+                            let value_term = builder.var("x");
+                            let mv = builder.var("mv");
+                            let remainder_term = builder.app2(div_ops.int_rem, value_term, mv);
+                            let motive = builder.lam("rv", int_type, |builder| {
+                                let value_term = builder.var("x");
+                                let mv = builder.var("mv");
+                                let rv = builder.var("rv");
+                                let quotient = builder.app2(div_ops.int_quot, value_term, mv);
+                                let remainder_term = builder.app2(div_ops.int_rem, value_term, mv);
+                                let one = builder.c0(core.int_one);
+                                let qm1 = builder.app2(core.int_sub, quotient, one);
+                                let ct_m = builder.lam("_", two, |_| int_type);
+                                let fd_rv = builder.case_two(
+                                    ct_m,
+                                    qm1,
+                                    quotient,
+                                    builder.app1(cmp.int_is_nonneg, rv),
                                 );
-                                let qdr_1 = b.app2(c.int_add, qdr, one);
-                                let qd_r1 = b.app2(c.int_add, qd, r1);
-                                let assoc = b.apps(b.c0(o.int_add_assoc), &[qd, r, one]);
-                                let assoc_sym = b.sym(i, qdr_1, qd_r1, assoc);
-                                let qdr1_le_qdd = b.apps(
-                                    b.c0(o.int_le_subst_left),
-                                    &[qd_r1, qdr_1, qd_d, assoc_sym, qd_r1_le],
-                                );
-                                let qdr_lt_qdd =
-                                    b.apps(b.c0(o.int_add_one_le_to_lt), &[qdr, qd_d, qdr1_le_qdd]);
-                                let x_lt_qdd = b.apps(
-                                    b.c0(o.int_lt_subst_left),
-                                    &[qdr, x, qd_d, b.app2(dl.int_quot_rem_eq, x, mv), qdr_lt_qdd],
-                                );
-                                // (q + 1) * d = q * d + 1 * d = q * d + d
-                                let one_d = b.app2(c.int_mul, one, mv);
-                                let s1 = b.app2(c.int_add, qd, one_d);
-                                let e01 = b.apps(b.c0(m.int_mul_distrib_add_right), &[q, one, mv]);
-                                let e12 = b.cong(
-                                    i,
-                                    i,
-                                    b.lam("_t", i, |b| {
-                                        b.app2(c.int_add, b.shift(qd, 0, 1), b.var("_t"))
-                                    }),
-                                    one_d,
-                                    mv,
-                                    b.app1(m.int_mul_one_left, mv),
-                                );
-                                let q1d_eq = b.trans(i, q1_d, s1, qd_d, e01, e12);
-                                let qdd_eq_q1d = b.sym(i, q1_d, qd_d, q1d_eq);
-                                b.apps(
-                                    b.c0(o.int_lt_subst_right),
-                                    &[x, qd_d, q1_d, qdd_eq_q1d, x_lt_qdd],
+                                builder.arrow(
+                                    builder.id(int_type, remainder_term, rv),
+                                    builder.app2(
+                                        core.int_lt,
+                                        value_term,
+                                        builder.app2(
+                                            core.int_mul,
+                                            builder.app2(core.int_add, fd_rv, one),
+                                            mv,
+                                        ),
+                                    ),
                                 )
-                            })
-                        });
-                        let negsucc_branch = b.lam("k", n, |b| {
-                            let x = b.var("x");
-                            let mv = b.var("mv");
-                            let k = b.var("k");
-                            let r = b.app2(d.int_rem, x, mv);
-                            let nk = b.app1(c.int_negsucc, k);
-                            b.lam("hr", b.id(i, r, nk), |b| {
-                                let x = b.var("x");
-                                let mv = b.var("mv");
-                                let k = b.var("k");
-                                let hr = b.var("hr");
-                                let z = b.c0(c.int_zero);
-                                let one = b.c0(c.int_one);
-                                let q = b.app2(d.int_quot, x, mv);
-                                let r = b.app2(d.int_rem, x, mv);
-                                let qm1 = b.app2(c.int_sub, q, one);
-                                let qm1_p1 = b.app2(c.int_add, qm1, one);
-                                let qd = b.app2(c.int_mul, q, mv);
-                                let qdr = b.app2(c.int_add, qd, r);
-                                let qd0 = b.app2(c.int_add, qd, z);
-                                let nk = b.app1(c.int_negsucc, k);
-                                // Prove `0 < NonNeg (Succ k)`, then negate to `NegSucc k < 0`.
-                                let sk = b.app1(c.nat_succ, k);
-                                let nsk = b.app1(c.int_nonneg, sk);
-                                let nk_pos = b.app1(c.int_nonneg, k);
-                                let z1 = b.app2(c.int_add, z, one);
-                                let z1_nk = b.app2(c.int_add, z1, nk_pos);
-                                let one_nk = b.app2(c.int_add, one, nk_pos);
-                                let e_z1 = b.cong(
-                                    i,
-                                    i,
-                                    b.lam("_t", i, |b| {
-                                        b.app2(c.int_add, b.var("_t"), b.shift(nk_pos, 0, 1))
-                                    }),
-                                    z1,
-                                    one,
-                                    b.app1(o.int_add_zero_left, one),
-                                );
-                                let one_nat = b.app1(c.nat_succ, b.c0(c.nat_zero));
-                                let e_1nk = b.app2(o.int_add_nonneg_add, one_nat, k);
-                                let z_lt_nsk =
-                                    b.pair(k, b.trans(i, z1_nk, one_nk, nsk, e_z1, e_1nk));
-                                let neg_nsk_lt_neg_z =
-                                    b.apps(b.c0(o.int_negate_order), &[z, nsk, z_lt_nsk]);
-                                let neg_z = b.app1(c.int_neg, z);
-                                let nk_lt_z = b.apps(
-                                    b.c0(o.int_lt_subst_right),
-                                    &[nk, neg_z, z, b.c0(o.int_negate_zero), neg_nsk_lt_neg_z],
-                                );
-                                let nk_eq_r = b.sym(i, r, nk, hr);
-                                let r_lt_z = b
-                                    .apps(b.c0(o.int_lt_subst_left), &[nk, r, z, nk_eq_r, nk_lt_z]);
-                                // r < 0 => r + 1 <= 0 => (q*d + r) + 1 <= q*d + 0 => q*d + r < q*d
-                                let r1_le_z = b.apps(b.c0(o.int_lt_to_add_one_le), &[r, z, r_lt_z]);
-                                let r1 = b.app2(c.int_add, r, one);
-                                let qd_le_qd = b.app1(o.int_le_refl, qd);
-                                let qd_r1_le = b.apps(
-                                    b.c0(o.int_add_monotone_both),
-                                    &[qd, qd, r1, z, qd_le_qd, r1_le_z],
-                                );
-                                let qdr_1 = b.app2(c.int_add, qdr, one);
-                                let qd_r1 = b.app2(c.int_add, qd, r1);
-                                let assoc = b.apps(b.c0(o.int_add_assoc), &[qd, r, one]);
-                                let assoc_sym = b.sym(i, qdr_1, qd_r1, assoc);
-                                let qdr1_le_qd0 = b.apps(
-                                    b.c0(o.int_le_subst_left),
-                                    &[qd_r1, qdr_1, qd0, assoc_sym, qd_r1_le],
-                                );
-                                let qdr1_le_qd = b.apps(
-                                    b.c0(o.int_le_subst_right),
-                                    &[
-                                        qdr_1,
-                                        qd0,
-                                        qd,
-                                        b.app1(o.int_add_zero_right, qd),
-                                        qdr1_le_qd0,
-                                    ],
-                                );
-                                let qdr_lt_qd =
-                                    b.apps(b.c0(o.int_add_one_le_to_lt), &[qdr, qd, qdr1_le_qd]);
-                                let x_lt_qd = b.apps(
-                                    b.c0(o.int_lt_subst_left),
-                                    &[qdr, x, qd, b.app2(dl.int_quot_rem_eq, x, mv), qdr_lt_qd],
-                                );
-                                // ((q - 1) + 1) * d = q * d
-                                let qm1p1_eq_q = b.app2(o.int_add_cancel_sub, q, one);
-                                let q_eq_qm1p1 = b.sym(i, qm1_p1, q, qm1p1_eq_q);
-                                let qd_eq_target = b.cong(
-                                    i,
-                                    i,
-                                    b.lam("_t", i, |b| {
-                                        b.app2(c.int_mul, b.var("_t"), b.shift(mv, 0, 1))
-                                    }),
-                                    q,
-                                    qm1_p1,
-                                    q_eq_qm1p1,
-                                );
-                                let target_rhs = b.app2(c.int_mul, qm1_p1, mv);
-                                b.apps(
-                                    b.c0(o.int_lt_subst_right),
-                                    &[x, qd, target_rhs, qd_eq_target, x_lt_qd],
+                            });
+                            let nonneg_branch = builder.lam("k", nat_type, |builder| {
+                                let value_term = builder.var("x");
+                                let mv = builder.var("mv");
+                                let step_nat = builder.var("k");
+                                let remainder_term = builder.app2(div_ops.int_rem, value_term, mv);
+                                let nk = builder.app1(core.int_nonneg, step_nat);
+                                builder.lam(
+                                    "_hr",
+                                    builder.id(int_type, remainder_term, nk),
+                                    |builder| {
+                                        let value_term = builder.var("x");
+                                        let mv = builder.var("mv");
+                                        let hd = builder.var("hd");
+                                        let one = builder.c0(core.int_one);
+                                        let quotient =
+                                            builder.app2(div_ops.int_quot, value_term, mv);
+                                        let remainder_term =
+                                            builder.app2(div_ops.int_rem, value_term, mv);
+                                        let qd = builder.app2(core.int_mul, quotient, mv);
+                                        let qdr = builder.app2(core.int_add, qd, remainder_term);
+                                        let qd_d = builder.app2(core.int_add, qd, mv);
+                                        let q1 = builder.app2(core.int_add, quotient, one);
+                                        let q1_d = builder.app2(core.int_mul, q1, mv);
+                                        // r < d => r + 1 <= d => (q*d + r) + 1 <= q*d + d => q*d + r < q*d + d
+                                        let r_lt_d = builder.apps(
+                                            builder.c0(dl.int_rem_lt_pos),
+                                            &[value_term, mv, hd],
+                                        );
+                                        let r1_le_d = builder.apps(
+                                            builder.c0(order_laws.int_lt_to_add_one_le),
+                                            &[remainder_term, mv, r_lt_d],
+                                        );
+                                        let r1 = builder.app2(core.int_add, remainder_term, one);
+                                        let qd_le_qd = builder.app1(order_laws.int_le_refl, qd);
+                                        let qd_r1_le = builder.apps(
+                                            builder.c0(order_laws.int_add_monotone_both),
+                                            &[qd, qd, r1, mv, qd_le_qd, r1_le_d],
+                                        );
+                                        let qdr_1 = builder.app2(core.int_add, qdr, one);
+                                        let qd_r1 = builder.app2(core.int_add, qd, r1);
+                                        let assoc = builder.apps(
+                                            builder.c0(order_laws.int_add_assoc),
+                                            &[qd, remainder_term, one],
+                                        );
+                                        let assoc_sym = builder.sym(int_type, qdr_1, qd_r1, assoc);
+                                        let qdr1_le_qdd = builder.apps(
+                                            builder.c0(order_laws.int_le_subst_left),
+                                            &[qd_r1, qdr_1, qd_d, assoc_sym, qd_r1_le],
+                                        );
+                                        let qdr_lt_qdd = builder.apps(
+                                            builder.c0(order_laws.int_add_one_le_to_lt),
+                                            &[qdr, qd_d, qdr1_le_qdd],
+                                        );
+                                        let x_lt_qdd = builder.apps(
+                                            builder.c0(order_laws.int_lt_subst_left),
+                                            &[
+                                                qdr,
+                                                value_term,
+                                                qd_d,
+                                                builder.app2(dl.int_quot_rem_eq, value_term, mv),
+                                                qdr_lt_qdd,
+                                            ],
+                                        );
+                                        // (q + 1) * d = q * d + 1 * d = q * d + d
+                                        let one_d = builder.app2(core.int_mul, one, mv);
+                                        let s1 = builder.app2(core.int_add, qd, one_d);
+                                        let e01 = builder.apps(
+                                            builder.c0(mul_laws.int_mul_distrib_add_right),
+                                            &[quotient, one, mv],
+                                        );
+                                        let e12 = builder.cong(
+                                            int_type,
+                                            int_type,
+                                            builder.lam("_t", int_type, |builder| {
+                                                builder.app2(
+                                                    core.int_add,
+                                                    builder.shift(qd, 0, 1),
+                                                    builder.var("_t"),
+                                                )
+                                            }),
+                                            one_d,
+                                            mv,
+                                            builder.app1(mul_laws.int_mul_one_left, mv),
+                                        );
+                                        let q1d_eq =
+                                            builder.trans(int_type, q1_d, s1, qd_d, e01, e12);
+                                        let qdd_eq_q1d = builder.sym(int_type, q1_d, qd_d, q1d_eq);
+                                        builder.apps(
+                                            builder.c0(order_laws.int_lt_subst_right),
+                                            &[value_term, qd_d, q1_d, qdd_eq_q1d, x_lt_qdd],
+                                        )
+                                    },
                                 )
-                            })
-                        });
-                        let rec = b.apps(irec, &[motive, nonneg_branch, negsucc_branch, r]);
-                        b.apps(rec, &[b.refl(i, r)])
-                    })
+                            });
+                            let negsucc_branch = builder.lam("k", nat_type, |builder| {
+                                let value_term = builder.var("x");
+                                let mv = builder.var("mv");
+                                let step_nat = builder.var("k");
+                                let remainder_term = builder.app2(div_ops.int_rem, value_term, mv);
+                                let nk = builder.app1(core.int_negsucc, step_nat);
+                                builder.lam(
+                                    "hr",
+                                    builder.id(int_type, remainder_term, nk),
+                                    |builder| {
+                                        let value_term = builder.var("x");
+                                        let mv = builder.var("mv");
+                                        let step_nat = builder.var("k");
+                                        let hr = builder.var("hr");
+                                        let int_zero_term = builder.c0(core.int_zero);
+                                        let one = builder.c0(core.int_one);
+                                        let quotient =
+                                            builder.app2(div_ops.int_quot, value_term, mv);
+                                        let remainder_term =
+                                            builder.app2(div_ops.int_rem, value_term, mv);
+                                        let qm1 = builder.app2(core.int_sub, quotient, one);
+                                        let qm1_p1 = builder.app2(core.int_add, qm1, one);
+                                        let qd = builder.app2(core.int_mul, quotient, mv);
+                                        let qdr = builder.app2(core.int_add, qd, remainder_term);
+                                        let qd0 = builder.app2(core.int_add, qd, int_zero_term);
+                                        let nk = builder.app1(core.int_negsucc, step_nat);
+                                        // Prove `0 < NonNeg (Succ k)`, then negate to `NegSucc k < 0`.
+                                        let sk = builder.app1(core.nat_succ, step_nat);
+                                        let nsk = builder.app1(core.int_nonneg, sk);
+                                        let nk_pos = builder.app1(core.int_nonneg, step_nat);
+                                        let z1 = builder.app2(core.int_add, int_zero_term, one);
+                                        let z1_nk = builder.app2(core.int_add, z1, nk_pos);
+                                        let one_nk = builder.app2(core.int_add, one, nk_pos);
+                                        let e_z1 = builder.cong(
+                                            int_type,
+                                            int_type,
+                                            builder.lam("_t", int_type, |builder| {
+                                                builder.app2(
+                                                    core.int_add,
+                                                    builder.var("_t"),
+                                                    builder.shift(nk_pos, 0, 1),
+                                                )
+                                            }),
+                                            z1,
+                                            one,
+                                            builder.app1(order_laws.int_add_zero_left, one),
+                                        );
+                                        let one_nat =
+                                            builder.app1(core.nat_succ, builder.c0(core.nat_zero));
+                                        let e_1nk = builder.app2(
+                                            order_laws.int_add_nonneg_add,
+                                            one_nat,
+                                            step_nat,
+                                        );
+                                        let z_lt_nsk = builder.pair(
+                                            step_nat,
+                                            builder
+                                                .trans(int_type, z1_nk, one_nk, nsk, e_z1, e_1nk),
+                                        );
+                                        let neg_nsk_lt_neg_z = builder.apps(
+                                            builder.c0(order_laws.int_negate_order),
+                                            &[int_zero_term, nsk, z_lt_nsk],
+                                        );
+                                        let neg_z = builder.app1(core.int_neg, int_zero_term);
+                                        let nk_lt_z = builder.apps(
+                                            builder.c0(order_laws.int_lt_subst_right),
+                                            &[
+                                                nk,
+                                                neg_z,
+                                                int_zero_term,
+                                                builder.c0(order_laws.int_negate_zero),
+                                                neg_nsk_lt_neg_z,
+                                            ],
+                                        );
+                                        let nk_eq_r = builder.sym(int_type, remainder_term, nk, hr);
+                                        let r_lt_z = builder.apps(
+                                            builder.c0(order_laws.int_lt_subst_left),
+                                            &[nk, remainder_term, int_zero_term, nk_eq_r, nk_lt_z],
+                                        );
+                                        // r < 0 => r + 1 <= 0 => (q*d + r) + 1 <= q*d + 0 => q*d + r < q*d
+                                        let r1_le_z = builder.apps(
+                                            builder.c0(order_laws.int_lt_to_add_one_le),
+                                            &[remainder_term, int_zero_term, r_lt_z],
+                                        );
+                                        let r1 = builder.app2(core.int_add, remainder_term, one);
+                                        let qd_le_qd = builder.app1(order_laws.int_le_refl, qd);
+                                        let qd_r1_le = builder.apps(
+                                            builder.c0(order_laws.int_add_monotone_both),
+                                            &[qd, qd, r1, int_zero_term, qd_le_qd, r1_le_z],
+                                        );
+                                        let qdr_1 = builder.app2(core.int_add, qdr, one);
+                                        let qd_r1 = builder.app2(core.int_add, qd, r1);
+                                        let assoc = builder.apps(
+                                            builder.c0(order_laws.int_add_assoc),
+                                            &[qd, remainder_term, one],
+                                        );
+                                        let assoc_sym = builder.sym(int_type, qdr_1, qd_r1, assoc);
+                                        let qdr1_le_qd0 = builder.apps(
+                                            builder.c0(order_laws.int_le_subst_left),
+                                            &[qd_r1, qdr_1, qd0, assoc_sym, qd_r1_le],
+                                        );
+                                        let qdr1_le_qd = builder.apps(
+                                            builder.c0(order_laws.int_le_subst_right),
+                                            &[
+                                                qdr_1,
+                                                qd0,
+                                                qd,
+                                                builder.app1(order_laws.int_add_zero_right, qd),
+                                                qdr1_le_qd0,
+                                            ],
+                                        );
+                                        let qdr_lt_qd = builder.apps(
+                                            builder.c0(order_laws.int_add_one_le_to_lt),
+                                            &[qdr, qd, qdr1_le_qd],
+                                        );
+                                        let x_lt_qd = builder.apps(
+                                            builder.c0(order_laws.int_lt_subst_left),
+                                            &[
+                                                qdr,
+                                                value_term,
+                                                qd,
+                                                builder.app2(dl.int_quot_rem_eq, value_term, mv),
+                                                qdr_lt_qd,
+                                            ],
+                                        );
+                                        // ((q - 1) + 1) * d = q * d
+                                        let qm1p1_eq_q = builder.app2(
+                                            order_laws.int_add_cancel_sub,
+                                            quotient,
+                                            one,
+                                        );
+                                        let q_eq_qm1p1 =
+                                            builder.sym(int_type, qm1_p1, quotient, qm1p1_eq_q);
+                                        let qd_eq_target = builder.cong(
+                                            int_type,
+                                            int_type,
+                                            builder.lam("_t", int_type, |builder| {
+                                                builder.app2(
+                                                    core.int_mul,
+                                                    builder.var("_t"),
+                                                    builder.shift(mv, 0, 1),
+                                                )
+                                            }),
+                                            quotient,
+                                            qm1_p1,
+                                            q_eq_qm1p1,
+                                        );
+                                        let target_rhs = builder.app2(core.int_mul, qm1_p1, mv);
+                                        builder.apps(
+                                            builder.c0(order_laws.int_lt_subst_right),
+                                            &[value_term, qd, target_rhs, qd_eq_target, x_lt_qd],
+                                        )
+                                    },
+                                )
+                            });
+                            let rec = builder.apps(
+                                irec,
+                                &[motive, nonneg_branch, negsucc_branch, remainder_term],
+                            );
+                            builder.apps(rec, &[builder.refl(int_type, remainder_term)])
+                        },
+                    )
                 })
             })
         },
@@ -885,87 +1410,124 @@ pub(in crate::arithmetic) fn emit_floor_div_laws(
     let int_floor_div_lower = push_def(
         arena,
         declarations,
-        |b| {
-            let i = b.c0(c.int);
-            b.pi("x", i, |b| {
-                b.pi("mv", i, |b| {
-                    b.pi("k", i, |b| {
-                        let x = b.var("x");
-                        let mv = b.var("mv");
-                        let k = b.var("k");
-                        let z = b.c0(c.int_zero);
-                        let fd = b.app2(d.int_floor_div, x, mv);
-                        b.arrow(
-                            b.app2(c.int_lt, z, mv),
-                            b.arrow(
-                                b.app2(c.int_le, b.app2(c.int_mul, k, mv), x),
-                                b.app2(c.int_le, k, fd),
+        |builder| {
+            let int_type = builder.c0(core.int);
+            builder.pi("x", int_type, |builder| {
+                builder.pi("mv", int_type, |builder| {
+                    builder.pi("k", int_type, |builder| {
+                        let value_term = builder.var("x");
+                        let mv = builder.var("mv");
+                        let step_nat = builder.var("k");
+                        let int_zero_term = builder.c0(core.int_zero);
+                        let fd = builder.app2(div_ops.int_floor_div, value_term, mv);
+                        builder.arrow(
+                            builder.app2(core.int_lt, int_zero_term, mv),
+                            builder.arrow(
+                                builder.app2(
+                                    core.int_le,
+                                    builder.app2(core.int_mul, step_nat, mv),
+                                    value_term,
+                                ),
+                                builder.app2(core.int_le, step_nat, fd),
                             ),
                         )
                     })
                 })
             })
         },
-        |b| {
-            let i = b.c0(c.int);
-            b.lam("x", i, |b| {
-                b.lam("mv", i, |b| {
-                    b.lam("k", i, |b| {
-                        let mv = b.var("mv");
-                        let z = b.c0(c.int_zero);
-                        b.lam("hd", b.app2(c.int_lt, z, mv), |b| {
-                            let x = b.var("x");
-                            let mv = b.var("mv");
-                            let k = b.var("k");
-                            b.lam("h_le", b.app2(c.int_le, b.app2(c.int_mul, k, mv), x), |b| {
-                                let x = b.var("x");
-                                let mv = b.var("mv");
-                                let k = b.var("k");
-                                let fd = b.app2(d.int_floor_div, x, mv);
-                                let target = b.app2(c.int_le, k, fd);
-                                int_le_or_lt_elim(
-                                    b,
-                                    c,
-                                    o,
-                                    k,
-                                    fd,
-                                    target,
-                                    |_b, le| le,
-                                    |b, fd_lt_k| {
-                                        let x = b.var("x");
-                                        let mv = b.var("mv");
-                                        let k = b.var("k");
-                                        let hd = b.var("hd");
-                                        let h_le = b.var("h_le");
-                                        let z = b.c0(c.int_zero);
-                                        let one = b.c0(c.int_one);
-                                        let fd = b.app2(d.int_floor_div, x, mv);
-                                        let fd1 = b.app2(c.int_add, fd, one);
-                                        let fd1_le_k =
-                                            b.apps(b.c0(o.int_lt_to_add_one_le), &[fd, k, fd_lt_k]);
-                                        let z_le_d = b.apps(b.c0(o.int_lt_to_le), &[z, mv, hd]);
-                                        let fd1_d_le_kd = b.apps(
-                                            b.c0(m.int_mul_le_mono_right),
-                                            &[fd1, k, mv, z_le_d, fd1_le_k],
-                                        );
-                                        let fd1_d = b.app2(c.int_mul, fd1, mv);
-                                        let kd = b.app2(c.int_mul, k, mv);
-                                        let fd1_d_le_x = b.apps(
-                                            b.c0(o.int_le_trans),
-                                            &[fd1_d, kd, x, fd1_d_le_kd, h_le],
-                                        );
-                                        let x_lt_fd1_d =
-                                            b.apps(b.c0(int_floor_div_lt_succ_mul), &[x, mv, hd]);
-                                        let absurd_lt = b.apps(
-                                            b.c0(o.int_lt_le_trans),
-                                            &[x, fd1_d, x, x_lt_fd1_d, fd1_d_le_x],
-                                        );
-                                        let absurd = b.apps(b.c0(o.int_lt_irrefl), &[x, absurd_lt]);
-                                        b.empty_elim(b.app2(c.int_le, k, fd), absurd)
+        |builder| {
+            let int_type = builder.c0(core.int);
+            builder.lam("x", int_type, |builder| {
+                builder.lam("mv", int_type, |builder| {
+                    builder.lam("k", int_type, |builder| {
+                        let mv = builder.var("mv");
+                        let int_zero_term = builder.c0(core.int_zero);
+                        builder.lam(
+                            "hd",
+                            builder.app2(core.int_lt, int_zero_term, mv),
+                            |builder| {
+                                let value_term = builder.var("x");
+                                let mv = builder.var("mv");
+                                let step_nat = builder.var("k");
+                                builder.lam(
+                                    "h_le",
+                                    builder.app2(
+                                        core.int_le,
+                                        builder.app2(core.int_mul, step_nat, mv),
+                                        value_term,
+                                    ),
+                                    |builder| {
+                                        let value_term = builder.var("x");
+                                        let mv = builder.var("mv");
+                                        let step_nat = builder.var("k");
+                                        let fd =
+                                            builder.app2(div_ops.int_floor_div, value_term, mv);
+                                        let target = builder.app2(core.int_le, step_nat, fd);
+                                        int_le_or_lt_elim(
+                                            builder,
+                                            core,
+                                            order_laws,
+                                            step_nat,
+                                            fd,
+                                            target,
+                                            |_builder, le| le,
+                                            |builder, fd_lt_k| {
+                                                let value_term = builder.var("x");
+                                                let mv = builder.var("mv");
+                                                let step_nat = builder.var("k");
+                                                let hd = builder.var("hd");
+                                                let h_le = builder.var("h_le");
+                                                let int_zero_term = builder.c0(core.int_zero);
+                                                let one = builder.c0(core.int_one);
+                                                let fd = builder.app2(
+                                                    div_ops.int_floor_div,
+                                                    value_term,
+                                                    mv,
+                                                );
+                                                let fd1 = builder.app2(core.int_add, fd, one);
+                                                let fd1_le_k = builder.apps(
+                                                    builder.c0(order_laws.int_lt_to_add_one_le),
+                                                    &[fd, step_nat, fd_lt_k],
+                                                );
+                                                let z_le_d = builder.apps(
+                                                    builder.c0(order_laws.int_lt_to_le),
+                                                    &[int_zero_term, mv, hd],
+                                                );
+                                                let fd1_d_le_kd = builder.apps(
+                                                    builder.c0(mul_laws.int_mul_le_mono_right),
+                                                    &[fd1, step_nat, mv, z_le_d, fd1_le_k],
+                                                );
+                                                let fd1_d = builder.app2(core.int_mul, fd1, mv);
+                                                let kd = builder.app2(core.int_mul, step_nat, mv);
+                                                let fd1_d_le_x = builder.apps(
+                                                    builder.c0(order_laws.int_le_trans),
+                                                    &[fd1_d, kd, value_term, fd1_d_le_kd, h_le],
+                                                );
+                                                let x_lt_fd1_d = builder.apps(
+                                                    builder.c0(int_floor_div_lt_succ_mul),
+                                                    &[value_term, mv, hd],
+                                                );
+                                                let absurd_lt = builder.apps(
+                                                    builder.c0(order_laws.int_lt_le_trans),
+                                                    &[
+                                                        value_term, fd1_d, value_term, x_lt_fd1_d,
+                                                        fd1_d_le_x,
+                                                    ],
+                                                );
+                                                let absurd = builder.apps(
+                                                    builder.c0(order_laws.int_lt_irrefl),
+                                                    &[value_term, absurd_lt],
+                                                );
+                                                builder.empty_elim(
+                                                    builder.app2(core.int_le, step_nat, fd),
+                                                    absurd,
+                                                )
+                                            },
+                                        )
                                     },
                                 )
-                            })
-                        })
+                            },
+                        )
                     })
                 })
             })
@@ -976,104 +1538,140 @@ pub(in crate::arithmetic) fn emit_floor_div_laws(
     let int_floor_div_upper = push_def(
         arena,
         declarations,
-        |b| {
-            let i = b.c0(c.int);
-            b.pi("x", i, |b| {
-                b.pi("mv", i, |b| {
-                    b.pi("k", i, |b| {
-                        let x = b.var("x");
-                        let mv = b.var("mv");
-                        let k = b.var("k");
-                        let z = b.c0(c.int_zero);
-                        let one = b.c0(c.int_one);
-                        let fd = b.app2(d.int_floor_div, x, mv);
-                        b.arrow(
-                            b.app2(c.int_lt, z, mv),
-                            b.arrow(
-                                b.app2(
-                                    c.int_lt,
-                                    x,
-                                    b.app2(c.int_mul, b.app2(c.int_add, k, one), mv),
+        |builder| {
+            let int_type = builder.c0(core.int);
+            builder.pi("x", int_type, |builder| {
+                builder.pi("mv", int_type, |builder| {
+                    builder.pi("k", int_type, |builder| {
+                        let value_term = builder.var("x");
+                        let mv = builder.var("mv");
+                        let step_nat = builder.var("k");
+                        let int_zero_term = builder.c0(core.int_zero);
+                        let one = builder.c0(core.int_one);
+                        let fd = builder.app2(div_ops.int_floor_div, value_term, mv);
+                        builder.arrow(
+                            builder.app2(core.int_lt, int_zero_term, mv),
+                            builder.arrow(
+                                builder.app2(
+                                    core.int_lt,
+                                    value_term,
+                                    builder.app2(
+                                        core.int_mul,
+                                        builder.app2(core.int_add, step_nat, one),
+                                        mv,
+                                    ),
                                 ),
-                                b.app2(c.int_le, fd, k),
+                                builder.app2(core.int_le, fd, step_nat),
                             ),
                         )
                     })
                 })
             })
         },
-        |b| {
-            let i = b.c0(c.int);
-            b.lam("x", i, |b| {
-                b.lam("mv", i, |b| {
-                    b.lam("k", i, |b| {
-                        let mv = b.var("mv");
-                        let z = b.c0(c.int_zero);
-                        let one = b.c0(c.int_one);
-                        b.lam("hd", b.app2(c.int_lt, z, mv), |b| {
-                            let x = b.var("x");
-                            let mv = b.var("mv");
-                            let k = b.var("k");
-                            b.lam(
-                                "h_lt",
-                                b.app2(
-                                    c.int_lt,
-                                    x,
-                                    b.app2(c.int_mul, b.app2(c.int_add, k, one), mv),
-                                ),
-                                |b| {
-                                    let x = b.var("x");
-                                    let mv = b.var("mv");
-                                    let k = b.var("k");
-                                    let fd = b.app2(d.int_floor_div, x, mv);
-                                    let target = b.app2(c.int_le, fd, k);
-                                    int_le_or_lt_elim(
-                                        b,
-                                        c,
-                                        o,
-                                        fd,
-                                        k,
-                                        target,
-                                        |_b, le| le,
-                                        |b, k_lt_fd| {
-                                            let x = b.var("x");
-                                            let mv = b.var("mv");
-                                            let k = b.var("k");
-                                            let hd = b.var("hd");
-                                            let h_lt = b.var("h_lt");
-                                            let z = b.c0(c.int_zero);
-                                            let one = b.c0(c.int_one);
-                                            let fd = b.app2(d.int_floor_div, x, mv);
-                                            let k1 = b.app2(c.int_add, k, one);
-                                            let k1_le_fd = b.apps(
-                                                b.c0(o.int_lt_to_add_one_le),
-                                                &[k, fd, k_lt_fd],
-                                            );
-                                            let z_le_d = b.apps(b.c0(o.int_lt_to_le), &[z, mv, hd]);
-                                            let k1_d_le_fd_d = b.apps(
-                                                b.c0(m.int_mul_le_mono_right),
-                                                &[k1, fd, mv, z_le_d, k1_le_fd],
-                                            );
-                                            let k1_d = b.app2(c.int_mul, k1, mv);
-                                            let fd_d = b.app2(c.int_mul, fd, mv);
-                                            let fd_d_le_x =
-                                                b.apps(b.c0(int_floor_div_mul_le), &[x, mv, hd]);
-                                            let k1_d_le_x = b.apps(
-                                                b.c0(o.int_le_trans),
-                                                &[k1_d, fd_d, x, k1_d_le_fd_d, fd_d_le_x],
-                                            );
-                                            let absurd_lt = b.apps(
-                                                b.c0(o.int_lt_le_trans),
-                                                &[x, k1_d, x, h_lt, k1_d_le_x],
-                                            );
-                                            let absurd =
-                                                b.apps(b.c0(o.int_lt_irrefl), &[x, absurd_lt]);
-                                            b.empty_elim(b.app2(c.int_le, fd, k), absurd)
-                                        },
-                                    )
-                                },
-                            )
-                        })
+        |builder| {
+            let int_type = builder.c0(core.int);
+            builder.lam("x", int_type, |builder| {
+                builder.lam("mv", int_type, |builder| {
+                    builder.lam("k", int_type, |builder| {
+                        let mv = builder.var("mv");
+                        let int_zero_term = builder.c0(core.int_zero);
+                        let one = builder.c0(core.int_one);
+                        builder.lam(
+                            "hd",
+                            builder.app2(core.int_lt, int_zero_term, mv),
+                            |builder| {
+                                let value_term = builder.var("x");
+                                let mv = builder.var("mv");
+                                let step_nat = builder.var("k");
+                                builder.lam(
+                                    "h_lt",
+                                    builder.app2(
+                                        core.int_lt,
+                                        value_term,
+                                        builder.app2(
+                                            core.int_mul,
+                                            builder.app2(core.int_add, step_nat, one),
+                                            mv,
+                                        ),
+                                    ),
+                                    |builder| {
+                                        let value_term = builder.var("x");
+                                        let mv = builder.var("mv");
+                                        let step_nat = builder.var("k");
+                                        let fd =
+                                            builder.app2(div_ops.int_floor_div, value_term, mv);
+                                        let target = builder.app2(core.int_le, fd, step_nat);
+                                        int_le_or_lt_elim(
+                                            builder,
+                                            core,
+                                            order_laws,
+                                            fd,
+                                            step_nat,
+                                            target,
+                                            |_builder, le| le,
+                                            |builder, k_lt_fd| {
+                                                let value_term = builder.var("x");
+                                                let mv = builder.var("mv");
+                                                let step_nat = builder.var("k");
+                                                let hd = builder.var("hd");
+                                                let h_lt = builder.var("h_lt");
+                                                let int_zero_term = builder.c0(core.int_zero);
+                                                let one = builder.c0(core.int_one);
+                                                let fd = builder.app2(
+                                                    div_ops.int_floor_div,
+                                                    value_term,
+                                                    mv,
+                                                );
+                                                let k1 = builder.app2(core.int_add, step_nat, one);
+                                                let k1_le_fd = builder.apps(
+                                                    builder.c0(order_laws.int_lt_to_add_one_le),
+                                                    &[step_nat, fd, k_lt_fd],
+                                                );
+                                                let z_le_d = builder.apps(
+                                                    builder.c0(order_laws.int_lt_to_le),
+                                                    &[int_zero_term, mv, hd],
+                                                );
+                                                let k1_d_le_fd_d = builder.apps(
+                                                    builder.c0(mul_laws.int_mul_le_mono_right),
+                                                    &[k1, fd, mv, z_le_d, k1_le_fd],
+                                                );
+                                                let k1_d = builder.app2(core.int_mul, k1, mv);
+                                                let fd_d = builder.app2(core.int_mul, fd, mv);
+                                                let fd_d_le_x = builder.apps(
+                                                    builder.c0(int_floor_div_mul_le),
+                                                    &[value_term, mv, hd],
+                                                );
+                                                let k1_d_le_x = builder.apps(
+                                                    builder.c0(order_laws.int_le_trans),
+                                                    &[
+                                                        k1_d,
+                                                        fd_d,
+                                                        value_term,
+                                                        k1_d_le_fd_d,
+                                                        fd_d_le_x,
+                                                    ],
+                                                );
+                                                let absurd_lt = builder.apps(
+                                                    builder.c0(order_laws.int_lt_le_trans),
+                                                    &[
+                                                        value_term, k1_d, value_term, h_lt,
+                                                        k1_d_le_x,
+                                                    ],
+                                                );
+                                                let absurd = builder.apps(
+                                                    builder.c0(order_laws.int_lt_irrefl),
+                                                    &[value_term, absurd_lt],
+                                                );
+                                                builder.empty_elim(
+                                                    builder.app2(core.int_le, fd, step_nat),
+                                                    absurd,
+                                                )
+                                            },
+                                        )
+                                    },
+                                )
+                            },
+                        )
                     })
                 })
             })

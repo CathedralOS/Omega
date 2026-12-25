@@ -160,11 +160,11 @@ impl TerminalExecution<'_> {
 
     pub(crate) fn consume_activation_inputs(
         &mut self,
-        op: &Operation,
+        operation: &Operation,
         inputs: &[&StructuralArgument],
     ) -> Result<()> {
         let owned: Vec<_> = inputs.iter().copied().cloned().collect();
-        self.prepare_activation_consumption(op, &owned)?
+        self.prepare_activation_consumption(operation, &owned)?
             .commit(self)
     }
 
@@ -172,23 +172,23 @@ impl TerminalExecution<'_> {
     /// moved into a worker frame, or still belong to the caller after a mismatch.
     pub(crate) fn consume_activation_input(
         &mut self,
-        op: &Operation,
+        operation: &Operation,
         input: &StructuralArgument,
     ) -> Result<()> {
-        self.prepare_activation_consumption(op, std::slice::from_ref(input))?
+        self.prepare_activation_consumption(operation, std::slice::from_ref(input))?
             .commit(self)
     }
 
     fn prepare_activation_consumption(
         &self,
-        op: &Operation,
+        operation: &Operation,
         inputs: &[StructuralArgument],
     ) -> Result<crate::storage::record::operands::PreparedConstructorOperands> {
         let OperationKind::BoundaryCall {
             structural_arguments,
             completion_receipts,
             ..
-        } = &op.kind
+        } = &operation.kind
         else {
             return Err(malformed());
         };
@@ -202,7 +202,7 @@ impl TerminalExecution<'_> {
                 .ok_or(malformed())?;
             for receipt in completion_receipts
                 .iter()
-                .filter(|r| r.argument_index as usize == position)
+                .filter(|receipt| receipt.argument_index as usize == position)
             {
                 let mut local = receipt.clone();
                 local.argument_index = u32::try_from(index).map_err(|_| malformed())?;
@@ -276,7 +276,7 @@ impl ActivationCase {
             return Err(malformed());
         };
         terminal_psi::find_structural_case(cases, self.case)
-            .and_then(|case| case.fields.iter().find(|f| f.id == id))
+            .and_then(|case| case.fields.iter().find(|candidate| candidate.id == id))
             .ok_or(malformed())
     }
 
@@ -409,10 +409,10 @@ impl ActivationCase {
     fn publish(
         mut self,
         exec: &mut TerminalExecution<'_>,
-        op: &Operation,
+        operation: &Operation,
         remaining_inputs: &[&StructuralArgument],
     ) -> Result<()> {
-        let result = op.result.as_structural().ok_or(malformed())?;
+        let result = operation.result.as_structural().ok_or(malformed())?;
         if self.value.projected_qualifications.len() > 1 {
             if !self.value.projected_qualifications.is_sorted() {
                 self.value.projected_qualifications.sort_unstable();
@@ -471,7 +471,7 @@ impl ActivationCase {
                 structural_arguments,
                 completion_receipts,
                 ..
-            } = &op.kind
+            } = &operation.kind
             else {
                 return Err(malformed());
             };
@@ -492,7 +492,7 @@ impl ActivationCase {
         }
         let retirement =
             exec.prepare_constructor_operands(self.frontier, &self.consumed, claims)?;
-        let loans = exec.loan_completions_for_operation(op.id)?;
+        let loans = exec.loan_completions_for_operation(operation.id)?;
         self.storage.publish(exec)?;
         exec.structural_values.insert(result.place, self.value)?;
         retirement.commit(exec)?;
@@ -503,10 +503,10 @@ impl ActivationCase {
 impl TerminalExecution<'_> {
     pub(crate) fn issue_direct_activation_owner(
         &mut self,
-        op: &Operation,
+        operation: &Operation,
         token: u64,
     ) -> Result<()> {
-        let result = op.result.as_structural().ok_or(malformed())?;
+        let result = operation.result.as_structural().ok_or(malformed())?;
         if self.structural_values.contains_key(&result.place)
             || self.scalar_array_values.contains_key(&result.place)
             || !self
@@ -529,7 +529,7 @@ impl TerminalExecution<'_> {
         }
         let mut claims = self.live_claims.clone();
         crate::engine::custody::bind_result_claim(&mut claims, binding, result)?;
-        let loans = self.loan_completions_for_operation(op.id)?;
+        let loans = self.loan_completions_for_operation(operation.id)?;
         let mut storage = ConstructorStorage::new(self.account.as_ref());
         storage.stage_activation_owner(place, token)?;
         storage.publish(self)?;
@@ -541,13 +541,13 @@ impl TerminalExecution<'_> {
 
     pub(crate) fn return_mismatched_lease(
         &mut self,
-        op: &Operation,
+        operation: &Operation,
         shape: &OpenLeaseShape,
     ) -> Result<()> {
         let OperationKind::BoundaryCall {
             structural_arguments,
             ..
-        } = &op.kind
+        } = &operation.kind
         else {
             return Err(malformed());
         };
@@ -556,27 +556,31 @@ impl TerminalExecution<'_> {
         };
         let mut output = ActivationCase::new(
             self,
-            op.result.as_structural().ok_or(malformed())?,
+            operation.result.as_structural().ok_or(malformed())?,
             shape.mismatch,
         )?;
         output.source(self, shape.mismatch_owner, owner)?;
         output.source(self, shape.mismatch_permit, permit)?;
-        output.publish(self, op, &structural_arguments.iter().collect::<Vec<_>>())
+        output.publish(
+            self,
+            operation,
+            &structural_arguments.iter().collect::<Vec<_>>(),
+        )
     }
 
-    pub(crate) fn take_lease_answer(&mut self, op: &Operation) -> Result<TransferredReply> {
+    pub(crate) fn take_lease_answer(&mut self, operation: &Operation) -> Result<TransferredReply> {
         let OperationKind::BoundaryCall {
             arguments,
             structural_arguments,
             ..
-        } = &op.kind
+        } = &operation.kind
         else {
             return Err(malformed());
         };
         let [_, rest @ ..] = structural_arguments.as_slice() else {
             return Err(malformed());
         };
-        let consumed = self.prepare_activation_consumption(op, rest)?;
+        let consumed = self.prepare_activation_consumption(operation, rest)?;
         let mut source_claims = None;
         let completed = match (arguments.as_slice(), rest) {
             ([arg], []) => {
@@ -645,12 +649,12 @@ impl TerminalExecution<'_> {
 
     pub(crate) fn issue_activation_owner(
         &mut self,
-        op: &Operation,
+        operation: &Operation,
         case: StructuralCaseId,
         field: StructuralFieldId,
         token: u64,
     ) -> Result<()> {
-        let result = op.result.as_structural().ok_or(malformed())?;
+        let result = operation.result.as_structural().ok_or(malformed())?;
         let mut output = ActivationCase::new(self, result, case)?;
         let declaration = output.field(self, field)?;
         let owner = declaration.field_type.as_structural().ok_or(malformed())?;
@@ -660,12 +664,12 @@ impl TerminalExecution<'_> {
         let member = output.member(declaration);
         output.claim_paths.push(&member.path);
         output.storage.stage_activation_owner(member, token)?;
-        output.publish(self, op, &[])
+        output.publish(self, operation, &[])
     }
 
     pub(crate) fn return_preparation_inputs(
         &mut self,
-        op: &Operation,
+        operation: &Operation,
         shape: &PreparationShape,
         backing: &RetainedBacking,
     ) -> Result<()> {
@@ -673,14 +677,14 @@ impl TerminalExecution<'_> {
             arguments,
             structural_arguments,
             ..
-        } = &op.kind
+        } = &operation.kind
         else {
             return Err(malformed());
         };
         let (_, structures) = structural_arguments.split_last().ok_or(malformed())?;
         let mut output = ActivationCase::new(
             self,
-            op.result.as_structural().ok_or(malformed())?,
+            operation.result.as_structural().ok_or(malformed())?,
             shape.rejected,
         )?;
         match (arguments.as_slice(), structures) {
@@ -689,14 +693,18 @@ impl TerminalExecution<'_> {
             _ => return Err(malformed()),
         }
         output.backing(self, shape.retained, backing)?;
-        output.publish(self, op, &structural_arguments.iter().collect::<Vec<_>>())
+        output.publish(
+            self,
+            operation,
+            &structural_arguments.iter().collect::<Vec<_>>(),
+        )
     }
 }
 
 impl TerminalExecution<'_> {
     pub(crate) fn complete_activation_output(
         &mut self,
-        op: &Operation,
+        operation: &Operation,
         shape: &StepShape,
         backing: RetainedBacking,
         completed: CompletedReturn,
@@ -710,7 +718,7 @@ impl TerminalExecution<'_> {
         {
             return Err(malformed());
         }
-        let result = op.result.as_structural().ok_or(malformed())?;
+        let result = operation.result.as_structural().ok_or(malformed())?;
         let mut output = ActivationCase::new(self, result, shape.returned)?;
         output.backing(self, shape.retained, &backing)?;
         let field = output.field(self, shape.value)?;
@@ -719,7 +727,7 @@ impl TerminalExecution<'_> {
         match completed.value {
             TerminalExecutionResult::Unit => {
                 let valid = matches!(field.field_type, StructuralFieldType::Erased { scalar:None,.. })
-                    || field.field_type.as_structural().is_some_and(|ty| self.structural_declaration(ty).is_ok_and(|d| matches!(&d.shape,StructuralTypeShape::Record { fields,.. } if fields.is_empty())));
+                    || field.field_type.as_structural().is_some_and(|ty| self.structural_declaration(ty).is_ok_and(|declaration| matches!(&declaration.shape,StructuralTypeShape::Record { fields,.. } if fields.is_empty())));
                 if !valid {
                     return Err(malformed());
                 }
@@ -812,21 +820,21 @@ impl TerminalExecution<'_> {
                 }
             }
         }
-        output.publish(self, op, &[])?;
+        output.publish(self, operation, &[])?;
         self.local_structural_identities.commit_cursor(cursor);
         Ok(())
     }
 
     pub(crate) fn return_mismatched_reply(
         &mut self,
-        op: &Operation,
+        operation: &Operation,
         shape: &ResumeShape,
     ) -> Result<()> {
         let OperationKind::BoundaryCall {
             arguments,
             structural_arguments,
             ..
-        } = &op.kind
+        } = &operation.kind
         else {
             return Err(malformed());
         };
@@ -835,7 +843,7 @@ impl TerminalExecution<'_> {
         };
         let mut output = ActivationCase::new(
             self,
-            op.result.as_structural().ok_or(malformed())?,
+            operation.result.as_structural().ok_or(malformed())?,
             shape.mismatch,
         )?;
         output.source(self, shape.mismatch_owner, owner)?;
@@ -847,12 +855,16 @@ impl TerminalExecution<'_> {
             ([], [value]) => output.source(self, shape.mismatch_value, value)?,
             _ => return Err(malformed()),
         }
-        output.publish(self, op, &structural_arguments.iter().collect::<Vec<_>>())
+        output.publish(
+            self,
+            operation,
+            &structural_arguments.iter().collect::<Vec<_>>(),
+        )
     }
 
     pub(crate) fn take_activation_answer(
         &mut self,
-        op: &Operation,
+        operation: &Operation,
         permit: &StructuralArgument,
         reply: &ParkShape,
     ) -> Result<TransferredReply> {
@@ -860,7 +872,7 @@ impl TerminalExecution<'_> {
             arguments,
             structural_arguments,
             ..
-        } = &op.kind
+        } = &operation.kind
         else {
             return Err(malformed());
         };
@@ -872,7 +884,8 @@ impl TerminalExecution<'_> {
         }
         // Match the authenticated permit field before transferring any custody.
         super::publication_slot(self, permit, reply.anchor_identity)?;
-        let consumed = self.prepare_activation_consumption(op, &structural_arguments[1..])?;
+        let consumed =
+            self.prepare_activation_consumption(operation, &structural_arguments[1..])?;
         let mut source_claims = None;
         let completed = match (arguments.as_slice(), rest) {
             ([arg], []) => {

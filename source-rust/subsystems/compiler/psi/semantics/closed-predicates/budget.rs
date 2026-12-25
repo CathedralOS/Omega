@@ -273,8 +273,8 @@ impl PredicateBudget {
 pub struct PredicateSizeLimit;
 
 impl std::fmt::Display for PredicateSizeLimit {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("predicate evaluation resource limit exceeded")
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("predicate evaluation resource limit exceeded")
     }
 }
 

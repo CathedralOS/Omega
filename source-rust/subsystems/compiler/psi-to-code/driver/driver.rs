@@ -116,9 +116,9 @@ pub(crate) fn compile(
     let proposal = retained.native_realization_proposal();
     let selected = proposal.post_terminal_optimizations().selections();
     let enabled = proposal.native_target().architecture == target::Architecture::X86_64
-        && selected.as_slice().iter().any(|o| {
+        && selected.as_slice().iter().any(|optimization| {
             matches!(
-                o,
+                optimization,
                 Optimization::AdvancedSpillRecovery
                     | Optimization::RematerializationAlternatives
                     | Optimization::SimultaneousObstructionCoverage

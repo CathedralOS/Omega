@@ -633,7 +633,7 @@ fn emit_shared_entries(
     validate_header(&output, machine, page as u64, section_offset)?;
     for index in exported_symbols {
         let symbol = tables.dynsym[index];
-        let (lo, hi) = if symbol.section_index == 1 {
+        let (segment_start, segment_end) = if symbol.section_index == 1 {
             (text_offset as u64, (text_offset + text_size) as u64)
         } else {
             (
@@ -641,11 +641,11 @@ fn emit_shared_entries(
                 (data_offset + image.memory.data.len()) as u64,
             )
         };
-        if symbol.value < lo
+        if symbol.value < segment_start
             || symbol
                 .value
                 .checked_add(symbol.size)
-                .is_none_or(|end| end > hi)
+                .is_none_or(|end| end > segment_end)
         {
             return Err(invalid("component export escaped its load segment"));
         }

@@ -120,7 +120,7 @@ fn conditional_loop_blocks(body: &SelectedFunction, dominance: &BlockDominance) 
         }
     }
 
-    for (pos, block) in body.blocks.iter().enumerate() {
+    for (block_position, block) in body.blocks.iter().enumerate() {
         if block.instructions.is_empty() {
             continue;
         }
@@ -128,7 +128,7 @@ fn conditional_loop_blocks(body: &SelectedFunction, dominance: &BlockDominance) 
         // without reaching the latch. Require a private exit directly from
         // the loop so a shared continuation cannot be mistaken for cold code.
         let private_exit = || {
-            let &[predecessor] = preds.row(pos as u32) else {
+            let &[predecessor] = preds.row(block_position as u32) else {
                 return false;
             };
             let predecessor = predecessor as usize;
@@ -141,13 +141,16 @@ fn conditional_loop_blocks(body: &SelectedFunction, dominance: &BlockDominance) 
                             .is_some_and(|index| in_natural_loop[index])
                     })
         };
-        if !in_natural_loop[pos] && !private_exit() {
+        if !in_natural_loop[block_position] && !private_exit() {
             continue;
         }
-        if latches.iter().any(|&latch| dominance.dominates(pos, latch)) {
+        if latches
+            .iter()
+            .any(|&latch| dominance.dominates(block_position, latch))
+        {
             continue;
         }
-        cold[pos] = true;
+        cold[block_position] = true;
     }
     cold
 }
@@ -310,11 +313,11 @@ fn build_block_call_intervals(
     for &call_idx in call_indices {
         let call_inst = &block.instructions[call_idx];
         // Never split around a call that defines `reg` or pins `reg` to a fixed view.
-        if call_inst.operands.iter().any(|op| {
-            op.virtual_register == reg
-                && (op.fixed_view.is_some()
+        if call_inst.operands.iter().any(|operand| {
+            operand.virtual_register == reg
+                && (operand.fixed_view.is_some()
                     || matches!(
-                        op.access,
+                        operand.access,
                         RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                     ))
         }) {
@@ -326,7 +329,11 @@ fn build_block_call_intervals(
             // touches `reg`.
             let touched_between = block.instructions[(last.1 + 1)..=call_idx]
                 .iter()
-                .any(|inst| inst.operands.iter().any(|op| op.virtual_register == reg));
+                .any(|inst| {
+                    inst.operands
+                        .iter()
+                        .any(|operand| operand.virtual_register == reg)
+                });
             if !touched_between {
                 last.1 = call_idx;
                 continue;
@@ -878,7 +885,7 @@ pub(crate) fn plan_cold_call_split_with_state<'env>(
     let ranges = ranges_arc.as_ref();
     if state.cold_blocks.is_none() {
         let cold_blocks = conditional_loop_blocks(func, dominance);
-        state.has_cold_blocks = cold_blocks.iter().any(|&b| b);
+        state.has_cold_blocks = cold_blocks.iter().any(|&is_cold| is_cold);
         state.cold_blocks = Some(cold_blocks);
     }
     if !state.has_cold_blocks {
@@ -919,8 +926,10 @@ pub(crate) fn plan_cold_call_split_with_state<'env>(
             }
             let expected_len = (sb.instructions.len() as u32)
                 .checked_add(1)
-                .and_then(|n| n.checked_mul(2));
-            if expected_len.and_then(|n| domain.start.0.checked_add(n)) != Some(domain.end.0) {
+                .and_then(|count| count.checked_mul(2));
+            if expected_len.and_then(|count| domain.start.0.checked_add(count))
+                != Some(domain.end.0)
+            {
                 domain_ok = false;
                 break;
             }
@@ -961,14 +970,14 @@ pub(crate) fn plan_cold_call_split_with_state<'env>(
         let max_reg_id = func
             .virtual_registers
             .iter()
-            .map(|r| r.id.0 as usize)
+            .map(|range| range.id.0 as usize)
             .max()
             .unwrap_or(0);
         state.range_by_reg.clear();
         state.range_by_reg.resize(max_reg_id + 1, u32::MAX);
-        for (idx, r) in ranges.virtual_registers.iter().enumerate() {
-            if (r.virtual_register.0 as usize) < state.range_by_reg.len() {
-                state.range_by_reg[r.virtual_register.0 as usize] = idx as u32;
+        for (range_index, range) in ranges.virtual_registers.iter().enumerate() {
+            if (range.virtual_register.0 as usize) < state.range_by_reg.len() {
+                state.range_by_reg[range.virtual_register.0 as usize] = range_index as u32;
             }
         }
         state.rejected_candidates.clear();
@@ -1059,8 +1068,8 @@ pub(crate) fn plan_cold_call_split_with_state<'env>(
                     if r_idx == u32::MAX {
                         return false;
                     }
-                    let r = &ranges.virtual_registers[r_idx as usize];
-                    crossed_calls(func, &state.call_sites, ranges, r, member).any(
+                    let range = &ranges.virtual_registers[r_idx as usize];
+                    crossed_calls(func, &state.call_sites, ranges, range, member).any(
                         |(site, clobbers)| {
                             !site.is_cold && clobbers_intersect_class(clobbers, units)
                         },
@@ -1330,7 +1339,9 @@ pub(crate) fn apply_cold_call_splits_batch(
             for block_idx in touched_blocks {
                 let block = &blocks[block_idx];
                 let block_id = block.id;
-                let carries_settlements = boundary_settlements.iter().any(|s| s.block == block_id);
+                let carries_settlements = boundary_settlements
+                    .iter()
+                    .any(|settlement| settlement.block == block_id);
                 let (mut boundaries, mut positions) =
                     settlement_gaps::gap_tables(carries_settlements, block);
                 let block_start_begin = start_cursor;
@@ -1666,7 +1677,7 @@ mod tests {
         // either conditionally to cold_block (2) vs merge_block (3), or
         // unconditionally to call_block (2).
         let mut header_insts = Vec::new();
-        for i in 0..live_count {
+        for live_index in 0..live_count {
             let copy_id = VirtualRegisterId(next_reg);
             next_reg += 1;
             let copy_inst_id = next_inst;
@@ -1677,7 +1688,7 @@ mod tests {
                 env,
                 copy_key,
                 SelectedInstructionKind::CopyI64,
-                &[live_ids[i as usize], copy_id],
+                &[live_ids[live_index as usize], copy_id],
             ));
 
             let tmp_id = VirtualRegisterId(next_reg);
@@ -1746,7 +1757,7 @@ mod tests {
         }
         // Use every live value after the call, on the exit or at the latch.
         let mut merge_insts = Vec::new();
-        for i in 0..live_count {
+        for live_index in 0..live_count {
             let copy_id = VirtualRegisterId(next_reg);
             next_reg += 1;
             let copy_inst_id = next_inst;
@@ -1757,7 +1768,7 @@ mod tests {
                 env,
                 copy_key,
                 SelectedInstructionKind::CopyI64,
-                &[live_ids[i as usize], copy_id],
+                &[live_ids[live_index as usize], copy_id],
             ));
 
             let tmp_id = VirtualRegisterId(next_reg);
@@ -1772,7 +1783,7 @@ mod tests {
                 SelectedInstructionKind::WrappingAddI64,
                 &[
                     copy_id,
-                    live_ids[(i as usize + 1) % (live_count as usize)],
+                    live_ids[(live_index as usize + 1) % (live_count as usize)],
                     tmp_id,
                 ],
             ));
@@ -1865,7 +1876,7 @@ mod tests {
         next_inst += 1;
 
         // Block 4 (exit): return unit.
-        let ret = make_inst(
+        let return_inst = make_inst(
             next_inst,
             env,
             keys.return_unit,
@@ -1910,7 +1921,7 @@ mod tests {
                 origin: SelectedBlockOrigin::Source(BlockId::new(5).unwrap()),
                 instructions: Vec::new(),
                 terminator: SelectedTerminator::Return {
-                    instruction: ret,
+                    instruction: return_inst,
                     psi_return_edge: EdgeId::new(7).unwrap(),
                 },
             },
@@ -2175,17 +2186,17 @@ mod tests {
                 .convention
                 .callee_saved
                 .clone();
-            let any_caller_saved = (0..live_count).any(|i| {
-                let id = 2 + i * 2;
+            let any_caller_saved = (0..live_count).any(|live_index| {
+                let id = 2 + live_index * 2;
                 let view_id = recovered
                     .homes
                     .assignments
                     .iter()
-                    .find(|a| a.virtual_register == VirtualRegisterId(id))
+                    .find(|assignment| assignment.virtual_register == VirtualRegisterId(id))
                     .unwrap()
                     .view;
                 let view = &env.physical().model().views[usize::from(view_id.0)];
-                !view.units.iter().all(|u| callee_saved.contains(u))
+                !view.units.iter().all(|unit| callee_saved.contains(unit))
             });
             assert!(
                 any_caller_saved,
@@ -2227,19 +2238,17 @@ mod tests {
                     inst.kind,
                     inst.constraint
                 );
-                for (op, expected) in inst.operands.iter().zip(&row.operands) {
-                    assert_eq!(op.operand, expected.operand);
-                    assert_eq!(op.access, expected.access);
-                    assert_eq!(op.class, expected.class);
-                    assert_eq!(op.early_clobber, expected.early_clobber);
+                for (operand, expected) in inst.operands.iter().zip(&row.operands) {
+                    assert_eq!(operand.operand, expected.operand);
+                    assert_eq!(operand.access, expected.access);
+                    assert_eq!(operand.class, expected.class);
+                    assert_eq!(operand.early_clobber, expected.early_clobber);
                     assert!(
-                        recovered
-                            .function
-                            .virtual_registers
-                            .iter()
-                            .any(|v| v.id == op.virtual_register && v.class == expected.class),
+                        recovered.function.virtual_registers.iter().any(|vreg| {
+                            vreg.id == operand.virtual_register && vreg.class == expected.class
+                        }),
                         "{target:?}: operand vreg {:?} must be declared with matching class",
-                        op.virtual_register
+                        operand.virtual_register
                     );
                 }
             }
@@ -2277,7 +2286,7 @@ mod tests {
             let dom = BlockDominance::of_function(0, &program.plan.functions[0]).unwrap();
             let cold = conditional_loop_blocks(&program.plan.functions[0], &dom);
             assert!(
-                cold.iter().all(|&c| !c),
+                cold.iter().all(|&is_cold| !is_cold),
                 "{target:?}: unconditional call block dominating loop latch must NOT be classified as cold"
             );
         }
@@ -2430,11 +2439,11 @@ mod tests {
             cmp_row
                 .implicit_defs
                 .iter()
-                .any(|u| flags_units.contains(u))
+                .any(|unit| flags_units.contains(unit))
                 && mat_bool_row
                     .implicit_uses
                     .iter()
-                    .any(|u| flags_units.contains(u)),
+                    .any(|unit| flags_units.contains(unit)),
             "x86-64 CompareI64Zero -> MaterializeBooleanEqual must carry live flags"
         );
         let term = func.blocks[2].terminator.clone();

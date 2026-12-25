@@ -241,7 +241,7 @@ fn parse_call(text: &str) -> Option<(&str, &str)> {
     if bytes.last() != Some(&b')') {
         return None;
     }
-    let open = bytes.iter().position(|&b| b == b'(')?;
+    let open = bytes.iter().position(|&byte| byte == b'(')?;
     let tag = &text[..open];
     if tag.is_empty()
         || !tag
@@ -354,7 +354,7 @@ impl<'a> Iterator for TopLevelParts<'a> {
 }
 
 fn unescape_atom(raw: &str) -> Cow<'_, str> {
-    let Some(first_backslash) = raw.as_bytes().iter().position(|&b| b == b'\\') else {
+    let Some(first_backslash) = raw.as_bytes().iter().position(|&byte| byte == b'\\') else {
         return Cow::Borrowed(raw);
     };
     let bytes = raw.as_bytes();
@@ -374,9 +374,9 @@ fn unescape_atom(raw: &str) -> Cow<'_, str> {
                 unescaped.push(bytes[index + 1] as char);
                 index += 2;
                 chunk_start = index;
-            } else if let Some(ch) = raw[index + 1..].chars().next() {
-                unescaped.push(ch);
-                index += 1 + ch.len_utf8();
+            } else if let Some(character) = raw[index + 1..].chars().next() {
+                unescaped.push(character);
+                index += 1 + character.len_utf8();
                 chunk_start = index;
             } else {
                 index += 1;

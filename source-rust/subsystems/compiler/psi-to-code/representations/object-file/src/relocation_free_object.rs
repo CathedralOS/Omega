@@ -190,18 +190,18 @@ pub fn canonical_normalized_foreign_import_symbol_name(
 }
 
 fn matches_decimal_u64(text: &str, value: u64) -> bool {
-    let mut buf = [0u8; 20];
+    let mut buffer = [0u8; 20];
     let mut remaining = value;
-    let mut start = buf.len();
+    let mut start = buffer.len();
     loop {
         start -= 1;
-        buf[start] = b'0' + (remaining % 10) as u8;
+        buffer[start] = b'0' + (remaining % 10) as u8;
         remaining /= 10;
         if remaining == 0 {
             break;
         }
     }
-    text.as_bytes() == &buf[start..]
+    text.as_bytes() == &buffer[start..]
 }
 
 fn matches_canonical_private_machine_symbol_name(name: &str, machine: MachineId) -> bool {

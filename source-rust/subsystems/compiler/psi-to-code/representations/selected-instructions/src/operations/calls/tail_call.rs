@@ -23,7 +23,7 @@ pub fn instantiate_constraint(
     if base
         .operands
         .iter()
-        .any(|op| op.access != RegisterOperandAccess::Use || op.fixed_view.is_none())
+        .any(|operand| operand.access != RegisterOperandAccess::Use || operand.fixed_view.is_none())
     {
         return None;
     }

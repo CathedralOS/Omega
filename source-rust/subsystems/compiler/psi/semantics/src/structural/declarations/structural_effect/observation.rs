@@ -804,9 +804,9 @@ pub fn structural_effect_leaf_observation(
             StructuralEffectAction::PackedIntegerTernary,
             OperationKind::PackedIntegerTernary {
                 operation: packed,
-                a,
-                b,
-                c,
+                a: first_operand,
+                b: second_operand,
+                c: third_operand,
             },
         ) => {
             let result = operation
@@ -816,18 +816,18 @@ pub fn structural_effect_leaf_observation(
             StructuralEffectObservation::PackedIntegerTernary {
                 operation: *packed,
                 destination: result.place,
-                a: a.clone(),
-                b: b.clone(),
-                c: c.clone(),
+                a: first_operand.clone(),
+                b: second_operand.clone(),
+                c: third_operand.clone(),
             }
         }
         (
             StructuralEffectAction::PackedFloatTernary,
             OperationKind::PackedFloatTernary {
                 operation: packed,
-                a,
-                b,
-                c,
+                a: first_operand,
+                b: second_operand,
+                c: third_operand,
             },
         ) => {
             let result = operation
@@ -837,9 +837,9 @@ pub fn structural_effect_leaf_observation(
             StructuralEffectObservation::PackedFloatTernary {
                 operation: *packed,
                 destination: result.place,
-                a: a.clone(),
-                b: b.clone(),
-                c: c.clone(),
+                a: first_operand.clone(),
+                b: second_operand.clone(),
+                c: third_operand.clone(),
             }
         }
         (

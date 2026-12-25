@@ -54,7 +54,7 @@ enum Unary {
 fn unary(family: Family, kind: Kind) -> Result<Unary, Error> {
     // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
     #[allow(clippy::wildcard_enum_match_arm)]
-    let op = match family {
+    let unary_op = match family {
         Family::PackedWidenI16x4ToI32x4
         | Family::PackedWidenI16x4ToI32x4Reg
         | Family::PackedWidenLowI16x8ToI32x4
@@ -75,57 +75,63 @@ fn unary(family: Family, kind: Kind) -> Result<Unary, Error> {
             _ => return Err(Error::EncodedFormMismatch),
         },
     };
-    Ok(op)
+    Ok(unary_op)
 }
 
-fn push_unary_instructions(op: Unary, src: u8, dst: u8, scratch: u8, ops: &mut Vec<Insn>) {
-    match op {
+fn push_unary_instructions(
+    unary_op: Unary,
+    source: u8,
+    destination: u8,
+    scratch: u8,
+    ops: &mut Vec<Insn>,
+) {
+    match unary_op {
         Unary::Widen => ops.push(Insn::Vpmovsxwd {
-            destination_xmm: dst,
-            source_xmm: src,
+            destination_xmm: destination,
+            source_xmm: source,
         }),
         Unary::WidenHigh => ops.extend([
             Insn::Vpunpckhqdq {
-                destination_xmm: dst,
-                left_xmm: src,
-                right_xmm: src,
+                destination_xmm: destination,
+                left_xmm: source,
+                right_xmm: source,
             },
             Insn::Vpmovsxwd {
-                destination_xmm: dst,
-                source_xmm: dst,
+                destination_xmm: destination,
+                source_xmm: destination,
             },
         ]),
         Unary::DuplicateBytes => ops.extend([
             Insn::Vpmovzxbw {
-                destination_xmm: dst,
-                source_xmm: src,
+                destination_xmm: destination,
+                source_xmm: source,
             },
             Insn::Vpunpcklwd {
-                destination_xmm: dst,
-                left_xmm: dst,
-                right_xmm: dst,
+                destination_xmm: destination,
+                left_xmm: destination,
+                right_xmm: destination,
             },
         ]),
         Unary::Narrow => ops.push(Insn::Vpackssdw {
-            destination_xmm: dst,
-            left_xmm: src,
-            right_xmm: src,
+            destination_xmm: destination,
+            left_xmm: source,
+            right_xmm: source,
         }),
         Unary::Round(0) => ops.push(Insn::VmovapsReg {
-            destination_xmm: dst,
-            source_xmm: src,
+            destination_xmm: destination,
+            source_xmm: source,
         }),
         Unary::Round(count) => {
             // Rounding adds the highest discarded bit to the signed quotient.
             // Biasing the input first would wrap at i32::MAX.
             let quotient = Insn::VpsradImm {
-                destination_xmm: dst,
-                source_xmm: src,
+                destination_xmm: destination,
+                source_xmm: source,
                 count,
             };
             let extract = Insn::VpslldImm {
                 destination_xmm: scratch,
-                source_xmm: src,
+                source_xmm: source,
                 count: 32 - count,
             };
             let bit = Insn::VpsrldImm {
@@ -134,11 +140,11 @@ fn push_unary_instructions(op: Unary, src: u8, dst: u8, scratch: u8, ops: &mut V
                 count: 31,
             };
             let sum = Insn::Vpaddd {
-                destination_xmm: dst,
-                left_xmm: dst,
+                destination_xmm: destination,
+                left_xmm: destination,
                 right_xmm: scratch,
             };
-            if dst == src {
+            if destination == source {
                 ops.extend([extract, bit, quotient, sum]);
             } else {
                 ops.extend([quotient, extract, bit, sum]);
@@ -147,32 +153,32 @@ fn push_unary_instructions(op: Unary, src: u8, dst: u8, scratch: u8, ops: &mut V
     }
 }
 
-fn unary_instruction_count(op: Unary) -> usize {
-    match op {
+fn unary_instruction_count(unary_op: Unary) -> usize {
+    match unary_op {
         Unary::Widen | Unary::Narrow | Unary::Round(0) => 1,
         Unary::WidenHigh | Unary::DuplicateBytes => 2,
         Unary::Round(_) => 4,
     }
 }
 
-fn instructions(op: Unary, src: u8, dst: u8, scratch: u8) -> Vec<Insn> {
-    let mut ops = Vec::with_capacity(unary_instruction_count(op));
-    push_unary_instructions(op, src, dst, scratch, &mut ops);
+fn instructions(unary_op: Unary, source: u8, destination: u8, scratch: u8) -> Vec<Insn> {
+    let mut ops = Vec::with_capacity(unary_instruction_count(unary_op));
+    push_unary_instructions(unary_op, source, destination, scratch, &mut ops);
     ops
 }
 
-fn pack(family: Family, dst: u8, left: u8, right: u8) -> Insn {
+fn pack(family: Family, destination: u8, left: u8, right: u8) -> Insn {
     // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
     #[allow(clippy::wildcard_enum_match_arm)]
     match family {
         Family::PackedPackI32x4PairToI16x8Saturating
         | Family::PackedPackI32x4PairToI16x8SaturatingReg => Insn::Vpackssdw {
-            destination_xmm: dst,
+            destination_xmm: destination,
             left_xmm: left,
             right_xmm: right,
         },
         _ => Insn::Vpackuswb {
-            destination_xmm: dst,
+            destination_xmm: destination,
             left_xmm: left,
             right_xmm: right,
         },
@@ -203,7 +209,7 @@ pub(super) fn memory(
             } else {
                 Family::PackedNarrowPairI16x8ToU8x16Saturating
             };
-            let [left, right, dst] =
+            let [left, right, destination] =
                 byte_loop_registers::<3>(physical, alternative, family, operands, 3)?;
             return Ok(mem_spec(
                 vec![
@@ -219,7 +225,7 @@ pub(super) fn memory(
                     },
                     pack(family, 0, 0, 1),
                     Insn::VmovdquStore {
-                        base: dst,
+                        base: destination,
                         disp: 0,
                         source_xmm: 0,
                     },
@@ -235,15 +241,16 @@ pub(super) fn memory(
         }
         _ => return Err(Error::EncodedFormMismatch),
     };
-    let [src, dst] = byte_loop_registers::<2>(physical, alternative, family, operands, 2)?;
-    let op = unary(family, kind)?;
+    let [source, destination] =
+        byte_loop_registers::<2>(physical, alternative, family, operands, 2)?;
+    let unary_op = unary(family, kind)?;
     // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
     #[allow(clippy::wildcard_enum_match_arm)]
     let (load, eff) = match kind {
         Kind::PackedWidenI16x4ToI32x4 => (
             Insn::VmovqLoad {
                 destination_xmm: 0,
-                base: src,
+                base: source,
                 disp: 0,
             },
             MemEff::PackedUnary8To16BytesV1 {
@@ -254,7 +261,7 @@ pub(super) fn memory(
         Kind::PackedWidenDupU8x4ToI16x8 => (
             Insn::VmovdLoad {
                 destination_xmm: 0,
-                base: src,
+                base: source,
                 disp: 0,
             },
             MemEff::PackedUnary4To16BytesV1 {
@@ -265,7 +272,7 @@ pub(super) fn memory(
         Kind::PackedNarrowI32x4ToI16x4Saturating => (
             Insn::VmovdquLoad {
                 destination_xmm: 0,
-                base: src,
+                base: source,
                 disp: 0,
             },
             MemEff::PackedUnary16To8BytesV1 {
@@ -276,7 +283,7 @@ pub(super) fn memory(
         _ => (
             Insn::VmovdquLoad {
                 destination_xmm: 0,
-                base: src,
+                base: source,
                 disp: 0,
             },
             MemEff::PackedUnary16To16BytesV1 {
@@ -285,18 +292,18 @@ pub(super) fn memory(
             },
         ),
     };
-    let mut ops = Vec::with_capacity(2 + unary_instruction_count(op));
+    let mut ops = Vec::with_capacity(2 + unary_instruction_count(unary_op));
     ops.push(load);
-    push_unary_instructions(op, 0, 0, 1, &mut ops);
-    ops.push(if matches!(op, Unary::Narrow) {
+    push_unary_instructions(unary_op, 0, 0, 1, &mut ops);
+    ops.push(if matches!(unary_op, Unary::Narrow) {
         Insn::VmovqStore {
-            base: dst,
+            base: destination,
             disp: 0,
             source_xmm: 0,
         }
     } else {
         Insn::VmovdquStore {
-            base: dst,
+            base: destination,
             disp: 0,
             source_xmm: 0,
         }
@@ -304,7 +311,7 @@ pub(super) fn memory(
     Ok(mem_spec(
         ops,
         operands,
-        if matches!(op, Unary::Round(_)) {
+        if matches!(unary_op, Unary::Round(_)) {
             &[MachineRegister::X86Xmm(0), MachineRegister::X86Xmm(1)]
         } else {
             &[MachineRegister::X86Xmm(0)]
@@ -313,17 +320,17 @@ pub(super) fn memory(
     ))
 }
 
-fn round_and_pack(left: u8, right: u8, dst: u8, count: u8) -> Vec<Insn> {
+fn round_and_pack(left: u8, right: u8, destination: u8, count: u8) -> Vec<Insn> {
     // At count >= 18 the first shift puts every lane in [-16384, 16383].
     // Packing is exact, and adding one in i16 cannot overflow. Dividing
     // the biased intermediate by two gives the original rounded quotient.
-    let scratch = u8::from(dst == 0);
+    let scratch = u8::from(destination == 0);
     let (first, second, packed_left, packed_right) = if left == right {
         (left, None, scratch, scratch)
     } else if scratch == left {
-        (left, Some(right), scratch, dst)
+        (left, Some(right), scratch, destination)
     } else {
-        (right, Some(left), dst, scratch)
+        (right, Some(left), destination, scratch)
     };
     // Read a source that aliases scratch before the first shift overwrites it.
     let mut ops = Vec::with_capacity(if second.is_some() { 6 } else { 5 });
@@ -334,14 +341,14 @@ fn round_and_pack(left: u8, right: u8, dst: u8, count: u8) -> Vec<Insn> {
     });
     if let Some(second) = second {
         ops.push(Insn::VpsradImm {
-            destination_xmm: dst,
+            destination_xmm: destination,
             source_xmm: second,
             count: count - 1,
         });
     }
     ops.extend([
         Insn::Vpackssdw {
-            destination_xmm: dst,
+            destination_xmm: destination,
             left_xmm: packed_left,
             right_xmm: packed_right,
         },
@@ -351,13 +358,13 @@ fn round_and_pack(left: u8, right: u8, dst: u8, count: u8) -> Vec<Insn> {
             right_xmm: scratch,
         },
         Insn::Vpsubw {
-            destination_xmm: dst,
-            left_xmm: dst,
+            destination_xmm: destination,
+            left_xmm: destination,
             right_xmm: scratch,
         },
         Insn::VpsrawImm {
-            destination_xmm: dst,
-            source_xmm: dst,
+            destination_xmm: destination,
+            source_xmm: destination,
             count: 1,
         },
     ]);
@@ -391,13 +398,13 @@ pub(super) fn register(
                 alternative,
                 Family::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg,
             )?;
-            let &[left, right, dst] = operands else {
+            let &[left, right, destination] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
             let ops = round_and_pack(
                 resolve_xmm(physical, left)?,
                 resolve_xmm(physical, right)?,
-                resolve_xmm(physical, dst)?,
+                resolve_xmm(physical, destination)?,
                 count,
             );
             let mut spec = pure_spec(ops, operands, 2);
@@ -412,13 +419,13 @@ pub(super) fn register(
                 Family::PackedNarrowPairI16x8ToU8x16SaturatingReg
             };
             check_alt(physical, alternative, family)?;
-            let &[l, r, d] = operands else {
+            let &[l, r, destination_id] = operands else {
                 return Err(Error::OperandCountMismatch);
             };
             return Ok(pure_spec(
                 vec![pack(
                     family,
-                    resolve_xmm(physical, d)?,
+                    resolve_xmm(physical, destination_id)?,
                     resolve_xmm(physical, l)?,
                     resolve_xmm(physical, r)?,
                 )],
@@ -429,29 +436,32 @@ pub(super) fn register(
         _ => return Err(Error::EncodedFormMismatch),
     };
     check_alt(physical, alternative, family)?;
-    let &[s, d] = operands else {
+    let &[source_id, destination_id] = operands else {
         return Err(Error::OperandCountMismatch);
     };
-    let (src, dst) = (resolve_xmm(physical, s)?, resolve_xmm(physical, d)?);
-    let op = unary(family, kind)?;
-    if matches!(op, Unary::Narrow) {
-        // Zero `dst` first and pack `(src, dst)` so the upper 64 bits are
+    let (source, destination) = (
+        resolve_xmm(physical, source_id)?,
+        resolve_xmm(physical, destination_id)?,
+    );
+    let unary_op = unary(family, kind)?;
+    if matches!(unary_op, Unary::Narrow) {
+        // Zero `destination` first and pack `(source, destination)` so the upper 64 bits are
         // deterministically zeroed rather than duplicating the low 4 lanes;
-        // `src` must not alias `dst` or `vpxor` would wipe the input.
-        if src == dst {
+        // `source` must not alias `destination` or `vpxor` would wipe the input.
+        if source == destination {
             return Err(Error::EncodedFormMismatch);
         }
         return Ok(pure_spec(
             vec![
                 Insn::Vpxor {
-                    destination_xmm: dst,
-                    left_xmm: src,
-                    right_xmm: src,
+                    destination_xmm: destination,
+                    left_xmm: source,
+                    right_xmm: source,
                 },
                 Insn::Vpackssdw {
-                    destination_xmm: dst,
-                    left_xmm: src,
-                    right_xmm: dst,
+                    destination_xmm: destination,
+                    left_xmm: source,
+                    right_xmm: destination,
                 },
             ],
             operands,
@@ -459,9 +469,13 @@ pub(super) fn register(
         ));
     }
     // Keep the result allocatable even across overlapping rounded live ranges.
-    let scratch = u8::from(dst == 0);
-    let mut spec = pure_spec(instructions(op, src, dst, scratch), operands, 1);
-    if matches!(op, Unary::Round(_)) {
+    let scratch = u8::from(destination == 0);
+    let mut spec = pure_spec(
+        instructions(unary_op, source, destination, scratch),
+        operands,
+        1,
+    );
+    if matches!(unary_op, Unary::Round(_)) {
         spec.clobbers = &[MachineRegister::X86Xmm(0), MachineRegister::X86Xmm(1)];
     }
     Ok(spec)
@@ -535,7 +549,7 @@ pub(super) fn unary_reg_spec(
     let &[src_id, dst_id] = operands else {
         return Err(Error::OperandCountMismatch);
     };
-    let (s, d) = (
+    let (source, destination) = (
         resolve_xmm(physical, src_id)?,
         resolve_xmm(physical, dst_id)?,
     );
@@ -543,117 +557,123 @@ pub(super) fn unary_reg_spec(
     #[allow(clippy::wildcard_enum_match_arm)]
     let insn = match kind {
         Kind::PackedAbsI16x8Reg => Insn::Vpabsw {
-            destination_xmm: d,
-            source_xmm: s,
+            destination_xmm: destination,
+            source_xmm: source,
         },
         Kind::PackedAbsI8x16Reg => Insn::Vpabsb {
-            destination_xmm: d,
-            source_xmm: s,
+            destination_xmm: destination,
+            source_xmm: source,
         },
         Kind::PackedAbsI32x4Reg => Insn::Vpabsd {
-            destination_xmm: d,
-            source_xmm: s,
+            destination_xmm: destination,
+            source_xmm: source,
         },
         Kind::PackedSqrtF32x4Reg => Insn::Vsqrtps {
-            destination_xmm: d,
-            source_xmm: s,
+            destination_xmm: destination,
+            source_xmm: source,
         },
         Kind::PackedSqrtF64x2Reg => Insn::Vsqrtpd {
-            destination_xmm: d,
-            source_xmm: s,
+            destination_xmm: destination,
+            source_xmm: source,
         },
         Kind::PackedConvertF16x4ToF32x4Reg => Insn::Vcvtph2ps {
-            destination_xmm: d,
-            source_xmm: s,
+            destination_xmm: destination,
+            source_xmm: source,
         },
         Kind::PackedConvertF32x4ToF16x4Reg => Insn::Vcvtps2ph {
-            destination_xmm: d,
-            source_xmm: s,
+            destination_xmm: destination,
+            source_xmm: source,
         },
         Kind::PackedConvertI32x4ToF32x4Reg => Insn::Vcvtdq2ps {
-            destination_xmm: d,
-            source_xmm: s,
+            destination_xmm: destination,
+            source_xmm: source,
         },
         Kind::PackedShiftRightArithmeticI16x8Reg { count } => Insn::VpsrawImm {
-            destination_xmm: d,
-            source_xmm: s,
+            destination_xmm: destination,
+            source_xmm: source,
             count,
         },
         Kind::PackedVexShiftLeftU32x4Reg { count } => Insn::VpslldImm {
-            destination_xmm: d,
-            source_xmm: s,
+            destination_xmm: destination,
+            source_xmm: source,
             count,
         },
         Kind::PackedVexShiftRightArithmeticI32x4Reg { count } => Insn::VpsradImm {
-            destination_xmm: d,
-            source_xmm: s,
+            destination_xmm: destination,
+            source_xmm: source,
             count,
         },
-        Kind::PackedShiftLeftU32x4Reg { count } => Insn::ShiftLeftDoublewords { xmm: d, count },
+        Kind::PackedShiftLeftU32x4Reg { count } => Insn::ShiftLeftDoublewords {
+            xmm: destination,
+            count,
+        },
         Kind::PackedShiftRightArithmeticI32x4Reg { count } => {
-            Insn::ShiftRightArithmeticDoublewords { xmm: d, count }
+            Insn::ShiftRightArithmeticDoublewords {
+                xmm: destination,
+                count,
+            }
         }
         Kind::PackedShiftRightLogicalU32x4Reg { count } => Insn::VpsrldImm {
-            destination_xmm: d,
-            source_xmm: s,
+            destination_xmm: destination,
+            source_xmm: source,
             count,
         },
         Kind::PackedShiftLeftI16x8Reg { count } => Insn::VpsllwImm {
-            destination_xmm: d,
-            source_xmm: s,
+            destination_xmm: destination,
+            source_xmm: source,
             count,
         },
         Kind::PackedShiftRightLogicalI16x8Reg { count } => Insn::VpsrlwImm {
-            destination_xmm: d,
-            source_xmm: s,
+            destination_xmm: destination,
+            source_xmm: source,
             count,
         },
         Kind::PackedShiftLeftU64x2Reg { count } => Insn::VpsllqImm {
-            destination_xmm: d,
-            source_xmm: s,
+            destination_xmm: destination,
+            source_xmm: source,
             count,
         },
         Kind::PackedShiftRightLogicalU64x2Reg { count } => Insn::VpsrlqImm {
-            destination_xmm: d,
-            source_xmm: s,
+            destination_xmm: destination,
+            source_xmm: source,
             count,
         },
         Kind::PackedShiftLeftBytesU8x16Reg { count } => Insn::VpslldqImm {
-            destination_xmm: d,
-            source_xmm: s,
+            destination_xmm: destination,
+            source_xmm: source,
             count,
         },
         Kind::PackedShiftRightBytesU8x16Reg { count } => Insn::VpsrldqImm {
-            destination_xmm: d,
-            source_xmm: s,
+            destination_xmm: destination,
+            source_xmm: source,
             count,
         },
         Kind::PackedShuffleU32x4Reg { control } => Insn::Vpshufd {
-            destination_xmm: d,
-            source_xmm: s,
+            destination_xmm: destination,
+            source_xmm: source,
             control,
         },
         Kind::PackedWidenU8x8ToI16x8Reg => Insn::Vpmovzxbw {
-            destination_xmm: d,
-            source_xmm: s,
+            destination_xmm: destination,
+            source_xmm: source,
         },
         _ => Insn::Vpackuswb {
-            destination_xmm: d,
-            left_xmm: s,
-            right_xmm: s,
+            destination_xmm: destination,
+            left_xmm: source,
+            right_xmm: source,
         },
     };
     // SSE immediate shifts overwrite their input. If allocation tied the
     // last use to the result, the shift is already in place.
-    let instructions = if s != d
+    let instructions = if source != destination
         && matches!(
             insn,
             Insn::ShiftLeftDoublewords { .. } | Insn::ShiftRightArithmeticDoublewords { .. }
         ) {
         vec![
             Insn::CopyPacked {
-                destination_xmm: d,
-                source_xmm: s,
+                destination_xmm: destination,
+                source_xmm: source,
             },
             insn,
         ]

@@ -45,8 +45,10 @@ fn unresolved_call_field(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BridgePlacementError;
 impl std::fmt::Display for BridgePlacementError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("native bridge does not contain its unresolved body call at the declared field")
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(
+            "native bridge does not contain its unresolved body call at the declared field",
+        )
     }
 }
 impl std::error::Error for BridgePlacementError {}

@@ -629,7 +629,7 @@ fn check_reach(
         if requirement != terminal_psi::RegisterTargetApplicability::Any
             && (selected_target
                 .zip(layout_target)
-                .is_some_and(|(a, b)| a != b)
+                .is_some_and(|(selected, layout)| selected != layout)
                 || !target.is_some_and(|target| requirement.accepts_target_name(target)))
         {
             return Err(TerminalInterpretError::UnsupportedSemanticVariant(

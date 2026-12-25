@@ -68,8 +68,11 @@ impl PlaceMentionIndex {
     }
 
     fn mentions_of(&self, place: PlaceId) -> &[(PlaceId, u32, u32)] {
-        let start = self.entries.partition_point(|&(p, _, _)| p < place);
-        let len = self.entries[start..].partition_point(|&(p, _, _)| p == place);
+        let start = self
+            .entries
+            .partition_point(|&(entry_place, _, _)| entry_place < place);
+        let len =
+            self.entries[start..].partition_point(|&(entry_place, _, _)| entry_place == place);
         &self.entries[start..start + len]
     }
 }
@@ -248,17 +251,17 @@ impl PlaceAliasingFacts {
             for row in &block.instructions {
                 match &row.kind {
                     Kind::PackedIntegerUnary {
-                        source: src,
+                        source: source_place,
                         result,
                         ..
                     }
                     | Kind::PackedFloatUnary {
-                        source: src,
+                        source: source_place,
                         result,
                         ..
                     } => {
                         has_packed_op = true;
-                        needs_memory_home.push(src.place);
+                        needs_memory_home.push(source_place.place);
                         pointer_backed.push((result.place, result.structural_type));
                         mark_result_if_restricted(result, &mut mutated, &mut other_mutated);
                     }
@@ -281,15 +284,23 @@ impl PlaceAliasingFacts {
                         mark_result_if_restricted(result, &mut mutated, &mut other_mutated);
                     }
                     Kind::PackedIntegerTernary {
-                        a, b, c, result, ..
+                        a: first_operand,
+                        b: second_operand,
+                        c: third_operand,
+                        result,
+                        ..
                     }
                     | Kind::PackedFloatTernary {
-                        a, b, c, result, ..
+                        a: first_operand,
+                        b: second_operand,
+                        c: third_operand,
+                        result,
+                        ..
                     } => {
                         has_packed_op = true;
-                        needs_memory_home.push(a.place);
-                        needs_memory_home.push(b.place);
-                        needs_memory_home.push(c.place);
+                        needs_memory_home.push(first_operand.place);
+                        needs_memory_home.push(second_operand.place);
+                        needs_memory_home.push(third_operand.place);
                         pointer_backed.push((result.place, result.structural_type));
                         mark_result_if_restricted(result, &mut mutated, &mut other_mutated);
                     }
@@ -319,7 +330,7 @@ impl PlaceAliasingFacts {
                     }
                     Kind::StructuralLeafCopy {
                         result,
-                        source: src,
+                        source: source_place,
                         byte_offset,
                         indices,
                         path,
@@ -328,11 +339,11 @@ impl PlaceAliasingFacts {
                         has_leaf_copy = true;
                         let whole = matches!(
                             path,
-                            operation_operands::structural_stores::StructuralCopyPath::Ordinary(p)
-                                if p.is_empty()
+                            operation_operands::structural_stores::StructuralCopyPath::Ordinary(copy_path)
+                                if copy_path.is_empty()
                         );
                         if !whole || *byte_offset != 0 || !indices.is_empty() {
-                            needs_memory_home.push(*src);
+                            needs_memory_home.push(*source_place);
                         }
                         pointer_backed.push((result.place, result.structural_type));
                         mark_result_if_restricted(result, &mut mutated, &mut other_mutated);
@@ -389,12 +400,12 @@ impl PlaceAliasingFacts {
                     }
                     Kind::ByteSequenceStore {
                         destination,
-                        source: src,
+                        source: source_place,
                         ..
                     } => {
                         mutated.push(*destination);
                         other_mutated.push(*destination);
-                        needs_memory_home.push(*src);
+                        needs_memory_home.push(*source_place);
                     }
                     Kind::EstablishPrimitiveLocal { result, .. } => {
                         mutated.push(result.place);
@@ -402,12 +413,12 @@ impl PlaceAliasingFacts {
                     }
                     Kind::StructuralByteSequenceFieldStore {
                         destination,
-                        source: src,
+                        source: source_place,
                         ..
                     } => {
                         mutated.push(destination.place);
                         other_mutated.push(destination.place);
-                        needs_memory_home.push(*src);
+                        needs_memory_home.push(*source_place);
                     }
                     Kind::StructuralByteViewFieldStore { destination, .. }
                     | Kind::StructuralByteSequenceFieldByteStore { destination, .. }
@@ -418,52 +429,53 @@ impl PlaceAliasingFacts {
                     }
                     Kind::EstablishReference {
                         result,
-                        source: src,
+                        source: source_place,
                         ..
                     } => {
                         mutated.push(result.place);
                         other_mutated.push(result.place);
-                        needs_memory_home.push(src.place);
+                        needs_memory_home.push(source_place.place);
                         if !is_shared_reference_type(result.structural_type) {
-                            mutated.push(src.place);
-                            other_mutated.push(src.place);
+                            mutated.push(source_place.place);
+                            other_mutated.push(source_place.place);
                         }
                     }
                     Kind::EstablishAccessReference {
                         result,
-                        source: src,
+                        source: source_place,
                         ..
                     }
                     | Kind::ElementViewFixedArray {
                         result,
-                        source: src,
+                        source: source_place,
                         ..
                     }
                     | Kind::UpgradeMutability {
                         result,
-                        source: src,
+                        source: source_place,
                         ..
                     }
                     | Kind::ByteSequenceSubslice {
                         result,
-                        source: src,
+                        source: source_place,
                         ..
                     }
                     | Kind::ElementViewSubslice {
                         result,
-                        source: src,
+                        source: source_place,
                         ..
                     }
                     | Kind::SplitActivationClaim {
                         result,
-                        source: src,
+                        source: source_place,
                         ..
                     }
                     | Kind::CoreResidentStore {
                         result,
                         value:
                             target_vocabulary::CoreResidentValueSource::Structural {
-                                source: src, ..
+                                source: source_place,
+                                ..
                             },
                         ..
                     }
@@ -471,19 +483,19 @@ impl PlaceAliasingFacts {
                         result,
                         address_source:
                             target_vocabulary::CoreResidentAddressSource::PinnedField {
-                                source: src,
+                                source: source_place,
                                 ..
                             }
                             | target_vocabulary::CoreResidentAddressSource::PlaceAddress {
-                                source: src,
+                                source: source_place,
                                 ..
                             },
                         ..
                     } => {
                         mutated.push(result.place);
                         other_mutated.push(result.place);
-                        mutated.push(src.place);
-                        other_mutated.push(src.place);
+                        mutated.push(source_place.place);
+                        other_mutated.push(source_place.place);
                     }
                     Kind::CoreResidentStore {
                         result,
@@ -507,15 +519,15 @@ impl PlaceAliasingFacts {
                     Kind::EstablishElementView {
                         result,
                         destination,
-                        source: src,
+                        source: source_place,
                         ..
                     } => {
                         mutated.push(result.place);
                         other_mutated.push(result.place);
                         mutated.push(*destination);
                         other_mutated.push(*destination);
-                        mutated.push(src.place);
-                        other_mutated.push(src.place);
+                        mutated.push(source_place.place);
+                        other_mutated.push(source_place.place);
                     }
                     Kind::BorrowAt { result, .. }
                     | Kind::EstablishActivationClaim { result, .. }
@@ -546,16 +558,31 @@ impl PlaceAliasingFacts {
                             other_mutated.push(place);
                         }
                     }
-                    Kind::ReleaseActivationClaim { source: src, .. } => {
-                        mutated.push(src.place);
-                        other_mutated.push(src.place);
+                    Kind::ReleaseActivationClaim {
+                        source: source_place,
+                        ..
+                    } => {
+                        mutated.push(source_place.place);
+                        other_mutated.push(source_place.place);
                     }
-                    Kind::ReleaseReference { source: src, .. }
-                    | Kind::ObserveStorageLocation { source: src, .. }
-                    | Kind::GlobalDescriptorTable { source: src, .. }
-                    | Kind::FxState { source: src, .. } => {
-                        mutated.push(*src);
-                        other_mutated.push(*src);
+                    Kind::ReleaseReference {
+                        source: source_place,
+                        ..
+                    }
+                    | Kind::ObserveStorageLocation {
+                        source: source_place,
+                        ..
+                    }
+                    | Kind::GlobalDescriptorTable {
+                        source: source_place,
+                        ..
+                    }
+                    | Kind::FxState {
+                        source: source_place,
+                        ..
+                    } => {
+                        mutated.push(*source_place);
+                        other_mutated.push(*source_place);
                     }
                     Kind::DecomposeStructuralValue { subject } => {
                         mutated.push(subject.place);
@@ -588,9 +615,9 @@ impl PlaceAliasingFacts {
                     Kind::StaticInterrupt { token, result, .. } => {
                         mutated.push(token.place);
                         other_mutated.push(token.place);
-                        if let Some(res) = result {
-                            mutated.push(res.place);
-                            other_mutated.push(res.place);
+                        if let Some(result_place) = result {
+                            mutated.push(result_place.place);
+                            other_mutated.push(result_place.place);
                         }
                     }
                     Kind::AccessLifecycle {
@@ -643,9 +670,9 @@ impl PlaceAliasingFacts {
                     } => {
                         mutated.push(location.place);
                         other_mutated.push(location.place);
-                        if let Some((res, _)) = outcome {
-                            mutated.push(res.place);
-                            other_mutated.push(res.place);
+                        if let Some((result_place, _)) = outcome {
+                            mutated.push(result_place.place);
+                            other_mutated.push(result_place.place);
                         }
                     }
                     Kind::Call(call) => {
@@ -679,17 +706,25 @@ impl PlaceAliasingFacts {
                             needs_memory_home.push(arg.place);
                         }
                     }
-                    Kind::PrimitiveScalarRead { source: src, .. } => {
+                    Kind::PrimitiveScalarRead {
+                        source: source_place,
+                        ..
+                    } => {
                         let fragment_ok = direct_fragment_scalar_read_geometry(source, row)
                             .is_some_and(|(place, offset, size)| {
-                                place == *src && size > 0 && offset / 8 == (offset + size - 1) / 8
+                                place == *source_place
+                                    && size > 0
+                                    && offset / 8 == (offset + size - 1) / 8
                             });
                         if !fragment_ok {
-                            needs_memory_home.push(*src);
+                            needs_memory_home.push(*source_place);
                         }
                     }
-                    Kind::StructuralCaseMembership { source: src, .. } => {
-                        needs_memory_home.push(*src);
+                    Kind::StructuralCaseMembership {
+                        source: source_place,
+                        ..
+                    } => {
+                        needs_memory_home.push(*source_place);
                     }
                     Kind::StructuralByteSequenceFieldRead { source: arg, .. }
                     | Kind::StructuralByteSequenceFieldLength { source: arg, .. }
@@ -948,8 +983,8 @@ impl PlaceAliasingFacts {
             let mut counts = vec![0u32; block_count];
             for block in &source.blocks {
                 let mut bump = |target: semantic_vocabulary::BlockId| {
-                    if let Some(pos) = source.block_index(target) {
-                        counts[pos] = counts[pos].saturating_add(1);
+                    if let Some(block_index) = source.block_index(target) {
+                        counts[block_index] = counts[block_index].saturating_add(1);
                     }
                 };
                 match &block.terminator {
@@ -986,13 +1021,14 @@ impl PlaceAliasingFacts {
             let block_count = source.blocks.len();
 
             let has_sole_store = |dest: PlaceId| -> bool {
-                let idx = stored_places.partition_point(|&place| place < dest);
-                stored_places.get(idx) == Some(&dest) && stored_places.get(idx + 1) != Some(&dest)
+                let entry_index = stored_places.partition_point(|&place| place < dest);
+                stored_places.get(entry_index) == Some(&dest)
+                    && stored_places.get(entry_index + 1) != Some(&dest)
             };
             let mut visited_stamp: Vec<u32> = Vec::new();
             let mut walk_stamp: u32 = 0;
             for (start_block, block) in source.blocks.iter().enumerate() {
-                for (i, row) in block.instructions.iter().enumerate() {
+                for (inst_index, row) in block.instructions.iter().enumerate() {
                     #[allow(
                         clippy::wildcard_enum_match_arm,
                         reason = "subset dispatch over full 110+ variant LegalizedScalarInstructionKind catalog"
@@ -1021,7 +1057,7 @@ impl PlaceAliasingFacts {
                     let mut found_deferred = None;
                     let mut found_full_overwrite = false;
                     let mut cur_block = start_block;
-                    let mut start_idx = i + 1;
+                    let mut start_idx = inst_index + 1;
                     let mut crossed_jump = false;
                     'walk: loop {
                         for later in &source.blocks[cur_block].instructions[start_idx..] {
@@ -1061,7 +1097,7 @@ impl PlaceAliasingFacts {
                                             && pointer_backed
                                                 .binary_search_by_key(value, |(place, _)| *place)
                                                 .ok()
-                                                .map(|idx| pointer_backed[idx].1)
+                                                .map(|entry_index| pointer_backed[entry_index].1)
                                                 .and_then(|src_ty| {
                                                     source.geometry().shape(src_ty).ok()
                                                 })
@@ -1119,12 +1155,12 @@ impl PlaceAliasingFacts {
                         cur_block = next_block;
                         start_idx = 0;
                     }
-                    if let Some((store_op, src)) = found_deferred {
+                    if let Some((store_op, source_place)) = found_deferred {
                         deferred_locals.push(DeferredLocalAlias {
                             dest,
                             establish_op: row.operation,
                             store_op,
-                            source: src,
+                            source: source_place,
                         });
                     } else if found_full_overwrite {
                         overwritten_before_read.push((row.operation, dest));
@@ -1446,14 +1482,16 @@ impl PlaceAliasingFacts {
                                     destination, value, ..
                                 } = &check_row.kind
                                     && *value == current_place
-                                    && let Ok(idx) = deferred_locals
-                                        .binary_search_by_key(&destination.place(), |e| e.dest)
-                                    && deferred_locals[idx].store_op == check_row.operation
-                                    && deferred_locals[idx].source == current_place
+                                    && let Ok(entry_index) = deferred_locals
+                                        .binary_search_by_key(&destination.place(), |entry| {
+                                            entry.dest
+                                        })
+                                    && deferred_locals[entry_index].store_op == check_row.operation
+                                    && deferred_locals[entry_index].source == current_place
                                 {
                                     next_hop = Some((
-                                        deferred_locals[idx].establish_op,
-                                        deferred_locals[idx].store_op,
+                                        deferred_locals[entry_index].establish_op,
+                                        deferred_locals[entry_index].store_op,
                                         destination.place(),
                                     ));
                                 } else {
@@ -1643,25 +1681,33 @@ impl PlaceAliasingFacts {
         }
     }
 
-    pub(crate) fn is_direct_indirect_return_record(&self, op: OperationId, place: PlaceId) -> bool {
+    pub(crate) fn is_direct_indirect_return_record(
+        &self,
+        operation: OperationId,
+        place: PlaceId,
+    ) -> bool {
         self.direct_indirect_return_records
-            .binary_search(&(op, place))
+            .binary_search(&(operation, place))
             .is_ok()
     }
 
     pub(crate) fn is_same_block_unmutated_leaf_copy(
         &self,
-        op: OperationId,
+        operation: OperationId,
         place: PlaceId,
     ) -> bool {
         self.same_block_unmutated_leaf_copies
-            .binary_search(&(op, place))
+            .binary_search(&(operation, place))
             .is_ok()
     }
 
-    pub(crate) fn is_overwritten_before_read(&self, op: OperationId, place: PlaceId) -> bool {
+    pub(crate) fn is_overwritten_before_read(
+        &self,
+        operation: OperationId,
+        place: PlaceId,
+    ) -> bool {
         self.overwritten_before_read
-            .binary_search(&(op, place))
+            .binary_search(&(operation, place))
             .is_ok()
     }
 
@@ -1768,37 +1814,46 @@ impl PlaceAliasingFacts {
         self.deferred_locals
             .binary_search_by_key(&dest, |entry| entry.dest)
             .ok()
-            .map(|idx| {
-                let entry = self.deferred_locals[idx];
+            .map(|entry_index| {
+                let entry = self.deferred_locals[entry_index];
                 (entry.establish_op, entry.store_op, entry.source)
             })
     }
 
-    pub(crate) fn is_deferred_establish(&self, op: OperationId, place: PlaceId) -> bool {
+    pub(crate) fn is_deferred_establish(&self, operation: OperationId, place: PlaceId) -> bool {
         self.deferred_locals
             .binary_search_by_key(&place, |entry| entry.dest)
-            .is_ok_and(|idx| self.deferred_locals[idx].establish_op == op)
+            .is_ok_and(|entry_index| self.deferred_locals[entry_index].establish_op == operation)
     }
 
-    pub(crate) fn is_deferred_store(&self, op: OperationId, dest: PlaceId, src: PlaceId) -> bool {
+    pub(crate) fn is_deferred_store(
+        &self,
+        operation: OperationId,
+        dest: PlaceId,
+        source_place: PlaceId,
+    ) -> bool {
         self.deferred_locals
             .binary_search_by_key(&dest, |entry| entry.dest)
-            .is_ok_and(|idx| {
-                let entry = self.deferred_locals[idx];
-                entry.store_op == op && entry.source == src
+            .is_ok_and(|entry_index| {
+                let entry = self.deferred_locals[entry_index];
+                entry.store_op == operation && entry.source == source_place
             })
     }
 
-    pub(crate) fn is_direct_zero_store_establish(&self, op: OperationId, place: PlaceId) -> bool {
+    pub(crate) fn is_direct_zero_store_establish(
+        &self,
+        operation: OperationId,
+        place: PlaceId,
+    ) -> bool {
         self.direct_zero_stores
             .binary_search_by_key(&place, |entry| entry.zeroed_place)
-            .is_ok_and(|idx| self.direct_zero_stores[idx].establish_op == op)
+            .is_ok_and(|entry_index| self.direct_zero_stores[entry_index].establish_op == operation)
     }
 
     pub(crate) fn is_direct_zero_store(&self, store_op: OperationId, value: PlaceId) -> bool {
         self.direct_zero_stores
             .binary_search_by_key(&value, |entry| entry.zeroed_place)
-            .is_ok_and(|idx| self.direct_zero_stores[idx].store_op == store_op)
+            .is_ok_and(|entry_index| self.direct_zero_stores[entry_index].store_op == store_op)
     }
 
     /// True when a 4-, 8-, or 16-byte packed result flows exclusively through
@@ -2296,14 +2351,22 @@ fn for_each_instruction_place(
             true
         }
         Kind::PackedIntegerTernary {
-            a, b, c, result, ..
+            a: first_operand,
+            b: second_operand,
+            c: third_operand,
+            result,
+            ..
         }
         | Kind::PackedFloatTernary {
-            a, b, c, result, ..
+            a: first_operand,
+            b: second_operand,
+            c: third_operand,
+            result,
+            ..
         } => {
-            visit(a.place);
-            visit(b.place);
-            visit(c.place);
+            visit(first_operand.place);
+            visit(second_operand.place);
+            visit(third_operand.place);
             visit(result.place);
             true
         }
@@ -2812,11 +2875,24 @@ fn instruction_is_disjoint_from_place(row: &LegalizedScalarInstruction, target: 
             ..
         } => left.place != target && right.place != target && result.place != target,
         Kind::PackedIntegerTernary {
-            a, b, c, result, ..
+            a: first_operand,
+            b: second_operand,
+            c: third_operand,
+            result,
+            ..
         }
         | Kind::PackedFloatTernary {
-            a, b, c, result, ..
-        } => a.place != target && b.place != target && c.place != target && result.place != target,
+            a: first_operand,
+            b: second_operand,
+            c: third_operand,
+            result,
+            ..
+        } => {
+            first_operand.place != target
+                && second_operand.place != target
+                && third_operand.place != target
+                && result.place != target
+        }
         Kind::EstablishRecord { result, fields, .. }
         | Kind::EstablishCase { result, fields, .. } => {
             result.place != target

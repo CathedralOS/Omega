@@ -16,9 +16,9 @@ fn find_carrier_by_type_identity(
     type_identity: TerminalIdentityIndex,
 ) -> Option<&TerminalMathematicalCarrier> {
     if sorted {
-        let pos = carriers.partition_point(|row| row.type_identity < type_identity);
+        let carrier_index = carriers.partition_point(|row| row.type_identity < type_identity);
         carriers
-            .get(pos)
+            .get(carrier_index)
             .filter(|row| row.type_identity == type_identity)
     } else {
         carriers

@@ -324,10 +324,10 @@ fn collect_wasi_private_filesystem<'a>(
                 format!("cannot open declared file `{relative}`: {error}").into(),
             )
         })?;
-        let mut buf = Vec::new();
+        let mut buffer = Vec::new();
         let read = (&mut file)
             .take(TEST_FILE_CAPTURE_BYTES.saturating_add(1) as u64)
-            .read_to_end(&mut buf)
+            .read_to_end(&mut buffer)
             .map_err(|error| {
                 EngineError::Incomplete(
                     format!("cannot read declared file `{relative}`: {error}").into(),
@@ -341,7 +341,7 @@ fn collect_wasi_private_filesystem<'a>(
                 .into(),
             ));
         }
-        observed.push(Some(buf));
+        observed.push(Some(buffer));
     }
     Ok(observed)
 }
@@ -544,8 +544,8 @@ fn skip_limits(bytes: &[u8]) -> Option<(u8, &[u8])> {
 }
 
 fn read_leb_u32(bytes: &[u8]) -> Option<(u32, &[u8])> {
-    let (val, rest) = read_leb_u64(bytes)?;
-    u32::try_from(val).ok().map(|v| (v, rest))
+    let (value, rest) = read_leb_u64(bytes)?;
+    u32::try_from(value).ok().map(|narrow| (narrow, rest))
 }
 
 fn read_leb_u64(mut bytes: &[u8]) -> Option<(u64, &[u8])> {

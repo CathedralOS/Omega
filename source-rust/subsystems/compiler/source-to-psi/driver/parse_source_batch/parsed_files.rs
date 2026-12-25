@@ -307,7 +307,10 @@ impl SourceSyntax {
     ) -> Result<Vec<(SourceId, SourceItems)>, Vec<Diagnostic>> {
         // Strictly increasing source IDs are unique. Only out-of-order batches
         // need a bit per admitted file, indexed after checking the source ID.
-        let mut seen = if self.files.is_sorted_by(|a, b| a.id.0 < b.id.0) {
+        let mut seen = if self
+            .files
+            .is_sorted_by(|left, right| left.id.0 < right.id.0)
+        {
             Vec::new()
         } else {
             vec![0u64; files.len().div_ceil(64)]
@@ -606,11 +609,11 @@ pub struct SourceImportTarget {
 }
 
 impl std::fmt::Display for SourceImportTarget {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if let Some(root) = &self.root {
-            write!(f, "{{{root}}}/")?;
+            write!(formatter, "{{{root}}}/")?;
         }
-        write!(f, "{} as {}", self.path, self.alias)
+        write!(formatter, "{} as {}", self.path, self.alias)
     }
 }
 

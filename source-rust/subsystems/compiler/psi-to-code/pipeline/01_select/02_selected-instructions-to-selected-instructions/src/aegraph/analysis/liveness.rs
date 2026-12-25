@@ -32,11 +32,11 @@ impl FunctionImplicitLiveness {
         let dense_ids = blocks
             .iter()
             .enumerate()
-            .all(|(idx, block)| block.id.0 as usize == idx);
+            .all(|(block_index, block)| block.id.0 as usize == block_index);
         let block_index_by_id = (!dense_ids).then(|| {
             let mut map = StampMap::with_capacity(block_count);
-            for (idx, block) in blocks.iter().enumerate() {
-                map.insert(block.id.0, idx);
+            for (block_index, block) in blocks.iter().enumerate() {
+                map.insert(block.id.0, block_index);
             }
             map
         });
@@ -47,11 +47,11 @@ impl FunctionImplicitLiveness {
         let mut kill_overflow: Vec<Vec<RegisterUnitId>> = Vec::new();
         let mut any_live_in = false;
 
-        for (idx, block) in blocks.iter().enumerate() {
+        for (block_index, block) in blocks.iter().enumerate() {
             let mut use_mask = 0u128;
             let mut kill_mask = 0u128;
-            let mut use_ov: Vec<RegisterUnitId> = Vec::new();
-            let mut kill_ov: Vec<RegisterUnitId> = Vec::new();
+            let mut use_overflow: Vec<RegisterUnitId> = Vec::new();
+            let mut kill_overflow_units: Vec<RegisterUnitId> = Vec::new();
 
             for inst in block
                 .instructions
@@ -64,35 +64,36 @@ impl FunctionImplicitLiveness {
                         if (kill_mask & bit) == 0 {
                             use_mask |= bit;
                         }
-                    } else if !kill_ov.contains(&unit) && !use_ov.contains(&unit) {
-                        use_ov.push(unit);
+                    } else if !kill_overflow_units.contains(&unit) && !use_overflow.contains(&unit)
+                    {
+                        use_overflow.push(unit);
                     }
                 }
                 for &unit in inst.implicit_defs.iter().chain(inst.clobbers.iter()) {
                     if unit.0 < 128 {
                         kill_mask |= 1u128 << unit.0;
-                    } else if !kill_ov.contains(&unit) {
-                        kill_ov.push(unit);
+                    } else if !kill_overflow_units.contains(&unit) {
+                        kill_overflow_units.push(unit);
                     }
                 }
             }
 
-            live_in_masks[idx] = use_mask;
-            kill_masks[idx] = kill_mask;
-            if use_mask != 0 || !use_ov.is_empty() {
+            live_in_masks[block_index] = use_mask;
+            kill_masks[block_index] = kill_mask;
+            if use_mask != 0 || !use_overflow.is_empty() {
                 any_live_in = true;
             }
-            if !use_ov.is_empty() {
+            if !use_overflow.is_empty() {
                 if live_in_overflow.is_empty() {
                     live_in_overflow.resize_with(block_count, Vec::new);
                 }
-                live_in_overflow[idx] = use_ov;
+                live_in_overflow[block_index] = use_overflow;
             }
-            if !kill_ov.is_empty() {
+            if !kill_overflow_units.is_empty() {
                 if kill_overflow.is_empty() {
                     kill_overflow.resize_with(block_count, Vec::new);
                 }
-                kill_overflow[idx] = kill_ov;
+                kill_overflow[block_index] = kill_overflow_units;
             }
         }
 
@@ -101,88 +102,91 @@ impl FunctionImplicitLiveness {
             let mut pred_offsets = vec![0usize; block_count + 1];
             for block in blocks {
                 for succ in terminator_successors(&block.terminator) {
-                    let succ_idx = match &block_index_by_id {
+                    let successor_index = match &block_index_by_id {
                         Some(map) => map.get(succ.block.0).copied(),
                         None => {
                             let raw = succ.block.0 as usize;
                             (raw < block_count).then_some(raw)
                         }
                     };
-                    if let Some(succ_idx) = succ_idx {
-                        pred_offsets[succ_idx + 1] += 1;
+                    if let Some(successor_index) = successor_index {
+                        pred_offsets[successor_index + 1] += 1;
                     }
                 }
             }
-            for idx in 0..block_count {
-                pred_offsets[idx + 1] += pred_offsets[idx];
+            for block_index in 0..block_count {
+                pred_offsets[block_index + 1] += pred_offsets[block_index];
             }
             let total_edges = pred_offsets[block_count];
             let mut pred_targets = vec![0usize; total_edges];
             let mut write_cursors = pred_offsets[..block_count].to_vec();
-            for (pred_idx, block) in blocks.iter().enumerate() {
+            for (predecessor_index, block) in blocks.iter().enumerate() {
                 for succ in terminator_successors(&block.terminator) {
-                    let succ_idx = match &block_index_by_id {
+                    let successor_index = match &block_index_by_id {
                         Some(map) => map.get(succ.block.0).copied(),
                         None => {
                             let raw = succ.block.0 as usize;
                             (raw < block_count).then_some(raw)
                         }
                     };
-                    if let Some(succ_idx) = succ_idx {
-                        let slot = write_cursors[succ_idx];
-                        write_cursors[succ_idx] = slot + 1;
-                        pred_targets[slot] = pred_idx;
+                    if let Some(successor_index) = successor_index {
+                        let slot = write_cursors[successor_index];
+                        write_cursors[successor_index] = slot + 1;
+                        pred_targets[slot] = predecessor_index;
                     }
                 }
             }
 
             let mut worklist: Vec<usize> = (0..block_count)
-                .filter(|&idx| {
-                    live_in_masks[idx] != 0
+                .filter(|&block_index| {
+                    live_in_masks[block_index] != 0
                         || live_in_overflow
-                            .get(idx)
+                            .get(block_index)
                             .is_some_and(|units| !units.is_empty())
                 })
                 .collect();
             let mut in_worklist = vec![false; block_count];
-            for &idx in &worklist {
-                in_worklist[idx] = true;
+            for &block_index in &worklist {
+                in_worklist[block_index] = true;
             }
 
-            while let Some(succ_idx) = worklist.pop() {
-                in_worklist[succ_idx] = false;
-                let succ_mask = live_in_masks[succ_idx];
+            while let Some(successor_index) = worklist.pop() {
+                in_worklist[successor_index] = false;
+                let succ_mask = live_in_masks[successor_index];
                 let has_succ_ov = live_in_overflow
-                    .get(succ_idx)
+                    .get(successor_index)
                     .is_some_and(|units| !units.is_empty());
 
-                let pred_range = pred_offsets[succ_idx]..pred_offsets[succ_idx + 1];
-                for &pred_idx in &pred_targets[pred_range] {
+                let pred_range = pred_offsets[successor_index]..pred_offsets[successor_index + 1];
+                for &predecessor_index in &pred_targets[pred_range] {
                     let mut changed = false;
-                    let propagated_mask = succ_mask & !kill_masks[pred_idx];
-                    if (live_in_masks[pred_idx] | propagated_mask) != live_in_masks[pred_idx] {
-                        live_in_masks[pred_idx] |= propagated_mask;
+                    let propagated_mask = succ_mask & !kill_masks[predecessor_index];
+                    if (live_in_masks[predecessor_index] | propagated_mask)
+                        != live_in_masks[predecessor_index]
+                    {
+                        live_in_masks[predecessor_index] |= propagated_mask;
                         changed = true;
                     }
                     if has_succ_ov {
                         if live_in_overflow.is_empty() {
                             live_in_overflow.resize_with(block_count, Vec::new);
                         }
-                        // Snapshot successor overflow units before mutating `pred_idx`.
-                        let succ_units: Vec<RegisterUnitId> = live_in_overflow[succ_idx].clone();
+                        // Snapshot successor overflow units before mutating `predecessor_index`.
+                        let succ_units: Vec<RegisterUnitId> =
+                            live_in_overflow[successor_index].clone();
                         for unit in succ_units {
                             let killed = kill_overflow
-                                .get(pred_idx)
+                                .get(predecessor_index)
                                 .is_some_and(|killed| killed.contains(&unit));
-                            if !killed && !live_in_overflow[pred_idx].contains(&unit) {
-                                live_in_overflow[pred_idx].push(unit);
+                            if !killed && !live_in_overflow[predecessor_index].contains(&unit) {
+                                live_in_overflow[predecessor_index].push(unit);
                                 changed = true;
                             }
                         }
                     }
-                    if changed && !in_worklist[pred_idx] {
-                        in_worklist[pred_idx] = true;
-                        worklist.push(pred_idx);
+                    if changed && !in_worklist[predecessor_index] {
+                        in_worklist[predecessor_index] = true;
+                        worklist.push(predecessor_index);
                     }
                 }
             }
@@ -204,16 +208,16 @@ impl FunctionImplicitLiveness {
         let mut mask = 0u128;
         let block_count = self.live_in_masks.len();
         for succ in terminator_successors(&block.terminator) {
-            let succ_idx = match &self.block_index_by_id {
+            let successor_index = match &self.block_index_by_id {
                 Some(map) => map.get(succ.block.0).copied(),
                 None => {
                     let raw = succ.block.0 as usize;
                     (raw < block_count).then_some(raw)
                 }
             };
-            if let Some(succ_idx) = succ_idx {
-                mask |= self.live_in_masks[succ_idx];
-                if let Some(units) = self.live_in_overflow.get(succ_idx) {
+            if let Some(successor_index) = successor_index {
+                mask |= self.live_in_masks[successor_index];
+                if let Some(units) = self.live_in_overflow.get(successor_index) {
                     for &unit in units {
                         if !out_overflow.contains(&unit) {
                             out_overflow.push(unit);
@@ -331,9 +335,9 @@ impl LiveImplicitUnits {
             self.overflow_units.resize(cursor, RegisterUnitId(0));
             let mut write_cursors = self.overflow_offsets[..instruction_count].to_vec();
             for (instruction_index, unit) in raw_overflow {
-                let dst = write_cursors[instruction_index];
-                self.overflow_units[dst] = unit;
-                write_cursors[instruction_index] = dst + 1;
+                let destination = write_cursors[instruction_index];
+                self.overflow_units[destination] = unit;
+                write_cursors[instruction_index] = destination + 1;
             }
         }
     }
@@ -366,9 +370,9 @@ impl LiveImplicitUnits {
             out.push(RegisterUnitId(bit));
         }
         if !self.overflow_offsets.is_empty() {
-            let ov_start = self.overflow_offsets[start];
-            let ov_end = self.overflow_offsets[end];
-            for &unit in &self.overflow_units[ov_start..ov_end] {
+            let overflow_start = self.overflow_offsets[start];
+            let overflow_end = self.overflow_offsets[end];
+            for &unit in &self.overflow_units[overflow_start..overflow_end] {
                 if !out.contains(&unit) {
                     out.push(unit);
                 }
@@ -423,7 +427,7 @@ pub(in crate::aegraph) fn row_safe_for_live_units(
     !row.clobbers
         .iter()
         .chain(row.implicit_defs.iter())
-        .any(|u| live_units.contains(u))
+        .any(|unit| live_units.contains(unit))
 }
 
 #[cfg(test)]

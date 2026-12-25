@@ -80,13 +80,13 @@ impl ClosedSynchronization {
             if descriptors.is_empty() {
                 false
             } else {
-                let mut ids: Vec<_> = module.machines.iter().map(|m| m.id).collect();
+                let mut ids: Vec<_> = module.machines.iter().map(|machine| machine.id).collect();
                 if !ids.is_sorted() {
                     ids.sort_unstable();
                 }
                 descriptors
                     .iter()
-                    .all(|d| ids.binary_search(&d.machine).is_ok())
+                    .all(|descriptor| ids.binary_search(&descriptor.machine).is_ok())
             }
         };
 
@@ -481,15 +481,16 @@ impl BoundaryProviderIndex {
                 .interfaces
                 .installed_interrupt_registrations
                 .iter()
-                .any(|r| {
-                    r.registrar_boundary == boundary.id
-                        && selected_checked_provider_body(module, boundary) == Some(r.machine)
-                        && module
-                            .boundary_machine(r.installer)
-                            .is_some_and(|installer| {
+                .any(|registration| {
+                    registration.registrar_boundary == boundary.id
+                        && selected_checked_provider_body(module, boundary)
+                            == Some(registration.machine)
+                        && module.boundary_machine(registration.installer).is_some_and(
+                            |installer| {
                                 installer.published_synchronous_entries
                                     == boundary.published_synchronous_entries
-                            })
+                            },
+                        )
                 })
         {
             return true;
@@ -679,7 +680,9 @@ impl crate::ClosedTerminalModule {
             if let SynchronizationRow::ProcessExit(id) = row {
                 let sep = if exits.is_empty() { " exits=" } else { "," };
                 // Zero cannot be a requirement. Keep invalid sites visible.
-                let requirement = row.exit_requirement(self.module()).map_or(0, |r| r.get());
+                let requirement = row
+                    .exit_requirement(self.module())
+                    .map_or(0, |exit_requirement| exit_requirement.get());
                 write!(exits, "{sep}{}:{requirement}", id.get()).unwrap();
             }
             computed |= row == SynchronizationRow::CatalogCall;
@@ -697,8 +700,8 @@ impl crate::ClosedTerminalModule {
         line.push_str(&exits);
         if computed {
             let mut sep = " catalog=";
-            for d in &self.module().execution.callables.descriptors {
-                write!(line, "{sep}{}", d.machine.get()).unwrap();
+            for descriptor in &self.module().execution.callables.descriptors {
+                write!(line, "{sep}{}", descriptor.machine.get()).unwrap();
                 sep = ",";
             }
         }
@@ -713,29 +716,36 @@ impl crate::ClosedTerminalModule {
     pub fn synchronization_control(&self) -> String {
         use std::fmt::Write as _;
         let mut out = String::from("psi control-v1 ");
-        for (i, m) in self.module().machines.iter().enumerate() {
-            if i != 0 {
+        for (machine_index, machine) in self.module().machines.iter().enumerate() {
+            if machine_index != 0 {
                 out.push(';');
             }
-            write!(out, "{}:{}:", m.id.get(), m.entry.get()).unwrap();
-            if m.published_may_suspend || m.declared_must_block || m.declared_must_suspend {
+            write!(out, "{}:{}:", machine.id.get(), machine.entry.get()).unwrap();
+            if machine.published_may_suspend
+                || machine.declared_must_block
+                || machine.declared_must_suspend
+            {
                 out.push('?');
             } else {
-                out.push(if m.published_may_block { '1' } else { '0' });
+                out.push(if machine.published_may_block {
+                    '1'
+                } else {
+                    '0'
+                });
             }
-            for block in &m.blocks {
+            for block in &machine.blocks {
                 write!(out, "/{}", block.id.get()).unwrap();
-                for op in &block.operations {
+                for instruction in &block.operations {
                     out.push(',');
-                    if op.suspension_crossing.is_some() {
+                    if instruction.suspension_crossing.is_some() {
                         out.push('?');
-                    } else if let Some(call) = op.module_invocation() {
+                    } else if let Some(call) = instruction.module_invocation() {
                         // Crash buckets contain predicates, not executable
                         // handlers. A failed call is a terminal error. The
                         // successful edge still names this exact callee.
                         write!(out, "c:{}", call.callee.get()).unwrap();
                     } else {
-                        match operation(&op.kind) {
+                        match operation(&instruction.kind) {
                             SynchronizationRow::Other(0) => out.push('l'),
                             SynchronizationRow::BoundaryCall(id) => {
                                 write!(out, "b:{}", id.get()).unwrap()
@@ -769,7 +779,7 @@ fn control_terminator(out: &mut String, block: &terminal_psi::Block) {
     use terminal_psi::TerminalAffineCleanupAction as Cleanup;
     if block.assembly_exit.is_some()
         || block.terminator.cleanup_rosters().any(|(_, actions)| {
-            actions.iter().any(|a| match a {
+            actions.iter().any(|action| match action {
                 Cleanup::InvokeOwned(_) => true,
                 Cleanup::RetireHome(_) | Cleanup::DiscardRoot(_) | Cleanup::DiscardResidual(_) => {
                     false
@@ -1028,11 +1038,12 @@ fn local_provider_choice(
             .interfaces
             .installed_interrupt_registrations
             .iter()
-            .any(|r| {
-                r.registrar_boundary == id
-                    && selected_checked_provider_body(module, boundary) == Some(r.machine)
+            .any(|registration| {
+                registration.registrar_boundary == id
+                    && selected_checked_provider_body(module, boundary)
+                        == Some(registration.machine)
                     && module
-                        .boundary_machine(r.installer)
+                        .boundary_machine(registration.installer)
                         .is_some_and(|installer| {
                             installer.published_synchronous_entries
                                 == boundary.published_synchronous_entries
@@ -1420,7 +1431,7 @@ pub(crate) fn package_policies(
     let root = module
         .machines
         .first()
-        .map(|m| TargetMachineCallable::Machine(m.id));
+        .map(|machine| TargetMachineCallable::Machine(machine.id));
     if module.interfaces.calling_policy_requests.is_empty()
         || first_unreviewed_hardware_row(module, root, Admission::Publication).is_none()
     {
@@ -1470,7 +1481,7 @@ fn review_policy_bodies(
         // Index the actual roster, even when machine IDs are sparse.
         let index = module
             .machines
-            .binary_search_by_key(&id, |m| m.id)
+            .binary_search_by_key(&id, |machine| machine.id)
             .map_err(|_| "missing policy callee")?;
         if std::mem::replace(&mut seen[index], true) {
             continue;
@@ -1485,7 +1496,10 @@ fn review_policy_bodies(
                 .interfaces
                 .callback_applications
                 .iter()
-                .any(|a| a.registrar_machine == id || machine.declaration.as_ref() == Some(&a.body))
+                .any(|application| {
+                    application.registrar_machine == id
+                        || machine.declaration.as_ref() == Some(&application.body)
+                })
         {
             return Err(format!("unsafe package policy machine {}", id.get()));
         }
@@ -1513,14 +1527,15 @@ fn review_policy_bodies(
                     id.get()
                 ));
             }
-            for op in &block.operations {
-                if op.suspension_crossing.is_some() || !policy_operation(&op.kind) {
+            for instruction in &block.operations {
+                if instruction.suspension_crossing.is_some() || !policy_operation(&instruction.kind)
+                {
                     return Err(format!(
                         "unsupported package policy operation in machine {}",
                         id.get()
                     ));
                 }
-                if let Some(callee) = op.kind.direct_callee() {
+                if let Some(callee) = instruction.kind.direct_callee() {
                     pending.push(callee);
                 }
             }
@@ -1579,7 +1594,7 @@ fn review_inventory(module: &TerminalModule) -> Result<(), String> {
     let root = module
         .machines
         .first()
-        .map(|m| TargetMachineCallable::Machine(m.id));
+        .map(|machine| TargetMachineCallable::Machine(machine.id));
     // Inventories cannot install a provider or supply an activation demand.
     // Check each fence against the same callable envelope as native preparation.
     // A suspending service additionally needs a nonempty, recomputed bijection
@@ -1616,7 +1631,9 @@ fn review_inventory(module: &TerminalModule) -> Result<(), String> {
         // has been chosen yet, so installation must settle them afresh.
         module.boundary_machine(id).is_some_and(|decl| {
             matches!(
-                decl.declaration.as_ref().map(|c| &c.execution),
+                decl.declaration
+                    .as_ref()
+                    .map(|callable| &callable.execution),
                 Some(terminal_psi::CheckedBoundaryExecution::Provider)
             ) && !decl.published_synchronous_entries.is_empty()
                 && decl
@@ -1642,11 +1659,11 @@ fn review_inventory(module: &TerminalModule) -> Result<(), String> {
 }
 
 fn has_callbacks(abi: &terminal_psi::CallingAbiDeclaration) -> bool {
-    abi.formals.iter().any(|f| f.callback.is_some())
+    abi.formals.iter().any(|formal| formal.callback.is_some())
         || abi
             .storage
             .as_ref()
-            .is_ok_and(|s| !s.telescope.binders.is_empty())
+            .is_ok_and(|storage| !storage.telescope.binders.is_empty())
 }
 
 // A caller cannot erase the global obligation by dropping application
@@ -1658,8 +1675,8 @@ fn has_registrar(module: &TerminalModule) -> bool {
         .iter()
         .any(has_callbacks)
         && module.machines.iter().any(|machine| {
-            machine.operations().any(|op| {
-                matches!(op.kind, OperationKind::BoundaryCall {boundary, ..}
+            machine.operations().any(|instruction| {
+                matches!(instruction.kind, OperationKind::BoundaryCall {boundary, ..}
                 if module.boundary_calling_abi(boundary).is_ok_and(has_callbacks))
             })
         })
@@ -1691,8 +1708,8 @@ fn review_registrations(module: &TerminalModule) -> Result<(), &'static str> {
     let mut matched = vec![false; applications.len()];
     let mut remaining = applications.len();
     for machine in &module.machines {
-        for op in machine.operations() {
-            let OperationKind::BoundaryCall { boundary, .. } = op.kind else {
+        for instruction in machine.operations() {
+            let OperationKind::BoundaryCall { boundary, .. } = instruction.kind else {
                 continue;
             };
             let Ok(abi) = module.boundary_calling_abi(boundary) else {
@@ -1708,7 +1725,7 @@ fn review_registrations(module: &TerminalModule) -> Result<(), &'static str> {
                 if binder.invokes_synchronously {
                     return Err("synchronous callback");
                 }
-                let slot = (machine.id, op.id, binder.static_machine_ordinal);
+                let slot = (machine.id, instruction.id, binder.static_machine_ordinal);
                 let Ok(app_index) = applications.binary_search_by_key(&slot, |(key, _)| *key)
                 else {
                     return Err("missing callback registration");
@@ -1749,7 +1766,7 @@ fn review_registrations(module: &TerminalModule) -> Result<(), &'static str> {
                 let mut bodies = module
                     .machines
                     .iter()
-                    .filter(|m| m.declaration.as_ref() == Some(&app.body));
+                    .filter(|candidate| candidate.declaration.as_ref() == Some(&app.body));
                 let (Some(body), None) = (bodies.next(), bodies.next()) else {
                     return Err("missing or ambiguous checked callback body");
                 };
@@ -1758,7 +1775,9 @@ fn review_registrations(module: &TerminalModule) -> Result<(), &'static str> {
                         .interfaces
                         .provider_candidates
                         .iter()
-                        .any(|p| p.boundary == inbound.id && p.candidate == body.id)
+                        .any(|provider| {
+                            provider.boundary == inbound.id && provider.candidate == body.id
+                        })
                 {
                     return Err("callback body lacks an exact provider candidate");
                 }
@@ -1871,7 +1890,7 @@ fn installation_closure(
         if !catalog
             && body
                 .operations()
-                .any(|op| op.kind.callable_invocation().is_some())
+                .any(|instruction| instruction.kind.callable_invocation().is_some())
         {
             catalog = true;
             pending.extend(
@@ -1930,13 +1949,13 @@ fn visit_inventory(
     // Compute the catalog obligation once, and only for modules with
     // indirect calls. Every possible descriptor must select a local body.
     let local = std::cell::LazyCell::new(|| {
-        let mut ids: Vec<_> = module.machines.iter().map(|m| m.id).collect();
+        let mut ids: Vec<_> = module.machines.iter().map(|machine| machine.id).collect();
         ids.sort_unstable();
         let descriptors = &module.execution.callables.descriptors;
         !descriptors.is_empty()
             && descriptors
                 .iter()
-                .all(|d| ids.binary_search(&d.machine).is_ok())
+                .all(|descriptor| ids.binary_search(&descriptor.machine).is_ok())
     });
     for (index, machine) in module.machines.iter().enumerate() {
         let dormant = serial && closure.as_ref().is_some_and(|seen| !seen[index]);
@@ -1965,7 +1984,8 @@ fn emit_global_rows(
     let interfaces = &module.interfaces;
     match entry {
         Some(TargetMachineCallable::Boundary(_)) => emit(Other(38)),
-        Some(TargetMachineCallable::Machine(id)) if module.machines.iter().any(|m| m.id == id) => {}
+        Some(TargetMachineCallable::Machine(id))
+            if module.machines.iter().any(|machine| machine.id == id) => {}
         _ => emit(Other(255)),
     }
     if !caller && !execution.task_activation_demands.is_empty() {
@@ -2002,25 +2022,27 @@ fn emit_machine_rows<'a>(
         record(machine, Other(255));
     }
     for block in &machine.blocks {
-        for op in &block.operations {
-            let row = match operation(&op.kind) {
-                Other(141) if serial && modeled_processor_effect(machine, op) => Other(0),
+        for instruction in &block.operations {
+            let row = match operation(&instruction.kind) {
+                Other(141) if serial && modeled_processor_effect(machine, instruction) => Other(0),
                 Other(141)
                     if dormant
                         && matches!(
-                            op.kind,
+                            instruction.kind,
                             OperationKind::RegisterAccess {
                                 service: None,
                                 event: terminal_psi::RegisterAccessEvent::CpuPause
                                     | terminal_psi::RegisterAccessEvent::PrefetchRead { .. },
                             }
                         )
-                        && op.result == terminal_psi::OperationResult::Unit =>
+                        && instruction.result == terminal_psi::OperationResult::Unit =>
                 {
                     Other(0)
                 }
-                Other(77) if borrow_reach_matches(module, machine, op) => AddressBorrow,
-                Other(78) if borrow_reach_matches(module, machine, op) => MutabilityUpgrade,
+                Other(77) if borrow_reach_matches(module, machine, instruction) => AddressBorrow,
+                Other(78) if borrow_reach_matches(module, machine, instruction) => {
+                    MutabilityUpgrade
+                }
                 row @ (Other(_) | AddressBorrow | MutabilityUpgrade | MayBlock | CallerTransfer
                 | Atomic(_) | Fence(_) | CatalogCall | BoundaryCall(_) | ProcessExit(_)) => row,
             };
@@ -2034,7 +2056,7 @@ fn emit_machine_rows<'a>(
                     row
                 },
             );
-            if op.suspension_crossing.is_some() {
+            if instruction.suspension_crossing.is_some() {
                 record(
                     machine,
                     if transfer() {

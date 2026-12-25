@@ -473,10 +473,10 @@ fn read_from_fragments(
             ..
         } => argument.place == place && argument.path.is_empty(),
         LegalizedScalarInstructionKind::PrimitiveScalarRead {
-            source: src,
+            source: source_place,
             indices,
             ..
-        } => *src == place && indices.is_empty(),
+        } => *source_place == place && indices.is_empty(),
         _ => false,
     };
     if !pointer_slots.is_empty() || !eligible_read {

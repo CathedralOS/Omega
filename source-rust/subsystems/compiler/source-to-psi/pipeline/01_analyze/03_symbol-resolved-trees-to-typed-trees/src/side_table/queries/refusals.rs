@@ -291,8 +291,10 @@ impl SideTableTyper<'_> {
                 if let Some((param_name, is_const)) = self
                     .generic_params
                     .iter()
-                    .find(|p| p.owner_symbol == owner_sym && p.param_index as usize == index)
-                    .map(|p| (p.param_name.clone(), p.is_const))
+                    .find(|param| {
+                        param.owner_symbol == owner_sym && param.param_index as usize == index
+                    })
+                    .map(|param| (param.param_name.clone(), param.is_const))
                 {
                     let mut e_desc = self.type_description(e_ty, 0, None).unwrap_or_default();
                     let mut a_desc = self.type_description(a_ty, 0, None).unwrap_or_default();
@@ -333,10 +335,10 @@ impl SideTableTyper<'_> {
                                     .chain(self.resolved.product_aliases.iter())
                             };
                             let alias = owner_source
-                                .and_then(|src| {
+                                .and_then(|source_id| {
                                     aliases()
                                         .find(|(importer, _, target)| {
-                                            *importer == src && *target == target_source
+                                            *importer == source_id && *target == target_source
                                         })
                                         .map(|(_, alias, _)| alias.as_str())
                                 })

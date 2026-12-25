@@ -247,25 +247,27 @@ impl Prover<'_> {
         let term = IntegerMathTerm::Add(Box::new(first.clone()), Box::new(second.clone()));
         let first = self.arithmetic_image(first, direction)?;
         let second = self.arithmetic_image(second, direction)?;
-        let (Proposition::IntegerMathLessOrEqual(a, b), Proposition::IntegerMathLessOrEqual(c, d)) =
-            (&first.conclusion, &second.conclusion)
+        let (
+            Proposition::IntegerMathLessOrEqual(first_low, first_high),
+            Proposition::IntegerMathLessOrEqual(second_low, second_high),
+        ) = (&first.conclusion, &second.conclusion)
         else {
             return Err("sum operand bounds are not mathematical orders");
         };
         let add = |left: &IntegerMathTerm, right: &IntegerMathTerm| {
             IntegerMathTerm::Add(Box::new(left.clone()), Box::new(right.clone()))
         };
-        let left = add(a, c);
-        let middle = add(b, c);
-        let right = add(b, d);
+        let left = add(first_low, second_low);
+        let middle = add(first_high, second_low);
+        let right = add(first_high, second_high);
         let first_goal = Proposition::IntegerMathLessOrEqual(left.clone(), middle.clone());
         let second_goal = Proposition::IntegerMathLessOrEqual(middle, right.clone());
-        let (c, b) = (c.clone(), b.clone());
+        let (second_low_term, first_high_term) = (second_low.clone(), first_high.clone());
         let first = self
-            .translate_mathematical_order(first, c, &first_goal)
+            .translate_mathematical_order(first, second_low_term, &first_goal)
             .ok_or("the kernel cannot translate the first sum bound")?;
         let second = self
-            .translate_mathematical_order(second, b, &second_goal)
+            .translate_mathematical_order(second, first_high_term, &second_goal)
             .ok_or("the kernel cannot translate the second sum bound")?;
         let image = node(
             Proposition::IntegerMathLessOrEqual(left, right),
@@ -294,22 +296,24 @@ impl Prover<'_> {
         };
         let first = self.arithmetic_image(first, direction)?;
         let second = self.arithmetic_image(second, opposite)?;
-        let (Proposition::IntegerMathLessOrEqual(a, b), Proposition::IntegerMathLessOrEqual(c, d)) =
-            (&first.conclusion, &second.conclusion)
+        let (
+            Proposition::IntegerMathLessOrEqual(first_low, first_high),
+            Proposition::IntegerMathLessOrEqual(second_low, second_high),
+        ) = (&first.conclusion, &second.conclusion)
         else {
             return Err("difference operand bounds are not mathematical orders");
         };
         let sub = |left: &IntegerMathTerm, right: &IntegerMathTerm| {
             IntegerMathTerm::Subtract(Box::new(left.clone()), Box::new(right.clone()))
         };
-        let left = sub(a, d);
-        let middle = sub(b, d);
-        let right = sub(b, c);
+        let left = sub(first_low, second_high);
+        let middle = sub(first_high, second_high);
+        let right = sub(first_high, second_low);
         let first_goal = Proposition::IntegerMathLessOrEqual(left.clone(), middle.clone());
         let second_goal = Proposition::IntegerMathLessOrEqual(middle, right.clone());
         let zero = IntegerMathTerm::literal(IntegerValue::Unsigned(0));
-        let first_addend = sub(&zero, d);
-        let second_addend = sub(&right, d);
+        let first_addend = sub(&zero, second_high);
+        let second_addend = sub(&right, second_high);
         let first = self
             .translate_mathematical_order(first, first_addend, &first_goal)
             .ok_or("the kernel cannot translate the first difference bound")?;
@@ -375,15 +379,15 @@ impl Prover<'_> {
                     IntegerMathTerm::MathValue { value: v2, .. },
                 ) => {
                     let mut best: Option<(ValueId, usize)> = None;
-                    for &v in [v1, v2] {
-                        if self.bound_facts().tracks_value(v) {
-                            let len = self.bound_facts().value_facts(v).len();
+                    for &candidate in [v1, v2] {
+                        if self.bound_facts().tracks_value(candidate) {
+                            let len = self.bound_facts().value_facts(candidate).len();
                             if !best.is_some_and(|(_, best_len)| len >= best_len) {
-                                best = Some((v, len));
+                                best = Some((candidate, len));
                             }
                         }
                     }
-                    return best.map(|(v, _)| v);
+                    return best.map(|(candidate, _)| candidate);
                 }
                 _ => {}
             },
@@ -397,15 +401,15 @@ impl Prover<'_> {
                     IntegerMathTerm::MathValue { value: v2, .. },
                 ) if v1 != v2 => {
                     let mut best: Option<(ValueId, usize)> = None;
-                    for &v in [v1, v2] {
-                        if self.bound_facts().tracks_value(v) {
-                            let len = self.bound_facts().value_facts(v).len();
+                    for &candidate in [v1, v2] {
+                        if self.bound_facts().tracks_value(candidate) {
+                            let len = self.bound_facts().value_facts(candidate).len();
                             if !best.is_some_and(|(_, best_len)| len >= best_len) {
-                                best = Some((v, len));
+                                best = Some((candidate, len));
                             }
                         }
                     }
-                    return best.map(|(v, _)| v);
+                    return best.map(|(candidate, _)| candidate);
                 }
                 _ => {}
             },
@@ -776,14 +780,15 @@ impl Prover<'_> {
         for &index in self.integer_relation_facts() {
             let fact = &self.facts[index];
             let lifted;
-            let (a, b) = match fact.proposition() {
-                Proposition::IntegerMathEqual(a, b) => (a, b),
+            let (first_term, second_term) = match fact.proposition() {
+                Proposition::IntegerMathEqual(first_term, second_term) => (first_term, second_term),
                 scalar @ Proposition::Equal(..) => {
                     lifted = proof_admission::lift_fixed_integer_relation(scalar);
-                    let Some(Proposition::IntegerMathEqual(a, b)) = &lifted else {
+                    let Some(Proposition::IntegerMathEqual(first_term, second_term)) = &lifted
+                    else {
                         continue;
                     };
-                    (a, b)
+                    (first_term, second_term)
                 }
                 Proposition::Truth
                 | Proposition::Falsehood
@@ -811,7 +816,7 @@ impl Prover<'_> {
                 | Proposition::PortWritten { .. }
                 | Proposition::ModelSpecificWritten { .. } => continue,
             };
-            for (start, end) in [(a, b), (b, a)] {
+            for (start, end) in [(first_term, second_term), (second_term, first_term)] {
                 let offset =
                     IntegerMathTerm::Subtract(Box::new(left.clone()), Box::new(start.clone()));
                 let order = Proposition::IntegerMathLessOrEqual(start.clone(), end.clone());
@@ -821,12 +826,13 @@ impl Prover<'_> {
                     continue;
                 };
                 let equality = fact.proof(&self.facts);
-                let relation = if let Proposition::Equal(a, _) = &equality.conclusion {
-                    let equality = if IntegerMathTerm::embed(a.clone()).as_ref() == Some(start) {
-                        equality
-                    } else {
-                        flip(equality).ok()?
-                    };
+                let relation = if let Proposition::Equal(equal_left, _) = &equality.conclusion {
+                    let equality =
+                        if IntegerMathTerm::embed(equal_left.clone()).as_ref() == Some(start) {
+                            equality
+                        } else {
+                            flip(equality).ok()?
+                        };
                     super::ranges::lift_endpoint_order(weaken(equality).ok()?)?
                 } else {
                     let reflexive = self.closed(Proposition::IntegerMathLessOrEqual(
@@ -854,11 +860,16 @@ impl Prover<'_> {
         right: &IntegerMathTerm,
         prefer_strict: bool,
     ) -> Option<(ProofNode, bool)> {
-        let (IntegerMathTerm::Add(a, b), IntegerMathTerm::Add(c, d)) = (left, right) else {
+        let (
+            IntegerMathTerm::Add(left_first, left_second),
+            IntegerMathTerm::Add(right_first, right_second),
+        ) = (left, right)
+        else {
             return None;
         };
-        for (common, smaller) in [(a, b), (b, a)] {
-            for (other_common, larger) in [(c, d), (d, c)] {
+        for (common, smaller) in [(left_first, left_second), (left_second, left_first)] {
+            for (other_common, larger) in [(right_first, right_second), (right_second, right_first)]
+            {
                 if compare_integer_math_terms(common, other_common)
                     .ok()
                     .flatten()

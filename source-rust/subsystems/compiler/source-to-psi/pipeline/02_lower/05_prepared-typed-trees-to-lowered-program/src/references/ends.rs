@@ -181,7 +181,7 @@ pub(crate) fn install(
                 }
                 candidates
                     .get(machine.id)
-                    .is_none_or(|c| !c.is_empty())
+                    .is_none_or(|candidate_list| !candidate_list.is_empty())
                     .then_some(index)
             })
             .collect();

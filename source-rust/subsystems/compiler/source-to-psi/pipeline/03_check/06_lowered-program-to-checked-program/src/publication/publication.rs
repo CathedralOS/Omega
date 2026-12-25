@@ -370,8 +370,8 @@ fn judge_publication_inner<Input: CompilationForPublication>(
         pre_encoded_output = Some(encoded_output);
         closure.optimization = Some(
             terminal_codec::PsiOptimizationExecutionRecord::new(selections, input, output)
-                .map_err(|err| {
-                    PublicationRejection::non_witness(optimization_publication_failure(err))
+                .map_err(|error| {
+                    PublicationRejection::non_witness(optimization_publication_failure(error))
                 })?,
         );
         accepted = AcceptedCompilation {
@@ -1501,13 +1501,13 @@ fn deduplicate_reported_diagnostics(diagnostics: &mut Vec<Diagnostic>) {
     let mut reported = ReportedDiagnosticsSet::default();
     let mut keep = vec![true; diagnostics.len()];
     let mut has_duplicate = false;
-    for (pos, diagnostic) in diagnostics.iter().enumerate() {
+    for (diagnostic_index, diagnostic) in diagnostics.iter().enumerate() {
         let Some(span) = diagnostic.source_span else {
             continue;
         };
         let span_key = (span.source_id.0, span.span.start, span.span.end);
         if !reported.insert(span_key, diagnostic.message.as_str()) {
-            keep[pos] = false;
+            keep[diagnostic_index] = false;
             has_duplicate = true;
         }
     }

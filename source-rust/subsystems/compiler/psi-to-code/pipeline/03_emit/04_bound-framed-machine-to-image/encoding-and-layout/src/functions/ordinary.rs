@@ -86,8 +86,8 @@ impl<'a> BlockPositionLookup<'a> {
     fn get(&self, identity: selected_instructions::SelectedBlockId) -> Option<u32> {
         match self {
             Self::Dense(count_u32) => {
-                let idx = identity.0;
-                (idx < *count_u32).then_some(idx)
+                let index = identity.0;
+                (index < *count_u32).then_some(index)
             }
             Self::DirectSorted(blocks) => blocks
                 .binary_search_by_key(&identity, |block| block.id)
@@ -299,17 +299,17 @@ pub(crate) fn derive_order_with_scratch<'a>(
         let chain_tail = &mut scratch.chain_tail;
         for root in 0..count_u32 {
             if preceding[root as usize] == NO_BLOCK {
-                let mut cur = root;
-                visited[cur as usize] = true;
-                while following[cur as usize] != NO_BLOCK {
-                    let next = following[cur as usize];
+                let mut current = root;
+                visited[current as usize] = true;
+                while following[current as usize] != NO_BLOCK {
+                    let next = following[current as usize];
                     if std::mem::replace(&mut visited[next as usize], true) {
                         return Err(invalid());
                     }
-                    cur = next;
+                    current = next;
                 }
-                chain_head[cur as usize] = root;
-                chain_tail[root as usize] = cur;
+                chain_head[current as usize] = root;
+                chain_tail[root as usize] = current;
             }
         }
         let link_jump = |source: u32,
@@ -380,12 +380,12 @@ pub(crate) fn derive_order_with_scratch<'a>(
     for root in roots {
         let mut current = root;
         while current != NO_BLOCK {
-            let idx = current as usize;
-            if std::mem::replace(&mut visited[idx], true) {
+            let block_index = current as usize;
+            if std::mem::replace(&mut visited[block_index], true) {
                 return Err(invalid());
             }
-            order.push(&function.blocks[idx]);
-            current = following[idx];
+            order.push(&function.blocks[block_index]);
+            current = following[block_index];
         }
     }
     if order.len() != count {

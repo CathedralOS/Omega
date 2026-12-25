@@ -138,9 +138,9 @@ fn check_group_kinds_and_unique_roots(
         return true;
     }
     if helpers.len() <= ROOT_LINEAR_DEDUP_LIMIT {
-        for (i, left) in helpers.iter().enumerate() {
+        for (helper_index, left) in helpers.iter().enumerate() {
             let left_key = helper_root_key(left);
-            for right in &helpers[i + 1..] {
+            for right in &helpers[helper_index + 1..] {
                 if helper_root_key(right) == left_key {
                     return false;
                 }

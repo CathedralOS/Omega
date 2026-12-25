@@ -93,9 +93,9 @@ impl<'a> Storage<'a> {
             Some(ValueOrigin::BlockParameter { block, .. }) => {
                 matches!(self.graph.in_cycle(block), Ok(false))
             }
-            Some(ValueOrigin::Operation(op)) => matches!(
+            Some(ValueOrigin::Operation(operation)) => matches!(
                 self.graph
-                    .locate(ProgramPoint::AfterOperation(op))
+                    .locate(ProgramPoint::AfterOperation(operation))
                     .and_then(|(block, _)| self.graph.in_cycle(block)),
                 Ok(false)
             ),

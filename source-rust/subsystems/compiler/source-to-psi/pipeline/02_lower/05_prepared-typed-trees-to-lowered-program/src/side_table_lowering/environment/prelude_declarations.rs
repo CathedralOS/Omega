@@ -609,10 +609,10 @@ impl BuildPreludeDeclarations {
         }
         for &item_handle in &prefix_root_handles {
             let sid = match syntax.items.item(item_handle) {
-                Item::Data(d) => Some(d.name.source_span().source_id),
-                Item::Trait(t) => Some(t.name.source_span().source_id),
-                Item::Machine(m) => Some(m.name.source_span().source_id),
-                Item::Domain(d) => Some(d.name.source_span().source_id),
+                Item::Data(data) => Some(data.name.source_span().source_id),
+                Item::Trait(trait_def) => Some(trait_def.name.source_span().source_id),
+                Item::Machine(machine) => Some(machine.name.source_span().source_id),
+                Item::Domain(domain) => Some(domain.name.source_span().source_id),
                 _ => None,
             };
             if let Some(sid) = sid {

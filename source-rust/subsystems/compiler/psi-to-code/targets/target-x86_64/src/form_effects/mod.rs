@@ -42,31 +42,31 @@ pub(crate) struct FormEffectUnits {
 pub(crate) fn cached_units() -> &'static FormEffectUnits {
     static CACHE: std::sync::OnceLock<FormEffectUnits> = std::sync::OnceLock::new();
     CACHE.get_or_init(|| {
-        let u = |names: &[&str]| crate::register_model::units_of(names).into_boxed_slice();
+        let unit_slice = |names: &[&str]| crate::register_model::units_of(names).into_boxed_slice();
         FormEffectUnits {
             rsp_view: crate::register_model::view_of("rsp").id,
-            condition_flags: u(&["condition_flags"]),
-            control_flags: u(&["control_flags"]),
-            rflags: u(&["rflags"]),
-            rip: u(&["rip"]),
-            rsp: u(&["rsp"]),
-            mxcsr: u(&["mxcsr"]),
-            rsp_rip: u(&["rsp", "rip"]),
-            rsp_mxcsr: u(&["rsp", "mxcsr"]),
-            rflags_rsp: u(&["rflags", "rsp"]),
-            rsp_control_flags: u(&["rsp", "control_flags"]),
-            rax_cond_flags: u(&["rax", "condition_flags"]),
-            wide_compare_exchange_clobbers: u(&["rax", "rdx", "condition_flags"]),
-            xmm3_cond_flags: u(&["xmm3", "condition_flags"]),
-            xmm3_xmm4_cond_flags: u(&["xmm3", "xmm4", "condition_flags"]),
-            xmm4_xmm5: u(&["xmm4", "xmm5"]),
-            xmm4_xmm5_cond_flags: u(&["xmm4", "xmm5", "condition_flags"]),
-            xmm3_xmm4_xmm5: u(&["xmm3", "xmm4", "xmm5"]),
-            hosted_exit_clobbers: u(&["rax", "rdi", "rcx", "r11", "rflags"]),
-            hosted_io_clobbers: u(&["rax", "rdi", "rsi", "rdx", "rcx", "r11", "rflags"]),
-            port_write_clobbers: u(&["rax", "rdx", "r10", "r11"]),
-            interrupt_cpu_check_clobbers: u(&["r9", "r10", "r11", "condition_flags"]),
-            interrupt_task_commit_clobbers: u(&[
+            condition_flags: unit_slice(&["condition_flags"]),
+            control_flags: unit_slice(&["control_flags"]),
+            rflags: unit_slice(&["rflags"]),
+            rip: unit_slice(&["rip"]),
+            rsp: unit_slice(&["rsp"]),
+            mxcsr: unit_slice(&["mxcsr"]),
+            rsp_rip: unit_slice(&["rsp", "rip"]),
+            rsp_mxcsr: unit_slice(&["rsp", "mxcsr"]),
+            rflags_rsp: unit_slice(&["rflags", "rsp"]),
+            rsp_control_flags: unit_slice(&["rsp", "control_flags"]),
+            rax_cond_flags: unit_slice(&["rax", "condition_flags"]),
+            wide_compare_exchange_clobbers: unit_slice(&["rax", "rdx", "condition_flags"]),
+            xmm3_cond_flags: unit_slice(&["xmm3", "condition_flags"]),
+            xmm3_xmm4_cond_flags: unit_slice(&["xmm3", "xmm4", "condition_flags"]),
+            xmm4_xmm5: unit_slice(&["xmm4", "xmm5"]),
+            xmm4_xmm5_cond_flags: unit_slice(&["xmm4", "xmm5", "condition_flags"]),
+            xmm3_xmm4_xmm5: unit_slice(&["xmm3", "xmm4", "xmm5"]),
+            hosted_exit_clobbers: unit_slice(&["rax", "rdi", "rcx", "r11", "rflags"]),
+            hosted_io_clobbers: unit_slice(&["rax", "rdi", "rsi", "rdx", "rcx", "r11", "rflags"]),
+            port_write_clobbers: unit_slice(&["rax", "rdx", "r10", "r11"]),
+            interrupt_cpu_check_clobbers: unit_slice(&["r9", "r10", "r11", "condition_flags"]),
+            interrupt_task_commit_clobbers: unit_slice(&[
                 "rax",
                 "rdx",
                 "r8",
@@ -76,7 +76,7 @@ pub(crate) fn cached_units() -> &'static FormEffectUnits {
                 "condition_flags",
                 "control_flags",
             ]),
-            interrupt_table_pub_clobbers: u(&["rax"]),
+            interrupt_table_pub_clobbers: unit_slice(&["rax"]),
         }
     })
 }

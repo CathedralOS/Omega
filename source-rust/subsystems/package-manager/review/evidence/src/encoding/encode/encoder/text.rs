@@ -279,23 +279,23 @@ impl<'text> Writer<'text> {
     // Formats decimal digits backward into a 21-byte stack buffer (max `u64`
     // is 20 digits plus an optional trailing `\n`), avoiding `fmt::Write`
     // overhead on every emitted integer and tag.
-    fn format_u64_decimal(mut value: u64, suffix: Option<u8>, buf: &mut [u8; 21]) -> &str {
+    fn format_u64_decimal(mut value: u64, suffix: Option<u8>, buffer: &mut [u8; 21]) -> &str {
         let mut start = 20usize;
         if let Some(byte) = suffix {
-            buf[20] = byte;
+            buffer[20] = byte;
         }
         let end = if suffix.is_some() { 21 } else { 20 };
         if value == 0 {
             start -= 1;
-            buf[start] = b'0';
+            buffer[start] = b'0';
         } else {
             while value > 0 {
                 start -= 1;
-                buf[start] = b'0' + (value % 10) as u8;
+                buffer[start] = b'0' + (value % 10) as u8;
                 value /= 10;
             }
         }
-        from_utf8(&buf[start..end]).expect("ASCII digits")
+        from_utf8(&buffer[start..end]).expect("ASCII digits")
     }
 
     fn push_scope(&mut self, permits_scalar: bool) {
@@ -350,15 +350,15 @@ impl<'text> Writer<'text> {
 
     pub(in crate::encoding) fn unsigned_number(&mut self, kind: &'static str, value: u64) {
         self.scalar();
-        let mut buf = [0u8; 21];
-        let digits = Self::format_u64_decimal(value, Some(b'\n'), &mut buf);
+        let mut buffer = [0u8; 21];
+        let digits = Self::format_u64_decimal(value, Some(b'\n'), &mut buffer);
         self.append_parts(&[kind, " ", digits]);
     }
 
     pub(in crate::encoding) fn signed_number(&mut self, kind: &'static str, value: i64) {
         self.scalar();
-        let mut buf = [0u8; 21];
-        let digits = Self::format_u64_decimal(value.unsigned_abs(), Some(b'\n'), &mut buf);
+        let mut buffer = [0u8; 21];
+        let digits = Self::format_u64_decimal(value.unsigned_abs(), Some(b'\n'), &mut buffer);
         self.append_parts(&[kind, if value < 0 { " -" } else { " " }, digits]);
     }
 
@@ -372,15 +372,15 @@ impl<'text> Writer<'text> {
             self.fail("package policy text has an invalid authored variant label");
         }
         self.scalar();
-        let mut buf = [0u8; 21];
-        let digits = Self::format_u64_decimal(u64::from(value), Some(b'\n'), &mut buf);
+        let mut buffer = [0u8; 21];
+        let digits = Self::format_u64_decimal(u64::from(value), Some(b'\n'), &mut buffer);
         self.append_parts(&["tag ", name, " ", digits]);
     }
 
     pub(in crate::encoding) fn sequence(&mut self, count: u64) {
         self.scalar();
-        let mut buf = [0u8; 21];
-        let digits = Self::format_u64_decimal(count, None, &mut buf);
+        let mut buffer = [0u8; 21];
+        let digits = Self::format_u64_decimal(count, None, &mut buffer);
         self.append_parts(&["sequence ", digits, " {\n"]);
         self.push_scope(false);
     }
@@ -408,14 +408,14 @@ impl<'text> Writer<'text> {
         // `digest <64 hex>` in a 72-byte stack buffer (`"digest "` + 64 + `\n`)
         // instead of escaped byte strings.
         if kind == "fixed" && value.len() == 32 {
-            let mut buf = [0u8; 72];
-            buf[..7].copy_from_slice(b"digest ");
+            let mut buffer = [0u8; 72];
+            buffer[..7].copy_from_slice(b"digest ");
             for (index, &byte) in value.iter().enumerate() {
-                buf[7 + index * 2] = HEX[usize::from(byte >> 4)];
-                buf[7 + index * 2 + 1] = HEX[usize::from(byte & 0x0f)];
+                buffer[7 + index * 2] = HEX[usize::from(byte >> 4)];
+                buffer[7 + index * 2 + 1] = HEX[usize::from(byte & 0x0f)];
             }
-            buf[71] = b'\n';
-            self.append(from_utf8(&buf).expect("hex ASCII"));
+            buffer[71] = b'\n';
+            self.append(from_utf8(&buffer).expect("hex ASCII"));
             return;
         }
         self.append_parts(&[kind, " \""]);

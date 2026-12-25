@@ -6,46 +6,58 @@ use calling_conventions::MachineRegister;
 use machine_code::{FunctionFragment, FunctionFragmentControlProvenance as Control};
 use selected_instructions::{SelectedImageAddressReference as Ref, SelectedProgramContracts};
 
-fn pair([x, y, lo, hi, sum]: [u32; 5], order: u32, live: u32) -> Option<u32> {
-    let d = |w: u32| w & 31;
-    let n = |w: u32| (w >> 5) & 31;
-    let m = |w: u32| (w >> 16) & 31;
-    let op = |w: u32| w & 0xffe0_fc00;
-    if op(x) != 0x4e00_0000
-        || op(y) != 0x4e00_0000
-        || m(x) != order
-        || m(y) != order
-        || d(x) == order
-        || d(x) == n(y)
-        || d(x) == d(y)
-        || op(lo) != 0x4ec0_3800
-        || op(hi) != 0x4ec0_7800
-        || n(lo) != d(x)
-        || m(lo) != d(y)
-        || n(hi) != d(x)
-        || m(hi) != d(y)
-        || d(lo) == d(x)
-        || d(lo) == d(y)
-        || d(lo) == d(hi)
-        || op(sum) != 0x4e20_8400
-        || !((n(sum) == d(lo) && m(sum) == d(hi)) || (n(sum) == d(hi) && m(sum) == d(lo)))
+fn pair(
+    [first_perm, second_perm, low_zip, high_zip, sum]: [u32; 5],
+    order: u32,
+    live: u32,
+) -> Option<u32> {
+    let destination_reg = |word: u32| word & 31;
+    let first_source_reg = |word: u32| (word >> 5) & 31;
+    let second_source_reg = |word: u32| (word >> 16) & 31;
+    let instruction_opcode = |word: u32| word & 0xffe0_fc00;
+    if instruction_opcode(first_perm) != 0x4e00_0000
+        || instruction_opcode(second_perm) != 0x4e00_0000
+        || second_source_reg(first_perm) != order
+        || second_source_reg(second_perm) != order
+        || destination_reg(first_perm) == order
+        || destination_reg(first_perm) == first_source_reg(second_perm)
+        || destination_reg(first_perm) == destination_reg(second_perm)
+        || instruction_opcode(low_zip) != 0x4ec0_3800
+        || instruction_opcode(high_zip) != 0x4ec0_7800
+        || first_source_reg(low_zip) != destination_reg(first_perm)
+        || second_source_reg(low_zip) != destination_reg(second_perm)
+        || first_source_reg(high_zip) != destination_reg(first_perm)
+        || second_source_reg(high_zip) != destination_reg(second_perm)
+        || destination_reg(low_zip) == destination_reg(first_perm)
+        || destination_reg(low_zip) == destination_reg(second_perm)
+        || destination_reg(low_zip) == destination_reg(high_zip)
+        || instruction_opcode(sum) != 0x4e20_8400
+        || !((first_source_reg(sum) == destination_reg(low_zip)
+            && second_source_reg(sum) == destination_reg(high_zip))
+            || (first_source_reg(sum) == destination_reg(high_zip)
+                && second_source_reg(sum) == destination_reg(low_zip)))
     {
         return None;
     }
-    let temps = [x, y, lo, hi]
+    let temps = [first_perm, second_perm, low_zip, high_zip]
         .iter()
-        .fold(0u32, |mask, &w| mask | (1 << d(w)));
-    if temps & live & !(1 << d(sum)) != 0 {
+        .fold(0u32, |mask, &word| mask | (1 << destination_reg(word)));
+    if temps & live & !(1 << destination_reg(sum)) != 0 {
         return None;
     }
-    Some(0x4e20_bc00 | (n(y) << 16) | (n(x) << 5) | d(sum))
+    Some(
+        0x4e20_bc00
+            | (first_source_reg(second_perm) << 16)
+            | (first_source_reg(first_perm) << 5)
+            | destination_reg(sum),
+    )
 }
-fn effects(w: u32) -> Option<(u32, u32)> {
-    let a = 1u32 << ((w >> 5) & 31);
-    let z = 1u32 << ((w >> 16) & 31);
-    let d = 1u32 << (w & 31);
+fn effects(instruction_word: u32) -> Option<(u32, u32)> {
+    let first_source_mask = 1u32 << ((instruction_word >> 5) & 31);
+    let second_source_mask = 1u32 << ((instruction_word >> 16) & 31);
+    let destination_mask = 1u32 << (instruction_word & 31);
     if matches!(
-        w & 0xffe0_fc00,
+        instruction_word & 0xffe0_fc00,
         0x4e00_0000
             | 0x4ec0_3800
             | 0x4ec0_7800
@@ -55,19 +67,19 @@ fn effects(w: u32) -> Option<(u32, u32)> {
             | 0x4e60_1c00
             | 0x6e20_8c00
     ) {
-        return Some((a | z, d));
+        return Some((first_source_mask | second_source_mask, destination_mask));
     }
-    if w & 0xffff_fc00 == 0x9e66_0000 {
-        return Some((a, 0));
+    if instruction_word & 0xffff_fc00 == 0x9e66_0000 {
+        return Some((first_source_mask, 0));
     }
-    let u = decode_aarch64(w);
-    (!u.is_barrier && (u.reads | u.writes) >> 32 == 0).then_some((0, 0))
+    let decoded = decode_aarch64(instruction_word);
+    (!decoded.is_barrier && (decoded.reads | decoded.writes) >> 32 == 0).then_some((0, 0))
 }
 pub(in crate::post_alloc_opt) fn fold(
-    f: &mut FunctionFragment,
-    c: &SelectedProgramContracts,
+    fragment: &mut FunctionFragment,
+    contracts: &SelectedProgramContracts,
 ) -> bool {
-    let Some(abi) = c.function_abi(f.machine) else {
+    let Some(abi) = contracts.function_abi(fragment.machine) else {
         return false;
     };
     if !abi.call_plan.policy.is_aapcs64()
@@ -78,26 +90,26 @@ pub(in crate::post_alloc_opt) fn fold(
         return false;
     }
     let mut dead = 0u32;
-    for &r in abi.call_plan.ordinary_clobbers.as_slice() {
-        if let MachineRegister::Aarch64V(v @ (0..=7 | 16..=31)) = r {
-            dead |= 1 << v;
+    for &register in abi.call_plan.ordinary_clobbers.as_slice() {
+        if let MachineRegister::Aarch64V(vector_reg @ (0..=7 | 16..=31)) = register {
+            dead |= 1 << vector_reg;
         }
     }
-    if let Some(res) = &abi.call_plan.result {
-        for loc in &res.locations {
-            if let Some(MachineRegister::Aarch64V(v)) = loc.direct_register() {
-                dead &= !(1 << v);
+    if let Some(result_spec) = &abi.call_plan.result {
+        for location in &result_spec.locations {
+            if let Some(MachineRegister::Aarch64V(vector_reg)) = location.direct_register() {
+                dead &= !(1 << vector_reg);
             }
         }
     }
     let mut changed = false;
     let mut sites = ForeignSiteSet::default();
-    for b in &mut f.blocks {
-        let Some((ret, rows)) = b.instructions.split_last_mut() else {
+    for block in &mut fragment.blocks {
+        let Some((return_row, rows)) = block.instructions.split_last_mut() else {
             continue;
         };
-        if !matches!(ret.control, Control::Return { .. })
-            || ret.bytes.as_slice() != 0xd65f_03c0u32.to_le_bytes()
+        if !matches!(return_row.control, Control::Return { .. })
+            || return_row.bytes.as_slice() != 0xd65f_03c0u32.to_le_bytes()
             || rows.len() < 7
         {
             continue;
@@ -106,30 +118,33 @@ pub(in crate::post_alloc_opt) fn fold(
         if !sites.is_empty() {
             continue;
         }
-        for i in 0..rows.len() {
-            let Some(fix) = rows[i].image_address_fixup.as_ref() else {
+        for row_index in 0..rows.len() {
+            let Some(fixup) = rows[row_index].image_address_fixup.as_ref() else {
                 continue;
             };
             let machine_code::ImageAddressFields::Aarch64PageAddress {
                 page_patch_offset,
                 page_offset_patch_offset,
-            } = fix.fields
+            } = fixup.fields
             else {
                 continue;
             };
-            if page_patch_offset != rows[i].offset
-                || page_offset_patch_offset != rows[i].offset.saturating_add(4)
-                || rows[i].bytes.len() != 8
-                || rows[i].branch.is_some()
-                || !matches!(rows[i].control, Control::None)
-                || rows[i].internal_machine_fixup.is_some()
-                || rows[i].normalized_foreign_call_fixup.is_some()
-                || rows[i].alternative.family.is_external_effect_barrier()
+            if page_patch_offset != rows[row_index].offset
+                || page_offset_patch_offset != rows[row_index].offset.saturating_add(4)
+                || rows[row_index].bytes.len() != 8
+                || rows[row_index].branch.is_some()
+                || !matches!(rows[row_index].control, Control::None)
+                || rows[row_index].internal_machine_fixup.is_some()
+                || rows[row_index].normalized_foreign_call_fixup.is_some()
+                || rows[row_index]
+                    .alternative
+                    .family
+                    .is_external_effect_barrier()
             {
                 continue;
             }
-            let (owner, operation, place) = match fix.reference {
-                Ref::ByteLiteral { operation, place } => (f.machine, operation, place),
+            let (owner, operation, place) = match fixup.reference {
+                Ref::ByteLiteral { operation, place } => (fragment.machine, operation, place),
                 Ref::InlinedByteLiteral {
                     owner,
                     operation,
@@ -140,63 +155,70 @@ pub(in crate::post_alloc_opt) fn fold(
                 | Ref::RetainedEntryStorageStart
                 | Ref::MachineDescriptor { .. } => continue,
             };
-            let Some(lit) = c
+            let Some(literal) = contracts
                 .publication()
                 .function(owner)
-                .and_then(|p| p.byte_literal(operation))
+                .and_then(|publication| publication.byte_literal(operation))
             else {
                 continue;
             };
-            if lit.place != place
-                || lit.bytes.as_ref() != [0, 2, 4, 6, 8, 10, 12, 14, 1, 3, 5, 7, 9, 11, 13, 15]
+            if literal.place != place
+                || literal.bytes.as_ref() != [0, 2, 4, 6, 8, 10, 12, 14, 1, 3, 5, 7, 9, 11, 13, 15]
             {
                 continue;
             }
-            let [a, z] = rows[i].bytes.as_chunks::<4>().0 else {
+            let [adrp_bytes, add_bytes] = rows[row_index].bytes.as_chunks::<4>().0 else {
                 continue;
             };
-            let addr = u32::from_le_bytes(*a) & 31;
-            if addr == 31
-                || u32::from_le_bytes(*a) & 0x9f00_0000 != 0x9000_0000
-                || u32::from_le_bytes(*z) & 0xffc0_03ff != 0x9100_0000 | (addr << 5) | addr
+            let address_reg = u32::from_le_bytes(*adrp_bytes) & 31;
+            if address_reg == 31
+                || u32::from_le_bytes(*adrp_bytes) & 0x9f00_0000 != 0x9000_0000
+                || u32::from_le_bytes(*add_bytes) & 0xffc0_03ff
+                    != 0x9100_0000 | (address_reg << 5) | address_reg
             {
                 continue;
             }
             let mut order = None;
             let mut words = Vec::new();
             let mut valid = true;
-            for (k, r) in rows.iter().enumerate().skip(i + 1) {
-                if r.branch.is_some()
-                    || !matches!(r.control, Control::None)
-                    || r.internal_machine_fixup.is_some()
-                    || r.image_address_fixup.is_some()
-                    || r.normalized_foreign_call_fixup.is_some()
-                    || r.alternative.family.is_external_effect_barrier()
-                    || r.bytes.len() % 4 != 0
+            for (entry_index, row) in rows.iter().enumerate().skip(row_index + 1) {
+                if row.branch.is_some()
+                    || !matches!(row.control, Control::None)
+                    || row.internal_machine_fixup.is_some()
+                    || row.image_address_fixup.is_some()
+                    || row.normalized_foreign_call_fixup.is_some()
+                    || row.alternative.family.is_external_effect_barrier()
+                    || row.bytes.len() % 4 != 0
                 {
                     valid = false;
                     break;
                 }
-                for &raw in r.bytes.as_chunks::<4>().0 {
-                    let w = u32::from_le_bytes(raw);
+                for &raw in row.bytes.as_chunks::<4>().0 {
+                    let instruction_word = u32::from_le_bytes(raw);
                     if order.is_none() {
-                        if w & !31 == 0x3dc0_0000 | (addr << 5) {
-                            order = Some(w & 31);
+                        if instruction_word & !31 == 0x3dc0_0000 | (address_reg << 5) {
+                            order = Some(instruction_word & 31);
                             continue;
                         }
-                        if w & 0xffff_fc00 == 0x9e67_0000
-                            || w & 0xffff_fc00 == 0x4e18_1c00
-                            || w & !31 == 0x6f00_e400
+                        if instruction_word & 0xffff_fc00 == 0x9e67_0000
+                            || instruction_word & 0xffff_fc00 == 0x4e18_1c00
+                            || instruction_word & !31 == 0x6f00_e400
                         {
                             continue;
                         }
-                        let dec = decode_aarch64(w);
-                        if dec.is_barrier || dec.writes & (1 << addr) != 0 {
+                        let decoded = decode_aarch64(instruction_word);
+                        if decoded.is_barrier || decoded.writes & (1 << address_reg) != 0 {
                             valid = false;
                             break;
                         }
-                    } else if let Some((reads, writes)) = effects(w) {
-                        words.push((k, w, reads, writes, r.bytes.len() == 4));
+                    } else if let Some((reads, writes)) = effects(instruction_word) {
+                        words.push((
+                            entry_index,
+                            instruction_word,
+                            reads,
+                            writes,
+                            row.bytes.len() == 4,
+                        ));
                     } else {
                         valid = false;
                         break;
@@ -212,29 +234,32 @@ pub(in crate::post_alloc_opt) fn fold(
             }
             let stop = words
                 .iter()
-                .position(|t| t.3 & (1 << order) != 0)
+                .position(|entry| entry.3 & (1 << order) != 0)
                 .unwrap_or(words.len());
             let mut live = !dead;
             let mut end = words.len();
             while end > 0 {
                 if end >= 5
                     && end - 5 < stop
-                    && words[end - 5..end].iter().all(|t| t.4)
-                    && let Some(w) =
-                        pair(std::array::from_fn(|j| words[end - 5 + j].1), order, live)
+                    && words[end - 5..end].iter().all(|entry| entry.4)
+                    && let Some(instruction_word) = pair(
+                        std::array::from_fn(|offset| words[end - 5 + offset].1),
+                        order,
+                        live,
+                    )
                 {
-                    for t in &words[end - 5..end - 1] {
-                        rows[t.0].bytes.clear();
+                    for entry in &words[end - 5..end - 1] {
+                        rows[entry.0].bytes.clear();
                     }
-                    rows[words[end - 1].0].bytes = w.to_le_bytes().into();
-                    let (r, d) = effects(w).unwrap();
-                    live = (live & !d) | r;
+                    rows[words[end - 1].0].bytes = instruction_word.to_le_bytes().into();
+                    let (reads, writes) = effects(instruction_word).unwrap();
+                    live = (live & !writes) | reads;
                     changed = true;
                     end -= 5;
                 } else {
                     end -= 1;
-                    let t = words[end];
-                    live = (live & !t.3) | t.2;
+                    let entry = words[end];
+                    live = (live & !entry.3) | entry.2;
                 }
             }
         }

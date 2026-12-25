@@ -65,12 +65,12 @@ impl<K: Eq + Hash, V> HashIndexMap<K, V> {
             return None;
         }
         let mask = self.slots.len() - 1;
-        let mut idx = Self::hash_key(key) & mask;
-        while let Some((existing, value)) = &self.slots[idx] {
+        let mut slot_index = Self::hash_key(key) & mask;
+        while let Some((existing, value)) = &self.slots[slot_index] {
             if existing == key {
                 return Some(value);
             }
-            idx = (idx + 1) & mask;
+            slot_index = (slot_index + 1) & mask;
         }
         None
     }
@@ -84,14 +84,14 @@ impl<K: Eq + Hash, V> HashIndexMap<K, V> {
             self.grow();
         }
         let mask = self.slots.len() - 1;
-        let mut idx = Self::hash_key(&key) & mask;
-        while let Some((existing, existing_value)) = &mut self.slots[idx] {
+        let mut slot_index = Self::hash_key(&key) & mask;
+        while let Some((existing, existing_value)) = &mut self.slots[slot_index] {
             if existing == &key {
                 return Some(std::mem::replace(existing_value, value));
             }
-            idx = (idx + 1) & mask;
+            slot_index = (slot_index + 1) & mask;
         }
-        self.slots[idx] = Some((key, value));
+        self.slots[slot_index] = Some((key, value));
         self.len += 1;
         None
     }
@@ -102,11 +102,11 @@ impl<K: Eq + Hash, V> HashIndexMap<K, V> {
         next.resize_with(new_cap, || None);
         let mask = new_cap - 1;
         for entry in self.slots.drain(..).flatten() {
-            let mut idx = Self::hash_key(&entry.0) & mask;
-            while next[idx].is_some() {
-                idx = (idx + 1) & mask;
+            let mut slot_index = Self::hash_key(&entry.0) & mask;
+            while next[slot_index].is_some() {
+                slot_index = (slot_index + 1) & mask;
             }
-            next[idx] = Some(entry);
+            next[slot_index] = Some(entry);
         }
         self.slots = next;
     }

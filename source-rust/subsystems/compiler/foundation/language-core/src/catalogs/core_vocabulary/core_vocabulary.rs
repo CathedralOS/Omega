@@ -192,8 +192,8 @@ impl UnsafeAtomSet {
 }
 
 impl std::fmt::Debug for UnsafeAtomSet {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_set().entries(self.iter()).finish()
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_set().entries(self.iter()).finish()
     }
 }
 
@@ -208,10 +208,10 @@ impl Iterator for UnsafeAtomSetIter {
 
     fn next(&mut self) -> Option<Self::Item> {
         while self.index < UnsafeAtom::ALL.len() {
-            let i = self.index;
+            let index = self.index;
             self.index += 1;
-            if (self.bits & (1u8 << i)) != 0 {
-                return Some(&UnsafeAtom::ALL[i]);
+            if (self.bits & (1u8 << index)) != 0 {
+                return Some(&UnsafeAtom::ALL[index]);
             }
         }
         None

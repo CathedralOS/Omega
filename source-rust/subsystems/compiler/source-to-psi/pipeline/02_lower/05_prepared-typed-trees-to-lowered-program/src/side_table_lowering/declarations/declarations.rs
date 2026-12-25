@@ -423,13 +423,15 @@ pub(super) fn lower_declarations_and_signatures_with_prelude_and_tail(
             };
             let syntax_source_id = context.syntax.source_id;
             let syntax_owns_root = !is_excluded_build(syntax_source_id)
-                && root_items
-                    .iter()
-                    .any(|&h| match context.syntax.items.item(h) {
-                        Item::Machine(m) => m.name.source_span().source_id == syntax_source_id,
-                        Item::Data(d) => d.name.source_span().source_id == syntax_source_id,
+                && root_items.iter().any(|&item_handle| {
+                    match context.syntax.items.item(item_handle) {
+                        Item::Machine(machine) => {
+                            machine.name.source_span().source_id == syntax_source_id
+                        }
+                        Item::Data(data) => data.name.source_span().source_id == syntax_source_id,
                         _ => false,
-                    });
+                    }
+                });
             let item_source = |item_handle| match context.syntax.items.item(item_handle) {
                 Item::Machine(machine) => Some(machine.name.source_span().source_id),
                 Item::Data(data) => Some(data.name.source_span().source_id),
@@ -485,10 +487,10 @@ pub(super) fn lower_declarations_and_signatures_with_prelude_and_tail(
     } else {
         None
     };
-    let has_multiple_sources = root_items.iter().any(|&h| {
-        let sid = match context.syntax.items.item(h) {
-            Item::Machine(m) => Some(m.name.source_span().source_id),
-            Item::Data(d) => Some(d.name.source_span().source_id),
+    let has_multiple_sources = root_items.iter().any(|&item_handle| {
+        let sid = match context.syntax.items.item(item_handle) {
+            Item::Machine(machine) => Some(machine.name.source_span().source_id),
+            Item::Data(data) => Some(data.name.source_span().source_id),
             _ => None,
         };
         sid.is_some() && sid != primary_source_id
@@ -532,7 +534,7 @@ pub(super) fn lower_declarations_and_signatures_with_prelude_and_tail(
         {
             continue;
         }
-        if let Err(err) = lower_monomorphic_data_topological(
+        if let Err(error) = lower_monomorphic_data_topological(
             context,
             bootstrap_machine,
             symbol_id,
@@ -547,7 +549,7 @@ pub(super) fn lower_declarations_and_signatures_with_prelude_and_tail(
                 skipped_data_symbols.push(symbol_id);
                 continue;
             }
-            return Err(err);
+            return Err(error);
         }
     }
     for &(symbol_id, item_handle) in &lowered_monomorphic_data {
@@ -567,7 +569,7 @@ pub(super) fn lower_declarations_and_signatures_with_prelude_and_tail(
                     skipped_data_symbols.push(symbol_id);
                     continue;
                 }
-                Err(err) => return Err(err),
+                Err(error) => return Err(error),
             };
         if let Some(record_row) = context.records.get_mut(record_id) {
             record_row.requires = data_requires;
@@ -1471,11 +1473,11 @@ pub(super) fn lower_declarations_and_signatures_with_prelude_and_tail(
                         else {
                             return false;
                         };
-                        let is_math_def = |h| {
+                        let is_math_def = |expr_handle| {
                             !non_scalar_math_defs.is_empty()
                                 && context
                                     .resolved
-                                    .expression_symbol(context.dense_index, h)
+                                    .expression_symbol(context.dense_index, expr_handle)
                                     .is_some_and(|sym| non_scalar_math_defs.contains_key(sym.raw()))
                         };
                         is_math_def(*expr)
@@ -2077,7 +2079,7 @@ pub(super) fn lower_declarations_and_signatures_with_prelude_and_tail(
             .explicit_entry_spec
             .and_then(|spec| context.prepared.specs.get(spec.zero_based_index()))
             .and_then(|entry| context.machine_source_for_symbol(entry.declaration_symbol_id))
-            .and_then(|src| context.machine_decl(src))
+            .and_then(|machine_source| context.machine_decl(machine_source))
             .map(|decl| decl.name.source_span().source_id)
     });
     if !declaration_roots {

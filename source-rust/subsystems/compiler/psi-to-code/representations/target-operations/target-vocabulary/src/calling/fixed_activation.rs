@@ -369,7 +369,7 @@ impl FixedCallFrame {
             inputs.push(place_fixed_home(&mut cursor, parameter.shape)?);
         }
         let result = match &call.result {
-            Some(r) => place_fixed_home(&mut cursor, r.shape)?,
+            Some(result_slot) => place_fixed_home(&mut cursor, result_slot.shape)?,
             None => (cursor, 0),
         };
         let (frame_bytes, stack_bias, caller_stack_bytes) =

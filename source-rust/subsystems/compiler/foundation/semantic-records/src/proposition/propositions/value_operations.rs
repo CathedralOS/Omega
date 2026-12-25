@@ -415,42 +415,63 @@ fn eq_proposition_bounded(left: &Proposition, right: &Proposition, depth: u8) ->
     }
     match (left, right) {
         (Truth, Truth) | (Falsehood, Falsehood) => true,
-        (CpuSupports(a), CpuSupports(b)) => a == b,
-        (Atom(a), Atom(b)) => a == b,
-        (Equal(a, b), Equal(c, d))
-        | (LessThan(a, b), LessThan(c, d))
-        | (LessOrEqual(a, b), LessOrEqual(c, d)) => a == c && b == d,
-        (IntegerMathEqual(a, b), IntegerMathEqual(c, d))
-        | (IntegerMathLessThan(a, b), IntegerMathLessThan(c, d))
-        | (IntegerMathLessOrEqual(a, b), IntegerMathLessOrEqual(c, d)) => a == c && b == d,
+        (CpuSupports(left_cpu), CpuSupports(right_cpu)) => left_cpu == right_cpu,
+        (Atom(left_atom), Atom(right_atom)) => left_atom == right_atom,
+        (Equal(left_first, left_second), Equal(right_first, right_second))
+        | (LessThan(left_first, left_second), LessThan(right_first, right_second))
+        | (LessOrEqual(left_first, left_second), LessOrEqual(right_first, right_second)) => {
+            left_first == right_first && left_second == right_second
+        }
+        (
+            IntegerMathEqual(left_first, left_second),
+            IntegerMathEqual(right_first, right_second),
+        )
+        | (
+            IntegerMathLessThan(left_first, left_second),
+            IntegerMathLessThan(right_first, right_second),
+        )
+        | (
+            IntegerMathLessOrEqual(left_first, left_second),
+            IntegerMathLessOrEqual(right_first, right_second),
+        ) => left_first == right_first && left_second == right_second,
         (
             IeeeFloatComparison {
                 kind,
                 format,
-                left: a,
-                right: b,
+                left: left_first,
+                right: left_second,
             },
             IeeeFloatComparison {
                 kind: other_kind,
                 format: other_format,
-                left: c,
-                right: d,
+                left: right_first,
+                right: right_second,
             },
-        ) => kind == other_kind && format == other_format && a == c && b == d,
+        ) => {
+            kind == other_kind
+                && format == other_format
+                && left_first == right_first
+                && left_second == right_second
+        }
         (
             ScalarIeeeFloatComparison {
                 kind,
                 format,
-                left: a,
-                right: b,
+                left: left_first,
+                right: left_second,
             },
             ScalarIeeeFloatComparison {
                 kind: other_kind,
                 format: other_format,
-                left: c,
-                right: d,
+                left: right_first,
+                right: right_second,
             },
-        ) => kind == other_kind && format == other_format && a == c && b == d,
+        ) => {
+            kind == other_kind
+                && format == other_format
+                && left_first == right_first
+                && left_second == right_second
+        }
         (
             StructuralCaseMembership { subject, case },
             StructuralCaseMembership {
@@ -458,69 +479,99 @@ fn eq_proposition_bounded(left: &Proposition, right: &Proposition, depth: u8) ->
                 case: other_case,
             },
         ) => subject == other_subject && case == other_case,
-        (Conjunction(a), Conjunction(b)) | (Disjunction(a), Disjunction(b)) => {
-            a.len() == b.len()
-                && a.iter()
-                    .zip(b)
-                    .all(|(x, y)| eq_proposition_bounded(x, y, depth - 1))
+        (Conjunction(left_items), Conjunction(right_items))
+        | (Disjunction(left_items), Disjunction(right_items)) => {
+            left_items.len() == right_items.len()
+                && left_items
+                    .iter()
+                    .zip(right_items)
+                    .all(|(left_item, right_item)| {
+                        eq_proposition_bounded(left_item, right_item, depth - 1)
+                    })
         }
         (
             Implication {
-                premise: a,
-                conclusion: b,
+                premise: left_premise,
+                conclusion: left_conclusion,
             },
             Implication {
-                premise: c,
-                conclusion: d,
+                premise: right_premise,
+                conclusion: right_conclusion,
             },
-        ) => eq_proposition_bounded(a, c, depth - 1) && eq_proposition_bounded(b, d, depth - 1),
-        (ContentConservation(a), ContentConservation(b)) => a == b,
-        (DeclarationIdentity(a), DeclarationIdentity(b)) => a == b,
-        (IsMere(a), IsMere(b)) | (Squash(a), Squash(b)) | (Boxed(a), Boxed(b)) => {
-            eq_proposition_bounded(a, b, depth - 1)
+        ) => {
+            eq_proposition_bounded(left_premise, right_premise, depth - 1)
+                && eq_proposition_bounded(left_conclusion, right_conclusion, depth - 1)
+        }
+        (ContentConservation(left_value), ContentConservation(right_value)) => {
+            left_value == right_value
+        }
+        (DeclarationIdentity(left_value), DeclarationIdentity(right_value)) => {
+            left_value == right_value
+        }
+        (IsMere(left_inner), IsMere(right_inner))
+        | (Squash(left_inner), Squash(right_inner))
+        | (Boxed(left_inner), Boxed(right_inner)) => {
+            eq_proposition_bounded(left_inner, right_inner, depth - 1)
         }
         (
             Universal {
                 carrier,
                 binder,
-                body: a,
+                body: left_body,
             },
             Universal {
                 carrier: other_carrier,
                 binder: other_binder,
-                body: b,
+                body: right_body,
             },
         ) => {
             carrier == other_carrier
                 && binder == other_binder
-                && eq_proposition_bounded(a, b, depth - 1)
+                && eq_proposition_bounded(left_body, right_body, depth - 1)
         }
-        (FloatIntegerConversion(a), FloatIntegerConversion(b)) => a == b,
+        (FloatIntegerConversion(left_value), FloatIntegerConversion(right_value)) => {
+            left_value == right_value
+        }
         (
             IeeeFloatIntegerExact {
-                source: a,
-                target: at,
+                source: left_source,
+                target: left_target,
             },
             IeeeFloatIntegerExact {
-                source: b,
-                target: bt,
+                source: right_source,
+                target: right_target,
             },
-        ) => a == b && at == bt,
+        ) => left_source == right_source && left_target == right_target,
         (
             IntegerIeeeFloatExact {
-                source: a,
-                target: at,
+                source: left_source,
+                target: left_target,
             },
             IntegerIeeeFloatExact {
-                source: b,
-                target: bt,
+                source: right_source,
+                target: right_target,
             },
-        ) => a == b && at == bt,
-        (PortWritten { port: a, byte: b }, PortWritten { port: c, byte: d }) => a == c && b == d,
+        ) => left_source == right_source && left_target == right_target,
         (
-            ModelSpecificWritten { index: a, value: b },
-            ModelSpecificWritten { index: c, value: d },
-        ) => a == c && b == d,
+            PortWritten {
+                port: left_port,
+                byte: left_byte,
+            },
+            PortWritten {
+                port: right_port,
+                byte: right_byte,
+            },
+        ) => left_port == right_port && left_byte == right_byte,
+        (
+            ModelSpecificWritten {
+                index: left_index,
+                value: left_value,
+            },
+            ModelSpecificWritten {
+                index: right_index,
+                value: right_value,
+            },
+        ) => left_index == right_index && left_value == right_value,
         _ => false,
     }
 }
@@ -548,106 +599,118 @@ fn eq_proposition_iterative(left: &Proposition, right: &Proposition) -> bool {
         let equal = match left {
             Truth => matches!(right, Truth),
             Falsehood => matches!(right, Falsehood),
-            CpuSupports(a) => matches!(right, CpuSupports(b) if a == b),
-            Atom(a) => matches!(right, Atom(b) if a == b),
-            Equal(a, b) => matches!(right, Equal(c, d) if a == c && b == d),
-            LessThan(a, b) => matches!(right, LessThan(c, d) if a == c && b == d),
-            LessOrEqual(a, b) => matches!(right, LessOrEqual(c, d) if a == c && b == d),
-            IntegerMathEqual(a, b) => {
-                matches!(right, IntegerMathEqual(c, d) if a == c && b == d)
+            CpuSupports(left_cpu) => {
+                matches!(right, CpuSupports(right_cpu) if left_cpu == right_cpu)
             }
-            IntegerMathLessThan(a, b) => {
-                matches!(right, IntegerMathLessThan(c, d) if a == c && b == d)
+            Atom(left_atom) => matches!(right, Atom(right_atom) if left_atom == right_atom),
+            Equal(left_first, left_second) => {
+                matches!(right, Equal(right_first, right_second) if left_first == right_first && left_second == right_second)
             }
-            IntegerMathLessOrEqual(a, b) => {
-                matches!(right, IntegerMathLessOrEqual(c, d) if a == c && b == d)
+            LessThan(left_first, left_second) => {
+                matches!(right, LessThan(right_first, right_second) if left_first == right_first && left_second == right_second)
+            }
+            LessOrEqual(left_first, left_second) => {
+                matches!(right, LessOrEqual(right_first, right_second) if left_first == right_first && left_second == right_second)
+            }
+            IntegerMathEqual(left_first, left_second) => {
+                matches!(right, IntegerMathEqual(right_first, right_second) if left_first == right_first && left_second == right_second)
+            }
+            IntegerMathLessThan(left_first, left_second) => {
+                matches!(right, IntegerMathLessThan(right_first, right_second) if left_first == right_first && left_second == right_second)
+            }
+            IntegerMathLessOrEqual(left_first, left_second) => {
+                matches!(right, IntegerMathLessOrEqual(right_first, right_second) if left_first == right_first && left_second == right_second)
             }
             IeeeFloatComparison {
                 kind,
                 format,
-                left: a,
-                right: b,
+                left: left_first,
+                right: left_second,
             } => matches!(right,
-                    IeeeFloatComparison { kind: other_kind, format: other_format, left: c, right: d }
-                        if kind == other_kind && format == other_format && a == c && b == d),
+                    IeeeFloatComparison { kind: other_kind, format: other_format, left: right_first, right: right_second }
+                        if kind == other_kind && format == other_format && left_first == right_first && left_second == right_second),
             ScalarIeeeFloatComparison {
                 kind,
                 format,
-                left: a,
-                right: b,
+                left: left_first,
+                right: left_second,
             } => matches!(right,
-                    ScalarIeeeFloatComparison { kind: other_kind, format: other_format, left: c, right: d }
-                        if kind == other_kind && format == other_format && a == c && b == d),
+                    ScalarIeeeFloatComparison { kind: other_kind, format: other_format, left: right_first, right: right_second }
+                        if kind == other_kind && format == other_format && left_first == right_first && left_second == right_second),
             StructuralCaseMembership { subject, case } => matches!(right,
                     StructuralCaseMembership { subject: other_subject, case: other_case }
                         if subject == other_subject && case == other_case),
-            Conjunction(a) => {
-                let Conjunction(b) = right else {
+            Conjunction(left_items) => {
+                let Conjunction(right_items) = right else {
                     return false;
                 };
-                if a.len() != b.len() {
+                if left_items.len() != right_items.len() {
                     return false;
                 }
-                pending.extend(a.iter().zip(b).rev());
+                pending.extend(left_items.iter().zip(right_items).rev());
                 true
             }
-            Disjunction(a) => {
-                let Disjunction(b) = right else {
+            Disjunction(left_items) => {
+                let Disjunction(right_items) = right else {
                     return false;
                 };
-                if a.len() != b.len() {
+                if left_items.len() != right_items.len() {
                     return false;
                 }
-                pending.extend(a.iter().zip(b).rev());
+                pending.extend(left_items.iter().zip(right_items).rev());
                 true
             }
             Implication {
-                premise: a,
-                conclusion: b,
+                premise: left_premise,
+                conclusion: left_conclusion,
             } => {
                 let Implication {
-                    premise: c,
-                    conclusion: d,
+                    premise: right_premise,
+                    conclusion: right_conclusion,
                 } = right
                 else {
                     return false;
                 };
-                pending.push((b, d));
-                pending.push((a, c));
+                pending.push((left_conclusion, right_conclusion));
+                pending.push((left_premise, right_premise));
                 true
             }
-            ContentConservation(a) => matches!(right, ContentConservation(b) if a == b),
-            DeclarationIdentity(a) => matches!(right, DeclarationIdentity(b) if a == b),
-            IsMere(a) => {
-                let IsMere(b) = right else {
+            ContentConservation(left_value) => {
+                matches!(right, ContentConservation(right_value) if left_value == right_value)
+            }
+            DeclarationIdentity(left_value) => {
+                matches!(right, DeclarationIdentity(right_value) if left_value == right_value)
+            }
+            IsMere(left_inner) => {
+                let IsMere(right_inner) = right else {
                     return false;
                 };
-                pending.push((a, b));
+                pending.push((left_inner, right_inner));
                 true
             }
-            Squash(a) => {
-                let Squash(b) = right else {
+            Squash(left_inner) => {
+                let Squash(right_inner) = right else {
                     return false;
                 };
-                pending.push((a, b));
+                pending.push((left_inner, right_inner));
                 true
             }
-            Boxed(a) => {
-                let Boxed(b) = right else {
+            Boxed(left_inner) => {
+                let Boxed(right_inner) = right else {
                     return false;
                 };
-                pending.push((a, b));
+                pending.push((left_inner, right_inner));
                 true
             }
             Universal {
                 carrier,
                 binder,
-                body: a,
+                body: left_body,
             } => {
                 let Universal {
                     carrier: other_carrier,
                     binder: other_binder,
-                    body: b,
+                    body: right_body,
                 } = right
                 else {
                     return false;
@@ -655,29 +718,35 @@ fn eq_proposition_iterative(left: &Proposition, right: &Proposition) -> bool {
                 if carrier != other_carrier || binder != other_binder {
                     return false;
                 }
-                pending.push((a, b));
+                pending.push((left_body, right_body));
                 true
             }
-            FloatIntegerConversion(a) => {
-                matches!(right, FloatIntegerConversion(b) if a == b)
+            FloatIntegerConversion(left_value) => {
+                matches!(right, FloatIntegerConversion(right_value) if left_value == right_value)
             }
             IeeeFloatIntegerExact {
-                source: a,
-                target: at,
+                source: left_source,
+                target: left_target,
             } => {
-                matches!(right, IeeeFloatIntegerExact { source: b, target: bt } if a == b && at == bt)
+                matches!(right, IeeeFloatIntegerExact { source: right_source, target: right_target } if left_source == right_source && left_target == right_target)
             }
             IntegerIeeeFloatExact {
-                source: a,
-                target: at,
+                source: left_source,
+                target: left_target,
             } => {
-                matches!(right, IntegerIeeeFloatExact { source: b, target: bt } if a == b && at == bt)
+                matches!(right, IntegerIeeeFloatExact { source: right_source, target: right_target } if left_source == right_source && left_target == right_target)
             }
-            PortWritten { port: a, byte: b } => {
-                matches!(right, PortWritten { port: c, byte: d } if a == c && b == d)
+            PortWritten {
+                port: left_port,
+                byte: left_byte,
+            } => {
+                matches!(right, PortWritten { port: right_port, byte: right_byte } if left_port == right_port && left_byte == right_byte)
             }
-            ModelSpecificWritten { index: a, value: b } => {
-                matches!(right, ModelSpecificWritten { index: c, value: d } if a == c && b == d)
+            ModelSpecificWritten {
+                index: left_index,
+                value: left_value,
+            } => {
+                matches!(right, ModelSpecificWritten { index: right_index, value: right_value } if left_index == right_index && left_value == right_value)
             }
         };
         if !equal {
@@ -737,8 +806,8 @@ fn cmp_atomic(left: &Proposition, right: &Proposition) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     match (left, right) {
         (Truth, Truth) | (Falsehood, Falsehood) => Ordering::Equal,
-        (CpuSupports(a), CpuSupports(b)) => a.cmp(b),
-        (Atom(a), Atom(b)) => a.cmp(b),
+        (CpuSupports(left_cpu), CpuSupports(right_cpu)) => left_cpu.cmp(right_cpu),
+        (Atom(left_atom), Atom(right_atom)) => left_atom.cmp(right_atom),
         (Equal(a1, b1), Equal(a2, b2))
         | (LessThan(a1, b1), LessThan(a2, b2))
         | (LessOrEqual(a1, b1), LessOrEqual(a2, b2)) => a1.cmp(a2).then_with(|| b1.cmp(b2)),
@@ -793,8 +862,12 @@ fn cmp_atomic(left: &Proposition, right: &Proposition) -> std::cmp::Ordering {
                 case: c2,
             },
         ) => s1.cmp(s2).then_with(|| c1.cmp(c2)),
-        (ContentConservation(a), ContentConservation(b)) => a.cmp(b),
-        (FloatIntegerConversion(a), FloatIntegerConversion(b)) => a.cmp(b),
+        (ContentConservation(left_value), ContentConservation(right_value)) => {
+            left_value.cmp(right_value)
+        }
+        (FloatIntegerConversion(left_value), FloatIntegerConversion(right_value)) => {
+            left_value.cmp(right_value)
+        }
         (
             IeeeFloatIntegerExact {
                 source: s1,
@@ -815,7 +888,9 @@ fn cmp_atomic(left: &Proposition, right: &Proposition) -> std::cmp::Ordering {
                 target: t2,
             },
         ) => s1.cmp(s2).then_with(|| t1.cmp(t2)),
-        (DeclarationIdentity(a), DeclarationIdentity(b)) => a.cmp(b),
+        (DeclarationIdentity(left_value), DeclarationIdentity(right_value)) => {
+            left_value.cmp(right_value)
+        }
         (PortWritten { port: p1, byte: b1 }, PortWritten { port: p2, byte: b2 }) => {
             p1.cmp(p2).then_with(|| b1.cmp(b2))
         }
@@ -851,14 +926,15 @@ fn cmp_proposition_bounded(
         return rank;
     }
     match (left, right) {
-        (Conjunction(a), Conjunction(b)) | (Disjunction(a), Disjunction(b)) => {
-            for (left_child, right_child) in a.iter().zip(b) {
+        (Conjunction(left_items), Conjunction(right_items))
+        | (Disjunction(left_items), Disjunction(right_items)) => {
+            for (left_child, right_child) in left_items.iter().zip(right_items) {
                 let order = cmp_proposition_bounded(left_child, right_child, depth - 1);
                 if order != Ordering::Equal {
                     return order;
                 }
             }
-            a.len().cmp(&b.len())
+            left_items.len().cmp(&right_items.len())
         }
         (
             Implication {
@@ -876,8 +952,10 @@ fn cmp_proposition_bounded(
             }
             cmp_proposition_bounded(c1.as_ref(), c2.as_ref(), depth - 1)
         }
-        (IsMere(a), IsMere(b)) | (Squash(a), Squash(b)) | (Boxed(a), Boxed(b)) => {
-            cmp_proposition_bounded(a.as_ref(), b.as_ref(), depth - 1)
+        (IsMere(left_inner), IsMere(right_inner))
+        | (Squash(left_inner), Squash(right_inner))
+        | (Boxed(left_inner), Boxed(right_inner)) => {
+            cmp_proposition_bounded(left_inner.as_ref(), right_inner.as_ref(), depth - 1)
         }
         (
             Universal {
@@ -930,9 +1008,16 @@ fn cmp_proposition_iterative(left: &Proposition, right: &Proposition) -> std::cm
             return rank;
         }
         let order = match (left, right) {
-            (Conjunction(a), Conjunction(b)) | (Disjunction(a), Disjunction(b)) => {
-                pending.push(PropCmpStep::Order(a.len().cmp(&b.len())));
-                pending.extend(a.iter().zip(b).rev().map(|(x, y)| PropCmpStep::Prop(x, y)));
+            (Conjunction(left_items), Conjunction(right_items))
+            | (Disjunction(left_items), Disjunction(right_items)) => {
+                pending.push(PropCmpStep::Order(left_items.len().cmp(&right_items.len())));
+                pending.extend(
+                    left_items
+                        .iter()
+                        .zip(right_items)
+                        .rev()
+                        .map(|(left_item, right_item)| PropCmpStep::Prop(left_item, right_item)),
+                );
                 Ordering::Equal
             }
             (
@@ -949,8 +1034,10 @@ fn cmp_proposition_iterative(left: &Proposition, right: &Proposition) -> std::cm
                 current = PropCmpStep::Prop(p1.as_ref(), p2.as_ref());
                 continue;
             }
-            (IsMere(a), IsMere(b)) | (Squash(a), Squash(b)) | (Boxed(a), Boxed(b)) => {
-                current = PropCmpStep::Prop(a.as_ref(), b.as_ref());
+            (IsMere(left_inner), IsMere(right_inner))
+            | (Squash(left_inner), Squash(right_inner))
+            | (Boxed(left_inner), Boxed(right_inner)) => {
+                current = PropCmpStep::Prop(left_inner.as_ref(), right_inner.as_ref());
                 continue;
             }
             (

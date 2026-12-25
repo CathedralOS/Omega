@@ -19,9 +19,9 @@ struct MethodContext<'a> {
 }
 
 impl fmt::Display for MethodContext<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
-            f,
+            formatter,
             "plan `{}` schema method `{}::{}`",
             self.plan, self.trait_name, self.method
         )
@@ -193,44 +193,52 @@ enum PlanValidationError<'a> {
 }
 
 impl fmt::Display for PlanValidationError<'_> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::UnboundMethod {
                 plan,
                 trait_name,
                 method,
-            } => write!(f, "plan `{plan}` does not bind `{trait_name}::{method}`"),
+            } => write!(
+                formatter,
+                "plan `{plan}` does not bind `{trait_name}::{method}`"
+            ),
             Self::EmptySelectingDeclaration => {
-                f.write_str("selected provider has an empty selecting declaration")
+                formatter.write_str("selected provider has an empty selecting declaration")
             }
             Self::IncompleteExternalRowDeclarations => {
-                f.write_str("selected provider has incomplete external row declarations")
+                formatter.write_str("selected provider has incomplete external row declarations")
             }
             Self::InvalidAppliedReceiverRoster { plan, reason } => {
                 write!(
-                    f,
+                    formatter,
                     "plan `{plan}` has an invalid applied receiver roster: {reason}"
                 )
             }
-            Self::EmptySelectionName => f.write_str("provider plan has no exact selection name"),
+            Self::EmptySelectionName => {
+                formatter.write_str("provider plan has no exact selection name")
+            }
             Self::EmptyBoundarySlotIdentity { plan } => {
                 write!(
-                    f,
+                    formatter,
                     "plan `{plan}` schema has no exact boundary-slot identity"
                 )
             }
-            Self::EmptyCallingPlanCommitment(ctx) => {
-                write!(f, "{ctx} retains an empty calling-plan commitment")
+            Self::EmptyCallingPlanCommitment(context) => {
+                write!(
+                    formatter,
+                    "{context} retains an empty calling-plan commitment"
+                )
             }
             Self::EmptyMethodDriftName { plan, trait_name } => write!(
-                f,
+                formatter,
                 "plan `{plan}` schema `{trait_name}` has a method with no readable drift name"
             ),
-            Self::MissingRequirementOwner(ctx) => {
-                write!(f, "{ctx} has no exact requirement owner")
+            Self::MissingRequirementOwner(context) => {
+                write!(formatter, "{context} has no exact requirement owner")
             }
-            Self::MissingRequirementIdentity(ctx) => {
-                write!(f, "{ctx} has no exact requirement identity")
+            Self::MissingRequirementIdentity(context) => {
+                write!(formatter, "{context} has no exact requirement identity")
             }
             Self::DuplicateRequirementIdentity {
                 plan,
@@ -238,7 +246,7 @@ impl fmt::Display for PlanValidationError<'_> {
                 method_index,
                 identity,
             } => write!(
-                f,
+                formatter,
                 "plan `{plan}` schema methods at indexes {previous_index} and {method_index} repeat exact requirement identity `{identity}`"
             ),
             Self::ParameterTypeIdentityCountMismatch {
@@ -246,42 +254,42 @@ impl fmt::Display for PlanValidationError<'_> {
                 declared,
                 retained,
             } => write!(
-                f,
+                formatter,
                 "{context} declares {declared} parameters but retains {retained} exact parameter type identities"
             ),
             Self::MissingParameterTypeIdentity {
                 context,
                 parameter_index,
             } => write!(
-                f,
+                formatter,
                 "{context} parameter {parameter_index} has no exact semantic type identity"
             ),
-            Self::ProgressPremiseWithoutTermination(ctx) => {
+            Self::ProgressPremiseWithoutTermination(context) => {
                 write!(
-                    f,
-                    "{ctx} retains a progress premise without a termination guarantee"
+                    formatter,
+                    "{context} retains a progress premise without a termination guarantee"
                 )
             }
-            Self::ProgressPremiseEmptyProfile(ctx) => {
+            Self::ProgressPremiseEmptyProfile(context) => {
                 write!(
-                    f,
-                    "{ctx} has a progress premise with no exact profile identity"
+                    formatter,
+                    "{context} has a progress premise with no exact profile identity"
                 )
             }
             Self::ProgressPremiseNoEstablishmentRoute { context, profile } => write!(
-                f,
+                formatter,
                 "{context} progress premise `{profile}` has no authorized establishment route"
             ),
             Self::ProgressPremiseMissingRouteIdentity { context, profile } => write!(
-                f,
+                formatter,
                 "{context} progress premise `{profile}` has an establishment route with no exact requirement identity"
             ),
             Self::ProgressPremiseNonBoundaryRoute { context, profile } => write!(
-                f,
+                formatter,
                 "{context} progress premise `{profile}` has a non-boundary establishment route"
             ),
             Self::ProgressPremiseDuplicateRoute { context, profile } => write!(
-                f,
+                formatter,
                 "{context} progress premise `{profile}` repeats an establishment route"
             ),
             Self::ProgressPremiseParameterOutOfRange {
@@ -289,33 +297,33 @@ impl fmt::Display for PlanValidationError<'_> {
                 index,
                 parameter_count,
             } => write!(
-                f,
+                formatter,
                 "{context} progress premise names out-of-range parameter {index} of {parameter_count}"
             ),
-            Self::ProgressPremiseEmptySubjectProjection(ctx) => write!(
-                f,
-                "{ctx} progress premise has an empty subject projection identity"
+            Self::ProgressPremiseEmptySubjectProjection(context) => write!(
+                formatter,
+                "{context} progress premise has an empty subject projection identity"
             ),
             Self::EntryClaimParameterOutOfRange {
                 context,
                 parameter_index,
                 parameter_count,
             } => write!(
-                f,
+                formatter,
                 "{context} entry claim names out-of-range parameter {parameter_index} of {parameter_count}"
             ),
             Self::EntryClaimMissingDomain {
                 context,
                 parameter_index,
             } => write!(
-                f,
+                formatter,
                 "{context} entry claim for parameter {parameter_index} has no exact semantic domain identity"
             ),
             Self::EntryClaimMissingCarrier {
                 context,
                 parameter_index,
             } => write!(
-                f,
+                formatter,
                 "{context} entry claim for parameter {parameter_index} has no exact carrier identity"
             ),
             Self::EntryClaimNotBornStrict {
@@ -323,78 +331,86 @@ impl fmt::Display for PlanValidationError<'_> {
                 parameter_index,
                 domain,
             } => write!(
-                f,
+                formatter,
                 "{context} entry claim for parameter {parameter_index} and domain `{domain}` is not born-strict"
             ),
             Self::EntryClaimsNotStrictlyIncreasing { context, index } => write!(
-                f,
+                formatter,
                 "{context} entry claims are not strictly increasing at indexes {index} and {}",
                 index + 1
             ),
-            Self::ResultPresenceDisagrees(ctx) => write!(
-                f,
-                "{ctx} result presence disagrees with its exact result type identity"
+            Self::ResultPresenceDisagrees(context) => write!(
+                formatter,
+                "{context} result presence disagrees with its exact result type identity"
             ),
-            Self::ResultMissingTypeIdentity(ctx) => {
-                write!(f, "{ctx} result has no exact semantic type identity")
-            }
-            Self::DomainMembershipInvalid { context, reason } => write!(f, "{context} {reason}"),
-            Self::ResultClaimWithoutResult(ctx) => {
-                write!(f, "{ctx} retains a result claim without a real result")
-            }
-            Self::ResultClaimMissingDomain(ctx) => {
+            Self::ResultMissingTypeIdentity(context) => {
                 write!(
-                    f,
-                    "{ctx} result claim has no exact semantic domain identity"
+                    formatter,
+                    "{context} result has no exact semantic type identity"
+                )
+            }
+            Self::DomainMembershipInvalid { context, reason } => {
+                write!(formatter, "{context} {reason}")
+            }
+            Self::ResultClaimWithoutResult(context) => {
+                write!(
+                    formatter,
+                    "{context} retains a result claim without a real result"
+                )
+            }
+            Self::ResultClaimMissingDomain(context) => {
+                write!(
+                    formatter,
+                    "{context} result claim has no exact semantic domain identity"
                 )
             }
             Self::ResultClaimNotBornStrict { context, domain } => {
                 write!(
-                    f,
+                    formatter,
                     "{context} result claim for domain `{domain}` is not born-strict"
                 )
             }
             Self::ResultClaimsNotStrictlyIncreasing { context, index } => write!(
-                f,
+                formatter,
                 "{context} result claims are not strictly increasing at indexes {index} and {}",
                 index + 1
             ),
-            Self::InvalidServiceReachRow(ctx) => {
-                write!(f, "{ctx} has an invalid service-reach row")
+            Self::InvalidServiceReachRow(context) => {
+                write!(formatter, "{context} has an invalid service-reach row")
             }
             Self::SynchronousInvocationInvalid { context, reason } => {
-                write!(f, "{context}: {reason}")
+                write!(formatter, "{context}: {reason}")
             }
             Self::DuplicateSelectedRequirement { plan, requirement } => {
                 write!(
-                    f,
+                    formatter,
                     "plan `{plan}` repeats selected requirement `{requirement}`"
                 )
             }
             Self::RowMissingDeclaredMethodCoordinate { plan, method } => {
                 write!(
-                    f,
+                    formatter,
                     "plan `{plan}` row `{method}` has no declared method coordinate"
                 )
             }
             Self::RowMissingNativeApplicationAbi { plan, method } => {
                 write!(
-                    f,
+                    formatter,
                     "plan `{plan}` row `{method}` has no exact native application ABI"
                 )
             }
             Self::RowMissingRequirementIdentity { plan, method } => {
                 write!(
-                    f,
+                    formatter,
                     "plan `{plan}` row `{method}` has no exact requirement identity"
                 )
             }
             Self::RowNoncanonicalLifetimePartition { plan, method } => write!(
-                f,
+                formatter,
                 "plan `{plan}` row `{method}` has a noncanonical requirement lifetime partition"
             ),
             Self::RowFunctionFieldMismatch { plan, method } => write!(
-                f,
+                formatter,
                 "plan `{plan}` row `{method}` has a function field for another target or requirement"
             ),
             Self::RowImportTargetMismatch {
@@ -403,7 +419,7 @@ impl fmt::Display for PlanValidationError<'_> {
                 import_target,
                 plan_target,
             } => write!(
-                f,
+                formatter,
                 "plan `{plan}` row `{method}` normalized import targets `{import_target}`, but the provider plan targets `{plan_target}`"
             ),
             Self::SyscallNumberOutOfRange {
@@ -411,16 +427,16 @@ impl fmt::Display for PlanValidationError<'_> {
                 method,
                 number,
             } => write!(
-                f,
+                formatter,
                 "provider binding `{trait_name}::{method}` has syscall number {number}, but the target syscall plan requires a value in 0..={}",
                 u32::MAX
             ),
             Self::RowIntrinsicMissingMachine { plan, method } => write!(
-                f,
+                formatter,
                 "plan `{plan}` row `{method}` compiler intrinsic has no exact realization-machine identity"
             ),
             Self::RowCheckedAdapterMissingMachine { plan, method } => write!(
-                f,
+                formatter,
                 "plan `{plan}` row `{method}` checked adapter has no exact machine identity"
             ),
             Self::CheckedAdapterMissingProviderType {
@@ -428,11 +444,11 @@ impl fmt::Display for PlanValidationError<'_> {
                 trait_name,
                 method,
             } => write!(
-                f,
+                formatter,
                 "checked adapter `{machine}` for `{trait_name}::{method}` has no nominal provider type; attach it as an ordinary checked machine satisfying {trait_name}::{method}` and select that provider for the boundary slot"
             ),
             Self::RowCheckedAdapterPackageMismatch { plan, method } => write!(
-                f,
+                formatter,
                 "plan `{plan}` row `{method}` checked-adapter package identity does not match the realizing package"
             ),
             Self::RowBindsUnknownMethod {
@@ -440,7 +456,7 @@ impl fmt::Display for PlanValidationError<'_> {
                 method,
                 trait_name,
             } => write!(
-                f,
+                formatter,
                 "plan `{plan}` binds `{method}`, which is not a `{trait_name}` method"
             ),
         }

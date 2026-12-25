@@ -61,13 +61,13 @@ impl Equalities {
         self.subjects
             .binary_search_by(|(existing, _)| existing.cmp(subject))
             .ok()
-            .map(|pos| self.subjects[pos].1)
+            .map(|subject_position| self.subjects[subject_position].1)
     }
     fn precondition(&self, goal: &Proposition) -> Option<usize> {
         self.preconditions
             .binary_search_by(|(existing, _)| existing.cmp(goal))
             .ok()
-            .map(|pos| self.preconditions[pos].1)
+            .map(|precondition_position| self.preconditions[precondition_position].1)
     }
 }
 

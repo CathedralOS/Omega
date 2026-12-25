@@ -7,7 +7,7 @@ impl Selector<'_> {
     pub(super) fn byte_sequence_kind(&self, place: PlaceId) -> Result<LocalByteSequence, String> {
         self.byte_locals
             .binary_search_by_key(&place, |&(slot, _)| slot)
-            .map(|pos| self.byte_locals[pos].1)
+            .map(|position| self.byte_locals[position].1)
             .map_err(|_| format!("unsupported Alpha non-local byte sequence {place:?}"))
     }
 
@@ -101,7 +101,7 @@ impl Selector<'_> {
             .value_types
             .binary_search_by_key(&source, |&(id, _)| id)
             .ok()
-            .map(|pos| self.value_types[pos].1);
+            .map(|position| self.value_types[position].1);
         if !matches!(
             source_type,
             Some(ClosedScalarType::Integer(integer))
@@ -120,7 +120,7 @@ impl Selector<'_> {
             .value_types
             .binary_search_by_key(&destination, |&(id, _)| id)
             .ok()
-            .map(|pos| self.value_types[pos].1);
+            .map(|position| self.value_types[position].1);
         if !matches!(
             dest_type,
             Some(ClosedScalarType::Integer(integer))
@@ -146,7 +146,7 @@ impl Selector<'_> {
             .value_types
             .binary_search_by_key(&source, |&(id, _)| id)
             .ok()
-            .map(|pos| self.value_types[pos].1);
+            .map(|position| self.value_types[position].1);
         if !matches!(
             source_type,
             Some(ClosedScalarType::Integer(integer))
@@ -222,7 +222,7 @@ impl Selector<'_> {
             .value_types
             .binary_search_by_key(&value, |&(id, _)| id)
             .ok()
-            .map(|pos| self.value_types[pos].1)
+            .map(|position| self.value_types[position].1)
             .ok_or_else(|| format!("missing Alpha byte sequence write value type {value:?}"))?;
         let width = byte_sequence_access_width(value_type)?;
         self.byte_sequence_backing_ptr(place, SCRATCH)?;
@@ -281,9 +281,9 @@ impl Selector<'_> {
                 .resolver
                 .as_ref()
                 .ok_or("missing structural contract for Alpha byte field operation")?;
-            let leaf_decl = resolver
-                .declaration(leaf_type)
-                .map_err(|err| format!("unknown Alpha byte field type {leaf_type:?}: {err:?}"))?;
+            let leaf_decl = resolver.declaration(leaf_type).map_err(|error| {
+                format!("unknown Alpha byte field type {leaf_type:?}: {error:?}")
+            })?;
             let StructuralTypeShape::ByteSequence(carrier) = leaf_decl.shape else {
                 return Err(format!(
                     "Alpha expected byte sequence field type, got {leaf_type:?}"
@@ -375,7 +375,7 @@ impl Selector<'_> {
             .value_types
             .binary_search_by_key(&value, |&(id, _)| id)
             .ok()
-            .map(|pos| self.value_types[pos].1)
+            .map(|position| self.value_types[position].1)
             .ok_or_else(|| format!("missing Alpha byte field write value type {value:?}"))?;
         let width = byte_sequence_access_width(value_type)?;
         match self.resolve_byte_field(destination, field, indices)? {
@@ -640,13 +640,13 @@ impl Selector<'_> {
     pub(super) fn emit_byte_range_check(
         &mut self,
         reg: Register,
-        lo: u64,
+        low: u64,
         hi_exclusive: u64,
         fail: Label,
     ) {
         let ok = self.label();
         self.code.extend([
-            Instruction::Imm(AUXILIARY, lo),
+            Instruction::Imm(AUXILIARY, low),
             Instruction::JumpLess(reg, AUXILIARY, fail),
             Instruction::Imm(AUXILIARY, hi_exclusive),
             Instruction::JumpLess(reg, AUXILIARY, ok),

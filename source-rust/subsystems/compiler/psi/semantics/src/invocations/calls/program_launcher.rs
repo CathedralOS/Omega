@@ -126,7 +126,7 @@ fn match_run_result(module: &TerminalModule, id: StructuralTypeId) -> Option<Run
                 };
                 if status.relevance.is_erased()
                     || module.identities.text(status.identity) != Some("status")
-                    || !matches!(status.field_type, StructuralFieldType::Scalar(s) if is_u32_scalar(s))
+                    || !matches!(status.field_type, StructuralFieldType::Scalar(scalar) if is_u32_scalar(scalar))
                 {
                     return None;
                 }
@@ -179,7 +179,7 @@ fn match_captured_run_result(
         if field.relevance.is_erased() {
             return None;
         }
-        let is_u64 = matches!(field.field_type, StructuralFieldType::Scalar(s) if is_u64_scalar(s));
+        let is_u64 = matches!(field.field_type, StructuralFieldType::Scalar(scalar) if is_u64_scalar(scalar));
         let is_bool = matches!(
             field.field_type,
             StructuralFieldType::Scalar(ScalarType::Boolean)

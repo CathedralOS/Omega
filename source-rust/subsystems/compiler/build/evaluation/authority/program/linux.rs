@@ -198,8 +198,11 @@ pub(super) fn supervise(dir: &Path) -> io::Result<()> {
     }
     let request = decode_request(&fs::read(dir.join("request"))?)?;
     let mut initial = Vec::with_capacity(request.inputs.len());
-    for (i, name) in request.inputs.into_iter().enumerate() {
-        initial.push((name, Arc::from(fs::read(dir.join(format!("in-{i}")))?)));
+    for (input_index, name) in request.inputs.into_iter().enumerate() {
+        initial.push((
+            name,
+            Arc::from(fs::read(dir.join(format!("in-{input_index}")))?),
+        ));
     }
     let files = PrivateFilesystemFiles {
         initial,

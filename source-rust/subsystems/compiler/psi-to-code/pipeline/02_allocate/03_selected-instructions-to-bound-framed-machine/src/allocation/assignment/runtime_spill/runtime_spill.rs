@@ -342,7 +342,7 @@ impl RuntimeSpillStepRewrite {
             ),
             Self::Merged(program) => (None, program.shared_plan()),
         };
-        let source_plan = source_plan.filter(|src| !Arc::ptr_eq(src, &transformed_plan));
+        let source_plan = source_plan.filter(|source| !Arc::ptr_eq(source, &transformed_plan));
         drop(self);
         drop(source_plan);
         drop(transformed_plan);

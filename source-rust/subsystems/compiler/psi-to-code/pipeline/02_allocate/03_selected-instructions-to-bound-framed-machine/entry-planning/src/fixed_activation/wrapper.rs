@@ -17,7 +17,7 @@ const TRANSPORT: &str = "fixed activation value has no complete target ABI trans
 
 struct HelperAbi {
     args: [R; 5],            // Registers carrying up to five private helper arguments.
-    ret: R,                  // Primary return register checked for zero/nonzero helper status.
+    return_register: R,      // Primary return register checked for zero/nonzero helper status.
     prepare_owner_ret: R, // Secondary register returning the newly prepared activation owner pointer.
     indirect_ret: Option<R>, // Register that must mirror the indirect-return pointer on x86-64; None on AArch64.
 }
@@ -27,13 +27,13 @@ impl HelperAbi {
         match policy {
             CallingPolicy::SystemVAMD64 => Ok(Self {
                 args: [R::X86Rdi, R::X86Rsi, R::X86Rdx, R::X86Rcx, R::X86R8],
-                ret: R::X86Rax,
+                return_register: R::X86Rax,
                 prepare_owner_ret: R::X86Rdx,
                 indirect_ret: Some(R::X86Rax),
             }),
             CallingPolicy::MicrosoftX64 => Ok(Self {
                 args: [R::X86Rcx, R::X86Rdx, R::X86R8, R::X86R9, R::X86R10],
-                ret: R::X86Rax,
+                return_register: R::X86Rax,
                 prepare_owner_ret: R::X86Rdx,
                 indirect_ret: Some(R::X86Rax),
             }),
@@ -45,7 +45,7 @@ impl HelperAbi {
                     R::Aarch64X(3),
                     R::Aarch64X(4),
                 ],
-                ret: R::Aarch64X(0),
+                return_register: R::Aarch64X(0),
                 prepare_owner_ret: R::Aarch64X(2),
                 indirect_ret: None,
             }),
@@ -142,12 +142,16 @@ pub fn plan_call(
         .parameters
         .iter()
         .zip(&frame.inputs)
-        .map(|(p, (_, n))| value_storage(p, *n).map_err(|_| TRANSPORT))
+        .map(|(parameter, (_, byte_count))| {
+            value_storage(parameter, *byte_count).map_err(|_| TRANSPORT)
+        })
         .collect::<Result<Vec<_>>>()?;
     let output = call
         .result
         .as_ref()
-        .map(|p| value_storage(p, frame.result.1).map_err(|_| TRANSPORT))
+        .map(|result_parameter| {
+            value_storage(result_parameter, frame.result.1).map_err(|_| TRANSPORT)
+        })
         .transpose()?;
     let granule = frame_admission::frame_layout::stack_commit_granule_bytes(target)
         .ok_or("unclosed wrapper stack granule")?;
@@ -174,13 +178,13 @@ pub fn plan_call(
         enc.capture_registers(&mut before, input.pieces(), *offset)
             .map_err(|_| TRANSPORT)?;
     }
-    for (input, (offset, n)) in inputs.iter().zip(&frame.inputs) {
+    for (input, (offset, byte_count)) in inputs.iter().zip(&frame.inputs) {
         enc.capture_stack(&mut before, input.pieces(), *offset, stack_bias)
             .map_err(|_| TRANSPORT)?;
         if input.is_indirect() {
             enc.copy_word(&mut before, *offset, frame.input_pointer, 8)
                 .map_err(|_| TRANSPORT)?;
-            enc.copy_indirect(&mut before, *offset, frame.input_pointer, *n, true)
+            enc.copy_indirect(&mut before, *offset, frame.input_pointer, *byte_count, true)
                 .map_err(|_| TRANSPORT)?;
         }
     }
@@ -197,7 +201,7 @@ pub fn plan_call(
             };
             if transfer
                 .as_ref()
-                .is_some_and(|t| t.transfer().argument_bytes != argument.1)
+                .is_some_and(|planned| planned.transfer().argument_bytes != argument.1)
             {
                 return Err("fixed worker job and prepare input differ");
             }
@@ -446,8 +450,14 @@ pub fn plan_call(
                 return Err(TRANSPORT);
             }
             wrap.load(&mut before, helper_abi.args[0], lease.0)?;
-            enc.memory(&mut zero, helper_abi.ret, frame.result.0, 8, false)
-                .map_err(|_| TRANSPORT)?;
+            enc.memory(
+                &mut zero,
+                helper_abi.return_register,
+                frame.result.0,
+                8,
+                false,
+            )
+            .map_err(|_| TRANSPORT)?;
         }
         Action::ResumeLease {
             mode,
@@ -490,7 +500,7 @@ pub fn plan_call(
         Some(ValueStorage::Direct(pieces)) => {
             if pieces
                 .iter()
-                .any(|p| matches!(p.location, WordLocation::Stack(_)))
+                .any(|piece| matches!(piece.location, WordLocation::Stack(_)))
             {
                 return Err(TRANSPORT);
             }
@@ -600,8 +610,13 @@ struct Wrapper<'a> {
 fn constant(code: &mut Ops, register: R, value: u64) {
     code.push(Op::Constant { register, value });
 }
-fn sub(home: Home, field: FixedField, n: u32) -> Result<u32> {
-    if field.bytes != n || field.offset.checked_add(n).is_none_or(|end| end > home.1) {
+fn sub(home: Home, field: FixedField, byte_count: u32) -> Result<u32> {
+    if field.bytes != byte_count
+        || field
+            .offset
+            .checked_add(byte_count)
+            .is_none_or(|end| end > home.1)
+    {
         return Err("activation field exceeds its checked value");
     }
     home.0.checked_add(field.offset).ok_or(TRANSPORT)
@@ -679,7 +694,7 @@ fn words(len: u32) -> impl Iterator<Item = (u32, u8)> {
     std::iter::from_fn(move || {
         let width = [8u8, 4, 2, 1]
             .into_iter()
-            .find(|&n| u32::from(n) <= len - offset)?;
+            .find(|&candidate_width| u32::from(candidate_width) <= len - offset)?;
         let start = offset;
         offset += u32::from(width);
         Some((start, width))

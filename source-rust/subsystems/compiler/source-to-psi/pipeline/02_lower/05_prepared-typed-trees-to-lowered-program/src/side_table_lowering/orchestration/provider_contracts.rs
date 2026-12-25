@@ -270,7 +270,10 @@ pub(in crate::side_table_lowering) fn attach_provider_contracts(
                         .find(|row| identities.text(row.identity) == Some(method.requirement_name)),
                 };
                 if matched_boundary.is_none()
-                    && selection.methods.iter().any(|m| m.boundary_id.is_some())
+                    && selection
+                        .methods
+                        .iter()
+                        .any(|method| method.boundary_id.is_some())
                 {
                     continue;
                 }
@@ -564,7 +567,7 @@ pub(in crate::side_table_lowering) fn attach_provider_contracts(
                 let scalar_parameters: Vec<_> = candidate_tm
                     .parameters
                     .iter()
-                    .map(|p| p.scalar_type)
+                    .map(|parameter| parameter.scalar_type)
                     .collect();
                 let result = match &candidate_tm.result {
                     terminal_psi::TerminalMachineResult::Unit => {
@@ -734,7 +737,7 @@ pub(in crate::side_table_lowering) fn attach_provider_contracts(
                         source_candidate: elaboration
                             .module
                             .machine(method.candidate_machine)
-                            .and_then(|m| m.declaration.as_ref())
+                            .and_then(|machine| machine.declaration.as_ref())
                             .and_then(|decl| {
                                 identities.text(if decl.specialization.is_some() {
                                     decl.machine.identity()

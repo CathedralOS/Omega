@@ -26,8 +26,8 @@ fn mov_imm64(out: &mut Vec<u8>, rd: u8, imm: u64) {
     for hw in 0..4u32 {
         let chunk = ((imm >> (hw * 16)) & 0xffff) as u32;
         if chunk != 0 || (hw == 3 && !emitted) {
-            let op = if !emitted { 0xd280_0000 } else { 0xf280_0000 };
-            emit(out, op | (hw << 21) | (chunk << 5) | rd);
+            let opcode = if !emitted { 0xd280_0000 } else { 0xf280_0000 };
+            emit(out, opcode | (hw << 21) | (chunk << 5) | rd);
             emitted = true;
         }
     }
@@ -737,7 +737,7 @@ fn encode_aarch64_split_switch_stub(
     let frame = site
         .outgoing_copy_bytes
         .checked_add(16)
-        .and_then(|n| n.checked_next_multiple_of(16))
+        .and_then(|size| size.checked_next_multiple_of(16))
         .ok_or(AdapterEncodingError)?;
     let saved_sp_off = frame - 16;
     let saved_lr_off = frame - 8;
@@ -746,16 +746,16 @@ fn encode_aarch64_split_switch_stub(
     mov_from_sp(&mut out, 10); // x10 = old_sp
     str_u64(&mut out, 10, 9, saved_sp_off)?;
     str_u64(&mut out, 30, 9, saved_lr_off)?;
-    let mut off = 0u32;
-    while off + 8 <= site.outgoing_copy_bytes {
-        ldr_u64(&mut out, 11, 10, off)?;
-        str_u64(&mut out, 11, 9, off)?;
-        off += 8;
+    let mut offset = 0u32;
+    while offset + 8 <= site.outgoing_copy_bytes {
+        ldr_u64(&mut out, 11, 10, offset)?;
+        str_u64(&mut out, 11, 9, offset)?;
+        offset += 8;
     }
-    while off < site.outgoing_copy_bytes {
-        ldrb_u8(&mut out, 11, 10, off)?;
-        strb_u8(&mut out, 11, 9, off)?;
-        off += 1;
+    while offset < site.outgoing_copy_bytes {
+        ldrb_u8(&mut out, 11, 10, offset)?;
+        strb_u8(&mut out, 11, 9, offset)?;
+        offset += 1;
     }
     mov_to_sp(&mut out, 9);
     let switched_call = out.len();
@@ -786,8 +786,8 @@ pub(super) fn encode_call<Origin>(
     let model = isa_aarch64::validated_aarch64_physical_register_model();
     let emit_seq =
         |code: &mut Vec<u8>, seq: &post_allocation_machine::adapters::AdapterInstructions| {
-            for op in &seq.operations {
-                encode_operation(Architecture::Aarch64, model, op, code)?;
+            for operation in &seq.operations {
+                encode_operation(Architecture::Aarch64, model, operation, code)?;
             }
             Ok::<_, AdapterEncodingError>(())
         };
@@ -829,27 +829,27 @@ pub(super) fn encode_call<Origin>(
     let mut split_switch_stubs = Vec::new();
     let worker_call = match fixed.action {
         FixedActivationAction::Prepare { .. } => {
-            let t = call
+            let transfer = call
                 .transfer
                 .as_ref()
                 .ok_or(AdapterEncodingError)?
                 .transfer();
             code.extend(encode_prepare(
                 layout,
-                t.stack_top,
-                t.alignment,
-                t.argument_offset,
-                t.argument_bytes,
+                transfer.stack_top,
+                transfer.alignment,
+                transfer.argument_offset,
+                transfer.argument_bytes,
             )?);
             None
         }
         FixedActivationAction::Step { worker, .. } => {
-            let t = call
+            let transfer = call
                 .transfer
                 .as_ref()
                 .ok_or(AdapterEncodingError)?
                 .transfer();
-            let (step_bytes, step_call) = encode_step_only(layout, t)?;
+            let (step_bytes, step_call) = encode_step_only(layout, transfer)?;
             let mut field = helper.checked_add(step_call).ok_or(AdapterEncodingError)?;
             code.extend(step_bytes);
             if let Some(bridge) = &call.entry_bridge {
@@ -862,12 +862,12 @@ pub(super) fn encode_call<Origin>(
             Some((field, worker))
         }
         FixedActivationAction::StepSplit { worker, .. } => {
-            let t = call
+            let transfer = call
                 .transfer
                 .as_ref()
                 .ok_or(AdapterEncodingError)?
                 .transfer();
-            let (step_bytes, step_call) = encode_split_step(layout, t)?;
+            let (step_bytes, step_call) = encode_split_step(layout, transfer)?;
             let mut field = helper.checked_add(step_call).ok_or(AdapterEncodingError)?;
             code.extend(step_bytes);
             if let Some(bridge) = &call.entry_bridge {
@@ -877,8 +877,8 @@ pub(super) fn encode_call<Origin>(
                 field = at.checked_add(callee).ok_or(AdapterEncodingError)?;
                 code.extend(bridge_bytes);
             }
-            split_switch_stubs.reserve_exact(t.split_switches.len());
-            for &site in &t.split_switches {
+            split_switch_stubs.reserve_exact(transfer.split_switches.len());
+            for &site in &transfer.split_switches {
                 split_switch_stubs.push(encode_aarch64_split_switch_stub(layout, site)?);
             }
             Some((field, worker))

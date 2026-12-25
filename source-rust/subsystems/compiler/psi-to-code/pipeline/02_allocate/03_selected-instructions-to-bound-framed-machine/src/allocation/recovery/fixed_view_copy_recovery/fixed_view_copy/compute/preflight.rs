@@ -124,9 +124,9 @@ pub(crate) fn next_instruction_id(
                     function: function_index,
                 });
             }
-            let idx = id as usize;
-            let word = idx >> 6;
-            let bit = 1u64 << (idx & 63);
+            let entry_index = id as usize;
+            let word = entry_index >> 6;
+            let bit = 1u64 << (entry_index & 63);
             if (seen[word] & bit) != 0 {
                 return Err(FixedViewCopyError::FunctionMismatch {
                     function: function_index,
@@ -232,12 +232,12 @@ pub(crate) fn find_site_block(
         Ok(block_id)
     };
     if let Some(block_index) = function.blocks.instruction_block(instruction)
-        && let Some(pos) = function
+        && let Some(instruction_position) = function
             .blocks
             .instruction_index_in_block(block_index, instruction)
     {
         let block = &function.blocks[block_index];
-        return check_site(block.id, &block.instructions[pos]);
+        return check_site(block.id, &block.instructions[instruction_position]);
     }
     for block in &function.blocks {
         let destination = terminator_instruction(&block.terminator);

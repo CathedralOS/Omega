@@ -50,7 +50,7 @@ impl<'a> MachineIndex<'a> {
             Self::Sorted(machines) => find_machine_by_id(machines, id, |machine| machine.id),
             Self::Indexed(positions) => {
                 find_machine_by_id(positions, id, |&(machine_id, _)| machine_id)
-                    .map(|idx| positions[idx].1)
+                    .map(|position_index| positions[position_index].1)
             }
         }
     }
@@ -159,7 +159,11 @@ pub fn validate_normal_returns(module: &terminal_psi::TerminalModule) -> Result<
         .types
         .structural_types
         .iter()
-        .filter_map(|ty| ty.nominal_cleanup.as_ref().and_then(|s| s.cleanup_machine))
+        .filter_map(|ty| {
+            ty.nominal_cleanup
+                .as_ref()
+                .and_then(|cleanup| cleanup.cleanup_machine)
+        })
         .peekable();
     if selections.peek().is_none() {
         return Ok(());

@@ -82,7 +82,7 @@ pub enum ParallelIngestError<E> {
 fn resolve_worker_count(requested_threads: usize, unit_count: usize) -> usize {
     let base = if requested_threads == 0 {
         std::thread::available_parallelism()
-            .map(|n| n.get())
+            .map(|parallelism| parallelism.get())
             .unwrap_or(1)
     } else {
         requested_threads
@@ -113,7 +113,7 @@ pub fn parse_streams_parallel_lock_free(
                 Arc::clone(&unit.source),
                 stream,
             )
-            .map_err(|err| (unit_index, err))?;
+            .map_err(|parse_error| (unit_index, parse_error))?;
             results.push((unit.source_id, trees, roots));
         }
         return Ok(ParallelSyntaxBatch { units: results });
@@ -166,13 +166,13 @@ pub fn parse_streams_parallel_lock_free(
                         stream,
                     ) {
                         Ok(roots) => local_chunks.push((unit_index, local_trees, roots)),
-                        Err(err) => {
+                        Err(parse_error) => {
                             earliest_error_unit.fetch_min(unit_index, Ordering::Relaxed);
                             if local_error
                                 .as_ref()
                                 .is_none_or(|(prev, _)| unit_index < *prev)
                             {
-                                local_error = Some((unit_index, err));
+                                local_error = Some((unit_index, parse_error));
                             }
                         }
                     }
@@ -186,7 +186,7 @@ pub fn parse_streams_parallel_lock_free(
             .collect()
     });
 
-    let source_ids: Vec<SourceId> = units.iter().map(|(u, _)| u.source_id).collect();
+    let source_ids: Vec<SourceId> = units.iter().map(|(unit, _)| unit.source_id).collect();
     collect_worker_outputs(&source_ids, worker_outputs)
 }
 
@@ -218,8 +218,8 @@ where
         let mut results = Vec::with_capacity(count);
         for (unit_index, unit) in units.iter().enumerate() {
             let mut trees = SyntaxTrees::new(unit.source_id);
-            let roots =
-                parse_unit_pull(unit, &mut trees, &mut scratch).map_err(|err| (unit_index, err))?;
+            let roots = parse_unit_pull(unit, &mut trees, &mut scratch)
+                .map_err(|parse_error| (unit_index, parse_error))?;
             results.push((unit.source_id, trees, roots));
         }
         return Ok(ParallelSyntaxBatch { units: results });
@@ -267,13 +267,13 @@ where
                     let mut local_trees = SyntaxTrees::new(unit.source_id);
                     match parse_unit_pull(unit, &mut local_trees, &mut local_scratch) {
                         Ok(roots) => local_chunks.push((unit_index, local_trees, roots)),
-                        Err(err) => {
+                        Err(parse_error) => {
                             earliest_error_unit.fetch_min(unit_index, Ordering::Relaxed);
                             if local_error
                                 .as_ref()
                                 .is_none_or(|(prev, _)| unit_index < *prev)
                             {
-                                local_error = Some((unit_index, err));
+                                local_error = Some((unit_index, parse_error));
                             }
                         }
                     }
@@ -287,7 +287,7 @@ where
             .collect()
     });
 
-    let source_ids: Vec<SourceId> = units.iter().map(|u| u.source_id).collect();
+    let source_ids: Vec<SourceId> = units.iter().map(|unit| unit.source_id).collect();
     collect_worker_outputs(&source_ids, worker_outputs)
 }
 
@@ -324,12 +324,12 @@ fn collect_worker_outputs<Err>(
         (0..count).map(|_| None).collect();
 
     for (chunks, local_error) in worker_outputs {
-        if let Some((err_idx, err)) = local_error
+        if let Some((err_idx, parse_error)) = local_error
             && earliest_error
                 .as_ref()
                 .is_none_or(|(prev, _)| err_idx < *prev)
         {
-            earliest_error = Some((err_idx, err));
+            earliest_error = Some((err_idx, parse_error));
         }
         for (unit_index, trees, roots) in chunks {
             ordered_chunks[unit_index] = Some((trees, roots));

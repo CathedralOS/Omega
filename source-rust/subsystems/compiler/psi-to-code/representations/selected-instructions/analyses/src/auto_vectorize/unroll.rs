@@ -96,15 +96,15 @@ fn demand_for_loop(group: &GroupLoop<'_>) -> Option<Demand> {
                 demand.arithmetic_quarter_cycles +=
                     2 * u32::from(profile.shift.cycles_per_issue_quarter_cycles);
             }
-            VecDagNode::Binary { op, .. } => {
-                let cost = match op {
+            VecDagNode::Binary { op: binary_op, .. } => {
+                let cost = match binary_op {
                     VectorBinaryOp::MulI16x8 => profile.mul_i16,
                     VectorBinaryOp::MulI32x4 if x86 && !group.memory.wide() => {
                         profile.sse_mul_i32?
                     }
                     VectorBinaryOp::MulI32x4 => profile.mul_i32,
                     VectorBinaryOp::Difference { operation, .. } => {
-                        if x86 && !x86::is_u8_sad(candidate, op) {
+                        if x86 && !x86::is_u8_sad(candidate, binary_op) {
                             if matches!(
                                 operation,
                                 absolute_difference::Operation::WrappedHalfwords
@@ -538,9 +538,9 @@ impl Emitter<'_> {
             }
             return Ok(());
         }
-        let instruction = if let Some(op) = pairs {
+        let instruction = if let Some(difference_op) = pairs {
             self.instruction(
-                SelectedInstructionKind::PackedDifferenceReg { op },
+                SelectedInstructionKind::PackedDifferenceReg { op: difference_op },
                 keys.packed_difference_reg
                     .ok_or(VectorizationError::MalformedLoop)?,
                 &[input, accumulator, accumulator],
@@ -1157,8 +1157,12 @@ impl GroupLoop<'_> {
                         }
                     }
                 }
-                VecDagNode::Binary { op, lhs, rhs } => {
-                    if self.memory.x86 && x86::is_u8_sad(self.candidate, op) {
+                VecDagNode::Binary {
+                    op: binary_op,
+                    lhs,
+                    rhs,
+                } => {
+                    if self.memory.x86 && x86::is_u8_sad(self.candidate, binary_op) {
                         let (kind, key) = if self.memory.wide() {
                             (
                                 SelectedInstructionKind::PackedSadU8x32Reg,
@@ -1182,7 +1186,7 @@ impl GroupLoop<'_> {
                                 self.candidate,
                                 self.last_use,
                                 position,
-                                op,
+                                binary_op,
                                 lhs,
                                 rhs,
                             )
@@ -1215,7 +1219,7 @@ impl GroupLoop<'_> {
                         continue;
                     }
                     if self.memory.x86
-                        && let VectorBinaryOp::Difference { operation, .. } = op
+                        && let VectorBinaryOp::Difference { operation, .. } = binary_op
                         && let Some(((max_kind, max_key), (min_kind, min_key), (sub_kind, sub_key))) =
                             x86::ordered_difference_ops(
                                 operation,
@@ -1227,13 +1231,13 @@ impl GroupLoop<'_> {
                             let vlhs = results[lhs][copy];
                             let vrhs = results[rhs][copy];
                             let max_val = if self.memory.wide() {
-                                let res = emit.scratch(*value, 2)?;
+                                let result = emit.scratch(*value, 2)?;
                                 body.push(emit.instruction(
                                     max_kind,
                                     max_key,
-                                    &[vlhs, vrhs, res],
+                                    &[vlhs, vrhs, result],
                                 )?);
-                                res
+                                result
                             } else {
                                 let copy_reg = emit.scratch(vlhs, 1)?;
                                 body.push(
@@ -1245,22 +1249,22 @@ impl GroupLoop<'_> {
                                         &[vlhs, copy_reg],
                                     )?,
                                 );
-                                let res = emit.scratch(*value, 2)?;
+                                let result = emit.scratch(*value, 2)?;
                                 body.push(emit.instruction(
                                     max_kind,
                                     max_key,
-                                    &[copy_reg, vrhs, res],
+                                    &[copy_reg, vrhs, result],
                                 )?);
-                                res
+                                result
                             };
                             let min_val = if self.memory.wide() {
-                                let res = emit.scratch(*value, 2)?;
+                                let result = emit.scratch(*value, 2)?;
                                 body.push(emit.instruction(
                                     min_kind,
                                     min_key,
-                                    &[vlhs, vrhs, res],
+                                    &[vlhs, vrhs, result],
                                 )?);
-                                res
+                                result
                             } else {
                                 let copy_reg = emit.scratch(vlhs, 1)?;
                                 body.push(
@@ -1272,13 +1276,13 @@ impl GroupLoop<'_> {
                                         &[vlhs, copy_reg],
                                     )?,
                                 );
-                                let res = emit.scratch(*value, 2)?;
+                                let result = emit.scratch(*value, 2)?;
                                 body.push(emit.instruction(
                                     min_kind,
                                     min_key,
-                                    &[copy_reg, vrhs, res],
+                                    &[copy_reg, vrhs, result],
                                 )?);
-                                res
+                                result
                             };
                             *value = emit.scratch(*value, 2)?;
                             body.push(emit.instruction(
@@ -1292,7 +1296,7 @@ impl GroupLoop<'_> {
                     }
                     let (kind, key) = self
                         .memory
-                        .binary(op, emit.constraints)
+                        .binary(binary_op, emit.constraints)
                         .ok_or(VectorizationError::MalformedLoop)?;
                     let (left, right, preserve) =
                         if matches!(kind, SelectedInstructionKind::PackedSseBinary128Reg { .. }) {
@@ -1300,7 +1304,7 @@ impl GroupLoop<'_> {
                                 self.candidate,
                                 self.last_use,
                                 position,
-                                op,
+                                binary_op,
                                 lhs,
                                 rhs,
                             )
@@ -1328,7 +1332,7 @@ impl GroupLoop<'_> {
                             key,
                             &[source, results[right][copy], *value],
                         )?);
-                        *value = emit.finish_binary(op, *value, self.memory, &mut body)?;
+                        *value = emit.finish_binary(binary_op, *value, self.memory, &mut body)?;
                     }
                 }
                 VecDagNode::Select {

@@ -200,8 +200,8 @@ pub mod windows_gui {
         class_name: &[u8],
         title: &[u8],
         style: u32,
-        x: i32,
-        y: i32,
+        window_x: i32,
+        window_y: i32,
         width: i32,
         height: i32,
         parent: u64,
@@ -221,8 +221,8 @@ pub mod windows_gui {
                 class_name.as_ptr(),
                 title.as_ptr(),
                 style,
-                x,
-                y,
+                window_x,
+                window_y,
                 width,
                 height,
                 parent,
@@ -325,22 +325,29 @@ pub mod windows_gui {
 
     pub fn stretch_dibits(
         hdc: u64,
-        dx: i32,
-        dy: i32,
-        dw: i32,
-        dh: i32,
-        sx: i32,
-        sy: i32,
-        sw: i32,
-        sh: i32,
+        dest_x: i32,
+        dest_y: i32,
+        dest_width: i32,
+        dest_height: i32,
+        source_x: i32,
+        source_y: i32,
+        source_width: i32,
+        source_height: i32,
         pixels: &[u8],
         info: &[u8],
         usage: u32,
         rop: u32,
     ) -> Result<i32, &'static str> {
         let hdc = usize::try_from(hdc).map_err(|_| "device context handle exceeds usize")?;
-        let (header_bytes, required_bytes) =
-            validate_stretch_dibits_inputs(sx, sy, sw, sh, pixels, info, usage)?;
+        let (header_bytes, required_bytes) = validate_stretch_dibits_inputs(
+            source_x,
+            source_y,
+            source_width,
+            source_height,
+            pixels,
+            info,
+            usage,
+        )?;
         // Copy into 4-byte-aligned buffers before passing to GDI, copying only the
         // validated `header_bytes` header and `required_bytes` pixel extents.
         let info_words: Vec<u32> = info[..header_bytes]
@@ -362,14 +369,14 @@ pub mod windows_gui {
         Ok(unsafe {
             StretchDIBits(
                 hdc,
-                dx,
-                dy,
-                dw,
-                dh,
-                sx,
-                sy,
-                sw,
-                sh,
+                dest_x,
+                dest_y,
+                dest_width,
+                dest_height,
+                source_x,
+                source_y,
+                source_width,
+                source_height,
                 pixel_words.as_ptr().cast::<c_void>(),
                 info_words.as_ptr().cast::<c_void>(),
                 usage,

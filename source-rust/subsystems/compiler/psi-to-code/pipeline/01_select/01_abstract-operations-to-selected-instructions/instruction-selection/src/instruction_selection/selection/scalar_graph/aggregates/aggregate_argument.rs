@@ -164,15 +164,16 @@ pub(crate) fn transport(
             ..
         } = *location
         {
-            stack_base =
-                Some(stack_base.map_or(stack_byte_offset, |cur| cur.min(stack_byte_offset)));
+            stack_base = Some(
+                stack_base.map_or(stack_byte_offset, |current| current.min(stack_byte_offset)),
+            );
             if let Some(end) = stack_byte_offset.checked_add(byte_size) {
-                stack_max_end = Some(stack_max_end.map_or(end, |cur| cur.max(end)));
+                stack_max_end = Some(stack_max_end.map_or(end, |current| current.max(end)));
             } else {
                 stack_end_overflow = true;
             }
             stack_max_alignment =
-                Some(stack_max_alignment.map_or(alignment, |cur| cur.max(alignment)));
+                Some(stack_max_alignment.map_or(alignment, |current| current.max(alignment)));
         }
     }
     let outgoing_offset = indirect.map(|(_, offset)| offset).or(stack_base);

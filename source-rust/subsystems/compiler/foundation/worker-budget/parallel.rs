@@ -28,7 +28,7 @@ impl<T: Send> SlotVec<T> {
     fn from_vec(items: Vec<T>) -> Self {
         let slots = items
             .into_iter()
-            .map(|v| UnsafeCell::new(Some(v)))
+            .map(|value| UnsafeCell::new(Some(value)))
             .collect();
         Self { slots }
     }
@@ -137,15 +137,18 @@ pub trait ParallelIterator: Sized {
 
     fn collect_vec(self) -> Vec<Self::Item>;
 
-    fn map<R, F>(self, f: F) -> Map<Self, F>
+    fn map<R, F>(self, transform: F) -> Map<Self, F>
     where
         R: Send,
         F: Fn(Self::Item) -> R + Sync,
     {
-        Map { base: self, f }
+        Map {
+            base: self,
+            transform,
+        }
     }
 
-    fn map_init<S, Init, R, F>(self, init: Init, f: F) -> MapInit<Self, Init, F>
+    fn map_init<S, Init, R, F>(self, init: Init, transform: F) -> MapInit<Self, Init, F>
     where
         Init: Fn() -> S + Sync,
         R: Send,
@@ -154,7 +157,7 @@ pub trait ParallelIterator: Sized {
         MapInit {
             base: self,
             init,
-            f,
+            transform,
         }
     }
 
@@ -168,28 +171,34 @@ pub trait ParallelIterator: Sized {
         }
     }
 
-    fn filter_map<R, F>(self, f: F) -> FilterMap<Self, F>
+    fn filter_map<R, F>(self, transform: F) -> FilterMap<Self, F>
     where
         R: Send,
         F: Fn(Self::Item) -> Option<R> + Sync,
     {
-        FilterMap { base: self, f }
+        FilterMap {
+            base: self,
+            transform,
+        }
     }
 
-    fn flat_map<I, F>(self, f: F) -> FlatMap<Self, F>
+    fn flat_map<I, F>(self, transform: F) -> FlatMap<Self, F>
     where
         I: IntoParallelIterator,
         F: Fn(Self::Item) -> I + Sync,
     {
-        FlatMap { base: self, f }
+        FlatMap {
+            base: self,
+            transform,
+        }
     }
 
-    fn for_each<F>(self, f: F)
+    fn for_each<F>(self, consumer: F)
     where
         F: Fn(Self::Item) + Sync,
     {
         for item in self.collect_vec() {
-            f(item);
+            consumer(item);
         }
     }
 
@@ -576,11 +585,11 @@ impl<T: Send> ParallelIterator for ParVec<T> {
         self.items
     }
 
-    fn for_each<F>(self, f: F)
+    fn for_each<F>(self, consumer: F)
     where
         F: Fn(T) + Sync,
     {
-        self.drive_with_init(|| (), |(), _, item| f(item));
+        self.drive_with_init(|| (), |(), _, item| consumer(item));
     }
 }
 
@@ -677,11 +686,11 @@ impl<'a, T: Sync> ParallelIterator for ParSlice<'a, T> {
         self.slice.iter().collect()
     }
 
-    fn for_each<F>(self, f: F)
+    fn for_each<F>(self, consumer: F)
     where
         F: Fn(&'a T) + Sync,
     {
-        self.drive_with_init(|| (), |(), _, item| f(item));
+        self.drive_with_init(|| (), |(), _, item| consumer(item));
     }
 }
 
@@ -763,11 +772,11 @@ impl<'a, T: Send> ParallelIterator for ParSliceMut<'a, T> {
         self.slice.iter_mut().collect()
     }
 
-    fn for_each<F>(self, f: F)
+    fn for_each<F>(self, consumer: F)
     where
         F: Fn(&'a mut T) + Sync,
     {
-        self.drive_with_init(|| (), |(), _, item| f(item));
+        self.drive_with_init(|| (), |(), _, item| consumer(item));
     }
 }
 
@@ -821,11 +830,11 @@ impl ParallelIterator for ParRange {
         self.range.collect()
     }
 
-    fn for_each<F>(self, f: F)
+    fn for_each<F>(self, consumer: F)
     where
         F: Fn(usize) + Sync,
     {
-        self.drive_with_init(|| (), |(), _, item| f(item));
+        self.drive_with_init(|| (), |(), _, item| consumer(item));
     }
 }
 
@@ -869,11 +878,11 @@ impl<'a, T: Sync> ParallelIterator for ParChunks<'a, T> {
         self.slice.chunks(self.chunk_size).collect()
     }
 
-    fn for_each<F>(self, f: F)
+    fn for_each<F>(self, consumer: F)
     where
         F: Fn(&'a [T]) + Sync,
     {
-        self.drive_with_init(|| (), |(), _, item| f(item));
+        self.drive_with_init(|| (), |(), _, item| consumer(item));
     }
 }
 
@@ -924,11 +933,11 @@ impl<'a, T: Send> ParallelIterator for ParChunksMut<'a, T> {
         self.slice.chunks_mut(self.chunk_size).collect()
     }
 
-    fn for_each<F>(self, f: F)
+    fn for_each<F>(self, consumer: F)
     where
         F: Fn(&'a mut [T]) + Sync,
     {
-        self.drive_with_init(|| (), |(), _, item| f(item));
+        self.drive_with_init(|| (), |(), _, item| consumer(item));
     }
 }
 
@@ -980,11 +989,11 @@ impl<I: IndexedParallelIterator> ParallelIterator for WithChunk<I> {
         self.base.collect_vec()
     }
 
-    fn for_each<F>(self, f: F)
+    fn for_each<F>(self, consumer: F)
     where
         F: Fn(Self::Item) + Sync,
     {
-        self.drive_with_init(|| (), |(), _, item| f(item));
+        self.drive_with_init(|| (), |(), _, item| consumer(item));
     }
 }
 
@@ -1017,11 +1026,11 @@ impl<I: IndexedParallelIterator> ParallelIterator for Enumerate<I> {
         self.base.collect_vec().into_iter().enumerate().collect()
     }
 
-    fn for_each<F>(self, f: F)
+    fn for_each<F>(self, consumer: F)
     where
         F: Fn((usize, I::Item)) + Sync,
     {
-        self.drive_with_init(|| (), |(), _, item| f(item));
+        self.drive_with_init(|| (), |(), _, item| consumer(item));
     }
 }
 
@@ -1062,11 +1071,11 @@ impl<A: IndexedParallelIterator, B: IndexedParallelIterator> ParallelIterator fo
             .collect()
     }
 
-    fn for_each<F>(self, f: F)
+    fn for_each<F>(self, consumer: F)
     where
         F: Fn((A::Item, B::Item)) + Sync,
     {
-        self.drive_with_init(|| (), |(), _, item| f(item));
+        self.drive_with_init(|| (), |(), _, item| consumer(item));
     }
 }
 
@@ -1096,7 +1105,7 @@ impl<A: IndexedParallelIterator, B: IndexedParallelIterator> IndexedParallelIter
 
 pub struct Map<I, F> {
     base: I,
-    f: F,
+    transform: F,
 }
 
 impl<I, R, F> ParallelIterator for Map<I, F>
@@ -1113,12 +1122,12 @@ where
             return Vec::new();
         }
         let out = SlotVec::empty(len);
-        let f = &self.f;
+        let transform = &self.transform;
         self.base.drive_with_init(
             || (),
             |(), item_index, item| {
                 // SAFETY: `item_index` is uniquely claimed.
-                unsafe { out.write(item_index, f(item)) };
+                unsafe { out.write(item_index, transform(item)) };
             },
         );
         out.into_vec()
@@ -1128,9 +1137,9 @@ where
     where
         C: Fn(R) + Sync,
     {
-        let f = &self.f;
+        let transform = &self.transform;
         self.base
-            .drive_with_init(|| (), |(), _, item| consumer(f(item)));
+            .drive_with_init(|| (), |(), _, item| consumer(transform(item)));
     }
 }
 
@@ -1153,10 +1162,10 @@ where
         Init: Fn() -> S + Sync,
         C: Fn(&mut S, usize, R) + Sync,
     {
-        let f = &self.f;
+        let transform = &self.transform;
         self.base
             .drive_with_step(step, init, |state, item_index, item| {
-                consumer(state, item_index, f(item))
+                consumer(state, item_index, transform(item))
             });
     }
 }
@@ -1164,7 +1173,7 @@ where
 pub struct MapInit<I, Init, F> {
     base: I,
     init: Init,
-    f: F,
+    transform: F,
 }
 
 impl<I, S, Init, R, F> ParallelIterator for MapInit<I, Init, F>
@@ -1182,11 +1191,11 @@ where
             return Vec::new();
         }
         let out = SlotVec::empty(len);
-        let f = &self.f;
+        let transform = &self.transform;
         self.base
             .drive_with_init(self.init, |state, item_index, item| {
                 // SAFETY: `item_index` is uniquely claimed.
-                unsafe { out.write(item_index, f(state, item)) };
+                unsafe { out.write(item_index, transform(state, item)) };
             });
         out.into_vec()
     }
@@ -1195,9 +1204,9 @@ where
     where
         C: Fn(R) + Sync,
     {
-        let f = &self.f;
+        let transform = &self.transform;
         self.base
-            .drive_with_init(self.init, |state, _, item| consumer(f(state, item)));
+            .drive_with_init(self.init, |state, _, item| consumer(transform(state, item)));
     }
 }
 
@@ -1222,11 +1231,11 @@ where
         C: Fn(&mut S2, usize, R) + Sync,
     {
         let init = &self.init;
-        let f = &self.f;
+        let transform = &self.transform;
         self.base.drive_with_step(
             step,
             || (init(), init2()),
-            |(s1, s2), item_index, item| consumer(s2, item_index, f(s1, item)),
+            |(s1, s2), item_index, item| consumer(s2, item_index, transform(s1, item)),
         );
     }
 }
@@ -1279,7 +1288,7 @@ where
 
 pub struct FilterMap<I, F> {
     base: I,
-    f: F,
+    transform: F,
 }
 
 impl<I, R, F> ParallelIterator for FilterMap<I, F>
@@ -1296,12 +1305,12 @@ where
             return Vec::new();
         }
         let out = SlotVec::empty(len);
-        let f = &self.f;
+        let transform = &self.transform;
         self.base.drive_with_init(
             || (),
             |(), item_index, item| {
                 // SAFETY: `item_index` is uniquely claimed.
-                unsafe { out.write(item_index, f(item)) };
+                unsafe { out.write(item_index, transform(item)) };
             },
         );
         out.into_flattened_options()
@@ -1311,11 +1320,11 @@ where
     where
         C: Fn(R) + Sync,
     {
-        let f = &self.f;
+        let transform = &self.transform;
         self.base.drive_with_init(
             || (),
             |(), _, item| {
-                if let Some(mapped_item) = f(item) {
+                if let Some(mapped_item) = transform(item) {
                     consumer(mapped_item);
                 }
             },
@@ -1325,7 +1334,7 @@ where
 
 pub struct FlatMap<I, F> {
     base: I,
-    f: F,
+    transform: F,
 }
 
 impl<I, Sub, F> ParallelIterator for FlatMap<I, F>
@@ -1342,11 +1351,11 @@ where
             return Vec::new();
         }
         let out = SlotVec::empty(len);
-        let f = &self.f;
+        let transform = &self.transform;
         self.base.drive_with_init(
             || (),
             |(), item_index, item| {
-                let nested = f(item).into_par_iter().collect_vec();
+                let nested = transform(item).into_par_iter().collect_vec();
                 // SAFETY: `item_index` is uniquely claimed.
                 unsafe { out.write(item_index, nested) };
             },
@@ -1358,12 +1367,12 @@ where
     where
         C: Fn(Sub::Item) + Sync,
     {
-        let f = &self.f;
+        let transform = &self.transform;
         let consumer = &consumer;
         self.base.drive_with_init(
             || (),
             |(), _, item| {
-                f(item).into_par_iter().for_each(consumer);
+                transform(item).into_par_iter().for_each(consumer);
             },
         );
     }

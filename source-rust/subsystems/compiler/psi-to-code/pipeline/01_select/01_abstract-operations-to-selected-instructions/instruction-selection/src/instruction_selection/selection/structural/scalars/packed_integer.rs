@@ -1529,9 +1529,9 @@ pub(crate) fn emit(
         LegalizedScalarInstructionKind::PackedIntegerTernary {
             result,
             operation,
-            a,
-            b,
-            c,
+            a: first_operand,
+            b: second_operand,
+            c: third_operand,
         } => {
             terminal_semantics::packed_integer_ternary_array_type(
                 geometry.iter(),
@@ -1547,7 +1547,11 @@ pub(crate) fn emit(
                         .constraints
                         .packed_table_lookup_2_u8x16
                         .ok_or_else(invalid)?,
-                    vec![(a, 16), (b, 16), (c, 16)],
+                    vec![
+                        (first_operand, 16),
+                        (second_operand, 16),
+                        (third_operand, 16),
+                    ],
                 ),
                 semantic_vocabulary::PackedIntegerTernaryOperation::MulAddI16x8 => (
                     SelectedInstructionKind::PackedMulAddI16x8Reg,
@@ -1555,7 +1559,11 @@ pub(crate) fn emit(
                         .constraints
                         .packed_mul_add_i16x8_reg
                         .ok_or_else(invalid)?,
-                    vec![(a, 16), (b, 16), (c, 16)],
+                    vec![
+                        (first_operand, 16),
+                        (second_operand, 16),
+                        (third_operand, 16),
+                    ],
                 ),
                 semantic_vocabulary::PackedIntegerTernaryOperation::MulSubI16x8 => (
                     SelectedInstructionKind::PackedMulSubI16x8Reg,
@@ -1563,7 +1571,11 @@ pub(crate) fn emit(
                         .constraints
                         .packed_mul_add_i16x8_reg
                         .ok_or_else(invalid)?,
-                    vec![(a, 16), (b, 16), (c, 16)],
+                    vec![
+                        (first_operand, 16),
+                        (second_operand, 16),
+                        (third_operand, 16),
+                    ],
                 ),
                 semantic_vocabulary::PackedIntegerTernaryOperation::WidenMulAddU8x8ToU16x8 => (
                     SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg,
@@ -1571,7 +1583,7 @@ pub(crate) fn emit(
                         .constraints
                         .packed_mul_add_i16x8_reg
                         .ok_or_else(invalid)?,
-                    vec![(a, 8), (b, 8), (c, 16)],
+                    vec![(first_operand, 8), (second_operand, 8), (third_operand, 16)],
                 ),
                 semantic_vocabulary::PackedIntegerTernaryOperation::UdotAddU8x16ToU32x4 => (
                     SelectedInstructionKind::PackedUdotAddU8x16ToU32x4,
@@ -1579,7 +1591,11 @@ pub(crate) fn emit(
                         .constraints
                         .packed_dot_add_u8x16_to_u32x4
                         .ok_or_else(invalid)?,
-                    vec![(a, 16), (b, 16), (c, 16)],
+                    vec![
+                        (first_operand, 16),
+                        (second_operand, 16),
+                        (third_operand, 16),
+                    ],
                 ),
                 semantic_vocabulary::PackedIntegerTernaryOperation::SdotAddI8x16ToI32x4 => (
                     SelectedInstructionKind::PackedSdotAddI8x16ToI32x4,
@@ -1587,7 +1603,11 @@ pub(crate) fn emit(
                         .constraints
                         .packed_dot_add_u8x16_to_u32x4
                         .ok_or_else(invalid)?,
-                    vec![(a, 16), (b, 16), (c, 16)],
+                    vec![
+                        (first_operand, 16),
+                        (second_operand, 16),
+                        (third_operand, 16),
+                    ],
                 ),
                 semantic_vocabulary::PackedIntegerTernaryOperation::SdotAddI8x32ToI32x8
                 | semantic_vocabulary::PackedIntegerTernaryOperation::UsdotAddU8I8x64ToI32x16
@@ -1600,7 +1620,11 @@ pub(crate) fn emit(
                         .constraints
                         .packed_usdot_add_u8_i8x16_to_i32x4
                         .ok_or_else(invalid)?,
-                    vec![(a, 16), (b, 16), (c, 16)],
+                    vec![
+                        (first_operand, 16),
+                        (second_operand, 16),
+                        (third_operand, 16),
+                    ],
                 ),
             };
             (result, inputs, kind, key)
@@ -1608,9 +1632,9 @@ pub(crate) fn emit(
         LegalizedScalarInstructionKind::PackedFloatTernary {
             result,
             operation,
-            a,
-            b,
-            c,
+            a: first_operand,
+            b: second_operand,
+            c: third_operand,
         } => {
             terminal_semantics::packed_float_ternary_operand_type(
                 geometry.iter(),
@@ -1623,12 +1647,20 @@ pub(crate) fn emit(
                 semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x4 => (
                     SelectedInstructionKind::PackedFmaF32x4,
                     builder.constraints.packed_fma_f32x4.ok_or_else(invalid)?,
-                    vec![(a, 16), (b, 16), (c, 16)],
+                    vec![
+                        (first_operand, 16),
+                        (second_operand, 16),
+                        (third_operand, 16),
+                    ],
                 ),
                 semantic_vocabulary::PackedFloatTernaryOperation::FmaF64x2 => (
                     SelectedInstructionKind::PackedFmaF64x2,
                     builder.constraints.packed_fma_f64x2.ok_or_else(invalid)?,
-                    vec![(a, 16), (b, 16), (c, 16)],
+                    vec![
+                        (first_operand, 16),
+                        (second_operand, 16),
+                        (third_operand, 16),
+                    ],
                 ),
                 semantic_vocabulary::PackedFloatTernaryOperation::BitSelectF32x4 => (
                     SelectedInstructionKind::PackedBitSelectF32x4,
@@ -1636,7 +1668,11 @@ pub(crate) fn emit(
                         .constraints
                         .packed_bit_select_f32x4
                         .ok_or_else(invalid)?,
-                    vec![(a, 16), (b, 16), (c, 16)],
+                    vec![
+                        (first_operand, 16),
+                        (second_operand, 16),
+                        (third_operand, 16),
+                    ],
                 ),
                 semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x16
                 | semantic_vocabulary::PackedFloatTernaryOperation::FmaF32x8
@@ -1992,8 +2028,8 @@ pub(crate) fn emit(
             let mut vec_len = 0usize;
             for input in &inputs {
                 match *input {
-                    PackedInput::Vector(v) => {
-                        vec_operands[vec_len] = v;
+                    PackedInput::Vector(vector_reg) => {
+                        vec_operands[vec_len] = vector_reg;
                         vec_len += 1;
                     }
                     PackedInput::Memory {
@@ -2017,7 +2053,7 @@ pub(crate) fn emit(
                             ),
                             _ => return Err(invalid()),
                         };
-                        let v = push_typed_scratch(builder, load_key, 1, vec_ty)?;
+                        let vector_reg = push_typed_scratch(builder, load_key, 1, vec_ty)?;
                         memory(
                             builder,
                             row,
@@ -2026,8 +2062,13 @@ pub(crate) fn emit(
                             bytes,
                             SelectedMemoryAccessRole::ReadPlace,
                         )?;
-                        builder.emit(load_kind, load_key, &[pointer, v], provenance(row))?;
-                        vec_operands[vec_len] = v;
+                        builder.emit(
+                            load_kind,
+                            load_key,
+                            &[pointer, vector_reg],
+                            provenance(row),
+                        )?;
+                        vec_operands[vec_len] = vector_reg;
                         vec_len += 1;
                     }
                 }
@@ -2091,21 +2132,21 @@ pub(crate) fn emit(
             if returns_in_gprs {
                 let gpr_ty = gpr_u64_scalar_type();
                 let to_gpr_lo = packed_to_gpr64.ok_or_else(invalid)?;
-                let lo = push_typed_scratch(builder, to_gpr_lo, 1, gpr_ty)?;
+                let low_reg = push_typed_scratch(builder, to_gpr_lo, 1, gpr_ty)?;
                 builder.emit(
                     SelectedInstructionKind::PackedToGpr64,
                     to_gpr_lo,
-                    &[vout, lo],
+                    &[vout, low_reg],
                     provenance(row),
                 )?;
                 match result_shape.byte_size {
                     16 => {
                         let to_gpr_hi = packed_high_to_gpr64.ok_or_else(invalid)?;
-                        let hi = push_typed_scratch(builder, to_gpr_hi, 1, gpr_ty)?;
+                        let high_reg = push_typed_scratch(builder, to_gpr_hi, 1, gpr_ty)?;
                         builder.emit(
                             SelectedInstructionKind::PackedHighToGpr64,
                             to_gpr_hi,
-                            &[vout, hi],
+                            &[vout, high_reg],
                             provenance(row),
                         )?;
                         builder
@@ -2115,7 +2156,7 @@ pub(crate) fn emit(
                                 place: result.place,
                                 byte_offset: 0,
                                 byte_size: 8,
-                                register: lo,
+                                register: low_reg,
                             });
                         builder
                             .transport
@@ -2124,7 +2165,7 @@ pub(crate) fn emit(
                                 place: result.place,
                                 byte_offset: 8,
                                 byte_size: 8,
-                                register: hi,
+                                register: high_reg,
                             });
                     }
                     8 => {
@@ -2135,7 +2176,7 @@ pub(crate) fn emit(
                                 place: result.place,
                                 byte_offset: 0,
                                 byte_size: 8,
-                                register: lo,
+                                register: low_reg,
                             });
                     }
                     4 => {
@@ -2146,7 +2187,7 @@ pub(crate) fn emit(
                         builder.emit(
                             SelectedInstructionKind::ZeroExtendU32,
                             copy_i64,
-                            &[lo, lo32],
+                            &[low_reg, lo32],
                             provenance(row),
                         )?;
                         builder

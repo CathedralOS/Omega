@@ -82,8 +82,14 @@ fn request(
     let writes = if load { vec![1u16, 2] } else { vec![2] };
     let implicit_unit_clobbers = canonical_condition_flags_units(physical)?;
     let footprint = X86_64SelectedFormFootprint {
-        register_reads: reads.iter().map(|&i| operands[i as usize]).collect(),
-        register_writes: writes.iter().map(|&i| operands[i as usize]).collect(),
+        register_reads: reads
+            .iter()
+            .map(|&operand_index| operands[operand_index as usize])
+            .collect(),
+        register_writes: writes
+            .iter()
+            .map(|&operand_index| operands[operand_index as usize])
+            .collect(),
         writes_rflags: true,
         encoded: MachineEncodedEffects {
             external_operand_reads: reads,
@@ -117,8 +123,12 @@ fn encode_bytes(load: bool, width: u8, disp: u32, [base, value, scratch]: [u8; 3
     if !load {
         rr64(&mut bytes, 0x89, value, scratch);
     }
-    for i in 0..width {
-        let reg = if load && i == 0 { value } else { scratch };
+    for byte_index in 0..width {
+        let reg = if load && byte_index == 0 {
+            value
+        } else {
+            scratch
+        };
         bytes.push(rex(load, reg, 0, base));
         if load {
             bytes.push(0x0f);
@@ -128,11 +138,16 @@ fn encode_bytes(load: bool, width: u8, disp: u32, [base, value, scratch]: [u8; 3
         if base & 7 == 4 {
             bytes.push(0x24);
         }
-        bytes.extend((disp + u32::from(i)).to_le_bytes());
-        if load && i != 0 {
-            bytes.extend([rex64(0, 0, scratch), 0xc1, modrm(3, 4, scratch), i * 8]);
+        bytes.extend((disp + u32::from(byte_index)).to_le_bytes());
+        if load && byte_index != 0 {
+            bytes.extend([
+                rex64(0, 0, scratch),
+                0xc1,
+                modrm(3, 4, scratch),
+                byte_index * 8,
+            ]);
             rr64(&mut bytes, 0x09, scratch, value);
-        } else if !load && i + 1 != width {
+        } else if !load && byte_index + 1 != width {
             bytes.extend([rex64(0, 0, scratch), 0xc1, modrm(3, 5, scratch), 8]);
         }
     }

@@ -22,7 +22,10 @@ impl RunProduct {
         let portable = self.product.artifact();
         let image = self.product.retained_native_artifact();
         Some(RunArtifact {
-            artifact: native.as_ref().map(|p| p.psi_artifact()).or(portable)?,
+            artifact: native
+                .as_ref()
+                .map(|program| program.psi_artifact())
+                .or(portable)?,
             image,
         })
     }

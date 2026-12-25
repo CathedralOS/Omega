@@ -122,8 +122,8 @@ impl DependencySet {
         }
         match self.0.binary_search(&dependency) {
             Ok(_) => false,
-            Err(pos) => {
-                self.0.insert(pos, dependency);
+            Err(insert_index) => {
+                self.0.insert(insert_index, dependency);
                 true
             }
         }

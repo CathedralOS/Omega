@@ -109,9 +109,9 @@ impl Denotation {
                                     .unwrap_or_else(|_| current_scalar.clone());
                                 let scalar_type = key.scalar_type();
                                 self.interned_keyed(
-                                    |s| &mut s.tables.terms,
+                                    |denotation| &mut denotation.tables.terms,
                                     key,
-                                    |s| s.carrier(scalar_type),
+                                    |denotation| denotation.carrier(scalar_type),
                                 )?
                             }
                             None => {
@@ -121,9 +121,9 @@ impl Denotation {
                                     let key = current_scalar.clone();
                                     let scalar_type = key.scalar_type();
                                     self.interned_keyed(
-                                        |s| &mut s.tables.terms,
+                                        |denotation| &mut denotation.tables.terms,
                                         key,
-                                        |s| s.carrier(scalar_type),
+                                        |denotation| denotation.carrier(scalar_type),
                                     )?
                                 }
                             }
@@ -200,20 +200,20 @@ impl Denotation {
         if require_two_goal
             && !self
                 .identity_parts(goal)
-                .is_some_and(|(c, ..)| self.arena.structurally_equal(c, self.two))
+                .is_some_and(|(carrier, ..)| self.arena.structurally_equal(carrier, self.two))
         {
             return Ok(None);
         }
-        let Some((c, pl, pr)) = self.identity_parts(prem) else {
+        let Some((carrier, pl, pr)) = self.identity_parts(prem) else {
             return Ok(None);
         };
-        if !self.arena.structurally_equal(c, self.two) {
+        if !self.arena.structurally_equal(carrier, self.two) {
             return Ok(None);
         }
-        let mut rem = MAX_ELABORATION_NODES;
+        let mut remaining = MAX_ELABORATION_NODES;
         Ok(self
-            .boolean_goal_case_with_hyps(pl, pr, goal, !require_two_goal, &[], &mut rem)?
-            .map(|f| self.app(f, ev)))
+            .boolean_goal_case_with_hyps(pl, pr, goal, !require_two_goal, &[], &mut remaining)?
+            .map(|bridge_fn| self.app(bridge_fn, ev)))
     }
 
     /// Constructively converts `(Id Two a b -> Falsehood)` into `Id Two a (!b)`
@@ -254,11 +254,11 @@ impl Denotation {
         if !negated_true && !negated_false {
             return None;
         }
-        let (b, not_b) = (dr, gr);
+        let (bool_term, not_b) = (dr, gr);
         let falsehood = codomain;
         let v0 = self.var(0);
         let v1 = self.var(1);
-        let m_hyp = self.id(self.two, v0, b);
+        let m_hyp = self.id(self.two, v0, bool_term);
         let m_dom = self.pi(m_hyp, falsehood);
         let m_cod = self.id(self.two, v1, not_b);
         let m_body = self.pi(m_dom, m_cod);
@@ -426,10 +426,10 @@ impl Denotation {
         hyps: &[(TermHandle, TermHandle)],
         rem: &mut u64,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
-        let Some(r) = rem.checked_sub(1) else {
+        let Some(next_remaining) = rem.checked_sub(1) else {
             return Ok(None);
         };
-        *rem = r;
+        *rem = next_remaining;
         if let Some(inh) = self.boolean_leaf_inhabitant(goal, rem)? {
             return Ok(Some(inh));
         }
@@ -441,26 +441,26 @@ impl Denotation {
         // Unpack any disjunction hypothesis (e.g. `a < b \/ b < a` from `int_eq_bool = 0`)
         // so its disjuncts can inhabit flattened multi-way goal disjunctions.
         for (idx, &(hty, hev)) in hyps.iter().enumerate() {
-            if let Some((m, z, o)) = self.tagged_sum_parts(hty) {
+            if let Some((motive, zero_arm, one_arm)) = self.tagged_sum_parts(hty) {
                 let mut branch_hyps = Vec::with_capacity(hyps.len());
-                for (i, &(ty, ev)) in hyps.iter().enumerate() {
-                    if i != idx {
+                for (hyp_index, &(ty, ev)) in hyps.iter().enumerate() {
+                    if hyp_index != idx {
                         branch_hyps.push((ty, shift(&mut self.arena, ev, 0, 1)));
                     }
                 }
                 let v0 = self.var(0);
-                branch_hyps.push((z, v0));
+                branch_hyps.push((zero_arm, v0));
                 let Some(zb_body) = self.inhabit_from_hyps(goal, &branch_hyps, rem)? else {
                     continue;
                 };
-                *branch_hyps.last_mut().expect("pushed disjunct hypothesis") = (o, v0);
+                *branch_hyps.last_mut().expect("pushed disjunct hypothesis") = (one_arm, v0);
                 let Some(ob_body) = self.inhabit_from_hyps(goal, &branch_hyps, rem)? else {
                     continue;
                 };
-                let zb = self.lam(z, zb_body);
-                let ob = self.lam(o, ob_body);
+                let zb = self.lam(zero_arm, zb_body);
+                let ob = self.lam(one_arm, ob_body);
                 let t0 = self.var(0);
-                let fam = self.case_two(m, z, o, t0);
+                let fam = self.case_two(motive, zero_arm, one_arm, t0);
                 let sgoal = shift(&mut self.arena, goal, 0, 2);
                 let body = self.pi(fam, sgoal);
                 let cm = self.lam(self.two, body);
@@ -469,11 +469,11 @@ impl Denotation {
                 return Ok(Some(self.app(elim, payload)));
             }
         }
-        if let Some((_, z, o)) = self.tagged_sum_parts(goal) {
-            if let Some(ez) = self.inhabit_from_hyps(z, hyps, rem)? {
+        if let Some((_, zero_arm, one_arm)) = self.tagged_sum_parts(goal) {
+            if let Some(ez) = self.inhabit_from_hyps(zero_arm, hyps, rem)? {
                 return Ok(Some(self.pair(self.two_zero, ez)));
             }
-            if let Some(eo) = self.inhabit_from_hyps(o, hyps, rem)? {
+            if let Some(eo) = self.inhabit_from_hyps(one_arm, hyps, rem)? {
                 return Ok(Some(self.pair(self.two_one, eo)));
             }
             return Ok(None);
@@ -514,14 +514,17 @@ impl Denotation {
         hyps: &[(TermHandle, TermHandle)],
         rem: &mut u64,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
-        let evals = [pl, pr].map(|t| self.boolean_eval(t, rem));
-        if evals.iter().any(|e| matches!(e, BooleanEval::Unsupported)) {
+        let evals = [pl, pr].map(|term| self.boolean_eval(term, rem));
+        if evals
+            .iter()
+            .any(|eval_result| matches!(eval_result, BooleanEval::Unsupported))
+        {
             return Ok(None);
         }
         let atom = evals
             .iter()
-            .find_map(|e| match e {
-                BooleanEval::Blocked(a) => Some(*a),
+            .find_map(|eval_result| match eval_result {
+                BooleanEval::Blocked(blocked_atom) => Some(*blocked_atom),
                 BooleanEval::Literal(_) | BooleanEval::Unsupported => None,
             })
             .or_else(|| self.first_boolean_atom(goal, rem));
@@ -663,15 +666,16 @@ impl Denotation {
         goal: TermHandle,
         rem: &mut u64,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
-        if let Some((ty, l, r)) = self.identity_parts(goal)
+        if let Some((ty, left_term, right_term)) = self.identity_parts(goal)
             && self.arena.structurally_equal(ty, self.two)
         {
-            let (BooleanEval::Literal(lv), BooleanEval::Literal(rv)) =
-                (self.boolean_eval(l, rem), self.boolean_eval(r, rem))
-            else {
+            let (BooleanEval::Literal(lv), BooleanEval::Literal(rv)) = (
+                self.boolean_eval(left_term, rem),
+                self.boolean_eval(right_term, rem),
+            ) else {
                 return Ok(None);
             };
-            return Ok((lv == rv).then(|| self.refl(self.two, l)));
+            return Ok((lv == rv).then(|| self.refl(self.two, left_term)));
         }
         self.closed_inhabitant(goal)
     }
@@ -703,10 +707,10 @@ impl Denotation {
         term: TermHandle,
         rem: &mut u64,
     ) -> Option<TermHandle> {
-        if let BooleanEval::Blocked(a) = self.boolean_eval(term, rem)
-            && self.neutral_atom_is_two(a)
+        if let BooleanEval::Blocked(blocked_atom) = self.boolean_eval(term, rem)
+            && self.neutral_atom_is_two(blocked_atom)
         {
-            return Some(a);
+            return Some(blocked_atom);
         }
         let cs: [TermHandle; 4];
         let len: usize;
@@ -770,7 +774,7 @@ impl Denotation {
         }
         cs[..len]
             .iter()
-            .find_map(|&c| self.first_boolean_atom(c, rem))
+            .find_map(|&child_term| self.first_boolean_atom(child_term, rem))
     }
 
     pub(super) fn neutral_atom_is_two(&self, mut atom: TermHandle) -> bool {
@@ -779,7 +783,7 @@ impl Denotation {
             match *self.arena.get_ref(atom) {
                 Term::Apply { function, .. } => {
                     apps = match apps.checked_add(1) {
-                        Some(n) => n,
+                        Some(next_count) => next_count,
                         None => return false,
                     };
                     atom = function;
@@ -811,14 +815,14 @@ impl Denotation {
                 | Term::BoxElim { .. } => return false,
             }
         };
-        let Some(d) = self.declarations.get(head as usize).filter(|d| {
-            d.is_assumption()
+        let Some(declaration) = self.declarations.get(head as usize).filter(|declaration| {
+            declaration.is_assumption()
                 || self.is_integer_compare_bool(head)
                 || self.is_ieee_compare_bool(head)
         }) else {
             return false;
         };
-        let mut ty = d.ty;
+        let mut ty = declaration.ty;
         for _ in 0..apps {
             let Term::Pi { codomain, .. } = *self.arena.get_ref(ty) else {
                 return false;
@@ -861,20 +865,20 @@ impl Denotation {
 
     pub(super) fn boolean_eval(&mut self, mut term: TermHandle, rem: &mut u64) -> BooleanEval {
         loop {
-            let Some(r) = rem.checked_sub(1) else {
+            let Some(next_remaining) = rem.checked_sub(1) else {
                 return BooleanEval::Unsupported;
             };
-            *rem = r;
+            *rem = next_remaining;
             match *self.arena.get_ref(term) {
                 Term::TwoZero => return BooleanEval::Literal(false),
                 Term::TwoOne => return BooleanEval::Literal(true),
                 Term::Constant { declaration, .. } => {
-                    return if self
-                        .declarations
-                        .get(declaration as usize)
-                        .is_some_and(|d| {
-                            d.is_assumption() && self.arena.structurally_equal(d.ty, self.two)
-                        }) {
+                    return if self.declarations.get(declaration as usize).is_some_and(
+                        |declaration| {
+                            declaration.is_assumption()
+                                && self.arena.structurally_equal(declaration.ty, self.two)
+                        },
+                    ) {
                         BooleanEval::Blocked(term)
                     } else {
                         BooleanEval::Unsupported
@@ -897,7 +901,9 @@ impl Denotation {
                 {
                     BooleanHead::Lambda(body) => term = substitute(&mut self.arena, body, argument),
                     BooleanHead::Neutral => return BooleanEval::Blocked(term),
-                    BooleanHead::Blocked(a) => return BooleanEval::Blocked(a),
+                    BooleanHead::Blocked(blocked_atom) => {
+                        return BooleanEval::Blocked(blocked_atom);
+                    }
                     BooleanHead::Unsupported => return BooleanEval::Unsupported,
                 },
                 Term::Dummy
@@ -931,10 +937,10 @@ impl Denotation {
         rem: &mut u64,
     ) -> BooleanHead {
         loop {
-            let Some(r) = rem.checked_sub(1) else {
+            let Some(next_remaining) = rem.checked_sub(1) else {
                 return BooleanHead::Unsupported;
             };
-            *rem = r;
+            *rem = next_remaining;
             match *self.arena.get_ref(term) {
                 Term::Lambda { body, .. } => return BooleanHead::Lambda(body),
                 Term::Constant { declaration, .. } => {
@@ -943,19 +949,18 @@ impl Denotation {
                         && let Some(body) = self
                             .declarations
                             .get(declaration as usize)
-                            .and_then(|d| d.body)
+                            .and_then(|declaration| declaration.body)
                         && let Term::Lambda { body, .. } = *self.arena.get_ref(body)
                     {
                         return BooleanHead::Lambda(body);
                     }
-                    return if self
-                        .declarations
-                        .get(declaration as usize)
-                        .is_some_and(|d| {
-                            d.is_assumption()
+                    return if self.declarations.get(declaration as usize).is_some_and(
+                        |decl_entry| {
+                            decl_entry.is_assumption()
                                 || self.is_integer_compare_bool(declaration)
                                 || self.is_ieee_compare_bool(declaration)
-                        }) {
+                        },
+                    ) {
                         BooleanHead::Neutral
                     } else {
                         BooleanHead::Unsupported
@@ -977,7 +982,9 @@ impl Denotation {
                 } => match self.boolean_eval(scrutinee, rem) {
                     BooleanEval::Literal(false) => term = zero_branch,
                     BooleanEval::Literal(true) => term = one_branch,
-                    BooleanEval::Blocked(a) => return BooleanHead::Blocked(a),
+                    BooleanEval::Blocked(blocked_atom) => {
+                        return BooleanHead::Blocked(blocked_atom);
+                    }
                     BooleanEval::Unsupported => return BooleanHead::Unsupported,
                 },
                 Term::Dummy
@@ -1014,33 +1021,71 @@ impl Denotation {
     pub(super) fn term_children_with_kind(
         orig: &Term,
     ) -> Option<(TermRebuildKind, [TermHandle; 4], usize, bool)> {
-        let z = TermHandle::invalid();
+        let invalid_handle = TermHandle::invalid();
         Some(match *orig {
-            Term::Fst { pair } => (TermRebuildKind::Fst, [pair, z, z, z], 1, false),
+            Term::Fst { pair } => (
+                TermRebuildKind::Fst,
+                [pair, invalid_handle, invalid_handle, invalid_handle],
+                1,
+                false,
+            ),
             Term::Apply {
-                function: a,
-                argument: b,
-            } => (TermRebuildKind::Apply, [a, b, z, z], 2, false),
+                function: first_child,
+                argument: second_child,
+            } => (
+                TermRebuildKind::Apply,
+                [first_child, second_child, invalid_handle, invalid_handle],
+                2,
+                false,
+            ),
             Term::Id {
-                ty: a,
-                left: b,
-                right: c,
-            } => (TermRebuildKind::Id, [a, b, c, z], 3, false),
+                ty: first_child,
+                left: second_child,
+                right: third_child,
+            } => (
+                TermRebuildKind::Id,
+                [first_child, second_child, third_child, invalid_handle],
+                3,
+                false,
+            ),
             Term::Pi {
-                domain: a,
-                codomain: b,
-            } => (TermRebuildKind::Pi, [a, b, z, z], 2, true),
+                domain: first_child,
+                codomain: second_child,
+            } => (
+                TermRebuildKind::Pi,
+                [first_child, second_child, invalid_handle, invalid_handle],
+                2,
+                true,
+            ),
             Term::Sigma {
-                domain: a,
-                codomain: b,
-            } => (TermRebuildKind::Sigma, [a, b, z, z], 2, true),
-            Term::Lambda { domain: a, body: b } => (TermRebuildKind::Lambda, [a, b, z, z], 2, true),
+                domain: first_child,
+                codomain: second_child,
+            } => (
+                TermRebuildKind::Sigma,
+                [first_child, second_child, invalid_handle, invalid_handle],
+                2,
+                true,
+            ),
+            Term::Lambda {
+                domain: first_child,
+                body: second_child,
+            } => (
+                TermRebuildKind::Lambda,
+                [first_child, second_child, invalid_handle, invalid_handle],
+                2,
+                true,
+            ),
             Term::CaseTwo {
-                motive: a,
-                zero_branch: b,
-                one_branch: c,
-                scrutinee: d,
-            } => (TermRebuildKind::CaseTwo, [a, b, c, d], 4, false),
+                motive: first_child,
+                zero_branch: second_child,
+                one_branch: third_child,
+                scrutinee: fourth_child,
+            } => (
+                TermRebuildKind::CaseTwo,
+                [first_child, second_child, third_child, fourth_child],
+                4,
+                false,
+            ),
             Term::Dummy
             | Term::Variable(_)
             | Term::Sort(_)
@@ -1134,13 +1179,15 @@ impl Denotation {
         if term == atom || (!all_interned && self.arena.structurally_equal(term, atom)) {
             return Some(match mode {
                 AtomRewrite::Binder => self.var(depth),
-                AtomRewrite::Literal(l) => l,
+                AtomRewrite::Literal(literal_term) => literal_term,
             });
         }
         let (kind, orig_cs, len, binds) = match *self.arena.get_ref(term) {
-            Term::Variable(i) => {
+            Term::Variable(var_index) => {
                 return Some(match mode {
-                    AtomRewrite::Binder if i >= depth => self.var(i.checked_add(1)?),
+                    AtomRewrite::Binder if var_index >= depth => {
+                        self.var(var_index.checked_add(1)?)
+                    }
                     AtomRewrite::Binder | AtomRewrite::Literal(_) => term,
                 });
             }
@@ -1178,12 +1225,13 @@ impl Denotation {
         }
         let mut cs = orig_cs;
         for (idx, slot) in cs[..len].iter_mut().enumerate() {
-            let d = if binds && idx == 1 {
+            let child_depth = if binds && idx == 1 {
                 depth.checked_add(1)?
             } else {
                 depth
             };
-            *slot = self.rewrite_atom_memo(*slot, atom, d, mode, all_interned, rem, memo)?;
+            *slot =
+                self.rewrite_atom_memo(*slot, atom, child_depth, mode, all_interned, rem, memo)?;
         }
         let rebuilt = self.rebuild_term_kind(kind, orig_cs, term, cs);
         memo.insert(key, rebuilt);
@@ -1247,9 +1295,9 @@ impl AtomRewriteTable {
             if entry == 0 {
                 return None;
             }
-            let (k, v) = self.entries[(entry - 1) as usize];
-            if k == key {
-                return Some(v);
+            let (entry_key, entry_value) = self.entries[(entry - 1) as usize];
+            if entry_key == key {
+                return Some(entry_value);
             }
             slot = (slot + 1) & mask;
         }
@@ -1332,14 +1380,14 @@ mod tests {
         let eq_b_id = ValueId::new(4).unwrap();
         let same_id = ValueId::new(5).unwrap();
 
-        let a = ScalarTerm::value(a_id, ScalarType::Integer(u64_ty));
-        let b = ScalarTerm::value(b_id, ScalarType::Integer(u64_ty));
+        let left_term = ScalarTerm::value(a_id, ScalarType::Integer(u64_ty));
+        let right_term = ScalarTerm::value(b_id, ScalarType::Integer(u64_ty));
         let eq_a = ScalarTerm::value(eq_a_id, ScalarType::Boolean);
         let eq_b = ScalarTerm::value(eq_b_id, ScalarType::Boolean);
         let same = ScalarTerm::value(same_id, ScalarType::Boolean);
         let zero = ScalarTerm::integer(u64_ty, IntegerValue::Unsigned(0)).unwrap();
 
-        let ctx = PropositionContext::from_value_types([
+        let context = PropositionContext::from_value_types([
             (a_id, ScalarType::Integer(u64_ty)),
             (b_id, ScalarType::Integer(u64_ty)),
             (eq_a_id, ScalarType::Boolean),
@@ -1352,7 +1400,7 @@ mod tests {
             eq_a.clone(),
             ScalarTerm::IntegerEqual {
                 scalar_type: u64_ty,
-                left: Box::new(a.clone()),
+                left: Box::new(left_term.clone()),
                 right: Box::new(zero.clone()),
             },
         );
@@ -1360,7 +1408,7 @@ mod tests {
             eq_b.clone(),
             ScalarTerm::IntegerEqual {
                 scalar_type: u64_ty,
-                left: Box::new(b.clone()),
+                left: Box::new(right_term.clone()),
                 right: Box::new(zero.clone()),
             },
         );
@@ -1376,17 +1424,17 @@ mod tests {
         // `(a == 0 /\ b == 0) \/ ((a < 0 \/ 0 < a) /\ (b < 0 \/ 0 < b))`.
         let prem = Proposition::Equal(same.clone(), ScalarTerm::Boolean(true));
         let ne_a = Proposition::Disjunction(vec![
-            Proposition::LessThan(a.clone(), zero.clone()),
-            Proposition::LessThan(zero.clone(), a.clone()),
+            Proposition::LessThan(left_term.clone(), zero.clone()),
+            Proposition::LessThan(zero.clone(), left_term.clone()),
         ]);
         let ne_b = Proposition::Disjunction(vec![
-            Proposition::LessThan(b.clone(), zero.clone()),
-            Proposition::LessThan(zero.clone(), b.clone()),
+            Proposition::LessThan(right_term.clone(), zero.clone()),
+            Proposition::LessThan(zero.clone(), right_term.clone()),
         ]);
         let goal = Proposition::Disjunction(vec![
             Proposition::Conjunction(vec![
-                Proposition::Equal(a.clone(), zero.clone()),
-                Proposition::Equal(b.clone(), zero.clone()),
+                Proposition::Equal(left_term.clone(), zero.clone()),
+                Proposition::Equal(right_term.clone(), zero.clone()),
             ]),
             Proposition::Conjunction(vec![ne_a, ne_b]),
         ]);
@@ -1420,7 +1468,7 @@ mod tests {
             },
         };
         let verified = verify_bounded_proof_evidence(
-            &ctx,
+            &context,
             &goal,
             &assumptions,
             &[],
@@ -1436,8 +1484,8 @@ mod tests {
 
         // Negative twin: `same == true` must NOT prove `a == 0 /\ b == 0` alone.
         let bad_goal = Proposition::Conjunction(vec![
-            Proposition::Equal(a, zero.clone()),
-            Proposition::Equal(b, zero),
+            Proposition::Equal(left_term, zero.clone()),
+            Proposition::Equal(right_term, zero),
         ]);
         let bad_proof = ProofNode {
             conclusion: bad_goal.clone(),
@@ -1464,7 +1512,7 @@ mod tests {
         };
         assert!(
             verify_bounded_proof_evidence(
-                &ctx,
+                &context,
                 &bad_goal,
                 &assumptions,
                 &[],

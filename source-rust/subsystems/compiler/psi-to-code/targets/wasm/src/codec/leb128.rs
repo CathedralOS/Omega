@@ -15,14 +15,18 @@ pub enum CodecError {
 }
 
 impl fmt::Display for CodecError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::UnexpectedEof => write!(f, "unexpected end of wasm byte stream"),
-            Self::OverlongLeb128 => write!(f, "overlong LEB128 integer encoding"),
-            Self::Leb128Overflow => write!(f, "LEB128 integer exceeds bit width"),
-            Self::InvalidUtf8 => write!(f, "invalid UTF-8 sequence in wasm name"),
-            Self::NonCanonicalLeb128 => write!(f, "non-canonical trailing bits in LEB128 integer"),
-            Self::UnsupportedFeature(msg) => write!(f, "unsupported wasm codec feature: {msg}"),
+            Self::UnexpectedEof => write!(formatter, "unexpected end of wasm byte stream"),
+            Self::OverlongLeb128 => write!(formatter, "overlong LEB128 integer encoding"),
+            Self::Leb128Overflow => write!(formatter, "LEB128 integer exceeds bit width"),
+            Self::InvalidUtf8 => write!(formatter, "invalid UTF-8 sequence in wasm name"),
+            Self::NonCanonicalLeb128 => {
+                write!(formatter, "non-canonical trailing bits in LEB128 integer")
+            }
+            Self::UnsupportedFeature(msg) => {
+                write!(formatter, "unsupported wasm codec feature: {msg}")
+            }
         }
     }
 }
@@ -116,17 +120,17 @@ pub fn encode_section(out: &mut Vec<u8>, id: u8, payload: &[u8]) {
 }
 
 #[inline]
-pub fn decode_u32(bytes: &[u8], pos: &mut usize) -> Result<u32, CodecError> {
-    let first_byte = *bytes.get(*pos).ok_or(CodecError::UnexpectedEof)?;
-    *pos += 1;
+pub fn decode_u32(bytes: &[u8], position: &mut usize) -> Result<u32, CodecError> {
+    let first_byte = *bytes.get(*position).ok_or(CodecError::UnexpectedEof)?;
+    *position += 1;
     if (first_byte & 0x80) == 0 {
         return Ok(u32::from(first_byte));
     }
     let mut result: u32 = u32::from(first_byte & 0x7F);
     let mut shift = 7u32;
     for byte_idx in 1..5u32 {
-        let byte = *bytes.get(*pos).ok_or(CodecError::UnexpectedEof)?;
-        *pos += 1;
+        let byte = *bytes.get(*position).ok_or(CodecError::UnexpectedEof)?;
+        *position += 1;
         // On the 5th byte of a u32, only the low 4 payload bits are valid (32 - 4*7 = 4);
         // continuation bit means >5 bytes (`OverlongLeb128`), and bits 4..6 mean value >= 2^32.
         if byte_idx == 4 && (byte & 0x80) != 0 {
@@ -145,17 +149,17 @@ pub fn decode_u32(bytes: &[u8], pos: &mut usize) -> Result<u32, CodecError> {
 }
 
 #[inline]
-pub fn decode_u64(bytes: &[u8], pos: &mut usize) -> Result<u64, CodecError> {
-    let first_byte = *bytes.get(*pos).ok_or(CodecError::UnexpectedEof)?;
-    *pos += 1;
+pub fn decode_u64(bytes: &[u8], position: &mut usize) -> Result<u64, CodecError> {
+    let first_byte = *bytes.get(*position).ok_or(CodecError::UnexpectedEof)?;
+    *position += 1;
     if (first_byte & 0x80) == 0 {
         return Ok(u64::from(first_byte));
     }
     let mut result: u64 = u64::from(first_byte & 0x7F);
     let mut shift = 7u32;
     for byte_idx in 1..10u32 {
-        let byte = *bytes.get(*pos).ok_or(CodecError::UnexpectedEof)?;
-        *pos += 1;
+        let byte = *bytes.get(*position).ok_or(CodecError::UnexpectedEof)?;
+        *position += 1;
         if byte_idx == 9 && (byte & 0x80) != 0 {
             return Err(CodecError::OverlongLeb128);
         }
@@ -171,12 +175,12 @@ pub fn decode_u64(bytes: &[u8], pos: &mut usize) -> Result<u64, CodecError> {
     Err(CodecError::OverlongLeb128)
 }
 
-pub fn decode_i32(bytes: &[u8], pos: &mut usize) -> Result<i32, CodecError> {
+pub fn decode_i32(bytes: &[u8], position: &mut usize) -> Result<i32, CodecError> {
     let mut result: i32 = 0;
     let mut shift = 0u32;
     for byte_idx in 0..5u32 {
-        let byte = *bytes.get(*pos).ok_or(CodecError::UnexpectedEof)?;
-        *pos += 1;
+        let byte = *bytes.get(*position).ok_or(CodecError::UnexpectedEof)?;
+        *position += 1;
         if byte_idx == 4 && (byte & 0x80) != 0 {
             return Err(CodecError::OverlongLeb128);
         }
@@ -201,12 +205,12 @@ pub fn decode_i32(bytes: &[u8], pos: &mut usize) -> Result<i32, CodecError> {
     Err(CodecError::OverlongLeb128)
 }
 
-pub fn decode_i64(bytes: &[u8], pos: &mut usize) -> Result<i64, CodecError> {
+pub fn decode_i64(bytes: &[u8], position: &mut usize) -> Result<i64, CodecError> {
     let mut result: i64 = 0;
     let mut shift = 0u32;
     for byte_idx in 0..10u32 {
-        let byte = *bytes.get(*pos).ok_or(CodecError::UnexpectedEof)?;
-        *pos += 1;
+        let byte = *bytes.get(*position).ok_or(CodecError::UnexpectedEof)?;
+        *position += 1;
         if byte_idx == 9 && (byte & 0x80) != 0 {
             return Err(CodecError::OverlongLeb128);
         }
@@ -229,12 +233,12 @@ pub fn decode_i64(bytes: &[u8], pos: &mut usize) -> Result<i64, CodecError> {
     Err(CodecError::OverlongLeb128)
 }
 
-pub fn decode_i33(bytes: &[u8], pos: &mut usize) -> Result<i64, CodecError> {
+pub fn decode_i33(bytes: &[u8], position: &mut usize) -> Result<i64, CodecError> {
     let mut result: i64 = 0;
     let mut shift = 0u32;
     for byte_idx in 0..5u32 {
-        let byte = *bytes.get(*pos).ok_or(CodecError::UnexpectedEof)?;
-        *pos += 1;
+        let byte = *bytes.get(*position).ok_or(CodecError::UnexpectedEof)?;
+        *position += 1;
         if byte_idx == 4 && (byte & 0x80) != 0 {
             return Err(CodecError::OverlongLeb128);
         }
@@ -259,11 +263,11 @@ pub fn decode_i33(bytes: &[u8], pos: &mut usize) -> Result<i64, CodecError> {
     Err(CodecError::OverlongLeb128)
 }
 
-pub fn decode_name<'a>(bytes: &'a [u8], pos: &mut usize) -> Result<&'a str, CodecError> {
-    let len = decode_u32(bytes, pos)? as usize;
-    let end = pos.checked_add(len).ok_or(CodecError::UnexpectedEof)?;
-    let slice = bytes.get(*pos..end).ok_or(CodecError::UnexpectedEof)?;
-    *pos = end;
+pub fn decode_name<'a>(bytes: &'a [u8], position: &mut usize) -> Result<&'a str, CodecError> {
+    let len = decode_u32(bytes, position)? as usize;
+    let end = position.checked_add(len).ok_or(CodecError::UnexpectedEof)?;
+    let slice = bytes.get(*position..end).ok_or(CodecError::UnexpectedEof)?;
+    *position = end;
     core::str::from_utf8(slice).map_err(|_| CodecError::InvalidUtf8)
 }
 

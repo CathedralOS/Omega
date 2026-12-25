@@ -502,10 +502,10 @@ fn declare_record_fields(
         return None;
     }
     let handle = SymbolHandle::from_parts(record_symbol, 1);
-    if let Some(pos) = signature.entries.iter().position(|entry| {
+    if let Some(entry_index) = signature.entries.iter().position(|entry| {
         matches!(&entry.kind, SignatureEntryKind::Record { declaration, .. } if *declaration == handle)
     }) {
-        return u32::try_from(pos).ok();
+        return u32::try_from(entry_index).ok();
     }
     let item_handle = context.item_for_symbol(record_symbol)?;
     let Item::Data(definition) = context.syntax.items.item(item_handle) else {
@@ -930,28 +930,35 @@ fn stored_quotient_equivalence_carrier(
                     ExpressionNode::Call(inner_call)
                         if super::contracts::is_identity(context, *inner, inner_call) =>
                     {
-                        let [l, r] = syntax.expressions.expression_handles(inner_call.arguments)
+                        let [left_expr, right_expr] =
+                            syntax.expressions.expression_handles(inner_call.arguments)
                         else {
                             return None;
                         };
-                        Some((*l, *r))
+                        Some((*left_expr, *right_expr))
                     }
                     _ => None,
                 })
-                .is_some_and(|(l, r)| is_simple_name(l) && is_simple_name(r));
+                .is_some_and(|(left_expr, right_expr)| {
+                    is_simple_name(left_expr) && is_simple_name(right_expr)
+                });
         }
         expand_math_relation_call(context, expr)
             .or_else(|| {
                 if super::contracts::is_identity(context, expr, call) {
-                    let [l, r] = syntax.expressions.expression_handles(call.arguments) else {
+                    let [left_expr, right_expr] =
+                        syntax.expressions.expression_handles(call.arguments)
+                    else {
                         return None;
                     };
-                    Some((*l, *r))
+                    Some((*left_expr, *right_expr))
                 } else {
                     None
                 }
             })
-            .is_some_and(|(l, r)| is_simple_name(l) && is_simple_name(r))
+            .is_some_and(|(left_expr, right_expr)| {
+                is_simple_name(left_expr) && is_simple_name(right_expr)
+            })
     });
     all_equivalence_clauses.then_some(first_carrier)
 }
@@ -1071,7 +1078,7 @@ pub(super) fn lower<'syntax>(
                     .items
                     .state_parameters(state.parameters)
                     .iter()
-                    .map(|&h| context.syntax.items.state_parameter(h))
+                    .map(|&param_handle| context.syntax.items.state_parameter(param_handle))
                     .collect();
                 ranking_formal_index(context.syntax, machine, &params).is_some()
             })
@@ -1160,7 +1167,7 @@ pub(super) fn has_mathematical_obligation(
                 .items
                 .state_parameters(state.parameters)
                 .iter()
-                .map(|&h| context.syntax.items.state_parameter(h))
+                .map(|&param_handle| context.syntax.items.state_parameter(param_handle))
                 .collect();
             ranking_formal_index(context.syntax, machine, &params).is_some()
         })

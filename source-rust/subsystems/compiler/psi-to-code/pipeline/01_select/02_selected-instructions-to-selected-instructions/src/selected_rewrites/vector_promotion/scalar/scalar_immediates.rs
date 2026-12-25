@@ -10,8 +10,8 @@ struct MultiDefLookup<F>(F);
 
 impl<F: Fn(VirtualRegisterId) -> bool> MultiDefLookup<F> {
     #[inline]
-    fn contains(&self, v: &VirtualRegisterId) -> bool {
-        (self.0)(*v)
+    fn contains(&self, register: &VirtualRegisterId) -> bool {
+        (self.0)(*register)
     }
 }
 
@@ -66,16 +66,16 @@ fn is_clean_within(clean_bits: &VregStampMap<u8>, key: VirtualRegisterId, max_wi
 
 #[inline]
 fn clear_dst_facts(
-    dst: VirtualRegisterId,
+    destination: VirtualRegisterId,
     consts: &mut VregStampMap<u64>,
     clean_bits: &mut VregStampMap<u8>,
     masked_mod64: &mut VregStampMap<VirtualRegisterId>,
     linear_offset: &mut VregStampMap<(VirtualRegisterId, u64)>,
 ) {
-    consts.remove(&dst);
-    clean_bits.remove(&dst);
-    masked_mod64.remove(&dst);
-    linear_offset.remove(&dst);
+    consts.remove(&destination);
+    clean_bits.remove(&destination);
+    masked_mod64.remove(&destination);
+    linear_offset.remove(&destination);
 }
 
 #[inline]
@@ -91,26 +91,26 @@ fn row_effects_fit(row: &RegisterInstructionConstraint, existing: &SelectedInstr
         && existing
             .implicit_defs
             .iter()
-            .all(|u| row.implicit_defs.contains(u))
+            .all(|unit| row.implicit_defs.contains(unit))
         && row
             .implicit_defs
             .iter()
-            .all(|u| existing.implicit_defs.contains(u) || existing.clobbers.contains(u))
+            .all(|unit| existing.implicit_defs.contains(unit) || existing.clobbers.contains(unit))
         && row
             .clobbers
             .iter()
-            .all(|u| existing.clobbers.contains(u) || existing.implicit_defs.contains(u))
+            .all(|unit| existing.clobbers.contains(unit) || existing.implicit_defs.contains(unit))
 }
 
 #[inline]
 fn record_const_and_bits(
     consts: &mut VregStampMap<u64>,
     clean_bits: &mut VregStampMap<u8>,
-    dst: VirtualRegisterId,
+    destination: VirtualRegisterId,
     value: u64,
 ) {
-    consts.insert(dst, value);
-    clean_bits.insert(dst, (64 - value.leading_zeros()) as u8);
+    consts.insert(destination, value);
+    clean_bits.insert(destination, (64 - value.leading_zeros()) as u8);
 }
 
 /// Records the first `(block, inst)` site folding a virtual register, with O(1)
@@ -175,17 +175,17 @@ impl BvaTable {
     fn get(&self, key: &(VirtualRegisterId, VirtualRegisterId)) -> Option<&VirtualRegisterId> {
         self.entries
             .iter()
-            .find_map(|(k, v)| (k == key).then_some(v))
+            .find_map(|(entry_key, entry_value)| (entry_key == key).then_some(entry_value))
     }
 
     #[inline]
     fn insert_first(
         &mut self,
         key: (VirtualRegisterId, VirtualRegisterId),
-        dst: VirtualRegisterId,
+        destination: VirtualRegisterId,
     ) {
-        if !self.entries.iter().any(|(k, _)| *k == key) {
-            self.entries.push((key, dst));
+        if !self.entries.iter().any(|(entry_key, _)| *entry_key == key) {
+            self.entries.push((key, destination));
         }
     }
 }

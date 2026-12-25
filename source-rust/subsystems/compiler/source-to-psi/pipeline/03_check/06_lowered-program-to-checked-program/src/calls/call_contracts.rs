@@ -483,8 +483,8 @@ pub(crate) fn operation_inputs(operation: &terminal_psi::Operation) -> Option<In
 /// and owned cleanup actions.
 fn lowered_calls(machine: &TerminalMachine) -> impl Iterator<Item = (InvocationSite, Inputs<'_>)> {
     machine.blocks.iter().flat_map(|block| {
-        block.operations.iter().filter_map(|op| {
-            Some((InvocationSite::Operation(op.id), operation_inputs(op)?))
+        block.operations.iter().filter_map(|operation| {
+            Some((InvocationSite::Operation(operation.id), operation_inputs(operation)?))
         }).chain(block.terminator.declared_invocation().map(|(site, inputs)| (site, Inputs::declared(inputs))))
         .chain(block.terminator.cleanup_rosters().flat_map(|(edge, actions)| {
             actions.iter().enumerate().filter_map(move |(ordinal, action)| {
@@ -531,7 +531,7 @@ impl<'a> MachineCalls<'a> {
         if !sites.is_sorted_by_key(|(site, _, _)| *site) {
             sites.sort_unstable_by_key(|(site, _, _)| *site);
         }
-        if sites.windows(2).any(|p| p[0].0 == p[1].0) {
+        if sites.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err(foreign(
                 "internal compiler error: call site has multiple call targets",
             ));
@@ -552,8 +552,11 @@ impl<'a> MachineCalls<'a> {
     }
 
     pub(crate) fn get(&self, site: InvocationSite) -> Option<(InvocationId, Inputs<'a>)> {
-        let i = self.sites.binary_search_by_key(&site, |r| r.0).ok()?;
-        Some((self.sites[i].1, self.sites[i].2))
+        let site_index = self
+            .sites
+            .binary_search_by_key(&site, |entry| entry.0)
+            .ok()?;
+        Some((self.sites[site_index].1, self.sites[site_index].2))
     }
 
     pub(crate) fn invocation(
@@ -737,7 +740,7 @@ fn provider_forwards_result_memberships(
                 || formal
                     .projected_qualifications
                     .iter()
-                    .any(|p| p.domain == projected.domain))
+                    .any(|projected_item| projected_item.domain == projected.domain))
         });
         if forwarded {
             return true;

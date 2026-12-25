@@ -321,13 +321,13 @@ impl NativeLocatorValue for ValueRef<'_> {
                 }
                 _ => {
                     probe_path[prefix_len] = Path::FixedIndex(index);
-                    let pos = lookup_sorted_by(self.values, |value| {
+                    let position = lookup_sorted_by(self.values, |value| {
                         value.path.as_slice().cmp(probe_path.as_slice())
                     })
                     .ok_or_else(|| {
                         "native locator snapshot omitted an actual semantic cell".to_owned()
                     })?;
-                    &self.values[pos].contents
+                    &self.values[position].contents
                 }
             };
             let value = Self::decode_integer_contents(element, contents)?;

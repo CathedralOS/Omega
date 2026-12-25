@@ -9,12 +9,12 @@ fn vex3_ymm0_sib(index: u8, base: u8) -> [u8; 3] {
     [0xc4, 0x81 | (x_inv << 6) | (b_inv << 5), 0x7e]
 }
 
-pub(super) fn encode_bytes([dst, count, cursor]: [u8; 3]) -> [u8; 85] {
-    let sib = ((cursor & 7) << 3) | (dst & 7);
+pub(super) fn encode_bytes([destination, count, cursor]: [u8; 3]) -> [u8; 85] {
+    let sib = ((cursor & 7) << 3) | (destination & 7);
     let cmp_cc = [rex64(count, 0, cursor), 0x39, modrm(3, count, cursor)];
-    let vex = vex3_ymm0_sib(cursor, dst);
+    let vex = vex3_ymm0_sib(cursor, destination);
     // 32-byte AVX vector loop followed by 8-byte scalar loop and 1-byte tail.
-    // Preserves dst and count; clobbers condition_flags and ymm0.
+    // Preserves destination and count; clobbers condition_flags and ymm0.
     // Like `copy_bytes`, we bias `cursor` ahead by the active stride and guard
     // `add cursor, stride` with `jc` so unsigned wraparound near `u64::MAX` exits cleanly.
     [
@@ -37,7 +37,7 @@ pub(super) fn encode_bytes([dst, count, cursor]: [u8; 3]) -> [u8; 85] {
         // ja vec_done (+18 -> 33) (2B, offsets 13..15)
         0x77,
         18,
-        // vec_loop (15): vmovdqu YMMWORD PTR [dst + cursor - 32], ymm0 (7B, offsets 15..22)
+        // vec_loop (15): vmovdqu YMMWORD PTR [destination + cursor - 32], ymm0 (7B, offsets 15..22)
         vex[0],
         vex[1],
         vex[2],
@@ -72,8 +72,8 @@ pub(super) fn encode_bytes([dst, count, cursor]: [u8; 3]) -> [u8; 85] {
         // ja word_done (+20 -> 62) (2B, offsets 40..42)
         0x77,
         20,
-        // word_loop (42): mov QWORD PTR [dst + cursor - 8], 0 (9B, offsets 42..51)
-        rex64(0, cursor, dst),
+        // word_loop (42): mov QWORD PTR [destination + cursor - 8], 0 (9B, offsets 42..51)
+        rex64(0, cursor, destination),
         0xc7,
         modrm(1, 0, 4),
         sib,
@@ -109,8 +109,8 @@ pub(super) fn encode_bytes([dst, count, cursor]: [u8; 3]) -> [u8; 85] {
         // jae done (+14 -> 85) (2B, offsets 69..71)
         0x73,
         14,
-        // byte_loop (71): mov BYTE PTR [dst + cursor + 0], 0 (6B, offsets 71..77)
-        rex(false, 0, cursor, dst),
+        // byte_loop (71): mov BYTE PTR [destination + cursor + 0], 0 (6B, offsets 71..77)
+        rex(false, 0, cursor, destination),
         0xc6,
         modrm(1, 0, 4),
         sib,
@@ -130,11 +130,11 @@ pub(super) fn encode_bytes([dst, count, cursor]: [u8; 3]) -> [u8; 85] {
     ]
 }
 
-pub(super) fn encode_scalar_bytes([dst, count, cursor]: [u8; 3]) -> [u8; 54] {
-    let sib = ((cursor & 7) << 3) | (dst & 7);
+pub(super) fn encode_scalar_bytes([destination, count, cursor]: [u8; 3]) -> [u8; 54] {
+    let sib = ((cursor & 7) << 3) | (destination & 7);
     let cmp_cc = [rex64(count, 0, cursor), 0x39, modrm(3, count, cursor)];
     // 8-byte scalar word loop followed by 1-byte tail.
-    // Preserves dst and count; clobbers only condition_flags (no XMM/YMM/VEX).
+    // Preserves destination and count; clobbers only condition_flags (no XMM/YMM/VEX).
     [
         // mov cursor32, 8 (6B, offsets 0..6)
         rex(false, 0, 0, cursor),
@@ -150,8 +150,8 @@ pub(super) fn encode_scalar_bytes([dst, count, cursor]: [u8; 3]) -> [u8; 54] {
         // ja word_done (+20 -> 31) (2B, offsets 9..11)
         0x77,
         20,
-        // word_loop (11): mov QWORD PTR [dst + cursor - 8], 0 (9B, offsets 11..20)
-        rex64(0, cursor, dst),
+        // word_loop (11): mov QWORD PTR [destination + cursor - 8], 0 (9B, offsets 11..20)
+        rex64(0, cursor, destination),
         0xc7,
         modrm(1, 0, 4),
         sib,
@@ -187,8 +187,8 @@ pub(super) fn encode_scalar_bytes([dst, count, cursor]: [u8; 3]) -> [u8; 54] {
         // jae done (+14 -> 54) (2B, offsets 38..40)
         0x73,
         14,
-        // byte_loop (40): mov BYTE PTR [dst + cursor + 0], 0 (6B, offsets 40..46)
-        rex(false, 0, cursor, dst),
+        // byte_loop (40): mov BYTE PTR [destination + cursor + 0], 0 (6B, offsets 40..46)
+        rex(false, 0, cursor, destination),
         0xc6,
         modrm(1, 0, 4),
         sib,

@@ -2436,13 +2436,13 @@ pub(super) fn fill_contract_facts<'a>(
                     contract
                         .ensures
                         .scalar_clauses()
-                        .any(|(_, clause)| clause.any_value_id(|v| v == id))
+                        .any(|(_, clause)| clause.any_value_id(|value_id| value_id == id))
                         || applied
                             .iter()
-                            .any(|clause| clause.any_value_id(|v| v == id))
+                            .any(|clause| clause.any_value_id(|value_id| value_id == id))
                         || realized
                             .iter()
-                            .any(|(_, clause)| clause.any_value_id(|v| v == id))
+                            .any(|(_, clause)| clause.any_value_id(|value_id| value_id == id))
                 })
                 .map_err(|unbound| unbound.refusal(id, concerns))?;
         }
@@ -2659,10 +2659,9 @@ fn same_clause_value(left: &ClauseIdentity, at: u32, right: &ClauseIdentity, oth
     }
     let arguments = |first: &[u32], second: &[u32]| {
         first.len() == second.len()
-            && first
-                .iter()
-                .zip(second)
-                .all(|(&a, &b)| same_clause_value(left, a, right, b))
+            && first.iter().zip(second).all(|(&left_value, &right_value)| {
+                same_clause_value(left, left_value, right, right_value)
+            })
     };
     match (&one.operand, &two.operand) {
         (

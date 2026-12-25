@@ -102,12 +102,12 @@ fn reachable_machines(
             .machine(id)
             .ok_or("prepared worker references an absent machine")?;
         for block in &body.blocks {
-            for op in &block.operations {
-                if let Some(call) = op.declared_invocation() {
+            for operation in &block.operations {
+                if let Some(call) = operation.declared_invocation() {
                     if let TargetMachineCallable::Machine(callee) = call.callee {
                         queue.push(callee);
                     }
-                } else if let OperationKind::CallMachine { contract, .. } = op.kind {
+                } else if let OperationKind::CallMachine { contract, .. } = operation.kind {
                     for_each_callable_target(module, contract, |callee| queue.push(callee))?;
                 }
             }
@@ -124,7 +124,7 @@ fn machine_may_return(reachable: &[MachineId], may_return: &[bool], id: MachineI
     reachable
         .binary_search(&id)
         .ok()
-        .is_some_and(|idx| may_return[idx])
+        .is_some_and(|machine_index| may_return[machine_index])
 }
 
 fn infer_pause_protocol_from_bodies(
@@ -136,8 +136,8 @@ fn infer_pause_protocol_from_bodies(
     let mut park_boundaries = IdSet::<BoundaryMachineId>::new();
     for &body in bodies {
         for block in &body.blocks {
-            for op in &block.operations {
-                let Some(call) = op.declared_invocation() else {
+            for operation in &block.operations {
+                let Some(call) = operation.declared_invocation() else {
                     continue;
                 };
                 if let TargetMachineCallable::Boundary(boundary_id) = call.callee
@@ -146,7 +146,7 @@ fn infer_pause_protocol_from_bodies(
                     park_boundaries.insert(boundary_id);
                     sites.push(PauseSite {
                         machine: body.id,
-                        operation: op.id,
+                        operation: operation.id,
                         protocol,
                     });
                     protocols.push(protocol);
@@ -189,7 +189,7 @@ impl BlockLookup {
             Self::Sorted(rows) => rows
                 .binary_search_by_key(&id, |&(key, _)| key)
                 .ok()
-                .map(|pos| rows[pos].1),
+                .map(|entry_index| rows[entry_index].1),
         }
     }
 }
@@ -218,8 +218,8 @@ pub fn verify_per_step_progress(
             all_terminate = false;
         }
         for block in &body.blocks {
-            for op in &block.operations {
-                if let Some(call) = op.declared_invocation()
+            for operation in &block.operations {
+                if let Some(call) = operation.declared_invocation()
                     && let TargetMachineCallable::Boundary(boundary_id) = call.callee
                 {
                     let boundary = module
@@ -267,14 +267,14 @@ pub fn verify_per_step_progress(
     // 2. Intra-machine step-cut CFG cycle check: for any machine that did not
     //    already prove whole-machine termination, every CFG cycle must cross a
     //    park or a call that always parks before returning.
-    for (idx, &body) in bodies.iter().enumerate() {
+    for (body_index, &body) in bodies.iter().enumerate() {
         if body.contract.termination == Termination::Terminates {
             continue;
         }
         if has_step_cut_cfg_cycle(
             module,
             body,
-            &block_indices[idx],
+            &block_indices[body_index],
             &park_boundaries,
             &reachable,
             &may_return,
@@ -290,12 +290,12 @@ pub fn verify_per_step_progress(
     //    of machines whose whole-machine termination was already proved.
     let mut call_edge_offsets = Vec::with_capacity(reachable.len() + 1);
     let mut call_edge_targets = Vec::new();
-    for (idx, &body) in bodies.iter().enumerate() {
+    for (body_index, &body) in bodies.iter().enumerate() {
         call_edge_offsets.push(call_edge_targets.len());
         step_cut_entry_callees_into(
             module,
             body,
-            &block_indices[idx],
+            &block_indices[body_index],
             &park_boundaries,
             &reachable,
             &may_return,
@@ -326,8 +326,8 @@ fn block_stops_before_terminator(
     reachable: &[MachineId],
     may_return: &[bool],
 ) -> Result<bool, &'static str> {
-    for op in &block.operations {
-        if let Some(call) = op.declared_invocation() {
+    for operation in &block.operations {
+        if let Some(call) = operation.declared_invocation() {
             match call.callee {
                 TargetMachineCallable::Boundary(boundary_id) => {
                     if park_boundaries.contains(boundary_id) {
@@ -340,7 +340,7 @@ fn block_stops_before_terminator(
                     }
                 }
             }
-        } else if let OperationKind::CallMachine { contract, .. } = op.kind {
+        } else if let OperationKind::CallMachine { contract, .. } = operation.kind {
             let mut any_returns = false;
             for_each_callable_target(module, contract, |callee| {
                 if machine_may_return(reachable, may_return, callee) {
@@ -368,12 +368,12 @@ fn machine_may_return_without_parking(
     };
     let mut visited = vec![false; body.blocks.len()];
     let mut stack = vec![entry];
-    while let Some(idx) = stack.pop() {
-        if visited[idx] {
+    while let Some(current_block_index) = stack.pop() {
+        if visited[current_block_index] {
             continue;
         }
-        visited[idx] = true;
-        let block = &body.blocks[idx];
+        visited[current_block_index] = true;
+        let block = &body.blocks[current_block_index];
         if block_stops_before_terminator(module, block, park_boundaries, reachable, may_return)? {
             continue;
         }
@@ -445,22 +445,22 @@ fn step_cut_entry_callees_into(
     let mut stack = vec![entry];
     let mut seen_callees = vec![false; reachable.len()];
     let mut push_callee = |callee: MachineId| {
-        if let Ok(idx) = reachable.binary_search(&callee)
-            && !seen_callees[idx]
+        if let Ok(callee_index) = reachable.binary_search(&callee)
+            && !seen_callees[callee_index]
         {
-            seen_callees[idx] = true;
-            out_targets.push(idx);
+            seen_callees[callee_index] = true;
+            out_targets.push(callee_index);
         }
     };
-    while let Some(idx) = stack.pop() {
-        if visited[idx] {
+    while let Some(current_block_index) = stack.pop() {
+        if visited[current_block_index] {
             continue;
         }
-        visited[idx] = true;
-        let block = &body.blocks[idx];
+        visited[current_block_index] = true;
+        let block = &body.blocks[current_block_index];
         let mut stopped = false;
-        for op in &block.operations {
-            if let Some(call) = op.declared_invocation() {
+        for operation in &block.operations {
+            if let Some(call) = operation.declared_invocation() {
                 match call.callee {
                     TargetMachineCallable::Boundary(boundary_id) => {
                         if park_boundaries.contains(boundary_id) {
@@ -476,7 +476,7 @@ fn step_cut_entry_callees_into(
                         }
                     }
                 }
-            } else if let OperationKind::CallMachine { contract, .. } = op.kind {
+            } else if let OperationKind::CallMachine { contract, .. } = operation.kind {
                 let mut any_returns = false;
                 for_each_callable_target(module, contract, |callee| {
                     push_callee(callee);
@@ -525,8 +525,8 @@ fn solve_may_return_worklist(
     let mut touched_callees: Vec<usize> = Vec::new();
     for (caller_idx, &body) in bodies.iter().enumerate() {
         for block in &body.blocks {
-            for op in &block.operations {
-                if let Some(call) = op.declared_invocation() {
+            for operation in &block.operations {
+                if let Some(call) = operation.declared_invocation() {
                     if let TargetMachineCallable::Machine(callee) = call.callee
                         && let Ok(callee_idx) = reachable.binary_search(&callee)
                         && !seen_callee[callee_idx]
@@ -534,7 +534,7 @@ fn solve_may_return_worklist(
                         seen_callee[callee_idx] = true;
                         touched_callees.push(callee_idx);
                     }
-                } else if let OperationKind::CallMachine { contract, .. } = op.kind {
+                } else if let OperationKind::CallMachine { contract, .. } = operation.kind {
                     for_each_callable_target(module, contract, |callee| {
                         if let Ok(callee_idx) = reachable.binary_search(&callee)
                             && !seen_callee[callee_idx]

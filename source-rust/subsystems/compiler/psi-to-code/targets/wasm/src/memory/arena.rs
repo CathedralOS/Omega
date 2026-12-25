@@ -78,9 +78,9 @@ impl MemoryArena {
                 return addr;
             }
         }
-        let cur = NULL_GUARD_END + self.static_bytes.len() as u64;
-        let aligned = align_up(cur, align);
-        let pad = (aligned - cur) as usize;
+        let current = NULL_GUARD_END + self.static_bytes.len() as u64;
+        let aligned = align_up(current, align);
+        let pad = (aligned - current) as usize;
         if pad > 0 {
             self.static_bytes.resize(self.static_bytes.len() + pad, 0);
         }
@@ -111,7 +111,7 @@ impl MemoryArena {
         let initial_pages = (heap_base / WASM_PAGE_BYTES) + 1;
         let max_pages = self
             .max_pages
-            .map(|m| m.max(initial_pages))
+            .map(|maximum| maximum.max(initial_pages))
             .or_else(|| self.is_shared.then_some(initial_pages.max(256)));
         MemoryLayout {
             is_memory64: self.is_memory64,
@@ -139,11 +139,11 @@ impl MemoryArena {
 
     pub fn globals(&self, layout: &MemoryLayout) -> Vec<Global> {
         let addr_ty = self.addr_val_type();
-        let make_addr_const = |v: u64| {
+        let make_addr_const = |address: u64| {
             if self.is_memory64 {
-                ConstExpr::i64(v as i64)
+                ConstExpr::i64(address as i64)
             } else {
-                ConstExpr::i32(v as i32)
+                ConstExpr::i32(address as i32)
             }
         };
         let mut globals = vec![
@@ -220,11 +220,11 @@ pub const fn align_up(value: u64, align: u64) -> u64 {
     if align <= 1 {
         return value;
     }
-    let rem = value % align;
-    if rem == 0 {
+    let remainder = value % align;
+    if remainder == 0 {
         value
     } else {
-        value + (align - rem)
+        value + (align - remainder)
     }
 }
 

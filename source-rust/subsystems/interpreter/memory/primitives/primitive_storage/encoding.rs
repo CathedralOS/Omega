@@ -697,9 +697,14 @@ pub(crate) fn shifted_byte_region_endpoint(
             }
             let byte_start = byte_offset.checked_mul(8).ok_or(malformed())?;
             let byte_end = end.checked_mul(8).ok_or(malformed())?;
-            let (mut idx, mut phase) = (None, "");
-            let selected =
-                slice_projection_fragments(fragments, byte_start, byte_end, &mut idx, &mut phase)?;
+            let (mut fragment_index, mut phase) = (None, "");
+            let selected = slice_projection_fragments(
+                fragments,
+                byte_start,
+                byte_end,
+                &mut fragment_index,
+                &mut phase,
+            )?;
             let expected_bits = u16::try_from(byte_end - byte_start).map_err(|_| malformed())?;
             if projection_fragment_coverage(&selected) != Some(expected_bits) {
                 return Err(malformed());

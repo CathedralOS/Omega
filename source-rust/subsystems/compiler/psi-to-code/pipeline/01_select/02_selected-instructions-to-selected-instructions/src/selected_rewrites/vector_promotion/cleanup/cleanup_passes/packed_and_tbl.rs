@@ -39,39 +39,39 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
             && expected_operands >= 2
             && row.implicit_uses.is_empty()
             && row.implicit_defs.is_empty()
-            && row
-                .operands
-                .iter()
-                .all(|o| o.fixed_view.is_none() && o.tied_to.is_none() && !o.early_clobber)
+            && row.operands.iter().all(|operand| {
+                operand.fixed_view.is_none() && operand.tied_to.is_none() && !operand.early_clobber
+            })
             && row.operands[..expected_operands - 1]
                 .iter()
-                .all(|o| o.access == RegisterOperandAccess::Use)
+                .all(|operand| operand.access == RegisterOperandAccess::Use)
             && row.operands[expected_operands - 1].access == RegisterOperandAccess::Def
-            && row
-                .operands
-                .first()
-                .is_some_and(|first| row.operands.iter().all(|o| o.class == first.class))
+            && row.operands.first().is_some_and(|first| {
+                row.operands
+                    .iter()
+                    .all(|operand| operand.class == first.class)
+            })
     };
     let inst_is_unconstrained = |inst: &SelectedInstruction| {
         inst.operands.len() >= 2
             && inst.implicit_uses.is_empty()
             && inst.implicit_defs.is_empty()
-            && inst
-                .operands
-                .iter()
-                .all(|o| o.fixed_view.is_none() && o.tied_to.is_none() && !o.early_clobber)
+            && inst.operands.iter().all(|operand| {
+                operand.fixed_view.is_none() && operand.tied_to.is_none() && !operand.early_clobber
+            })
             && inst.operands[..inst.operands.len() - 1]
                 .iter()
-                .all(|o| o.access == RegisterOperandAccess::Use)
+                .all(|operand| operand.access == RegisterOperandAccess::Use)
             && inst.operands[inst.operands.len() - 1].access == RegisterOperandAccess::Def
-            && inst
-                .operands
-                .first()
-                .is_some_and(|first| inst.operands.iter().all(|o| o.class == first.class))
+            && inst.operands.first().is_some_and(|first| {
+                inst.operands
+                    .iter()
+                    .all(|operand| operand.class == first.class)
+            })
     };
     let neon_constraint = |key: Option<RegisterConstraintKey>, expected_operands: usize| {
         key.filter(|_| is_aarch64)
-            .and_then(|k| environment.constraint(k))
+            .and_then(|key| environment.constraint(key))
             .filter(|row| clean_row_effects(row, expected_operands))
     };
     let fma_key = packed_keys.fma_f32x4_reg;
@@ -82,7 +82,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
     let uaddl_row = neon_constraint(uaddl_key, 3);
     let pack_key = packed_keys.round_pack_i32x4_pair_to_i16x8_reg;
     let pack_row = pack_key
-        .and_then(|k| environment.constraint(k))
+        .and_then(|key| environment.constraint(key))
         .filter(|row| clean_row_effects(row, 3));
     let narrow_pair_key = packed_keys.narrow_pair_i16x8_to_u8x16_reg;
     let narrow_pair_row = neon_constraint(narrow_pair_key, 3);
@@ -121,10 +121,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
     let flags_live_on_entry =
         super::strength_reduce::compute_flags_live_on_entry(&function.blocks, flag_units);
     let clobbers_safe_at = |block: &SelectedBlock,
-                            idx: usize,
+                            inst_index: usize,
                             new_clobbers: &[register_model::RegisterUnitId]|
      -> bool {
-        let existing = &block.instructions[idx].clobbers;
+        let existing = &block.instructions[inst_index].clobbers;
         for unit in new_clobbers {
             if existing.contains(unit) {
                 continue;
@@ -133,7 +133,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                 return false;
             }
             let mut killed = false;
-            for after in block.instructions[idx + 1..]
+            for after in block.instructions[inst_index + 1..]
                 .iter()
                 .chain(std::iter::once(terminator_instruction(&block.terminator)))
             {
@@ -241,30 +241,30 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                 (inst.kind, inst.operands.len(), inst.operands[0].class)
             };
             let trackable_producer = |inst: &SelectedInstruction,
-                                      dst: VirtualRegisterId,
+                                      destination: VirtualRegisterId,
                                       srcs: &[VirtualRegisterId]|
              -> bool {
                 inst.provenance.edges.is_empty()
                     && !inst.provenance.has_any_obligations()
                     && inst.provenance.work_settles_only_claimed_sites()
-                    && !is_multi_def(dst)
-                    && srcs.iter().all(|&s| !is_multi_def(s))
-                    && use_counts.get(dst.0).copied() == Some(1)
+                    && !is_multi_def(destination)
+                    && srcs.iter().all(|&source| !is_multi_def(source))
+                    && use_counts.get(destination.0).copied() == Some(1)
             };
             #[allow(clippy::wildcard_enum_match_arm)]
             // Targeted fused-shift/mask peephole match; unmatched instructions are left unchanged.
             match kind {
                 SelectedInstructionKind::PackedMulI32x4Reg if is_aarch64 && op_len == 3 => {
                     let inst = &block.instructions[i_idx];
-                    let a = inst.operands[0].virtual_register;
-                    let b = inst.operands[1].virtual_register;
-                    let dst = inst.operands[2].virtual_register;
-                    if trackable_producer(inst, dst, &[a, b]) {
-                        mul_defs.insert(dst.0, (i_idx, a, b));
+                    let first_operand = inst.operands[0].virtual_register;
+                    let second_operand = inst.operands[1].virtual_register;
+                    let destination = inst.operands[2].virtual_register;
+                    if trackable_producer(inst, destination, &[first_operand, second_operand]) {
+                        mul_defs.insert(destination.0, (i_idx, first_operand, second_operand));
                     }
                 }
                 SelectedInstructionKind::PackedMulI16x8Reg if is_aarch64 && op_len == 3 => {
-                    let (a, b, dst) = {
+                    let (first_operand, second_operand, destination) = {
                         let inst = &block.instructions[i_idx];
                         (
                             inst.operands[0].virtual_register,
@@ -272,11 +272,13 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                             inst.operands[2].virtual_register,
                         )
                     };
-                    if a != b
+                    if first_operand != second_operand
                         && let (Some(key), Some(row)) = (uaddl_key, uaddl_row)
                         && row.operands[0].class == op_class
-                        && let (Some(&(l_idx, l_src)), Some(&(r_idx, r_src))) =
-                            (widen_u8x8_defs.get(a.0), widen_u8x8_defs.get(b.0))
+                        && let (Some(&(l_idx, l_src)), Some(&(r_idx, r_src))) = (
+                            widen_u8x8_defs.get(first_operand.0),
+                            widen_u8x8_defs.get(second_operand.0),
+                        )
                         && clobbers_safe_at(block, i_idx, &row.clobbers)
                         && can_transfer_producers(&block.instructions, &[l_idx, r_idx], i_idx)
                     {
@@ -284,7 +286,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                             let inst = &mut block.instructions[i_idx];
                             inst.kind = SelectedInstructionKind::PackedWidenMulU8x8ToU16x8Reg;
                             inst.constraint = key;
-                            inst.operands = make_operands(row, &[l_src, r_src, dst]).into();
+                            inst.operands = make_operands(row, &[l_src, r_src, destination]).into();
                             inst.implicit_uses = (row.implicit_uses.as_slice()).into();
                             inst.implicit_defs = (row.implicit_defs.as_slice()).into();
                             inst.clobbers = (row.clobbers.as_slice()).into();
@@ -292,26 +294,30 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                         transfer_producers(&mut block.instructions, &[l_idx, r_idx], i_idx);
                         changed = true;
                         let inst = &block.instructions[i_idx];
-                        if trackable_producer(inst, dst, &[l_src, r_src]) {
-                            umull_defs.insert(dst.0, (i_idx, l_src, r_src));
+                        if trackable_producer(inst, destination, &[l_src, r_src]) {
+                            umull_defs.insert(destination.0, (i_idx, l_src, r_src));
                         }
-                    } else if trackable_producer(&block.instructions[i_idx], dst, &[a, b]) {
-                        mul16_defs.insert(dst.0, (i_idx, a, b));
+                    } else if trackable_producer(
+                        &block.instructions[i_idx],
+                        destination,
+                        &[first_operand, second_operand],
+                    ) {
+                        mul16_defs.insert(destination.0, (i_idx, first_operand, second_operand));
                     }
                 }
                 SelectedInstructionKind::PackedWidenMulU8x8ToU16x8Reg
                     if is_aarch64 && op_len == 3 =>
                 {
                     let inst = &block.instructions[i_idx];
-                    let a = inst.operands[0].virtual_register;
-                    let b = inst.operands[1].virtual_register;
-                    let dst = inst.operands[2].virtual_register;
-                    if trackable_producer(inst, dst, &[a, b]) {
-                        umull_defs.insert(dst.0, (i_idx, a, b));
+                    let first_operand = inst.operands[0].virtual_register;
+                    let second_operand = inst.operands[1].virtual_register;
+                    let destination = inst.operands[2].virtual_register;
+                    if trackable_producer(inst, destination, &[first_operand, second_operand]) {
+                        umull_defs.insert(destination.0, (i_idx, first_operand, second_operand));
                     }
                 }
                 SelectedInstructionKind::PackedMulAddI16x8Reg if is_aarch64 && op_len == 4 => {
-                    let (a, b, c, dst) = {
+                    let (first_operand, second_operand, third_operand, destination) = {
                         let inst = &block.instructions[i_idx];
                         (
                             inst.operands[0].virtual_register,
@@ -320,11 +326,13 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                             inst.operands[3].virtual_register,
                         )
                     };
-                    if a != b
+                    if first_operand != second_operand
                         && let (Some(key), Some(row)) = (mla16_key, mla16_row)
                         && row.operands[0].class == op_class
-                        && let (Some(&(l_idx, l_src)), Some(&(r_idx, r_src))) =
-                            (widen_u8x8_defs.get(a.0), widen_u8x8_defs.get(b.0))
+                        && let (Some(&(l_idx, l_src)), Some(&(r_idx, r_src))) = (
+                            widen_u8x8_defs.get(first_operand.0),
+                            widen_u8x8_defs.get(second_operand.0),
+                        )
                         && clobbers_safe_at(block, i_idx, &row.clobbers)
                         && can_transfer_producers(&block.instructions, &[l_idx, r_idx], i_idx)
                     {
@@ -332,7 +340,9 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                             let inst = &mut block.instructions[i_idx];
                             inst.kind = SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg;
                             inst.constraint = key;
-                            inst.operands = make_operands(row, &[l_src, r_src, c, dst]).into();
+                            inst.operands =
+                                make_operands(row, &[l_src, r_src, third_operand, destination])
+                                    .into();
                             inst.implicit_uses = (row.implicit_uses.as_slice()).into();
                             inst.implicit_defs = (row.implicit_defs.as_slice()).into();
                             inst.clobbers = (row.clobbers.as_slice()).into();
@@ -343,47 +353,47 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                 }
                 SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg if is_aarch64 && op_len == 2 => {
                     let inst = &block.instructions[i_idx];
-                    let src = inst.operands[0].virtual_register;
-                    let dst = inst.operands[1].virtual_register;
-                    if trackable_producer(inst, dst, &[src]) {
-                        widen_u8x8_defs.insert(dst.0, (i_idx, src));
+                    let source = inst.operands[0].virtual_register;
+                    let destination = inst.operands[1].virtual_register;
+                    if trackable_producer(inst, destination, &[source]) {
+                        widen_u8x8_defs.insert(destination.0, (i_idx, source));
                     }
                 }
                 SelectedInstructionKind::PackedWidenHighU8x16ToI16x8Reg
                     if is_aarch64 && op_len == 2 =>
                 {
                     let inst = &block.instructions[i_idx];
-                    let src = inst.operands[0].virtual_register;
-                    let dst = inst.operands[1].virtual_register;
-                    if trackable_producer(inst, dst, &[src]) {
-                        widen_high_u8x16_defs.insert(dst.0, (i_idx, src));
+                    let source = inst.operands[0].virtual_register;
+                    let destination = inst.operands[1].virtual_register;
+                    if trackable_producer(inst, destination, &[source]) {
+                        widen_high_u8x16_defs.insert(destination.0, (i_idx, source));
                     }
                 }
                 SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4Reg { count }
                     if rounding_pack_counts.contains(&count) && op_len == 2 =>
                 {
                     let inst = &block.instructions[i_idx];
-                    let src = inst.operands[0].virtual_register;
-                    let dst = inst.operands[1].virtual_register;
-                    if trackable_producer(inst, dst, &[src]) {
-                        srshr_defs.insert(dst.0, (i_idx, count, src));
+                    let source = inst.operands[0].virtual_register;
+                    let destination = inst.operands[1].virtual_register;
+                    if trackable_producer(inst, destination, &[source]) {
+                        srshr_defs.insert(destination.0, (i_idx, count, source));
                     }
                 }
                 SelectedInstructionKind::PackedShiftRightArithmeticI16x8Reg { count }
                     if is_aarch64 && (1..=8).contains(&count) && op_len == 2 =>
                 {
                     let inst = &block.instructions[i_idx];
-                    let src = inst.operands[0].virtual_register;
-                    let dst = inst.operands[1].virtual_register;
-                    if trackable_producer(inst, dst, &[src]) {
-                        sshr16_defs.insert(dst.0, (i_idx, count, src));
+                    let source = inst.operands[0].virtual_register;
+                    let destination = inst.operands[1].virtual_register;
+                    if trackable_producer(inst, destination, &[source]) {
+                        sshr16_defs.insert(destination.0, (i_idx, count, source));
                     }
                 }
                 SelectedInstructionKind::PackedAddU32x4Reg if op_len == 3 => {
                     if let (Some(key), Some(row)) = (fma_key, fma_row)
                         && row.operands[0].class == op_class
                     {
-                        let (lhs, rhs, dst) = {
+                        let (lhs, rhs, destination) = {
                             let inst = &block.instructions[i_idx];
                             (
                                 inst.operands[0].virtual_register,
@@ -391,24 +401,32 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                                 inst.operands[2].virtual_register,
                             )
                         };
-                        let matched = if let Some(&(mul_idx, a, b)) = mul_defs.get(rhs.0) {
-                            Some((mul_idx, a, b, lhs))
-                        } else if let Some(&(mul_idx, a, b)) = mul_defs.get(lhs.0) {
-                            Some((mul_idx, a, b, rhs))
+                        let matched = if let Some(&(mul_idx, first_factor, second_factor)) =
+                            mul_defs.get(rhs.0)
+                        {
+                            Some((mul_idx, first_factor, second_factor, lhs))
+                        } else if let Some(&(mul_idx, first_factor, second_factor)) =
+                            mul_defs.get(lhs.0)
+                        {
+                            Some((mul_idx, first_factor, second_factor, rhs))
                         } else {
                             None
                         };
-                        if let Some((mul_idx, a, b, c)) = matched
-                            && !origin_index.has_other(block.instructions[i_idx].id, dst)
+                        if let Some((mul_idx, first_factor, second_factor, addend)) = matched
+                            && !origin_index.has_other(block.instructions[i_idx].id, destination)
                             && clobbers_safe_at(block, i_idx, &row.clobbers)
                             && can_transfer_producers(&block.instructions, &[mul_idx], i_idx)
                         {
                             {
                                 let inst = &mut block.instructions[i_idx];
-                                rehomed_origins.push((dst, inst.id, 3));
+                                rehomed_origins.push((destination, inst.id, 3));
                                 inst.kind = SelectedInstructionKind::PackedMulAddI32x4Reg;
                                 inst.constraint = key;
-                                inst.operands = make_operands(row, &[a, b, c, dst]).into();
+                                inst.operands = make_operands(
+                                    row,
+                                    &[first_factor, second_factor, addend, destination],
+                                )
+                                .into();
                                 inst.implicit_uses = (row.implicit_uses.as_slice()).into();
                                 inst.implicit_defs = (row.implicit_defs.as_slice()).into();
                                 inst.clobbers = (row.clobbers.as_slice()).into();
@@ -419,7 +437,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                     }
                 }
                 SelectedInstructionKind::PackedAddI16x8Reg if is_aarch64 && op_len == 3 => {
-                    let (lhs, rhs, dst) = {
+                    let (lhs, rhs, destination) = {
                         let inst = &block.instructions[i_idx];
                         (
                             inst.operands[0].virtual_register,
@@ -439,7 +457,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                             let inst = &mut block.instructions[i_idx];
                             inst.kind = SelectedInstructionKind::PackedWidenAddU8x8ToI16x8Reg;
                             inst.constraint = key;
-                            inst.operands = make_operands(row, &[l_src, r_src, dst]).into();
+                            inst.operands = make_operands(row, &[l_src, r_src, destination]).into();
                             inst.implicit_uses = (row.implicit_uses.as_slice()).into();
                             inst.implicit_defs = (row.implicit_defs.as_slice()).into();
                             inst.clobbers = (row.clobbers.as_slice()).into();
@@ -460,7 +478,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                             let inst = &mut block.instructions[i_idx];
                             inst.kind = SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8Reg;
                             inst.constraint = key;
-                            inst.operands = make_operands(row, &[l_src, r_src, dst]).into();
+                            inst.operands = make_operands(row, &[l_src, r_src, destination]).into();
                             inst.implicit_uses = (row.implicit_uses.as_slice()).into();
                             inst.implicit_defs = (row.implicit_defs.as_slice()).into();
                             inst.clobbers = (row.clobbers.as_slice()).into();
@@ -471,24 +489,32 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                         && row.operands[0].class == op_class
                         && clobbers_safe_at(block, i_idx, &row.clobbers)
                     {
-                        let matched_umull = if let Some(&(mul_idx, a, b)) = umull_defs.get(rhs.0) {
-                            Some((mul_idx, a, b, lhs))
-                        } else if let Some(&(mul_idx, a, b)) = umull_defs.get(lhs.0) {
-                            Some((mul_idx, a, b, rhs))
+                        let matched_umull = if let Some(&(mul_idx, first_factor, second_factor)) =
+                            umull_defs.get(rhs.0)
+                        {
+                            Some((mul_idx, first_factor, second_factor, lhs))
+                        } else if let Some(&(mul_idx, first_factor, second_factor)) =
+                            umull_defs.get(lhs.0)
+                        {
+                            Some((mul_idx, first_factor, second_factor, rhs))
                         } else {
                             None
                         };
-                        if let Some((mul_idx, a, b, c)) = matched_umull
-                            && !origin_index.has_other(block.instructions[i_idx].id, dst)
+                        if let Some((mul_idx, first_factor, second_factor, addend)) = matched_umull
+                            && !origin_index.has_other(block.instructions[i_idx].id, destination)
                             && can_transfer_producers(&block.instructions, &[mul_idx], i_idx)
                         {
                             {
                                 let inst = &mut block.instructions[i_idx];
-                                rehomed_origins.push((dst, inst.id, 3));
+                                rehomed_origins.push((destination, inst.id, 3));
                                 inst.kind =
                                     SelectedInstructionKind::PackedWidenMulAddU8x8ToU16x8Reg;
                                 inst.constraint = key;
-                                inst.operands = make_operands(row, &[a, b, c, dst]).into();
+                                inst.operands = make_operands(
+                                    row,
+                                    &[first_factor, second_factor, addend, destination],
+                                )
+                                .into();
                                 inst.implicit_uses = (row.implicit_uses.as_slice()).into();
                                 inst.implicit_defs = (row.implicit_defs.as_slice()).into();
                                 inst.clobbers = (row.clobbers.as_slice()).into();
@@ -496,23 +522,32 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                             transfer_producers(&mut block.instructions, &[mul_idx], i_idx);
                             changed = true;
                         } else {
-                            let matched = if let Some(&(mul_idx, a, b)) = mul16_defs.get(rhs.0) {
-                                Some((mul_idx, a, b, lhs))
-                            } else if let Some(&(mul_idx, a, b)) = mul16_defs.get(lhs.0) {
-                                Some((mul_idx, a, b, rhs))
+                            let matched = if let Some(&(mul_idx, first_factor, second_factor)) =
+                                mul16_defs.get(rhs.0)
+                            {
+                                Some((mul_idx, first_factor, second_factor, lhs))
+                            } else if let Some(&(mul_idx, first_factor, second_factor)) =
+                                mul16_defs.get(lhs.0)
+                            {
+                                Some((mul_idx, first_factor, second_factor, rhs))
                             } else {
                                 None
                             };
-                            if let Some((mul_idx, a, b, c)) = matched
-                                && !origin_index.has_other(block.instructions[i_idx].id, dst)
+                            if let Some((mul_idx, first_factor, second_factor, addend)) = matched
+                                && !origin_index
+                                    .has_other(block.instructions[i_idx].id, destination)
                                 && can_transfer_producers(&block.instructions, &[mul_idx], i_idx)
                             {
                                 {
                                     let inst = &mut block.instructions[i_idx];
-                                    rehomed_origins.push((dst, inst.id, 3));
+                                    rehomed_origins.push((destination, inst.id, 3));
                                     inst.kind = SelectedInstructionKind::PackedMulAddI16x8Reg;
                                     inst.constraint = key;
-                                    inst.operands = make_operands(row, &[a, b, c, dst]).into();
+                                    inst.operands = make_operands(
+                                        row,
+                                        &[first_factor, second_factor, addend, destination],
+                                    )
+                                    .into();
                                     inst.implicit_uses = (row.implicit_uses.as_slice()).into();
                                     inst.implicit_defs = (row.implicit_defs.as_slice()).into();
                                     inst.clobbers = (row.clobbers.as_slice()).into();
@@ -527,7 +562,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                     if let (Some(key), Some(row)) = (mla16_key, mla16_row)
                         && row.operands[0].class == op_class
                     {
-                        let (lhs, rhs, dst) = {
+                        let (lhs, rhs, destination) = {
                             let inst = &block.instructions[i_idx];
                             (
                                 inst.operands[0].virtual_register,
@@ -535,17 +570,21 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                                 inst.operands[2].virtual_register,
                             )
                         };
-                        if let Some(&(mul_idx, a, b)) = mul16_defs.get(rhs.0)
-                            && !origin_index.has_other(block.instructions[i_idx].id, dst)
+                        if let Some(&(mul_idx, first_factor, second_factor)) = mul16_defs.get(rhs.0)
+                            && !origin_index.has_other(block.instructions[i_idx].id, destination)
                             && clobbers_safe_at(block, i_idx, &row.clobbers)
                             && can_transfer_producers(&block.instructions, &[mul_idx], i_idx)
                         {
                             {
                                 let inst = &mut block.instructions[i_idx];
-                                rehomed_origins.push((dst, inst.id, 3));
+                                rehomed_origins.push((destination, inst.id, 3));
                                 inst.kind = SelectedInstructionKind::PackedMulSubI16x8Reg;
                                 inst.constraint = key;
-                                inst.operands = make_operands(row, &[a, b, lhs, dst]).into();
+                                inst.operands = make_operands(
+                                    row,
+                                    &[first_factor, second_factor, lhs, destination],
+                                )
+                                .into();
                                 inst.implicit_uses = (row.implicit_uses.as_slice()).into();
                                 inst.implicit_defs = (row.implicit_defs.as_slice()).into();
                                 inst.clobbers = (row.clobbers.as_slice()).into();
@@ -559,7 +598,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                     if let (Some(key), Some(row)) = (pack_key, pack_row)
                         && row.operands[0].class == op_class
                     {
-                        let (left, right, dst) = {
+                        let (left, right, destination) = {
                             let inst = &block.instructions[i_idx];
                             (
                                 inst.operands[0].virtual_register,
@@ -581,7 +620,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                                         count: l_count,
                                     };
                                 inst.constraint = key;
-                                inst.operands = make_operands(row, &[l_src, r_src, dst]).into();
+                                inst.operands =
+                                    make_operands(row, &[l_src, r_src, destination]).into();
                                 inst.implicit_uses = (row.implicit_uses.as_slice()).into();
                                 inst.implicit_defs = (row.implicit_defs.as_slice()).into();
                                 inst.clobbers = (row.clobbers.as_slice()).into();
@@ -597,7 +637,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                     if let (Some(key), Some(row)) = (narrow_pair_key, narrow_pair_row)
                         && row.operands[0].class == op_class
                     {
-                        let (left, right, dst) = {
+                        let (left, right, destination) = {
                             let inst = &block.instructions[i_idx];
                             (
                                 inst.operands[0].virtual_register,
@@ -619,7 +659,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                                         count: l_count,
                                     };
                                 inst.constraint = key;
-                                inst.operands = make_operands(row, &[l_src, r_src, dst]).into();
+                                inst.operands =
+                                    make_operands(row, &[l_src, r_src, destination]).into();
                                 inst.implicit_uses = (row.implicit_uses.as_slice()).into();
                                 inst.implicit_defs = (row.implicit_defs.as_slice()).into();
                                 inst.clobbers = (row.clobbers.as_slice()).into();
@@ -633,14 +674,14 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                     if let Some(row) = narrow_u8x8_row
                         && row.operands[0].class == op_class
                     {
-                        let (src, dst) = {
+                        let (source, destination) = {
                             let inst = &block.instructions[i_idx];
                             (
                                 inst.operands[0].virtual_register,
                                 inst.operands[1].virtual_register,
                             )
                         };
-                        if let Some(&(s_idx, count, raw_src)) = sshr16_defs.get(src.0)
+                        if let Some(&(s_idx, count, raw_src)) = sshr16_defs.get(source.0)
                             && clobbers_safe_at(block, i_idx, &row.clobbers)
                             && can_transfer_producers(&block.instructions, &[s_idx], i_idx)
                         {
@@ -651,7 +692,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
                                         count,
                                     };
                                 inst.constraint = narrow_u8x8_key;
-                                inst.operands = make_operands(row, &[raw_src, dst]).into();
+                                inst.operands = make_operands(row, &[raw_src, destination]).into();
                                 inst.implicit_uses = (row.implicit_uses.as_slice()).into();
                                 inst.implicit_defs = (row.implicit_defs.as_slice()).into();
                                 inst.clobbers = (row.clobbers.as_slice()).into();
@@ -668,17 +709,17 @@ pub(in crate::selected_rewrites::vector_promotion) fn fuse_packed_reg_ops(
 
     if !rehomed_origins.is_empty() {
         let vregs = &mut std::sync::Arc::make_mut(&mut function.contracts).virtual_registers;
-        for (dst, inst_id, new_operand) in rehomed_origins {
+        for (destination, inst_id, new_operand) in rehomed_origins {
             let vreg_idx = vregs
-                .get(dst.0 as usize)
-                .is_some_and(|v| v.id == dst)
-                .then_some(dst.0 as usize)
-                .or_else(|| vregs.iter().position(|v| v.id == dst));
-            if let Some(idx) = vreg_idx
+                .get(destination.0 as usize)
+                .is_some_and(|register| register.id == destination)
+                .then_some(destination.0 as usize)
+                .or_else(|| vregs.iter().position(|register| register.id == destination));
+            if let Some(register_index) = vreg_idx
                 && let VirtualRegisterOrigin::InstructionScratch {
                     instruction,
                     operand,
-                } = &mut vregs[idx].origin
+                } = &mut vregs[register_index].origin
                 && *instruction == inst_id
             {
                 *operand = new_operand;
@@ -752,10 +793,11 @@ pub(in crate::selected_rewrites::vector_promotion) fn split_x86_tbl_u8x16(
         row.operands.len() == expected_len
             && row.implicit_uses.is_empty()
             && row.implicit_defs.is_empty()
-            && row
-                .operands
-                .iter()
-                .all(|o| o.fixed_view.is_none() && o.tied_to.is_none() && o.class == vec128_class)
+            && row.operands.iter().all(|operand| {
+                operand.fixed_view.is_none()
+                    && operand.tied_to.is_none()
+                    && operand.class == vec128_class
+            })
     };
     if !clean_vec_row(sanitize_row, 2)
         || !sanitize_row.clobbers.is_empty()
@@ -768,19 +810,20 @@ pub(in crate::selected_rewrites::vector_promotion) fn split_x86_tbl_u8x16(
             && inst.operands.len() == 3
             && inst.implicit_uses.is_empty()
             && inst.implicit_defs.is_empty()
-            && inst
-                .operands
-                .iter()
-                .all(|o| o.fixed_view.is_none() && o.tied_to.is_none() && o.class == vec128_class)
+            && inst.operands.iter().all(|operand| {
+                operand.fixed_view.is_none()
+                    && operand.tied_to.is_none()
+                    && operand.class == vec128_class
+            })
     };
 
     let mut tbl_indices: Vec<VirtualRegisterId> = Vec::new();
     for block in &function.blocks {
         for inst in &block.instructions {
             if tbl_inst_rewritable(inst) {
-                let idx = inst.operands[1].virtual_register;
-                if !tbl_indices.contains(&idx) {
-                    tbl_indices.push(idx);
+                let index_register = inst.operands[1].virtual_register;
+                if !tbl_indices.contains(&index_register) {
+                    tbl_indices.push(index_register);
                 }
             }
         }
@@ -800,30 +843,33 @@ pub(in crate::selected_rewrites::vector_promotion) fn split_x86_tbl_u8x16(
     for block in &function.blocks {
         for inst in &block.instructions {
             if let SelectedInstructionKind::ImageAddress { reference } = inst.kind
-                && let [dst] = inst.operands.as_slice()
-                && !is_multi_def(dst.virtual_register)
+                && let [destination] = inst.operands.as_slice()
+                && !is_multi_def(destination.virtual_register)
                 && let Some(facts) = publication
                 && let Some(bytes) = published_literal(facts, function.machine, reference)
             {
-                literals.insert(dst.virtual_register.0, bytes);
+                literals.insert(destination.virtual_register.0, bytes);
             }
             if let SelectedInstructionKind::MaterializeI64 { value } = inst.kind
                 && inst.operands.len() == 1
             {
-                let dst = inst.operands[0].virtual_register;
-                if !is_multi_def(dst) {
+                let destination = inst.operands[0].virtual_register;
+                if !is_multi_def(destination) {
                     let bits = match value {
-                        IntegerValue::Unsigned(v) => v as u64,
-                        IntegerValue::Signed(v) => v as u64,
+                        IntegerValue::Unsigned(unsigned_value) => unsigned_value as u64,
+                        IntegerValue::Signed(signed_value) => signed_value as u64,
                     };
-                    const_gpr.insert(dst.0, bits);
+                    const_gpr.insert(destination.0, bits);
                 }
             }
         }
     }
 
-    let bytes_already_valid =
-        |word: u64| word.to_le_bytes().iter().all(|&b| !(16..128).contains(&b));
+    let bytes_already_valid = |word: u64| {
+        word.to_le_bytes()
+            .iter()
+            .all(|&byte| !(16..128).contains(&byte))
+    };
 
     #[derive(Clone, Copy)]
     enum DefSite {
@@ -832,8 +878,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn split_x86_tbl_u8x16(
     }
 
     let mut block_index_by_id: StampMap<usize> = StampMap::new();
-    for (i, b) in function.blocks.iter().enumerate() {
-        block_index_by_id.insert(b.id.0, i);
+    for (block_index, block) in function.blocks.iter().enumerate() {
+        block_index_by_id.insert(block.id.0, block_index);
     }
     let entry_idx = block_index_by_id
         .get(function.entry_block.0)
@@ -879,15 +925,17 @@ pub(in crate::selected_rewrites::vector_promotion) fn split_x86_tbl_u8x16(
     let mut any_seeded = false;
     for (b_idx, block) in function.blocks.iter().enumerate() {
         for (i_pos, inst) in block.instructions.iter().enumerate() {
-            for op in &inst.operands {
+            for operand in &inst.operands {
                 if matches!(
-                    op.access,
+                    operand.access,
                     RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                ) && !is_multi_def(op.virtual_register)
+                ) && !is_multi_def(operand.virtual_register)
                 {
-                    def_sites.get_or_insert_with(op.virtual_register.0, || DefSite::AfterInst {
-                        block_idx: b_idx,
-                        inst_pos: i_pos,
+                    def_sites.get_or_insert_with(operand.virtual_register.0, || {
+                        DefSite::AfterInst {
+                            block_idx: b_idx,
+                            inst_pos: i_pos,
+                        }
                     });
                 }
             }
@@ -895,15 +943,15 @@ pub(in crate::selected_rewrites::vector_promotion) fn split_x86_tbl_u8x16(
             // Only definitions with known selector bytes can seed these sets.
             match inst.kind {
                 SelectedInstructionKind::PackedLoad128 { byte_offset } => {
-                    if let [address, dst] = inst.operands.as_slice()
-                        && !is_multi_def(dst.virtual_register)
+                    if let [address, destination] = inst.operands.as_slice()
+                        && !is_multi_def(destination.virtual_register)
                         && let Some(data) = literals.get(address.virtual_register.0)
                         && let Some(bytes) = data
                             .get(byte_offset as usize..)
                             .and_then(|tail| tail.first_chunk::<16>())
-                        && bytes.iter().all(|b| !(16..128).contains(b))
+                        && bytes.iter().all(|byte| !(16..128).contains(byte))
                     {
-                        already_sanitized.insert(dst.virtual_register.0);
+                        already_sanitized.insert(destination.virtual_register.0);
                         // A low-half byte in each even position and a zero
                         // in each odd position extend eight bytes to words.
                         if !inst.provenance.has_any_obligations()
@@ -915,49 +963,49 @@ pub(in crate::selected_rewrites::vector_promotion) fn split_x86_tbl_u8x16(
                                 .enumerate()
                                 .all(|(lane, pair)| usize::from(pair[0]) == lane && pair[1] >= 128)
                         {
-                            widening_masks.insert(dst.virtual_register.0, inst.id);
+                            widening_masks.insert(destination.virtual_register.0, inst.id);
                         }
-                        if bytes.iter().all(|&b| b < 16) {
-                            low_nibbles.insert(dst.virtual_register.0);
+                        if bytes.iter().all(|&byte| byte < 16) {
+                            low_nibbles.insert(destination.virtual_register.0);
                         }
                         any_seeded = true;
                     }
                 }
                 SelectedInstructionKind::PackedMaterializeZero if inst.operands.len() == 1 => {
-                    let dst = inst.operands[0].virtual_register;
-                    if !is_multi_def(dst) {
-                        already_sanitized.insert(dst.0);
-                        low_nibbles.insert(dst.0);
+                    let destination = inst.operands[0].virtual_register;
+                    if !is_multi_def(destination) {
+                        already_sanitized.insert(destination.0);
+                        low_nibbles.insert(destination.0);
                         any_seeded = true;
                     }
                 }
                 SelectedInstructionKind::PackedFromGpr64ZeroExtend if inst.operands.len() == 2 => {
-                    let lo = inst.operands[0].virtual_register;
-                    let dst = inst.operands[1].virtual_register;
-                    if !is_multi_def(dst)
-                        && let Some(&c_lo) = const_gpr.get(lo.0)
+                    let low_part = inst.operands[0].virtual_register;
+                    let destination = inst.operands[1].virtual_register;
+                    if !is_multi_def(destination)
+                        && let Some(&c_lo) = const_gpr.get(low_part.0)
                         && bytes_already_valid(c_lo)
                     {
-                        already_sanitized.insert(dst.0);
+                        already_sanitized.insert(destination.0);
                         if c_lo & high_bits == 0 {
-                            low_nibbles.insert(dst.0);
+                            low_nibbles.insert(destination.0);
                         }
                         any_seeded = true;
                     }
                 }
                 SelectedInstructionKind::PackedFromGpr64Pair if inst.operands.len() == 3 => {
-                    let lo = inst.operands[0].virtual_register;
-                    let hi = inst.operands[1].virtual_register;
-                    let dst = inst.operands[2].virtual_register;
-                    if !is_multi_def(dst)
+                    let low_part = inst.operands[0].virtual_register;
+                    let high_part = inst.operands[1].virtual_register;
+                    let destination = inst.operands[2].virtual_register;
+                    if !is_multi_def(destination)
                         && let (Some(&c_lo), Some(&c_hi)) =
-                            (const_gpr.get(lo.0), const_gpr.get(hi.0))
+                            (const_gpr.get(low_part.0), const_gpr.get(high_part.0))
                         && bytes_already_valid(c_lo)
                         && bytes_already_valid(c_hi)
                     {
-                        already_sanitized.insert(dst.0);
+                        already_sanitized.insert(destination.0);
                         if (c_lo | c_hi) & high_bits == 0 {
-                            low_nibbles.insert(dst.0);
+                            low_nibbles.insert(destination.0);
                         }
                         any_seeded = true;
                     }
@@ -974,24 +1022,24 @@ pub(in crate::selected_rewrites::vector_promotion) fn split_x86_tbl_u8x16(
                     if inst.kind == SelectedInstructionKind::PackedCopy128Reg
                         && inst.operands.len() == 2
                     {
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        if !is_multi_def(dst) {
-                            if low_nibbles.contains(src.0) {
-                                propagated |= low_nibbles.insert(dst.0);
+                        let source = inst.operands[0].virtual_register;
+                        let destination = inst.operands[1].virtual_register;
+                        if !is_multi_def(destination) {
+                            if low_nibbles.contains(source.0) {
+                                propagated |= low_nibbles.insert(destination.0);
                             }
-                            if already_sanitized.contains(src.0) {
-                                propagated |= already_sanitized.insert(dst.0);
+                            if already_sanitized.contains(source.0) {
+                                propagated |= already_sanitized.insert(destination.0);
                             }
                         }
                     } else if inst.kind == SelectedInstructionKind::PackedBitAndU8x16Reg
-                        && let [left, right, dst] = inst.operands.as_slice()
-                        && !is_multi_def(dst.virtual_register)
+                        && let [left, right, destination] = inst.operands.as_slice()
+                        && !is_multi_def(destination.virtual_register)
                         && (low_nibbles.contains(left.virtual_register.0)
                             || low_nibbles.contains(right.virtual_register.0))
                     {
-                        propagated |= low_nibbles.insert(dst.virtual_register.0);
-                        propagated |= already_sanitized.insert(dst.virtual_register.0);
+                        propagated |= low_nibbles.insert(destination.virtual_register.0);
+                        propagated |= already_sanitized.insert(destination.virtual_register.0);
                     }
                 }
             }
@@ -1007,19 +1055,19 @@ pub(in crate::selected_rewrites::vector_promotion) fn split_x86_tbl_u8x16(
     let mut insertions: Vec<(usize, usize, SelectedInstruction)> = Vec::new();
     let mut added_vregs: Vec<VirtualRegister> = Vec::new();
 
-    for idx in tbl_indices {
-        if already_sanitized.contains(idx.0) {
-            sanitized_map.insert(idx.0, idx);
+    for tbl_index in tbl_indices {
+        if already_sanitized.contains(tbl_index.0) {
+            sanitized_map.insert(tbl_index.0, tbl_index);
             has_sanitized = true;
             continue;
         }
-        if is_multi_def(idx) {
+        if is_multi_def(tbl_index) {
             continue;
         }
-        let Some(&site) = def_sites.get(idx.0) else {
+        let Some(&site) = def_sites.get(tbl_index.0) else {
             continue;
         };
-        let (b_idx, pos) = match site {
+        let (b_idx, inst_position) = match site {
             DefSite::AfterInst {
                 block_idx,
                 inst_pos,
@@ -1048,14 +1096,14 @@ pub(in crate::selected_rewrites::vector_promotion) fn split_x86_tbl_u8x16(
             id: san_id,
             kind: SelectedInstructionKind::PackedSanitizeTblIndicesU8x16Reg,
             constraint: sanitize_key,
-            operands: make_operands(sanitize_row, &[idx, san_vreg]).into(),
+            operands: make_operands(sanitize_row, &[tbl_index, san_vreg]).into(),
             implicit_uses: (sanitize_row.implicit_uses.as_slice()).into(),
             implicit_defs: (sanitize_row.implicit_defs.as_slice()).into(),
             clobbers: (sanitize_row.clobbers.as_slice()).into(),
             provenance: SelectedInstructionProvenance::default(),
         };
-        insertions.push((b_idx, pos, san_inst));
-        sanitized_map.insert(idx.0, san_vreg);
+        insertions.push((b_idx, inst_position, san_inst));
+        sanitized_map.insert(tbl_index.0, san_vreg);
         has_sanitized = true;
     }
 
@@ -1070,29 +1118,34 @@ pub(in crate::selected_rewrites::vector_promotion) fn split_x86_tbl_u8x16(
                 && let Some(&mapped_idx) = sanitized_map.get(inst.operands[1].virtual_register.0)
             {
                 let table = inst.operands[0].virtual_register;
-                let dst = inst.operands[2].virtual_register;
+                let destination = inst.operands[2].virtual_register;
                 if let Some(&load) = widening_masks.get(mapped_idx.0)
                     && let Some(key) = keys.packed_widen_u8x8_to_i16x8_reg
                     && let Some(row) = environment.constraint(key)
                     && clean_vec_row(row, 2)
-                    && row.clobbers.iter().all(|u| inst.clobbers.contains(u))
+                    && row.clobbers.iter().all(|unit| inst.clobbers.contains(unit))
                 {
                     // The full literal window was proved readable above.
                     // Let DCE check remaining uses and transfer provenance.
                     folded_loads.insert(load);
                     inst.kind = SelectedInstructionKind::PackedWidenU8x8ToI16x8Reg;
                     inst.constraint = key;
-                    inst.operands = make_operands(row, &[table, dst]).into();
+                    inst.operands = make_operands(row, &[table, destination]).into();
                     inst.implicit_uses = (row.implicit_uses.as_slice()).into();
                     inst.implicit_defs = (row.implicit_defs.as_slice()).into();
                     inst.clobbers = (row.clobbers.as_slice()).into();
                     changed = true;
                     continue;
                 }
-                if raw_row.clobbers.iter().all(|u| inst.clobbers.contains(u)) {
+                if raw_row
+                    .clobbers
+                    .iter()
+                    .all(|unit| inst.clobbers.contains(unit))
+                {
                     inst.kind = SelectedInstructionKind::PackedTblU8x16RawReg;
                     inst.constraint = raw_key;
-                    inst.operands = make_operands(raw_row, &[table, mapped_idx, dst]).into();
+                    inst.operands =
+                        make_operands(raw_row, &[table, mapped_idx, destination]).into();
                     inst.implicit_uses = (raw_row.implicit_uses.as_slice()).into();
                     inst.implicit_defs = (raw_row.implicit_defs.as_slice()).into();
                     inst.clobbers = (raw_row.clobbers.as_slice()).into();
@@ -1103,8 +1156,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn split_x86_tbl_u8x16(
     }
     if !insertions.is_empty() {
         insertions.reverse();
-        if insertions.len() > 1 && !insertions.is_sorted_by_key(|&(b_idx, pos, _)| (b_idx, pos)) {
-            insertions.sort_by_key(|&(b_idx, pos, _)| (b_idx, pos));
+        if insertions.len() > 1
+            && !insertions.is_sorted_by_key(|&(b_idx, inst_position, _)| (b_idx, inst_position))
+        {
+            insertions.sort_by_key(|&(b_idx, inst_position, _)| (b_idx, inst_position));
         }
         let mut cursor = insertions.into_iter().peekable();
         while let Some(&(block_index, _, _)) = cursor.peek() {
@@ -1118,18 +1173,21 @@ pub(in crate::selected_rewrites::vector_promotion) fn split_x86_tbl_u8x16(
                 continue;
             }
             let mut block_ins = vec![(first.1, first.2)];
-            while let Some(&(_, pos, _)) = cursor
+            while let Some(&(_, inst_position, _)) = cursor
                 .peek()
                 .filter(|&&(next_block, _, _)| next_block == block_index)
             {
                 let (_, _, san_inst) = cursor.next().expect("peeked above");
-                block_ins.push((pos, san_inst));
+                block_ins.push((inst_position, san_inst));
             }
             let old_insts = std::mem::take(existing);
             let mut merged = Vec::with_capacity(old_insts.len() + block_ins.len());
             let mut ins_iter = block_ins.into_iter().peekable();
             for (inst_pos, old_inst) in old_insts.into_iter().enumerate() {
-                while ins_iter.peek().is_some_and(|&(pos, _)| pos == inst_pos) {
+                while ins_iter
+                    .peek()
+                    .is_some_and(|&(inst_position, _)| inst_position == inst_pos)
+                {
                     if let Some((_, san_inst)) = ins_iter.next() {
                         merged.push(san_inst);
                     }
@@ -1226,17 +1284,17 @@ pub(in crate::selected_rewrites::vector_promotion) fn elide_x86_mul_high_round_s
             #[allow(clippy::wildcard_enum_match_arm)]
             match inst.kind {
                 SelectedInstructionKind::ImageAddress { reference } if inst.operands.len() == 1 => {
-                    let dst = inst.operands[0].virtual_register;
-                    if !is_multi_def(dst)
+                    let destination = inst.operands[0].virtual_register;
+                    if !is_multi_def(destination)
                         && let Some(facts) = publication
                         && let Some(bytes) = published_literal(facts, function.machine, reference)
                     {
-                        literal_ptrs.insert(dst.0, (bytes, 0));
+                        literal_ptrs.insert(destination.0, (bytes, 0));
                     }
                 }
                 SelectedInstructionKind::MaterializeI64 { value } if inst.operands.len() == 1 => {
-                    let dst = inst.operands[0].virtual_register;
-                    if !is_multi_def(dst) {
+                    let destination = inst.operands[0].virtual_register;
+                    if !is_multi_def(destination) {
                         let bits = match value {
                             semantic_vocabulary::IntegerValue::Signed(signed_value) => {
                                 signed_value as u64
@@ -1245,28 +1303,28 @@ pub(in crate::selected_rewrites::vector_promotion) fn elide_x86_mul_high_round_s
                                 unsigned_value as u64
                             }
                         };
-                        const_gpr.insert(dst.0, bits);
+                        const_gpr.insert(destination.0, bits);
                     }
                 }
                 SelectedInstructionKind::WrappingAddI64Immediate { offset }
                     if inst.operands.len() == 2 =>
                 {
-                    let src = inst.operands[0].virtual_register;
-                    let dst = inst.operands[1].virtual_register;
-                    if !is_multi_def(dst)
-                        && let Some(&(bytes, base_offset)) = literal_ptrs.get(src.0)
+                    let source = inst.operands[0].virtual_register;
+                    let destination = inst.operands[1].virtual_register;
+                    if !is_multi_def(destination)
+                        && let Some(&(bytes, base_offset)) = literal_ptrs.get(source.0)
                         && let Ok(delta) = usize::try_from(offset)
                         && let Some(new_offset) = base_offset.checked_add(delta)
                         && new_offset <= bytes.len()
                     {
-                        literal_ptrs.insert(dst.0, (bytes, new_offset));
+                        literal_ptrs.insert(destination.0, (bytes, new_offset));
                     }
                 }
                 SelectedInstructionKind::ExactAddI64Immediate { immediate, .. }
                     if inst.operands.len() == 2 =>
                 {
-                    let src = inst.operands[0].virtual_register;
-                    let dst = inst.operands[1].virtual_register;
+                    let source = inst.operands[0].virtual_register;
+                    let destination = inst.operands[1].virtual_register;
                     let delta = match immediate {
                         semantic_vocabulary::IntegerValue::Signed(value) => {
                             usize::try_from(value).ok()
@@ -1275,24 +1333,24 @@ pub(in crate::selected_rewrites::vector_promotion) fn elide_x86_mul_high_round_s
                             usize::try_from(value).ok()
                         }
                     };
-                    if !is_multi_def(dst)
-                        && let Some(&(bytes, base_offset)) = literal_ptrs.get(src.0)
+                    if !is_multi_def(destination)
+                        && let Some(&(bytes, base_offset)) = literal_ptrs.get(source.0)
                         && let Some(delta) = delta
                         && let Some(new_offset) = base_offset.checked_add(delta)
                         && new_offset <= bytes.len()
                     {
-                        literal_ptrs.insert(dst.0, (bytes, new_offset));
+                        literal_ptrs.insert(destination.0, (bytes, new_offset));
                     }
                 }
                 SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
-                    let src = inst.operands[0].virtual_register;
-                    let dst = inst.operands[1].virtual_register;
-                    if !is_multi_def(dst) {
-                        if let Some(&bits) = const_gpr.get(src.0) {
-                            const_gpr.insert(dst.0, bits);
+                    let source = inst.operands[0].virtual_register;
+                    let destination = inst.operands[1].virtual_register;
+                    if !is_multi_def(destination) {
+                        if let Some(&bits) = const_gpr.get(source.0) {
+                            const_gpr.insert(destination.0, bits);
                         }
-                        if let Some(&lit) = literal_ptrs.get(src.0) {
-                            literal_ptrs.insert(dst.0, lit);
+                        if let Some(&lit) = literal_ptrs.get(source.0) {
+                            literal_ptrs.insert(destination.0, lit);
                         }
                     }
                 }
@@ -1319,17 +1377,17 @@ pub(in crate::selected_rewrites::vector_promotion) fn elide_x86_mul_high_round_s
                     | SelectedInstructionKind::PackedBroadcastGpr256 { lane_bytes }
                         if inst.operands.len() == 2 =>
                     {
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
+                        let source = inst.operands[0].virtual_register;
+                        let destination = inst.operands[1].virtual_register;
                         let safe = match lane_bytes {
                             // Repeated byte `0xbb` forms `0xbbbb`, never `0x8000`.
                             1 => true,
                             2 => const_gpr
-                                .get(src.0)
+                                .get(source.0)
                                 .is_some_and(|&bits| (bits as u16) != 0x8000),
                             _ => false,
                         };
-                        safe.then_some(dst)
+                        safe.then_some(destination)
                     }
                     kind if inst.operands.len() == 2
                         && kind.vector_metadata().is_some_and(|metadata| {
@@ -1351,26 +1409,26 @@ pub(in crate::selected_rewrites::vector_promotion) fn elide_x86_mul_high_round_s
                     | SelectedInstructionKind::PackedExtractHigh128Of256Reg
                         if inst.operands.len() == 2 =>
                     {
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        no_i16_min_vregs.contains(src.0).then_some(dst)
+                        let source = inst.operands[0].virtual_register;
+                        let destination = inst.operands[1].virtual_register;
+                        no_i16_min_vregs.contains(source.0).then_some(destination)
                     }
                     SelectedInstructionKind::PackedInsertHigh128Of256Reg
                         if inst.operands.len() == 3 =>
                     {
                         let low = inst.operands[0].virtual_register;
                         let high = inst.operands[1].virtual_register;
-                        let dst = inst.operands[2].virtual_register;
+                        let destination = inst.operands[2].virtual_register;
                         (no_i16_min_vregs.contains(low.0) && no_i16_min_vregs.contains(high.0))
-                            .then_some(dst)
+                            .then_some(destination)
                     }
                     _ => None,
                 };
-                if let Some(dst) = maybe_safe_dst
-                    && !is_multi_def(dst)
-                    && !no_i16_min_vregs.contains(dst.0)
+                if let Some(destination) = maybe_safe_dst
+                    && !is_multi_def(destination)
+                    && !no_i16_min_vregs.contains(destination.0)
                 {
-                    no_i16_min_vregs.insert(dst.0);
+                    no_i16_min_vregs.insert(destination.0);
                     progress = true;
                 }
             }
@@ -1425,10 +1483,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn elide_x86_mul_high_round_s
             {
                 let lhs = inst.operands[0].virtual_register;
                 let rhs = inst.operands[1].virtual_register;
-                let dst = inst.operands[2].virtual_register;
+                let destination = inst.operands[2].virtual_register;
                 inst.kind = new_kind;
                 inst.constraint = new_key;
-                inst.operands = make_operands(new_row, &[lhs, rhs, dst]).into();
+                inst.operands = make_operands(new_row, &[lhs, rhs, destination]).into();
                 inst.implicit_uses = (new_row.implicit_uses.as_slice()).into();
                 inst.implicit_defs = (new_row.implicit_defs.as_slice()).into();
                 inst.clobbers = (new_row.clobbers.as_slice()).into();
@@ -1457,10 +1515,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn pair_aarch64_packed_128_fr
         row.operands.len() == 3 && row.implicit_defs.is_empty() && row.clobbers.is_empty()
     };
     let load_frame_pair_row = load_frame_pair_key
-        .and_then(|k| environment.constraint(k))
+        .and_then(|key| environment.constraint(key))
         .filter(|row| valid_pair_row(row));
     let store_frame_pair_row = store_frame_pair_key
-        .and_then(|k| environment.constraint(k))
+        .and_then(|key| environment.constraint(key))
         .filter(|row| valid_pair_row(row));
     if load_frame_pair_row.is_none() && store_frame_pair_row.is_none() {
         return mem_remap_entries;
@@ -1477,18 +1535,18 @@ pub(in crate::selected_rewrites::vector_promotion) fn pair_aarch64_packed_128_fr
             && inst
                 .operands
                 .iter()
-                .all(|op| op.fixed_view.is_none() && op.tied_to.is_none())
+                .all(|operand| operand.fixed_view.is_none() && operand.tied_to.is_none())
     };
     let use_counts = collect_vreg_use_counts(function);
     let mut def_counts: StampMap<u32> = StampMap::new();
     for block in &function.blocks {
         for inst in block_instructions(block) {
-            for op in &inst.operands {
+            for operand in &inst.operands {
                 if matches!(
-                    op.access,
+                    operand.access,
                     RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                 ) {
-                    *def_counts.get_or_insert_with(op.virtual_register.0, || 0) += 1;
+                    *def_counts.get_or_insert_with(operand.virtual_register.0, || 0) += 1;
                 }
             }
         }
@@ -1522,25 +1580,27 @@ pub(in crate::selected_rewrites::vector_promotion) fn pair_aarch64_packed_128_fr
         };
 
     let touches_vreg = |inst: &SelectedInstruction, vreg: VirtualRegisterId| -> bool {
-        inst.operands.iter().any(|op| op.virtual_register == vreg)
+        inst.operands
+            .iter()
+            .any(|operand| operand.virtual_register == vreg)
     };
     let defines_vreg = |inst: &SelectedInstruction, vreg: VirtualRegisterId| -> bool {
-        inst.operands.iter().any(|op| {
-            op.virtual_register == vreg
+        inst.operands.iter().any(|operand| {
+            operand.virtual_register == vreg
                 && matches!(
-                    op.access,
+                    operand.access,
                     RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                 )
         })
     };
-    let merge_provenance = |dst: &mut SelectedInstructionProvenance,
-                            src: SelectedInstructionProvenance| {
-        for v in &src.values {
-            if !dst.values.contains(v) {
-                dst.values.push(*v);
+    let merge_provenance = |destination: &mut SelectedInstructionProvenance,
+                            source: SelectedInstructionProvenance| {
+        for value in &source.values {
+            if !destination.values.contains(value) {
+                destination.values.push(*value);
             }
         }
-        merge_provenance_into(dst, src);
+        merge_provenance_into(destination, source);
     };
     let has_ordered_evidence = |inst: &SelectedInstruction| -> bool {
         inst.provenance.has_any_obligations() || !inst.provenance.work.is_empty()
@@ -1564,13 +1624,16 @@ pub(in crate::selected_rewrites::vector_promotion) fn pair_aarch64_packed_128_fr
         let mut removed = vec![false; len];
         let mut block_changed = false;
 
-        for i in 0..len {
-            if consumed[i] || removed[i] || !inst_is_pairable(&block.instructions[i]) {
+        for first_index in 0..len {
+            if consumed[first_index]
+                || removed[first_index]
+                || !inst_is_pairable(&block.instructions[first_index])
+            {
                 continue;
             }
             #[allow(clippy::wildcard_enum_match_arm)]
             // Read-only peephole recognizer for adjacent PackedLoad128Frame/PackedStore128Frame pairs.
-            match block.instructions[i].kind {
+            match block.instructions[first_index].kind {
                 SelectedInstructionKind::PackedLoad128Frame {
                     slot: slot0,
                     byte_offset: o0,
@@ -1578,29 +1641,34 @@ pub(in crate::selected_rewrites::vector_promotion) fn pair_aarch64_packed_128_fr
                     let (Some(key), Some(row)) = (load_frame_pair_key, load_frame_pair_row) else {
                         continue;
                     };
-                    if block.instructions[i].operands[0].class != row.operands[0].class
-                        || block.instructions[i].operands[1].class != row.operands[2].class
+                    if block.instructions[first_index].operands[0].class != row.operands[0].class
+                        || block.instructions[first_index].operands[1].class
+                            != row.operands[2].class
                     {
                         continue;
                     }
-                    let dst0 = block.instructions[i].operands[0].virtual_register;
-                    let scratch0 = block.instructions[i].operands[1].virtual_register;
-                    let limit = (i + 1 + MAX_PAIR_WINDOW).min(len);
-                    for j in (i + 1)..limit {
-                        if consumed[j] || removed[j] {
+                    let dst0 = block.instructions[first_index].operands[0].virtual_register;
+                    let scratch0 = block.instructions[first_index].operands[1].virtual_register;
+                    let limit = (first_index + 1 + MAX_PAIR_WINDOW).min(len);
+                    for second_index in (first_index + 1)..limit {
+                        if consumed[second_index] || removed[second_index] {
                             continue;
                         }
                         if let SelectedInstructionKind::PackedLoad128Frame {
                             slot: slot1,
                             byte_offset: o1,
-                        } = block.instructions[j].kind
-                            && inst_is_pairable(&block.instructions[j])
+                        } = block.instructions[second_index].kind
+                            && inst_is_pairable(&block.instructions[second_index])
                             && slot1 == slot0
-                            && block.instructions[j].operands[0].class == row.operands[1].class
-                            && block.instructions[j].operands[1].class == row.operands[2].class
+                            && block.instructions[second_index].operands[0].class
+                                == row.operands[1].class
+                            && block.instructions[second_index].operands[1].class
+                                == row.operands[2].class
                         {
-                            let dst1 = block.instructions[j].operands[0].virtual_register;
-                            let scratch1 = block.instructions[j].operands[1].virtual_register;
+                            let dst1 =
+                                block.instructions[second_index].operands[0].virtual_register;
+                            let scratch1 =
+                                block.instructions[second_index].operands[1].virtual_register;
                             let pair = if o0.checked_add(16) == Some(o1) {
                                 Some((o0, dst0, dst1))
                             } else if o1.checked_add(16) == Some(o0) {
@@ -1608,19 +1676,20 @@ pub(in crate::selected_rewrites::vector_promotion) fn pair_aarch64_packed_128_fr
                             } else {
                                 None
                             };
-                            let move_has_evidence = has_ordered_evidence(&block.instructions[j]);
+                            let move_has_evidence =
+                                has_ordered_evidence(&block.instructions[second_index]);
                             if let Some((low, t0, t1)) = pair
                                 && dst0 != dst1
                                 && dst1 != scratch0
                                 && scratch1 != scratch0
                                 && scratch1 != dst0
                                 && scratch1 != dst1
-                                && can_drop_scratch(scratch1, block.instructions[j].id)
-                                && (i + 1..j).all(|k| {
-                                    if removed[k] {
+                                && can_drop_scratch(scratch1, block.instructions[second_index].id)
+                                && (first_index + 1..second_index).all(|between_index| {
+                                    if removed[between_index] {
                                         return true;
                                     }
-                                    let mid = &block.instructions[k];
+                                    let mid = &block.instructions[between_index];
                                     let eff = mid.kind.effect();
                                     matches!(
                                         eff.memory,
@@ -1632,11 +1701,12 @@ pub(in crate::selected_rewrites::vector_promotion) fn pair_aarch64_packed_128_fr
                                         && !touches_vreg(mid, dst1)
                                 })
                             {
-                                let kept_id = block.instructions[i].id;
-                                let removed_id = block.instructions[j].id;
-                                let removed_prov =
-                                    std::mem::take(&mut block.instructions[j].provenance);
-                                let inst_i = &mut block.instructions[i];
+                                let kept_id = block.instructions[first_index].id;
+                                let removed_id = block.instructions[second_index].id;
+                                let removed_prov = std::mem::take(
+                                    &mut block.instructions[second_index].provenance,
+                                );
+                                let inst_i = &mut block.instructions[first_index];
                                 inst_i.kind = SelectedInstructionKind::PackedLoad128FramePair {
                                     slot: slot0,
                                     byte_offset: low,
@@ -1654,14 +1724,14 @@ pub(in crate::selected_rewrites::vector_promotion) fn pair_aarch64_packed_128_fr
                                 if def_counts.get(scratch1.0).copied() == Some(1) {
                                     dropped_scratch_vregs.push((scratch1, removed_id));
                                 }
-                                consumed[i] = true;
-                                consumed[j] = true;
-                                removed[j] = true;
+                                consumed[first_index] = true;
+                                consumed[second_index] = true;
+                                removed[second_index] = true;
                                 block_changed = true;
                                 break;
                             }
                         }
-                        let eff = block.instructions[j].kind.effect();
+                        let eff = block.instructions[second_index].kind.effect();
                         if !matches!(
                             eff.memory,
                             selected_instructions::MemoryEffect::None
@@ -1684,33 +1754,38 @@ pub(in crate::selected_rewrites::vector_promotion) fn pair_aarch64_packed_128_fr
                     else {
                         continue;
                     };
-                    if block.instructions[i].operands[0].class != row.operands[0].class
-                        || block.instructions[i].operands[1].class != row.operands[2].class
+                    if block.instructions[first_index].operands[0].class != row.operands[0].class
+                        || block.instructions[first_index].operands[1].class
+                            != row.operands[2].class
                     {
                         continue;
                     }
-                    let src0 = block.instructions[i].operands[0].virtual_register;
-                    let scratch0 = block.instructions[i].operands[1].virtual_register;
-                    if !can_drop_scratch(scratch0, block.instructions[i].id) {
+                    let src0 = block.instructions[first_index].operands[0].virtual_register;
+                    let scratch0 = block.instructions[first_index].operands[1].virtual_register;
+                    if !can_drop_scratch(scratch0, block.instructions[first_index].id) {
                         continue;
                     }
-                    let move_has_evidence = has_ordered_evidence(&block.instructions[i]);
-                    let limit = (i + 1 + MAX_PAIR_WINDOW).min(len);
-                    for j in (i + 1)..limit {
-                        if consumed[j] || removed[j] {
+                    let move_has_evidence = has_ordered_evidence(&block.instructions[first_index]);
+                    let limit = (first_index + 1 + MAX_PAIR_WINDOW).min(len);
+                    for second_index in (first_index + 1)..limit {
+                        if consumed[second_index] || removed[second_index] {
                             continue;
                         }
                         if let SelectedInstructionKind::PackedStore128Frame {
                             slot: slot1,
                             byte_offset: o1,
-                        } = block.instructions[j].kind
-                            && inst_is_pairable(&block.instructions[j])
+                        } = block.instructions[second_index].kind
+                            && inst_is_pairable(&block.instructions[second_index])
                             && slot1 == slot0
-                            && block.instructions[j].operands[0].class == row.operands[1].class
-                            && block.instructions[j].operands[1].class == row.operands[2].class
+                            && block.instructions[second_index].operands[0].class
+                                == row.operands[1].class
+                            && block.instructions[second_index].operands[1].class
+                                == row.operands[2].class
                         {
-                            let src1 = block.instructions[j].operands[0].virtual_register;
-                            let scratch1 = block.instructions[j].operands[1].virtual_register;
+                            let src1 =
+                                block.instructions[second_index].operands[0].virtual_register;
+                            let scratch1 =
+                                block.instructions[second_index].operands[1].virtual_register;
                             let pair = if o0.checked_add(16) == Some(o1) {
                                 Some((o0, src0, src1))
                             } else if o1.checked_add(16) == Some(o0) {
@@ -1722,11 +1797,11 @@ pub(in crate::selected_rewrites::vector_promotion) fn pair_aarch64_packed_128_fr
                                 && src0 != scratch1
                                 && scratch0 != src1
                                 && scratch0 != scratch1
-                                && (i + 1..j).all(|k| {
-                                    if removed[k] {
+                                && (first_index + 1..second_index).all(|between_index| {
+                                    if removed[between_index] {
                                         return true;
                                     }
-                                    let mid = &block.instructions[k];
+                                    let mid = &block.instructions[between_index];
                                     let eff = mid.kind.effect();
                                     eff.memory == selected_instructions::MemoryEffect::None
                                         && !eff.may_trap
@@ -1735,11 +1810,11 @@ pub(in crate::selected_rewrites::vector_promotion) fn pair_aarch64_packed_128_fr
                                         && !defines_vreg(mid, src0)
                                 })
                             {
-                                let kept_id = block.instructions[j].id;
-                                let removed_id = block.instructions[i].id;
+                                let kept_id = block.instructions[second_index].id;
+                                let removed_id = block.instructions[first_index].id;
                                 let removed_prov =
-                                    std::mem::take(&mut block.instructions[i].provenance);
-                                let inst_j = &mut block.instructions[j];
+                                    std::mem::take(&mut block.instructions[first_index].provenance);
+                                let inst_j = &mut block.instructions[second_index];
                                 inst_j.kind = SelectedInstructionKind::PackedStore128FramePair {
                                     slot: slot0,
                                     byte_offset: low,
@@ -1755,17 +1830,17 @@ pub(in crate::selected_rewrites::vector_promotion) fn pair_aarch64_packed_128_fr
                                 if def_counts.get(scratch0.0).copied() == Some(1) {
                                     dropped_scratch_vregs.push((scratch0, removed_id));
                                 }
-                                consumed[i] = true;
-                                consumed[j] = true;
-                                removed[i] = true;
+                                consumed[first_index] = true;
+                                consumed[second_index] = true;
+                                removed[first_index] = true;
                                 block_changed = true;
                                 break;
                             }
                         }
-                        let eff = block.instructions[j].kind.effect();
+                        let eff = block.instructions[second_index].kind.effect();
                         if eff.memory != selected_instructions::MemoryEffect::None
                             || eff.may_trap
-                            || defines_vreg(&block.instructions[j], src0)
+                            || defines_vreg(&block.instructions[second_index], src0)
                         {
                             break;
                         }
@@ -1776,10 +1851,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn pair_aarch64_packed_128_fr
         }
 
         if block_changed {
-            let mut idx = 0usize;
+            let mut inst_index = 0usize;
             block.instructions.retain(|_| {
-                let keep = !removed[idx];
-                idx += 1;
+                let keep = !removed[inst_index];
+                inst_index += 1;
                 keep
             });
             any_changed = true;
@@ -1803,7 +1878,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn pair_aarch64_packed_128_fr
             if let Some(reg) = contracts
                 .virtual_registers
                 .iter_mut()
-                .find(|r| r.id == vreg_id)
+                .find(|register| register.id == vreg_id)
                 && let VirtualRegisterOrigin::InstructionScratch {
                     instruction,
                     operand,

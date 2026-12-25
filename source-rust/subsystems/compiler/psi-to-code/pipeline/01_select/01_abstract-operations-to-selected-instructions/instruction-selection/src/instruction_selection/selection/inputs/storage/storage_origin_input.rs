@@ -77,7 +77,7 @@ impl<'a, 'b> SourceGeometry<'a, 'b> {
     ) -> Option<&'a legalized_operations::LegalizedScalarInstruction> {
         let slot = self
             .instructions_by_op
-            .binary_search_by_key(&operation, |(op, _)| *op)
+            .binary_search_by_key(&operation, |(operation_id, _)| *operation_id)
             .ok()?;
         Some(self.instructions_by_op[slot].1)
     }
@@ -183,12 +183,13 @@ impl OriginInventory {
                 rev_cursors[child as usize] = write_pos + 1;
             }
             while let Some(child) = worklist.pop() {
-                let c = child as usize;
-                let range = rev_offsets[c] as usize..rev_offsets[c + 1] as usize;
+                let child_index = child as usize;
+                let range =
+                    rev_offsets[child_index] as usize..rev_offsets[child_index + 1] as usize;
                 for &parent in &rev_parents[range] {
-                    let p = parent as usize;
-                    if !reached[p] {
-                        reached[p] = true;
+                    let parent_index = parent as usize;
+                    if !reached[parent_index] {
+                        reached[parent_index] = true;
                         worklist.push(parent);
                     }
                 }

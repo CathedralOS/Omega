@@ -89,24 +89,28 @@ fn append_immediate_shift(bytes: &mut Vec<u8>, wide: bool, register: u8, operati
 
 fn integer_bits(value: IntegerValue) -> Result<u64, Error> {
     match value {
-        IntegerValue::Signed(v) => i64::try_from(v)
-            .map(|v| v as u64)
+        IntegerValue::Signed(signed_value) => i64::try_from(signed_value)
+            .map(|converted| converted as u64)
             .map_err(|_| Error::IntegerOutsideI64Bits),
-        IntegerValue::Unsigned(v) => u64::try_from(v).map_err(|_| Error::IntegerOutsideI64Bits),
+        IntegerValue::Unsigned(unsigned_value) => {
+            u64::try_from(unsigned_value).map_err(|_| Error::IntegerOutsideI64Bits)
+        }
     }
 }
 
 fn u12(value: IntegerValue) -> Result<u32, Error> {
     match value {
-        IntegerValue::Unsigned(v) if v <= i32::MAX as u128 => Ok(v as u32),
+        IntegerValue::Unsigned(raw_value) if raw_value <= i32::MAX as u128 => Ok(raw_value as u32),
         IntegerValue::Signed(_) | IntegerValue::Unsigned(_) => Err(Error::ImmediateOutsideU12),
     }
 }
 
 fn i32_imm(value: IntegerValue) -> Result<i32, Error> {
     match value {
-        IntegerValue::Unsigned(v) if v <= i32::MAX as u128 => Ok(v as i32),
-        IntegerValue::Signed(v) => i32::try_from(v).map_err(|_| Error::ImmediateOutsideU12),
+        IntegerValue::Unsigned(raw_value) if raw_value <= i32::MAX as u128 => Ok(raw_value as i32),
+        IntegerValue::Signed(raw_value) => {
+            i32::try_from(raw_value).map_err(|_| Error::ImmediateOutsideU12)
+        }
         _ => Err(Error::ImmediateOutsideU12),
     }
 }
@@ -124,19 +128,29 @@ fn sat_op(kind: Kind) -> Option<(SaturatingOperation, SaturatingCarrier)> {
     })
 }
 
-fn append_clamp(bytes: &mut Vec<u8>, val: u8, scratch: u8, bound: u64, cc: u8) {
+fn append_clamp(bytes: &mut Vec<u8>, value: u8, scratch: u8, bound: u64, cc: u8) {
     bytes.extend([0x48 | (scratch >> 3), 0xb8 | (scratch & 7)]);
     bytes.extend(bound.to_le_bytes());
-    rr64(bytes, 0x39, scratch, val);
-    bytes.extend([rex64(val, 0, scratch), 0x0f, cc, modrm(3, val, scratch)]);
+    rr64(bytes, 0x39, scratch, value);
+    bytes.extend([rex64(value, 0, scratch), 0x0f, cc, modrm(3, value, scratch)]);
 }
 
-fn append_imul(bytes: &mut Vec<u8>, src: u8, dst: u8) {
-    bytes.extend([rex64(dst, 0, src), 0x0f, 0xaf, modrm(3, dst, src)]);
+fn append_imul(bytes: &mut Vec<u8>, source: u8, destination: u8) {
+    bytes.extend([
+        rex64(destination, 0, source),
+        0x0f,
+        0xaf,
+        modrm(3, destination, source),
+    ]);
 }
 
-fn append_cmovo(bytes: &mut Vec<u8>, src: u8, dst: u8) {
-    bytes.extend([rex64(dst, 0, src), 0x0f, 0x40, modrm(3, dst, src)]);
+fn append_cmovo(bytes: &mut Vec<u8>, source: u8, destination: u8) {
+    bytes.extend([
+        rex64(destination, 0, source),
+        0x0f,
+        0x40,
+        modrm(3, destination, source),
+    ]);
 }
 
 fn append_idiv(bytes: &mut Vec<u8>, divisor: u8) {
@@ -147,7 +161,7 @@ fn append_trap_unless(bytes: &mut Vec<u8>, cc: u8) {
     bytes.extend([cc, 2, 0x0f, 0x0b]);
 }
 
-fn append_lea_reg(bytes: &mut Vec<u8>, left: u8, right: u8, dst: u8) {
+fn append_lea_reg(bytes: &mut Vec<u8>, left: u8, right: u8, destination: u8) {
     // `rbp` and `r13` (low 3 bits == 5) cannot serve as a SIB base with mod=00
     // without forcing a `disp8 = 0` byte. Swapping a non-5 register into the
     // base slot saves a byte whenever only one operand is `rbp`/`r13`.
@@ -158,9 +172,9 @@ fn append_lea_reg(bytes: &mut Vec<u8>, left: u8, right: u8, dst: u8) {
     };
     let disp0 = base & 7 == 5;
     bytes.extend([
-        rex64(dst, index, base),
+        rex64(destination, index, base),
         0x8d,
-        modrm(u8::from(disp0), dst, 4),
+        modrm(u8::from(disp0), destination, 4),
         ((index & 7) << 3) | (base & 7),
     ]);
     if disp0 {
@@ -173,7 +187,7 @@ fn append_lea_scaled(
     base: u8,
     index: u8,
     shift: u8,
-    dst: u8,
+    destination: u8,
 ) -> Result<(), Error> {
     // SIB index code 4 (`100b`, normally `rsp`) means "no index register" in x86-64.
     if !(1..=3).contains(&shift) || index == 4 {
@@ -181,9 +195,9 @@ fn append_lea_scaled(
     }
     let disp0 = base & 7 == 5;
     bytes.extend([
-        rex64(dst, index, base),
+        rex64(destination, index, base),
         0x8d,
-        modrm(u8::from(disp0), dst, 4),
+        modrm(u8::from(disp0), destination, 4),
         (shift << 6) | ((index & 7) << 3) | (base & 7),
     ]);
     if disp0 {
@@ -224,20 +238,26 @@ enum BitScan {
     Trailing,
 }
 
-fn append_bit_scan_opcode(bytes: &mut Vec<u8>, scan: BitScan, is_64: bool, src: u8, dst: u8) {
+fn append_bit_scan_opcode(
+    bytes: &mut Vec<u8>,
+    scan: BitScan,
+    is_64: bool,
+    source: u8,
+    destination: u8,
+) {
     let opcode = match scan {
         BitScan::Trailing => 0xbc,
         BitScan::Leading => 0xbd,
     };
     if is_64 {
-        bytes.push(rex64(dst, 0, src));
+        bytes.push(rex64(destination, 0, source));
     } else {
-        let rex = 0x40 | ((dst >> 3) << 2) | (src >> 3);
+        let rex = 0x40 | ((destination >> 3) << 2) | (source >> 3);
         if rex != 0x40 {
             bytes.push(rex);
         }
     }
-    bytes.extend([0x0f, opcode, modrm(3, dst, src)]);
+    bytes.extend([0x0f, opcode, modrm(3, destination, source)]);
 }
 
 /// Appends a count-zeros sequence that runs on every x86-64 CPU (no LZCNT/TZCNT).
@@ -255,37 +275,47 @@ fn append_bit_scan_opcode(bytes: &mut Vec<u8>, scan: BitScan, is_64: bool, src: 
 /// `2*width-1` so the same `xor` yields `width`. `src == dst` is safe because the destination is
 /// only read after being written. Mirrors `encode_leading_zeros`/`encode_trailing_zeros` in
 /// `source/.../isa-x86_64/encoding/scalar_and_float_forms.omg`.
-fn append_baseline_bit_scan(bytes: &mut Vec<u8>, scan: BitScan, is_64: bool, src: u8, dst: u8) {
-    append_bit_scan_opcode(bytes, scan, is_64, src, dst);
+fn append_baseline_bit_scan(
+    bytes: &mut Vec<u8>,
+    scan: BitScan,
+    is_64: bool,
+    source: u8,
+    destination: u8,
+) {
+    append_bit_scan_opcode(bytes, scan, is_64, source, destination);
     let width: u32 = if is_64 { 64 } else { 32 };
     let zero_value = match scan {
         BitScan::Trailing => width,
         BitScan::Leading => 2 * width - 1,
     };
-    let extended = dst >= 8;
+    let extended = destination >= 8;
     // JNZ skips the `mov r32, imm32` (5 bytes, 6 with REX.B).
     bytes.extend([0x75, if extended { 6 } else { 5 }]);
     if extended {
         bytes.push(0x41);
     }
-    bytes.push(0xb8 | (dst & 7));
+    bytes.push(0xb8 | (destination & 7));
     bytes.extend(zero_value.to_le_bytes());
     if matches!(scan, BitScan::Leading) {
         if extended {
             bytes.push(0x41);
         }
-        bytes.extend([0x83, modrm(3, 6, dst), (width - 1) as u8]);
+        bytes.extend([0x83, modrm(3, 6, destination), (width - 1) as u8]);
     }
 }
-fn append_lea_imm(bytes: &mut Vec<u8>, base: u8, dst: u8, disp: i32) {
+fn append_lea_imm(bytes: &mut Vec<u8>, base: u8, destination: u8, disp: i32) {
     let d8 = i8::try_from(disp).is_ok();
     // `rm == 4` (`rsp`/`r12`) is the SIB escape in ModRM, so we must emit a
     // no-index SIB byte (`0x20 | (base & 7)`) to address through it.
     let sib = base & 7 == 4;
     bytes.extend([
-        rex64(dst, 0, base),
+        rex64(destination, 0, base),
         0x8d,
-        modrm(if d8 { 1 } else { 2 }, dst, if sib { 4 } else { base }),
+        modrm(
+            if d8 { 1 } else { 2 },
+            destination,
+            if sib { 4 } else { base },
+        ),
     ]);
     if sib {
         bytes.push(0x20 | (base & 7));
@@ -297,20 +327,20 @@ fn append_lea_imm(bytes: &mut Vec<u8>, base: u8, dst: u8, disp: i32) {
     }
 }
 
-fn append_range_check(bytes: &mut Vec<u8>, check: RangeCheck, val: u8, scratch: u8) {
+fn append_range_check(bytes: &mut Vec<u8>, check: RangeCheck, value: u8, scratch: u8) {
     match check {
         RangeCheck::SignExtension { bits } => {
-            bytes.push(rex64(scratch, 0, val));
+            bytes.push(rex64(scratch, 0, value));
             match bits {
                 8 => bytes.extend([0x0f, 0xbe]),
                 16 => bytes.extend([0x0f, 0xbf]),
                 _ => bytes.push(0x63),
             }
-            bytes.push(modrm(3, scratch, val));
-            rr64(bytes, 0x39, val, scratch);
+            bytes.push(modrm(3, scratch, value));
+            rr64(bytes, 0x39, value, scratch);
         }
         RangeCheck::HighBits { shift } => {
-            rr64(bytes, 0x89, val, scratch);
+            rr64(bytes, 0x89, value, scratch);
             bytes.extend([rex64(0, 0, scratch), 0xc1, modrm(3, 5, scratch), shift]);
         }
     }
@@ -319,76 +349,76 @@ fn append_range_check(bytes: &mut Vec<u8>, check: RangeCheck, val: u8, scratch: 
 
 fn append_saturating(
     bytes: &mut Vec<u8>,
-    op: SaturatingOperation,
+    operation: SaturatingOperation,
     carrier: SaturatingCarrier,
     regs: &[u8],
 ) -> Result<(), Error> {
-    let form = SaturatingForm::of(op, carrier);
+    let form = SaturatingForm::of(operation, carrier);
     if !form.accepts_registers(regs) {
         return Err(Error::EncodedFormMismatch);
     }
-    let (l, r, res) = (regs[0], regs[1], regs[2]);
-    let alu = if op == SaturatingOperation::Add {
+    let (left, right, result) = (regs[0], regs[1], regs[2]);
+    let alu = if operation == SaturatingOperation::Add {
         0x01
     } else {
         0x29
     };
     match form {
         SaturatingForm::SubtractUnsigned => {
-            rr64(bytes, 0x39, r, l);
-            rr64(bytes, 0x89, l, res);
-            bytes.extend([rex64(res, 0, r), 0x0f, 0x42, modrm(3, res, r)]);
-            rr64(bytes, 0x29, r, res);
+            rr64(bytes, 0x39, right, left);
+            rr64(bytes, 0x89, left, result);
+            bytes.extend([rex64(result, 0, right), 0x0f, 0x42, modrm(3, result, right)]);
+            rr64(bytes, 0x29, right, result);
         }
         SaturatingForm::AddU64 => {
             // Compute `~((~l).saturating_sub(r))` so overflow clamps to `u64::MAX`
             // without a branch: if `~l < r`, `cmovb` sets `res = r`, `sub` yields 0,
             // and the final `not` turns 0 into `u64::MAX`.
-            rr64(bytes, 0x89, l, res);
-            bytes.extend([rex64(0, 0, res), 0xf7, modrm(3, 2, res)]);
-            rr64(bytes, 0x39, r, res);
-            bytes.extend([rex64(res, 0, r), 0x0f, 0x42, modrm(3, res, r)]);
-            rr64(bytes, 0x29, r, res);
-            bytes.extend([rex64(0, 0, res), 0xf7, modrm(3, 2, res)]);
+            rr64(bytes, 0x89, left, result);
+            bytes.extend([rex64(0, 0, result), 0xf7, modrm(3, 2, result)]);
+            rr64(bytes, 0x39, right, result);
+            bytes.extend([rex64(result, 0, right), 0x0f, 0x42, modrm(3, result, right)]);
+            rr64(bytes, 0x29, right, result);
+            bytes.extend([rex64(0, 0, result), 0xf7, modrm(3, 2, result)]);
         }
         SaturatingForm::ClampSignedNarrow | SaturatingForm::ClampUnsignedNarrow => {
-            let s = regs[3];
-            rr64(bytes, 0x89, l, res);
-            rr64(bytes, alu, r, res);
-            append_clamp(bytes, res, s, carrier.maximum_bits(), CMOVG);
+            let scratch = regs[3];
+            rr64(bytes, 0x89, left, result);
+            rr64(bytes, alu, right, result);
+            append_clamp(bytes, result, scratch, carrier.maximum_bits(), CMOVG);
             if form == SaturatingForm::ClampSignedNarrow {
-                append_clamp(bytes, res, s, carrier.minimum_bits(), CMOVL);
+                append_clamp(bytes, result, scratch, carrier.minimum_bits(), CMOVL);
             }
         }
         SaturatingForm::OverflowSelectI64 => {
             // Precompute the saturation limit for signed overflow in `s`:
             // `not l; sar 63; btc 63` yields `i64::MAX` when `l >= 0` and
             // `i64::MIN` when `l < 0`, then `cmovo` selects it if the ALU op overflows.
-            let s = regs[3];
-            rr64(bytes, 0x89, l, s);
+            let scratch = regs[3];
+            rr64(bytes, 0x89, left, scratch);
             bytes.extend([
-                rex64(0, 0, s),
+                rex64(0, 0, scratch),
                 0xf7,
-                modrm(3, 2, s),
-                rex64(0, 0, s),
+                modrm(3, 2, scratch),
+                rex64(0, 0, scratch),
                 0xc1,
-                modrm(3, 7, s),
+                modrm(3, 7, scratch),
                 63,
-                rex64(0, 0, s),
+                rex64(0, 0, scratch),
                 0x0f,
                 0xba,
-                modrm(3, 7, s),
+                modrm(3, 7, scratch),
                 63,
             ]);
-            rr64(bytes, 0x89, l, res);
-            rr64(bytes, alu, r, res);
-            append_cmovo(bytes, s, res);
+            rr64(bytes, 0x89, left, result);
+            rr64(bytes, alu, right, result);
+            append_cmovo(bytes, scratch, result);
         }
         SaturatingForm::DivideUnsigned => {
-            bytes.extend([rex64(0, 0, r), 0xf7, modrm(3, 6, r)]);
+            bytes.extend([rex64(0, 0, right), 0xf7, modrm(3, 6, right)]);
         }
         SaturatingForm::DivideSignedNarrow => {
-            append_idiv(bytes, r);
+            append_idiv(bytes, right);
             append_clamp(bytes, 0, 2, carrier.maximum_bits(), CMOVG);
         }
         SaturatingForm::DivideI64 => {
@@ -397,71 +427,71 @@ fn append_saturating(
             // `sbb rdx, rdx` turns CF into `0` iff `r == -1` else `-1`, ORing with
             // `rax` and `neg rdx` sets OF iff `rax == i64::MIN && r == -1`, and
             // `cmovo` nudges `rax` to `i64::MIN + 1` so `idiv` yields `i64::MAX`.
-            bytes.extend([rex64(0, 0, r), 0x83, modrm(3, 7, r), 0xff]);
+            bytes.extend([rex64(0, 0, right), 0x83, modrm(3, 7, right), 0xff]);
             rr64(bytes, 0x19, 2, 2);
             rr64(bytes, 0x09, 0, 2);
             bytes.extend([rex64(0, 0, 2), 0xf7, modrm(3, 3, 2)]);
             append_lea_imm(bytes, 0, 2, 1);
             append_cmovo(bytes, 2, 0);
-            append_idiv(bytes, r);
+            append_idiv(bytes, right);
         }
         SaturatingForm::RemainderUnsigned => {
             append_self_clear(bytes, regs[3]);
-            bytes.extend([rex64(0, 0, r), 0xf7, modrm(3, 6, r)]);
-            rr64(bytes, 0x89, regs[3], res);
+            bytes.extend([rex64(0, 0, right), 0xf7, modrm(3, 6, right)]);
+            rr64(bytes, 0x89, regs[3], result);
         }
         SaturatingForm::RemainderSigned => {
             append_self_clear(bytes, regs[3]);
             bytes.extend([
-                rex64(0, 0, r),
+                rex64(0, 0, right),
                 0x83,
-                modrm(3, 7, r),
+                modrm(3, 7, right),
                 0xff,
                 0x74,
                 5,
                 0x48,
                 0x99,
-                rex64(0, 0, r),
+                rex64(0, 0, right),
                 0xf7,
-                modrm(3, 7, r),
+                modrm(3, 7, right),
             ]);
-            rr64(bytes, 0x89, regs[3], res);
+            rr64(bytes, 0x89, regs[3], result);
         }
         SaturatingForm::MultiplySignedNarrow | SaturatingForm::MultiplyUnsignedNarrow => {
-            let s = regs[3];
-            rr64(bytes, 0x89, l, res);
-            append_imul(bytes, r, res);
+            let scratch = regs[3];
+            rr64(bytes, 0x89, left, result);
+            append_imul(bytes, right, result);
             if form == SaturatingForm::MultiplySignedNarrow {
-                append_clamp(bytes, res, s, carrier.maximum_bits(), CMOVG);
-                append_clamp(bytes, res, s, carrier.minimum_bits(), CMOVL);
+                append_clamp(bytes, result, scratch, carrier.maximum_bits(), CMOVG);
+                append_clamp(bytes, result, scratch, carrier.minimum_bits(), CMOVL);
             } else {
-                append_clamp(bytes, res, s, carrier.maximum_bits(), CMOVA);
+                append_clamp(bytes, result, scratch, carrier.maximum_bits(), CMOVA);
             }
         }
         SaturatingForm::MultiplyI64 => {
-            let s = regs[3];
-            rr64(bytes, 0x89, l, s);
-            rr64(bytes, 0x31, r, s);
+            let scratch = regs[3];
+            rr64(bytes, 0x89, left, scratch);
+            rr64(bytes, 0x31, right, scratch);
             bytes.extend([
-                rex64(0, 0, s),
+                rex64(0, 0, scratch),
                 0xf7,
-                modrm(3, 2, s),
-                rex64(0, 0, s),
+                modrm(3, 2, scratch),
+                rex64(0, 0, scratch),
                 0xc1,
-                modrm(3, 7, s),
+                modrm(3, 7, scratch),
                 63,
-                rex64(0, 0, s),
+                rex64(0, 0, scratch),
                 0x0f,
                 0xba,
-                modrm(3, 7, s),
+                modrm(3, 7, scratch),
                 63,
             ]);
-            rr64(bytes, 0x89, l, res);
-            append_imul(bytes, r, res);
-            append_cmovo(bytes, s, res);
+            rr64(bytes, 0x89, left, result);
+            append_imul(bytes, right, result);
+            append_cmovo(bytes, scratch, result);
         }
         SaturatingForm::MultiplyU64 => {
-            bytes.extend([rex64(0, 0, r), 0xf7, modrm(3, 4, r)]);
+            bytes.extend([rex64(0, 0, right), 0xf7, modrm(3, 4, right)]);
             rr64(bytes, 0x19, 2, 2);
             rr64(bytes, 0x09, 2, 0);
         }
@@ -478,9 +508,9 @@ fn append_trapping(bytes: &mut Vec<u8>, form: TrappingForm, regs: &[u8]) -> Resu
     if !shape.accepts_registers(regs) {
         return Err(Error::EncodedFormMismatch);
     }
-    let arith = |bytes: &mut Vec<u8>, a: TrappingArithmetic| {
+    let arith = |bytes: &mut Vec<u8>, arithmetic: TrappingArithmetic| {
         rr64(bytes, 0x89, regs[0], regs[2]);
-        match a {
+        match arithmetic {
             TrappingArithmetic::Add => rr64(bytes, 0x01, regs[1], regs[2]),
             TrappingArithmetic::Subtract => rr64(bytes, 0x29, regs[1], regs[2]),
             TrappingArithmetic::Multiply => append_imul(bytes, regs[1], regs[2]),
@@ -493,16 +523,16 @@ fn append_trapping(bytes: &mut Vec<u8>, form: TrappingForm, regs: &[u8]) -> Resu
     };
 
     match shape {
-        TrappingShape::OverflowFlag(a) => {
-            arith(bytes, a);
+        TrappingShape::OverflowFlag(arithmetic) => {
+            arith(bytes, arithmetic);
             append_trap_unless(bytes, JNO);
         }
-        TrappingShape::CarryFlag(a) => {
-            arith(bytes, a);
+        TrappingShape::CarryFlag(arithmetic) => {
+            arith(bytes, arithmetic);
             append_trap_unless(bytes, JAE);
         }
-        TrappingShape::NarrowRange(a, check) => {
-            arith(bytes, a);
+        TrappingShape::NarrowRange(arithmetic, check) => {
+            arith(bytes, arithmetic);
             append_range_check(bytes, check, regs[2], regs[3]);
         }
         TrappingShape::MultiplyHighHalf => {
@@ -523,13 +553,13 @@ fn append_trapping(bytes: &mut Vec<u8>, form: TrappingForm, regs: &[u8]) -> Resu
                     guard.byte_count() as u8,
                 ]);
                 match guard {
-                    DividendGuard::Minimum8(m) => {
-                        bytes.extend([0x48, 0x83, 0xf8, m as u8]);
+                    DividendGuard::Minimum8(minimum) => {
+                        bytes.extend([0x48, 0x83, 0xf8, minimum as u8]);
                         append_trap_unless(bytes, JNE);
                     }
-                    DividendGuard::Minimum32(m) => {
+                    DividendGuard::Minimum32(minimum) => {
                         bytes.extend([0x48, 0x3d]);
-                        bytes.extend(m.to_le_bytes());
+                        bytes.extend(minimum.to_le_bytes());
                         append_trap_unless(bytes, JNE);
                     }
                     DividendGuard::DecrementOverflows => {
@@ -600,8 +630,8 @@ pub(crate) fn encode_unchecked_into(
     bytes: &mut Vec<u8>,
 ) -> Result<(), Error> {
     bytes.clear();
-    if let Some((op, carrier)) = sat_op(kind) {
-        append_saturating(bytes, op, carrier, regs)?;
+    if let Some((operation, carrier)) = sat_op(kind) {
+        append_saturating(bytes, operation, carrier, regs)?;
         return Ok(());
     }
     match kind {
@@ -612,13 +642,13 @@ pub(crate) fn encode_unchecked_into(
         | Kind::NearestIeeeFloatArithmetic { .. }
         | Kind::FloatResultPolicy { .. } => return Err(Error::EncodedFormMismatch),
         Kind::RegisterAccess { operation } => {
-            let tmp = super::register_access::encode(operation, regs)?;
-            bytes.extend_from_slice(&tmp);
+            let encoded = super::register_access::encode(operation, regs)?;
+            bytes.extend_from_slice(&encoded);
             return Ok(());
         }
         Kind::AtomicAccess { form } => {
-            let tmp = super::atomic::encode(form, regs)?;
-            bytes.extend_from_slice(&tmp);
+            let encoded = super::atomic::encode(form, regs)?;
+            bytes.extend_from_slice(&encoded);
             return Ok(());
         }
         Kind::PortWrite { port, value, .. } => {
@@ -701,8 +731,8 @@ pub(crate) fn encode_unchecked_into(
             if rex_byte != 0x40 || (matches!(kind, Kind::ZeroExtendU8) && rm >= 4) {
                 bytes.push(rex_byte);
             }
-            if let Some(p) = op1 {
-                bytes.push(p);
+            if let Some(prefix) = op1 {
+                bytes.push(prefix);
             }
             bytes.extend([op2, modrm(3, reg, rm)]);
         }
@@ -737,28 +767,28 @@ pub(crate) fn encode_unchecked_into(
                 C::I64LessOrEqual => 0xe,
                 C::I64GreaterThan => 0xf,
             };
-            let (true_val, false_val, dst) = (regs[0], regs[1], regs[2]);
-            if dst == false_val {
+            let (true_val, false_val, destination) = (regs[0], regs[1], regs[2]);
+            if destination == false_val {
                 bytes.extend([
-                    rex64(dst, 0, true_val),
+                    rex64(destination, 0, true_val),
                     0x0f,
                     0x40 | cc,
-                    modrm(3, dst, true_val),
+                    modrm(3, destination, true_val),
                 ]);
-            } else if dst == true_val {
+            } else if destination == true_val {
                 bytes.extend([
-                    rex64(dst, 0, false_val),
+                    rex64(destination, 0, false_val),
                     0x0f,
                     0x40 | (cc ^ 1),
-                    modrm(3, dst, false_val),
+                    modrm(3, destination, false_val),
                 ]);
             } else {
-                rr64(bytes, 0x89, false_val, dst);
+                rr64(bytes, 0x89, false_val, destination);
                 bytes.extend([
-                    rex64(dst, 0, true_val),
+                    rex64(destination, 0, true_val),
                     0x0f,
                     0x40 | cc,
-                    modrm(3, dst, true_val),
+                    modrm(3, destination, true_val),
                 ]);
             }
         }
@@ -849,18 +879,18 @@ pub(crate) fn encode_unchecked_into(
         Kind::BitwiseAndI64 | Kind::BitwiseOrI64 | Kind::BitwiseXorI64 => {
             // Subset dispatch over the 600+ variant ISA instruction/alternative catalog.
             #[allow(clippy::wildcard_enum_match_arm)]
-            let op = match kind {
+            let opcode = match kind {
                 Kind::BitwiseXorI64 => 0x31,
                 Kind::BitwiseOrI64 => 0x09,
                 _ => 0x21,
             };
             if regs[2] == regs[0] {
-                rr64(bytes, op, regs[1], regs[2]);
+                rr64(bytes, opcode, regs[1], regs[2]);
             } else if regs[2] == regs[1] {
-                rr64(bytes, op, regs[0], regs[2]);
+                rr64(bytes, opcode, regs[0], regs[2]);
             } else {
                 rr64(bytes, 0x89, regs[0], regs[2]);
-                rr64(bytes, op, regs[1], regs[2]);
+                rr64(bytes, opcode, regs[1], regs[2]);
             }
         }
         Kind::BitwiseNotI64 => {
@@ -881,21 +911,21 @@ pub(crate) fn encode_unchecked_into(
         }
         Kind::Sse42CountOnesU64 | Kind::Sse42CountOnesU32 => {
             let is_64 = matches!(kind, Kind::Sse42CountOnesU64);
-            let (src, dst) = (regs[0], regs[1]);
+            let (source, destination) = (regs[0], regs[1]);
             bytes.push(0xf3);
             if is_64 {
-                bytes.push(rex64(dst, 0, src));
+                bytes.push(rex64(destination, 0, source));
             } else {
-                let prefix = rex(false, dst, 0, src);
+                let prefix = rex(false, destination, 0, source);
                 if prefix != 0x40 {
                     bytes.push(prefix);
                 }
             }
-            bytes.extend([0x0f, 0xb8, modrm(3, dst, src)]);
+            bytes.extend([0x0f, 0xb8, modrm(3, destination, source)]);
         }
         Kind::CountOnesU64 => {
-            let (src, dst) = (regs[0], regs[1]);
-            append_input_copy(bytes, true, src, 0);
+            let (source, destination) = (regs[0], regs[1]);
+            append_input_copy(bytes, true, source, 0);
             rr64(bytes, 0x89, 0, 1);
             append_immediate_shift(bytes, true, 1, 5, 1);
             bytes.extend([0x48, 0xba]);
@@ -919,16 +949,16 @@ pub(crate) fn encode_unchecked_into(
             bytes.extend(0x0101_0101_0101_0101u64.to_le_bytes());
             bytes.extend([0x48, 0x0f, 0xaf, modrm(3, 0, 2)]);
             append_immediate_shift(bytes, true, 0, 5, 56);
-            append_input_copy(bytes, true, 0, dst);
+            append_input_copy(bytes, true, 0, destination);
         }
         Kind::CountOnesU32 => {
-            let (src, dst) = (regs[0], regs[1]);
-            if src != 0 {
-                let prefix = rex(false, src, 0, 0);
+            let (source, destination) = (regs[0], regs[1]);
+            if source != 0 {
+                let prefix = rex(false, source, 0, 0);
                 if prefix != 0x40 {
                     bytes.push(prefix);
                 }
-                bytes.extend([0x89, modrm(3, src, 0)]);
+                bytes.extend([0x89, modrm(3, source, 0)]);
             } else {
                 bytes.extend([0x89, modrm(3, 0, 0)]);
             }
@@ -952,12 +982,12 @@ pub(crate) fn encode_unchecked_into(
             bytes.extend([0x69, modrm(3, 0, 0)]);
             bytes.extend(0x0101_0101u32.to_le_bytes());
             append_immediate_shift(bytes, false, 0, 5, 24);
-            if dst != 0 {
-                let prefix = rex(false, 0, 0, dst);
+            if destination != 0 {
+                let prefix = rex(false, 0, 0, destination);
                 if prefix != 0x40 {
                     bytes.push(prefix);
                 }
-                bytes.extend([0x89, modrm(3, 0, dst)]);
+                bytes.extend([0x89, modrm(3, 0, destination)]);
             }
         }
         Kind::TrailingZerosU64 | Kind::TrailingZerosU32 => {
@@ -979,25 +1009,25 @@ pub(crate) fn encode_unchecked_into(
             );
         }
         Kind::SwapBytesU64 => {
-            let (src, dst) = (regs[0], regs[1]);
-            if dst != src {
-                rr64(bytes, 0x89, src, dst);
+            let (source, destination) = (regs[0], regs[1]);
+            if destination != source {
+                rr64(bytes, 0x89, source, destination);
             }
-            bytes.extend([rex64(0, 0, dst), 0x0f, 0xc8 + (dst & 7)]);
+            bytes.extend([rex64(0, 0, destination), 0x0f, 0xc8 + (destination & 7)]);
         }
         Kind::SwapBytesU32 => {
-            let (src, dst) = (regs[0], regs[1]);
-            if dst != src {
-                let rex = 0x40 | ((src >> 3) << 2) | (dst >> 3);
+            let (source, destination) = (regs[0], regs[1]);
+            if destination != source {
+                let rex = 0x40 | ((source >> 3) << 2) | (destination >> 3);
                 if rex != 0x40 {
                     bytes.push(rex);
                 }
-                bytes.extend([0x89, modrm(3, src, dst)]);
+                bytes.extend([0x89, modrm(3, source, destination)]);
             }
-            if dst >= 8 {
+            if destination >= 8 {
                 bytes.push(0x41);
             }
-            bytes.extend([0x0f, 0xc8 + (dst & 7)]);
+            bytes.extend([0x0f, 0xc8 + (destination & 7)]);
         }
         Kind::ExactAddI64Immediate { immediate, .. } => {
             append_lea_imm(bytes, regs[0], regs[1], u12(immediate)? as i32);
@@ -1201,7 +1231,7 @@ pub(crate) fn encode_unchecked_into(
 fn views(positions: &[u16], operands: &[RegisterViewId]) -> Vec<RegisterViewId> {
     positions
         .iter()
-        .map(|&p| operands[usize::from(p)])
+        .map(|&position| operands[usize::from(position)])
         .collect()
 }
 
@@ -1246,8 +1276,8 @@ pub(crate) fn fill_footprint(
     scratch: &mut super::X86_64SelectedFormScratch,
 ) {
     let static_units = canonical_scalar_footprint_units();
-    if let Some((op, carrier)) = sat_op(kind) {
-        let form = SaturatingForm::of(op, carrier);
+    if let Some((operation, carrier)) = sat_op(kind) {
+        let form = SaturatingForm::of(operation, carrier);
         let (reads, writes) = form.operand_reads_and_writes();
         scratch.clear_effects();
         scratch
@@ -1258,12 +1288,16 @@ pub(crate) fn fill_footprint(
             .encoded
             .external_operand_writes
             .extend_from_slice(&writes);
-        scratch
-            .register_reads
-            .extend(reads.iter().map(|&pos| operands[usize::from(pos)]));
-        scratch
-            .register_writes
-            .extend(writes.iter().map(|&pos| operands[usize::from(pos)]));
+        scratch.register_reads.extend(
+            reads
+                .iter()
+                .map(|&operand_index| operands[usize::from(operand_index)]),
+        );
+        scratch.register_writes.extend(
+            writes
+                .iter()
+                .map(|&operand_index| operands[usize::from(operand_index)]),
+        );
         scratch.writes_rflags = true;
         if form.is_division() {
             let clobbers = if matches!(
@@ -1394,12 +1428,16 @@ pub(crate) fn fill_footprint(
         _ => (&[], &[], false),
     };
     scratch.clear_effects();
-    scratch
-        .register_reads
-        .extend(reads.iter().map(|&pos| operands[usize::from(pos)]));
-    scratch
-        .register_writes
-        .extend(writes.iter().map(|&pos| operands[usize::from(pos)]));
+    scratch.register_reads.extend(
+        reads
+            .iter()
+            .map(|&operand_index| operands[usize::from(operand_index)]),
+    );
+    scratch.register_writes.extend(
+        writes
+            .iter()
+            .map(|&operand_index| operands[usize::from(operand_index)]),
+    );
     scratch.writes_rflags = writes_rflags;
     // Subset dispatch over the 600+ variant ISA `SelectedInstructionKind` catalog.
     #[allow(clippy::wildcard_enum_match_arm)]
@@ -1526,8 +1564,8 @@ pub(crate) fn footprint(
 ) -> X86_64SelectedFormFootprint {
     let static_units = canonical_scalar_footprint_units();
 
-    if let Some((op, carrier)) = sat_op(kind) {
-        let form = SaturatingForm::of(op, carrier);
+    if let Some((operation, carrier)) = sat_op(kind) {
+        let form = SaturatingForm::of(operation, carrier);
         let (reads, writes) = form.operand_reads_and_writes();
         let mut encoded = MachineEncodedEffects::fallthrough_v1(reads.clone(), writes.clone());
         if form.is_division() {
@@ -1717,14 +1755,14 @@ pub(crate) fn footprint(
             control: MachineEncodedControlEffect::ConditionalRelativeBranchV1,
         },
         _ => {
-            let mut e = MachineEncodedEffects::fallthrough_v1(reads, writes);
+            let mut effects = MachineEncodedEffects::fallthrough_v1(reads, writes);
             if matches!(
                 kind,
                 Kind::CompareI64Zero | Kind::CompareI64 | Kind::CompareI64Immediate { .. }
             ) {
-                e.implicit_unit_defs = static_units.condition_flags.clone();
+                effects.implicit_unit_defs = static_units.condition_flags.clone();
             } else if writes_rflags {
-                e.implicit_unit_clobbers = static_units.condition_flags.clone();
+                effects.implicit_unit_clobbers = static_units.condition_flags.clone();
             }
             if matches!(
                 kind,
@@ -1736,19 +1774,20 @@ pub(crate) fn footprint(
                     | Kind::MaterializeBooleanI64LessOrEqual
                     | Kind::SelectI64 { .. }
             ) {
-                e.implicit_unit_uses = static_units.condition_flags.clone();
+                effects.implicit_unit_uses = static_units.condition_flags.clone();
             }
             if matches!(kind, Kind::CountOnesU64 | Kind::CountOnesU32) {
-                e.implicit_unit_clobbers = static_units.rax_rcx_rdx_and_condition_flags.clone();
+                effects.implicit_unit_clobbers =
+                    static_units.rax_rcx_rdx_and_condition_flags.clone();
             }
             if matches!(kind, Kind::ExactDivideU64 { .. }) {
-                e.implicit_unit_clobbers = static_units.rdx_and_condition_flags.clone();
-                e.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
+                effects.implicit_unit_clobbers = static_units.rdx_and_condition_flags.clone();
+                effects.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
             }
             if matches!(kind, exact_wrapping_divrem_set_pattern!(..)) {
-                e.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
+                effects.trap = MachineEncodedTrapBehavior::MayArchitecturalFaultV1;
             }
-            e
+            effects
         }
     };
     X86_64SelectedFormFootprint {

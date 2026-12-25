@@ -489,24 +489,25 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
                     4usize
                 };
                 encoded.external_operand_writes.len() == outs
-                    && encoded
-                        .external_operand_writes
-                        .iter()
-                        .enumerate()
-                        .all(|(i, &op)| op == (i + 1) as u16)
+                    && encoded.external_operand_writes.iter().enumerate().all(
+                        |(write_index, &operand_index)| operand_index == (write_index + 1) as u16,
+                    )
                     && constraint.operands.len() == 1 + outs
                     && constraint.operands[0].operand == 0
                     && constraint.operands[0].access == register_model::RegisterOperandAccess::Use
                     && constraint.operands[0].fixed_view.is_none()
                     && constraint.operands[0].tied_to.is_none()
                     && !constraint.operands[0].early_clobber
-                    && constraint.operands[1..].iter().enumerate().all(|(i, op)| {
-                        op.operand == (i + 1) as u16
-                            && op.access == register_model::RegisterOperandAccess::Def
-                            && op.fixed_view.is_none()
-                            && op.tied_to.is_none()
-                            && op.early_clobber
-                    })
+                    && constraint.operands[1..]
+                        .iter()
+                        .enumerate()
+                        .all(|(output_index, operand)| {
+                            operand.operand == (output_index + 1) as u16
+                                && operand.access == register_model::RegisterOperandAccess::Def
+                                && operand.fixed_view.is_none()
+                                && operand.tied_to.is_none()
+                                && operand.early_clobber
+                        })
                     && implicit_roster_matches(encoded, constraint)
             } =>
         {
@@ -588,7 +589,7 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
                         .external_operand_reads
                         .iter()
                         .enumerate()
-                        .all(|(i, &op)| op == i as u16)
+                        .all(|(read_index, &operand_index)| operand_index == read_index as u16)
                     && encoded.external_operand_writes.is_empty()
                     && positional_roster(constraint, total, total)
                     && implicit_roster_matches(encoded, constraint)

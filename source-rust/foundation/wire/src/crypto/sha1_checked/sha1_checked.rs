@@ -49,8 +49,8 @@ impl Default for Sha1 {
 }
 
 impl core::fmt::Debug for Sha1 {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        f.write_str("Sha1 { .. }")
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        formatter.write_str("Sha1 { .. }")
     }
 }
 

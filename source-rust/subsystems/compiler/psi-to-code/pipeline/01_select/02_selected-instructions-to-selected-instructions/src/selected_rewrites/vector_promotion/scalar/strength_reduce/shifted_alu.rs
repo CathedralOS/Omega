@@ -99,7 +99,7 @@ pub(crate) fn fuse_shifted_alu_and_adds(
     if !function
         .blocks
         .iter()
-        .any(|b| b.instructions.len() >= 2 && b.instructions.iter().any(candidate))
+        .any(|block| block.instructions.len() >= 2 && block.instructions.iter().any(candidate))
     {
         return false;
     }
@@ -115,7 +115,7 @@ pub(crate) fn fuse_shifted_alu_and_adds(
     let mut mem_inst_ids: Vec<SelectedInstructionId> = function
         .memory_accesses
         .iter()
-        .map(|a| a.instruction)
+        .map(|address| address.instruction)
         .collect();
     if !mem_inst_ids.is_sorted() {
         mem_inst_ids.sort_unstable();
@@ -124,7 +124,7 @@ pub(crate) fn fuse_shifted_alu_and_adds(
     let settlement_positions: Vec<(SelectedBlockId, usize)> = function
         .boundary_settlements
         .iter()
-        .map(|s| (s.block, s.instruction_index as usize))
+        .map(|settlement| (settlement.block, settlement.instruction_index as usize))
         .collect();
     let has_settlements = !settlement_positions.is_empty();
     let mut settlement_remaps: Vec<(SelectedBlockId, Vec<u32>)> = Vec::new();
@@ -133,13 +133,16 @@ pub(crate) fn fuse_shifted_alu_and_adds(
 
     let cmp_row = environment
         .constraint(keys.compare_i64)
-        .filter(|r| is_untied_row(r, 2) && !r.implicit_defs.is_empty());
+        .filter(|row| is_untied_row(row, 2) && !row.implicit_defs.is_empty());
     let flag_users = cmp_row
         .filter(|_| {
             is_aarch64
-                && function.blocks.iter().any(|b| {
-                    b.instructions.len() >= 2
-                        && b.instructions.iter().any(|i| shifted_flag_consumer(i.kind))
+                && function.blocks.iter().any(|block| {
+                    block.instructions.len() >= 2
+                        && block
+                            .instructions
+                            .iter()
+                            .any(|instruction| shifted_flag_consumer(instruction.kind))
                 })
         })
         .map(|row| FlagUsers::new(&function.blocks, &row.implicit_defs));
@@ -153,10 +156,11 @@ pub(crate) fn fuse_shifted_alu_and_adds(
         deleted.resize(len, false);
         let mut block_changed = false;
 
-        for k in 1..len {
+        for instruction_index in 1..len {
             if is_aarch64
-                && (shifted_flag_consumer(block.instructions[k].kind)
-                    || block.instructions[k].kind == SelectedInstructionKind::ZeroExtendU32)
+                && (shifted_flag_consumer(block.instructions[instruction_index].kind)
+                    || block.instructions[instruction_index].kind
+                        == SelectedInstructionKind::ZeroExtendU32)
             {
                 let folder = WordFolder {
                     instructions: &block.instructions,
@@ -167,21 +171,35 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                     memory: &mem_inst_ids,
                     class: gpr64_class,
                 };
-                let fold = if block.instructions[k].kind == SelectedInstructionKind::ZeroExtendU32 {
-                    folder.fold(k)
+                let fold = if block.instructions[instruction_index].kind
+                    == SelectedInstructionKind::ZeroExtendU32
+                {
+                    folder.fold(instruction_index)
                 } else if let (Some(row), Some(users)) = (cmp_row, flag_users.as_ref()) {
-                    if block.instructions[k].kind == SelectedInstructionKind::CompareI64 {
+                    if block.instructions[instruction_index].kind
+                        == SelectedInstructionKind::CompareI64
+                    {
                         folder
-                            .compare(k)
+                            .compare(instruction_index)
                             .filter(|(_, signed)| {
-                                users.allows_compare(block, k, &row.implicit_defs, *signed)
+                                users.allows_compare(
+                                    block,
+                                    instruction_index,
+                                    &row.implicit_defs,
+                                    *signed,
+                                )
                             })
                             .map(|(fold, _)| fold)
                     } else {
                         folder
-                            .test(k)
+                            .test(instruction_index)
                             .filter(|(_, narrow)| {
-                                users.allows_test(block, k, &row.implicit_defs, *narrow)
+                                users.allows_test(
+                                    block,
+                                    instruction_index,
+                                    &row.implicit_defs,
+                                    *narrow,
+                                )
                             })
                             .map(|(fold, _)| fold)
                     }
@@ -189,26 +207,29 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                     None
                 };
                 if let Some(fold) = fold
-                    && folder.can_move(&fold, k)
-                    && fold.removed.iter().flatten().all(|&pos| {
-                        let removed_inst = &block.instructions[pos];
+                    && folder.can_move(&fold, instruction_index)
+                    && fold.removed.iter().flatten().all(|&removed_index| {
+                        let removed_inst = &block.instructions[removed_index];
                         let defined_vreg = removed_inst
                             .operands
                             .iter()
-                            .find(|op| op.access == RegisterOperandAccess::Def)
-                            .map(|op| op.virtual_register);
+                            .find(|operand| operand.access == RegisterOperandAccess::Def)
+                            .map(|operand| operand.virtual_register);
                         match defined_vreg {
                             Some(def_reg) => !origin_index.has_other(removed_inst.id, def_reg),
                             None => !origin_index.has_any(removed_inst.id),
                         }
                     })
                     && (!has_settlements
-                        || !settlement_positions
-                            .iter()
-                            .any(|&(id, pos)| id == block.id && (fold.first()..=k).contains(&pos)))
+                        || !settlement_positions.iter().any(|&(id, settlement_index)| {
+                            id == block.id
+                                && (fold.first()..=instruction_index).contains(&settlement_index)
+                        }))
                 {
                     let (key, row, operands, is_zero_extend) =
-                        if block.instructions[k].kind == SelectedInstructionKind::ZeroExtendU32 {
+                        if block.instructions[instruction_index].kind
+                            == SelectedInstructionKind::ZeroExtendU32
+                        {
                             (
                                 keys.add_i64,
                                 add_row,
@@ -217,7 +238,8 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                                     &[
                                         fold.lhs,
                                         fold.rhs,
-                                        block.instructions[k].operands[1].virtual_register,
+                                        block.instructions[instruction_index].operands[1]
+                                            .virtual_register,
                                     ],
                                 ),
                                 true,
@@ -232,30 +254,36 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                             )
                         };
                     let clobbers_incompatible = if is_zero_extend {
-                        row_clobbers_beyond(row, &block.instructions[k].clobbers)
+                        row_clobbers_beyond(row, &block.instructions[instruction_index].clobbers)
                     } else {
-                        row.clobbers
-                            .iter()
-                            .any(|u| !block.instructions[k].clobbers.contains(u))
-                            || block.instructions[k].implicit_defs != row.implicit_defs
+                        row.clobbers.iter().any(|unit| {
+                            !block.instructions[instruction_index]
+                                .clobbers
+                                .contains(unit)
+                        }) || block.instructions[instruction_index].implicit_defs
+                            != row.implicit_defs
                     };
                     if clobbers_incompatible {
                         continue;
                     }
-                    for pos in fold.removed.into_iter().flatten() {
-                        if let Some(def_op) = block.instructions[pos]
+                    for removed_index in fold.removed.into_iter().flatten() {
+                        if let Some(def_op) = block.instructions[removed_index]
                             .operands
                             .iter()
-                            .find(|op| op.access == RegisterOperandAccess::Def)
+                            .find(|operand| operand.access == RegisterOperandAccess::Def)
                             && let Some(slot) = uses.get_mut(def_op.virtual_register.0 as usize)
                         {
                             *slot = 0;
                         }
-                        let prov = std::mem::take(&mut block.instructions[pos].provenance);
-                        merge_provenance_into(&mut block.instructions[k].provenance, prov);
-                        deleted[pos] = true;
+                        let prov =
+                            std::mem::take(&mut block.instructions[removed_index].provenance);
+                        merge_provenance_into(
+                            &mut block.instructions[instruction_index].provenance,
+                            prov,
+                        );
+                        deleted[removed_index] = true;
                     }
-                    let inst = &mut block.instructions[k];
+                    let inst = &mut block.instructions[instruction_index];
                     inst.kind = fold.kind;
                     inst.constraint = key;
                     inst.operands = operands.into();
@@ -269,7 +297,7 @@ pub(crate) fn fuse_shifted_alu_and_adds(
             }
             if is_aarch64 && let Some(erow) = ext_row {
                 let mask_match = {
-                    let inst = &block.instructions[k];
+                    let inst = &block.instructions[instruction_index];
                     #[allow(clippy::wildcard_enum_match_arm)]
                     // Targeted bit-mask recognizer for ubfx fusion; other instructions return None.
                     let width = match inst.kind {
@@ -296,10 +324,11 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                         && !row_clobbers_beyond(erow, &inst.clobbers)
                         && inst.operands[0].access == RegisterOperandAccess::Use
                         && inst.operands[1].access == RegisterOperandAccess::Def
-                        && inst.operands.iter().all(|op| {
-                            op.fixed_view.is_none()
-                                && op.tied_to.is_none()
-                                && (op.access == RegisterOperandAccess::Def || !op.early_clobber)
+                        && inst.operands.iter().all(|operand| {
+                            operand.fixed_view.is_none()
+                                && operand.tied_to.is_none()
+                                && (operand.access == RegisterOperandAccess::Def
+                                    || !operand.early_clobber)
                         })
                         && is_gpr64
                             .get(inst.operands[0].virtual_register.0 as usize)
@@ -324,11 +353,11 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                         && !pinned_or_tied[sh_idx]
                     {
                         let mut found: Option<(usize, u8, SelectedOperand, bool, bool)> = None;
-                        for p in (0..k).rev() {
-                            if deleted[p] {
+                        for prior_index in (0..instruction_index).rev() {
+                            if deleted[prior_index] {
                                 continue;
                             }
-                            let inst = &block.instructions[p];
+                            let inst = &block.instructions[prior_index];
                             if inst.operands.len() == 2
                                 && inst.operands[1].access == RegisterOperandAccess::Def
                                 && inst.operands[1].virtual_register == sh_reg
@@ -358,8 +387,13 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                                 {
                                     let sh_has_work = !inst.provenance.work.is_empty();
                                     let sh_has_obl = inst.provenance.has_any_obligations();
-                                    found =
-                                        Some((p, shift, inst.operands[0], sh_has_work, sh_has_obl));
+                                    found = Some((
+                                        prior_index,
+                                        shift,
+                                        inst.operands[0],
+                                        sh_has_work,
+                                        sh_has_obl,
+                                    ));
                                 }
                                 break;
                             }
@@ -367,25 +401,27 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                         if let Some((sh_pos, shift, src_op, sh_has_work, sh_has_obl)) = found {
                             let sh_has_work_or_obl = sh_has_work || sh_has_obl;
                             let settlement_blocked = has_settlements
-                                && settlement_positions.iter().any(|&(blk, idx)| {
+                                && settlement_positions.iter().any(|&(blk, settlement_index)| {
                                     blk == block.id
-                                        && (idx == sh_pos
-                                            || (sh_has_work_or_obl && idx > sh_pos && idx <= k))
+                                        && (settlement_index == sh_pos
+                                            || (sh_has_work_or_obl
+                                                && settlement_index > sh_pos
+                                                && settlement_index <= instruction_index))
                                 });
                             if !settlement_blocked {
                                 let src_reg = src_op.virtual_register;
                                 let mut blocked = false;
-                                for m in (sh_pos + 1)..k {
-                                    if deleted[m] {
+                                for between_index in (sh_pos + 1)..instruction_index {
+                                    if deleted[between_index] {
                                         continue;
                                     }
-                                    let mid = &block.instructions[m];
-                                    if mid.operands.iter().any(|op| {
+                                    let mid = &block.instructions[between_index];
+                                    if mid.operands.iter().any(|operand| {
                                         matches!(
-                                            op.access,
+                                            operand.access,
                                             RegisterOperandAccess::Def
                                                 | RegisterOperandAccess::UseDef
-                                        ) && op.virtual_register == src_reg
+                                        ) && operand.virtual_register == src_reg
                                     }) {
                                         blocked = true;
                                         break;
@@ -401,7 +437,8 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                                     }
                                 }
                                 if !blocked {
-                                    let mut merged_prov = block.instructions[k].provenance.clone();
+                                    let mut merged_prov =
+                                        block.instructions[instruction_index].provenance.clone();
                                     merge_provenance_into(
                                         &mut merged_prov,
                                         block.instructions[sh_pos].provenance.clone(),
@@ -410,7 +447,7 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                                         let _ = std::mem::take(
                                             &mut block.instructions[sh_pos].provenance,
                                         );
-                                        let dst_inst = &mut block.instructions[k];
+                                        let dst_inst = &mut block.instructions[instruction_index];
                                         dst_inst.kind = SelectedInstructionKind::ExtractBitsU64 {
                                             shift,
                                             width,
@@ -441,7 +478,7 @@ pub(crate) fn fuse_shifted_alu_and_adds(
             }
 
             let (target_kind_spec, o0, o1) = {
-                let inst = &block.instructions[k];
+                let inst = &block.instructions[instruction_index];
                 let compare = is_aarch64 && inst.kind == SelectedInstructionKind::CompareI64;
                 if inst.operands.len() != if compare { 2 } else { 3 }
                     || !inst.implicit_uses.is_empty()
@@ -453,13 +490,14 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                     || inst
                         .operands
                         .get(2)
-                        .is_some_and(|op| op.access != RegisterOperandAccess::Def)
-                    || inst.operands.iter().any(|op| {
-                        op.fixed_view.is_some()
-                            || op.tied_to.is_some()
-                            || (op.access != RegisterOperandAccess::Def && op.early_clobber)
+                        .is_some_and(|operand| operand.access != RegisterOperandAccess::Def)
+                    || inst.operands.iter().any(|operand| {
+                        operand.fixed_view.is_some()
+                            || operand.tied_to.is_some()
+                            || (operand.access != RegisterOperandAccess::Def
+                                && operand.early_clobber)
                             || !is_gpr64
-                                .get(op.virtual_register.0 as usize)
+                                .get(operand.virtual_register.0 as usize)
                                 .copied()
                                 .unwrap_or(false)
                     })
@@ -512,11 +550,11 @@ pub(crate) fn fuse_shifted_alu_and_adds(
 
                 let mut found: Option<(usize, ShiftDirection, u8, SelectedOperand, bool, bool)> =
                     None;
-                for p in (0..k).rev() {
-                    if deleted[p] {
+                for prior_index in (0..instruction_index).rev() {
+                    if deleted[prior_index] {
                         continue;
                     }
-                    let inst = &block.instructions[p];
+                    let inst = &block.instructions[prior_index];
                     if inst.operands.len() == 2
                         && inst.operands[1].access == RegisterOperandAccess::Def
                         && inst.operands[1].virtual_register == sh_reg
@@ -550,7 +588,7 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                                 let sh_has_work = !inst.provenance.work.is_empty();
                                 let sh_has_obl = inst.provenance.has_any_obligations();
                                 found = Some((
-                                    p,
+                                    prior_index,
                                     dir,
                                     shift,
                                     inst.operands[0],
@@ -568,9 +606,12 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                 let sh_has_work_or_obl = sh_has_work || sh_has_obl;
 
                 if has_settlements
-                    && settlement_positions.iter().any(|&(blk, idx)| {
+                    && settlement_positions.iter().any(|&(blk, settlement_index)| {
                         blk == block.id
-                            && (idx == sh_pos || (sh_has_work_or_obl && idx > sh_pos && idx <= k))
+                            && (settlement_index == sh_pos
+                                || (sh_has_work_or_obl
+                                    && settlement_index > sh_pos
+                                    && settlement_index <= instruction_index))
                     })
                 {
                     continue;
@@ -578,16 +619,16 @@ pub(crate) fn fuse_shifted_alu_and_adds(
 
                 let src_reg = src_op.virtual_register;
                 let mut blocked = false;
-                for m in (sh_pos + 1)..k {
-                    if deleted[m] {
+                for between_index in (sh_pos + 1)..instruction_index {
+                    if deleted[between_index] {
                         continue;
                     }
-                    let mid = &block.instructions[m];
-                    if mid.operands.iter().any(|op| {
+                    let mid = &block.instructions[between_index];
+                    if mid.operands.iter().any(|operand| {
                         matches!(
-                            op.access,
+                            operand.access,
                             RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                        ) && op.virtual_register == src_reg
+                        ) && operand.virtual_register == src_reg
                     }) {
                         blocked = true;
                         break;
@@ -606,7 +647,7 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                     continue;
                 }
 
-                let mut merged_prov = block.instructions[k].provenance.clone();
+                let mut merged_prov = block.instructions[instruction_index].provenance.clone();
                 merge_provenance_into(
                     &mut merged_prov,
                     block.instructions[sh_pos].provenance.clone(),
@@ -616,7 +657,7 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                 }
 
                 let _ = std::mem::take(&mut block.instructions[sh_pos].provenance);
-                let dst_inst = &mut block.instructions[k];
+                let dst_inst = &mut block.instructions[instruction_index];
                 if dst_inst.kind == SelectedInstructionKind::CompareI64 {
                     dst_inst.kind = SelectedInstructionKind::CompareShiftedI64 {
                         shift_kind: dir,
@@ -628,8 +669,8 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                         None if dir == ShiftDirection::Left && shift != 0 => {
                             SelectedInstructionKind::AddShiftedLeftI64 { shift }
                         }
-                        op => SelectedInstructionKind::ShiftedAluI64 {
-                            op: op.unwrap_or(ShiftedAluOp::Add),
+                        shifted_operation => SelectedInstructionKind::ShiftedAluI64 {
+                            op: shifted_operation.unwrap_or(ShiftedAluOp::Add),
                             shift_kind: dir,
                             shift,
                         },
@@ -670,10 +711,10 @@ pub(crate) fn fuse_shifted_alu_and_adds(
                 prefix.push(kept);
                 settlement_remaps.push((block.id, prefix));
             }
-            let mut idx = 0usize;
+            let mut instruction_index = 0usize;
             block.instructions.retain(|_| {
-                let keep = !deleted[idx];
-                idx += 1;
+                let keep = !deleted[instruction_index];
+                instruction_index += 1;
                 keep
             });
         }

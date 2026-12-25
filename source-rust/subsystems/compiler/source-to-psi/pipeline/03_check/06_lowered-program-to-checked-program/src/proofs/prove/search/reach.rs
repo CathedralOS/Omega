@@ -227,8 +227,8 @@ impl Prover<'_> {
                 return None;
             };
             let mask = match raw {
-                semantic_vocabulary::IntegerValue::Unsigned(v) => v,
-                semantic_vocabulary::IntegerValue::Signed(v) if v >= 0 => v as u128,
+                semantic_vocabulary::IntegerValue::Unsigned(unsigned) => unsigned,
+                semantic_vocabulary::IntegerValue::Signed(signed) if signed >= 0 => signed as u128,
                 semantic_vocabulary::IntegerValue::Signed(_) => return None,
             };
             (mask.wrapping_add(1) & mask == 0).then_some(mask)
@@ -348,11 +348,11 @@ impl Prover<'_> {
             }
             // The interval already accounts for direct literal bounds on the dividend.
             let is_literal_bound_on_input = match prop {
-                Proposition::LessOrEqual(a, b) | Proposition::LessThan(a, b) => {
-                    (matches!(a, ScalarTerm::Value { id, .. } if id == input)
-                        && matches!(b, semantic_vocabulary::scalar_integer_literal!()))
-                        || (matches!(b, ScalarTerm::Value { id, .. } if id == input)
-                            && matches!(a, semantic_vocabulary::scalar_integer_literal!()))
+                Proposition::LessOrEqual(left, right) | Proposition::LessThan(left, right) => {
+                    (matches!(left, ScalarTerm::Value { id, .. } if id == input)
+                        && matches!(right, semantic_vocabulary::scalar_integer_literal!()))
+                        || (matches!(right, ScalarTerm::Value { id, .. } if id == input)
+                            && matches!(left, semantic_vocabulary::scalar_integer_literal!()))
                 }
                 Proposition::Truth
                 | Proposition::Falsehood
@@ -387,12 +387,12 @@ impl Prover<'_> {
             prop.visit_scalar_terms(|term| {
                 if let ScalarTerm::ExactIntegerRemainder {
                     scalar_type: ty,
-                    left: l,
-                    right: r,
+                    left: dividend,
+                    right: divisor,
                 } = term
                     && ty == scalar_type
-                    && matches!(l.as_ref(), ScalarTerm::Value { id, .. } if id == input)
-                    && r == right
+                    && matches!(dividend.as_ref(), ScalarTerm::Value { id, .. } if id == input)
+                    && divisor == right
                 {
                     rem_uses += 1;
                 }

@@ -19,8 +19,18 @@ pub(crate) fn filter() -> &'static [libc::sock_filter] {
     #[cfg(target_arch = "aarch64")]
     const AUDIT_ARCH: u32 = 0xc000_00b7;
 
-    const fn op(code: u16, jt: u8, jf: u8, k: u32) -> libc::sock_filter {
-        libc::sock_filter { code, jt, jf, k }
+    const fn filter_instruction(
+        code: u16,
+        jump_true: u8,
+        jump_false: u8,
+        value: u32,
+    ) -> libc::sock_filter {
+        libc::sock_filter {
+            code,
+            jt: jump_true,
+            jf: jump_false,
+            k: value,
+        }
     }
     // Check `seccomp_data.arch` first and kill on mismatch so a guest cannot
     // invoke compat/x32 syscall numbers that alias allowed native numbers.
@@ -29,15 +39,15 @@ pub(crate) fn filter() -> &'static [libc::sock_filter] {
     macro_rules! profile {
         ($($number:ident),+ $(,)?) => {
             [
-                op(LOAD_WORD, 0, 0, 4), // seccomp_data.arch
-                op(EQUAL, 1, 0, AUDIT_ARCH),
-                op(RETURN, 0, 0, libc::SECCOMP_RET_KILL_PROCESS),
-                op(LOAD_WORD, 0, 0, 0), // seccomp_data.nr
+                filter_instruction(LOAD_WORD, 0, 0, 4), // seccomp_data.arch
+                filter_instruction(EQUAL, 1, 0, AUDIT_ARCH),
+                filter_instruction(RETURN, 0, 0, libc::SECCOMP_RET_KILL_PROCESS),
+                filter_instruction(LOAD_WORD, 0, 0, 0), // seccomp_data.nr
                 $(
-                    op(EQUAL, 0, 1, libc::$number as u32),
-                    op(RETURN, 0, 0, libc::SECCOMP_RET_ALLOW),
+                    filter_instruction(EQUAL, 0, 1, libc::$number as u32),
+                    filter_instruction(RETURN, 0, 0, libc::SECCOMP_RET_ALLOW),
                 )+
-                op(RETURN, 0, 0, libc::SECCOMP_RET_ERRNO | libc::ENOSYS as u32),
+                filter_instruction(RETURN, 0, 0, libc::SECCOMP_RET_ERRNO | libc::ENOSYS as u32),
             ]
         };
     }

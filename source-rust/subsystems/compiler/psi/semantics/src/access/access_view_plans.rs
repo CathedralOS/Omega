@@ -193,7 +193,7 @@ fn find_carrier_plan_index(
     carriers[1..last_index]
         .binary_search_by_key(&target, |(carrier, _)| *carrier)
         .ok()
-        .map(|pos| carriers[1 + pos].1)
+        .map(|offset| carriers[1 + offset].1)
 }
 
 fn contains_access_view_input(
@@ -722,7 +722,7 @@ pub fn validate_access_view_plans(module: &TerminalModule) -> Result<(), AccessV
         .access_view_plans
         .iter()
         .enumerate()
-        .map(|(idx, plan)| (plan.carrier, idx))
+        .map(|(plan_index, plan)| (plan.carrier, plan_index))
         .collect::<Vec<_>>();
     if carriers.len() > 1 && !carriers.is_sorted_by_key(|(carrier, _)| *carrier) {
         carriers.sort_unstable_by_key(|(carrier, _)| *carrier);

@@ -190,7 +190,7 @@ impl Selector<'_> {
                     let (stride, elem_ty) = self.resolve_array_stride_and_element(ty)?;
                     let byte_offset = index
                         .checked_mul(u64::from(stride))
-                        .and_then(|v| i64::try_from(v).ok())
+                        .and_then(|value| i64::try_from(value).ok())
                         .ok_or("RISC-V fixed index byte offset overflow")?;
                     if let Some(sum) = pending_offset.checked_add(byte_offset) {
                         pending_offset = sum;
@@ -239,7 +239,7 @@ impl Selector<'_> {
                     let (stride, _) = self.resolve_array_stride_and_element(ty)?;
                     let byte_offset = start
                         .checked_mul(u64::from(stride))
-                        .and_then(|v| i64::try_from(v).ok())
+                        .and_then(|value| i64::try_from(value).ok())
                         .ok_or("RISC-V fixed range byte offset overflow")?;
                     if let Some(sum) = pending_offset.checked_add(byte_offset) {
                         pending_offset = sum;
@@ -349,13 +349,13 @@ impl Selector<'_> {
         }
         let decl = resolver
             .declaration(ty)
-            .map_err(|err| format!("unknown RISC-V array type: {err:?}"))?;
+            .map_err(|error| format!("unknown RISC-V array type: {error:?}"))?;
         match &decl.shape {
             StructuralTypeShape::FixedArray { element, .. }
             | StructuralTypeShape::ElementView { element, .. } => {
                 let elem_shape = resolver
                     .shape(*element)
-                    .map_err(|err| format!("unknown RISC-V element shape: {err:?}"))?;
+                    .map_err(|error| format!("unknown RISC-V element shape: {error:?}"))?;
                 let align = u32::from(elem_shape.alignment.max(1));
                 let stride = elem_shape.byte_size.div_ceil(align) * align;
                 Ok((stride, Some(*element)))
@@ -382,7 +382,7 @@ impl Selector<'_> {
         case: Option<semantic_vocabulary::StructuralCaseId>,
         identity: TerminalIdentityIndex,
     ) -> Result<(u32, Option<StructuralTypeId>), String> {
-        self.resolve_field_matching(ty, case, |f| f.identity == identity)
+        self.resolve_field_matching(ty, case, |field| field.identity == identity)
     }
 
     fn resolve_field_offset_and_type(
@@ -391,7 +391,7 @@ impl Selector<'_> {
         case: Option<semantic_vocabulary::StructuralCaseId>,
         field: StructuralFieldId,
     ) -> Result<(u32, Option<StructuralTypeId>), String> {
-        self.resolve_field_matching(ty, case, |f| f.id == field)
+        self.resolve_field_matching(ty, case, |member| member.id == field)
     }
 
     fn resolve_field_matching(
@@ -406,9 +406,9 @@ impl Selector<'_> {
             .ok_or("missing structural layout resolver for field")?;
         let decl = resolver
             .declaration(ty)
-            .map_err(|err| format!("unknown RISC-V structural type: {err:?}"))?;
+            .map_err(|error| format!("unknown RISC-V structural type: {error:?}"))?;
         let field_structural_type =
-            |f: &terminal_psi::StructuralFieldDeclaration| match f.field_type {
+            |field: &terminal_psi::StructuralFieldDeclaration| match field.field_type {
                 StructuralFieldType::Structural(id) => Some(id),
                 StructuralFieldType::Scalar(_)
                 | StructuralFieldType::Atomic(_)
@@ -423,42 +423,42 @@ impl Selector<'_> {
         if let Some(case_id) = case {
             let sum = resolver
                 .sum_layout(ty)
-                .map_err(|err| format!("unknown RISC-V sum layout: {err:?}"))?;
+                .map_err(|error| format!("unknown RISC-V sum layout: {error:?}"))?;
             let (common_decls, case_decls) = decl
                 .shape
                 .sum_members()
                 .ok_or("expected sum shape for case field")?;
-            if let Some(pos) = common_decls
+            if let Some(position) = common_decls
                 .iter()
-                .filter(|f| !f.relevance.is_erased())
+                .filter(|field| !field.relevance.is_erased())
                 .position(&matches_field)
             {
                 let f_decl = common_decls
                     .iter()
-                    .filter(|f| !f.relevance.is_erased())
-                    .nth(pos)
+                    .filter(|field| !field.relevance.is_erased())
+                    .nth(position)
                     .unwrap();
                 return Ok((
-                    sum.common_fields[pos].byte_offset,
+                    sum.common_fields[position].byte_offset,
                     field_structural_type(f_decl),
                 ));
             }
             let case_ordinal = case_decls
                 .iter()
-                .position(|c| c.id == case_id)
+                .position(|case| case.id == case_id)
                 .ok_or("missing RISC-V sum case declaration")?;
             let case_decl = &case_decls[case_ordinal];
             let case_layout = &sum.cases[case_ordinal];
             let field_ordinal = case_decl
                 .fields
                 .iter()
-                .filter(|f| !f.relevance.is_erased())
+                .filter(|field| !field.relevance.is_erased())
                 .position(&matches_field)
                 .ok_or("missing RISC-V sum case field")?;
             let f_decl = case_decl
                 .fields
                 .iter()
-                .filter(|f| !f.relevance.is_erased())
+                .filter(|field| !field.relevance.is_erased())
                 .nth(field_ordinal)
                 .unwrap();
             return Ok((
@@ -470,19 +470,19 @@ impl Selector<'_> {
         if let Some((common_decls, _)) = decl.shape.sum_members() {
             let sum = resolver
                 .sum_layout(ty)
-                .map_err(|err| format!("unknown RISC-V sum layout: {err:?}"))?;
-            let pos = common_decls
+                .map_err(|error| format!("unknown RISC-V sum layout: {error:?}"))?;
+            let position = common_decls
                 .iter()
-                .filter(|f| !f.relevance.is_erased())
+                .filter(|field| !field.relevance.is_erased())
                 .position(&matches_field)
                 .ok_or("missing RISC-V common sum field")?;
             let f_decl = common_decls
                 .iter()
-                .filter(|f| !f.relevance.is_erased())
-                .nth(pos)
+                .filter(|field| !field.relevance.is_erased())
+                .nth(position)
                 .unwrap();
             return Ok((
-                sum.common_fields[pos].byte_offset,
+                sum.common_fields[position].byte_offset,
                 field_structural_type(f_decl),
             ));
         }
@@ -496,7 +496,7 @@ impl Selector<'_> {
             }
             let placement = resolver
                 .field_placement(f_decl, ty, conventional_offset)
-                .map_err(|err| format!("unknown RISC-V field placement: {err:?}"))?;
+                .map_err(|error| format!("unknown RISC-V field placement: {error:?}"))?;
             let align = u32::from(placement.shape.alignment.max(1));
             let aligned_offset = conventional_offset.div_ceil(align) * align;
             let next_conventional = aligned_offset
@@ -593,40 +593,76 @@ impl Selector<'_> {
         }
     }
 
-    fn copy_tail_bytes(&mut self, dst: Register, src: Register, mut offset: i64, total: i64) {
+    fn copy_tail_bytes(
+        &mut self,
+        destination: Register,
+        source: Register,
+        mut offset: i64,
+        total: i64,
+    ) {
         if offset + 4 <= total {
-            self.unary(Operation::Load(Access::Word, offset), THIRD, src);
-            self.emit(Operation::Store(Access::Word, offset), NONE, dst, THIRD);
+            self.unary(Operation::Load(Access::Word, offset), THIRD, source);
+            self.emit(
+                Operation::Store(Access::Word, offset),
+                NONE,
+                destination,
+                THIRD,
+            );
             offset += 4;
         }
         if offset + 2 <= total {
-            self.unary(Operation::Load(Access::Half, offset), THIRD, src);
-            self.emit(Operation::Store(Access::Half, offset), NONE, dst, THIRD);
+            self.unary(Operation::Load(Access::Half, offset), THIRD, source);
+            self.emit(
+                Operation::Store(Access::Half, offset),
+                NONE,
+                destination,
+                THIRD,
+            );
             offset += 2;
         }
         if offset < total {
-            self.unary(Operation::Load(Access::Byte, offset), THIRD, src);
-            self.emit(Operation::Store(Access::Byte, offset), NONE, dst, THIRD);
+            self.unary(Operation::Load(Access::Byte, offset), THIRD, source);
+            self.emit(
+                Operation::Store(Access::Byte, offset),
+                NONE,
+                destination,
+                THIRD,
+            );
         }
     }
 
-    fn zero_tail_bytes(&mut self, dst: Register, mut offset: i64, total: i64) {
+    fn zero_tail_bytes(&mut self, destination: Register, mut offset: i64, total: i64) {
         if offset + 4 <= total {
-            self.emit(Operation::Store(Access::Word, offset), NONE, dst, NONE);
+            self.emit(
+                Operation::Store(Access::Word, offset),
+                NONE,
+                destination,
+                NONE,
+            );
             offset += 4;
         }
         if offset + 2 <= total {
-            self.emit(Operation::Store(Access::Half, offset), NONE, dst, NONE);
+            self.emit(
+                Operation::Store(Access::Half, offset),
+                NONE,
+                destination,
+                NONE,
+            );
             offset += 2;
         }
         if offset < total {
-            self.emit(Operation::Store(Access::Byte, offset), NONE, dst, NONE);
+            self.emit(
+                Operation::Store(Access::Byte, offset),
+                NONE,
+                destination,
+                NONE,
+            );
         }
     }
 
-    /// Copy `byte_size` bytes from `*src` to `*dst`. Preserves `dst` and `src` if they are
+    /// Copy `byte_size` bytes from `*source` to `*destination`. Preserves `destination` and `source` if they are
     /// not `THIRD` / `AUX` / `AUX2`.
-    pub(super) fn copy_bytes(&mut self, dst: Register, src: Register, byte_size: u32) {
+    pub(super) fn copy_bytes(&mut self, destination: Register, source: Register, byte_size: u32) {
         if byte_size == 0 {
             return;
         }
@@ -634,19 +670,24 @@ impl Selector<'_> {
             let mut offset = 0i64;
             let total = i64::from(byte_size);
             while offset + 8 <= total {
-                self.unary(Operation::Load(Access::Double, offset), THIRD, src);
-                self.emit(Operation::Store(Access::Double, offset), NONE, dst, THIRD);
+                self.unary(Operation::Load(Access::Double, offset), THIRD, source);
+                self.emit(
+                    Operation::Store(Access::Double, offset),
+                    NONE,
+                    destination,
+                    THIRD,
+                );
                 offset += 8;
             }
-            self.copy_tail_bytes(dst, src, offset, total);
+            self.copy_tail_bytes(destination, source, offset, total);
             return;
         }
         // Bottom-tested word loop for bulk 8-byte chunks (`byte_size > 64` guarantees
         // `word_bytes >= 64 > 0`) + inline power-of-two tail copy.
         let word_bytes = i64::from(byte_size & !7);
         let tail_bytes = i64::from(byte_size & 7);
-        self.copy(AUX, src);
-        self.copy(AUX2, dst);
+        self.copy(AUX, source);
+        self.copy(AUX2, destination);
         self.constant(THIRD, word_bytes);
         let loop_head = self.label();
         self.simple(Operation::Label(loop_head));
@@ -666,7 +707,7 @@ impl Selector<'_> {
         }
     }
 
-    pub(super) fn zero_bytes(&mut self, dst: Register, byte_size: u32) {
+    pub(super) fn zero_bytes(&mut self, destination: Register, byte_size: u32) {
         if byte_size == 0 {
             return;
         }
@@ -674,16 +715,21 @@ impl Selector<'_> {
             let mut offset = 0i64;
             let total = i64::from(byte_size);
             while offset + 8 <= total {
-                self.emit(Operation::Store(Access::Double, offset), NONE, dst, NONE);
+                self.emit(
+                    Operation::Store(Access::Double, offset),
+                    NONE,
+                    destination,
+                    NONE,
+                );
                 offset += 8;
             }
-            self.zero_tail_bytes(dst, offset, total);
+            self.zero_tail_bytes(destination, offset, total);
             return;
         }
         // Bottom-tested word loop (`byte_size > 64` guarantees `word_bytes >= 64 > 0`).
         let word_bytes = i64::from(byte_size & !7);
         let tail_bytes = i64::from(byte_size & 7);
-        self.copy(AUX2, dst);
+        self.copy(AUX2, destination);
         self.constant(THIRD, word_bytes);
         let loop_head = self.label();
         self.simple(Operation::Label(loop_head));
@@ -890,17 +936,15 @@ impl Selector<'_> {
             | Kind::EstablishTrivialAffineLocal { .. }
             | Kind::ReleaseReference { .. } => Ok(true),
 
-            Kind::EstablishZeroedStructural { result: res, shape } => {
-                let slot = self.local(res.place)?;
+            Kind::EstablishZeroedStructural { result, shape } => {
+                let slot = self.local(result.place)?;
                 self.unary(Operation::AddressLocal(slot), SECOND, NONE);
                 self.zero_bytes(SECOND, shape.byte_size);
                 Ok(true)
             }
 
-            Kind::EstablishPrimitiveLocal {
-                result: res, value, ..
-            } => {
-                let slot = self.local(res.place)?;
+            Kind::EstablishPrimitiveLocal { result, value, .. } => {
+                let slot = self.local(result.place)?;
                 let ty = ClosedScalarType::try_from(value.scalar_type)
                     .map_err(|_| "open scalar type in EstablishPrimitiveLocal")?;
                 self.unary(Operation::AddressLocal(slot), SECOND, NONE);
@@ -971,14 +1015,14 @@ impl Selector<'_> {
                     .ok_or("missing structural resolver for EstablishCase")?;
                 let decl = resolver
                     .declaration(res.structural_type)
-                    .map_err(|err| format!("unknown RISC-V EstablishCase type: {err:?}"))?;
+                    .map_err(|error| format!("unknown RISC-V EstablishCase type: {error:?}"))?;
                 let (_, case_decls) = decl
                     .shape
                     .sum_members()
                     .ok_or("expected sum shape in EstablishCase")?;
                 let case_ordinal = case_decls
                     .iter()
-                    .position(|c| c.id == *result_case)
+                    .position(|case| case.id == *result_case)
                     .ok_or("missing RISC-V EstablishCase ordinal")?;
                 let tag_value = layout
                     .case_tag_values
@@ -1174,7 +1218,7 @@ impl Selector<'_> {
                     self.resolve_array_stride_and_element(res.structural_type)?;
                 let elem_size = elem_ty
                     .and_then(|ty| self.resolver.as_ref()?.shape(ty).ok())
-                    .map(|s| s.byte_size)
+                    .map(|shape| shape.byte_size)
                     .unwrap_or(stride);
                 self.unary(Operation::AddressLocal(dst_slot), Fixed(A0), NONE);
                 self.zero_bytes(Fixed(A0), shape.byte_size);
@@ -1374,7 +1418,7 @@ impl Selector<'_> {
                 let (ptr_reg, len_reg) = match region {
                     ElementViewRegion::WholeCollection => {
                         let length = src_ty
-                            .and_then(|t| self.resolver.as_ref()?.declaration(t).ok())
+                            .and_then(|type_id| self.resolver.as_ref()?.declaration(type_id).ok())
                             .and_then(|decl| match &decl.shape {
                                 StructuralTypeShape::FixedArray {
                                     length: terminal_psi::ArrayExtent::Literal(n),
@@ -1516,8 +1560,8 @@ impl Selector<'_> {
                     StorageLocationQuery::Alignment => {
                         let ty = self.address_of_path(*source, path, indices, SECOND)?;
                         let align = ty
-                            .and_then(|t| self.resolver.as_ref()?.shape(t).ok())
-                            .map(|s| i64::from(s.alignment))
+                            .and_then(|type_id| self.resolver.as_ref()?.shape(type_id).ok())
+                            .map(|shape| i64::from(shape.alignment))
                             .unwrap_or(1);
                         self.constant(Value(result.value), align);
                     }
@@ -1685,7 +1729,7 @@ impl Selector<'_> {
     ) -> Result<(), String> {
         let ty = self.address_of_path(place, path, indices, destination)?;
         let is_bounded_owned = ty
-            .and_then(|t| self.resolver.as_ref()?.declaration(t).ok())
+            .and_then(|type_id| self.resolver.as_ref()?.declaration(type_id).ok())
             .is_some_and(|decl| {
                 matches!(
                     decl.shape,
@@ -1728,7 +1772,7 @@ impl Selector<'_> {
                     );
                 }
                 let is_bounded_owned = field_ty
-                    .and_then(|t| self.resolver.as_ref()?.declaration(t).ok())
+                    .and_then(|type_id| self.resolver.as_ref()?.declaration(type_id).ok())
                     .is_some_and(|decl| {
                         matches!(
                             decl.shape,
@@ -1750,7 +1794,7 @@ impl Selector<'_> {
     fn byte_sequence_predicate(
         &mut self,
         destination: Register,
-        ptr: Register,
+        pointer: Register,
         len: Register,
         predicate: ByteSequencePredicate,
     ) -> Result<(), String> {
@@ -1774,7 +1818,7 @@ impl Selector<'_> {
                 let done = self.label();
                 self.simple(Operation::Label(loop_head));
                 self.emit(Operation::Branch(Condition::Equal, ok), NONE, THIRD, NONE);
-                self.unary(Operation::Load(Access::Byte, 0), TEMP, ptr);
+                self.unary(Operation::Load(Access::Byte, 0), TEMP, pointer);
                 if predicate == ByteSequencePredicate::NoNul {
                     self.emit(Operation::Branch(Condition::Equal, fail), NONE, TEMP, NONE);
                 } else {
@@ -1785,7 +1829,7 @@ impl Selector<'_> {
                         SECOND,
                     );
                 }
-                self.unary(Operation::AddImmediate(1), ptr, ptr);
+                self.unary(Operation::AddImmediate(1), pointer, pointer);
                 self.unary(Operation::AddImmediate(-1), THIRD, THIRD);
                 self.simple(Operation::Jump(loop_head));
                 self.simple(Operation::Label(ok));
@@ -1850,13 +1894,13 @@ mod tests {
             data: &mut data,
             label_count: 0,
         };
-        let idx = Value(ValueId::new(1).unwrap());
-        selector.add_scaled_index(SECOND, idx, 1);
+        let index = Value(ValueId::new(1).unwrap());
+        selector.add_scaled_index(SECOND, index, 1);
         assert_eq!(selector.code.len(), 1);
         assert_eq!(selector.code[0].operation, Operation::Binary(Alu::Add));
 
         selector.code.clear();
-        selector.add_scaled_index(SECOND, idx, 8);
+        selector.add_scaled_index(SECOND, index, 8);
         assert_eq!(selector.code.len(), 2);
         assert_eq!(selector.code[0].operation, Operation::ShiftLeft(3));
         assert_eq!(selector.code[1].operation, Operation::Binary(Alu::Add));
@@ -1874,7 +1918,7 @@ mod tests {
             !selector
                 .code
                 .iter()
-                .any(|i| matches!(i.operation, Operation::Jump(_)))
+                .any(|inst| matches!(inst.operation, Operation::Jump(_)))
         );
         assert!(matches!(
             selector.code[6].operation,

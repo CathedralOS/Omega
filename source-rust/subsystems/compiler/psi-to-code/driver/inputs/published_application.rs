@@ -408,10 +408,9 @@ fn close_program_demand(
                 {
                     let chosen = &chosen_schema.surface;
                     if !candidates.is_empty()
-                        && chosen
-                            .methods
-                            .iter()
-                            .any(|m| matches_req(chosen.identity_text(m.requirement_identity)))
+                        && chosen.methods.iter().any(|method| {
+                            matches_req(chosen.identity_text(method.requirement_identity))
+                        })
                     {
                         requested_boundaries.extend(candidates.iter().filter_map(|candidate| {
                             (candidate.provider_identity == choice.provider_identity
@@ -707,13 +706,13 @@ impl OrderedUniqueMachines {
 
     fn insert_slot(slots: &mut [Option<u64>], raw: u64) -> bool {
         let mask = slots.len() - 1;
-        let mut idx = mix_machine_id(raw) & mask;
+        let mut slot_index = mix_machine_id(raw) & mask;
         loop {
-            match slots[idx] {
+            match slots[slot_index] {
                 Some(existing) if existing == raw => return false,
-                Some(_) => idx = (idx + 1) & mask,
+                Some(_) => slot_index = (slot_index + 1) & mask,
                 None => {
-                    slots[idx] = Some(raw);
+                    slots[slot_index] = Some(raw);
                     return true;
                 }
             }

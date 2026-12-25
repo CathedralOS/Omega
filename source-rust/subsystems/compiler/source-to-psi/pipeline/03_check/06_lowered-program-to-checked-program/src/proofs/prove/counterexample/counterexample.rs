@@ -318,11 +318,11 @@ impl EquationRuleGraph {
             for &rule_index in &self.watcher_rules
                 [self.watcher_offsets[input_slot]..self.watcher_offsets[input_slot + 1]]
             {
-                let rem = remaining[rule_index];
-                if rem == 0 || rem == usize::MAX {
+                let unmet = remaining[rule_index];
+                if unmet == 0 || unmet == usize::MAX {
                     continue;
                 }
-                let next_rem = rem - 1;
+                let next_rem = unmet - 1;
                 remaining[rule_index] = next_rem;
                 if next_rem == 0 {
                     let rule = &self.rules[rule_index];
@@ -436,8 +436,8 @@ impl Prover<'_> {
                         if let ScalarTerm::Value { id: other_id, .. } = other {
                             if self.definition_rhs(*other_id).is_some_and(|rhs| {
                                 let mut mentions = false;
-                                rhs.visit_value_ids(|v| {
-                                    if v == *id {
+                                rhs.visit_value_ids(|value_id| {
+                                    if value_id == *id {
                                         mentions = true;
                                         return false;
                                     }
@@ -621,7 +621,7 @@ impl Prover<'_> {
                             &prep,
                             false,
                             &seeds,
-                            |idx| if idx == flip { flip_choice } else { 0 },
+                            |choice_index| if choice_index == flip { flip_choice } else { 0 },
                             &[],
                             falsifies,
                         )
@@ -792,9 +792,10 @@ impl Prover<'_> {
             .iter()
             .chain(self.axioms)
             .chain([goal])
-            .all(|p| {
+            .all(|proposition| {
                 let mut grounded = true;
-                p.visit_value_ids(|id| grounded &= is_determined(&determined, id)) && grounded
+                proposition.visit_value_ids(|id| grounded &= is_determined(&determined, id))
+                    && grounded
             })
         {
             return false;
@@ -902,8 +903,8 @@ impl Prover<'_> {
             return false;
         }
         let mut mentioned = self.definitions.like(false);
-        for p in self.assumptions.iter().chain(self.axioms).chain([goal]) {
-            p.visit_value_ids(|id| {
+        for proposition in self.assumptions.iter().chain(self.axioms).chain([goal]) {
+            proposition.visit_value_ids(|id| {
                 if let Some(slot) = mentioned.get_mut(id) {
                     *slot = true;
                 }
@@ -954,9 +955,10 @@ impl Prover<'_> {
                 .iter()
                 .chain(self.axioms)
                 .chain([goal])
-                .all(|p| {
+                .all(|proposition| {
                     let mut grounded = true;
-                    p.visit_value_ids(|id| grounded &= is_determined(&determined, id)) && grounded
+                    proposition.visit_value_ids(|id| grounded &= is_determined(&determined, id))
+                        && grounded
                 })
             {
                 continue;
@@ -1045,7 +1047,7 @@ impl Prover<'_> {
         let observe = |assigned: &AssignedScalarLookup<'_, '_>| {
             guided::ScalarLookup::get_owned(assigned, id)?
                 .integer_value()
-                .map(|(_, n)| n)
+                .map(|(_, number)| number)
         };
         // A low value for the subject can require high values for its peers.
         let mut models = [false, true].map(|upper| {
@@ -1084,10 +1086,11 @@ impl Prover<'_> {
         });
 
         if let Some(&first) = candidates.first()
-            && !models[0].is_some_and(|v| integer.compare(first, v) != Some(Ordering::Less))
+            && !models[0].is_some_and(|bound| integer.compare(first, bound) != Some(Ordering::Less))
         {
             for &candidate in candidates.iter().take(1) {
-                if models[0].is_some_and(|v| integer.compare(candidate, v) != Some(Ordering::Less))
+                if models[0]
+                    .is_some_and(|bound| integer.compare(candidate, bound) != Some(Ordering::Less))
                 {
                     break;
                 }
@@ -1115,13 +1118,14 @@ impl Prover<'_> {
                         )
                     });
                 if let Some(found) = hit {
-                    if !models[0].is_some_and(|v| integer.compare(found, v) != Some(Ordering::Less))
+                    if !models[0]
+                        .is_some_and(|bound| integer.compare(found, bound) != Some(Ordering::Less))
                     {
                         models[0] = Some(found);
                     }
-                    if !models[1]
-                        .is_some_and(|v| integer.compare(found, v) != Some(Ordering::Greater))
-                    {
+                    if !models[1].is_some_and(|bound| {
+                        integer.compare(found, bound) != Some(Ordering::Greater)
+                    }) {
                         models[1] = Some(found);
                     }
                     break;
@@ -1129,12 +1133,13 @@ impl Prover<'_> {
             }
         }
         if let Some(&last) = candidates.last()
-            && !models[1].is_some_and(|v| integer.compare(last, v) != Some(Ordering::Greater))
+            && !models[1]
+                .is_some_and(|bound| integer.compare(last, bound) != Some(Ordering::Greater))
         {
             for &candidate in candidates.iter().rev().take(1) {
-                if models[1]
-                    .is_some_and(|v| integer.compare(candidate, v) != Some(Ordering::Greater))
-                {
+                if models[1].is_some_and(|bound| {
+                    integer.compare(candidate, bound) != Some(Ordering::Greater)
+                }) {
                     break;
                 }
                 let Ok(literal) = ScalarTerm::integer(integer, candidate) else {
@@ -1161,12 +1166,13 @@ impl Prover<'_> {
                         )
                     });
                 if let Some(found) = hit {
-                    if !models[1]
-                        .is_some_and(|v| integer.compare(found, v) != Some(Ordering::Greater))
-                    {
+                    if !models[1].is_some_and(|bound| {
+                        integer.compare(found, bound) != Some(Ordering::Greater)
+                    }) {
                         models[1] = Some(found);
                     }
-                    if !models[0].is_some_and(|v| integer.compare(found, v) != Some(Ordering::Less))
+                    if !models[0]
+                        .is_some_and(|bound| integer.compare(found, bound) != Some(Ordering::Less))
                     {
                         models[0] = Some(found);
                     }
@@ -1277,7 +1283,9 @@ impl Prover<'_> {
         self.assumptions
             .iter()
             .chain(self.axioms)
-            .all(|p| guided::eval_scalar_prop_fast(p, &fast_lookup) == Some(true))
+            .all(|proposition| {
+                guided::eval_scalar_prop_fast(proposition, &fast_lookup) == Some(true)
+            })
             .then_some(observation)
     }
 

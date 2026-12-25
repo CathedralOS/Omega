@@ -24,26 +24,26 @@ impl EncodedInsn16 {
         }
     }
 
-    pub(super) fn from_slice(src: &[u8]) -> Self {
-        debug_assert!(src.len() <= 16);
+    pub(super) fn from_slice(source: &[u8]) -> Self {
+        debug_assert!(source.len() <= 16);
         let mut out = Self::empty();
-        out.bytes[..src.len()].copy_from_slice(src);
-        out.len = src.len() as u8;
+        out.bytes[..source.len()].copy_from_slice(source);
+        out.len = source.len() as u8;
         out
     }
 
     pub(super) fn push(&mut self, byte: u8) {
-        let idx = usize::from(self.len);
-        debug_assert!(idx < 16);
-        self.bytes[idx] = byte;
+        let index = usize::from(self.len);
+        debug_assert!(index < 16);
+        self.bytes[index] = byte;
         self.len += 1;
     }
 
-    pub(super) fn extend_from_slice(&mut self, src: &[u8]) {
+    pub(super) fn extend_from_slice(&mut self, source: &[u8]) {
         let start = usize::from(self.len);
-        let end = start + src.len();
+        let end = start + source.len();
         debug_assert!(end <= 16);
-        self.bytes[start..end].copy_from_slice(src);
+        self.bytes[start..end].copy_from_slice(source);
         self.len = end as u8;
     }
 
@@ -55,9 +55,9 @@ impl EncodedInsn16 {
         &self.bytes[..usize::from(self.len)]
     }
 
-    pub(super) fn write_into(&self, dst: &mut machine_code::InstructionBytes) {
-        dst.clear();
-        dst.extend_from_slice(self.as_slice());
+    pub(super) fn write_into(&self, destination: &mut machine_code::InstructionBytes) {
+        destination.clear();
+        destination.extend_from_slice(self.as_slice());
     }
 }
 
@@ -80,7 +80,7 @@ pub(super) fn next_non_empty(
     region[start..]
         .iter()
         .position(|row| !row.bytes.is_empty())
-        .map(|off| start + off)
+        .map(|offset| start + offset)
 }
 
 /// Forward-scanning cursor tracking the next instruction in `region` that
@@ -113,8 +113,8 @@ impl FlagsLivenessCursor {
             if row.bytes.is_empty() {
                 continue;
             }
-            let d = crate::post_alloc_opt::x86::decode::decode_liveness(&row.bytes);
-            if d.is_barrier {
+            let decoded = crate::post_alloc_opt::x86::decode::decode_liveness(&row.bytes);
+            if decoded.is_barrier {
                 if row.bytes.as_slice() == [0xc5, 0xf8, 0x77]
                     || decode_vex_simd_gpr_reads(&row.bytes).is_some()
                 {
@@ -124,12 +124,12 @@ impl FlagsLivenessCursor {
                 self.dead_before_event = false;
                 return false;
             }
-            if (d.reads & REG_FLAGS) != 0 {
+            if (decoded.reads & REG_FLAGS) != 0 {
                 self.next_event = start + offset;
                 self.dead_before_event = false;
                 return false;
             }
-            if (d.writes & REG_FLAGS) != 0 {
+            if (decoded.writes & REG_FLAGS) != 0 {
                 self.next_event = start + offset;
                 self.dead_before_event = true;
                 return true;
@@ -171,12 +171,12 @@ pub(super) fn match_pure_reg_cmp_or_test(bytes: &[u8]) -> Option<u16> {
     if bytes.len() < 2 || bytes[0] == 0x66 {
         return None;
     }
-    let mut idx = 0;
+    let mut index = 0;
     let mut rex = 0u8;
-    if (bytes[idx] & 0xf0) == 0x40 {
-        rex = bytes[idx];
-        idx += 1;
-        if idx >= bytes.len() {
+    if (bytes[index] & 0xf0) == 0x40 {
+        rex = bytes[index];
+        index += 1;
+        if index >= bytes.len() {
             return None;
         }
     }
@@ -186,31 +186,31 @@ pub(super) fn match_pure_reg_cmp_or_test(bytes: &[u8]) -> Option<u16> {
     if rex_x != 0 {
         return None;
     }
-    let op = bytes[idx];
-    idx += 1;
-    let modrm = *bytes.get(idx)?;
-    idx += 1;
+    let opcode = bytes[index];
+    index += 1;
+    let modrm = *bytes.get(index)?;
+    index += 1;
     if (modrm >> 6) != 3 {
         return None;
     }
     let reg_low = (modrm >> 3) & 7;
     let rm = (modrm & 7) | rex_b;
-    match op {
+    match opcode {
         // `cmp r, r` (`0x39`, `0x3b`) and `test r, r` (`0x85`)
-        0x39 | 0x3b | 0x85 if idx == bytes.len() => {
+        0x39 | 0x3b | 0x85 if index == bytes.len() => {
             let reg = reg_low | rex_r;
             Some((1u16 << reg) | (1u16 << rm))
         }
         // `cmp r, imm8` (`0x83 /7`)
-        0x83 if reg_low == 7 && rex_r == 0 && idx + 1 == bytes.len() => Some(1u16 << rm),
+        0x83 if reg_low == 7 && rex_r == 0 && index + 1 == bytes.len() => Some(1u16 << rm),
         // `cmp r, imm32` (`0x81 /7`)
-        0x81 if reg_low == 7 && rex_r == 0 && idx + 4 == bytes.len() => Some(1u16 << rm),
+        0x81 if reg_low == 7 && rex_r == 0 && index + 4 == bytes.len() => Some(1u16 << rm),
         // `test r8, imm8` (`0xf6 /0`)
-        0xf6 if reg_low == 0 && rex_r == 0 && idx + 1 == bytes.len() && (rex != 0 || rm < 4) => {
+        0xf6 if reg_low == 0 && rex_r == 0 && index + 1 == bytes.len() && (rex != 0 || rm < 4) => {
             Some(1u16 << rm)
         }
         // `test r32/r64, imm32` (`0xf7 /0`)
-        0xf7 if reg_low == 0 && rex_r == 0 && idx + 4 == bytes.len() => Some(1u16 << rm),
+        0xf7 if reg_low == 0 && rex_r == 0 && index + 4 == bytes.len() => Some(1u16 << rm),
         _ => None,
     }
 }
@@ -224,14 +224,14 @@ pub(super) fn match_mov_r64_r64(bytes: &[u8]) -> Option<(u8, u8)> {
     if (rex & 0xfa) != 0x48 {
         return None;
     }
-    let op = bytes[1];
+    let opcode = bytes[1];
     let modrm = bytes[2];
     if (modrm >> 6) != 3 {
         return None;
     }
     let reg = ((modrm >> 3) & 7) | (((rex >> 2) & 1) << 3);
     let rm = (modrm & 7) | ((rex & 1) << 3);
-    match op {
+    match opcode {
         0x89 => Some((reg, rm)),
         0x8b => Some((rm, reg)),
         _ => None,
@@ -248,17 +248,17 @@ pub(super) fn match_and64_imm(bytes: &[u8]) -> Option<(u8, i32)> {
     if (rex & 0xfe) != 0x48 {
         return None;
     }
-    let op = bytes[1];
+    let opcode = bytes[1];
     let modrm = bytes[2];
     if (modrm >> 6) != 3 || ((modrm >> 3) & 7) != 4 {
         return None;
     }
-    let dst = (modrm & 7) | ((rex & 1) << 3);
-    match op {
-        0x83 if bytes.len() == 4 => Some((dst, i32::from(bytes[3] as i8))),
+    let destination = (modrm & 7) | ((rex & 1) << 3);
+    match opcode {
+        0x83 if bytes.len() == 4 => Some((destination, i32::from(bytes[3] as i8))),
         0x81 if bytes.len() == 7 => {
             let imm = i32::from_le_bytes([bytes[3], bytes[4], bytes[5], bytes[6]]);
-            Some((dst, imm))
+            Some((destination, imm))
         }
         _ => None,
     }
@@ -273,14 +273,14 @@ pub(super) fn match_and64_reg_reg(bytes: &[u8]) -> Option<(u8, u8)> {
     if (rex & 0xfa) != 0x48 {
         return None;
     }
-    let op = bytes[1];
+    let opcode = bytes[1];
     let modrm = bytes[2];
     if (modrm >> 6) != 3 {
         return None;
     }
     let reg = ((modrm >> 3) & 7) | (((rex >> 2) & 1) << 3);
     let rm = (modrm & 7) | ((rex & 1) << 3);
-    match op {
+    match opcode {
         0x21 => Some((rm, reg)),
         0x23 => Some((reg, rm)),
         _ => None,
@@ -308,9 +308,9 @@ pub(super) fn encode_test64_imm(reg: u8, imm: i32, out: &mut machine_code::Instr
 }
 
 /// Encode `testq %a, %b` (`REX.W 0x85 /r`).
-pub(super) fn encode_test64_reg(a: u8, b: u8, out: &mut machine_code::InstructionBytes) {
-    let rex = 0x48 | (((a >> 3) & 1) << 2) | ((b >> 3) & 1);
-    let modrm = 0xc0 | ((a & 7) << 3) | (b & 7);
+pub(super) fn encode_test64_reg(left: u8, right: u8, out: &mut machine_code::InstructionBytes) {
+    let rex = 0x48 | (((left >> 3) & 1) << 2) | ((right >> 3) & 1);
+    let modrm = 0xc0 | ((left & 7) << 3) | (right & 7);
     out.clear();
     out.extend_from_slice(&[rex, 0x85, modrm]);
 }
@@ -444,16 +444,16 @@ pub(super) fn match_mov_r32_self(bytes: &[u8]) -> Option<u8> {
 
 /// Returns `true` if `bytes` writes a 32-bit (zero-extended to 64-bit) result into `dst`
 /// (`0..15`), making an immediately following `mov %r32, %r32` a dead NOP.
-pub(super) fn writes_zero_extended_u32_to(bytes: &[u8], dst: u8) -> bool {
+pub(super) fn writes_zero_extended_u32_to(bytes: &[u8], destination: u8) -> bool {
     if bytes.is_empty() || bytes[0] == 0x66 || decode_x86_64(bytes).is_barrier {
         return false;
     }
-    let mut idx = 0;
+    let mut index = 0;
     let mut rex = 0u8;
-    if (bytes[idx] & 0xf0) == 0x40 {
-        rex = bytes[idx];
-        idx += 1;
-        if idx >= bytes.len() {
+    if (bytes[index] & 0xf0) == 0x40 {
+        rex = bytes[index];
+        index += 1;
+        if index >= bytes.len() {
             return false;
         }
     }
@@ -461,30 +461,30 @@ pub(super) fn writes_zero_extended_u32_to(bytes: &[u8], dst: u8) -> bool {
     let rex_r = ((rex >> 2) & 1) << 3;
     let rex_x = (rex >> 1) & 1;
     let rex_b = (rex & 1) << 3;
-    let op = bytes[idx];
-    idx += 1;
+    let opcode = bytes[index];
+    index += 1;
 
     // `movzbl` (`0x0f 0xb6`) / `movzwl` (`0x0f 0xb7`) always zero-extend to 64 bits
     // regardless of `REX.W`.
-    if op == 0x0f {
-        let Some(&op2) = bytes.get(idx) else {
+    if opcode == 0x0f {
+        let Some(&second_opcode) = bytes.get(index) else {
             return false;
         };
-        idx += 1;
-        if matches!(op2, 0xb6 | 0xb7) {
-            let Some(&modrm) = bytes.get(idx) else {
+        index += 1;
+        if matches!(second_opcode, 0xb6 | 0xb7) {
+            let Some(&modrm) = bytes.get(index) else {
                 return false;
             };
             let reg = ((modrm >> 3) & 7) | rex_r;
-            return reg == dst;
+            return reg == destination;
         }
         // IMUL and MOVSX into r32 both clear bits 63:32.
-        if matches!(op2, 0xaf | 0xbe | 0xbf) && rex_w == 0 {
-            let Some(&modrm) = bytes.get(idx) else {
+        if matches!(second_opcode, 0xaf | 0xbe | 0xbf) && rex_w == 0 {
+            let Some(&modrm) = bytes.get(index) else {
                 return false;
             };
             let reg = ((modrm >> 3) & 7) | rex_r;
-            return reg == dst;
+            return reg == destination;
         }
         return false;
     }
@@ -495,31 +495,31 @@ pub(super) fn writes_zero_extended_u32_to(bytes: &[u8], dst: u8) -> bool {
     }
 
     // `mov r32, imm32` (`0xb8..=0xbf`)
-    if (0xb8..=0xbf).contains(&op) {
-        return rex_x == 0 && bytes.len() == idx + 4 && ((op - 0xb8) | rex_b) == dst;
+    if (0xb8..=0xbf).contains(&opcode) {
+        return rex_x == 0 && bytes.len() == index + 4 && ((opcode - 0xb8) | rex_b) == destination;
     }
 
-    let Some(&modrm) = bytes.get(idx) else {
+    let Some(&modrm) = bytes.get(index) else {
         return false;
     };
     let mode = modrm >> 6;
     let reg = ((modrm >> 3) & 7) | rex_r;
     let rm = (modrm & 7) | rex_b;
 
-    match op {
-        0x25 => dst == 0,
-        0xd1 => mode == 3 && rm == dst,
+    match opcode {
+        0x25 => destination == 0,
+        0xd1 => mode == 3 && rm == destination,
         // MOV, LEA, ALU and IMUL with the destination in ModRM.reg.
-        0x8b | 0x8d | 0x03 | 0x0b | 0x23 | 0x2b | 0x33 | 0x69 | 0x6b => reg == dst,
+        0x8b | 0x8d | 0x03 | 0x0b | 0x23 | 0x2b | 0x33 | 0x69 | 0x6b => reg == destination,
         // `mov r/m32, r32`, 32-bit ALU `r/m32, r32` (register destination only)
-        0x89 | 0x01 | 0x09 | 0x21 | 0x29 | 0x31 => mode == 3 && rm == dst,
+        0x89 | 0x01 | 0x09 | 0x21 | 0x29 | 0x31 => mode == 3 && rm == destination,
         // 32-bit immediate ALU (`0x81`/`0x83`, subop != 7 [cmp]) and shifts (`0xc1`, subop in 4|5|7)
-        0x81 | 0x83 => mode == 3 && ((modrm >> 3) & 7) != 7 && rm == dst,
+        0x81 | 0x83 => mode == 3 && ((modrm >> 3) & 7) != 7 && rm == destination,
         0xc1 => {
             mode == 3
                 && matches!((modrm >> 3) & 7, 4 | 5 | 7)
-                && rm == dst
-                && bytes.get(idx + 1).is_some_and(|&count| (count & 31) != 0)
+                && rm == destination
+                && bytes.get(index + 1).is_some_and(|&count| (count & 31) != 0)
         }
         _ => false,
     }
@@ -529,24 +529,24 @@ pub(super) fn writes_zero_extended_u32_to(bytes: &[u8], dst: u8) -> bool {
 /// returning `(dst, exact_64bit_value)`. None of these modify `RFLAGS`.
 pub(super) fn match_mov_imm_to_gpr(bytes: &[u8]) -> Option<(u8, u64)> {
     match bytes {
-        [op @ 0xb8..=0xbf, b0, b1, b2, b3] => Some((
-            op - 0xb8,
+        [opcode @ 0xb8..=0xbf, b0, b1, b2, b3] => Some((
+            opcode - 0xb8,
             u64::from(u32::from_le_bytes([*b0, *b1, *b2, *b3])),
         )),
-        [0x41, op @ 0xb8..=0xbf, b0, b1, b2, b3] => Some((
-            8 + (op - 0xb8),
+        [0x41, opcode @ 0xb8..=0xbf, b0, b1, b2, b3] => Some((
+            8 + (opcode - 0xb8),
             u64::from(u32::from_le_bytes([*b0, *b1, *b2, *b3])),
         )),
         [rex @ (0x48 | 0x49), 0xc7, modrm, b0, b1, b2, b3]
             if (*modrm >> 6) == 3 && ((*modrm >> 3) & 7) == 0 =>
         {
-            let dst = (modrm & 7) | ((rex & 1) << 3);
+            let destination = (modrm & 7) | ((rex & 1) << 3);
             let imm = i64::from(i32::from_le_bytes([*b0, *b1, *b2, *b3])) as u64;
-            Some((dst, imm))
+            Some((destination, imm))
         }
         [
             rex @ (0x48 | 0x49),
-            op @ 0xb8..=0xbf,
+            opcode @ 0xb8..=0xbf,
             b0,
             b1,
             b2,
@@ -556,9 +556,9 @@ pub(super) fn match_mov_imm_to_gpr(bytes: &[u8]) -> Option<(u8, u64)> {
             b6,
             b7,
         ] => {
-            let dst = (op - 0xb8) | ((rex & 1) << 3);
+            let destination = (opcode - 0xb8) | ((rex & 1) << 3);
             let imm = u64::from_le_bytes([*b0, *b1, *b2, *b3, *b4, *b5, *b6, *b7]);
-            Some((dst, imm))
+            Some((destination, imm))
         }
         _ => None,
     }
@@ -567,8 +567,8 @@ pub(super) fn match_mov_imm_to_gpr(bytes: &[u8]) -> Option<(u8, u64)> {
 /// Match `xor %r32, %r32` (`[0x45]? 0x31|0x33 modrm(mod=3, reg==rm)`).
 pub(super) fn match_xor_r32_self(bytes: &[u8]) -> Option<u8> {
     let (rex_r, rex_b, modrm) = match bytes {
-        [0x31 | 0x33, m] => (0u8, 0u8, *m),
-        [0x45, 0x31 | 0x33, m] => (8u8, 8u8, *m),
+        [0x31 | 0x33, modrm_byte] => (0u8, 0u8, *modrm_byte),
+        [0x45, 0x31 | 0x33, modrm_byte] => (8u8, 8u8, *modrm_byte),
         _ => return None,
     };
     if (modrm >> 6) != 3 {
@@ -579,36 +579,36 @@ pub(super) fn match_xor_r32_self(bytes: &[u8]) -> Option<u8> {
     if reg == rm { Some(reg) } else { None }
 }
 
-pub(super) fn encode_mov_r64_r64(src: u8, dst: u8) -> EncodedInsn16 {
-    encode_gpr_copy(src, dst, true)
+pub(super) fn encode_mov_r64_r64(source: u8, destination: u8) -> EncodedInsn16 {
+    encode_gpr_copy(source, destination, true)
 }
 
-pub(super) fn encode_gpr_copy(src: u8, dst: u8, wide: bool) -> EncodedInsn16 {
-    let rex = 0x40 | (u8::from(wide) << 3) | (((src >> 3) & 1) << 2) | ((dst >> 3) & 1);
-    let modrm = 0xc0 | ((src & 7) << 3) | (dst & 7);
+pub(super) fn encode_gpr_copy(source: u8, destination: u8, wide: bool) -> EncodedInsn16 {
+    let rex = 0x40 | (u8::from(wide) << 3) | (((source >> 3) & 1) << 2) | ((destination >> 3) & 1);
+    let modrm = 0xc0 | ((source & 7) << 3) | (destination & 7);
     EncodedInsn16::from_slice(&[rex, 0x89, modrm][usize::from(rex == 0x40)..])
 }
 
-pub(super) fn encode_lea_base_disp(dst: u8, base: u8, disp: i32) -> EncodedInsn16 {
-    let rex = 0x48 | (((dst >> 3) & 1) << 2) | ((base >> 3) & 1);
+pub(super) fn encode_lea_base_disp(destination: u8, base: u8, disp: i32) -> EncodedInsn16 {
+    let rex = 0x48 | (((destination >> 3) & 1) << 2) | ((base >> 3) & 1);
     let base_low = base & 7;
     let needs_sib = base_low == 4;
     let mut out = EncodedInsn16::empty();
     out.push(rex);
     out.push(0x8d);
     if disp == 0 && base_low != 5 {
-        out.push(((dst & 7) << 3) | base_low);
+        out.push(((destination & 7) << 3) | base_low);
         if needs_sib {
             out.push(0x24);
         }
-    } else if let Ok(d8) = i8::try_from(disp) {
-        out.push(0x40 | ((dst & 7) << 3) | base_low);
+    } else if let Ok(disp8) = i8::try_from(disp) {
+        out.push(0x40 | ((destination & 7) << 3) | base_low);
         if needs_sib {
             out.push(0x24);
         }
-        out.push(d8 as u8);
+        out.push(disp8 as u8);
     } else {
-        out.push(0x80 | ((dst & 7) << 3) | base_low);
+        out.push(0x80 | ((destination & 7) << 3) | base_low);
         if needs_sib {
             out.push(0x24);
         }
@@ -617,22 +617,23 @@ pub(super) fn encode_lea_base_disp(dst: u8, base: u8, disp: i32) -> EncodedInsn1
     out
 }
 
-pub(super) fn encode_lea_base_index1(dst: u8, base: u8, index: u8) -> EncodedInsn16 {
+pub(super) fn encode_lea_base_index1(destination: u8, base: u8, index: u8) -> EncodedInsn16 {
     debug_assert_ne!(index, 4, "rsp cannot be a SIB index register");
-    let rex = 0x48 | (((dst >> 3) & 1) << 2) | (((index >> 3) & 1) << 1) | ((base >> 3) & 1);
+    let rex =
+        0x48 | (((destination >> 3) & 1) << 2) | (((index >> 3) & 1) << 1) | ((base >> 3) & 1);
     let sib = ((index & 7) << 3) | (base & 7);
     if (base & 7) == 5 {
-        EncodedInsn16::from_slice(&[rex, 0x8d, 0x40 | ((dst & 7) << 3) | 4, sib, 0x00])
+        EncodedInsn16::from_slice(&[rex, 0x8d, 0x40 | ((destination & 7) << 3) | 4, sib, 0x00])
     } else {
-        EncodedInsn16::from_slice(&[rex, 0x8d, ((dst & 7) << 3) | 4, sib])
+        EncodedInsn16::from_slice(&[rex, 0x8d, ((destination & 7) << 3) | 4, sib])
     }
 }
 
-pub(super) fn encode_lea_scaled_index(dst: u8, index: u8, shift: u8) -> EncodedInsn16 {
+pub(super) fn encode_lea_scaled_index(destination: u8, index: u8, shift: u8) -> EncodedInsn16 {
     debug_assert_ne!(index, 4, "rsp cannot be a SIB index register");
     debug_assert!(matches!(shift, 2 | 3));
-    let rex = 0x48 | (((dst >> 3) & 1) << 2) | (((index >> 3) & 1) << 1);
-    let modrm = ((dst & 7) << 3) | 4;
+    let rex = 0x48 | (((destination >> 3) & 1) << 2) | (((index >> 3) & 1) << 1);
+    let modrm = ((destination & 7) << 3) | 4;
     let sib = (shift << 6) | ((index & 7) << 3) | 5;
     EncodedInsn16::from_slice(&[rex, 0x8d, modrm, sib, 0, 0, 0, 0])
 }
@@ -725,33 +726,33 @@ impl MemAddr {
         if mod_bits == 0 && rm_low == 5 {
             return None;
         }
-        let mut idx = modrm_idx + 1;
+        let mut index = modrm_idx + 1;
         let (sib, disp_len) = if rm_low == 4 {
-            let sib_byte = *bytes.get(idx)?;
-            idx += 1;
+            let sib_byte = *bytes.get(index)?;
+            index += 1;
             let base_low = sib_byte & 7;
-            let dl = match mod_bits {
+            let disp_byte_count = match mod_bits {
                 0 if base_low == 5 => 4,
                 0 => 0,
                 1 => 1,
                 2 => 4,
                 _ => return None,
             };
-            (Some(sib_byte), dl)
+            (Some(sib_byte), disp_byte_count)
         } else {
-            let dl = match mod_bits {
+            let disp_byte_count = match mod_bits {
                 0 => 0,
                 1 => 1,
                 2 => 4,
                 _ => return None,
             };
-            (None, dl)
+            (None, disp_byte_count)
         };
         let mut disp = [0u8; 4];
         if disp_len > 0 {
-            let slice = bytes.get(idx..idx + usize::from(disp_len))?;
+            let slice = bytes.get(index..index + usize::from(disp_len))?;
             disp[..usize::from(disp_len)].copy_from_slice(slice);
-            idx += usize::from(disp_len);
+            index += usize::from(disp_len);
         }
         Some((
             reg_low,
@@ -764,7 +765,7 @@ impl MemAddr {
                 disp_len,
                 disp,
             },
-            idx,
+            index,
         ))
     }
 
@@ -1183,12 +1184,12 @@ pub(super) fn is_gpr_dead_from(
         if row.bytes.is_empty() {
             continue;
         }
-        let d = crate::post_alloc_opt::x86::decode::decode_liveness(&row.bytes);
-        if !d.is_barrier {
-            if (d.reads & reg_bit) != 0 {
+        let decoded = crate::post_alloc_opt::x86::decode::decode_liveness(&row.bytes);
+        if !decoded.is_barrier {
+            if (decoded.reads & reg_bit) != 0 {
                 return false;
             }
-            if (d.writes & reg_bit) != 0 && !is_partial_gpr_write(&row.bytes) {
+            if (decoded.writes & reg_bit) != 0 && !is_partial_gpr_write(&row.bytes) {
                 return true;
             }
             continue;

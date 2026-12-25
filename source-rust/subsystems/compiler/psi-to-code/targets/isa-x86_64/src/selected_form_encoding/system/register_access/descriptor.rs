@@ -62,14 +62,14 @@ fn seg_code(reg: SegmentRegister) -> u8 {
 }
 
 fn push_tss_base_check(
-    s: &mut Vec<(Option<Label>, Step)>,
+    stream: &mut Vec<(Option<Label>, Step)>,
     access_mask: Option<u32>,
     access_val: u32,
     flags_mask: Option<u32>,
 ) {
     use Step::*;
     let fail = Br(0x85, Label::Refused);
-    s.push((
+    stream.push((
         None,
         Load {
             bits: 8,
@@ -78,11 +78,11 @@ fn push_tss_base_check(
             dst: 0,
         },
     ));
-    if let Some(m) = access_mask {
-        s.push((None, ImmOp(4, 0, m)));
+    if let Some(mask) = access_mask {
+        stream.push((None, ImmOp(4, 0, mask)));
     }
-    s.extend([(None, ImmOp(7, 0, access_val)), (None, fail)]);
-    s.push((
+    stream.extend([(None, ImmOp(7, 0, access_val)), (None, fail)]);
+    stream.push((
         None,
         Load {
             bits: 8,
@@ -91,10 +91,10 @@ fn push_tss_base_check(
             dst: 0,
         },
     ));
-    if let Some(m) = flags_mask {
-        s.push((None, ImmOp(4, 0, m)));
+    if let Some(mask) = flags_mask {
+        stream.push((None, ImmOp(4, 0, mask)));
     }
-    s.extend([
+    stream.extend([
         (None, ImmOp(7, 0, 0)),
         (None, fail),
         (
@@ -162,7 +162,7 @@ fn push_tss_base_check(
 fn preflight(desc_bytes: u32, canonical_sel: bool, reject_cet: bool) -> Vec<(Option<Label>, Step)> {
     use Step::*;
     let fail = Br(0x85, Label::Refused);
-    let mut s = vec![
+    let mut stream = vec![
         (None, Cs),
         (None, ImmOp(4, 0, 3)),
         (None, ImmOp(7, 0, 0)),
@@ -173,14 +173,14 @@ fn preflight(desc_bytes: u32, canonical_sel: bool, reject_cet: bool) -> Vec<(Opt
         (None, fail),
     ];
     if reject_cet {
-        s.extend([
+        stream.extend([
             (None, ReadCr4),
             (None, ImmOp(4, 0, 1 << 23)),
             (None, ImmOp(7, 0, 0)),
             (None, fail),
         ]);
     }
-    s.extend([
+    stream.extend([
         (None, Sgdt),
         (
             None,
@@ -219,31 +219,31 @@ fn preflight(desc_bytes: u32, canonical_sel: bool, reject_cet: bool) -> Vec<(Opt
         (None, Br(0x87, Label::Refused)),
         (None, Bin(0x01, 7, 9)),
     ]);
-    s
+    stream
 }
 
 pub(super) fn activation() -> Vec<(Option<Label>, Step)> {
     use Step::*;
-    let mut s = preflight(16, false, false);
-    push_tss_base_check(&mut s, Some(0x9f), 0x89, Some(0xef));
-    s.extend([
+    let mut stream = preflight(16, false, false);
+    push_tss_base_check(&mut stream, Some(0x9f), 0x89, Some(0xef));
+    stream.extend([
         (None, Ltr),
         (None, Imm(0, 1)),
         (None, Br(0xe9, Label::Done)),
         (Some(Label::Refused), Imm(0, 0)),
         (Some(Label::Done), End),
     ]);
-    s
+    stream
 }
 
 fn reload(kind: SegmentReload) -> Vec<(Option<Label>, Step)> {
     use Step::*;
-    let mut s = preflight(8, true, kind == SegmentReload::Code);
+    let mut stream = preflight(8, true, kind == SegmentReload::Code);
     let (m5, v5, m6, v6) = match kind {
         SegmentReload::Code => (0xf8, 0x98, 0x60, 0x20),
         SegmentReload::Data => (0xfa, 0x92, 0x20, 0x00),
     };
-    s.extend([
+    stream.extend([
         (
             None,
             Load {
@@ -270,7 +270,7 @@ fn reload(kind: SegmentReload) -> Vec<(Option<Label>, Step)> {
         (None, Br(0x85, Label::Refused)),
     ]);
     match kind {
-        SegmentReload::Code => s.extend([
+        SegmentReload::Code => stream.extend([
             (None, Selector(10)),
             (None, Push(10)),
             (None, Cont(10, Label::Resumed)),
@@ -278,12 +278,12 @@ fn reload(kind: SegmentReload) -> Vec<(Option<Label>, Step)> {
             (None, Retf),
         ]),
         SegmentReload::Data => {
-            s.push((None, Mov(2, 8)));
+            stream.push((None, Mov(2, 8)));
             // Save `IA32_FS_BASE` (`0xc000_0100`) and `IA32_GS_BASE` (`0xc000_0101`)
             // because loading a null selector into `fs`/`gs` zeroes the hidden
             // 64-bit base register on x86-64.
             for (msr, saved) in [(0xc000_0100, 10), (0xc000_0101, 11)] {
-                s.extend([
+                stream.extend([
                     (None, Imm(1, msr)),
                     (None, Rdmsr),
                     (None, Mov(0, saved)),
@@ -296,14 +296,14 @@ fn reload(kind: SegmentReload) -> Vec<(Option<Label>, Step)> {
                 SegmentRegister::Extra,
                 SegmentRegister::Stack,
             ] {
-                s.push((None, LoadSeg(reg, 8)));
+                stream.push((None, LoadSeg(reg, 8)));
             }
-            s.extend([(None, Nop), (None, Imm(0, 0))]);
+            stream.extend([(None, Nop), (None, Imm(0, 0))]);
             for reg in [SegmentRegister::Fs, SegmentRegister::Gs] {
-                s.push((None, LoadSeg(reg, 0)));
+                stream.push((None, LoadSeg(reg, 0)));
             }
             for (msr, saved) in [(0xc000_0100, 10), (0xc000_0101, 11)] {
-                s.extend([
+                stream.extend([
                     (None, Imm(1, msr)),
                     (None, Mov(saved, 0)),
                     (None, Mov(saved, 2)),
@@ -313,19 +313,19 @@ fn reload(kind: SegmentReload) -> Vec<(Option<Label>, Step)> {
             }
         }
     }
-    s.extend([
+    stream.extend([
         (Some(Label::Resumed), Imm(0, 1)),
         (None, Br(0xe9, Label::Done)),
         (Some(Label::Refused), Imm(0, 0)),
         (Some(Label::Done), End),
     ]);
-    s
+    stream
 }
 
 pub(super) fn cpu_state_steps(gdt_bytes: u32, preserve_sel: bool) -> Vec<(Option<Label>, Step)> {
     use Step::*;
     let fail = Br(0x85, Label::Refused);
-    let mut s = vec![
+    let mut stream = vec![
         (None, Cs),
         (None, ImmOp(4, 0, 3)),
         (None, ImmOp(7, 0, 0)),
@@ -370,21 +370,21 @@ pub(super) fn cpu_state_steps(gdt_bytes: u32, preserve_sel: bool) -> Vec<(Option
         (None, Br(0x87, Label::Refused)),
     ];
     if preserve_sel {
-        s.push((None, Mov(9, 2)));
+        stream.push((None, Mov(9, 2)));
     }
-    s.push((None, Bin(0x01, 7, 9)));
-    push_tss_base_check(&mut s, None, 0x8b, None);
-    s.extend([
+    stream.push((None, Bin(0x01, 7, 9)));
+    push_tss_base_check(&mut stream, None, 0x8b, None);
+    stream.extend([
         (None, Imm(0, 1)),
         (None, Br(0xe9, Label::Done)),
         (Some(Label::Refused), Imm(0, 0)),
         (Some(Label::Done), End),
     ]);
-    s
+    stream
 }
 
 pub(super) fn emit(bytes: &mut Vec<u8>, step: Step, patches: &mut Vec<(usize, Label)>) {
-    let r = |w, reg, base| rex(w, reg, 0, base);
+    let rex_byte = |wide, reg, base| rex(wide, reg, 0, base);
     let rr = |reg, base| modrm(3, reg, base);
     match step {
         Step::ReadCr4 => bytes.extend([0x0f, 0x20, 0xe0]),
@@ -399,14 +399,25 @@ pub(super) fn emit(bytes: &mut Vec<u8>, step: Step, patches: &mut Vec<(usize, La
             bytes.push(0x50 | (reg & 7));
         }
         Step::Cont(reg, lbl) => {
-            bytes.extend([r(true, reg, 0), 0x8d, ((reg & 7) << 3) | 5]);
+            bytes.extend([rex_byte(true, reg, 0), 0x8d, ((reg & 7) << 3) | 5]);
             patches.push((bytes.len(), lbl));
             bytes.extend([0; 4]);
         }
-        Step::LoadSeg(seg, src) => bytes.extend([r(false, 0, src), 0x8e, rr(seg_code(seg), src)]),
-        Step::ReadSeg(seg, dst) => {
-            bytes.extend([r(false, 0, dst), 0x8c, rr(seg_code(seg), dst)]);
-            bytes.extend([r(false, dst, dst), 0x0f, 0xb7, rr(dst, dst)]);
+        Step::LoadSeg(seg, source) => {
+            bytes.extend([rex_byte(false, 0, source), 0x8e, rr(seg_code(seg), source)])
+        }
+        Step::ReadSeg(seg, destination) => {
+            bytes.extend([
+                rex_byte(false, 0, destination),
+                0x8c,
+                rr(seg_code(seg), destination),
+            ]);
+            bytes.extend([
+                rex_byte(false, destination, destination),
+                0x0f,
+                0xb7,
+                rr(destination, destination),
+            ]);
         }
         Step::Cs => bytes.extend([0x8c, 0xc8]),
         Step::Flags => bytes.extend([0x9c, 0x58]),
@@ -416,36 +427,61 @@ pub(super) fn emit(bytes: &mut Vec<u8>, step: Step, patches: &mut Vec<(usize, La
         Step::Lidt => bytes.extend([0x0f, 0x01, 0x19]),
         Step::ClearBusy => bytes.extend([0x41, 0x80, 0x61, 0x05, 0xfd]),
         Step::Stop => bytes.extend(crate::PRIVILEGED_STOP_BYTES),
-        Step::Selector(dst) => bytes.extend([r(false, dst, 2), 0x0f, 0xb7, rr(dst, 2)]),
+        Step::Selector(destination) => bytes.extend([
+            rex_byte(false, destination, 2),
+            0x0f,
+            0xb7,
+            rr(destination, 2),
+        ]),
         Step::Load {
             bits,
             base,
-            off,
-            dst,
+            off: byte_offset,
+            dst: destination,
         } => {
-            bytes.push(r(bits == 64, dst, base));
+            bytes.push(rex_byte(bits == 64, destination, base));
             match bits {
                 8 => bytes.extend([0x0f, 0xb6]),
                 16 => bytes.extend([0x0f, 0xb7]),
                 _ => bytes.push(0x8b),
             }
-            bytes.extend([modrm(1, dst, base), off]);
+            bytes.extend([modrm(1, destination, base), byte_offset]);
         }
-        Step::Mov(src, dst) => bytes.extend([r(true, src, dst), 0x89, rr(src, dst)]),
-        Step::Imm(reg, val) => {
-            bytes.extend([r(false, 0, reg), 0xb8 | (reg & 7)]);
-            bytes.extend(val.to_le_bytes());
+        Step::Mov(source, destination) => bytes.extend([
+            rex_byte(true, source, destination),
+            0x89,
+            rr(source, destination),
+        ]),
+        Step::Imm(reg, value) => {
+            bytes.extend([rex_byte(false, 0, reg), 0xb8 | (reg & 7)]);
+            bytes.extend(value.to_le_bytes());
         }
-        Step::Bin(op, src, dst) => bytes.extend([r(true, src, dst), op, rr(src, dst)]),
-        Step::ImmOp(ext, reg, val) => {
-            bytes.extend([r(true, 0, reg), 0x81, rr(ext, reg)]);
-            bytes.extend(val.to_le_bytes());
+        Step::Bin(opcode, source, destination) => bytes.extend([
+            rex_byte(true, source, destination),
+            opcode,
+            rr(source, destination),
+        ]),
+        Step::ImmOp(ext, reg, value) => {
+            bytes.extend([rex_byte(true, 0, reg), 0x81, rr(ext, reg)]);
+            bytes.extend(value.to_le_bytes());
         }
-        Step::Shift(ext, reg, cnt) => bytes.extend([r(true, 0, reg), 0xc1, rr(ext, reg), cnt]),
+        Step::Shift(ext, reg, count) => {
+            bytes.extend([rex_byte(true, 0, reg), 0xc1, rr(ext, reg), count])
+        }
         Step::Ltr => bytes.extend([0x0f, 0x00, 0xda]),
-        Step::Str(dst) => {
-            bytes.extend([r(false, 0, dst), 0x0f, 0x00, rr(1, dst)]);
-            bytes.extend([r(false, dst, dst), 0x0f, 0xb7, rr(dst, dst)]);
+        Step::Str(destination) => {
+            bytes.extend([
+                rex_byte(false, 0, destination),
+                0x0f,
+                0x00,
+                rr(1, destination),
+            ]);
+            bytes.extend([
+                rex_byte(false, destination, destination),
+                0x0f,
+                0xb7,
+                rr(destination, destination),
+            ]);
         }
         Step::Br(cc, lbl) => {
             if cc == 0xe9 {
@@ -460,22 +496,26 @@ pub(super) fn emit(bytes: &mut Vec<u8>, step: Step, patches: &mut Vec<(usize, La
     }
 }
 
-pub(super) fn encode(op: Operation, regs: &[u8]) -> Result<Vec<u8>, Error> {
-    match (op, regs) {
+pub(super) fn encode(operation: Operation, regs: &[u8]) -> Result<Vec<u8>, Error> {
+    match (operation, regs) {
         (Operation::SegmentReload(kind), [7, 2, 1, 8, 0]) => {
             assemble_labeled_stream(&reload(kind), emit)
         }
-        (Operation::SegmentRead(seg), [dst]) if *dst < 16 && *dst != 4 => {
+        (Operation::SegmentRead(seg), [destination]) if *destination < 16 && *destination != 4 => {
             let mut bytes = Vec::with_capacity(7);
-            emit(&mut bytes, Step::ReadSeg(seg, *dst), &mut Vec::new());
+            emit(
+                &mut bytes,
+                Step::ReadSeg(seg, *destination),
+                &mut Vec::new(),
+            );
             Ok(bytes)
         }
         (Operation::TaskRegisterActivate, [7, 6, 2, 1, 8, 0]) => {
             assemble_labeled_stream(&activation(), emit)
         }
-        (Operation::TaskRegisterRead, [dst]) if *dst < 16 && *dst != 4 => {
+        (Operation::TaskRegisterRead, [destination]) if *destination < 16 && *destination != 4 => {
             let mut bytes = Vec::with_capacity(8);
-            emit(&mut bytes, Step::Str(*dst), &mut Vec::new());
+            emit(&mut bytes, Step::Str(*destination), &mut Vec::new());
             Ok(bytes)
         }
         _ => Err(Error::EncodedFormMismatch),

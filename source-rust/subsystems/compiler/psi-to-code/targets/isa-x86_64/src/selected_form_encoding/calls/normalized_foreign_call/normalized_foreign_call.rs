@@ -77,11 +77,11 @@ fn append_callback_group_bytes(
 ) -> Option<()> {
     match destination {
         X86_64CallbackMaterializationDestination::Register(reg) => {
-            let idx = x86_64_machine_register_encoding(*reg)?;
+            let register_code = x86_64_machine_register_encoding(*reg)?;
             group.extend_from_slice(&[
-                0x48 | (u8::from(idx >= 8) << 2),
+                0x48 | (u8::from(register_code >= 8) << 2),
                 0x8d,
-                0x05 | ((idx & 7) << 3),
+                0x05 | ((register_code & 7) << 3),
                 0,
                 0,
                 0,

@@ -135,9 +135,9 @@ impl<'a> Prover<'a> {
                     }
                     let saved = self.in_transport_at;
                     self.in_transport_at = Some((self.active_goals.len() + 1, 7u8));
-                    let res = self.prove_direct_subgoal(&target).ok();
+                    let subgoal_proof = self.prove_direct_subgoal(&target).ok();
                     self.in_transport_at = saved;
-                    res
+                    subgoal_proof
                 })
                 .map(Arc::new)
         };
@@ -241,13 +241,13 @@ impl<'a> Prover<'a> {
                 .get(value)
                 .copied()
                 .flatten()
-                .map(|pos| self.equations[pos])
+                .map(|equation_index| self.equations[equation_index])
                 .or_else(|| {
                     self.arrival_definitions
                         .get(value)
                         .copied()
                         .flatten()
-                        .map(|pos| self.arrival_equations[pos])
+                        .map(|equation_index| self.arrival_equations[equation_index])
                 });
             let defined_by_literal = definition.is_some_and(|definition| {
                 matches!(
@@ -421,9 +421,9 @@ impl<'a> Prover<'a> {
                     }
                     let saved = self.in_transport_at;
                     self.in_transport_at = Some((self.active_goals.len() + 1, 7u8));
-                    let res = self.prove_direct_subgoal(&target).ok();
+                    let subgoal_proof = self.prove_direct_subgoal(&target).ok();
                     self.in_transport_at = saved;
-                    res
+                    subgoal_proof
                 })?,
         );
         let equalities: Vec<Arc<ProofNode>> = selected
@@ -769,7 +769,9 @@ fn is_open_leaf_scalar_relation(proposition: &Proposition) -> bool {
                 return false;
             }
             match (left, right) {
-                (ScalarTerm::Value { id: a, .. }, ScalarTerm::Value { id: b, .. }) => a != b,
+                (ScalarTerm::Value { id: left_id, .. }, ScalarTerm::Value { id: right_id, .. }) => {
+                    left_id != right_id
+                }
                 (ScalarTerm::Value { .. }, _) | (_, ScalarTerm::Value { .. }) => true,
                 _ => false,
             }
@@ -782,9 +784,13 @@ fn is_open_leaf_scalar_relation(proposition: &Proposition) -> bool {
             }
             match (left, right) {
                 (
-                    IntegerMathTerm::MathValue { value: a, .. },
-                    IntegerMathTerm::MathValue { value: b, .. },
-                ) => a != b,
+                    IntegerMathTerm::MathValue {
+                        value: left_value, ..
+                    },
+                    IntegerMathTerm::MathValue {
+                        value: right_value, ..
+                    },
+                ) => left_value != right_value,
                 (IntegerMathTerm::MathValue { .. }, _) | (_, IntegerMathTerm::MathValue { .. }) => {
                     true
                 }

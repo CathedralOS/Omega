@@ -93,8 +93,15 @@ pub(crate) fn capture(retained: &crate::RetainedAllocation) {
         let homes = &facts.homes.functions[index];
         let ranges = &facts.ranges.functions[index];
         let legality = &facts.legality.functions[index];
-        let refined = context.as_ref().map(|ctx| {
-            ipra::refine_caller_legality(function, legality, ranges, physical, ctx, &summaries)
+        let refined = context.as_ref().map(|ipra_context| {
+            ipra::refine_caller_legality(
+                function,
+                legality,
+                ranges,
+                physical,
+                ipra_context,
+                &summaries,
+            )
         });
         observe(
             0,
@@ -106,13 +113,13 @@ pub(crate) fn capture(retained: &crate::RetainedAllocation) {
             Some(homes),
         );
         if entry.ipra_eligible
-            && let Some(ctx) = &context
+            && let Some(ipra_context) = &context
         {
             summaries.record_function(
                 function,
                 homes,
                 physical,
-                ctx,
+                ipra_context,
                 selected.uses_private_windows_x64(function.machine),
             );
         }

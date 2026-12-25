@@ -18,30 +18,43 @@ use machine_code::{
 use selected_instructions::SelectedProgramContracts;
 
 const MOV: u32 = 0xaa00_03e0;
-fn mov(dst: u32, src: u32) -> u32 {
-    MOV | (src << 16) | dst
+fn mov(destination: u32, source: u32) -> u32 {
+    MOV | (source << 16) | destination
 }
 fn transfers(load: bool, base: u32, fields: &[u32]) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
-    for (i, chunk) in fields.chunks(2).enumerate() {
-        let w = match *chunk {
-            [a, b] => encode_ldp_stp(load, PairRegClass::X, a, b, base, 16 * i as i64)?,
-            [a] => 0xf900_0000 | (u32::from(load) << 22) | ((i as u32) << 11) | (base << 5) | a,
+    for (pair_index, chunk) in fields.chunks(2).enumerate() {
+        let instruction_word = match *chunk {
+            [first_register, second_register] => encode_ldp_stp(
+                load,
+                PairRegClass::X,
+                first_register,
+                second_register,
+                base,
+                16 * pair_index as i64,
+            )?,
+            [single_register] => {
+                0xf900_0000
+                    | (u32::from(load) << 22)
+                    | ((pair_index as u32) << 11)
+                    | (base << 5)
+                    | single_register
+            }
             _ => return None,
         };
-        bytes.extend_from_slice(&w.to_le_bytes())
+        bytes.extend_from_slice(&instruction_word.to_le_bytes())
     }
     Some(bytes)
 }
 
 pub(in crate::post_alloc_opt) fn promote(
-    f: &mut FunctionFragment,
+    fragment: &mut FunctionFragment,
     edges: &SuccessorGraph,
-    c: &SelectedProgramContracts,
+    contracts: &SelectedProgramContracts,
     controls: &mut crate::pgo_layout::ResolvedControls<'_>,
     writable_gprs: u32,
 ) -> Option<()> {
-    let abi = c.function_abi(f.machine)?;
+    let abi = contracts.function_abi(fragment.machine)?;
     let [param] = abi.structural_parameters.as_slice() else {
         return None;
     };
@@ -55,14 +68,14 @@ pub(in crate::post_alloc_opt) fn promote(
         || abi.assembly_return.is_some()
         || abi.assembly_hardware_entry.is_some()
         || !abi.assembly_register_versions.is_empty()
-        || f.blocks.len() > 64
-        || f.byte_count > 4096
+        || fragment.blocks.len() > 64
+        || fragment.byte_count > 4096
     {
         return None;
     }
     let &[
         ValueLocation::Indirect {
-            pointer: IndirectPointerLocation::Register(Aarch64X(n @ 0..=7)),
+            pointer: IndirectPointerLocation::Register(Aarch64X(pointer_register @ 0..=7)),
             copy_stack_byte_offset: None,
             byte_size,
             alignment,
@@ -78,18 +91,21 @@ pub(in crate::post_alloc_opt) fn promote(
     {
         return None;
     }
-    let base = u32::from(n);
+    let base = u32::from(pointer_register);
     let count = (byte_size / 8) as usize;
     let volatile = crate::post_alloc_opt::aarch64::arguments::return_scratch(&abi.call_plan);
     // Skip empty entry jumps. Require the constant prefix to execute once
     // and dominate every subsequent block, including all returns.
-    let pre = f
+    let prefix_block = fragment
         .blocks
         .iter()
-        .position(|b| b.instructions.iter().any(|r| !r.bytes.is_empty()))?;
-    for b in 0..f.blocks.len() {
-        if b <= pre && edges.of(b) != [b as u32 + 1]
-            || edges.of(b).iter().any(|&to| to as usize <= pre && b >= pre)
+        .position(|block| block.instructions.iter().any(|row| !row.bytes.is_empty()))?;
+    for block_index in 0..fragment.blocks.len() {
+        if block_index <= prefix_block && edges.of(block_index) != [block_index as u32 + 1]
+            || edges
+                .of(block_index)
+                .iter()
+                .any(|&to| to as usize <= prefix_block && block_index >= prefix_block)
         {
             return None;
         }
@@ -103,7 +119,11 @@ pub(in crate::post_alloc_opt) fn promote(
     // complete, non-aliasing load suffix and keep it in its original rows.
     let mut resident = Vec::new();
     let mut prefix_loads = Vec::new();
-    for (i, row) in f.blocks[pre].instructions.iter().enumerate() {
+    for (row_index, row) in fragment.blocks[prefix_block]
+        .instructions
+        .iter()
+        .enumerate()
+    {
         if row.bytes.is_empty() {
             continue;
         }
@@ -123,35 +143,48 @@ pub(in crate::post_alloc_opt) fn promote(
             return None;
         }
         for &bytes in row.bytes.as_chunks::<4>().0 {
-            let w = u32::from_le_bytes(bytes);
-            let d = w & 31;
-            if d == base || d == 31 {
+            let instruction_word = u32::from_le_bytes(bytes);
+            let destination_register = instruction_word & 31;
+            if destination_register == base || destination_register == 31 {
                 return None;
             }
-            if copies.is_empty() && w & 0xff80_0000 == 0xd280_0000 {
-                defined |= 1 << d
-            } else if copies.is_empty() && w & 0xff80_0000 == 0xf280_0000 && defined & (1 << d) != 0
+            if copies.is_empty() && instruction_word & 0xff80_0000 == 0xd280_0000 {
+                defined |= 1 << destination_register
+            } else if copies.is_empty()
+                && instruction_word & 0xff80_0000 == 0xf280_0000
+                && defined & (1 << destination_register) != 0
             {
-            } else if w & 0xffe0_ffe0 == MOV
+            } else if instruction_word & 0xffe0_ffe0 == MOV
                 && row.bytes.len() == 4
-                && volatile & (1 << d) != 0
-                && defined & (1 << d) == 0
+                && volatile & (1 << destination_register) != 0
+                && defined & (1 << destination_register) == 0
             {
-                let src = (w >> 16) & 31;
-                if defined & (1 << src) == 0 || aliases[d as usize].replace(src).is_some() {
+                let source_register = (instruction_word >> 16) & 31;
+                if defined & (1 << source_register) == 0
+                    || aliases[destination_register as usize]
+                        .replace(source_register)
+                        .is_some()
+                {
                     return None;
                 }
-                fields.push(d);
-                copies.push(i);
+                fields.push(destination_register);
+                copies.push(row_index);
             } else {
                 return None;
             }
         }
     }
     let already_promoted = !resident.is_empty();
-    let reserved = aliases.iter().enumerate().fold(0u32, |mask, (i, a)| {
-        mask | if a.is_some() { 1 << i } else { 0 }
-    });
+    let reserved = aliases
+        .iter()
+        .enumerate()
+        .fold(0u32, |mask, (register_index, alias)| {
+            mask | if alias.is_some() {
+                1 << register_index
+            } else {
+                0
+            }
+        });
     if already_promoted {
         if resident.len() != count
             || !valid_resident(base, &resident, &prefix_loads, reserved | defined)
@@ -171,7 +204,7 @@ pub(in crate::post_alloc_opt) fn promote(
     let mut writebacks = 0u64;
     let mut loaded = 0u32;
     let mut stored = 0u32;
-    for (bi, block) in f.blocks.iter().enumerate() {
+    for (block_index, block) in fragment.blocks.iter().enumerate() {
         sites.populate_from_rows(&block.instructions);
         if !sites.is_empty() {
             return None;
@@ -180,19 +213,19 @@ pub(in crate::post_alloc_opt) fn promote(
             && block
                 .instructions
                 .last()
-                .is_some_and(|r| matches!(r.control, Control::Return { .. }));
+                .is_some_and(|row| matches!(row.control, Control::Return { .. }));
         if writeback
             && !block.instructions[..block.instructions.len() - 1]
                 .iter()
-                .flat_map(|r| r.bytes.iter())
+                .flat_map(|row| row.bytes.iter())
                 .eq(stores.iter())
         {
             return None;
         }
         if writeback {
-            writebacks |= 1 << bi;
+            writebacks |= 1 << block_index;
         }
-        for (ri, row) in block.instructions.iter().enumerate() {
+        for (row_index, row) in block.instructions.iter().enumerate() {
             if row.normalized_foreign_call_fixup.is_some()
                 || row.image_address_fixup.is_some()
                 || row.internal_machine_fixup.is_some()
@@ -200,17 +233,17 @@ pub(in crate::post_alloc_opt) fn promote(
                 return None;
             }
             if let Some(branch) = row.branch.as_deref() {
-                if ri + 1 != block.instructions.len() {
+                if row_index + 1 != block.instructions.len() {
                     return None;
                 }
                 match branch {
                     Branch::Jump(_)
                         if row.bytes.is_empty() || read_u32_le(&row.bytes)? >> 26 == 5 => {}
                     Branch::Conditional(_) => {
-                        let w = read_u32_le(&row.bytes)?;
-                        if w & 0xff00_0010 != 0x5400_0000
-                            && !(w & 0x7e00_0000 == 0x3400_0000
-                                && (reserved | (1 << base)) & (1 << (w & 31)) == 0)
+                        let instruction_word = read_u32_le(&row.bytes)?;
+                        if instruction_word & 0xff00_0010 != 0x5400_0000
+                            && !(instruction_word & 0x7e00_0000 == 0x3400_0000
+                                && (reserved | (1 << base)) & (1 << (instruction_word & 31)) == 0)
                         {
                             return None;
                         }
@@ -221,78 +254,91 @@ pub(in crate::post_alloc_opt) fn promote(
             }
             if matches!(row.control, Control::Return { .. })
                 && read_u32_le(&row.bytes)? == 0xd65f_03c0
-                && ri + 1 == block.instructions.len()
+                && row_index + 1 == block.instructions.len()
             {
-                exits.push((bi, ri));
+                exits.push((block_index, row_index));
                 continue;
             }
             if has_instruction_boundary(row, &sites) || row.bytes.len() % 4 != 0 {
                 return None;
             }
-            if bi <= pre || writeback || row.bytes.is_empty() {
+            if block_index <= prefix_block || writeback || row.bytes.is_empty() {
                 continue;
             }
-            let w = read_u32_le(&row.bytes)?;
-            let mem = if let Some(m) = match_single_mem_op(w) {
-                if m.rn != base || m.class != SingleRegClass::X {
+            let instruction_word = read_u32_le(&row.bytes)?;
+            let memory_access = if let Some(single_access) = match_single_mem_op(instruction_word) {
+                if single_access.rn != base || single_access.class != SingleRegClass::X {
                     return None;
                 }
-                Some((m.is_load, m.offset, [Some(m.rt), None]))
-            } else if let Some(m) = match_signed_offset_pair_op(w) {
-                if m.rn != base || m.class != PairRegClass::X {
+                Some((
+                    single_access.is_load,
+                    single_access.offset,
+                    [Some(single_access.rt), None],
+                ))
+            } else if let Some(pair_access) = match_signed_offset_pair_op(instruction_word) {
+                if pair_access.rn != base || pair_access.class != PairRegClass::X {
                     return None;
                 }
-                Some((m.is_load, m.offset, [Some(m.rt1), Some(m.rt2)]))
+                Some((
+                    pair_access.is_load,
+                    pair_access.offset,
+                    [Some(pair_access.rt1), Some(pair_access.rt2)],
+                ))
             } else {
                 None
             };
-            if let Some((load, off, regs)) = mem {
-                if already_promoted || off < 0 || off % 8 != 0 {
+            if let Some((load, byte_offset, registers)) = memory_access {
+                if already_promoted || byte_offset < 0 || byte_offset % 8 != 0 {
                     return None;
                 }
                 let mut words = Vec::new();
-                for (k, r) in regs.into_iter().flatten().enumerate() {
-                    let index = off as usize / 8 + k;
+                for (lane_index, target_register) in registers.into_iter().flatten().enumerate() {
+                    let index = byte_offset as usize / 8 + lane_index;
                     let field = *fields.get(index)?;
-                    if r == base || reserved & (1 << r) != 0 || (load && defined & (1 << r) != 0) {
+                    if target_register == base
+                        || reserved & (1 << target_register) != 0
+                        || (load && defined & (1 << target_register) != 0)
+                    {
                         return None;
                     }
                     if load {
                         loaded |= 1 << index;
-                        words.push(mov(r, field))
+                        words.push(mov(target_register, field))
                     } else {
                         stored |= 1 << index;
-                        words.push(mov(field, r))
+                        words.push(mov(field, target_register))
                     }
                 }
-                edits.push((bi, ri, words));
+                edits.push((block_index, row_index, words));
                 continue;
             }
             // No calls, traps, system, memory or opaque instructions.
-            let rm = (w >> 16) & 31;
-            let rn = (w >> 5) & 31;
-            let rd = w & 31;
-            if w & 0xffe0_ffff == 0xeb00_001f | (rn << 5)
-                && (reserved | (1 << base)) & ((1 << rm) | (1 << rn)) == 0
+            let second_source_register = (instruction_word >> 16) & 31;
+            let first_source_register = (instruction_word >> 5) & 31;
+            let destination_register = instruction_word & 31;
+            if instruction_word & 0xffe0_ffff == 0xeb00_001f | (first_source_register << 5)
+                && (reserved | (1 << base))
+                    & ((1 << second_source_register) | (1 << first_source_register))
+                    == 0
             {
                 continue;
             }
-            let mut new = w;
+            let mut rewritten_word = instruction_word;
             if matches!(
-                w & 0xff20_0000,
+                instruction_word & 0xff20_0000,
                 0x8b00_0000 | 0xcb00_0000 | 0xaa00_0000 | 0xca00_0000
             ) {
-                if rn == base || rm == base {
+                if first_source_register == base || second_source_register == base {
                     return None;
                 }
-                if let Some(src) = aliases[rm as usize] {
-                    new = (new & !(31 << 16)) | (src << 16)
+                if let Some(source_register) = aliases[second_source_register as usize] {
+                    rewritten_word = (rewritten_word & !(31 << 16)) | (source_register << 16)
                 }
-                if let Some(src) = aliases[rn as usize] {
-                    new = (new & !(31 << 5)) | (src << 5)
+                if let Some(source_register) = aliases[first_source_register as usize] {
+                    rewritten_word = (rewritten_word & !(31 << 5)) | (source_register << 5)
                 }
             } else if matches!(
-                w & 0xffc0_0000,
+                instruction_word & 0xffc0_0000,
                 0x9100_0000
                     | 0xd100_0000
                     | 0xf100_0000
@@ -301,24 +347,32 @@ pub(in crate::post_alloc_opt) fn promote(
                     | 0xd240_0000
                     | 0xb240_0000
             ) {
-                if rn == base || rn == 31 || reserved & (1 << rn) != 0 {
+                if first_source_register == base
+                    || first_source_register == 31
+                    || reserved & (1 << first_source_register) != 0
+                {
                     return None;
                 }
-            } else if w & 0xffe0_0000 == 0x93c0_0000 || w & 0xffe0_fc00 == 0x9b00_7c00 {
-                if (reserved | (1 << base)) & ((1 << rn) | (1 << rm)) != 0 {
+            } else if instruction_word & 0xffe0_0000 == 0x93c0_0000
+                || instruction_word & 0xffe0_fc00 == 0x9b00_7c00
+            {
+                if (reserved | (1 << base))
+                    & ((1 << first_source_register) | (1 << second_source_register))
+                    != 0
+                {
                     return None;
                 }
             } else {
                 return None;
             }
-            if (w & 0xffc0_0000 == 0xf100_0000 && rd != 31)
-                || (reserved | defined | (1 << base)) & (1 << rd) != 0
-                || (rd == 31 && w & 0xffc0_0000 != 0xf100_0000)
+            if (instruction_word & 0xffc0_0000 == 0xf100_0000 && destination_register != 31)
+                || (reserved | defined | (1 << base)) & (1 << destination_register) != 0
+                || (destination_register == 31 && instruction_word & 0xffc0_0000 != 0xf100_0000)
             {
                 return None;
             }
-            if new != w {
-                edits.push((bi, ri, vec![new]))
+            if rewritten_word != instruction_word {
+                edits.push((block_index, row_index, vec![rewritten_word]))
             }
         }
     }
@@ -332,40 +386,54 @@ pub(in crate::post_alloc_opt) fn promote(
         Some(transfers(true, base, &fields)?)
     };
 
-    for (b, i, words) in edits {
-        f.blocks[b].instructions[i].bytes = words.into_iter().flat_map(u32::to_le_bytes).collect()
+    for (block_index, row_index, words) in edits {
+        fragment.blocks[block_index].instructions[row_index].bytes =
+            words.into_iter().flat_map(u32::to_le_bytes).collect()
     }
-    for &i in &copies {
-        f.blocks[pre].instructions[i].bytes.clear()
+    for &copy_index in &copies {
+        fragment.blocks[prefix_block].instructions[copy_index]
+            .bytes
+            .clear()
     }
     if let Some(loads) = loads {
-        f.blocks[pre].instructions[copies[0]].bytes = loads.into();
+        fragment.blocks[prefix_block].instructions[copies[0]].bytes = loads.into();
     }
-    let pinned = fields.iter().fold(1 << base, |m, &r| m | (1 << r));
+    let pinned = fields
+        .iter()
+        .fold(1 << base, |mask, &register| mask | (1 << register));
     let live = coalesce(
-        f,
+        fragment,
         edges,
-        pre,
+        prefix_block,
         volatile & !pinned & !reserved,
         writebacks,
         pinned,
     );
-    for i in pre + 1..f.blocks.len() {
-        let Some(br) = f.blocks[i].instructions.last() else {
+    for block_index in prefix_block + 1..fragment.blocks.len() {
+        let Some(branch_row) = fragment.blocks[block_index].instructions.last() else {
             continue;
         };
-        if controls.get(br.instruction).is_none_or(|forms| {
-            forms.baseline.alternative != br.alternative || forms.baseline.bytes.len() != 4
+        if controls.get(branch_row.instruction).is_none_or(|forms| {
+            forms.baseline.alternative != branch_row.alternative || forms.baseline.bytes.len() != 4
         }) {
             continue;
         }
-        if let Some((fall, code)) =
-            diamond(f, edges, i, &live, pinned, volatile & writable_gprs, pre)
-        {
-            let br = f.blocks[i].instructions.last_mut().unwrap();
-            br.bytes.clear();
-            controls.record_fallthrough_guard(br.instruction);
-            let rows = &mut f.blocks[fall].instructions;
+        if let Some((fallthrough_index, code)) = diamond(
+            fragment,
+            edges,
+            block_index,
+            &live,
+            pinned,
+            volatile & writable_gprs,
+            prefix_block,
+        ) {
+            let branch_row = fragment.blocks[block_index]
+                .instructions
+                .last_mut()
+                .unwrap();
+            branch_row.bytes.clear();
+            controls.record_fallthrough_guard(branch_row.instruction);
+            let rows = &mut fragment.blocks[fallthrough_index].instructions;
             let (_, body) = rows.split_last_mut().unwrap();
             for row in body.iter_mut() {
                 row.bytes.clear();
@@ -377,8 +445,8 @@ pub(in crate::post_alloc_opt) fn promote(
     if already_promoted {
         return Some(());
     }
-    for (b, i) in exits {
-        f.blocks[b].instructions[i]
+    for (block_index, row_index) in exits {
+        fragment.blocks[block_index].instructions[row_index]
             .bytes
             .splice(..0, stores.iter().copied());
     }
@@ -387,41 +455,44 @@ pub(in crate::post_alloc_opt) fn promote(
 
 fn valid_resident(base: u32, fields: &[u32], bytes: &[u8], unavailable: u32) -> bool {
     let mut used = unavailable | (1 << base);
-    for &reg in fields {
-        if !matches!(reg, 0..=17 | 19..=28) || used & (1 << reg) != 0 {
+    for &register in fields {
+        if !matches!(register, 0..=17 | 19..=28) || used & (1 << register) != 0 {
             return false;
         }
-        used |= 1 << reg;
+        used |= 1 << register;
     }
     transfers(true, base, fields).as_deref() == Some(bytes)
 }
 
 // The admission scan has restricted body words to register arithmetic,
 // immediate arithmetic and bitfield extracts. SP operands are excluded.
-fn binary(w: u32) -> bool {
-    matches!(w >> 24, 0x8b | 0xcb | 0xaa | 0xca | 0x93 | 0x9b | 0xeb)
+fn binary(instruction_word: u32) -> bool {
+    matches!(
+        instruction_word >> 24,
+        0x8b | 0xcb | 0xaa | 0xca | 0x93 | 0x9b | 0xeb
+    )
 }
-fn reads(w: u32) -> u32 {
-    let mut r = 1 << ((w >> 5) & 31);
-    if binary(w) {
-        r |= 1 << ((w >> 16) & 31)
+fn reads(instruction_word: u32) -> u32 {
+    let mut read_mask = 1 << ((instruction_word >> 5) & 31);
+    if binary(instruction_word) {
+        read_mask |= 1 << ((instruction_word >> 16) & 31)
     }
-    r & 0x7fff_ffff
+    read_mask & 0x7fff_ffff
 }
-fn rewrite(w: u32, from: u32, to: u32) -> u32 {
-    let mut out = w;
-    if (w >> 5) & 31 == from {
+fn rewrite(instruction_word: u32, from: u32, to: u32) -> u32 {
+    let mut out = instruction_word;
+    if (instruction_word >> 5) & 31 == from {
         out = (out & !(31 << 5)) | (to << 5)
     }
-    if binary(w) && (w >> 16) & 31 == from {
+    if binary(instruction_word) && (instruction_word >> 16) & 31 == from {
         out = (out & !(31 << 16)) | (to << 16)
     }
     out
 }
 fn coalesce(
-    f: &mut FunctionFragment,
+    fragment: &mut FunctionFragment,
     edges: &SuccessorGraph,
-    pre: usize,
+    prefix_block: usize,
     available: u32,
     writebacks: u64,
     pinned: u32,
@@ -430,19 +501,19 @@ fn coalesce(
     let mut uses = [0u32; 64];
     let mut defs = [0u32; 64];
     let mut tail = [0u32; 64];
-    for (i, block) in f.blocks.iter().enumerate().skip(pre + 1) {
+    for (block_index, block) in fragment.blocks.iter().enumerate().skip(prefix_block + 1) {
         // A verified store-only exit consumes all fields and the base.
         // Never decode STP or STR as a register definition.
-        if writebacks & (1 << i) != 0 {
-            uses[i] = pinned;
+        if writebacks & (1 << block_index) != 0 {
+            uses[block_index] = pinned;
             continue;
         }
         for row in &block.instructions {
             if row.branch.is_some() {
-                if let Some(w) = read_u32_le(&row.bytes)
-                    && w & 0x7e00_0000 == 0x3400_0000
+                if let Some(instruction_word) = read_u32_le(&row.bytes)
+                    && instruction_word & 0x7e00_0000 == 0x3400_0000
                 {
-                    tail[i] = 1 << (w & 31);
+                    tail[block_index] = 1 << (instruction_word & 31);
                 }
                 continue;
             }
@@ -450,126 +521,144 @@ fn coalesce(
                 continue;
             }
             for &bytes in row.bytes.as_chunks::<4>().0 {
-                let w = u32::from_le_bytes(bytes);
-                uses[i] |= reads(w) & !defs[i];
-                defs[i] |= 1 << (w & 31)
+                let instruction_word = u32::from_le_bytes(bytes);
+                uses[block_index] |= reads(instruction_word) & !defs[block_index];
+                defs[block_index] |= 1 << (instruction_word & 31)
             }
         }
     }
     let mut entry = uses;
     loop {
         let mut changed = false;
-        for i in (pre + 1..f.blocks.len()).rev() {
-            for &to in edges.of(i) {
-                tail[i] |= entry[to as usize];
+        for block_index in (prefix_block + 1..fragment.blocks.len()).rev() {
+            for &to in edges.of(block_index) {
+                tail[block_index] |= entry[to as usize];
             }
-            let new = uses[i] | (tail[i] & !defs[i]);
-            changed |= new != entry[i];
-            entry[i] = new;
+            let updated_live = uses[block_index] | (tail[block_index] & !defs[block_index]);
+            changed |= updated_live != entry[block_index];
+            entry[block_index] = updated_live;
         }
         if !changed {
             break;
         }
     }
-    for (bi, block) in f.blocks.iter_mut().enumerate().skip(pre + 1) {
-        if writebacks & (1 << bi) != 0 {
+    for (block_index, block) in fragment
+        .blocks
+        .iter_mut()
+        .enumerate()
+        .skip(prefix_block + 1)
+    {
+        if writebacks & (1 << block_index) != 0 {
             continue;
         }
-        let scratch = available & !tail[bi];
-        let mut ops = Vec::new();
-        for (i, row) in block.instructions.iter().enumerate() {
+        let scratch = available & !tail[block_index];
+        let mut operations = Vec::new();
+        for (row_index, row) in block.instructions.iter().enumerate() {
             if row.branch.is_some() || !matches!(row.control, Control::None) {
                 continue;
             }
             for &bytes in row.bytes.as_chunks::<4>().0 {
-                ops.push((i, u32::from_le_bytes(bytes)))
+                operations.push((row_index, u32::from_le_bytes(bytes)))
             }
         }
-        if !ops.iter().any(|&(_, w)| w & 0xffe0_ffe0 == MOV) {
+        if !operations
+            .iter()
+            .any(|&(_, instruction_word)| instruction_word & 0xffe0_ffe0 == MOV)
+        {
             continue;
         }
-        for &(i, _) in &ops {
-            block.instructions[i].bytes.clear()
+        for &(row_index, _) in &operations {
+            block.instructions[row_index].bytes.clear()
         }
         // Propagate copies until either physical register changes.
-        for i in 0..ops.len() {
-            let w = ops[i].1;
-            if w & 0xffe0_ffe0 != MOV {
+        for operation_index in 0..operations.len() {
+            let instruction_word = operations[operation_index].1;
+            if instruction_word & 0xffe0_ffe0 != MOV {
                 continue;
             }
-            let dst = w & 31;
-            let src = (w >> 16) & 31;
-            if dst == 31 || src == 31 {
+            let destination_register = instruction_word & 31;
+            let source_register = (instruction_word >> 16) & 31;
+            if destination_register == 31 || source_register == 31 {
                 continue;
             }
-            for (_, op) in &mut ops[i + 1..] {
-                *op = rewrite(*op, dst, src);
-                if *op & 31 == dst || *op & 31 == src {
+            for (_, operation) in &mut operations[operation_index + 1..] {
+                *operation = rewrite(*operation, destination_register, source_register);
+                if *operation & 31 == destination_register || *operation & 31 == source_register {
                     break;
                 }
             }
         }
         let mut live = !scratch;
-        let mut keep = vec![true; ops.len()];
-        for i in (0..ops.len()).rev() {
-            let w = ops[i].1;
-            let dst = w & 31;
-            if dst != 31 && live & (1 << dst) == 0 {
-                keep[i] = false;
+        let mut keep = vec![true; operations.len()];
+        for operation_index in (0..operations.len()).rev() {
+            let instruction_word = operations[operation_index].1;
+            let destination_register = instruction_word & 31;
+            if destination_register != 31 && live & (1 << destination_register) == 0 {
+                keep[operation_index] = false;
                 continue;
             }
-            live = (live & !(1 << dst)) | reads(w);
+            live = (live & !(1 << destination_register)) | reads(instruction_word);
         }
-        let mut pos = 0;
-        ops.retain(|_| {
-            pos += 1;
-            keep[pos - 1]
+        let mut position = 0;
+        operations.retain(|_| {
+            position += 1;
+            keep[position - 1]
         });
         // Compute straight into the field register when the source
         // temporary is local and there is no intervening interference.
-        for i in (0..ops.len()).rev() {
-            let w = ops[i].1;
-            if w & 0xffe0_ffe0 != MOV {
+        for operation_index in (0..operations.len()).rev() {
+            let instruction_word = operations[operation_index].1;
+            if instruction_word & 0xffe0_ffe0 != MOV {
                 continue;
             }
-            let dst = w & 31;
-            let src = (w >> 16) & 31;
-            if src == dst || dst == 31 || scratch & (1 << src) == 0 {
-                continue;
-            }
-            let Some(j) = (0..i).rev().find(|&j| ops[j].1 & 31 == src) else {
-                continue;
-            };
-            if ops[j + 1..i]
-                .iter()
-                .any(|&(_, op)| op & 31 == dst || reads(op) & (1 << dst) != 0)
+            let destination_register = instruction_word & 31;
+            let source_register = (instruction_word >> 16) & 31;
+            if source_register == destination_register
+                || destination_register == 31
+                || scratch & (1 << source_register) == 0
             {
                 continue;
             }
-            let end = (i + 1..ops.len())
-                .find(|&k| ops[k].1 & 31 == src)
-                .map_or(ops.len(), |k| k + 1);
+            let Some(producer_index) = (0..operation_index)
+                .rev()
+                .find(|&candidate| operations[candidate].1 & 31 == source_register)
+            else {
+                continue;
+            };
+            if operations[producer_index + 1..operation_index]
+                .iter()
+                .any(|&(_, operation)| {
+                    operation & 31 == destination_register
+                        || reads(operation) & (1 << destination_register) != 0
+                })
+            {
+                continue;
+            }
+            let end = (operation_index + 1..operations.len())
+                .find(|&later_index| operations[later_index].1 & 31 == source_register)
+                .map_or(operations.len(), |later_index| later_index + 1);
             let mut conflict = false;
             let mut blocked = false;
-            for &(_, op) in &ops[i + 1..end] {
-                if blocked && reads(op) & (1 << src) != 0 {
+            for &(_, operation) in &operations[operation_index + 1..end] {
+                if blocked && reads(operation) & (1 << source_register) != 0 {
                     conflict = true
                 }
-                blocked |= op & 31 == dst;
+                blocked |= operation & 31 == destination_register;
             }
             if conflict {
                 continue;
             }
-            ops[j].1 = (ops[j].1 & !31) | dst;
-            for (_, op) in &mut ops[j + 1..end] {
-                *op = rewrite(*op, src, dst)
+            operations[producer_index].1 =
+                (operations[producer_index].1 & !31) | destination_register;
+            for (_, operation) in &mut operations[producer_index + 1..end] {
+                *operation = rewrite(*operation, source_register, destination_register)
             }
-            ops.remove(i);
+            operations.remove(operation_index);
         }
-        for (i, w) in ops {
-            block.instructions[i]
+        for (row_index, instruction_word) in operations {
+            block.instructions[row_index]
                 .bytes
-                .extend_from_slice(&w.to_le_bytes())
+                .extend_from_slice(&instruction_word.to_le_bytes())
         }
     }
     entry
@@ -578,162 +667,189 @@ fn coalesce(
 // If both arms are pure and reconverge, speculate their integer operations
 // and select live results under the original flags. Never speculate a load.
 fn diamond(
-    f: &FunctionFragment,
+    fragment: &FunctionFragment,
     edges: &SuccessorGraph,
-    i: usize,
+    guard_index: usize,
     live: &[u32; 64],
     pinned: u32,
     volatile: u32,
-    pre: usize,
+    prefix_block: usize,
 ) -> Option<(usize, Vec<u32>)> {
-    let b = &f.blocks;
-    let br = b[i].instructions.last()?;
-    let Some(Branch::Conditional(c)) = br.branch.as_deref() else {
+    let blocks = &fragment.blocks;
+    let branch_row = blocks[guard_index].instructions.last()?;
+    let Some(Branch::Conditional(conditional)) = branch_row.branch.as_deref() else {
         return None;
     };
-    if read_u32_le(&br.bytes)? & 0xff00_001f != 0x5400_0000
-        || b.get(i + 1)?.block != c.when_fallthrough_block
+    if read_u32_le(&branch_row.bytes)? & 0xff00_001f != 0x5400_0000
+        || blocks.get(guard_index + 1)?.block != conditional.when_fallthrough_block
     {
         return None;
     }
-    let fall = i + 1;
-    let taken = b.iter().position(|x| x.block == c.when_taken_block)?;
-    if taken == fall
-        || taken <= pre
-        || (0..b.len()).any(|k| k != i && edges.of(k).contains(&(fall as u32)))
+    let fallthrough_index = guard_index + 1;
+    let taken = blocks
+        .iter()
+        .position(|block| block.block == conditional.when_taken_block)?;
+    if taken == fallthrough_index
+        || taken <= prefix_block
+        || (0..blocks.len()).any(|block_index| {
+            block_index != guard_index
+                && edges.of(block_index).contains(&(fallthrough_index as u32))
+        })
     {
         return None;
     }
-    let &[join] = edges.of(fall) else { return None };
+    let &[join] = edges.of(fallthrough_index) else {
+        return None;
+    };
     if edges.of(taken) != [join]
         || join as usize == taken
-        || join as usize == fall
-        || join as usize == i
+        || join as usize == fallthrough_index
+        || join as usize == guard_index
     {
         return None;
     }
-    let mut ops = Vec::new();
+    let mut operations = Vec::new();
     let mut writes = u32::MAX;
     let mut paths = Vec::new();
-    for arm in [taken, fall] {
-        let (last, body) = b[arm].instructions.split_last()?;
-        if !matches!(last.branch.as_deref(),Some(Branch::Jump(j)) if j.target_block==b[join as usize].block)
+    for arm in [taken, fallthrough_index] {
+        let (last, body) = blocks[arm].instructions.split_last()?;
+        if !matches!(last.branch.as_deref(),Some(Branch::Jump(jump)) if jump.target_block==blocks[join as usize].block)
         {
             return None;
         }
-        let mut env: [usize; 32] = std::array::from_fn(|j| j);
+        let mut environment: [usize; 32] = std::array::from_fn(|register_index| register_index);
         let mut changed = 0u32;
-        let start = ops.len();
-        for r in body {
-            if !matches!(r.control, Control::None) {
+        let start = operations.len();
+        for row in body {
+            if !matches!(row.control, Control::None) {
                 return None;
             }
-            for &raw in r.bytes.as_chunks::<4>().0 {
-                let w = u32::from_le_bytes(raw);
-                let d = (w & 31) as usize;
-                if d == 31 || w & 0xffc0_0000 == 0xf100_0000 {
+            for &raw in row.bytes.as_chunks::<4>().0 {
+                let instruction_word = u32::from_le_bytes(raw);
+                let destination_register = (instruction_word & 31) as usize;
+                if destination_register == 31 || instruction_word & 0xffc0_0000 == 0xf100_0000 {
                     return None;
                 }
-                changed |= 1 << d;
-                let a = env[((w >> 5) & 31) as usize];
-                let z = if binary(w) {
-                    env[((w >> 16) & 31) as usize]
+                changed |= 1 << destination_register;
+                let first_source = environment[((instruction_word >> 5) & 31) as usize];
+                let second_source = if binary(instruction_word) {
+                    environment[((instruction_word >> 16) & 31) as usize]
                 } else {
                     31
                 };
-                env[d] = 32 + ops.len();
-                ops.push((w, a, z));
+                environment[destination_register] = 32 + operations.len();
+                operations.push((instruction_word, first_source, second_source));
             }
         }
-        if !(2..=20).contains(&(ops.len() - start)) {
+        if !(2..=20).contains(&(operations.len() - start)) {
             return None;
         }
         writes &= changed;
-        paths.push(env);
+        paths.push(environment);
     }
-    let mut remat = Vec::new();
+    let mut rematerialized = Vec::new();
     let mut needed = live[join as usize] | pinned;
-    for r in &b[pre].instructions {
-        if let Some(w) = read_u32_le(&r.bytes)
-            && w & 0xff80_0000 == 0xd280_0000
-            && volatile & (1 << (w & 31)) != 0
+    for row in &blocks[prefix_block].instructions {
+        if let Some(instruction_word) = read_u32_le(&row.bytes)
+            && instruction_word & 0xff80_0000 == 0xd280_0000
+            && volatile & (1 << (instruction_word & 31)) != 0
         {
-            let d = (w & 31) as usize;
-            if paths.iter().all(|e| e[d] == d)
-                && !ops.iter().any(|&(_, a, z)| a == d || z == d)
-                && b[pre]
+            let destination_register = (instruction_word & 31) as usize;
+            if paths
+                .iter()
+                .all(|environment| environment[destination_register] == destination_register)
+                && !operations.iter().any(|&(_, first_source, second_source)| {
+                    first_source == destination_register || second_source == destination_register
+                })
+                && blocks[prefix_block]
                     .instructions
                     .iter()
-                    .flat_map(|r| r.bytes.as_chunks::<4>().0)
-                    .filter(|&&raw| u32::from_le_bytes(raw) & 31 == d as u32)
+                    .flat_map(|row| row.bytes.as_chunks::<4>().0)
+                    .filter(|&&raw| u32::from_le_bytes(raw) & 31 == destination_register as u32)
                     .count()
                     == 1
             {
-                remat.push(w);
-                needed &= !(1 << d);
+                rematerialized.push(instruction_word);
+                needed &= !(1 << destination_register);
             }
         }
     }
     let mut pool = (volatile | writes) & 0x1ffb_ffff;
-    let mut last = vec![0; 32 + ops.len()];
-    for (k, &(_, a, z)) in ops.iter().enumerate() {
-        last[a] = k + 1;
-        last[z] = k + 1;
+    let mut last = vec![0; 32 + operations.len()];
+    for (operation_index, &(_, first_source, second_source)) in operations.iter().enumerate() {
+        last[first_source] = operation_index + 1;
+        last[second_source] = operation_index + 1;
     }
     let mut outputs = Vec::new();
-    for d in 0..31 {
-        if needed & (1 << d) == 0 {
+    for destination_register in 0..31 {
+        if needed & (1 << destination_register) == 0 {
             continue;
         }
-        let (a, z) = (paths[0][d], paths[1][d]);
-        if a == z {
-            pool &= !(1 << d);
+        let (first_source, second_source) = (
+            paths[0][destination_register],
+            paths[1][destination_register],
+        );
+        if first_source == second_source {
+            pool &= !(1 << destination_register);
             continue;
         }
-        outputs.push((d as u32, a, z));
-        last[a] = usize::MAX;
-        last[z] = usize::MAX;
+        outputs.push((destination_register as u32, first_source, second_source));
+        last[first_source] = usize::MAX;
+        last[second_source] = usize::MAX;
     }
     let mut regs: Vec<u32> = (0..32).collect();
     let mut free = pool;
-    for (d, &end) in last[..31].iter().enumerate() {
+    for (destination_register, &end) in last[..31].iter().enumerate() {
         if end > 0 {
-            free &= !(1 << d);
+            free &= !(1 << destination_register);
         }
     }
     let mut code = Vec::new();
-    for (k, (w, a, z)) in ops.into_iter().enumerate() {
-        for v in [a, z] {
-            if last[v] == k + 1 {
-                free |= pool & (1 << regs[v]);
+    for (operation_index, (instruction_word, first_source, second_source)) in
+        operations.into_iter().enumerate()
+    {
+        for value_index in [first_source, second_source] {
+            if last[value_index] == operation_index + 1 {
+                free |= pool & (1 << regs[value_index]);
             }
         }
         if free == 0 {
             return None;
         }
-        let dst = free.trailing_zeros();
-        let mut new = (w & !0x3ff) | (regs[a] << 5) | dst;
-        if binary(w) {
-            new = (new & !(31 << 16)) | (regs[z] << 16);
+        let destination_register = free.trailing_zeros();
+        let mut rewritten_word =
+            (instruction_word & !0x3ff) | (regs[first_source] << 5) | destination_register;
+        if binary(instruction_word) {
+            rewritten_word = (rewritten_word & !(31 << 16)) | (regs[second_source] << 16);
         }
-        code.push(new);
-        regs.push(dst);
-        if last[32 + k] != 0 {
-            free &= !(1 << dst);
+        code.push(rewritten_word);
+        regs.push(destination_register);
+        if last[32 + operation_index] != 0 {
+            free &= !(1 << destination_register);
         }
     }
     while !outputs.is_empty() {
-        let k = outputs.iter().enumerate().position(|(i, &(d, _, _))| {
-            !outputs
-                .iter()
-                .enumerate()
-                .any(|(j, &(_, a, z))| i != j && (regs[a] == d || regs[z] == d))
-        })?;
-        let (d, a, z) = outputs.remove(k);
-        code.push(0x9a80_0000 | (regs[z] << 16) | (regs[a] << 5) | d);
+        let output_index = outputs.iter().enumerate().position(
+            |(candidate_index, &(destination_register, _, _))| {
+                !outputs.iter().enumerate().any(
+                    |(other_index, &(_, first_source, second_source))| {
+                        candidate_index != other_index
+                            && (regs[first_source] == destination_register
+                                || regs[second_source] == destination_register)
+                    },
+                )
+            },
+        )?;
+        let (destination_register, first_source, second_source) = outputs.remove(output_index);
+        code.push(
+            0x9a80_0000
+                | (regs[second_source] << 16)
+                | (regs[first_source] << 5)
+                | destination_register,
+        );
     }
-    code.extend(remat);
-    Some((fall, code))
+    code.extend(rematerialized);
+    Some((fallthrough_index, code))
 }
 
 #[cfg(test)]

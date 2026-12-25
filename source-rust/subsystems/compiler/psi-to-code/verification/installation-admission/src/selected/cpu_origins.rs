@@ -107,7 +107,9 @@ fn capture_function(
         let mut values = graph
             .as_ref()
             .map_err(Clone::clone)
-            .and_then(|g| super::expressions::Expressions::new(function, g));
+            .and_then(|control_graph| {
+                super::expressions::Expressions::new(function, control_graph)
+            });
         for (instruction_id, access) in msr_sites {
             let selector = super::unique_constant_operand_row(function, instruction_id, 0)
                 .and_then(|row| match &mut values {
@@ -125,7 +127,7 @@ fn capture_function(
                             | super::expressions::Word::Cpu { .. }
                             | super::expressions::Word::Call(_) => None,
                         }),
-                    Err(err) => Err(err.clone()),
+                    Err(error) => Err(error.clone()),
                 })
                 .map_err(|error| error.to_string().into());
             result

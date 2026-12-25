@@ -124,7 +124,9 @@ pub(super) fn licenses(
         let existing = if let Some(&slot) = op_slots.get(grant.operation as usize) {
             (slot != u32::MAX).then_some(slot as usize)
         } else {
-            license_ops.iter().position(|&op| op == grant.operation)
+            license_ops
+                .iter()
+                .position(|&licensed_operation| licensed_operation == grant.operation)
         };
         let at = match existing {
             Some(at) => at,

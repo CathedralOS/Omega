@@ -91,13 +91,21 @@ impl<'module> CheckedBodyIndex<'module> {
             .boundary_application_candidates
             .iter()
             .enumerate()
-            .filter_map(|(pos, candidate)| {
+            .filter_map(|(candidate_position, candidate)| {
                 let callable = module.identities.text(candidate.selection_identity)?;
-                Some(((callable, candidate.selection_package), pos, candidate))
+                Some((
+                    (callable, candidate.selection_package),
+                    candidate_position,
+                    candidate,
+                ))
             })
             .collect::<Vec<_>>();
-        if by_selection.len() > 1 && !by_selection.is_sorted_by_key(|&(key, pos, _)| (key, pos)) {
-            by_selection.sort_unstable_by_key(|&(key, pos, _)| (key, pos));
+        if by_selection.len() > 1
+            && !by_selection
+                .is_sorted_by_key(|&(key, candidate_position, _)| (key, candidate_position))
+        {
+            by_selection
+                .sort_unstable_by_key(|&(key, candidate_position, _)| (key, candidate_position));
         }
         Self { by_selection }
     }
@@ -115,8 +123,10 @@ impl<'module> CheckedBodyIndex<'module> {
         &'module terminal_psi::BoundaryApplicationCandidate,
     )] {
         let key = (callable, package);
-        let start = self.by_selection.partition_point(|&(k, _, _)| k < key);
-        let len = self.by_selection[start..].partition_point(|&(k, _, _)| k == key);
+        let start = self
+            .by_selection
+            .partition_point(|&(entry_key, _, _)| entry_key < key);
+        let len = self.by_selection[start..].partition_point(|&(entry_key, _, _)| entry_key == key);
         &self.by_selection[start..start + len]
     }
 }

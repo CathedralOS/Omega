@@ -23,8 +23,8 @@ use terminal_psi::{StructuralAccess, StructuralParameterDeclaration};
 fn collect_edges_with_work(edge_work: &[EdgeWork]) -> Vec<semantic_vocabulary::EdgeId> {
     let mut edges: Vec<semantic_vocabulary::EdgeId> = edge_work
         .iter()
-        .filter(|w| !w.preparation.is_empty() || !w.cleanup.is_empty())
-        .map(|w| w.edge)
+        .filter(|edge_work| !edge_work.preparation.is_empty() || !edge_work.cleanup.is_empty())
+        .map(|edge_work| edge_work.edge)
         .collect();
     if !edges.is_sorted() {
         edges.sort_unstable();
@@ -77,7 +77,7 @@ pub(crate) fn share(
     let entry_idx = function
         .blocks
         .iter()
-        .position(|b| b.id == function.entry_block)
+        .position(|block| block.id == function.entry_block)
         .unwrap_or(0);
     // Dissolution renames slots but leaves the register operands in place
     // until drop_copies, so both checks can use the same counts.
@@ -504,8 +504,12 @@ enum Lattice {
 impl Lattice {
     fn meet(self, other: Self) -> Self {
         match (self, other) {
-            (Self::Top, x) | (x, Self::Top) => x,
-            (Self::Single(a), Self::Single(b)) if a == b => Self::Single(a),
+            (Self::Top, candidate) | (candidate, Self::Top) => candidate,
+            (Self::Single(first_value), Self::Single(second_value))
+                if first_value == second_value =>
+            {
+                Self::Single(first_value)
+            }
             _ => Self::Bottom,
         }
     }

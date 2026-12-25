@@ -1166,7 +1166,7 @@ pub(super) fn instance_with_arguments(
         .type_references
         .type_reference_handles(arguments)
         .iter()
-        .map(|&r| (r, None))
+        .map(|&type_ref| (type_ref, None))
         .collect();
     instance_with_argument_refs(context, definition, machine, &arg_pairs, spec_type_args)
 }
@@ -1257,20 +1257,20 @@ pub(super) fn instance_with_argument_refs(
                     TypeReferenceNode::Named(ident) => Some(ident.as_str(context.syntax)),
                     _ => None,
                 };
-                if let Some(pos) = tparams_span.and_then(|span| {
+                if let Some(param_position) = tparams_span.and_then(|span| {
                     context
                         .syntax
                         .items
                         .type_parameters(span)
                         .iter()
                         .position(|param| {
-                            sym.is_some_and(|s| {
+                            sym.is_some_and(|symbol| {
                                 context.resolved.parameter_symbol(param.name.source_span())
-                                    == Some(s)
+                                    == Some(symbol)
                             }) || named_str
                                 .is_some_and(|name| param.name.as_str(context.syntax) == name)
                         })
-                }) && let Some(&concrete) = spec_type_args.get(pos)
+                }) && let Some(&concrete) = spec_type_args.get(param_position)
                 {
                     concrete
                 } else if let Some(sym) = sym {

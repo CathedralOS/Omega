@@ -42,7 +42,7 @@ fn selected_intrinsic_provenance<'a>(
             if let Some((_, position)) = original_order[original_first..]
                 .iter()
                 .take_while(|(name, _)| *name == plan.name.as_str())
-                .find(|(_, pos)| original_plans[*pos] == *plan)
+                .find(|(_, entry_position)| original_plans[*entry_position] == *plan)
             {
                 let row_executions = proposal
                     .providers()
@@ -77,7 +77,7 @@ fn selected_intrinsic_provenance<'a>(
             let leaf = leaf_order[leaf_first..]
                 .iter()
                 .take_while(|(name, _)| *name == plan.name.as_str())
-                .map(|(_, pos)| &direct_leaves[*pos])
+                .map(|(_, entry_position)| &direct_leaves[*entry_position])
                 .find(|leaf| leaf.plan == *plan)
                 .ok_or_else(|| {
                     vec![

@@ -194,7 +194,7 @@ impl ServiceArgKey {
             Self::Qualified(base, domains) => {
                 let doms = domains
                     .iter()
-                    .map(|d| format!("d{d}"))
+                    .map(|domain| format!("d{domain}"))
                     .collect::<Vec<_>>()
                     .join("&");
                 format!("{}[{doms}]", base.identity_fragment())
@@ -523,8 +523,8 @@ fn hash_canonical_generic_arg(mut hash: u64, arg: &CanonicalGenericArg) -> u64 {
             }
             hash = fnv1a_mix_u32(hash, members.len() as u32);
             for (name, member) in members {
-                for &b in name.as_bytes() {
-                    hash = fnv1a_mix_u32(hash, u32::from(b));
+                for &byte in name.as_bytes() {
+                    hash = fnv1a_mix_u32(hash, u32::from(byte));
                 }
                 match member {
                     CanonicalConformanceMember::Selected(sym) => {
@@ -535,8 +535,8 @@ fn hash_canonical_generic_arg(mut hash: u64, arg: &CanonicalGenericArg) -> u64 {
                         requirement_ordinal,
                     } => {
                         hash = fnv1a_mix_u32(hash, 2);
-                        for &b in declaring_trait.as_bytes() {
-                            hash = fnv1a_mix_u32(hash, u32::from(b));
+                        for &byte in declaring_trait.as_bytes() {
+                            hash = fnv1a_mix_u32(hash, u32::from(byte));
                         }
                         hash = fnv1a_mix_u32(hash, *requirement_ordinal as u32);
                     }
@@ -1837,7 +1837,9 @@ impl<'a> SideTableContext<'a> {
         self.active_some_witnesses
             .iter()
             .rev()
-            .find_map(|&(idx, record_id)| (idx == param_index).then_some(record_id))
+            .find_map(|&(witness_index, record_id)| {
+                (witness_index == param_index).then_some(record_id)
+            })
     }
 
     fn data_all_type_params_existential(&self, definition: &DataDefinition) -> bool {
@@ -2090,9 +2092,9 @@ impl<'a> SideTableContext<'a> {
             && self
                 .records
                 .iter()
-                .map(|(_, r)| r)
+                .map(|(_, record)| record)
                 .zip(&pre.records)
-                .all(|(a, b)| a == b)
+                .all(|(current, previous)| current == previous)
             && self.scalar_applications == pre.scalar_applications
             && self.nominal == pre.nominal
             && self.data_type_requires_origins == pre.data_type_requires_origins
@@ -2105,12 +2107,16 @@ impl<'a> SideTableContext<'a> {
             next_field_id: self.next_field_id,
             next_case_id: self.next_case_id,
             shared_byte_view_record: self.shared_byte_view_record,
-            records: self.records.iter().map(|(_, r)| r.clone()).collect(),
+            records: self
+                .records
+                .iter()
+                .map(|(_, record)| record.clone())
+                .collect(),
             boundaries: self
                 .boundaries
                 .rows
                 .iter()
-                .map(|(_, r)| r.clone())
+                .map(|(_, boundary)| boundary.clone())
                 .collect(),
             service_keys: self.service_keys.clone(),
             scalar_applications: self.scalar_applications.clone(),
@@ -2132,17 +2138,17 @@ impl<'a> SideTableContext<'a> {
             && self
                 .records
                 .iter()
-                .map(|(_, r)| r)
+                .map(|(_, record)| record)
                 .zip(&pre.records)
-                .all(|(a, b)| a == b)
+                .all(|(current, previous)| current == previous)
             && self.boundaries.rows.len() == pre.boundaries.len()
             && self
                 .boundaries
                 .rows
                 .iter()
-                .map(|(_, r)| r)
+                .map(|(_, boundary)| boundary)
                 .zip(&pre.boundaries)
-                .all(|(a, b)| a == b)
+                .all(|(current, previous)| current == previous)
             && self.service_keys == pre.service_keys
             && self.scalar_applications == pre.scalar_applications
             && self.nominal == pre.nominal
@@ -2176,7 +2182,7 @@ impl<'a> SideTableContext<'a> {
             .collect();
         let first_tail_id = plans
             .first()
-            .map(|p| p.machine_id.get())
+            .map(|plan| plan.machine_id.get())
             .unwrap_or(u64::MAX);
         let mut all_spec_keys = Vec::new();
         for (slot, entry) in self.spec_to_machine.iter().enumerate() {
@@ -2188,15 +2194,15 @@ impl<'a> SideTableContext<'a> {
             }
         }
         let mut new_symbol_bindings = Vec::new();
-        for &(k, v) in self.symbol_to_machine.iter() {
-            if symbol_to_machine_before.get(k).copied() != Some(v) {
-                new_symbol_bindings.push((k, v));
+        for &(symbol, machine_id) in self.symbol_to_machine.iter() {
+            if symbol_to_machine_before.get(symbol).copied() != Some(machine_id) {
+                new_symbol_bindings.push((symbol, machine_id));
             }
         }
         let mut new_conformance_bindings = Vec::new();
-        for &(k, v) in self.conformance_method_symbol_to_machine.iter() {
-            if conformance_sym_before.get(k).copied() != Some(v) {
-                new_conformance_bindings.push((k, v));
+        for &(symbol, machine_id) in self.conformance_method_symbol_to_machine.iter() {
+            if conformance_sym_before.get(symbol).copied() != Some(machine_id) {
+                new_conformance_bindings.push((symbol, machine_id));
             }
         }
         super::prelude_declarations::TailBindingSnapshot {
@@ -2223,9 +2229,9 @@ impl<'a> SideTableContext<'a> {
         resolved_plan_specs: &[Option<SpecId>],
         resolved_extra_specs: &[(SpecId, MachineId)],
     ) {
-        for (idx, &plan) in snap.plans.iter().enumerate() {
+        for (plan_index, &plan) in snap.plans.iter().enumerate() {
             let mut remapped = plan;
-            remapped.spec_id = resolved_plan_specs[idx];
+            remapped.spec_id = resolved_plan_specs[plan_index];
             if let Some(live_spec) = remapped.spec_id {
                 self.bind_spec_machine(live_spec, remapped.machine_id);
             }

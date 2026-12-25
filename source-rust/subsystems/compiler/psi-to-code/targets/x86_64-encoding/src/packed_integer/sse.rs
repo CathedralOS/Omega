@@ -627,12 +627,12 @@ impl Instruction {
             return Self::decode_vex(bytes);
         }
         if matches!(prefix, 0x48 | 0x49) {
-            if let [rex @ (0x48 | 0x49), op @ 0xb8..=0xbf, imm @ ..] = bytes {
+            if let [rex @ (0x48 | 0x49), opcode @ 0xb8..=0xbf, imm @ ..] = bytes {
                 let (imm_bytes, tail) = imm.split_at_checked(8)?;
                 let immediate = u64::from_le_bytes(imm_bytes.try_into().ok()?);
                 return Some((
                     Self::MovabsGprImm64 {
-                        destination_gpr: ((rex & 1) << 3) | (op & 7),
+                        destination_gpr: ((rex & 1) << 3) | (opcode & 7),
                         immediate,
                     },
                     tail,

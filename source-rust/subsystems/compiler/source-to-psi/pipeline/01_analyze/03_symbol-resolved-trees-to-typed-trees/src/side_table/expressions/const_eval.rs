@@ -124,7 +124,7 @@ impl<'input> SideTableTyper<'input> {
             if let Some(name) = type_name
                 && let Some(rest) = name.strip_prefix('u').or_else(|| name.strip_prefix('i'))
                 && !rest.is_empty()
-                && rest.bytes().all(|b| b.is_ascii_digit())
+                && rest.bytes().all(|byte| byte.is_ascii_digit())
                 && let Ok(bits) = rest.parse::<u64>()
                 && bits > 0
             {
@@ -359,7 +359,7 @@ impl<'input> SideTableTyper<'input> {
                     .items
                     .data_members(data_def.members)
                     .iter()
-                    .find_map(|m| match m {
+                    .find_map(|member| match member {
                         DataMember::Field(field) if field.name.as_str(self.ast) == field_name => {
                             Some(field.type_reference)
                         }
@@ -1021,9 +1021,13 @@ impl<'input> SideTableTyper<'input> {
                     .zip(act_params.iter())
                     .all(
                         |(&e_raw, &a_raw)| match (TypeId::new(e_raw), TypeId::new(a_raw)) {
-                            (Some(e), Some(a)) => {
-                                self.callable_access_matches(e, a)
-                                    && self.types_compatible_with_generic_expected(e, a, depth + 1)
+                            (Some(expected_ty), Some(actual_ty)) => {
+                                self.callable_access_matches(expected_ty, actual_ty)
+                                    && self.types_compatible_with_generic_expected(
+                                        expected_ty,
+                                        actual_ty,
+                                        depth + 1,
+                                    )
                             }
                             _ => false,
                         },
@@ -1032,9 +1036,8 @@ impl<'input> SideTableTyper<'input> {
                     TypeId::new(exp_row.data_third),
                     TypeId::new(act_row.data_third),
                 ) {
-                    (Some(e), Some(a)) => {
-                        self.types_compatible_with_generic_expected(e, a, depth + 1)
-                    }
+                    (Some(expected_ty), Some(actual_ty)) => self
+                        .types_compatible_with_generic_expected(expected_ty, actual_ty, depth + 1),
                     _ => false,
                 };
                 params_ok && ret_ok
@@ -1057,9 +1060,12 @@ impl<'input> SideTableTyper<'input> {
                     .all(|(&e_raw, &a_raw)| {
                         e_raw == a_raw
                             || match (TypeId::new(e_raw), TypeId::new(a_raw)) {
-                                (Some(e), Some(a)) => {
-                                    self.types_compatible_with_generic_expected(e, a, depth + 1)
-                                }
+                                (Some(expected_ty), Some(actual_ty)) => self
+                                    .types_compatible_with_generic_expected(
+                                        expected_ty,
+                                        actual_ty,
+                                        depth + 1,
+                                    ),
                                 _ => false,
                             }
                     })
@@ -1161,12 +1167,14 @@ impl<'input> SideTableTyper<'input> {
                     let right =
                         self.carrier_family_in_expr(binary.right, target_param_name, depth + 1);
                     match (left, right) {
-                        (Some(a), Some(b)) => Some(match (a, b) {
-                            (CarrierIntegerFamily::Any, other)
-                            | (other, CarrierIntegerFamily::Any) => other,
-                            (first, _) => first,
-                        }),
-                        (Some(a), None) | (None, Some(a)) => Some(a),
+                        (Some(left_family), Some(right_family)) => {
+                            Some(match (left_family, right_family) {
+                                (CarrierIntegerFamily::Any, other)
+                                | (other, CarrierIntegerFamily::Any) => other,
+                                (first, _) => first,
+                            })
+                        }
+                        (Some(left_family), None) | (None, Some(left_family)) => Some(left_family),
                         (None, None) => None,
                     }
                 }
@@ -1684,9 +1692,9 @@ impl<'input> SideTableTyper<'input> {
                 };
                 if let ExpressionNode::Binary(binary) = self.ast.expressions.expression(*fact_expr)
                 {
-                    let is_result = |h: ExpressionHandle| {
+                    let is_result = |expr_handle: ExpressionHandle| {
                         matches!(
-                            self.ast.expressions.expression(h),
+                            self.ast.expressions.expression(expr_handle),
                             ExpressionNode::Name { members, .. }
                                 if {
                                     let ids = self.ast.expressions.identifier_path_members(*members);
@@ -1696,15 +1704,15 @@ impl<'input> SideTableTyper<'input> {
                     };
                     match binary.operator {
                         BinaryOperator::Equal => {
-                            let val = if is_result(binary.left) {
+                            let bound_value = if is_result(binary.left) {
                                 self.eval_const_u64(binary.right, 0)
                             } else if is_result(binary.right) {
                                 self.eval_const_u64(binary.left, 0)
                             } else {
                                 None
                             };
-                            if let Some(v) = val {
-                                if v > 0 {
+                            if let Some(concrete_value) = bound_value {
+                                if concrete_value > 0 {
                                     saw_positive = true;
                                 } else {
                                     saw_zero = true;
@@ -1720,7 +1728,9 @@ impl<'input> SideTableTyper<'input> {
                         }
                         BinaryOperator::GreaterOrEqual => {
                             if is_result(binary.left)
-                                && self.eval_const_u64(binary.right, 0).is_some_and(|v| v > 0)
+                                && self
+                                    .eval_const_u64(binary.right, 0)
+                                    .is_some_and(|bound_value| bound_value > 0)
                             {
                                 saw_positive = true;
                             }
@@ -1734,7 +1744,9 @@ impl<'input> SideTableTyper<'input> {
                         }
                         BinaryOperator::LessOrEqual => {
                             if is_result(binary.right)
-                                && self.eval_const_u64(binary.left, 0).is_some_and(|v| v > 0)
+                                && self
+                                    .eval_const_u64(binary.left, 0)
+                                    .is_some_and(|bound_value| bound_value > 0)
                             {
                                 saw_positive = true;
                             }

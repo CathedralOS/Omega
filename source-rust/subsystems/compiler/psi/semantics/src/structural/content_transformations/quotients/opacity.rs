@@ -16,8 +16,8 @@ impl MachineBindingTypes {
     /// block) take priority over operation-produced `structural_places`.
     fn new(machine: &TerminalMachine) -> Self {
         let mut op_ids = IdSet::<OperationId>::new();
-        for op in machine.operations() {
-            op_ids.insert(op.id);
+        for operation in machine.operations() {
+            op_ids.insert(operation.id);
         }
         let mut seen = IdSet::<PlaceId>::new();
         let mut entries = Vec::with_capacity(
@@ -59,7 +59,7 @@ impl MachineBindingTypes {
             Self::Sparse(entries) => entries
                 .binary_search_by_key(&place, |&(key, _)| key)
                 .ok()
-                .map(|idx| entries[idx].1),
+                .map(|entry_index| entries[entry_index].1),
         }
     }
 }

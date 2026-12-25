@@ -96,9 +96,9 @@ impl AllocationValues {
         if last_index <= 1 {
             return last < end;
         }
-        let pos =
+        let entry_index =
             1 + self.host_addresses[1..last_index].partition_point(|&address| address < start);
-        self.host_addresses[pos] < end
+        self.host_addresses[entry_index] < end
     }
 
     fn emulated_range_overlaps(&self, start: u64, end: u64) -> bool {

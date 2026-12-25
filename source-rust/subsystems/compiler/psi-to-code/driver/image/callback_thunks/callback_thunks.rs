@@ -234,7 +234,7 @@ pub(super) fn retained_handler_measurements(
         .filter_map(|body| {
             body.identity
                 .callback_thunk_placement_index()
-                .map(|i| (i, body))
+                .map(|placement_index| (placement_index, body))
         })
         .collect();
     // Preserve last-entry-wins semantics if a placement index ever repeats.
@@ -246,8 +246,8 @@ pub(super) fn retained_handler_measurements(
         let end = positions.partition_point(|(entry, _)| *entry <= placement);
         let body = end
             .checked_sub(1)
-            .filter(|&idx| positions[idx].0 == placement)
-            .map(|idx| positions[idx].1)
+            .filter(|&position_index| positions[position_index].0 == placement)
+            .map(|position_index| positions[position_index].1)
             .ok_or_else(|| {
                 realization_error(
                     "installed handler stack",
@@ -692,7 +692,7 @@ impl<'a, K: Copy + Ord, T> IndexedKeySlice<'a, K, T> {
         let mut order: Vec<(K, usize)> = slice
             .iter()
             .enumerate()
-            .map(|(idx, item)| (key_of(item), idx))
+            .map(|(item_index, item)| (key_of(item), item_index))
             .collect();
         // Stable sort preserves first-match order on ties.
         order.sort_by_key(|(key, _)| *key);
@@ -703,15 +703,17 @@ impl<'a, K: Copy + Ord, T> IndexedKeySlice<'a, K, T> {
         match self {
             Self::Linear(slice) => slice.iter().find(|item| key_of(item) == target),
             Self::DirectSorted(slice) => {
-                let pos = slice.partition_point(|item| key_of(item) < target);
-                slice.get(pos).filter(|item| key_of(item) == target)
+                let item_position = slice.partition_point(|item| key_of(item) < target);
+                slice
+                    .get(item_position)
+                    .filter(|item| key_of(item) == target)
             }
             Self::Sorted { slice, order } => {
-                let pos = order.partition_point(|(key, _)| *key < target);
+                let item_position = order.partition_point(|(key, _)| *key < target);
                 order
-                    .get(pos)
+                    .get(item_position)
                     .filter(|(key, _)| *key == target)
-                    .map(|&(_, idx)| &slice[idx])
+                    .map(|&(_, item_index)| &slice[item_index])
             }
         }
     }
@@ -738,11 +740,11 @@ impl<'a, K: Copy + Ord, T> IndexedKeySlice<'a, K, T> {
             }
             Self::Sorted { slice, order } => {
                 let start = order.partition_point(|(key, _)| *key < target);
-                let &(_, idx) = order.get(start).filter(|(key, _)| *key == target)?;
+                let &(_, item_index) = order.get(start).filter(|(key, _)| *key == target)?;
                 if order.get(start + 1).is_some_and(|(key, _)| *key == target) {
                     return None;
                 }
-                Some(&slice[idx])
+                Some(&slice[item_index])
             }
         }
     }

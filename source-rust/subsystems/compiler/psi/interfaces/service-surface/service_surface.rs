@@ -508,10 +508,10 @@ impl ServiceSurface {
                 Some(None)
             } else {
                 let mut ordered: Vec<usize> = (0..self.receiver_applications.len()).collect();
-                ordered.sort_unstable_by(|&a, &b| {
-                    receiver_key(&self.receiver_applications[a])
-                        .cmp(&receiver_key(&self.receiver_applications[b]))
-                        .then_with(|| a.cmp(&b))
+                ordered.sort_unstable_by(|&left, &right| {
+                    receiver_key(&self.receiver_applications[left])
+                        .cmp(&receiver_key(&self.receiver_applications[right]))
+                        .then_with(|| left.cmp(&right))
                 });
                 let mut earliest: Option<usize> = None;
                 for pair in ordered.windows(2) {

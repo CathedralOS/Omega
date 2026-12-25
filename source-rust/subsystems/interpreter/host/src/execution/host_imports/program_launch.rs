@@ -273,9 +273,9 @@ impl RuntimeProgramGrant {
         timeout: Option<Duration>,
     ) -> Result<Self, String> {
         let canonical_path = fs::canonicalize(executable)
-            .map_err(|e| format!("cannot bind `{logical_path}`: {e}"))?;
+            .map_err(|error| format!("cannot bind `{logical_path}`: {error}"))?;
         let file = File::open(&canonical_path)
-            .map_err(|e| format!("cannot bind `{logical_path}`: {e}"))?;
+            .map_err(|error| format!("cannot bind `{logical_path}`: {error}"))?;
         let timeout_ms = validate_timeout(&logical_path, timeout)?;
         Self::pin_open_file(
             logical_path,
@@ -303,16 +303,16 @@ impl RuntimeProgramGrant {
 
         let metadata = file
             .metadata()
-            .map_err(|e| format!("cannot bind `{logical_path}`: {e}"))?;
+            .map_err(|error| format!("cannot bind `{logical_path}`: {error}"))?;
         if !metadata.is_file() {
             return Err(format!(
                 "cannot bind `{logical_path}`: program grant requires a regular executable"
             ));
         }
         let pinned_identity = platform_custody::filesystem_handle_identity(&file)
-            .map_err(|e| format!("cannot bind `{logical_path}`: {e}"))?;
+            .map_err(|error| format!("cannot bind `{logical_path}`: {error}"))?;
         let pinned_digest = verify_and_hash_executable(&mut file, &metadata)
-            .map_err(|e| format!("cannot bind `{logical_path}`: {e}"))?;
+            .map_err(|error| format!("cannot bind `{logical_path}`: {error}"))?;
 
         Ok(Self {
             logical_path: Arc::from(logical_path),
@@ -329,16 +329,16 @@ impl RuntimeProgramGrant {
     }
 
     fn with_artifact_store(mut self, store_base: PathBuf) -> Result<Self, String> {
-        let canonical = fs::canonicalize(&store_base).map_err(|e| {
+        let canonical = fs::canonicalize(&store_base).map_err(|error| {
             format!(
-                "cannot bind artifact store for `{}` at `{}`: {e}",
+                "cannot bind artifact store for `{}` at `{}`: {error}",
                 self.logical_path,
                 store_base.display()
             )
         })?;
-        let metadata = fs::metadata(&canonical).map_err(|e| {
+        let metadata = fs::metadata(&canonical).map_err(|error| {
             format!(
-                "cannot inspect artifact store for `{}` at `{}`: {e}",
+                "cannot inspect artifact store for `{}` at `{}`: {error}",
                 self.logical_path,
                 canonical.display()
             )
@@ -376,9 +376,9 @@ impl RuntimeProgramGrant {
             )
         })?;
         let directory =
-            CapabilityDir::open_ambient_dir(parent, ambient_authority()).map_err(|e| {
+            CapabilityDir::open_ambient_dir(parent, ambient_authority()).map_err(|error| {
                 format!(
-                    "pinned executable for `{}` parent is no longer accessible: {e}",
+                    "pinned executable for `{}` parent is no longer accessible: {error}",
                     self.logical_path
                 )
             })?;
@@ -389,16 +389,16 @@ impl RuntimeProgramGrant {
             .nonblock(true);
         let mut file = directory
             .open_with(leaf, &open_options)
-            .map_err(|e| {
+            .map_err(|error| {
                 format!(
-                    "pinned executable for `{}` is no longer accessible: {e}",
+                    "pinned executable for `{}` is no longer accessible: {error}",
                     self.logical_path
                 )
             })?
             .into_std();
-        let metadata = file.metadata().map_err(|e| {
+        let metadata = file.metadata().map_err(|error| {
             format!(
-                "pinned executable for `{}` metadata failed: {e}",
+                "pinned executable for `{}` metadata failed: {error}",
                 self.logical_path
             )
         })?;
@@ -408,9 +408,9 @@ impl RuntimeProgramGrant {
                 self.logical_path
             ));
         }
-        let identity = platform_custody::filesystem_handle_identity(&file).map_err(|e| {
+        let identity = platform_custody::filesystem_handle_identity(&file).map_err(|error| {
             format!(
-                "pinned executable for `{}` identity check failed: {e}",
+                "pinned executable for `{}` identity check failed: {error}",
                 self.logical_path
             )
         })?;
@@ -420,9 +420,9 @@ impl RuntimeProgramGrant {
                 self.logical_path
             ));
         }
-        let digest = hash_file(&mut file).map_err(|e| {
+        let digest = hash_file(&mut file).map_err(|error| {
             format!(
-                "pinned executable for `{}` digest check failed: {e}",
+                "pinned executable for `{}` digest check failed: {error}",
                 self.logical_path
             )
         })?;
@@ -464,7 +464,7 @@ fn verify_and_hash_executable(file: &mut File, metadata: &fs::Metadata) -> io::R
         {
             let magic = prefix
                 .get(0..4)
-                .map(|b| u32::from_ne_bytes(b.try_into().unwrap()));
+                .map(|bytes| u32::from_ne_bytes(bytes.try_into().unwrap()));
             if !matches!(
                 magic,
                 Some(
@@ -487,23 +487,23 @@ fn verify_and_hash_executable(file: &mut File, metadata: &fs::Metadata) -> io::R
     hasher.update(prefix);
     let mut chunk = [0u8; 64 * 1024];
     loop {
-        let n = file.read(&mut chunk)?;
-        if n == 0 {
+        let bytes_read = file.read(&mut chunk)?;
+        if bytes_read == 0 {
             break;
         }
-        hasher.update(&chunk[..n]);
+        hasher.update(&chunk[..bytes_read]);
     }
     Ok(*hasher.finalize().as_bytes())
 }
 
-fn read_prefix(file: &mut File, buf: &mut [u8]) -> io::Result<usize> {
+fn read_prefix(file: &mut File, buffer: &mut [u8]) -> io::Result<usize> {
     let mut total = 0;
-    while total < buf.len() {
-        let n = file.read(&mut buf[total..])?;
-        if n == 0 {
+    while total < buffer.len() {
+        let bytes_read = file.read(&mut buffer[total..])?;
+        if bytes_read == 0 {
             break;
         }
-        total += n;
+        total += bytes_read;
     }
     Ok(total)
 }
@@ -512,11 +512,11 @@ fn hash_file(file: &mut File) -> io::Result<[u8; 32]> {
     let mut hasher = wire::crypto::blake3::Hasher::new();
     let mut chunk = [0u8; 64 * 1024];
     loop {
-        let n = file.read(&mut chunk)?;
-        if n == 0 {
+        let bytes_read = file.read(&mut chunk)?;
+        if bytes_read == 0 {
             break;
         }
-        hasher.update(&chunk[..n]);
+        hasher.update(&chunk[..bytes_read]);
     }
     Ok(*hasher.finalize().as_bytes())
 }
@@ -608,7 +608,7 @@ fn validate_timeout(logical_path: &str, timeout: Option<Duration>) -> Result<u64
         .unwrap_or(u128::from(DEFAULT_RUNTIME_PROGRAM_TIMEOUT_MS));
     u64::try_from(millis)
         .ok()
-        .filter(|n| (1..=MAX_RUNTIME_PROGRAM_TIMEOUT_MS).contains(n))
+        .filter(|millis_value| (1..=MAX_RUNTIME_PROGRAM_TIMEOUT_MS).contains(millis_value))
         .ok_or_else(|| {
             format!(
                 "program `{logical_path}` timeout is outside the host's 1..{MAX_RUNTIME_PROGRAM_TIMEOUT_MS} millisecond budget"
@@ -700,7 +700,7 @@ fn stage_read_file(
     Read::by_ref(file)
         .take(limit)
         .read_to_end(&mut contents)
-        .map_err(|e| format!("cannot read program resource `{display_path}`: {e}"))?;
+        .map_err(|error| format!("cannot read program resource `{display_path}`: {error}"))?;
     *bytes_left = bytes_left
         .checked_sub(contents.len())
         .ok_or_else(|| "program inputs exceed their staging budget".to_owned())?;
@@ -708,7 +708,7 @@ fn stage_read_file(
         && !parent.as_os_str().is_empty()
     {
         work.create_dir_all(parent)
-            .map_err(|e| format!("cannot prepare scratch directory for input: {e}"))?;
+            .map_err(|error| format!("cannot prepare scratch directory for input: {error}"))?;
     }
     let mut create_options = CapabilityOpenOptions::new();
     create_options
@@ -718,18 +718,18 @@ fn stage_read_file(
         .follow(FollowSymlinks::No);
     let mut staged = work
         .open_with(target, &create_options)
-        .map_err(|e| format!("cannot stage program input: {e}"))?;
+        .map_err(|error| format!("cannot stage program input: {error}"))?;
     staged
         .write_all(&contents)
-        .map_err(|e| format!("cannot stage program input: {e}"))?;
+        .map_err(|error| format!("cannot stage program input: {error}"))?;
     let mut permissions = staged
         .metadata()
-        .map_err(|e| format!("cannot inspect staged program input: {e}"))?
+        .map_err(|error| format!("cannot inspect staged program input: {error}"))?
         .permissions();
     permissions.set_readonly(true);
     staged
         .set_permissions(permissions)
-        .map_err(|e| format!("cannot protect staged program input: {e}"))?;
+        .map_err(|error| format!("cannot protect staged program input: {error}"))?;
     Ok(())
 }
 
@@ -747,18 +747,18 @@ fn stage_read_directory(
             "program input directory `{rel_dir}` exceeds maximum nesting depth"
         ));
     }
-    let (mapping, relative) = mappings.resolve_entry(guest_dir.as_bytes()).map_err(|e| {
-        format!("cannot resolve readable program directory `{rel_dir}` in Product directories: {e}")
+    let (mapping, relative) = mappings.resolve_entry(guest_dir.as_bytes()).map_err(|error| {
+        format!("cannot resolve readable program directory `{rel_dir}` in Product directories: {error}")
     })?;
     let dir = mapping
         .subtree(relative)
-        .map_err(|e| format!("cannot open readable program directory `{rel_dir}`: {e}"))?;
+        .map_err(|error| format!("cannot open readable program directory `{rel_dir}`: {error}"))?;
     let target_dir = safe_relative_scratch_path(rel_dir.as_bytes())?;
     work.create_dir_all(&target_dir)
-        .map_err(|e| format!("cannot prepare scratch directory for `{rel_dir}`: {e}"))?;
+        .map_err(|error| format!("cannot prepare scratch directory for `{rel_dir}`: {error}"))?;
     let entries = dir
         .list_entries()
-        .map_err(|e| format!("cannot list readable program directory `{rel_dir}`: {e}"))?;
+        .map_err(|error| format!("cannot list readable program directory `{rel_dir}`: {error}"))?;
     for (name, is_dir) in entries {
         let child_rel = format!("{rel_dir}/{name}");
         let child_guest = format!("{guest_dir}/{name}");
@@ -774,14 +774,14 @@ fn stage_read_directory(
             )?;
         } else {
             let (file_mapping, file_relative) =
-                mappings.resolve_file(child_guest.as_bytes()).map_err(|e| {
+                mappings.resolve_file(child_guest.as_bytes()).map_err(|error| {
                     format!(
-                        "cannot resolve readable program resource `{child_rel}` in Product directories: {e}"
+                        "cannot resolve readable program resource `{child_rel}` in Product directories: {error}"
                     )
                 })?;
-            let mut file = file_mapping
-                .open_read(file_relative)
-                .map_err(|e| format!("cannot open readable program resource `{child_rel}`: {e}"))?;
+            let mut file = file_mapping.open_read(file_relative).map_err(|error| {
+                format!("cannot open readable program resource `{child_rel}`: {error}")
+            })?;
             let target = safe_relative_scratch_path(child_rel.as_bytes())?;
             stage_read_file(&mut file, &child_rel, work, &target, bytes_left, files_left)?;
         }
@@ -798,12 +798,12 @@ fn stage_read_path(
 ) -> Result<(), String> {
     let rel_text = validate_resource_path(raw_path).map_err(str::to_owned)?;
     let guest_path = format!("/{rel_text}");
-    let (mapping, relative) = mappings.resolve_entry(guest_path.as_bytes()).map_err(|e| {
-        format!("cannot resolve readable program resource `{rel_text}` in Product directories: {e}")
+    let (mapping, relative) = mappings.resolve_entry(guest_path.as_bytes()).map_err(|error| {
+        format!("cannot resolve readable program resource `{rel_text}` in Product directories: {error}")
     })?;
-    let is_dir = mapping
-        .is_directory(relative)
-        .map_err(|e| format!("cannot inspect readable program resource `{rel_text}`: {e}"))?;
+    let is_dir = mapping.is_directory(relative).map_err(|error| {
+        format!("cannot inspect readable program resource `{rel_text}`: {error}")
+    })?;
     if is_dir {
         stage_read_directory(
             mappings,
@@ -815,9 +815,9 @@ fn stage_read_path(
             files_left,
         )
     } else {
-        let mut file = mapping
-            .open_read(relative)
-            .map_err(|e| format!("cannot open readable program resource `{rel_text}`: {e}"))?;
+        let mut file = mapping.open_read(relative).map_err(|error| {
+            format!("cannot open readable program resource `{rel_text}`: {error}")
+        })?;
         let target = relative_scratch_path(rel_text);
         stage_read_file(&mut file, rel_text, work, &target, bytes_left, files_left)
     }
@@ -829,8 +829,8 @@ fn verify_writable_grant<'a>(
 ) -> Result<&'a str, String> {
     let rel_text = validate_resource_path(raw_path).map_err(str::to_owned)?;
     let guest_path = format!("/{rel_text}");
-    let (mapping, _) = mappings.resolve_file(guest_path.as_bytes()).map_err(|e| {
-        format!("cannot resolve writable program resource `{rel_text}` in Product directories: {e}")
+    let (mapping, _) = mappings.resolve_file(guest_path.as_bytes()).map_err(|error| {
+        format!("cannot resolve writable program resource `{rel_text}` in Product directories: {error}")
     })?;
     if mapping.access() != DirectoryAccess::ReadWrite {
         return Err(format!(
@@ -876,14 +876,17 @@ fn write_back_outputs(
         staged
             .take(limit)
             .read_to_end(&mut bytes)
-            .map_err(|e| format!("cannot read staged program output `{rel_text}`: {e}"))?;
+            .map_err(|error| format!("cannot read staged program output `{rel_text}`: {error}"))?;
         budget = budget
             .checked_sub(bytes.len())
             .ok_or_else(|| "program outputs exceed their staging budget".to_owned())?;
         let guest_path = format!("/{rel_text}");
-        let (mapping, relative) = mappings
-            .resolve_file(guest_path.as_bytes())
-            .map_err(|e| format!("cannot resolve writable program resource `{rel_text}`: {e}"))?;
+        let (mapping, relative) =
+            mappings
+                .resolve_file(guest_path.as_bytes())
+                .map_err(|error| {
+                    format!("cannot resolve writable program resource `{rel_text}`: {error}")
+                })?;
         if mapping.access() != DirectoryAccess::ReadWrite {
             return Err(format!(
                 "writable program resource `{rel_text}` targets a read-only Product directory"
@@ -891,10 +894,10 @@ fn write_back_outputs(
         }
         let mut destination = mapping
             .open_write(relative)
-            .map_err(|e| format!("cannot write program output `{rel_text}`: {e}"))?;
+            .map_err(|error| format!("cannot write program output `{rel_text}`: {error}"))?;
         destination
             .write_all(&bytes)
-            .map_err(|e| format!("cannot commit program output `{rel_text}`: {e}"))?;
+            .map_err(|error| format!("cannot commit program output `{rel_text}`: {error}"))?;
     }
     Ok(())
 }
@@ -1213,13 +1216,13 @@ fn execute_grant(
         child_working_dir = root_host_path.to_path_buf();
     } else {
         let scratch = TemporaryDirectory::create("run-program", false)
-            .map_err(|e| format!("cannot create private scratch directory: {e}"))?;
+            .map_err(|error| format!("cannot create private scratch directory: {error}"))?;
         let work_dir = scratch.path().join("work");
         fs::create_dir(&work_dir)
-            .map_err(|e| format!("cannot create private scratch work directory: {e}"))?;
+            .map_err(|error| format!("cannot create private scratch work directory: {error}"))?;
         let work_cleanup = WorkDirCleanup(Some(
             CapabilityDir::open_ambient_dir(&work_dir, ambient_authority())
-                .map_err(|e| format!("cannot open private scratch work directory: {e}"))?,
+                .map_err(|error| format!("cannot open private scratch work directory: {error}"))?,
         ));
 
         if has_explicit_file_grants {
@@ -1246,10 +1249,9 @@ fn execute_grant(
                 if let Some(parent) = target.parent()
                     && !parent.as_os_str().is_empty()
                 {
-                    work_cleanup
-                        .dir()
-                        .create_dir_all(parent)
-                        .map_err(|e| format!("cannot prepare scratch directory for output: {e}"))?;
+                    work_cleanup.dir().create_dir_all(parent).map_err(|error| {
+                        format!("cannot prepare scratch directory for output: {error}")
+                    })?;
                 }
             }
         } else if let Some(mappings) = mapped_directories {
@@ -1806,26 +1808,26 @@ impl TerminalEffectHandler for ProgramLauncherImport {
                     return Err(invalid());
                 }
                 let (mut stdout_slot, mut stderr_slot) = (None, None);
-                for (idx, buffer) in byte_buffers.iter().enumerate() {
+                for (buffer_index, buffer) in byte_buffers.iter().enumerate() {
                     match buffer.argument_index() {
                         2 => {
-                            if stdout_slot.replace(idx).is_some() {
+                            if stdout_slot.replace(buffer_index).is_some() {
                                 return Err(invalid());
                             }
                         }
                         3 => {
-                            if stderr_slot.replace(idx).is_some() {
+                            if stderr_slot.replace(buffer_index).is_some() {
                                 return Err(invalid());
                             }
                         }
                         _ => return Err(invalid()),
                     }
                 }
-                let (Some(stdout_idx), Some(stderr_idx)) = (stdout_slot, stderr_slot) else {
+                let (Some(stdout_index), Some(stderr_index)) = (stdout_slot, stderr_slot) else {
                     return Err(invalid());
                 };
-                let stdout_cap = byte_buffers[stdout_idx].bytes().len();
-                let stderr_cap = byte_buffers[stderr_idx].bytes().len();
+                let stdout_cap = byte_buffers[stdout_index].bytes().len();
+                let stderr_cap = byte_buffers[stderr_index].bytes().len();
                 let Some(arguments) = arguments else {
                     return encode_captured_result(captured_shape, &start_failed());
                 };
@@ -1844,9 +1846,9 @@ impl TerminalEffectHandler for ProgramLauncherImport {
                         "captured program output exceeded guest buffer capacity",
                     ));
                 }
-                byte_buffers[stdout_idx].bytes_mut()[..observation.stdout.len()]
+                byte_buffers[stdout_index].bytes_mut()[..observation.stdout.len()]
                     .copy_from_slice(&observation.stdout);
-                byte_buffers[stderr_idx].bytes_mut()[..observation.stderr.len()]
+                byte_buffers[stderr_index].bytes_mut()[..observation.stderr.len()]
                     .copy_from_slice(&observation.stderr);
                 encode_captured_result(captured_shape, &observation)
             }

@@ -441,7 +441,8 @@ pub(crate) fn elf_entry_points_to(
     if entry != text_address.saturating_add(shim_offset as u64) {
         return false;
     }
-    let Some(program_headers) = word64(bytes, 32).and_then(|v| usize::try_from(v).ok()) else {
+    let Some(program_headers) = word64(bytes, 32).and_then(|value| usize::try_from(value).ok())
+    else {
         return false;
     };
     let Some(header_size) = word16(bytes, 54).map(usize::from) else {

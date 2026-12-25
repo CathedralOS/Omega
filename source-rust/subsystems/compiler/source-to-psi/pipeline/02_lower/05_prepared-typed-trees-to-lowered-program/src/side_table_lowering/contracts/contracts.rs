@@ -803,12 +803,12 @@ fn bind_value_indices(
                 }
                 let static_arg = *static_args.get(position).ok_or_else(invalid)?;
                 if let Some(const_lit) = &static_arg.const_literal
-                    && let Some(val) = const_lit.value_u64()
+                    && let Some(literal_value) = const_lit.value_u64()
                 {
                     let ScalarType::Integer(int_ty) = scalar else {
                         return Err(invalid());
                     };
-                    ScalarTerm::integer_literal(int_ty, bignum::BigInt::from(val))
+                    ScalarTerm::integer_literal(int_ty, bignum::BigInt::from(literal_value))
                         .map_err(|_| invalid())?
                 } else if static_arg.type_reference.is_valid() {
                     match syntax
@@ -1173,7 +1173,7 @@ fn lower_contract_layout_type_reference(
                 return Ok(None);
             };
             let concrete_length: u64 = match length {
-                syntax_trees::types::FixedArrayLength::Literal(n) => n as u64,
+                syntax_trees::types::FixedArrayLength::Literal(length_value) => length_value as u64,
                 syntax_trees::types::FixedArrayLength::Expression(type_ref) => {
                     let syntax_trees::types::TypeReferenceNode::ConstExpression(expr) =
                         context.syntax.type_references.type_reference(type_ref)
@@ -1184,10 +1184,10 @@ fn lower_contract_layout_type_reference(
                     else {
                         return Ok(None);
                     };
-                    let Some(n) = lit.value_u64() else {
+                    let Some(length_value) = lit.value_u64() else {
                         return Ok(None);
                     };
-                    n
+                    length_value
                 }
                 syntax_trees::types::FixedArrayLength::ConstParameter(_)
                 | syntax_trees::types::FixedArrayLength::ConstCall(_) => return Ok(None),
@@ -1197,8 +1197,8 @@ fn lower_contract_layout_type_reference(
                     let mult = context
                         .records
                         .get(record_id)
-                        .map_or(terminal_psi::StructuralMultiplicity::Affine, |r| {
-                            r.multiplicity
+                        .map_or(terminal_psi::StructuralMultiplicity::Affine, |record| {
+                            record.multiplicity
                         });
                     (record_id, mult)
                 }
@@ -1359,7 +1359,10 @@ pub(super) fn collect_contract_layout_queries(
                     const_def.value(),
                     &mut nested,
                 )?;
-                if let Some((_, term)) = nested.into_iter().find(|&(h, _)| h == const_def.value()) {
+                if let Some((_, term)) = nested
+                    .into_iter()
+                    .find(|&(expr_handle, _)| expr_handle == const_def.value())
+                {
                     out.push((expr_handle, term));
                 }
             }

@@ -102,11 +102,11 @@ impl<'a> Prover<'a> {
                           want_local: Option<bool>,
                           local_has_order: &mut bool|
          -> Option<ProofNode> {
-            for pos in 0..non_axiom_count {
+            for fact_slot in 0..non_axiom_count {
                 if prover.steps_exhausted {
                     return None;
                 }
-                let index = prover.bound_facts().non_axiom_facts()[pos];
+                let index = prover.bound_facts().non_axiom_facts()[fact_slot];
                 let fact = &prover.facts[index];
                 if let Some(expected_local) = want_local
                     && prover.is_local_fact(fact) != expected_local
@@ -142,11 +142,11 @@ impl<'a> Prover<'a> {
             }
             // An equality with a literal supplies both directions. Either can
             // contradict another bound, so try each before the next equality.
-            for pos in 0..non_axiom_count {
+            for fact_slot in 0..non_axiom_count {
                 if prover.steps_exhausted {
                     return None;
                 }
-                let index = prover.bound_facts().non_axiom_facts()[pos];
+                let index = prover.bound_facts().non_axiom_facts()[fact_slot];
                 let fact = &prover.facts[index];
                 if let Some(expected_local) = want_local
                     && prover.is_local_fact(fact) != expected_local
@@ -186,11 +186,11 @@ impl<'a> Prover<'a> {
                     return Some(refuted);
                 }
             }
-            for pos in 0..non_axiom_count {
+            for fact_slot in 0..non_axiom_count {
                 if prover.steps_exhausted {
                     return None;
                 }
-                let index = prover.bound_facts().non_axiom_facts()[pos];
+                let index = prover.bound_facts().non_axiom_facts()[fact_slot];
                 let fact = &prover.facts[index];
                 if let Some(expected_local) = want_local
                     && prover.is_local_fact(fact) != expected_local
@@ -240,8 +240,8 @@ impl<'a> Prover<'a> {
         local_only: bool,
     ) -> Option<ProofNode> {
         let non_axiom_count = self.bound_facts().non_axiom_facts().len();
-        for pos in 0..non_axiom_count {
-            let index = self.bound_facts().non_axiom_facts()[pos];
+        for fact_slot in 0..non_axiom_count {
+            let index = self.bound_facts().non_axiom_facts()[fact_slot];
             if local_only && !self.is_local_fact(&self.facts[index]) {
                 continue;
             }
@@ -607,10 +607,10 @@ impl<'a> Prover<'a> {
         mut pre_refuted: Option<Vec<Option<ProofNode>>>,
     ) -> Option<Vec<Arc<ProofNode>>> {
         let mut branches = Vec::with_capacity(parts.len());
-        for (i, part) in parts.iter().enumerate() {
+        for (part_index, part) in parts.iter().enumerate() {
             let branch = if let Some(absurd) = pre_refuted
                 .as_mut()
-                .and_then(|v| v.get_mut(i))
+                .and_then(|refutations| refutations.get_mut(part_index))
                 .and_then(Option::take)
             {
                 if *goal == Proposition::Falsehood {
@@ -805,11 +805,11 @@ impl<'a> Prover<'a> {
         let mut unit_batch: Vec<(usize, Vec<Option<ProofNode>>)> = Vec::new();
         let mut reserved_unit_cases = 0usize;
         let disjunction_count = self.bound_facts().all_disjunctions().len();
-        for pos in 0..disjunction_count {
+        for disjunction_slot in 0..disjunction_count {
             if self.steps_exhausted {
                 break;
             }
-            let index = self.bound_facts().all_disjunctions()[pos];
+            let index = self.bound_facts().all_disjunctions()[disjunction_slot];
             let fact = &self.facts[index];
             let Proposition::Disjunction(parts) = fact.proposition() else {
                 continue;
@@ -1005,7 +1005,7 @@ impl<'a> Prover<'a> {
         if !unit_batch.is_empty() {
             return Some(SplitSelection::UnitBatch(unit_batch));
         }
-        best_branch.map(|(_, idx)| SplitSelection::Branch(idx))
+        best_branch.map(|(_, branch_index)| SplitSelection::Branch(branch_index))
     }
 
     fn unit_disjunction_fact_refutations(
@@ -1133,7 +1133,7 @@ impl<'a> Prover<'a> {
             unique_owner
                 .binary_search_by_key(&id, |(entry, _)| *entry)
                 .ok()
-                .and_then(|pos| unique_owner[pos].1)
+                .and_then(|owner_index| unique_owner[owner_index].1)
         };
         for fact in &self.facts {
             let proposition = fact.proposition();
@@ -1955,20 +1955,20 @@ impl<'a> Prover<'a> {
         match premise {
             Proposition::LessThan(left, right) => {
                 let opposite_le = Proposition::LessOrEqual(right.clone(), left.clone());
-                let opposite = if let Some(idx) = self.exact_fact(&opposite_le) {
-                    self.facts[idx].proof(&self.facts)
-                } else if let Some(idx) =
+                let opposite = if let Some(fact_index) = self.exact_fact(&opposite_le) {
+                    self.facts[fact_index].proof(&self.facts)
+                } else if let Some(fact_index) =
                     self.exact_fact(&Proposition::LessThan(right.clone(), left.clone()))
                 {
-                    self.facts[idx].proof(&self.facts)
-                } else if let Some(idx) =
+                    self.facts[fact_index].proof(&self.facts)
+                } else if let Some(fact_index) =
                     self.exact_fact(&Proposition::Equal(left.clone(), right.clone()))
                 {
-                    weaken(flip(self.facts[idx].proof(&self.facts)).ok()?).ok()?
-                } else if let Some(idx) =
+                    weaken(flip(self.facts[fact_index].proof(&self.facts)).ok()?).ok()?
+                } else if let Some(fact_index) =
                     self.exact_fact(&Proposition::Equal(right.clone(), left.clone()))
                 {
-                    weaken(self.facts[idx].proof(&self.facts)).ok()?
+                    weaken(self.facts[fact_index].proof(&self.facts)).ok()?
                 } else if !self.floor_only() {
                     self.linear_order(&opposite_le)?
                 } else {
@@ -1997,8 +1997,8 @@ impl<'a> Prover<'a> {
             }
             Proposition::LessOrEqual(left, right) => {
                 let opposite_lt = Proposition::LessThan(right.clone(), left.clone());
-                let opposite = if let Some(idx) = self.exact_fact(&opposite_lt) {
-                    self.facts[idx].proof(&self.facts)
+                let opposite = if let Some(fact_index) = self.exact_fact(&opposite_lt) {
+                    self.facts[fact_index].proof(&self.facts)
                 } else if !self.floor_only() {
                     self.linear_order(&opposite_lt)?
                 } else {
@@ -2027,13 +2027,13 @@ impl<'a> Prover<'a> {
             }
             Proposition::IntegerMathLessThan(left, right) => {
                 let opposite_le = Proposition::IntegerMathLessOrEqual(right.clone(), left.clone());
-                let opposite = if let Some(idx) = self.exact_fact(&opposite_le) {
-                    self.facts[idx].proof(&self.facts)
-                } else if let Some(idx) = self.exact_fact(&Proposition::IntegerMathLessThan(
+                let opposite = if let Some(fact_index) = self.exact_fact(&opposite_le) {
+                    self.facts[fact_index].proof(&self.facts)
+                } else if let Some(fact_index) = self.exact_fact(&Proposition::IntegerMathLessThan(
                     right.clone(),
                     left.clone(),
                 )) {
-                    self.facts[idx].proof(&self.facts)
+                    self.facts[fact_index].proof(&self.facts)
                 } else if !self.floor_only() {
                     self.linear_order(&opposite_le)?
                 } else {
@@ -2055,8 +2055,8 @@ impl<'a> Prover<'a> {
             }
             Proposition::IntegerMathLessOrEqual(left, right) => {
                 let opposite_lt = Proposition::IntegerMathLessThan(right.clone(), left.clone());
-                let opposite = if let Some(idx) = self.exact_fact(&opposite_lt) {
-                    self.facts[idx].proof(&self.facts)
+                let opposite = if let Some(fact_index) = self.exact_fact(&opposite_lt) {
+                    self.facts[fact_index].proof(&self.facts)
                 } else if !self.floor_only() {
                     self.linear_order(&opposite_lt)?
                 } else {

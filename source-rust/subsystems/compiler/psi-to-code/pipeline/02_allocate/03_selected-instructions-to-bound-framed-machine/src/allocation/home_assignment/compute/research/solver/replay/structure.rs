@@ -124,7 +124,7 @@ impl Graph {
     pub fn new(ids: Vec<usize>, edges: &[(usize, usize)]) -> Self {
         let count = ids.len();
         assert!(
-            u32::try_from(count).is_ok_and(|n| n != UNVISITED),
+            u32::try_from(count).is_ok_and(|vertex_count| vertex_count != UNVISITED),
             "replay graph vertex count exceeded u32 limit"
         );
         let id_lookup = VertexIdLookup::from_ids(&ids);
@@ -289,22 +289,23 @@ impl Graph {
                 pending.push(start as u32);
                 while let Some(vertex_u32) = pending.pop() {
                     let vertex_row = self.row(vertex_u32 as usize);
-                    for w in 0..self.row_words {
-                        let mut bits = vertex_row[w] & !left_row[w] & !seen[w];
-                        if w == left_word {
+                    for word_index in 0..self.row_words {
+                        let mut bits =
+                            vertex_row[word_index] & !left_row[word_index] & !seen[word_index];
+                        if word_index == left_word {
                             bits &= !left_bit;
                         }
-                        if w == right_word {
+                        if word_index == right_word {
                             bits &= !right_bit;
                         }
-                        let w_base = w << 6;
-                        let r_word = right_row[w];
-                        let s_word = start_row[w];
+                        let w_base = word_index << 6;
+                        let r_word = right_row[word_index];
+                        let s_word = start_row[word_index];
                         while bits != 0 {
                             let bit = bits.trailing_zeros() as usize;
                             let bit_mask = 1u64 << bit;
                             bits &= bits - 1;
-                            seen[w] |= bit_mask;
+                            seen[word_index] |= bit_mask;
                             if (r_word & bit_mask) == 0 {
                                 pending.push((w_base + bit) as u32);
                             } else if (s_word & bit_mask) == 0 {
@@ -344,9 +345,9 @@ impl Graph {
     pub fn classify(&self) -> Certificate {
         let count = self.ids.len();
         let mut live = vec![u64::MAX; self.row_words];
-        let rem = count & 63;
-        if rem != 0 {
-            live[self.row_words - 1] = (1u64 << rem) - 1;
+        let remainder = count & 63;
+        if remainder != 0 {
+            live[self.row_words - 1] = (1u64 << remainder) - 1;
         }
         let mut live_neighbors = vec![0u64; self.row_words];
         let mut order = Vec::with_capacity(count);
@@ -360,8 +361,8 @@ impl Graph {
                     bits &= bits - 1;
                     let vertex = base + bit;
                     let row = self.row(vertex);
-                    for w in 0..self.row_words {
-                        live_neighbors[w] = row[w] & live[w];
+                    for word_index in 0..self.row_words {
+                        live_neighbors[word_index] = row[word_index] & live[word_index];
                     }
                     let mut is_simplicial = true;
                     'clique: for (nbr_word_index, &nbr_word) in live_neighbors.iter().enumerate() {
@@ -372,13 +373,13 @@ impl Graph {
                             nbr_bits &= nbr_bits - 1;
                             let neighbor = nbr_base + nbr_bit;
                             let neighbor_row = self.row(neighbor);
-                            for (w, &req_word) in live_neighbors.iter().enumerate() {
-                                let self_bit = if w == nbr_word_index {
+                            for (word_index, &req_word) in live_neighbors.iter().enumerate() {
+                                let self_bit = if word_index == nbr_word_index {
                                     1u64 << nbr_bit
                                 } else {
                                     0
                                 };
-                                if ((neighbor_row[w] | self_bit) & req_word) != req_word {
+                                if ((neighbor_row[word_index] | self_bit) & req_word) != req_word {
                                     is_simplicial = false;
                                     break 'clique;
                                 }
@@ -456,7 +457,7 @@ fn path_identification_and_forged_chords() {
 
 #[test]
 fn multi_word_bitset_chordal_and_hole_80_vertices() {
-    let mut path_edges: Vec<(usize, usize)> = (0..79).map(|v| (v, v + 1)).collect();
+    let mut path_edges: Vec<(usize, usize)> = (0..79).map(|vertex| (vertex, vertex + 1)).collect();
     let path = Graph::new((0..80).collect(), &path_edges);
     let order = path.classify();
     assert!(matches!(order, Certificate::Order(_)) && path.check(&order));

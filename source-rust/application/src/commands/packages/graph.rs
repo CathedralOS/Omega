@@ -102,7 +102,7 @@ fn emit_graph(request: &GraphArguments) -> Result<String, String> {
                                 .targets
                                 .iter()
                                 .map(|&target| {
-                                    let res = products.settle_rechecks(target).and_then(|_| {
+                                    let result = products.settle_rechecks(target).and_then(|_| {
                                         let product = products.select(target)?;
                                         let pkg_inputs =
                                             product.package_inputs().cloned().ok_or_else(|| {
@@ -118,7 +118,7 @@ fn emit_graph(request: &GraphArguments) -> Result<String, String> {
                                                 .clone(),
                                         })
                                     });
-                                    (target, res)
+                                    (target, result)
                                 })
                                 .collect();
                             package_manager::project::ProjectGraph(rows)

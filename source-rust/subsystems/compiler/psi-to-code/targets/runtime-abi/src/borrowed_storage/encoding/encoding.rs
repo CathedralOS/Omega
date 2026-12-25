@@ -33,9 +33,9 @@ pub struct BorrowedStorageEncodingError {
 }
 
 impl core::fmt::Display for BorrowedStorageEncodingError {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         write!(
-            f,
+            formatter,
             "borrowed storage layout {}: {}",
             self.layout, self.reason
         )

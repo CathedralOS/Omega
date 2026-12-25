@@ -107,12 +107,14 @@ impl TerminalModule {
             return false;
         }
         let has_non_exit_providers = self.interfaces.provider_candidates.iter().any(|candidate| {
-            !self.boundary_machine(candidate.boundary).is_some_and(|b| {
-                b.completion
-                    == semantic_vocabulary::BoundaryCompletion::External(
-                        semantic_vocabulary::ExternalCompletionKind::ProcessExit,
-                    )
-            })
+            !self
+                .boundary_machine(candidate.boundary)
+                .is_some_and(|boundary| {
+                    boundary.completion
+                        == semantic_vocabulary::BoundaryCompletion::External(
+                            semantic_vocabulary::ExternalCompletionKind::ProcessExit,
+                        )
+                })
         });
         let mut owners = Vec::with_capacity(demands.len());
         for demand in demands {

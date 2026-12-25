@@ -1108,8 +1108,8 @@ fn compute_slot_inventory_template(
     }
     // Stable sort keeps later pushes after earlier equal paths so last-write-wins
     // deduplication reproduces the exact sequential initialization result.
-    if entries.len() > 1 && !entries.is_sorted_by_key(|(a, _)| *a) {
-        entries.sort_by_key(|(a, _)| *a);
+    if entries.len() > 1 && !entries.is_sorted_by_key(|(path, _)| *path) {
+        entries.sort_by_key(|(path, _)| *path);
     }
     let mut sorted_non_empty: Vec<crate::descriptor_lifetimes::locations::SortedInitialSlot> =
         Vec::with_capacity(entries.len());
@@ -1130,17 +1130,17 @@ fn compute_slot_inventory_template(
         }
     }
     let mut sorted_slot_indices: Vec<u32> = (0..result.slots.len())
-        .map(|i| u32::try_from(i).expect("slot inventory index fits u32"))
+        .map(|slot_index| u32::try_from(slot_index).expect("slot inventory index fits u32"))
         .collect();
     if sorted_slot_indices.len() > 1
-        && !sorted_slot_indices.is_sorted_by(|&a, &b| {
-            result.slots[a as usize].as_slice() <= result.slots[b as usize].as_slice()
+        && !sorted_slot_indices.is_sorted_by(|&left, &right| {
+            result.slots[left as usize].as_slice() <= result.slots[right as usize].as_slice()
         })
     {
-        sorted_slot_indices.sort_by(|&a, &b| {
-            result.slots[a as usize]
+        sorted_slot_indices.sort_by(|&left, &right| {
+            result.slots[left as usize]
                 .as_slice()
-                .cmp(result.slots[b as usize].as_slice())
+                .cmp(result.slots[right as usize].as_slice())
         });
     }
     result.sorted_slot_indices = sorted_slot_indices;

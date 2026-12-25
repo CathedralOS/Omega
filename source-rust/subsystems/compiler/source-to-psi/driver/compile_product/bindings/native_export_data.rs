@@ -701,15 +701,15 @@ pub fn materialize_exported_data_objects_from_side_tables(
                     .tables
                     .type_references
                     .type_reference_handles(*arguments);
-                let val = args
+                let value_symbol = args
                     .first()
                     .and_then(|&arg| resolved.type_symbol(dense_index, arg))
                     .map(|sym| sym.raw());
-                let pol = args
+                let policy_symbol = args
                     .get(1)
                     .and_then(|&arg| resolved.type_symbol(dense_index, arg))
                     .map(|sym| sym.raw());
-                (val, pol)
+                (value_symbol, policy_symbol)
             }
             _ => (None, None),
         };
@@ -816,7 +816,7 @@ fn resolve_private_slot_from_provider(
         selection.subject.symbol == required_trait_symbol
             && selection
                 .target
-                .is_none_or(|t| t.canonical_name() == target_name)
+                .is_none_or(|target| target.canonical_name() == target_name)
     }) else {
         return Ok(None);
     };
@@ -829,11 +829,11 @@ fn resolve_private_slot_from_provider(
         .conformance_members(provider_conformance.members)
         .iter()
         .enumerate()
-        .find_map(|(idx, member)| match member {
+        .find_map(|(member_index, member)| match member {
             syntax_trees::item::ConformanceMember::Machine(machine)
                 if machine.name.as_str(syntax) == required_method_name =>
             {
-                Some(idx)
+                Some(member_index)
             }
             _ => None,
         })
@@ -915,13 +915,13 @@ fn encode_laid_out_value(
         .iter()
         .zip(layout.schema_fields.iter())
     {
-        let pos = storage_entry.declaration_position as usize;
-        let Some((_, field_value)) = fields.get(pos) else {
+        let field_position = storage_entry.declaration_position as usize;
+        let Some((_, field_value)) = fields.get(field_position) else {
             return Err(format!(
-                "exported data `{export_path}` is missing evaluated field at position {pos}"
+                "exported data `{export_path}` is missing evaluated field at position {field_position}"
             ));
         };
-        let field_type_raw = field_types.get(pos).copied().unwrap_or(0);
+        let field_type_raw = field_types.get(field_position).copied().unwrap_or(0);
         match &storage_entry.storage {
             AuthoredFieldStorage::Scalar { byte_offset, .. }
             | AuthoredFieldStorage::Direct { byte_offset } => {
@@ -950,7 +950,7 @@ fn encode_laid_out_value(
             } => {
                 let BuildTimeValue::Array(elements) = field_value else {
                     return Err(format!(
-                        "exported data `{export_path}` repeated field at position {pos} did not evaluate to an array"
+                        "exported data `{export_path}` repeated field at position {field_position} did not evaluate to an array"
                     ));
                 };
                 for (index, element) in elements.iter().enumerate() {
@@ -977,7 +977,7 @@ fn encode_laid_out_value(
             }
             AuthoredFieldStorage::Fragmented(_) => {
                 return Err(format!(
-                    "exported data `{export_path}` bit-fragmented field at position {pos} is not yet supported in side-table export encoding"
+                    "exported data `{export_path}` bit-fragmented field at position {field_position} is not yet supported in side-table export encoding"
                 ));
             }
         }
@@ -1002,7 +1002,7 @@ fn collect_data_field_types(
             syntax_trees::item::DataMember::Field(field) if !field.relevance.is_erased() => Some(
                 typed
                     .type_reference_type(field.type_reference)
-                    .map_or(0, |t| t.raw()),
+                    .map_or(0, |field_type| field_type.raw()),
             ),
             _ => None,
         })

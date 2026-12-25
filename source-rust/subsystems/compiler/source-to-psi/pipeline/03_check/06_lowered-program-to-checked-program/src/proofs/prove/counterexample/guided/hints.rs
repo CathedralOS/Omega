@@ -99,8 +99,8 @@ impl Prover<'_> {
         }
         let all = width_mask_u128(width);
         let raw = match value {
-            semantic_vocabulary::IntegerValue::Unsigned(v) => v & all,
-            semantic_vocabulary::IntegerValue::Signed(v) => (v as u128) & all,
+            semantic_vocabulary::IntegerValue::Unsigned(unsigned_value) => unsigned_value & all,
+            semantic_vocabulary::IntegerValue::Signed(signed_value) => (signed_value as u128) & all,
         };
         Some((integer, raw))
     }
@@ -267,25 +267,26 @@ impl Prover<'_> {
                 {
                     return self.collect_term_truth(right, polarity == lit, hints, depth - 1);
                 }
-                if let (ScalarTerm::Value { id: a, .. }, ScalarTerm::Value { id: b, .. }) =
-                    (left.as_ref(), right.as_ref())
+                if let (
+                    ScalarTerm::Value { id: left_id, .. },
+                    ScalarTerm::Value { id: right_id, .. },
+                ) = (left.as_ref(), right.as_ref())
                 {
-                    let a = self.unwrap_value_alias(*a);
-                    let b = self.unwrap_value_alias(*b);
-                    if a != b {
+                    let left_alias = self.unwrap_value_alias(*left_id);
+                    let right_alias = self.unwrap_value_alias(*right_id);
+                    if left_alias != right_alias {
                         if polarity {
-                            if !hints.add_equal_boolean_pair(a, b) {
+                            if !hints.add_equal_boolean_pair(left_alias, right_alias) {
                                 return false;
                             }
                         } else if hints.distinct_booleans.len() < 16 {
-                            if hints
-                                .equal_pairs
-                                .iter()
-                                .any(|&(x, y)| (x == a && y == b) || (x == b && y == a))
-                            {
+                            if hints.equal_pairs.iter().any(|&(pair_left, pair_right)| {
+                                (pair_left == left_alias && pair_right == right_alias)
+                                    || (pair_left == right_alias && pair_right == left_alias)
+                            }) {
                                 return false;
                             }
-                            hints.distinct_booleans.push((a, b));
+                            hints.distinct_booleans.push((left_alias, right_alias));
                         }
                     }
                 }
@@ -419,13 +420,16 @@ impl Prover<'_> {
                 self.extract_variable_bitand(rhs, depth - 1)
             }
             ScalarTerm::IntegerBitwiseAnd { left, right, .. } => {
-                let ScalarTerm::Value { id: a, .. } = left.as_ref() else {
+                let ScalarTerm::Value { id: left_id, .. } = left.as_ref() else {
                     return None;
                 };
-                let ScalarTerm::Value { id: b, .. } = right.as_ref() else {
+                let ScalarTerm::Value { id: right_id, .. } = right.as_ref() else {
                     return None;
                 };
-                Some((self.unwrap_value_alias(*a), self.unwrap_value_alias(*b)))
+                Some((
+                    self.unwrap_value_alias(*left_id),
+                    self.unwrap_value_alias(*right_id),
+                ))
             }
             ScalarTerm::DeclarationApplication { .. }
             | ScalarTerm::Application { .. }
@@ -557,24 +561,27 @@ impl Prover<'_> {
                 return true;
             }
         }
-        if let (ScalarTerm::Value { id: a, .. }, ScalarTerm::Value { id: b, .. }) = (left, right) {
-            let a = self.unwrap_value_alias(*a);
-            let b = self.unwrap_value_alias(*b);
-            if a != b {
+        if let (ScalarTerm::Value { id: left_id, .. }, ScalarTerm::Value { id: right_id, .. }) =
+            (left, right)
+        {
+            let left_alias = self.unwrap_value_alias(*left_id);
+            let right_alias = self.unwrap_value_alias(*right_id);
+            if left_alias != right_alias {
                 if equal {
-                    if !hints.add_equal_integer_pair(a, b, integer) {
+                    if !hints.add_equal_integer_pair(left_alias, right_alias, integer) {
                         return false;
                     }
                 } else {
-                    if hints
-                        .equal_pairs
-                        .iter()
-                        .any(|&(x, y)| (x == a && y == b) || (x == b && y == a))
-                    {
+                    if hints.equal_pairs.iter().any(|&(pair_left, pair_right)| {
+                        (pair_left == left_alias && pair_right == right_alias)
+                            || (pair_left == right_alias && pair_right == left_alias)
+                    }) {
                         return false;
                     }
                     if hints.distinct_pairs.len() < 16 {
-                        hints.distinct_pairs.push((a, b, integer));
+                        hints
+                            .distinct_pairs
+                            .push((left_alias, right_alias, integer));
                     }
                 }
             }
@@ -683,21 +690,23 @@ impl Prover<'_> {
             if !is_signed_integer(integer)
                 && let ScalarTerm::ExactIntegerAdd {
                     scalar_type,
-                    left: a,
-                    right: b,
+                    left: add_left,
+                    right: add_right,
                 } = left
                 && *scalar_type == integer
             {
                 let mut ok = true;
-                if let Some((a_id, a_ty)) = self.unwrap_order_value_term(a, integer)
-                    && let Some((bound, s)) = narrow_bound_raw(integer, a_ty, raw, true, strict)
+                if let Some((a_id, a_ty)) = self.unwrap_order_value_term(add_left, integer)
+                    && let Some((bound, bound_strict)) =
+                        narrow_bound_raw(integer, a_ty, raw, true, strict)
                 {
-                    ok &= hints.tighten_upper(a_id, a_ty, bound, s);
+                    ok &= hints.tighten_upper(a_id, a_ty, bound, bound_strict);
                 }
-                if let Some((b_id, b_ty)) = self.unwrap_order_value_term(b, integer)
-                    && let Some((bound, s)) = narrow_bound_raw(integer, b_ty, raw, true, strict)
+                if let Some((b_id, b_ty)) = self.unwrap_order_value_term(add_right, integer)
+                    && let Some((bound, bound_strict)) =
+                        narrow_bound_raw(integer, b_ty, raw, true, strict)
                 {
-                    ok &= hints.tighten_upper(b_id, b_ty, bound, s);
+                    ok &= hints.tighten_upper(b_id, b_ty, bound, bound_strict);
                 }
                 return ok;
             }
@@ -776,10 +785,10 @@ impl Prover<'_> {
                             return false;
                         }
                         if let Some((r_id, r_ty)) = self.unwrap_order_value_term(sub_right, integer)
-                            && let Some((bound, s)) =
+                            && let Some((bound, bound_strict)) =
                                 narrow_bound_raw(integer, r_ty, room, true, strict)
                         {
-                            return hints.tighten_upper(r_id, r_ty, bound, s);
+                            return hints.tighten_upper(r_id, r_ty, bound, bound_strict);
                         }
                         return true;
                     }
@@ -874,14 +883,16 @@ impl Prover<'_> {
             {
                 let mut ok = true;
                 if let Some((l_id, l_ty)) = self.unwrap_order_value_term(left, integer)
-                    && let Some((bound, s)) = narrow_bound_raw(integer, l_ty, raw, true, strict)
+                    && let Some((bound, bound_strict)) =
+                        narrow_bound_raw(integer, l_ty, raw, true, strict)
                 {
-                    ok &= hints.tighten_upper(l_id, l_ty, bound, s);
+                    ok &= hints.tighten_upper(l_id, l_ty, bound, bound_strict);
                 }
                 if let Some((r_id, r_ty)) = self.unwrap_order_value_term(sub_right, integer)
-                    && let Some((bound, s)) = narrow_bound_raw(integer, r_ty, raw, true, strict)
+                    && let Some((bound, bound_strict)) =
+                        narrow_bound_raw(integer, r_ty, raw, true, strict)
                 {
-                    ok &= hints.tighten_upper(r_id, r_ty, bound, s);
+                    ok &= hints.tighten_upper(r_id, r_ty, bound, bound_strict);
                 }
                 return ok;
             }
@@ -946,14 +957,16 @@ impl Prover<'_> {
             {
                 let mut ok = true;
                 if let Some((s_id, s_ty)) = self.unwrap_order_value_term(sub_right, integer)
-                    && let Some((bound, s)) = narrow_bound_raw(integer, s_ty, 0, false, true)
+                    && let Some((bound, bound_strict)) =
+                        narrow_bound_raw(integer, s_ty, 0, false, true)
                 {
-                    ok &= hints.tighten_lower(s_id, s_ty, bound, s);
+                    ok &= hints.tighten_lower(s_id, s_ty, bound, bound_strict);
                 }
                 if let Some((r_id, r_ty)) = self.unwrap_order_value_term(right, integer)
-                    && let Some((bound, s)) = narrow_bound_raw(integer, r_ty, 0, false, true)
+                    && let Some((bound, bound_strict)) =
+                        narrow_bound_raw(integer, r_ty, 0, false, true)
                 {
-                    ok &= hints.tighten_lower(r_id, r_ty, bound, s);
+                    ok &= hints.tighten_lower(r_id, r_ty, bound, bound_strict);
                 }
                 return ok;
             }
@@ -1056,10 +1069,10 @@ impl Prover<'_> {
                 return !strict;
             }
             if strict
-                && hints
-                    .equal_pairs
-                    .iter()
-                    .any(|&(x, y)| (x == a_id && y == b_id) || (x == b_id && y == a_id))
+                && hints.equal_pairs.iter().any(|&(pair_left, pair_right)| {
+                    (pair_left == a_id && pair_right == b_id)
+                        || (pair_left == b_id && pair_right == a_id)
+                })
             {
                 return false;
             }
@@ -1151,73 +1164,85 @@ impl Prover<'_> {
                 {
                     let integer = *scalar_type;
                     if let (
-                        ScalarTerm::Value { id: res, .. },
+                        ScalarTerm::Value { id: result_id, .. },
                         ScalarTerm::ExactIntegerMultiply {
-                            left: a, right: b, ..
+                            left: operand_left,
+                            right: operand_right,
+                            ..
                         },
                     )
                     | (
                         ScalarTerm::ExactIntegerMultiply {
-                            left: a, right: b, ..
+                            left: operand_left,
+                            right: operand_right,
+                            ..
                         },
-                        ScalarTerm::Value { id: res, .. },
+                        ScalarTerm::Value { id: result_id, .. },
                     ) = (left, right)
                         && let (
                             ScalarTerm::Value { id: a_id, .. },
                             ScalarTerm::Value { id: b_id, .. },
-                        ) = (a.as_ref(), b.as_ref())
+                        ) = (operand_left.as_ref(), operand_right.as_ref())
                     {
                         hints.join_arith.push(JoinArithmeticHint {
                             kind: JoinArithmeticKind::Multiply,
-                            result: *res,
+                            result: *result_id,
                             left: *a_id,
                             right: *b_id,
                             integer,
                         });
                     } else if let (
-                        ScalarTerm::Value { id: res, .. },
+                        ScalarTerm::Value { id: result_id, .. },
                         ScalarTerm::ExactIntegerAdd {
-                            left: a, right: b, ..
+                            left: operand_left,
+                            right: operand_right,
+                            ..
                         },
                     )
                     | (
                         ScalarTerm::ExactIntegerAdd {
-                            left: a, right: b, ..
+                            left: operand_left,
+                            right: operand_right,
+                            ..
                         },
-                        ScalarTerm::Value { id: res, .. },
+                        ScalarTerm::Value { id: result_id, .. },
                     ) = (left, right)
                         && let (
                             ScalarTerm::Value { id: a_id, .. },
                             ScalarTerm::Value { id: b_id, .. },
-                        ) = (a.as_ref(), b.as_ref())
+                        ) = (operand_left.as_ref(), operand_right.as_ref())
                     {
                         hints.join_arith.push(JoinArithmeticHint {
                             kind: JoinArithmeticKind::Add,
-                            result: *res,
+                            result: *result_id,
                             left: *a_id,
                             right: *b_id,
                             integer,
                         });
                     } else if let (
-                        ScalarTerm::Value { id: res, .. },
+                        ScalarTerm::Value { id: result_id, .. },
                         ScalarTerm::ExactIntegerSubtract {
-                            left: a, right: b, ..
+                            left: operand_left,
+                            right: operand_right,
+                            ..
                         },
                     )
                     | (
                         ScalarTerm::ExactIntegerSubtract {
-                            left: a, right: b, ..
+                            left: operand_left,
+                            right: operand_right,
+                            ..
                         },
-                        ScalarTerm::Value { id: res, .. },
+                        ScalarTerm::Value { id: result_id, .. },
                     ) = (left, right)
                         && let (
                             ScalarTerm::Value { id: a_id, .. },
                             ScalarTerm::Value { id: b_id, .. },
-                        ) = (a.as_ref(), b.as_ref())
+                        ) = (operand_left.as_ref(), operand_right.as_ref())
                     {
                         hints.join_arith.push(JoinArithmeticHint {
                             kind: JoinArithmeticKind::Subtract,
-                            result: *res,
+                            result: *result_id,
                             left: *a_id,
                             right: *b_id,
                             integer,
@@ -1243,13 +1268,15 @@ impl Prover<'_> {
                     {
                         return self.collect_term_truth(right, lit, hints, depth - 1);
                     }
-                    if let (ScalarTerm::Value { id: a, .. }, ScalarTerm::Value { id: b, .. }) =
-                        (left, right)
+                    if let (
+                        ScalarTerm::Value { id: left_id, .. },
+                        ScalarTerm::Value { id: right_id, .. },
+                    ) = (left, right)
                     {
-                        let a = self.unwrap_value_alias(*a);
-                        let b = self.unwrap_value_alias(*b);
-                        if a != b {
-                            return hints.add_equal_boolean_pair(a, b);
+                        let left_alias = self.unwrap_value_alias(*left_id);
+                        let right_alias = self.unwrap_value_alias(*right_id);
+                        if left_alias != right_alias {
+                            return hints.add_equal_boolean_pair(left_alias, right_alias);
                         }
                     }
                 }
@@ -1625,28 +1652,30 @@ impl Prover<'_> {
                     {
                         self.collect_term_truth(right, !lit, hints, 8)
                     } else {
-                        if let (ScalarTerm::Value { id: a, .. }, ScalarTerm::Value { id: b, .. }) =
-                            (left, right)
+                        if let (
+                            ScalarTerm::Value { id: left_id, .. },
+                            ScalarTerm::Value { id: right_id, .. },
+                        ) = (left, right)
                         {
-                            let a = self.unwrap_value_alias(*a);
-                            let b = self.unwrap_value_alias(*b);
-                            if a != b && hints.distinct_booleans.len() < 16 {
-                                hints.distinct_booleans.push((a, b));
+                            let left_alias = self.unwrap_value_alias(*left_id);
+                            let right_alias = self.unwrap_value_alias(*right_id);
+                            if left_alias != right_alias && hints.distinct_booleans.len() < 16 {
+                                hints.distinct_booleans.push((left_alias, right_alias));
                             }
                         } else if let (
-                            ScalarTerm::Value { id: a, .. },
+                            ScalarTerm::Value { id: value_id, .. },
                             ScalarTerm::BooleanNot { operand },
                         )
                         | (
                             ScalarTerm::BooleanNot { operand },
-                            ScalarTerm::Value { id: a, .. },
+                            ScalarTerm::Value { id: value_id, .. },
                         ) = (left, right)
-                            && let ScalarTerm::Value { id: b, .. } = operand.as_ref()
+                            && let ScalarTerm::Value { id: operand_id, .. } = operand.as_ref()
                         {
-                            let a = self.unwrap_value_alias(*a);
-                            let b = self.unwrap_value_alias(*b);
-                            if a != b {
-                                return hints.add_equal_boolean_pair(a, b);
+                            let value_alias = self.unwrap_value_alias(*value_id);
+                            let operand_alias = self.unwrap_value_alias(*operand_id);
+                            if value_alias != operand_alias {
+                                return hints.add_equal_boolean_pair(value_alias, operand_alias);
                             }
                         }
                         true

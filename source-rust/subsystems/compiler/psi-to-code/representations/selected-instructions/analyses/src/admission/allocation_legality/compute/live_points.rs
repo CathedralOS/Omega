@@ -95,18 +95,18 @@ pub fn compute_with_scratch(
                 if run_cursor > 0 && read_boundaries[run_cursor - 1] > point {
                     read_boundaries.partition_point(|boundary| *boundary <= point)
                 } else {
-                    let mut idx = run_cursor;
+                    let mut index = run_cursor;
                     let mut steps = 0usize;
-                    while idx < read_boundaries_owned_len && read_boundaries[idx] <= point {
-                        idx += 1;
+                    while index < read_boundaries_owned_len && read_boundaries[index] <= point {
+                        index += 1;
                         steps += 1;
                         if steps == 4 {
-                            idx += read_boundaries[idx..]
+                            index += read_boundaries[index..]
                                 .partition_point(|boundary| *boundary <= point);
                             break;
                         }
                     }
-                    idx
+                    index
                 }
             };
             let mut fixed_index = if boundaries.is_empty() {
@@ -114,11 +114,11 @@ pub fn compute_with_scratch(
             } else if fixed_cursor > 0 && boundaries[fixed_cursor - 1] > point {
                 boundaries.partition_point(|boundary| *boundary <= point)
             } else {
-                let mut idx = fixed_cursor;
-                while idx < boundaries.len() && boundaries[idx] <= point {
-                    idx += 1;
+                let mut index = fixed_cursor;
+                while index < boundaries.len() && boundaries[index] <= point {
+                    index += 1;
                 }
-                idx
+                index
             };
             while point < fragment.end {
                 let next_read = views
@@ -228,29 +228,30 @@ pub fn compute_with_scratch(
         {
             arch_boundaries.partition_point(|boundary| *boundary <= point)
         } else {
-            let mut idx = arch_cursor;
+            let mut index = arch_cursor;
             let len = arch_boundaries.len();
             let mut steps = 0usize;
-            while idx < len && arch_boundaries[idx] <= point {
-                idx += 1;
+            while index < len && arch_boundaries[index] <= point {
+                index += 1;
                 steps += 1;
                 if steps == 4 {
-                    idx += arch_boundaries[idx..].partition_point(|boundary| *boundary <= point);
+                    index +=
+                        arch_boundaries[index..].partition_point(|boundary| *boundary <= point);
                     break;
                 }
             }
-            idx
+            index
         };
         let mut fixed_index = if boundaries.is_empty() {
             0
         } else if fixed_cursor > 0 && boundaries[fixed_cursor - 1] > point {
             boundaries.partition_point(|boundary| *boundary <= point)
         } else {
-            let mut idx = fixed_cursor;
-            while idx < boundaries.len() && boundaries[idx] <= point {
-                idx += 1;
+            let mut index = fixed_cursor;
+            while index < boundaries.len() && boundaries[index] <= point {
+                index += 1;
             }
-            idx
+            index
         };
         while point < fragment.end {
             let cell = architectural_index;

@@ -209,24 +209,24 @@ fn interior_point(
     upper: &BoundLiteral,
 ) -> Option<BoundLiteral> {
     match (lower.compact(), upper.compact()) {
-        (Some(IntegerValue::Unsigned(lo)), Some(IntegerValue::Unsigned(hi))) => {
-            let span = hi.checked_sub(lo)?;
+        (Some(IntegerValue::Unsigned(lower_value)), Some(IntegerValue::Unsigned(upper_value))) => {
+            let span = upper_value.checked_sub(lower_value)?;
             if span < 2 {
                 return None;
             }
             let offset = (span / 2).min(1024);
-            let candidate = IntegerValue::Unsigned(lo + offset);
+            let candidate = IntegerValue::Unsigned(lower_value + offset);
             integer
                 .admits(candidate)
                 .then_some(BoundLiteral::from(candidate))
         }
-        (Some(IntegerValue::Signed(lo)), Some(IntegerValue::Signed(hi))) => {
-            let span = hi.checked_sub(lo)?;
+        (Some(IntegerValue::Signed(lower_value)), Some(IntegerValue::Signed(upper_value))) => {
+            let span = upper_value.checked_sub(lower_value)?;
             if span < 2 {
                 return None;
             }
             let offset = (span / 2).min(1024);
-            let candidate = IntegerValue::Signed(lo + offset);
+            let candidate = IntegerValue::Signed(lower_value + offset);
             integer
                 .admits(candidate)
                 .then_some(BoundLiteral::from(candidate))
@@ -243,7 +243,7 @@ impl Prover<'_> {
         self.facts
             .iter()
             .filter_map(|fact| match fact.proposition() {
-                p @ Proposition::Disjunction(_) => carrier.project(p, subject),
+                disjunction @ Proposition::Disjunction(_) => carrier.project(disjunction, subject),
                 semantic_vocabulary::Proposition::Truth
                 | semantic_vocabulary::Proposition::Falsehood
                 | semantic_vocabulary::Proposition::Atom(_)
@@ -322,13 +322,15 @@ impl Prover<'_> {
                 Proposition::LessThan(left, right) => (left, right, false, true),
                 Proposition::IntegerMathLessOrEqual(left, right) => {
                     match (scalar_value_in_math(left), scalar_value_in_math(right)) {
-                        (Some(l), Some(r)) => (l, r, false, false),
+                        (Some(left_term), Some(right_term)) => {
+                            (left_term, right_term, false, false)
+                        }
                         _ => continue,
                     }
                 }
                 Proposition::IntegerMathLessThan(left, right) => {
                     match (scalar_value_in_math(left), scalar_value_in_math(right)) {
-                        (Some(l), Some(r)) => (l, r, false, true),
+                        (Some(left_term), Some(right_term)) => (left_term, right_term, false, true),
                         _ => continue,
                     }
                 }

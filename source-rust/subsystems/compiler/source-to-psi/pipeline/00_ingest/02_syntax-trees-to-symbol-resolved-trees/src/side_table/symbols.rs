@@ -309,9 +309,9 @@ fn name_bytes_equal(left: &[u8], right: &[u8]) -> bool {
 
 #[inline(always)]
 const fn hash_parent_name(parent: SymbolId, name_id: u32) -> u64 {
-    let p = (parent.raw() as u64).wrapping_mul(0x9e37_79b1_85eb_ca87);
-    let n = (name_id as u64).wrapping_mul(0xc2b2_ae3d_27d4_eb4f);
-    let mixed = p ^ n;
+    let parent_hash = (parent.raw() as u64).wrapping_mul(0x9e37_79b1_85eb_ca87);
+    let name_hash = (name_id as u64).wrapping_mul(0xc2b2_ae3d_27d4_eb4f);
+    let mixed = parent_hash ^ name_hash;
     mixed ^ (mixed >> 32)
 }
 
@@ -1537,7 +1537,7 @@ pub(crate) fn contains_double_colon(text: &str) -> bool {
 
 fn with_source_components<'source, R>(
     parts: impl IntoIterator<Item = &'source str>,
-    f: impl FnOnce(&[&str]) -> R,
+    consumer: impl FnOnce(&[&str]) -> R,
 ) -> R {
     use semantic_vocabulary::SourceLocator;
     let mut stack = [""; 8];
@@ -1553,11 +1553,11 @@ fn with_source_components<'source, R>(
             continue;
         }
         let Some(locator) = SourceLocator::parse(text) else {
-            return f(&[]);
+            return consumer(&[]);
         };
         if let Some(alias) = locator.alias {
             if length != 0 {
-                return f(&[]);
+                return consumer(&[]);
             }
             push_segment(
                 &mut stack,
@@ -1570,25 +1570,28 @@ fn with_source_components<'source, R>(
             push_segment(&mut stack, &mut length, &mut overflow, member);
         }
     }
-    f(overflow.as_deref().unwrap_or(&stack[..length]))
+    consumer(overflow.as_deref().unwrap_or(&stack[..length]))
 }
 
-pub(crate) fn with_str_path_segments<R>(text: &str, f: impl FnOnce(&[&str]) -> R) -> R {
-    with_source_components([text], f)
+pub(crate) fn with_str_path_segments<R>(text: &str, consumer: impl FnOnce(&[&str]) -> R) -> R {
+    with_source_components([text], consumer)
 }
 pub(crate) fn with_prefix_and_str_path_segments<R>(
     prefix: &str,
     text: &str,
-    f: impl FnOnce(&[&str]) -> R,
+    consumer: impl FnOnce(&[&str]) -> R,
 ) -> R {
-    with_source_components([prefix, text], f)
+    with_source_components([prefix, text], consumer)
 }
 pub(crate) fn with_identifier_path_segments<R>(
     syntax: &SyntaxTrees,
     idents: &[Identifier],
-    f: impl FnOnce(&[&str]) -> R,
+    consumer: impl FnOnce(&[&str]) -> R,
 ) -> R {
-    with_source_components(idents.iter().map(|identifier| identifier.as_str(syntax)), f)
+    with_source_components(
+        idents.iter().map(|identifier| identifier.as_str(syntax)),
+        consumer,
+    )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

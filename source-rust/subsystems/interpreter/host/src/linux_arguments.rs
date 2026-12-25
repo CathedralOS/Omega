@@ -46,9 +46,10 @@ impl LinuxStaticElfArguments {
         let header_bytes = header_slots
             .checked_mul(8)
             .ok_or_else(|| "Linux static ELF header size overflow".to_string())?;
-        let strings_bytes: usize = args.iter().try_fold(0usize, |acc, arg| {
-            acc.checked_add(arg.len())
-                .and_then(|n| n.checked_add(1))
+        let strings_bytes: usize = args.iter().try_fold(0usize, |total, arg| {
+            total
+                .checked_add(arg.len())
+                .and_then(|length| length.checked_add(1))
                 .ok_or_else(|| "Linux static ELF string table size overflow".to_string())
         })?;
         let total_bytes = header_bytes
@@ -59,10 +60,10 @@ impl LinuxStaticElfArguments {
 
         let mut string_offset = header_bytes;
         for arg in args {
-            let ptr = initial_rsp
+            let argument_pointer = initial_rsp
                 .checked_add(string_offset as u64)
                 .ok_or_else(|| "Linux static ELF argument pointer overflow".to_string())?;
-            stack.extend_from_slice(&ptr.to_le_bytes());
+            stack.extend_from_slice(&argument_pointer.to_le_bytes());
             string_offset += arg.len() + 1;
         }
         // Trailing NULL slot after argv[argc - 1].
@@ -133,7 +134,7 @@ impl LinuxStaticElfArguments {
     pub fn argument(&self, index: u64) -> Result<&[u8], String> {
         let Some(&(start, end)) = usize::try_from(index)
             .ok()
-            .and_then(|idx| self.inner.arg_ranges.get(idx))
+            .and_then(|range_index| self.inner.arg_ranges.get(range_index))
         else {
             return Err(format!(
                 "Linux static ELF argument index {index} is out of range for argc {}",
@@ -152,15 +153,16 @@ impl LinuxStaticElfArguments {
             .checked_add(
                 usize::try_from(index)
                     .ok()
-                    .and_then(|i| i.checked_mul(8))
+                    .and_then(|arg_index| arg_index.checked_mul(8))
                     .ok_or_else(|| "Linux static ELF argv index overflow".to_string())?,
             )
             .ok_or_else(|| "Linux static ELF argv slot overflow".to_string())?;
         let ptr_bytes = stack_bytes
             .get(slot_offset..slot_offset + 8)
             .ok_or_else(|| format!("Linux static ELF argv slot {index} is out of bounds"))?;
-        let ptr = u64::from_le_bytes(ptr_bytes.try_into().expect("8 bytes for argv pointer"));
-        let rel = ptr.checked_sub(initial_rsp).ok_or_else(|| {
+        let argument_pointer =
+            u64::from_le_bytes(ptr_bytes.try_into().expect("8 bytes for argv pointer"));
+        let rel = argument_pointer.checked_sub(initial_rsp).ok_or_else(|| {
             format!("Linux static ELF argv[{index}] pointer precedes initial_rsp")
         })?;
         let start = usize::try_from(rel)
@@ -268,9 +270,9 @@ impl LinuxStaticElfArguments {
                 argument_boundary,
                 signature,
             };
-            instance
-                .bind_import(slot, adapter)
-                .map_err(|err| format!("failed to bind ProcessArguments slot {slot:?}: {err:?}"))?;
+            instance.bind_import(slot, adapter).map_err(|error| {
+                format!("failed to bind ProcessArguments slot {slot:?}: {error:?}")
+            })?;
         }
         Ok(())
     }

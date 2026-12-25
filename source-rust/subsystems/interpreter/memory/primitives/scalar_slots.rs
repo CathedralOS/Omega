@@ -127,7 +127,7 @@ impl ScalarSlots {
             return Some(offset);
         }
         self.overflow[1..last_index]
-            .binary_search_by_key(&key, |(k, _)| *k)
+            .binary_search_by_key(&key, |(entry_key, _)| *entry_key)
             .ok()
             .map(|offset| offset + 1)
     }
@@ -146,7 +146,7 @@ impl ScalarSlots {
         if last_index <= 1 {
             return Err(1);
         }
-        match self.overflow[1..last_index].binary_search_by_key(&key, |(k, _)| *k) {
+        match self.overflow[1..last_index].binary_search_by_key(&key, |(entry_key, _)| *entry_key) {
             Ok(offset) => Ok(offset + 1),
             Err(offset) => Err(offset + 1),
         }
@@ -154,46 +154,46 @@ impl ScalarSlots {
 
     #[inline]
     pub(crate) fn get(&self, key: &ValueId) -> Option<&TerminalScalarValue> {
-        if let Some(idx) = Self::dense_index(*key) {
-            self.slots.get(idx).and_then(Option::as_ref)
+        if let Some(slot_index) = Self::dense_index(*key) {
+            self.slots.get(slot_index).and_then(Option::as_ref)
         } else {
             self.overflow_position(*key)
-                .map(|pos| &self.overflow[pos].1)
+                .map(|overflow_index| &self.overflow[overflow_index].1)
         }
     }
 
     #[inline]
-    pub(crate) fn get_dense(&self, idx: usize) -> Option<&TerminalScalarValue> {
-        self.slots.get(idx).and_then(Option::as_ref)
+    pub(crate) fn get_dense(&self, slot_index: usize) -> Option<&TerminalScalarValue> {
+        self.slots.get(slot_index).and_then(Option::as_ref)
     }
 
     #[inline]
-    pub(crate) fn is_dense_occupied(&self, idx: usize) -> bool {
-        self.slots.get(idx).is_some_and(Option::is_some)
+    pub(crate) fn is_dense_occupied(&self, slot_index: usize) -> bool {
+        self.slots.get(slot_index).is_some_and(Option::is_some)
     }
 
     #[inline]
     pub(crate) fn set_dense(
         &mut self,
-        idx: usize,
+        slot_index: usize,
         value: TerminalScalarValue,
     ) -> Result<Option<TerminalScalarValue>, TerminalInterpretError> {
-        if idx < self.slots.len() {
-            if let Some(existing) = &mut self.slots[idx] {
+        if slot_index < self.slots.len() {
+            if let Some(existing) = &mut self.slots[slot_index] {
                 return Ok(Some(std::mem::replace(existing, value)));
             }
             if self.account.is_some() {
                 reserve_row(&mut self.lease, self.account.as_ref())?;
             }
-            self.slots[idx] = Some(value);
+            self.slots[slot_index] = Some(value);
             self.live_count += 1;
             return Ok(None);
         }
         if self.account.is_some() {
             reserve_row(&mut self.lease, self.account.as_ref())?;
         }
-        self.slots.resize(idx + 1, None);
-        self.slots[idx] = Some(value);
+        self.slots.resize(slot_index + 1, None);
+        self.slots[slot_index] = Some(value);
         self.live_count += 1;
         Ok(None)
     }
@@ -201,12 +201,12 @@ impl ScalarSlots {
     #[inline]
     pub(crate) fn set_dense_funded(
         &mut self,
-        idx: usize,
+        slot_index: usize,
         value: TerminalScalarValue,
         budget: &mut Option<EvaluationStorageLease>,
     ) -> Result<Option<TerminalScalarValue>, TerminalInterpretError> {
-        if idx < self.slots.len() {
-            if let Some(existing) = &mut self.slots[idx] {
+        if slot_index < self.slots.len() {
+            if let Some(existing) = &mut self.slots[slot_index] {
                 return Ok(Some(std::mem::replace(existing, value)));
             }
             if self.account.is_some() {
@@ -217,7 +217,7 @@ impl ScalarSlots {
                     1,
                 )?;
             }
-            self.slots[idx] = Some(value);
+            self.slots[slot_index] = Some(value);
             self.live_count += 1;
             return Ok(None);
         }
@@ -229,8 +229,8 @@ impl ScalarSlots {
                 1,
             )?;
         }
-        self.slots.resize(idx + 1, None);
-        self.slots[idx] = Some(value);
+        self.slots.resize(slot_index + 1, None);
+        self.slots[slot_index] = Some(value);
         self.live_count += 1;
         Ok(None)
     }
@@ -241,18 +241,18 @@ impl ScalarSlots {
         key: ValueId,
         value: TerminalScalarValue,
     ) -> Result<&mut TerminalScalarValue, TerminalInterpretError> {
-        if let Some(idx) = Self::dense_index(key) {
-            if idx < self.slots.len() && self.slots[idx].is_some() {
+        if let Some(slot_index) = Self::dense_index(key) {
+            if slot_index < self.slots.len() && self.slots[slot_index].is_some() {
                 return Err(crate::boundary::errors::malformed());
             }
             if self.account.is_some() {
                 reserve_row(&mut self.lease, self.account.as_ref())?;
             }
-            if idx >= self.slots.len() {
-                self.slots.resize(idx + 1, None);
+            if slot_index >= self.slots.len() {
+                self.slots.resize(slot_index + 1, None);
             }
             self.live_count += 1;
-            Ok(self.slots[idx].insert(value))
+            Ok(self.slots[slot_index].insert(value))
         } else if !self.overflow.last().is_some_and(|(last, _)| *last >= key) {
             if self.account.is_some() {
                 reserve_row(&mut self.lease, self.account.as_ref())?;
@@ -265,13 +265,13 @@ impl ScalarSlots {
         } else {
             match self.search_overflow_below_last(key) {
                 Ok(_) => Err(crate::boundary::errors::malformed()),
-                Err(pos) => {
+                Err(insert_index) => {
                     if self.account.is_some() {
                         reserve_row(&mut self.lease, self.account.as_ref())?;
                     }
-                    self.overflow.insert(pos, (key, value));
+                    self.overflow.insert(insert_index, (key, value));
                     self.live_count += 1;
-                    Ok(&mut self.overflow[pos].1)
+                    Ok(&mut self.overflow[insert_index].1)
                 }
             }
         }
@@ -283,8 +283,8 @@ impl ScalarSlots {
         key: ValueId,
         value: TerminalScalarValue,
     ) -> Result<Option<TerminalScalarValue>, TerminalInterpretError> {
-        if let Some(idx) = Self::dense_index(key) {
-            self.set_dense(idx, value)
+        if let Some(slot_index) = Self::dense_index(key) {
+            self.set_dense(slot_index, value)
         } else if !self.overflow.last().is_some_and(|(last, _)| *last >= key) {
             if self.account.is_some() {
                 reserve_row(&mut self.lease, self.account.as_ref())?;
@@ -298,12 +298,15 @@ impl ScalarSlots {
             Ok(Some(std::mem::replace(last_value, value)))
         } else {
             match self.search_overflow_below_last(key) {
-                Ok(pos) => Ok(Some(std::mem::replace(&mut self.overflow[pos].1, value))),
-                Err(pos) => {
+                Ok(insert_index) => Ok(Some(std::mem::replace(
+                    &mut self.overflow[insert_index].1,
+                    value,
+                ))),
+                Err(insert_index) => {
                     if self.account.is_some() {
                         reserve_row(&mut self.lease, self.account.as_ref())?;
                     }
-                    self.overflow.insert(pos, (key, value));
+                    self.overflow.insert(insert_index, (key, value));
                     self.live_count += 1;
                     Ok(None)
                 }
@@ -318,11 +321,11 @@ impl ScalarSlots {
     }
 
     pub(crate) fn remove(&mut self, key: &ValueId) -> Option<TerminalScalarValue> {
-        let removed = if let Some(idx) = Self::dense_index(*key) {
-            self.slots.get_mut(idx).and_then(Option::take)
+        let removed = if let Some(slot_index) = Self::dense_index(*key) {
+            self.slots.get_mut(slot_index).and_then(Option::take)
         } else {
             self.overflow_position(*key)
-                .map(|pos| self.overflow.remove(pos).1)
+                .map(|overflow_index| self.overflow.remove(overflow_index).1)
         };
         if removed.is_some() {
             self.live_count -= 1;
@@ -385,12 +388,16 @@ impl ScalarSlots {
     }
 
     pub(crate) fn iter(&self) -> impl Iterator<Item = (ValueId, &TerminalScalarValue)> + '_ {
-        let dense = self.slots.iter().enumerate().filter_map(|(idx, slot)| {
-            let value = slot.as_ref()?;
-            let id = ValueId::new(u64::try_from(idx + 1).ok()?)?;
-            Some((id, value))
-        });
-        let overflow = self.overflow.iter().map(|(k, v)| (*k, v));
+        let dense = self
+            .slots
+            .iter()
+            .enumerate()
+            .filter_map(|(slot_index, slot)| {
+                let value = slot.as_ref()?;
+                let id = ValueId::new(u64::try_from(slot_index + 1).ok()?)?;
+                Some((id, value))
+            });
+        let overflow = self.overflow.iter().map(|(key, value)| (*key, value));
         dense.chain(overflow)
     }
 }

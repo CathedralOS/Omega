@@ -231,7 +231,7 @@ impl RootNameRows {
             .or_else(|| {
                 self.base
                     .as_deref()
-                    .and_then(|b| b.by_name.get_key_value(name))
+                    .and_then(|bucket| bucket.by_name.get_key_value(name))
             })
             .map(|(key, _)| Arc::clone(key))
     }
@@ -242,7 +242,7 @@ impl RootNameRows {
             .or_else(|| {
                 self.base
                     .as_deref()
-                    .and_then(|b| b.by_leaf.get_key_value(leaf))
+                    .and_then(|bucket| bucket.by_leaf.get_key_value(leaf))
             })
             .map(|(key, _)| Arc::clone(key))
     }

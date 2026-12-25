@@ -43,7 +43,7 @@ pub(super) struct WindowsGuiImport {
     #[cfg_attr(not(windows), allow(dead_code))]
     boundary: BoundaryMachineId,
     #[cfg_attr(not(windows), allow(dead_code))]
-    op: WindowsGuiOp,
+    operation: WindowsGuiOp,
     #[cfg_attr(not(windows), allow(dead_code))]
     layouts: Vec<NativeBorrowedStorageLayout>,
     aggregate_arguments: &'static [usize], // Prefix of `GUI_STORAGE_ARGUMENT_INDICES` matching `layouts.len()`.
@@ -81,7 +81,7 @@ impl WindowsGuiImport {
         let Some(locator) = binding.foreign_import_locator() else {
             return Ok(None);
         };
-        let Some(op) = select(locator) else {
+        let Some(operation) = select(locator) else {
             return Ok(None);
         };
         if Some(locator.target()) != TargetProfile::host_if_supported() {
@@ -105,12 +105,14 @@ impl WindowsGuiImport {
         let mismatch = || {
             TerminalRuntimeError::missing(
                 "runtime-windows-gui",
-                format!("Windows GUI import {op:?} differs from its exact declaration contract"),
+                format!(
+                    "Windows GUI import {operation:?} differs from its exact declaration contract"
+                ),
             )
         };
 
         let mut layouts = Vec::new();
-        let require_layout = |idx: usize,
+        let require_layout = |parameter_index: usize,
                               access: StructuralAccess,
                               min_bytes: usize,
                               exact_bytes: Option<usize>,
@@ -118,7 +120,7 @@ impl WindowsGuiImport {
          -> Result<(), TerminalRuntimeError> {
             let formal = declaration
                 .structural_parameters
-                .get(idx)
+                .get(parameter_index)
                 .ok_or_else(mismatch)?;
             if formal.access != access {
                 return Err(mismatch());
@@ -134,7 +136,7 @@ impl WindowsGuiImport {
             Ok(())
         };
 
-        match op {
+        match operation {
             WindowsGuiOp::CreateWindowExA => {
                 if declaration.scalar_parameters
                     != [
@@ -290,7 +292,7 @@ impl WindowsGuiImport {
         Ok(Some(Self {
             signature,
             boundary: declaration.id,
-            op,
+            operation,
             layouts,
             aggregate_arguments,
         }))
@@ -331,13 +333,16 @@ fn find_storage_slot(
 }
 
 #[cfg(any(windows, test))]
-fn scalar_u32(args: &[TerminalScalarValue], idx: usize) -> Result<u32, TerminalEffectRejection> {
+fn scalar_u32(
+    args: &[TerminalScalarValue],
+    argument_index: usize,
+) -> Result<u32, TerminalEffectRejection> {
     let expected = IntegerType::new(IntegerSign::Unsigned, 32)
         .map_err(|_| TerminalEffectRejection::new("u32 carrier unavailable"))?;
     let Some(TerminalScalarValue::Integer {
         scalar_type,
-        value: int_value @ IntegerValue::Unsigned(v),
-    }) = args.get(idx)
+        value: int_value @ IntegerValue::Unsigned(raw_value),
+    }) = args.get(argument_index)
     else {
         return Err(TerminalEffectRejection::new(
             "Windows GUI expected u32 scalar argument",
@@ -348,18 +353,21 @@ fn scalar_u32(args: &[TerminalScalarValue], idx: usize) -> Result<u32, TerminalE
             "Windows GUI u32 scalar carrier mismatch",
         ));
     }
-    u32::try_from(*v)
+    u32::try_from(*raw_value)
         .map_err(|_| TerminalEffectRejection::new("Windows GUI u32 argument out of range"))
 }
 
 #[cfg(any(windows, test))]
-fn scalar_i32(args: &[TerminalScalarValue], idx: usize) -> Result<i32, TerminalEffectRejection> {
+fn scalar_i32(
+    args: &[TerminalScalarValue],
+    argument_index: usize,
+) -> Result<i32, TerminalEffectRejection> {
     let expected = IntegerType::new(IntegerSign::Signed, 32)
         .map_err(|_| TerminalEffectRejection::new("i32 carrier unavailable"))?;
     let Some(TerminalScalarValue::Integer {
         scalar_type,
-        value: int_value @ IntegerValue::Signed(v),
-    }) = args.get(idx)
+        value: int_value @ IntegerValue::Signed(raw_value),
+    }) = args.get(argument_index)
     else {
         return Err(TerminalEffectRejection::new(
             "Windows GUI expected i32 scalar argument",
@@ -370,18 +378,21 @@ fn scalar_i32(args: &[TerminalScalarValue], idx: usize) -> Result<i32, TerminalE
             "Windows GUI i32 scalar carrier mismatch",
         ));
     }
-    i32::try_from(*v)
+    i32::try_from(*raw_value)
         .map_err(|_| TerminalEffectRejection::new("Windows GUI i32 argument out of range"))
 }
 
 #[cfg(any(windows, test))]
-fn scalar_u64(args: &[TerminalScalarValue], idx: usize) -> Result<u64, TerminalEffectRejection> {
+fn scalar_u64(
+    args: &[TerminalScalarValue],
+    argument_index: usize,
+) -> Result<u64, TerminalEffectRejection> {
     let expected = IntegerType::new(IntegerSign::Unsigned, 64)
         .map_err(|_| TerminalEffectRejection::new("u64 carrier unavailable"))?;
     let Some(TerminalScalarValue::Integer {
         scalar_type,
-        value: int_value @ IntegerValue::Unsigned(v),
-    }) = args.get(idx)
+        value: int_value @ IntegerValue::Unsigned(raw_value),
+    }) = args.get(argument_index)
     else {
         return Err(TerminalEffectRejection::new(
             "Windows GUI expected u64 scalar argument",
@@ -392,7 +403,7 @@ fn scalar_u64(args: &[TerminalScalarValue], idx: usize) -> Result<u64, TerminalE
             "Windows GUI u64 scalar carrier mismatch",
         ));
     }
-    u64::try_from(*v)
+    u64::try_from(*raw_value)
         .map_err(|_| TerminalEffectRejection::new("Windows GUI u64 argument out of range"))
 }
 
@@ -478,7 +489,7 @@ impl TerminalEffectHandler for WindowsGuiImport {
             }
             let args = call.arguments;
             let map_err = |msg: &'static str| TerminalEffectRejection::new(msg);
-            match self.op {
+            match self.operation {
                 WindowsGuiOp::CreateWindowExA => {
                     let class_slot = find_storage_slot(storage_buffers, 0)?;
                     let title_slot = find_storage_slot(storage_buffers, 1)?;
@@ -541,7 +552,7 @@ impl TerminalEffectHandler for WindowsGuiImport {
                     let mut raw: [u8; WINDOWS_MESSAGE] = msg_buf
                         .bytes
                         .get(..WINDOWS_MESSAGE)
-                        .and_then(|s| s.try_into().ok())
+                        .and_then(|slice| slice.try_into().ok())
                         .ok_or_else(invalid)?;
                     let present = windows_gui::peek_message_a(
                         &mut raw,
@@ -568,7 +579,7 @@ impl TerminalEffectHandler for WindowsGuiImport {
                     let raw: [u8; WINDOWS_MESSAGE] = msg_buf
                         .bytes
                         .get(..WINDOWS_MESSAGE)
-                        .and_then(|s| s.try_into().ok())
+                        .and_then(|slice| slice.try_into().ok())
                         .ok_or_else(invalid)?;
                     result_i32(windows_gui::translate_message(&raw))
                 }
@@ -585,7 +596,7 @@ impl TerminalEffectHandler for WindowsGuiImport {
                     let raw: [u8; WINDOWS_MESSAGE] = msg_buf
                         .bytes
                         .get(..WINDOWS_MESSAGE)
-                        .and_then(|s| s.try_into().ok())
+                        .and_then(|slice| slice.try_into().ok())
                         .ok_or_else(invalid)?;
                     result_i64(windows_gui::dispatch_message_a(&raw))
                 }
@@ -605,7 +616,7 @@ impl TerminalEffectHandler for WindowsGuiImport {
                     let mut raw: [u8; WINDOWS_RECT] = rect_buf
                         .bytes
                         .get(..WINDOWS_RECT)
-                        .and_then(|s| s.try_into().ok())
+                        .and_then(|slice| slice.try_into().ok())
                         .ok_or_else(invalid)?;
                     let ok = windows_gui::adjust_window_rect_ex(
                         &mut raw,
@@ -637,7 +648,7 @@ impl TerminalEffectHandler for WindowsGuiImport {
                     let mut raw: [u8; WINDOWS_RECT] = rect_buf
                         .bytes
                         .get(..WINDOWS_RECT)
-                        .and_then(|s| s.try_into().ok())
+                        .and_then(|slice| slice.try_into().ok())
                         .ok_or_else(invalid)?;
                     let ok = windows_gui::get_client_rect(scalar_u64(args, 0)?, &mut raw)
                         .map_err(map_err)?;

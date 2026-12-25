@@ -222,8 +222,8 @@ impl<'parent> BranchPreparation<'parent> {
             return None;
         }
         let mut all_shared = facts[index].shares_proof_cell_with(&parent[old]);
-        for (&old_eq, &i) in previous.iter().zip(selected) {
-            let current = equations[i];
+        for (&old_eq, &eq_index) in previous.iter().zip(selected) {
+            let current = equations[eq_index];
             let matches_decl = self.parent_declaration(current, prepared) == Some(old_eq);
             if !matches_decl && parent[old_eq].proposition() != facts[current].proposition() {
                 return None;
@@ -253,7 +253,7 @@ impl<'parent> BranchPreparation<'parent> {
         };
         let inputs = &mut self.prepared.equation_facts;
         let eq_start = inputs.len();
-        inputs.extend(selected.iter().map(|&i| equations[i]));
+        inputs.extend(selected.iter().map(|&eq_index| equations[eq_index]));
         let eq_end = inputs.len();
         let undef = &mut self.prepared.undefined_values;
         let undef_start = undef.len();

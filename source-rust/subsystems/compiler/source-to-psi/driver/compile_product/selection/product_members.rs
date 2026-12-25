@@ -463,7 +463,10 @@ impl MemberFrontier<'_> {
             }
             (
                 segments[0].to_owned(),
-                segments[1..].iter().map(|s| (*s).to_owned()).collect(),
+                segments[1..]
+                    .iter()
+                    .map(|segment| (*segment).to_owned())
+                    .collect(),
                 None,
             )
         };
@@ -634,8 +637,12 @@ impl MemberFrontier<'_> {
                 .root_item_handles()
                 .iter()
                 .copied()
-                .find_map(|h| match syntax.root_item(h) {
-                    Item::Machine(m) if m.name.source_span() == self.selecting_machine => Some(m),
+                .find_map(|item_handle| match syntax.root_item(item_handle) {
+                    Item::Machine(machine)
+                        if machine.name.source_span() == self.selecting_machine =>
+                    {
+                        Some(machine)
+                    }
                     _ => None,
                 });
 
@@ -643,10 +650,11 @@ impl MemberFrontier<'_> {
         for lt in supplied_lifetimes {
             let lt_name = lt.text.trim_start_matches('\'');
             let ordinal = selecting_machine_def
-                .and_then(|m| {
-                    m.lifetime_parameters
+                .and_then(|machine| {
+                    machine
+                        .lifetime_parameters
                         .iter()
-                        .position(|p| p.as_str(syntax).trim_start_matches('\'') == lt_name)
+                        .position(|param| param.as_str(syntax).trim_start_matches('\'') == lt_name)
                 })
                 .ok_or_else(|| {
                     format!(
@@ -700,7 +708,7 @@ impl MemberFrontier<'_> {
         let raw_text: String = if !path_names.is_empty() {
             path_names
                 .iter()
-                .map(|n| n.text.as_str())
+                .map(|name| name.text.as_str())
                 .collect::<Vec<_>>()
                 .join("::")
         } else if operand.structural_type.is_valid() {
@@ -725,10 +733,13 @@ impl MemberFrontier<'_> {
                 .items
                 .type_parameters(machine.type_parameters)
                 .iter()
-                .find(|p| p.name.as_str(syntax) == raw_text)
+                .find(|param| param.name.as_str(syntax) == raw_text)
         {
             let param_span = param.name.source_span();
-            if let Some((_, binding)) = env.bindings.iter().find(|(_, b)| b.parameter == param_span)
+            if let Some((_, binding)) = env
+                .bindings
+                .iter()
+                .find(|(_, entry)| entry.parameter == param_span)
             {
                 let bound = env.graph.operands.get(binding.argument);
                 return self.encode_static_type_operand(
@@ -770,8 +781,9 @@ impl MemberFrontier<'_> {
         let locator = semantic_vocabulary::SourceLocator::parse(&raw_text)
             .ok_or_else(|| format!("invalid type argument `{raw_text}`"))?;
         let arg_scope = if let Some(alias) = locator.alias {
-            let src = resolve_file_alias(self.bindings, self.files, self.author_source, alias)?;
-            TargetScope::File(src)
+            let resolved_source =
+                resolve_file_alias(self.bindings, self.files, self.author_source, alias)?;
+            TargetScope::File(resolved_source)
         } else if let Some((dep_alias, _)) = locator.declaration.split_once("::")
             && let Some((_, pkg)) = self
                 .dependency_aliases
@@ -793,15 +805,19 @@ impl MemberFrontier<'_> {
                 .map(|(_, rest)| rest)
                 .unwrap_or(locator.declaration)
         };
-        let mut matches = syntax.root_item_handles().iter().copied().filter_map(|h| {
-            let Item::Data(data) = syntax.root_item(h) else {
-                return None;
-            };
-            let span = data.name.source_span();
-            (arg_scope.contains(self.files, span.source_id)
-                && data.name.as_str(syntax) == decl_name)
-                .then_some((span, data.is_public))
-        });
+        let mut matches = syntax
+            .root_item_handles()
+            .iter()
+            .copied()
+            .filter_map(|item_handle| {
+                let Item::Data(data) = syntax.root_item(item_handle) else {
+                    return None;
+                };
+                let span = data.name.source_span();
+                (arg_scope.contains(self.files, span.source_id)
+                    && data.name.as_str(syntax) == decl_name)
+                    .then_some((span, data.is_public))
+            });
         let (decl_span, is_public) = matches.next().ok_or_else(|| {
             format!(
                 "type argument `{raw_text}` is not visible from this build occurrence's package"
@@ -995,7 +1011,7 @@ impl MemberFrontier<'_> {
                     .items
                     .type_parameters(declaration.type_parameters)
                     .iter()
-                    .position(|p| p.name.as_str(syntax) == name)?;
+                    .position(|param| param.name.as_str(syntax) == name)?;
                 applied_types.get(index).cloned()
             };
 

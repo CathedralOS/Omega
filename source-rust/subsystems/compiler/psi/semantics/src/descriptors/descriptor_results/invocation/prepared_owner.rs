@@ -142,31 +142,36 @@ pub(super) fn invocation(
     };
     let formals = &boundary.structural_parameters;
     let (result, next, owner_type, preparation) = match &transfer {
-        Transfer::Prepare(s) => (
-            s.result,
-            Some(field(s.ready, s.owner)),
-            s.owner_type,
-            s.selected.preparation,
+        Transfer::Prepare(shape) => (
+            shape.result,
+            Some(field(shape.ready, shape.owner)),
+            shape.owner_type,
+            shape.selected.preparation,
         ),
-        Transfer::Step(s) => (
-            s.result,
-            Some(field(s.parked, s.owner)),
-            s.suspended_owner,
-            s.selected.preparation,
+        Transfer::Step(shape) => (
+            shape.result,
+            Some(field(shape.parked, shape.owner)),
+            shape.suspended_owner,
+            shape.selected.preparation,
         ),
-        Transfer::Resume(s) => (
-            s.result,
-            Some(field(s.ready, s.ready_field)),
-            s.ready_owner,
-            s.selected.preparation,
+        Transfer::Resume(shape) => (
+            shape.result,
+            Some(field(shape.ready, shape.ready_field)),
+            shape.ready_owner,
+            shape.selected.preparation,
         ),
-        Transfer::OpenLease(s) => (
-            s.result,
-            Some(field(s.leased, s.leased_field)),
-            s.lease_owner,
-            s.selected.preparation,
+        Transfer::OpenLease(shape) => (
+            shape.result,
+            Some(field(shape.leased, shape.leased_field)),
+            shape.lease_owner,
+            shape.selected.preparation,
         ),
-        Transfer::ResumeLease(s) => (s.ready_owner, None, s.ready_owner, s.selected.preparation),
+        Transfer::ResumeLease(shape) => (
+            shape.ready_owner,
+            None,
+            shape.ready_owner,
+            shape.selected.preparation,
+        ),
     };
     if out.structural_type != result
         || out.multiplicity != expected.multiplicity
@@ -215,21 +220,21 @@ pub(super) fn invocation(
             None,
         )?));
         let path = match (&transfer, source_position) {
-            (Transfer::Prepare(s), 0) => field(s.rejected, s.arguments),
-            (Transfer::Prepare(s), 1) => field(s.rejected, s.retained),
-            (Transfer::Resume(s), 0) => field(s.mismatch, s.mismatch_owner),
-            (Transfer::Resume(s), 1) => field(s.mismatch, s.mismatch_permit),
-            (Transfer::Resume(s), 2) => field(s.mismatch, s.mismatch_value),
-            (Transfer::OpenLease(s), 0) => field(s.mismatch, s.mismatch_owner),
-            (Transfer::OpenLease(s), 1) => field(s.mismatch, s.mismatch_permit),
-            (Transfer::Step(s), 0) => {
-                if let Some((rejected_case, rejected_owner)) = s.rejected {
+            (Transfer::Prepare(shape), 0) => field(shape.rejected, shape.arguments),
+            (Transfer::Prepare(shape), 1) => field(shape.rejected, shape.retained),
+            (Transfer::Resume(shape), 0) => field(shape.mismatch, shape.mismatch_owner),
+            (Transfer::Resume(shape), 1) => field(shape.mismatch, shape.mismatch_permit),
+            (Transfer::Resume(shape), 2) => field(shape.mismatch, shape.mismatch_value),
+            (Transfer::OpenLease(shape), 0) => field(shape.mismatch, shape.mismatch_owner),
+            (Transfer::OpenLease(shape), 1) => field(shape.mismatch, shape.mismatch_permit),
+            (Transfer::Step(shape), 0) => {
+                if let Some((rejected_case, rejected_owner)) = shape.rejected {
                     field(rejected_case, rejected_owner)
                 } else {
                     continue;
                 }
             }
-            (Transfer::Step(s), 1) if s.rejected.is_some() => continue,
+            (Transfer::Step(shape), 1) if shape.rejected.is_some() => continue,
             (Transfer::ResumeLease(_), 0 | 1) => continue,
             _ => return None,
         };
@@ -246,12 +251,12 @@ pub(super) fn invocation(
             }
         };
         let inputs = kind.owned_inventory(types, formal.place, formal.structural_type)?;
-        results.extend(inputs.slots.into_iter().map(|s| forward(s.path)));
+        results.extend(inputs.slots.into_iter().map(|slot| forward(slot.path)));
         contents.extend(
             inputs
                 .unknown_contents
                 .into_iter()
-                .map(|s| forward(s.location.path)),
+                .map(|slot| forward(slot.location.path)),
         );
     }
     if structural_positions.next().is_some() {
@@ -259,11 +264,11 @@ pub(super) fn invocation(
     }
 
     let selected = match &transfer {
-        Transfer::Prepare(s) => s.selected,
-        Transfer::Step(s) => s.selected,
-        Transfer::Resume(s) => s.selected,
-        Transfer::OpenLease(s) => s.selected,
-        Transfer::ResumeLease(s) => s.selected,
+        Transfer::Prepare(shape) => shape.selected,
+        Transfer::Step(shape) => shape.selected,
+        Transfer::Resume(shape) => shape.selected,
+        Transfer::OpenLease(shape) => shape.selected,
+        Transfer::ResumeLease(shape) => shape.selected,
     };
     use crate::descriptor_lifetimes::ActivationAccess;
     let access = match &transfer {
@@ -280,8 +285,8 @@ pub(super) fn invocation(
             ));
             ActivationAccess::Prepare(selected.entry_machine)
         }
-        Transfer::Step(s) => {
-            if s.rejected.is_some() {
+        Transfer::Step(shape) => {
+            if shape.rejected.is_some() {
                 let execution = arguments.get(1)?.as_ref()?.clone();
                 step.inputs.push((
                     Some(execution.clone()),

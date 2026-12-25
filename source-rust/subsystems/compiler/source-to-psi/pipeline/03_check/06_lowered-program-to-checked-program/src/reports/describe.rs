@@ -1343,7 +1343,8 @@ pub(crate) fn counterexample(
             })
             .collect();
         let total = lowered.parameter_order.len() + lowered.contract.erased_scalar_formals.len();
-        let mut runtime_positions = (0..total).filter(|pos| !erased_positions.contains(pos));
+        let mut runtime_positions =
+            (0..total).filter(|position| !erased_positions.contains(position));
         let mut structural = lowered.structural_parameters.iter();
         for kind in &lowered.parameter_order {
             let position = runtime_positions.next()?;
@@ -1395,7 +1396,7 @@ pub(crate) fn counterexample(
                             if let Some(name) = names.and_then(|names| {
                                 usize::try_from(position)
                                     .ok()
-                                    .and_then(|p| names.formal_name(p))
+                                    .and_then(|position| names.formal_name(position))
                             }) {
                                 return name.clone();
                             }
@@ -1403,9 +1404,9 @@ pub(crate) fn counterexample(
                         terminal_check_tables::values::ValueOrigin::MachineResult => {
                             return String::from("result");
                         }
-                        terminal_check_tables::values::ValueOrigin::Operation(op) => {
+                        terminal_check_tables::values::ValueOrigin::Operation(operation) => {
                             if let Some(Binder::Local(name)) = sources
-                                .and_then(|sources| sources.operations.get(op))
+                                .and_then(|sources| sources.operations.get(operation))
                                 .and_then(|origin| origin.span())
                                 .and_then(|span| names.and_then(|names| names.binder(span)))
                             {

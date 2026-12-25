@@ -116,7 +116,7 @@ pub(crate) fn refuse_symbol_collision(
         .layout
         .symbols
         .iter()
-        .any(|(_, s)| s.name.as_ref() == name)
+        .any(|(_, symbol)| symbol.name.as_ref() == name)
     {
         return Err(Error::Mismatch(reason));
     }

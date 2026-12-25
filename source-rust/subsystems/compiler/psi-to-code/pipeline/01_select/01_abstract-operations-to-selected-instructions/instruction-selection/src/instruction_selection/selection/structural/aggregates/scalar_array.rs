@@ -224,9 +224,9 @@ impl ByteSliceArrayAliasPlan {
                     }
                     Kind::Constant(IntegerValue::Unsigned(raw)) => {
                         if let Some(result) = row.result
-                            && let Ok(val) = u64::try_from(*raw)
+                            && let Ok(const_value) = u64::try_from(*raw)
                         {
-                            constants.push((result.value, val));
+                            constants.push((result.value, const_value));
                         }
                     }
                     Kind::ByteSequenceSubslice {
@@ -260,8 +260,8 @@ impl ByteSliceArrayAliasPlan {
         if !has_u8_array || constants.is_empty() {
             return Self::default();
         }
-        if !constants.is_sorted_by_key(|(v, _)| *v) {
-            constants.sort_unstable_by_key(|(v, _)| *v);
+        if !constants.is_sorted_by_key(|(entry_value, _)| *entry_value) {
+            constants.sort_unstable_by_key(|(entry_value, _)| *entry_value);
         }
 
         if !derived_edges.is_empty() {
@@ -314,8 +314,12 @@ impl ByteSliceArrayAliasPlan {
                             && source.path.is_empty()
                             && indices.is_empty()
                             && immutable_byte_seqs.contains(source.place)
-                            && !function.parameters.iter().any(|p| p.value == *length)
-                            && let Ok(slot) = constants.binary_search_by_key(index, |(v, _)| *v)
+                            && !function
+                                .parameters
+                                .iter()
+                                .any(|parameter| parameter.value == *length)
+                            && let Ok(slot) = constants
+                                .binary_search_by_key(index, |(entry_value, _)| *entry_value)
                         {
                             if let Some(&(last_value, ..)) = block_reads.last()
                                 && last_value > result.value
@@ -352,7 +356,7 @@ impl ByteSliceArrayAliasPlan {
                             continue;
                         }
                         if !block_reads_sorted {
-                            block_reads.sort_unstable_by_key(|(v, ..)| *v);
+                            block_reads.sort_unstable_by_key(|(entry_value, ..)| *entry_value);
                             block_reads_sorted = true;
                         }
                         let mut matched_seq: Option<PlaceId> = None;
@@ -360,8 +364,8 @@ impl ByteSliceArrayAliasPlan {
                         read_ops.clear();
                         let mut ok = true;
                         for (ordinal, element) in elements.iter().enumerate() {
-                            let Ok(read_position) =
-                                block_reads.binary_search_by_key(element, |(v, ..)| *v)
+                            let Ok(read_position) = block_reads
+                                .binary_search_by_key(element, |(entry_value, ..)| *entry_value)
                             else {
                                 ok = false;
                                 break;
@@ -404,8 +408,8 @@ impl ByteSliceArrayAliasPlan {
                 }
             }
         }
-        if !aliases.is_sorted_by_key(|a| a.operation) {
-            aliases.sort_unstable_by_key(|a| a.operation);
+        if !aliases.is_sorted_by_key(|alias_entry| alias_entry.operation) {
+            aliases.sort_unstable_by_key(|alias_entry| alias_entry.operation);
         }
         if !elidable_reads.is_sorted() {
             elidable_reads.sort_unstable();
@@ -420,15 +424,15 @@ impl ByteSliceArrayAliasPlan {
     #[inline]
     pub(crate) fn alias(&self, operation: OperationId) -> Option<ByteSliceArrayAlias> {
         self.aliases
-            .binary_search_by_key(&operation, |a| a.operation)
+            .binary_search_by_key(&operation, |alias_entry| alias_entry.operation)
             .ok()
-            .map(|idx| self.aliases[idx])
+            .map(|alias_index| self.aliases[alias_index])
     }
 
     #[inline]
     pub(crate) fn is_aliased_array(&self, operation: OperationId) -> bool {
         self.aliases
-            .binary_search_by_key(&operation, |a| a.operation)
+            .binary_search_by_key(&operation, |alias_entry| alias_entry.operation)
             .is_ok()
     }
 
@@ -980,9 +984,9 @@ mod tests {
             }];
             let mut elem_vals = Vec::new();
             let mut const_vals = Vec::new();
-            for (i, offset) in offsets.into_iter().enumerate() {
-                let c_id = 10 + (i as u64) * 2;
-                let r_id = 11 + (i as u64) * 2;
+            for (element_index, offset) in offsets.into_iter().enumerate() {
+                let c_id = 10 + (element_index as u64) * 2;
+                let r_id = 11 + (element_index as u64) * 2;
                 let c_op = OperationId::new(c_id).unwrap();
                 let r_op = OperationId::new(r_id).unwrap();
                 let c_val = ValueId::new(c_id).unwrap();
@@ -993,7 +997,7 @@ mod tests {
                     operation: c_op,
                     result: Some(LegalizedValueDefinition {
                         value: c_val,
-                        definition_site: site(1 + (i as u32) * 2),
+                        definition_site: site(1 + (element_index as u32) * 2),
                         scalar_type: u64_closed,
                     }),
                     kind: LegalizedScalarInstructionKind::Constant(IntegerValue::Unsigned(
@@ -1010,7 +1014,7 @@ mod tests {
                     operation: r_op,
                     result: Some(LegalizedValueDefinition {
                         value: r_val,
-                        definition_site: site(2 + (i as u32) * 2),
+                        definition_site: site(2 + (element_index as u32) * 2),
                         scalar_type: u8_closed,
                     }),
                     kind: LegalizedScalarInstructionKind::ByteSequenceRead {
@@ -1022,7 +1026,7 @@ mod tests {
                         indices: Vec::new(),
                         index: c_val,
                         length: len_val,
-                        obligation: ObligationId::new(1 + i as u64).unwrap(),
+                        obligation: ObligationId::new(1 + element_index as u64).unwrap(),
                         accepted_fact:
                             optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32]),
                     },
@@ -1153,8 +1157,11 @@ mod tests {
                 base_offset: 4,
             })
         );
-        for v in elem_vals.iter().chain(const_vals.iter()) {
-            assert!(!required.contains(v), "expected {v:?} to be elided");
+        for value_id in elem_vals.iter().chain(const_vals.iter()) {
+            assert!(
+                !required.contains(value_id),
+                "expected {value_id:?} to be elided"
+            );
         }
 
         // Negative: non-contiguous offsets [0, 2, 1, 3] must not alias.

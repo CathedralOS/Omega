@@ -285,8 +285,8 @@ impl SelectedFunction {
                         },
                         |id| match visited.binary_search(&id) {
                             Ok(_) => false,
-                            Err(pos) => {
-                                visited.insert(pos, id);
+                            Err(position) => {
+                                visited.insert(position, id);
                                 true
                             }
                         },
@@ -376,7 +376,7 @@ pub(crate) fn select_with_descriptors(
                 inputs,
                 target::NativeTarget::alpha_bootstrap(),
             )
-            .map_err(|err| format!("invalid Alpha native geometry: {err:?}"))
+            .map_err(|error| format!("invalid Alpha native geometry: {error:?}"))
         })
         .transpose()?;
     let structural_geometry = function
@@ -386,9 +386,9 @@ pub(crate) fn select_with_descriptors(
             let decls = contract.structural_types.as_slice();
             let inputs = contract.structural_types.storage_inputs();
             let resolver = StructuralLayoutResolver::with_storage_inputs(decls, inputs)
-                .map_err(|err| format!("invalid Alpha structural type catalog: {err:?}"))?;
+                .map_err(|error| format!("invalid Alpha structural type catalog: {error:?}"))?;
             let layouts = StructuralLayouts::with_storage_inputs(decls, inputs)
-                .map_err(|err| format!("invalid Alpha structural layouts: {err:?}"))?;
+                .map_err(|error| format!("invalid Alpha structural layouts: {error:?}"))?;
             Ok((resolver, layouts))
         })
         .transpose()?;
@@ -547,7 +547,7 @@ pub(crate) fn select_with_descriptors(
                     .ok_or("missing structural contract for Alpha owned block parameter")?;
                 let shape = resolver
                     .shape(param.structural_type)
-                    .map_err(|err| format!("invalid Alpha block parameter shape: {err:?}"))?;
+                    .map_err(|error| format!("invalid Alpha block parameter shape: {error:?}"))?;
                 let byte_size = usize::try_from(shape.byte_size)
                     .map_err(|_| "Alpha owned block parameter exceeds frame geometry")?;
                 reserve_words(param.place, byte_size)?;
@@ -639,9 +639,9 @@ pub(crate) fn select_with_descriptors(
                 let (resolver, _) = structural_geometry
                     .as_ref()
                     .ok_or("missing structural contract for Alpha packed integer operation")?;
-                let shape = resolver
-                    .shape(result.structural_type)
-                    .map_err(|err| format!("invalid Alpha packed integer result shape: {err:?}"))?;
+                let shape = resolver.shape(result.structural_type).map_err(|error| {
+                    format!("invalid Alpha packed integer result shape: {error:?}")
+                })?;
                 let byte_size = usize::try_from(shape.byte_size)
                     .map_err(|_| "Alpha packed integer result exceeds frame geometry")?;
                 reserve_words(result.place, byte_size)?;
@@ -771,9 +771,9 @@ pub(crate) fn select_with_descriptors(
                 let (resolver, _) = structural_geometry
                     .as_ref()
                     .ok_or("missing structural contract for Alpha byte concatenation")?;
-                let shape = resolver
-                    .shape(result.structural_type)
-                    .map_err(|err| format!("invalid Alpha byte concatenation shape: {err:?}"))?;
+                let shape = resolver.shape(result.structural_type).map_err(|error| {
+                    format!("invalid Alpha byte concatenation shape: {error:?}")
+                })?;
                 let byte_size = usize::try_from(shape.byte_size)
                     .map_err(|_| "Alpha byte concatenation exceeds frame geometry")?;
                 reserve_words(result.place, byte_size)?;
@@ -798,7 +798,7 @@ pub(crate) fn select_with_descriptors(
                     .ok_or("missing structural contract for Alpha element view")?;
                 let decl = resolver
                     .declaration(result.structural_type)
-                    .map_err(|err| format!("unknown Alpha element view type: {err:?}"))?;
+                    .map_err(|error| format!("unknown Alpha element view type: {error:?}"))?;
                 if let StructuralTypeShape::Reference { access, .. } = decl.shape {
                     reserve_words(result.place, WORD_BYTES as usize)?;
                     place_types.push((result.place, result.structural_type));
@@ -835,7 +835,7 @@ pub(crate) fn select_with_descriptors(
                     .ok_or("missing structural contract for Alpha element view")?;
                 let decl = resolver
                     .declaration(result.structural_type)
-                    .map_err(|err| format!("unknown Alpha element view type: {err:?}"))?;
+                    .map_err(|error| format!("unknown Alpha element view type: {error:?}"))?;
                 match decl.shape {
                     StructuralTypeShape::ElementView { .. } => {
                         let view = resolve_local_element_view_with_access(
@@ -880,7 +880,7 @@ pub(crate) fn select_with_descriptors(
                     usize::try_from(
                         resolver
                             .shape(result.structural_type)
-                            .map_err(|err| format!("invalid Alpha reference shape: {err:?}"))?
+                            .map_err(|error| format!("invalid Alpha reference shape: {error:?}"))?
                             .byte_size,
                     )
                     .map_err(|_| "Alpha reference exceeds frame geometry")?
@@ -899,7 +899,7 @@ pub(crate) fn select_with_descriptors(
                     .ok_or("missing structural contract for Alpha UpgradeMutability")?;
                 let decl = resolver
                     .declaration(result.structural_type)
-                    .map_err(|err| format!("unknown Alpha UpgradeMutability type: {err:?}"))?;
+                    .map_err(|error| format!("unknown Alpha UpgradeMutability type: {error:?}"))?;
                 match decl.shape {
                     StructuralTypeShape::ElementView { .. } => {
                         reserve_words(result.place, 16)?;
@@ -923,7 +923,9 @@ pub(crate) fn select_with_descriptors(
                         let byte_size = usize::try_from(
                             resolver
                                 .shape(result.structural_type)
-                                .map_err(|err| format!("invalid Alpha reference shape: {err:?}"))?
+                                .map_err(|error| {
+                                    format!("invalid Alpha reference shape: {error:?}")
+                                })?
                                 .byte_size,
                         )
                         .map_err(|_| "Alpha reference exceeds frame geometry")?;
@@ -961,7 +963,7 @@ pub(crate) fn select_with_descriptors(
                     .ok_or("missing structural contract for Alpha BorrowAt")?;
                 let decl = resolver
                     .declaration(result.structural_type)
-                    .map_err(|err| format!("unknown Alpha BorrowAt type: {err:?}"))?;
+                    .map_err(|error| format!("unknown Alpha BorrowAt type: {error:?}"))?;
                 if element_count.is_some() {
                     reserve_words(result.place, 16)?;
                     place_types.push((result.place, result.structural_type));
@@ -1021,7 +1023,7 @@ pub(crate) fn select_with_descriptors(
                     let byte_size = usize::try_from(
                         resolver
                             .shape(result.structural_type)
-                            .map_err(|err| format!("invalid Alpha BorrowAt shape: {err:?}"))?
+                            .map_err(|error| format!("invalid Alpha BorrowAt shape: {error:?}"))?
                             .byte_size,
                     )
                     .map_err(|_| "Alpha BorrowAt reference exceeds frame geometry")?;
@@ -1103,8 +1105,8 @@ pub(crate) fn select_with_descriptors(
                     let (resolver, _) = structural_geometry
                         .as_ref()
                         .ok_or("missing structural contract for Alpha structural call result")?;
-                    let shape = resolver.shape(result.structural_type).map_err(|err| {
-                        format!("invalid Alpha structural call result shape: {err:?}")
+                    let shape = resolver.shape(result.structural_type).map_err(|error| {
+                        format!("invalid Alpha structural call result shape: {error:?}")
                     })?;
                     let byte_size = usize::try_from(shape.byte_size)
                         .map_err(|_| "Alpha structural call result exceeds frame geometry")?;
@@ -1243,9 +1245,9 @@ pub(crate) fn select_with_descriptors(
         let mut owned_count = 0usize;
         let mut owned_words = 0usize;
         for binding in bindings {
-            if let Ok(pos) = block_structural_params
+            if let Ok(position) = block_structural_params
                 .binary_search_by_key(&binding.semantic.parameter, |&(place, _)| place)
-                && let BlockParamKind::Owned { byte_size } = block_structural_params[pos].1
+                && let BlockParamKind::Owned { byte_size } = block_structural_params[position].1
             {
                 owned_count += 1;
                 let words = (byte_size as usize).div_ceil(WORD_BYTES as usize);

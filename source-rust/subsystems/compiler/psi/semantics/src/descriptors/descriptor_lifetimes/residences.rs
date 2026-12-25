@@ -22,12 +22,17 @@ impl DescriptorResidenceRules {
         source: DescriptorLocation,
         destination: DescriptorLocation,
     ) {
-        if let Err(pos) = self.captures.binary_search_by(|(p, s, d)| {
-            p.cmp(&position)
-                .then_with(|| s.cmp(&source))
-                .then_with(|| d.cmp(&destination))
-        }) {
-            self.captures.insert(pos, (position, source, destination));
+        if let Err(insert_index) =
+            self.captures
+                .binary_search_by(|(entry_position, entry_source, entry_destination)| {
+                    entry_position
+                        .cmp(&position)
+                        .then_with(|| entry_source.cmp(&source))
+                        .then_with(|| entry_destination.cmp(&destination))
+                })
+        {
+            self.captures
+                .insert(insert_index, (position, source, destination));
         }
     }
 
@@ -38,10 +43,11 @@ impl DescriptorResidenceRules {
         destination: &DescriptorLocation,
     ) -> bool {
         self.captures
-            .binary_search_by(|(p, s, d)| {
-                p.cmp(&position)
-                    .then_with(|| s.cmp(source))
-                    .then_with(|| d.cmp(destination))
+            .binary_search_by(|(entry_position, entry_source, entry_destination)| {
+                entry_position
+                    .cmp(&position)
+                    .then_with(|| entry_source.cmp(source))
+                    .then_with(|| entry_destination.cmp(destination))
             })
             .is_ok()
     }
@@ -403,9 +409,9 @@ pub(crate) fn descriptor_residence_live_positions(
             live.push(occurrences.entries[occ_id].0);
             let mut edge_idx = pred_head[occ_id];
             while edge_idx != u32::MAX {
-                let src = pred_src[edge_idx as usize] as usize;
-                if !observed[src] {
-                    observations.push(src);
+                let source_occurrence = pred_src[edge_idx as usize] as usize;
+                if !observed[source_occurrence] {
+                    observations.push(source_occurrence);
                 }
                 edge_idx = pred_next[edge_idx as usize];
             }

@@ -136,10 +136,10 @@ pub(super) fn analyze_shared_borrow_escapes(
     }
     let mut rev_callers = vec![sources[0].1.machine(); reverse_edges.len()];
     for &(callee_index, caller_machine) in &reverse_edges {
-        let idx = callee_index as usize;
-        let slot = rev_counts[idx] as usize;
+        let callee_slot = callee_index as usize;
+        let slot = rev_counts[callee_slot] as usize;
         rev_callers[slot] = caller_machine;
-        rev_counts[idx] = (slot + 1) as u32;
+        rev_counts[callee_slot] = (slot + 1) as u32;
     }
     while let Some(machine) = escape_worklist.pop() {
         let Some(&callee_u32) = machine_to_index.get(&machine) else {
@@ -209,7 +209,7 @@ fn checked_align_up_u32(offset: u32, alignment: u32) -> Option<u32> {
         return None;
     }
     let mask = alignment - 1;
-    offset.checked_add(mask).map(|v| v & !mask)
+    offset.checked_add(mask).map(|aligned| aligned & !mask)
 }
 
 pub(super) fn constant_aggregate_literals(

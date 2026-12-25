@@ -121,118 +121,202 @@ impl IntegerOperation {
         };
         Some(match term {
             S::IntegerBitwiseNot {
-                scalar_type: t,
-                operand: o,
-            } => (Self::Unary(U::BitwiseNot, *t), o, None),
+                scalar_type: target_ty,
+                operand: operand_term,
+            } => (Self::Unary(U::BitwiseNot, *target_ty), operand_term, None),
             S::IntegerWiden {
-                source_type: s,
-                target_type: t,
-                operand: o,
-            } => (Self::Unary(U::Widen(*t), *s), o, None),
+                source_type: source_ty,
+                target_type: target_ty,
+                operand: operand_term,
+            } => (
+                Self::Unary(U::Widen(*target_ty), *source_ty),
+                operand_term,
+                None,
+            ),
             S::IntegerExactCast {
-                source_type: s,
-                target_type: t,
-                operand: o,
-            } => (Self::Unary(U::ExactCast(*t), *s), o, None),
+                source_type: source_ty,
+                target_type: target_ty,
+                operand: operand_term,
+            } => (
+                Self::Unary(U::ExactCast(*target_ty), *source_ty),
+                operand_term,
+                None,
+            ),
             S::IntegerBitwiseAnd {
-                scalar_type: t,
-                left: l,
-                right: r,
-            } => (Self::Bitwise(B::And, *t), l, Some(r)),
+                scalar_type: target_ty,
+                left: left_term,
+                right: right_term,
+            } => (
+                Self::Bitwise(B::And, *target_ty),
+                left_term,
+                Some(right_term),
+            ),
             S::IntegerBitwiseOr {
-                scalar_type: t,
-                left: l,
-                right: r,
-            } => (Self::Bitwise(B::Or, *t), l, Some(r)),
+                scalar_type: target_ty,
+                left: left_term,
+                right: right_term,
+            } => (
+                Self::Bitwise(B::Or, *target_ty),
+                left_term,
+                Some(right_term),
+            ),
             S::IntegerBitwiseXor {
-                scalar_type: t,
-                left: l,
-                right: r,
-            } => (Self::Bitwise(B::Xor, *t), l, Some(r)),
+                scalar_type: target_ty,
+                left: left_term,
+                right: right_term,
+            } => (
+                Self::Bitwise(B::Xor, *target_ty),
+                left_term,
+                Some(right_term),
+            ),
             S::WrappingIntegerShiftLeft {
-                value_type: v,
-                count_type: c,
-                value: l,
-                count: r,
-            } => (Self::Shift(Sh::WrapShl, *v, *c), l, Some(r)),
+                value_type: value_ty,
+                count_type: count_ty,
+                value: left_term,
+                count: right_term,
+            } => (
+                Self::Shift(Sh::WrapShl, *value_ty, *count_ty),
+                left_term,
+                Some(right_term),
+            ),
             S::WrappingIntegerShiftRight {
-                value_type: v,
-                count_type: c,
-                value: l,
-                count: r,
-            } => (Self::Shift(Sh::WrapShr, *v, *c), l, Some(r)),
+                value_type: value_ty,
+                count_type: count_ty,
+                value: left_term,
+                count: right_term,
+            } => (
+                Self::Shift(Sh::WrapShr, *value_ty, *count_ty),
+                left_term,
+                Some(right_term),
+            ),
             S::ExactIntegerShiftLeft {
-                value_type: v,
-                count_type: c,
-                value: l,
-                count: r,
-            } => (Self::Shift(Sh::ExactShl, *v, *c), l, Some(r)),
+                value_type: value_ty,
+                count_type: count_ty,
+                value: left_term,
+                count: right_term,
+            } => (
+                Self::Shift(Sh::ExactShl, *value_ty, *count_ty),
+                left_term,
+                Some(right_term),
+            ),
             S::ExactIntegerShiftRight {
-                value_type: v,
-                count_type: c,
-                value: l,
-                count: r,
-            } => (Self::Shift(Sh::ExactShr, *v, *c), l, Some(r)),
+                value_type: value_ty,
+                count_type: count_ty,
+                value: left_term,
+                count: right_term,
+            } => (
+                Self::Shift(Sh::ExactShr, *value_ty, *count_ty),
+                left_term,
+                Some(right_term),
+            ),
             S::ExactIntegerDivide {
-                scalar_type: t,
-                left: l,
-                right: r,
-            } => (Self::Arith(P::Exact, K::Div, *t), l, Some(r)),
+                scalar_type: target_ty,
+                left: left_term,
+                right: right_term,
+            } => (
+                Self::Arith(P::Exact, K::Div, *target_ty),
+                left_term,
+                Some(right_term),
+            ),
             S::ExactIntegerRemainder {
-                scalar_type: t,
-                left: l,
-                right: r,
-            } => (Self::Arith(P::Exact, K::Rem, *t), l, Some(r)),
+                scalar_type: target_ty,
+                left: left_term,
+                right: right_term,
+            } => (
+                Self::Arith(P::Exact, K::Rem, *target_ty),
+                left_term,
+                Some(right_term),
+            ),
             S::WrappingIntegerAdd {
-                scalar_type: t,
-                left: l,
-                right: r,
-            } => (Self::Arith(P::Wrapping, K::Add, *t), l, Some(r)),
+                scalar_type: target_ty,
+                left: left_term,
+                right: right_term,
+            } => (
+                Self::Arith(P::Wrapping, K::Add, *target_ty),
+                left_term,
+                Some(right_term),
+            ),
             S::WrappingIntegerSubtract {
-                scalar_type: t,
-                left: l,
-                right: r,
-            } => (Self::Arith(P::Wrapping, K::Sub, *t), l, Some(r)),
+                scalar_type: target_ty,
+                left: left_term,
+                right: right_term,
+            } => (
+                Self::Arith(P::Wrapping, K::Sub, *target_ty),
+                left_term,
+                Some(right_term),
+            ),
             S::WrappingIntegerMultiply {
-                scalar_type: t,
-                left: l,
-                right: r,
-            } => (Self::Arith(P::Wrapping, K::Mul, *t), l, Some(r)),
+                scalar_type: target_ty,
+                left: left_term,
+                right: right_term,
+            } => (
+                Self::Arith(P::Wrapping, K::Mul, *target_ty),
+                left_term,
+                Some(right_term),
+            ),
             S::WrappingIntegerDivide {
-                scalar_type: t,
-                left: l,
-                right: r,
-            } => (Self::Arith(P::Wrapping, K::Div, *t), l, Some(r)),
+                scalar_type: target_ty,
+                left: left_term,
+                right: right_term,
+            } => (
+                Self::Arith(P::Wrapping, K::Div, *target_ty),
+                left_term,
+                Some(right_term),
+            ),
             S::WrappingIntegerRemainder {
-                scalar_type: t,
-                left: l,
-                right: r,
-            } => (Self::Arith(P::Wrapping, K::Rem, *t), l, Some(r)),
+                scalar_type: target_ty,
+                left: left_term,
+                right: right_term,
+            } => (
+                Self::Arith(P::Wrapping, K::Rem, *target_ty),
+                left_term,
+                Some(right_term),
+            ),
             S::SaturatingIntegerAdd {
-                scalar_type: t,
-                left: l,
-                right: r,
-            } => (Self::Arith(P::Saturating, K::Add, *t), l, Some(r)),
+                scalar_type: target_ty,
+                left: left_term,
+                right: right_term,
+            } => (
+                Self::Arith(P::Saturating, K::Add, *target_ty),
+                left_term,
+                Some(right_term),
+            ),
             S::SaturatingIntegerSubtract {
-                scalar_type: t,
-                left: l,
-                right: r,
-            } => (Self::Arith(P::Saturating, K::Sub, *t), l, Some(r)),
+                scalar_type: target_ty,
+                left: left_term,
+                right: right_term,
+            } => (
+                Self::Arith(P::Saturating, K::Sub, *target_ty),
+                left_term,
+                Some(right_term),
+            ),
             S::SaturatingIntegerMultiply {
-                scalar_type: t,
-                left: l,
-                right: r,
-            } => (Self::Arith(P::Saturating, K::Mul, *t), l, Some(r)),
+                scalar_type: target_ty,
+                left: left_term,
+                right: right_term,
+            } => (
+                Self::Arith(P::Saturating, K::Mul, *target_ty),
+                left_term,
+                Some(right_term),
+            ),
             S::SaturatingIntegerDivide {
-                scalar_type: t,
-                left: l,
-                right: r,
-            } => (Self::Arith(P::Saturating, K::Div, *t), l, Some(r)),
+                scalar_type: target_ty,
+                left: left_term,
+                right: right_term,
+            } => (
+                Self::Arith(P::Saturating, K::Div, *target_ty),
+                left_term,
+                Some(right_term),
+            ),
             S::SaturatingIntegerRemainder {
-                scalar_type: t,
-                left: l,
-                right: r,
-            } => (Self::Arith(P::Saturating, K::Rem, *t), l, Some(r)),
+                scalar_type: target_ty,
+                left: left_term,
+                right: right_term,
+            } => (
+                Self::Arith(P::Saturating, K::Rem, *target_ty),
+                left_term,
+                Some(right_term),
+            ),
             S::DeclarationApplication { .. }
             | S::Application { .. }
             | S::StructuralRead { .. }
@@ -852,9 +936,12 @@ pub(super) fn fixed_magnitude(value: &BigInt) -> Option<(bool, u128)> {
         return None;
     }
     let words = value.magnitude_words();
-    let lo = words.first().copied().unwrap_or(0);
-    let hi = words.get(1).copied().unwrap_or(0);
-    Some((value.is_negative(), (u128::from(hi) << 64) | u128::from(lo)))
+    let low_word = words.first().copied().unwrap_or(0);
+    let high_word = words.get(1).copied().unwrap_or(0);
+    Some((
+        value.is_negative(),
+        (u128::from(high_word) << 64) | u128::from(low_word),
+    ))
 }
 
 pub(super) fn integer_value_of(value: &BigInt) -> Option<IntegerValue> {
@@ -872,8 +959,8 @@ pub(super) fn integer_value_of(value: &BigInt) -> Option<IntegerValue> {
 
 pub(super) fn integer_parts(value: IntegerValue) -> (bool, u128) {
     match value {
-        IntegerValue::Signed(v) => (v < 0, v.unsigned_abs()),
-        IntegerValue::Unsigned(v) => (false, v),
+        IntegerValue::Signed(raw_value) => (raw_value < 0, raw_value.unsigned_abs()),
+        IntegerValue::Unsigned(raw_value) => (false, raw_value),
     }
 }
 
@@ -884,7 +971,7 @@ pub(super) fn math_literal_value(lit: IntegerMathLiteral) -> Option<IntegerValue
         } else {
             i128::try_from(lit.magnitude())
                 .ok()
-                .map(|m| IntegerValue::Signed(-m))
+                .map(|magnitude| IntegerValue::Signed(-magnitude))
         }
     } else {
         Some(IntegerValue::Unsigned(lit.magnitude()))
@@ -893,20 +980,20 @@ pub(super) fn math_literal_value(lit: IntegerMathLiteral) -> Option<IntegerValue
 
 pub(super) fn unbounded_integer(value: IntegerValue) -> BigInt {
     match value {
-        IntegerValue::Signed(v) => BigInt::from_i128(v),
-        IntegerValue::Unsigned(v) => BigInt::from_u128(v),
+        IntegerValue::Signed(raw_value) => BigInt::from_i128(raw_value),
+        IntegerValue::Unsigned(raw_value) => BigInt::from_u128(raw_value),
     }
 }
 
 pub(super) fn signed_literal(term: &ScalarTerm, ity: IntegerType) -> Option<i128> {
     match term.integer_value()? {
-        (a, IntegerValue::Signed(v)) if a == ity => Some(v),
+        (actual_ty, IntegerValue::Signed(raw_value)) if actual_ty == ity => Some(raw_value),
         _ => None,
     }
 }
 
-pub(super) fn propositions_match(a: &Proposition, b: &Proposition) -> bool {
-    propositions_match_under_integer_math_normalization(a, b)
+pub(super) fn propositions_match(left_prop: &Proposition, right_prop: &Proposition) -> bool {
+    propositions_match_under_integer_math_normalization(left_prop, right_prop)
 }
 
 pub(super) fn math_less_or_equal_sides(
@@ -914,8 +1001,12 @@ pub(super) fn math_less_or_equal_sides(
     is_target: fn(&IntegerMathTerm) -> bool,
 ) -> Option<(bool, &IntegerMathTerm, &IntegerMathTerm)> {
     match conclusion {
-        Proposition::IntegerMathLessOrEqual(b, op) if is_target(op) => Some((true, b, op)),
-        Proposition::IntegerMathLessOrEqual(op, b) if is_target(op) => Some((false, b, op)),
+        Proposition::IntegerMathLessOrEqual(bound_term, target_term) if is_target(target_term) => {
+            Some((true, bound_term, target_term))
+        }
+        Proposition::IntegerMathLessOrEqual(target_term, bound_term) if is_target(target_term) => {
+            Some((false, bound_term, target_term))
+        }
         Proposition::Truth
         | Proposition::Falsehood
         | Proposition::Atom(_)
@@ -951,11 +1042,11 @@ pub(super) fn affine_equality_for<'a>(
     subject: &ScalarTerm,
 ) -> Option<(&'a ScalarTerm, TermHandle, &'a Proposition)> {
     defs.iter().find_map(|(prop, ev)| {
-        let (a, b) = prop.as_equal()?;
-        if a == subject {
-            Some((b, *ev, prop))
-        } else if b == subject {
-            Some((a, *ev, prop))
+        let (left_term, right_term) = prop.as_equal()?;
+        if left_term == subject {
+            Some((right_term, *ev, prop))
+        } else if right_term == subject {
+            Some((left_term, *ev, prop))
         } else {
             None
         }
@@ -963,13 +1054,13 @@ pub(super) fn affine_equality_for<'a>(
 }
 
 pub(super) fn affine_witness_root_expression<'a>(
-    w: &'a IntegerAffineWitness,
+    witness: &'a IntegerAffineWitness,
     defs: &'a [(Proposition, TermHandle)],
 ) -> Option<(&'a ScalarTerm, Option<(TermHandle, &'a Proposition)>)> {
-    if w.definition_axioms.is_empty() && w.literal_axioms.is_empty() {
-        Some((&w.root, None))
-    } else if w.definition_axioms.len() == 1 {
-        let (expr, ev, prop) = affine_equality_for(defs, &w.root)?;
+    if witness.definition_axioms.is_empty() && witness.literal_axioms.is_empty() {
+        Some((&witness.root, None))
+    } else if witness.definition_axioms.len() == 1 {
+        let (expr, ev, prop) = affine_equality_for(defs, &witness.root)?;
         Some((expr, Some((ev, prop))))
     } else {
         None
@@ -977,14 +1068,14 @@ pub(super) fn affine_witness_root_expression<'a>(
 }
 
 pub(super) fn affine_root_premise(
-    w: &IntegerAffineWitness,
+    witness: &IntegerAffineWitness,
     lower: bool,
     left: &ScalarTerm,
 ) -> Proposition {
     if lower {
-        Proposition::LessOrEqual(w.root.clone(), left.clone())
+        Proposition::LessOrEqual(witness.root.clone(), left.clone())
     } else {
-        Proposition::LessOrEqual(left.clone(), w.root.clone())
+        Proposition::LessOrEqual(left.clone(), witness.root.clone())
     }
 }
 
@@ -1019,9 +1110,9 @@ pub(super) fn eval_closed_math(
 ) -> Result<Option<BigInt>, BoundedDenotationError> {
     ClosedIntegerEvaluator::default()
         .evaluate_closed(term)
-        .map_err(|e| {
+        .map_err(|error| {
             BoundedDenotationError::ProofEvidence(ProofError::PrimitiveJudgment(
-                KernelError::ClosedIntegerEvaluation(e),
+                KernelError::ClosedIntegerEvaluation(error),
             ))
         })
 }

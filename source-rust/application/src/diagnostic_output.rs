@@ -35,7 +35,10 @@ impl DiagnosticOutput {
 
     /// Registered tests and run errors keep their reported order.
     pub fn ordered<'a>(self, rows: &'a [Diagnostic]) -> impl fmt::Display + 'a {
-        fmt::from_fn(move |f| rows.iter().try_for_each(|row| self.write_row(f, row)))
+        fmt::from_fn(move |formatter| {
+            rows.iter()
+                .try_for_each(|row| self.write_row(formatter, row))
+        })
     }
 
     fn write_row(self, formatter: &mut impl fmt::Write, row: &Diagnostic) -> fmt::Result {
@@ -51,7 +54,9 @@ impl DiagnosticOutput {
         error: &package_manager::PackageCommandError,
     ) -> impl fmt::Display + '_ {
         fmt::from_fn(move |formatter| {
-            error.fmt_with_diagnostics(formatter, &|f, rows| self.write(f, rows))
+            error.fmt_with_diagnostics(formatter, &|nested_formatter, rows| {
+                self.write(nested_formatter, rows)
+            })
         })
     }
 }

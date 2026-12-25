@@ -500,7 +500,7 @@ fn join_import_coverage_rows<'input>(
                 |(key, _)| *key,
             )
             .ok()
-            .and_then(|idx| callback_boundaries[idx].1);
+            .and_then(|boundary_index| callback_boundaries[boundary_index].1);
         let count = matching.map_or(0, |(count, _)| count);
         let Some((1, boundary)) = matching else {
             return Err(vec![Diagnostic::error(format!(

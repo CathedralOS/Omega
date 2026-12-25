@@ -120,7 +120,7 @@ fn target_scalar_ranges_from(
                     .kind
                     .direct_callee()
                     .and_then(|id| module.machine(id))
-                    .is_some_and(|callee| callee.ensures.iter().any(|c| observes(&c.proposition)))
+                    .is_some_and(|callee| callee.ensures.iter().any(|clause| observes(&clause.proposition)))
         })
     {
         return Ok(Vec::new());

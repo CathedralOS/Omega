@@ -115,11 +115,11 @@ impl ForwardingIndex {
         }
         if !index
             .rows_by_instruction
-            .is_sorted_by_key(|&(id, pos)| (id, pos))
+            .is_sorted_by_key(|&(id, row_position)| (id, row_position))
         {
             index
                 .rows_by_instruction
-                .sort_unstable_by_key(|&(id, pos)| (id, pos));
+                .sort_unstable_by_key(|&(id, row_position)| (id, row_position));
         }
 
         // Inlined callees retain their own machine-local `ValueId` namespace on
@@ -244,10 +244,12 @@ impl ForwardingIndex {
             // Selected functions can carry sparse source value IDs after inlining.
             // Sort only their actual carriers; keep duplicates to reject ambiguity.
             let mut comparisons = 0usize;
-            index.constants.sort_unstable_by(|(a, _), (b, _)| {
-                comparisons = comparisons.saturating_add(1);
-                a.cmp(b)
-            });
+            index
+                .constants
+                .sort_unstable_by(|(left_value, _), (right_value, _)| {
+                    comparisons = comparisons.saturating_add(1);
+                    left_value.cmp(right_value)
+                });
             work.scan(comparisons)?;
         }
         Ok(index)

@@ -14,14 +14,14 @@ impl PrivateLinuxFilesystem {
             if path.contains(&0)
                 || path
                     .split(|&byte| byte == b'/')
-                    .any(|p| p.is_empty() || p == b"." || p == b"..")
+                    .any(|part| part.is_empty() || part == b"." || part == b"..")
             {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidInput,
                     "invalid initial file path",
                 ));
             }
-            for (index, _) in path.iter().enumerate().filter(|(_, b)| **b == b'/') {
+            for (index, _) in path.iter().enumerate().filter(|(_, byte)| **byte == b'/') {
                 let parent = &path[..index];
                 match fs.mkdirat(LINUX_AT_FDCWD, parent, 0o755) {
                     Ok(()) => (),

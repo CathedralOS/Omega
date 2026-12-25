@@ -402,9 +402,9 @@ fn canonical_opaque_type_identity(
                     if !arguments.is_empty() {
                         result.push('<');
                         pending.push(Part::Text(">"));
-                        for (i, &arg) in arguments.iter().enumerate().rev() {
+                        for (arg_index, &arg) in arguments.iter().enumerate().rev() {
                             pending.push(Part::Type(arg));
-                            if i != 0 {
+                            if arg_index != 0 {
                                 pending.push(Part::Text(", "));
                             }
                         }

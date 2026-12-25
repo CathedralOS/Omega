@@ -267,7 +267,7 @@ pub(crate) fn validate_transports_reusing(
                             .calls
                             .iter()
                             .enumerate()
-                            .map(|(pos, row)| (row.instruction, pos)),
+                            .map(|(call_position, row)| (row.instruction, call_position)),
                     );
                     if calls_buf.len() > 1 {
                         calls_buf.sort_unstable_by_key(|&(inst_id, _)| inst_id);
@@ -442,7 +442,7 @@ pub(crate) fn validate_transports_reusing(
                     let mut first_dest: Option<&VirtualRegister> = None;
                     let mut first_dest_pos = 0usize;
                     let mut multi_dest = false;
-                    for (pos, &(_, reg_pos)) in target_params.iter().enumerate() {
+                    for (param_position, &(_, reg_pos)) in target_params.iter().enumerate() {
                         if let Some(register) = function.virtual_registers.get(reg_pos)
                             && matches!(
                                 register.origin,
@@ -452,7 +452,7 @@ pub(crate) fn validate_transports_reusing(
                         {
                             if first_dest.is_none() {
                                 first_dest = Some(register);
-                                first_dest_pos = pos;
+                                first_dest_pos = param_position;
                             } else {
                                 multi_dest = true;
                                 break;
@@ -462,7 +462,9 @@ pub(crate) fn validate_transports_reusing(
                     match binding.transport {
                         SelectedValueTransport::Unused if first_dest.is_none() => {}
                         SelectedValueTransport::Registers { parameter, .. }
-                            if first_dest.is_some_and(|d| d.id == parameter) && !multi_dest =>
+                            if first_dest
+                                .is_some_and(|destination| destination.id == parameter)
+                                && !multi_dest =>
                         {
                             incoming_argument(function_index, &index, edge, parameter)?;
                             if first_dest_pos < 64 {
@@ -475,8 +477,9 @@ pub(crate) fn validate_transports_reusing(
                         }
                     }
                 }
-                for (pos, &(_, reg_pos)) in target_params.iter().enumerate() {
-                    if pos < 64 && (validated_param_mask & (1u64 << pos)) != 0 {
+                for (param_position, &(_, reg_pos)) in target_params.iter().enumerate() {
+                    if param_position < 64 && (validated_param_mask & (1u64 << param_position)) != 0
+                    {
                         continue;
                     }
                     if let Some(destination) = function.virtual_registers.get(reg_pos) {

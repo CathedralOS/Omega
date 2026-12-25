@@ -35,7 +35,7 @@ impl<'a> Storage<'a> {
 
     pub(in crate::storage::places) fn with_index_relations<R>(
         &self,
-        f: impl FnOnce(&terminal_semantics::plain_affine::IndexRelations) -> R,
+        action: impl FnOnce(&terminal_semantics::plain_affine::IndexRelations) -> R,
     ) -> R {
         let relations = self.index_relations.get_or_init(|| {
             terminal_semantics::plain_affine::IndexRelations::with_module(
@@ -43,7 +43,7 @@ impl<'a> Storage<'a> {
                 Some(self.module),
             )
         });
-        f(relations)
+        action(relations)
     }
 
     pub(in crate::storage::places) fn row_disjoint_from_watched(
@@ -86,14 +86,15 @@ impl<'a> Storage<'a> {
                         return false;
                     }
                 }
-                for (a, b) in left.segments.iter().zip(&right.segments) {
-                    if let (Some(s1), Some(s2)) =
-                        (backing_index_selector(a), backing_index_selector(b))
-                    {
+                for (left_segment, right_segment) in left.segments.iter().zip(&right.segments) {
+                    if let (Some(s1), Some(s2)) = (
+                        backing_index_selector(left_segment),
+                        backing_index_selector(right_segment),
+                    ) {
                         if relations.relation(use_block, s1, s2) == IndexRelation::NotEqual {
                             return true;
                         }
-                    } else if a != b {
+                    } else if left_segment != right_segment {
                         return false;
                     }
                 }
@@ -140,13 +141,14 @@ impl<'a> Storage<'a> {
                         return false;
                     }
                 }
-                for (a, b) in written.segments.iter().zip(goal_prefix) {
-                    if a == b {
+                for (written_segment, goal_segment) in written.segments.iter().zip(goal_prefix) {
+                    if written_segment == goal_segment {
                         continue;
                     }
-                    let (Some(s1), Some(s2)) =
-                        (backing_index_selector(a), backing_index_selector(b))
-                    else {
+                    let (Some(s1), Some(s2)) = (
+                        backing_index_selector(written_segment),
+                        backing_index_selector(goal_segment),
+                    ) else {
                         return false;
                     };
                     if relations.relation(use_block, s1, s2) != IndexRelation::Equal {
@@ -201,13 +203,14 @@ impl<'a> Storage<'a> {
                         return false;
                     }
                 }
-                for (a, b) in written.segments.iter().zip(goal_prefix) {
-                    if a == b {
+                for (written_segment, goal_segment) in written.segments.iter().zip(goal_prefix) {
+                    if written_segment == goal_segment {
                         continue;
                     }
-                    let (Some(s1), Some(s2)) =
-                        (backing_index_selector(a), backing_index_selector(b))
-                    else {
+                    let (Some(s1), Some(s2)) = (
+                        backing_index_selector(written_segment),
+                        backing_index_selector(goal_segment),
+                    ) else {
                         return false;
                     };
                     if relations.relation(row.block, s1, s2) != IndexRelation::Equal {

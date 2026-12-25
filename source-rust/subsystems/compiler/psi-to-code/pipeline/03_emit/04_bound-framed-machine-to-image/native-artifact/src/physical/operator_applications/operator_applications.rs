@@ -58,26 +58,30 @@ pub(super) fn derive_operator_physical_span(
     let operators = facts.operations.operators.as_slice();
     let key = (occurrence.machine(), occurrence.operation());
     let operation = if operators_sorted {
-        let pos = operators_order_partition_empty(operators, key);
-        match (operators.get(pos), operators.get(pos + 1)) {
-            (Some(&(machine, op, _, fact)), next)
-                if (machine, op) == key && next.is_none_or(|row| (row.0, row.1) != key) =>
+        let position = operators_order_partition_empty(operators, key);
+        match (operators.get(position), operators.get(position + 1)) {
+            (Some(&(machine, operation_id, _, fact)), next)
+                if (machine, operation_id) == key
+                    && next.is_none_or(|row| (row.0, row.1) != key) =>
             {
                 fact
             }
             _ => return Err("D29 occurrence has no unique admitted operator"),
         }
     } else if !operators_order.is_empty() {
-        let pos =
-            operators_order.partition_point(|&idx| (operators[idx].0, operators[idx].1) < key);
-        match (operators_order.get(pos), operators_order.get(pos + 1)) {
-            (Some(&idx), next)
-                if (operators[idx].0, operators[idx].1) == key
+        let position = operators_order
+            .partition_point(|&index| (operators[index].0, operators[index].1) < key);
+        match (
+            operators_order.get(position),
+            operators_order.get(position + 1),
+        ) {
+            (Some(&index), next)
+                if (operators[index].0, operators[index].1) == key
                     && next.is_none_or(|&next_idx| {
                         (operators[next_idx].0, operators[next_idx].1) != key
                     }) =>
             {
-                operators[idx].3
+                operators[index].3
             }
             _ => return Err("D29 occurrence has no unique admitted operator"),
         }

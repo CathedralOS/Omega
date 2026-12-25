@@ -40,13 +40,13 @@ pub(super) fn push_consecutive_tuple(
     }
     let mut regs = [VirtualRegisterId(0); 4];
     let mut distinct = true;
-    for i in 0..count {
-        let r = instruction.operands[start_operand + i].virtual_register;
-        if regs[..i].contains(&r) {
+    for operand_offset in 0..count {
+        let register = instruction.operands[start_operand + operand_offset].virtual_register;
+        if regs[..operand_offset].contains(&register) {
             distinct = false;
             break;
         }
-        regs[i] = r;
+        regs[operand_offset] = register;
     }
     if distinct {
         tuples.push(ConsecutiveRegisterTuple {
@@ -151,7 +151,7 @@ pub(super) fn derive(
             }
         }
     }
-    if rows.windows(2).any(|w| w[0] > w[1]) {
+    if rows.windows(2).any(|pair| pair[0] > pair[1]) {
         rows.sort_unstable();
     }
     Ok(rows)

@@ -44,7 +44,7 @@ impl PublishedComponentSuppliers {
         self.suppliers
             .binary_search_by_key(&package, |(key, _)| *key)
             .ok()
-            .map(|pos| &self.suppliers[pos].1)
+            .map(|position| &self.suppliers[position].1)
     }
 }
 

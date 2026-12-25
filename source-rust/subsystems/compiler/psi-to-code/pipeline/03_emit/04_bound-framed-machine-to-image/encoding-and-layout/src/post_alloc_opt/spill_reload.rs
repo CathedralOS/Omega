@@ -237,11 +237,11 @@ pub(super) fn has_any_cycle(
     state.clear();
     state.resize(block_count, 0);
     // Bit `0x80` marks blocks that have at least one incoming edge.
-    for src in 0..block_count {
-        for &dst in succs.of(src) {
-            let dst_idx = dst as usize;
-            if dst_idx < block_count {
-                state[dst_idx] |= 0x80;
+    for source in 0..block_count {
+        for &destination in succs.of(source) {
+            let destination_index = destination as usize;
+            if destination_index < block_count {
+                state[destination_index] |= 0x80;
             }
         }
     }
@@ -431,20 +431,20 @@ pub(super) fn promote_loop_invariant_reloads_with_escape(
 
     // Build flat predecessor CSR lists from `succs`.
     let mut pred_builder = arena::CsrBuilder::new(block_count as u32);
-    for src in 0..block_count {
-        for &dst in succs.of(src) {
+    for source in 0..block_count {
+        for &destination in succs.of(source) {
             pred_builder
-                .count(dst)
+                .count(destination)
                 .expect("predecessor CSR count fits in u32");
         }
     }
     let mut pred_fill = pred_builder
         .start_fill::<u32>()
         .expect("predecessor CSR offsets fit in u32");
-    for src in 0..block_count {
-        for &dst in succs.of(src) {
+    for source in 0..block_count {
+        for &destination in succs.of(source) {
             pred_fill
-                .push(dst, src as u32)
+                .push(destination, source as u32)
                 .expect("predecessor CSR scatter matches count pass");
         }
     }
@@ -494,8 +494,11 @@ pub(super) fn promote_loop_invariant_reloads_with_escape(
             }
         }
     }
-    let dominates =
-        |a: usize, b: usize| -> bool { (dom[b * words + a / 64] & (1u64 << (a % 64))) != 0 };
+    let dominates = |candidate_dominator: usize, target_block: usize| -> bool {
+        (dom[target_block * words + candidate_dominator / 64]
+            & (1u64 << (candidate_dominator % 64)))
+            != 0
+    };
 
     // Caller-saved preference order keeps `rax`/`rcx`/`rdx` free for implicit ops.
     const CALLER_SAVED_ORDER: [u8; 9] = [8, 9, 10, 11, 6, 7, 0, 1, 2];
@@ -512,7 +515,7 @@ pub(super) fn promote_loop_invariant_reloads_with_escape(
     let mut next_inst_id = fragment
         .blocks
         .iter()
-        .flat_map(|b| b.instructions.iter().map(|r| r.instruction.0))
+        .flat_map(|block| block.instructions.iter().map(|row| row.instruction.0))
         .max()
         .unwrap_or(0)
         .saturating_add(1);
@@ -700,7 +703,10 @@ pub(super) fn promote_loop_invariant_reloads_with_escape(
                         && let Some((_, key)) = match_x86_64_stack_operand(&row.bytes, 0x8b)
                         && key.size.get() == 8
                     {
-                        if let Some(entry) = slot_counts.iter_mut().find(|(k, _)| *k == key) {
+                        if let Some(entry) = slot_counts
+                            .iter_mut()
+                            .find(|(slot_key, _)| *slot_key == key)
+                        {
                             entry.1 = entry.1.saturating_add(1);
                         } else {
                             slot_counts.push((key, 1));
@@ -734,8 +740,11 @@ pub(super) fn promote_loop_invariant_reloads_with_escape(
                 CALLER_SAVED_MASK & !used_gprs & !exit_live_in & !live_in[header] & !return_regs;
             if !slot_counts.is_empty() && available != 0 {
                 // Sort hottest first; break ties by offset for determinism.
-                slot_counts.sort_unstable_by(|a, b| {
-                    b.1.cmp(&a.1).then_with(|| a.0.offset.cmp(&b.0.offset))
+                slot_counts.sort_unstable_by(|left, right| {
+                    right
+                        .1
+                        .cmp(&left.1)
+                        .then_with(|| left.0.offset.cmp(&right.0.offset))
                 });
                 let mut assignments: Vec<(SlotKey, u8)> = Vec::new();
                 for &reg in &CALLER_SAVED_ORDER {
@@ -813,13 +822,13 @@ pub(super) fn promote_loop_invariant_reloads_with_escape(
                                     | FunctionFragmentControlProvenance::NormalizedForeignCall { .. }
                             );
                             if is_rewritable_row(&row, &foreign_sites)
-                                && let Some((dst, key)) =
+                                && let Some((destination, key)) =
                                     match_x86_64_stack_operand(&row.bytes, 0x8b)
                                 && key.size.get() == 8
                                 && let Some(&(_, reg)) =
-                                    assignments.iter().find(|&&(k, _)| k == key)
+                                    assignments.iter().find(|&&(slot_key, _)| slot_key == key)
                             {
-                                encode_x86_64_copy(reg, dst, 8, &mut row.bytes);
+                                encode_x86_64_copy(reg, destination, 8, &mut row.bytes);
                             }
                             let provenance_for_reload = is_call.then(|| row.provenance.clone());
                             rebuilt.push(row);
@@ -964,8 +973,8 @@ impl SuccessorGraph {
 }
 
 pub(super) fn build_successors(fragment: &FunctionFragment) -> Option<SuccessorGraph> {
-    let n = fragment.blocks.len();
-    if n >= u32::MAX as usize {
+    let block_count = fragment.blocks.len();
+    if block_count >= u32::MAX as usize {
         return None;
     }
     let blocks_sorted = fragment.blocks.is_sorted_by_key(|block| block.block);
@@ -995,42 +1004,42 @@ pub(super) fn build_successors(fragment: &FunctionFragment) -> Option<SuccessorG
                 .blocks
                 .binary_search_by_key(&id, |block| block.block)
                 .ok()
-                .map(|pos| pos as u32)
+                .map(|position| position as u32)
         } else {
             id_to_idx
-                .binary_search_by_key(&id, |&(bid, _)| bid)
+                .binary_search_by_key(&id, |&(block_id, _)| block_id)
                 .ok()
-                .map(|pos| id_to_idx[pos].1)
+                .map(|position| id_to_idx[position].1)
         }
     };
 
-    let mut offsets: Vec<u32> = Vec::with_capacity(n + 1);
-    let mut targets: Vec<u32> = Vec::with_capacity(n.saturating_mul(2));
+    let mut offsets: Vec<u32> = Vec::with_capacity(block_count + 1);
+    let mut targets: Vec<u32> = Vec::with_capacity(block_count.saturating_mul(2));
     offsets.push(0);
-    for (src, block) in fragment.blocks.iter().enumerate() {
+    for (source_index, block) in fragment.blocks.iter().enumerate() {
         let start = targets.len();
         let mut terminated = false;
         for row in &block.instructions {
             if let Some(branch) = row.branch.as_deref() {
                 match branch {
                     FunctionFragmentBranchEvidence::Jump(jump) => {
-                        if let Some(dst) = index_of(jump.target_block)
-                            && !targets[start..].contains(&dst)
+                        if let Some(destination) = index_of(jump.target_block)
+                            && !targets[start..].contains(&destination)
                         {
-                            targets.push(dst);
+                            targets.push(destination);
                         }
                         terminated = true;
                     }
                     FunctionFragmentBranchEvidence::Conditional(cond) => {
-                        if let Some(t) = index_of(cond.when_taken_block)
-                            && !targets[start..].contains(&t)
+                        if let Some(taken) = index_of(cond.when_taken_block)
+                            && !targets[start..].contains(&taken)
                         {
-                            targets.push(t);
+                            targets.push(taken);
                         }
-                        if let Some(f) = index_of(cond.when_fallthrough_block)
-                            && !targets[start..].contains(&f)
+                        if let Some(fallthrough) = index_of(cond.when_fallthrough_block)
+                            && !targets[start..].contains(&fallthrough)
                         {
-                            targets.push(f);
+                            targets.push(fallthrough);
                         }
                         terminated = true;
                     }
@@ -1053,8 +1062,8 @@ pub(super) fn build_successors(fragment: &FunctionFragment) -> Option<SuccessorG
                 terminated = true;
             }
         }
-        if !terminated && src + 1 < n {
-            let next_block = (src + 1) as u32;
+        if !terminated && source_index + 1 < block_count {
+            let next_block = (source_index + 1) as u32;
             if !targets[start..].contains(&next_block) {
                 targets.push(next_block);
             }
@@ -1104,8 +1113,8 @@ impl StackEscapeInfo {
                         continue;
                     }
                     any_escape = true;
-                    if let Some(off) = match_frame_address_sp_offset(&row.bytes, architecture) {
-                        frame_address_offsets.push(off);
+                    if let Some(offset) = match_frame_address_sp_offset(&row.bytes, architecture) {
+                        frame_address_offsets.push(offset);
                     } else {
                         unknown_escape = true;
                         break;
@@ -1120,14 +1129,14 @@ impl StackEscapeInfo {
                 }
                 match architecture {
                     Architecture::X86_64 => {
-                        let d = decode_x86_64(&row.bytes);
-                        let decoded_sp_escape = !d.is_barrier
-                            && ((matches!(d.mem, MemAccess::None)
-                                && (d.reads & (1u128 << X86_RSP)) != 0)
-                                || (matches!(d.mem, MemAccess::Store(_))
+                        let decoded = decode_x86_64(&row.bytes);
+                        let decoded_sp_escape = !decoded.is_barrier
+                            && ((matches!(decoded.mem, MemAccess::None)
+                                && (decoded.reads & (1u128 << X86_RSP)) != 0)
+                                || (matches!(decoded.mem, MemAccess::Store(_))
                                     && x86_64_stores_rsp(&row.bytes)));
                         let barrier_sp_escape =
-                            d.is_barrier && x86_64_barrier_escapes_rsp(&row.bytes);
+                            decoded.is_barrier && x86_64_barrier_escapes_rsp(&row.bytes);
                         if decoded_sp_escape || barrier_sp_escape {
                             any_escape = true;
                             unknown_escape = true;
@@ -1143,10 +1152,10 @@ impl StackEscapeInfo {
                         }
                         for &chunk in chunks {
                             let word = u32::from_le_bytes(chunk);
-                            let d = decode_aarch64(word);
-                            let decoded_sp_escape = !d.is_barrier
-                                && matches!(d.mem, MemAccess::None)
-                                && (d.reads & REG_SP) != 0;
+                            let decoded = decode_aarch64(word);
+                            let decoded_sp_escape = !decoded.is_barrier
+                                && matches!(decoded.mem, MemAccess::None)
+                                && (decoded.reads & REG_SP) != 0;
                             // `add`/`adds`/`sub`/`subs` (extended register) with `Rn = SP (31)`
                             // and a GPR destination (`Rd != 31`) escapes an SP-derived address.
                             let extended_sp_escape = (word & 0x1fe0_0000) == 0x0b20_0000
@@ -1181,8 +1190,8 @@ impl StackEscapeInfo {
                 let mut escaping_ranges = Vec::new();
                 for slot in &layout.local_storage_slots {
                     if layout.stable_address_loans.binary_search(&slot.id).is_ok() {
-                        if let Ok(off) = i64::try_from(slot.frame_offset_bytes)
-                            && let Some(start) = off.checked_sub(red_zone)
+                        if let Ok(offset) = i64::try_from(slot.frame_offset_bytes)
+                            && let Some(start) = offset.checked_sub(red_zone)
                             && let Some(end) = start.checked_add(i64::from(slot.size_bytes))
                         {
                             escaping_ranges.push((start, end));
@@ -1199,8 +1208,8 @@ impl StackEscapeInfo {
                         {
                             continue;
                         }
-                        if let Ok(off) = i64::try_from(slot.frame_offset_bytes)
-                            && let Some(start) = off.checked_sub(red_zone)
+                        if let Ok(offset) = i64::try_from(slot.frame_offset_bytes)
+                            && let Some(start) = offset.checked_sub(red_zone)
                             && let Some(end) = start.checked_add(i64::from(slot.size_bytes))
                             && !escaping_ranges
                                 .iter()
@@ -1239,7 +1248,7 @@ impl StackEscapeInfo {
         let end = start.saturating_add(i64::from(slot.size.get()));
         let position = self
             .non_escaping_ranges
-            .partition_point(|&(lo, _)| lo <= start);
+            .partition_point(|&(range_low, _)| range_low <= start);
         position > 0 && end <= self.non_escaping_ranges[position - 1].1
     }
 }
@@ -1251,17 +1260,19 @@ fn canonicalize_non_escaping_ranges(ranges: &mut Vec<(i64, i64)>) {
     if ranges.len() <= 1 {
         return;
     }
-    ranges.sort_unstable_by_key(|&(lo, hi)| (lo, std::cmp::Reverse(hi)));
+    ranges.sort_unstable_by_key(|&(range_low, range_high)| {
+        (range_low, std::cmp::Reverse(range_high))
+    });
     let mut write_index = 0usize;
     let mut max_hi = i64::MIN;
     for read_index in 0..ranges.len() {
-        let (lo, hi) = ranges[read_index];
-        if write_index > 0 && hi <= max_hi {
+        let (range_low, range_high) = ranges[read_index];
+        if write_index > 0 && range_high <= max_hi {
             continue;
         }
-        ranges[write_index] = (lo, hi);
+        ranges[write_index] = (range_low, range_high);
         write_index += 1;
-        max_hi = hi;
+        max_hi = range_high;
     }
     ranges.truncate(write_index);
 }
@@ -1367,44 +1378,44 @@ fn step_row_rewrite(
     if is_rewritable_row(row, foreign_sites) {
         match architecture {
             Architecture::X86_64 => {
-                if let Some((dst, key)) = match_x86_64_stack_operand(&row.bytes, 0x8b) {
+                if let Some((destination, key)) = match_x86_64_stack_operand(&row.bytes, 0x8b) {
                     // A dword store establishes only the low bits. Even a
                     // same-register reload must zero the high half.
-                    if key.size.get() == 8 && state.get(usize::from(dst)) == Some(key) {
+                    if key.size.get() == 8 && state.get(usize::from(destination)) == Some(key) {
                         row.bytes.clear();
                         return true;
                     }
-                    if let Some(src) = state.find_reg_holding(key, reg_count) {
-                        encode_x86_64_copy(src, dst, key.size.get(), &mut row.bytes);
-                        state.set(usize::from(dst), Some(key));
+                    if let Some(source) = state.find_reg_holding(key, reg_count) {
+                        encode_x86_64_copy(source, destination, key.size.get(), &mut row.bytes);
+                        state.set(usize::from(destination), Some(key));
                         return true;
                     }
-                    state.set(usize::from(dst), Some(key));
+                    state.set(usize::from(destination), Some(key));
                     return false;
                 }
             }
             Architecture::Aarch64 => {
                 if let Some(word) = read_u32_le(&row.bytes)
-                    && let Some(op) = match_single_mem_op(word)
-                    && op.is_load
-                    && op.class == SingleRegClass::X
-                    && op.rn == u32::from(AARCH64_SP)
-                    && op.rt < 31
-                    && let Some(key) = SlotKey::new(op.offset, 8)
+                    && let Some(mem_op) = match_single_mem_op(word)
+                    && mem_op.is_load
+                    && mem_op.class == SingleRegClass::X
+                    && mem_op.rn == u32::from(AARCH64_SP)
+                    && mem_op.rt < 31
+                    && let Some(key) = SlotKey::new(mem_op.offset, 8)
                 {
-                    let dst = op.rt as u8;
-                    if state.get(usize::from(dst)) == Some(key) {
+                    let destination = mem_op.rt as u8;
+                    if state.get(usize::from(destination)) == Some(key) {
                         row.bytes.clear();
                         return true;
                     }
-                    if let Some(src) = state.find_reg_holding(key, reg_count) {
-                        let mov = encode_aarch64_mov_x(dst, src);
+                    if let Some(source) = state.find_reg_holding(key, reg_count) {
+                        let mov = encode_aarch64_mov_x(destination, source);
                         row.bytes.clear();
                         row.bytes.extend_from_slice(&mov.to_le_bytes());
-                        state.set(usize::from(dst), Some(key));
+                        state.set(usize::from(destination), Some(key));
                         return true;
                     }
-                    state.set(usize::from(dst), Some(key));
+                    state.set(usize::from(destination), Some(key));
                     return false;
                 }
             }
@@ -1480,41 +1491,41 @@ fn classify_wide_frame_move(bytes: &[u8]) -> Option<VexMemEffect> {
 }
 
 fn step_x86_64_bytes(bytes: &[u8], state: &mut SlotState, escape: &StackEscapeInfo) {
-    if let Some((dst, key)) = match_x86_64_stack_operand(bytes, 0x8b) {
-        state.set(usize::from(dst), Some(key));
+    if let Some((destination, key)) = match_x86_64_stack_operand(bytes, 0x8b) {
+        state.set(usize::from(destination), Some(key));
         return;
     }
-    if let Some((src, key)) = match_x86_64_stack_operand(bytes, 0x89) {
+    if let Some((source, key)) = match_x86_64_stack_operand(bytes, 0x89) {
         state.invalidate_overlapping_slot(i64::from(key.offset), key.size.get());
-        state.set(usize::from(src), Some(key));
+        state.set(usize::from(source), Some(key));
         return;
     }
-    if let Some((src, dst)) = match_x86_64_mov_r64_r64(bytes) {
-        if dst == X86_RSP {
+    if let Some((source, destination)) = match_x86_64_mov_r64_r64(bytes) {
+        if destination == X86_RSP {
             state.clear();
-        } else if src == X86_RSP {
-            state.set(usize::from(dst), None);
+        } else if source == X86_RSP {
+            state.set(usize::from(destination), None);
         } else {
-            let copied = state.get(usize::from(src));
-            state.set(usize::from(dst), copied);
+            let copied = state.get(usize::from(source));
+            state.set(usize::from(destination), copied);
         }
         return;
     }
     // Lightweight reg-only non-memory instructions not decoded by `decode_x86_64`
     // (`cmovcc`, `setcc`, `movsxd` reg-reg) so we don't flush the cache unnecessarily.
-    if let Some(dst) = match_x86_64_reg_only_write(bytes) {
-        if dst == X86_RSP {
+    if let Some(destination) = match_x86_64_reg_only_write(bytes) {
+        if destination == X86_RSP {
             state.clear();
         } else {
-            state.set(usize::from(dst), None);
+            state.set(usize::from(destination), None);
         }
         return;
     }
 
     // Register-only BMI2 shifts and copy/ALU spans have known clobbers
     // even when the scheduler keeps their instruction boundaries fixed.
-    let d = super::x86::decode::decode_liveness(bytes);
-    if d.is_barrier {
+    let decoded = super::x86::decode::decode_liveness(bytes);
+    if decoded.is_barrier {
         match classify_wide_frame_move(bytes).or_else(|| classify_vex_simd_mem(bytes)) {
             Some(VexMemEffect::NoneOrLoad) => return,
             Some(VexMemEffect::StoreSp { offset, size }) => {
@@ -1531,11 +1542,11 @@ fn step_x86_64_bytes(bytes: &[u8], state: &mut SlotState, escape: &StackEscapeIn
             }
         }
     }
-    if (d.writes & (1u128 << X86_RSP)) != 0 {
+    if (decoded.writes & (1u128 << X86_RSP)) != 0 {
         state.clear();
         return;
     }
-    match d.mem {
+    match decoded.mem {
         MemAccess::Store(MemLoc::BaseOffset {
             base: X86_RSP,
             offset,
@@ -1548,7 +1559,7 @@ fn step_x86_64_bytes(bytes: &[u8], state: &mut SlotState, escape: &StackEscapeIn
         }
         MemAccess::None | MemAccess::Load(_) => {}
     }
-    let written_gprs = (d.writes as u32) & 0xffff;
+    let written_gprs = (decoded.writes as u32) & 0xffff;
     state.clear_mask(written_gprs);
 }
 
@@ -1557,31 +1568,31 @@ fn step_aarch64_bytes(bytes: &[u8], state: &mut SlotState, escape: &StackEscapeI
         state.clear();
         return;
     };
-    if let Some(op) = match_single_mem_op(word)
-        && op.class == SingleRegClass::X
-        && op.rn == u32::from(AARCH64_SP)
-        && op.rt < 31
+    if let Some(mem_op) = match_single_mem_op(word)
+        && mem_op.class == SingleRegClass::X
+        && mem_op.rn == u32::from(AARCH64_SP)
+        && mem_op.rt < 31
     {
-        if op.is_load {
-            state.set(op.rt as usize, SlotKey::new(op.offset, 8));
+        if mem_op.is_load {
+            state.set(mem_op.rt as usize, SlotKey::new(mem_op.offset, 8));
             return;
         }
-        state.invalidate_overlapping_slot(op.offset, 8);
-        state.set(op.rt as usize, SlotKey::new(op.offset, 8));
+        state.invalidate_overlapping_slot(mem_op.offset, 8);
+        state.set(mem_op.rt as usize, SlotKey::new(mem_op.offset, 8));
         return;
     }
-    if let Some((src, dst)) = match_aarch64_mov_x(word) {
-        let copied = state.get(usize::from(src));
-        state.set(usize::from(dst), copied);
+    if let Some((source, destination)) = match_aarch64_mov_x(word) {
+        let copied = state.get(usize::from(source));
+        state.set(usize::from(destination), copied);
         return;
     }
 
-    let d = decode_aarch64(word);
-    if d.is_barrier || (d.writes & REG_SP) != 0 {
+    let decoded = decode_aarch64(word);
+    if decoded.is_barrier || (decoded.writes & REG_SP) != 0 {
         state.clear();
         return;
     }
-    match d.mem {
+    match decoded.mem {
         MemAccess::Store(MemLoc::BaseOffset {
             base: AARCH64_SP,
             offset,
@@ -1594,7 +1605,7 @@ fn step_aarch64_bytes(bytes: &[u8], state: &mut SlotState, escape: &StackEscapeI
         }
         MemAccess::None | MemAccess::Load(_) => {}
     }
-    let written_gprs = (d.writes as u32) & 0x7fff_ffff;
+    let written_gprs = (decoded.writes as u32) & 0x7fff_ffff;
     state.clear_mask(written_gprs);
 }
 
@@ -1642,9 +1653,14 @@ fn match_x86_64_mov_r64_r64(bytes: &[u8]) -> Option<(u8, u8)> {
     }
 }
 
-fn encode_x86_64_copy(src: u8, dst: u8, size: u8, out: &mut machine_code::InstructionBytes) {
-    let rex = 0x40 | (size & 8) | ((src >> 3) << 2) | (dst >> 3);
-    let modrm = 0xc0 | ((src & 7) << 3) | (dst & 7);
+fn encode_x86_64_copy(
+    source: u8,
+    destination: u8,
+    size: u8,
+    out: &mut machine_code::InstructionBytes,
+) {
+    let rex = 0x40 | (size & 8) | ((source >> 3) << 2) | (destination >> 3);
+    let modrm = 0xc0 | ((source & 7) << 3) | (destination & 7);
     out.clear();
     if rex != 0x40 {
         out.push(rex);
@@ -1691,8 +1707,8 @@ fn match_frame_address_sp_offset(bytes: &[u8], architecture: Architecture) -> Op
             {
                 return Some(i64::from(address.offset));
             }
-            if let Some((src, _)) = match_x86_64_mov_r64_r64(bytes)
-                && src == X86_RSP
+            if let Some((source, _)) = match_x86_64_mov_r64_r64(bytes)
+                && source == X86_RSP
             {
                 return Some(0);
             }
@@ -1700,20 +1716,20 @@ fn match_frame_address_sp_offset(bytes: &[u8], architecture: Architecture) -> Op
         }
         Architecture::Aarch64 => {
             if let Some(word) = read_u32_le(bytes) {
-                return decode_aarch64_sp_add_sub_imm(word).map(|(_, off)| off);
+                return decode_aarch64_sp_add_sub_imm(word).map(|(_, offset)| offset);
             }
             if bytes.len() == 8 {
-                let w0 = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
-                let w1 = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
-                let (rd, off0) = decode_aarch64_sp_add_sub_imm(w0)?;
+                let first_word = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+                let second_word = u32::from_le_bytes([bytes[4], bytes[5], bytes[6], bytes[7]]);
+                let (dest_reg, base_offset) = decode_aarch64_sp_add_sub_imm(first_word)?;
                 // Second instruction: `add xd, xd, #imm12[, lsl #12]` (same Rd and Rn).
-                if (w1 & 0xff80_0000) == 0x9100_0000
-                    && ((w1 >> 5) & 0x1f) == rd
-                    && (w1 & 0x1f) == rd
+                if (second_word & 0xff80_0000) == 0x9100_0000
+                    && ((second_word >> 5) & 0x1f) == dest_reg
+                    && (second_word & 0x1f) == dest_reg
                 {
-                    let imm12 = i64::from((w1 >> 10) & 0xfff);
-                    let shift = ((w1 >> 22) & 1) * 12;
-                    return off0.checked_add(imm12 << shift);
+                    let imm12 = i64::from((second_word >> 10) & 0xfff);
+                    let shift = ((second_word >> 22) & 1) * 12;
+                    return base_offset.checked_add(imm12 << shift);
                 }
             }
             None
@@ -1727,16 +1743,16 @@ fn match_frame_address_sp_offset(bytes: &[u8], architecture: Architecture) -> Op
 
 /// Decode AArch64 `add`/`sub xd, sp, #imm12[, lsl #12]` (`rd != 31`), returning `(rd, signed_offset)`.
 fn decode_aarch64_sp_add_sub_imm(word: u32) -> Option<(u32, i64)> {
-    let rd = word & 0x1f;
-    if rd == 31 {
+    let dest_reg = word & 0x1f;
+    if dest_reg == 31 {
         return None;
     }
     let imm12 = i64::from((word >> 10) & 0xfff);
     let shift = ((word >> 22) & 1) * 12;
     let delta = imm12 << shift;
     match word & 0xff80_03e0 {
-        0x9100_03e0 => Some((rd, delta)),
-        0xd100_03e0 => Some((rd, -delta)),
+        0x9100_03e0 => Some((dest_reg, delta)),
+        0xd100_03e0 => Some((dest_reg, -delta)),
         _ => None,
     }
 }
@@ -1744,25 +1760,25 @@ fn decode_aarch64_sp_add_sub_imm(word: u32) -> Option<(u32, i64)> {
 /// Returns `true` if a decoded x86-64 `mov [mem], r` (`0x89`/`0x88`) stores `%rsp`
 /// (or `%esp`/`%spl`) into memory.
 fn x86_64_stores_rsp(bytes: &[u8]) -> bool {
-    let mut idx = usize::from(bytes.first() == Some(&0x66));
-    let rex = if let Some(&b) = bytes.get(idx)
-        && (b & 0xf0) == 0x40
+    let mut index = usize::from(bytes.first() == Some(&0x66));
+    let rex = if let Some(&byte) = bytes.get(index)
+        && (byte & 0xf0) == 0x40
     {
-        idx += 1;
-        b
+        index += 1;
+        byte
     } else {
         0
     };
-    let Some(&op) = bytes.get(idx) else {
+    let Some(&opcode) = bytes.get(index) else {
         return false;
     };
-    if !matches!(op, 0x88 | 0x89) {
+    if !matches!(opcode, 0x88 | 0x89) {
         return false;
     }
-    if op == 0x88 && rex == 0 {
+    if opcode == 0x88 && rex == 0 {
         return false;
     }
-    let Some(&modrm) = bytes.get(idx + 1) else {
+    let Some(&modrm) = bytes.get(index + 1) else {
         return false;
     };
     let reg = ((modrm >> 3) & 7) | (((rex >> 2) & 1) << 3);
@@ -1773,8 +1789,8 @@ fn x86_64_stores_rsp(bytes: &[u8]) -> bool {
 /// `%rsp` into another register or memory (`push rsp`, `xchg` with `rsp`,
 /// `cmovcc` reading `rsp`, `vmovd`/`vmovq xmm, rsp`, BMI2 shifts reading `rsp`).
 fn x86_64_barrier_escapes_rsp(bytes: &[u8]) -> bool {
-    let dl = super::x86::decode::decode_liveness(bytes);
-    if !dl.is_barrier && (dl.reads & (1u128 << X86_RSP)) != 0 {
+    let decoded = super::x86::decode::decode_liveness(bytes);
+    if !decoded.is_barrier && (decoded.reads & (1u128 << X86_RSP)) != 0 {
         return true;
     }
     // Strip optional 0x66 operand-size prefix for legacy forms.
@@ -1882,10 +1898,10 @@ fn match_aarch64_mov_x(word: u32) -> Option<(u8, u8)> {
     if (word & 0xffe0_ffe0) != 0xaa00_03e0 {
         return None;
     }
-    let dst = (word & 0x1f) as u8;
-    let src = ((word >> 16) & 0x1f) as u8;
-    if dst < 31 && src < 31 {
-        Some((src, dst))
+    let destination = (word & 0x1f) as u8;
+    let source = ((word >> 16) & 0x1f) as u8;
+    if destination < 31 && source < 31 {
+        Some((source, destination))
     } else {
         None
     }
@@ -1893,8 +1909,8 @@ fn match_aarch64_mov_x(word: u32) -> Option<(u8, u8)> {
 
 /// Encode AArch64 `mov xDst, xSrc` (`orr xDst, xzr, xSrc`).
 #[inline]
-const fn encode_aarch64_mov_x(dst: u8, src: u8) -> u32 {
-    0xaa00_03e0 | ((src as u32 & 0x1f) << 16) | (dst as u32 & 0x1f)
+const fn encode_aarch64_mov_x(destination: u8, source: u8) -> u32 {
+    0xaa00_03e0 | ((source as u32 & 0x1f) << 16) | (destination as u32 & 0x1f)
 }
 
 #[cfg(test)]

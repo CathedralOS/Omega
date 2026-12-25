@@ -314,9 +314,9 @@ impl Observation {
             | ScalarTerm::ViewExtent { root, path, .. } => {
                 leaves.push(Self {
                     root: *root,
-                    has_fixed_index: path
-                        .iter()
-                        .any(|s| matches!(s, CanonicalStructuralPathSegment::FixedIndex(_))),
+                    has_fixed_index: path.iter().any(|segment| {
+                        matches!(segment, CanonicalStructuralPathSegment::FixedIndex(_))
+                    }),
                     path: path.clone(),
                     extent: matches!(term, ScalarTerm::ViewExtent { .. }),
                     scalar_type: term.scalar_type(),
@@ -344,13 +344,17 @@ impl Observation {
                                     .map(|(_, value)| *value),
                                 index => index.integer_value().map(|(_, value)| value),
                             };
-                            let Some(i) = literal.and_then(|value| match value {
-                                IntegerValue::Unsigned(v) => u64::try_from(v).ok(),
-                                IntegerValue::Signed(v) => u64::try_from(v).ok(),
+                            let Some(fixed_index) = literal.and_then(|value| match value {
+                                IntegerValue::Unsigned(unsigned_value) => {
+                                    u64::try_from(unsigned_value).ok()
+                                }
+                                IntegerValue::Signed(signed_value) => {
+                                    u64::try_from(signed_value).ok()
+                                }
                             }) else {
                                 return;
                             };
-                            canonical.push(CanonicalStructuralPathSegment::FixedIndex(i));
+                            canonical.push(CanonicalStructuralPathSegment::FixedIndex(fixed_index));
                         }
                         Read::Extent if position + 1 == path.len() => extent = true,
                         Read::Extent | Read::Alignment => return,
@@ -358,9 +362,9 @@ impl Observation {
                 }
                 leaves.push(Self {
                     root: *root,
-                    has_fixed_index: canonical
-                        .iter()
-                        .any(|s| matches!(s, CanonicalStructuralPathSegment::FixedIndex(_))),
+                    has_fixed_index: canonical.iter().any(|segment| {
+                        matches!(segment, CanonicalStructuralPathSegment::FixedIndex(_))
+                    }),
                     path: canonical,
                     extent,
                     scalar_type: *scalar_type,
@@ -511,7 +515,9 @@ impl Lowering<'_> {
         let operations = &self.blocks.get(self.current?)?.operations;
         // Structural producers are emitted directly into their draft block.
         let mut after = operations.iter().rev();
-        let formation = after.find(|op| op.id == producer || !op.kind.storage_uses().is_empty())?;
+        let formation = after.find(|operation| {
+            operation.id == producer || !operation.kind.storage_uses().is_empty()
+        })?;
         if formation.id != producer {
             return None;
         }
@@ -724,10 +730,14 @@ impl Lowering<'_> {
                         let prefix = segments
                             .into_iter()
                             .map(|segment| match segment {
-                                Segment::Field(f) => Some(CanonicalStructuralPathSegment::Field(f)),
-                                Segment::Case(c) => Some(CanonicalStructuralPathSegment::Case(c)),
-                                Segment::FixedIndex(i) => {
-                                    Some(CanonicalStructuralPathSegment::FixedIndex(i))
+                                Segment::Field(field_id) => {
+                                    Some(CanonicalStructuralPathSegment::Field(field_id))
+                                }
+                                Segment::Case(case_id) => {
+                                    Some(CanonicalStructuralPathSegment::Case(case_id))
+                                }
+                                Segment::FixedIndex(fixed_index) => {
+                                    Some(CanonicalStructuralPathSegment::FixedIndex(fixed_index))
                                 }
                                 Segment::Referent => Some(CanonicalStructuralPathSegment::Referent),
                                 _ => None,
@@ -1276,8 +1286,11 @@ impl Lowering<'_> {
                                     CarrierStep::None => CarrierStep::None,
                                     CarrierStep::Structural(current) => {
                                         let shape = match type_index {
-                                            Some(index) => index.find(current).map(|t| &t.shape),
-                                            None => find_type(types, current).map(|t| &t.shape),
+                                            Some(index) => index
+                                                .find(current)
+                                                .map(|type_entry| &type_entry.shape),
+                                            None => find_type(types, current)
+                                                .map(|type_entry| &type_entry.shape),
                                         };
                                         match segment {
                                             Segment::Field(field_id) => {
@@ -1285,9 +1298,11 @@ impl Lowering<'_> {
                                                     fields,
                                                     ..
                                                 }) = shape
-                                                    && let Some(field) = fields.iter().find(|c| {
-                                                        c.id == field_id && !c.relevance.is_erased()
-                                                    })
+                                                    && let Some(field) =
+                                                        fields.iter().find(|candidate| {
+                                                            candidate.id == field_id
+                                                                && !candidate.relevance.is_erased()
+                                                        })
                                                     && let StructuralFieldType::Structural(nested) =
                                                         field.field_type
                                                     && type_subtree_needs_walk(nested, root)
@@ -1300,7 +1315,9 @@ impl Lowering<'_> {
                                             Segment::Case(case_id) => {
                                                 if let Some(StructuralTypeShape::Sum { cases }) =
                                                     shape
-                                                    && cases.iter().any(|c| c.id == case_id)
+                                                    && cases
+                                                        .iter()
+                                                        .any(|candidate| candidate.id == case_id)
                                                 {
                                                     CarrierStep::Case {
                                                         sum_type: current,
@@ -1338,16 +1355,22 @@ impl Lowering<'_> {
                                     }
                                     CarrierStep::Case { sum_type, case_id } => {
                                         let shape = match type_index {
-                                            Some(index) => index.find(sum_type).map(|t| &t.shape),
-                                            None => find_type(types, sum_type).map(|t| &t.shape),
+                                            Some(index) => index
+                                                .find(sum_type)
+                                                .map(|type_entry| &type_entry.shape),
+                                            None => find_type(types, sum_type)
+                                                .map(|type_entry| &type_entry.shape),
                                         };
                                         if let Segment::Field(field_id) = segment
                                             && let Some(StructuralTypeShape::Sum { cases }) = shape
-                                            && let Some(case) =
-                                                cases.iter().find(|c| c.id == case_id)
-                                            && let Some(field) = case.fields.iter().find(|c| {
-                                                c.id == field_id && !c.relevance.is_erased()
-                                            })
+                                            && let Some(case) = cases
+                                                .iter()
+                                                .find(|candidate| candidate.id == case_id)
+                                            && let Some(field) =
+                                                case.fields.iter().find(|candidate| {
+                                                    candidate.id == field_id
+                                                        && !candidate.relevance.is_erased()
+                                                })
                                             && let StructuralFieldType::Structural(nested) =
                                                 field.field_type
                                             && type_subtree_needs_walk(nested, root)

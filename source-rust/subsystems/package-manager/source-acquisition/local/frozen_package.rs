@@ -63,8 +63,8 @@ impl CapturedLocalSource {
             .into_iter()
             .map(|(path, node)| (canonical_relative_path_bytes(&path), path, node))
             .collect();
-        if !entries.is_sorted_by(|a, b| a.0 <= b.0) {
-            entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        if !entries.is_sorted_by(|left, right| left.0 <= right.0) {
+            entries.sort_unstable_by(|left, right| left.0.cmp(&right.0));
         }
         let mut identity = SourceIdentityHasher::new(entries.len());
         let mut file_count = 0;

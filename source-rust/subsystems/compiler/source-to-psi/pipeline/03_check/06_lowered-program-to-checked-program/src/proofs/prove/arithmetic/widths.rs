@@ -263,9 +263,9 @@ impl Prover<'_> {
                 let first_bounds = self.operand_bounds(first, direction);
                 let second_bounds = self.operand_bounds(second, direction);
                 let mut results = Vec::new();
-                for a in &first_bounds {
-                    for b in &second_bounds {
-                        if let Some(total) = self.total_add(a, b, direction) {
+                for first_bound in &first_bounds {
+                    for second_bound in &second_bounds {
+                        if let Some(total) = self.total_add(first_bound, second_bound, direction) {
                             results.push(total);
                         }
                     }
@@ -276,9 +276,11 @@ impl Prover<'_> {
                 let first_bounds = self.operand_bounds(first, direction);
                 let second_bounds = self.operand_bounds(second, flip_direction(direction));
                 let mut results = Vec::new();
-                for a in &first_bounds {
-                    for b in &second_bounds {
-                        if let Some(total) = self.total_subtract(first, second, a, b, direction) {
+                for first_bound in &first_bounds {
+                    for second_bound in &second_bounds {
+                        if let Some(total) =
+                            self.total_subtract(first, second, first_bound, second_bound, direction)
+                        {
                             results.push(total);
                         }
                     }
@@ -1005,7 +1007,8 @@ impl Prover<'_> {
             let Some(power_order) = self.power_order(&exponent) else {
                 continue;
             };
-            let Some((least, power)) = ends(&power_order).map(|(l, p)| (l.clone(), p.clone()))
+            let Some((least, power)) = ends(&power_order)
+                .map(|(lower_term, power_term)| (lower_term.clone(), power_term.clone()))
             else {
                 continue;
             };
@@ -1018,7 +1021,9 @@ impl Prover<'_> {
                 let Some(moved) = translate(power_order.clone(), addend) else {
                     continue;
                 };
-                let Some((start, end)) = ends(&moved).map(|(s, e)| (s.clone(), e.clone())) else {
+                let Some((start, end)) = ends(&moved)
+                    .map(|(start_term, end_term)| (start_term.clone(), end_term.clone()))
+                else {
                     continue;
                 };
                 let (Some(into), Some(out)) = (
@@ -1027,7 +1032,9 @@ impl Prover<'_> {
                 ) else {
                     continue;
                 };
-                if let Some(proof) = chain_math(into, moved).and_then(|p| chain_math(p, out)) {
+                if let Some(proof) =
+                    chain_math(into, moved).and_then(|chained| chain_math(chained, out))
+                {
                     return Some(proof);
                 }
             }
@@ -1067,14 +1074,16 @@ impl Prover<'_> {
                 return None;
             }
             let moved = translate(at_width, literal(-1))?;
-            let (start, end) = ends(&moved).map(|(s, e)| (s.clone(), e.clone()))?;
+            let (start, end) = ends(&moved)
+                .map(|(start_term, end_term)| (start_term.clone(), end_term.clone()))?;
             let into = self.closed(order(literal(least - 1), start))?;
             let out = self.closed(order(end, exponent.clone()))?;
             chain_math(chain_math(into, moved)?, out)?
         } else {
             at_width
         };
-        let (low, high) = ends(&premise).map(|(l, h)| (l.clone(), h.clone()))?;
+        let (low, high) = ends(&premise)
+            .map(|(lower_term, upper_term)| (lower_term.clone(), upper_term.clone()))?;
         let power = |count| IntegerMathTerm::ShiftLeft {
             value: Box::new(IntegerMathTerm::literal(IntegerValue::Unsigned(1))),
             count: Box::new(count),

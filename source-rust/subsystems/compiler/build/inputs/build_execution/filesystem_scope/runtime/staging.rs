@@ -218,7 +218,7 @@ impl BuildFilesystemRuntime {
         while !bytes.is_empty() {
             let written = usize::try_from(self.write(descriptor, bytes)?)
                 .ok()
-                .filter(|n| *n > 0 && *n <= bytes.len())
+                .filter(|written_count| *written_count > 0 && *written_count <= bytes.len())
                 .ok_or("private staging failed to write the complete file")?;
             bytes = &bytes[written..];
         }

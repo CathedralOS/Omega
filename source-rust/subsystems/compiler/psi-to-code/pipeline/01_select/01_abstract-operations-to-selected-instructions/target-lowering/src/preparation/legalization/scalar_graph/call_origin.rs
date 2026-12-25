@@ -107,7 +107,7 @@ impl BoundaryOriginValidation {
                     .installed_calls
                     .binary_search_by_key(&key, |(existing, _)| *existing)
                     .ok()
-                    .map(|idx| &self.installed_calls[idx].1)
+                    .map(|call_index| &self.installed_calls[call_index].1)
                     .ok_or_else(|| {
                         LegalizationError::custody().attributed(machine, Some(*psi_operation))
                     })?;
@@ -160,7 +160,7 @@ impl BoundaryOriginValidation {
                         .installed_calls
                         .binary_search_by_key(&key, |(existing, _)| *existing)
                         .ok()
-                        .map(|idx| &self.installed_calls[idx].1)
+                        .map(|call_index| &self.installed_calls[call_index].1)
                         .ok_or_else(|| LegalizationError::custody().attributed(machine, None))?;
                     if *origin_boundary != *boundary
                         || expected.provider != *provider

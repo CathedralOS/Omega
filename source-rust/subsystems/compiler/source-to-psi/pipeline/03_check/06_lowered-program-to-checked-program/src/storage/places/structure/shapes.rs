@@ -1216,8 +1216,8 @@ impl<'a> Storage<'a> {
                 } else if let Some(result) = self
                     .lowered
                     .operations()
-                    .filter_map(|op| op.result.structural())
-                    .find(|r| r.place == *destination)
+                    .filter_map(|operation| operation.result.structural())
+                    .find(|structural| structural.place == *destination)
                 {
                     (
                         result.structural_type,
@@ -1521,11 +1521,15 @@ impl<'a> Storage<'a> {
         let mut found = None;
         for projection in projections {
             let Some((step_position, (selector, _))) =
-                projection.path.iter().enumerate().find_map(|(pos, step)| {
-                    step.runtime_index()
-                        .filter(|&(_, owned)| owned == obligation)
-                        .map(|pair| (pos, pair))
-                })
+                projection
+                    .path
+                    .iter()
+                    .enumerate()
+                    .find_map(|(step_index, step)| {
+                        step.runtime_index()
+                            .filter(|&(_, owned)| owned == obligation)
+                            .map(|pair| (step_index, pair))
+                    })
             else {
                 continue;
             };

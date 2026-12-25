@@ -37,7 +37,7 @@ pub(crate) fn fuse_tail_chained_loop_machines(
 fn is_only_retire_home(actions: &[TerminalAffineCleanupAction]) -> bool {
     actions
         .iter()
-        .all(|a| matches!(a, TerminalAffineCleanupAction::RetireHome(_)))
+        .all(|action| matches!(action, TerminalAffineCleanupAction::RetireHome(_)))
 }
 
 fn collect_reachable_and_address_taken(
@@ -45,19 +45,21 @@ fn collect_reachable_and_address_taken(
     entry: MachineId,
     exposed_machines: &[MachineId],
 ) -> Option<(arena::IdSet<MachineId>, arena::IdSet<MachineId>)> {
-    let by_id: FlatMap<MachineId, &AbstractFunction> =
-        functions.iter().map(|f| (f.machine, f)).collect();
+    let by_id: FlatMap<MachineId, &AbstractFunction> = functions
+        .iter()
+        .map(|function| (function.machine, function))
+        .collect();
     let mut address_taken = arena::IdSet::new();
     for &machine in exposed_machines {
         address_taken.insert(machine);
     }
-    for f in functions {
-        for op in f.operations() {
+    for function in functions {
+        for operation in function.operations() {
             #[allow(
                 clippy::wildcard_enum_match_arm,
                 reason = "only address-taking and indirect-selection AbstractOperation variants expose machine targets"
             )]
-            match op {
+            match operation {
                 AbstractOperation::MachineAddress { machine, .. }
                 | AbstractOperation::EstablishNativeCodeLayout { machine, .. } => {
                     address_taken.insert(*machine);
@@ -84,9 +86,9 @@ fn collect_reachable_and_address_taken(
         if !reachable.insert(mid) {
             continue;
         }
-        if let Some(f) = by_id.get(&mid) {
-            for op in f.operations() {
-                if let Some(inv) = op.module_invocation()
+        if let Some(function) = by_id.get(&mid) {
+            for operation in function.operations() {
+                if let Some(inv) = operation.module_invocation()
                     && !reachable.contains(inv.callee)
                 {
                     worklist.push(inv.callee);
@@ -106,8 +108,8 @@ fn recognize_single_loop_machine(function: &AbstractFunction) -> Option<SingleLo
 
     // Entry block must jump directly to `header` with empty cleanup actions and pure ops only.
     let entry_block = function.block(function.entry)?;
-    for op in &entry_block.operations[..entry_block.operations.len().saturating_sub(1)] {
-        if !is_pure_header_op(op) {
+    for operation in &entry_block.operations[..entry_block.operations.len().saturating_sub(1)] {
+        if !is_pure_header_op(operation) {
             return None;
         }
     }
@@ -148,8 +150,8 @@ fn recognize_single_loop_machine(function: &AbstractFunction) -> Option<SingleLo
     // Check header ops: pure + IntegerLessThan { left: iv_header, right: bound_header }.
     let mut iv_header = None;
     let mut bound_header = None;
-    for op in &header.operations[..header.operations.len() - 1] {
-        if !is_pure_header_op(op) {
+    for operation in &header.operations[..header.operations.len() - 1] {
+        if !is_pure_header_op(operation) {
             return None;
         }
         if let AbstractOperation::IntegerLessThan {
@@ -157,7 +159,7 @@ fn recognize_single_loop_machine(function: &AbstractFunction) -> Option<SingleLo
             left,
             right,
             ..
-        } = op
+        } = operation
             && *result == *condition
         {
             iv_header = Some(*left);
@@ -166,7 +168,10 @@ fn recognize_single_loop_machine(function: &AbstractFunction) -> Option<SingleLo
     }
     let iv_header = iv_header?;
     let bound_header = bound_header?;
-    let iv_param = header.parameters.iter().find(|p| p.value == iv_header)?;
+    let iv_param = header
+        .parameters
+        .iter()
+        .find(|parameter| parameter.value == iv_header)?;
     let ScalarType::Integer(iv_type) = iv_param.scalar_type else {
         return None;
     };
@@ -176,7 +181,7 @@ fn recognize_single_loop_machine(function: &AbstractFunction) -> Option<SingleLo
         let target_blk = function.block(when_true.target)?;
         if preds
             .get(&target_blk.block)
-            .is_some_and(|p| p == &[*header_id])
+            .is_some_and(|predecessors| predecessors == &[*header_id])
             && let Some(AbstractOperation::Jump {
                 target: next_target,
                 bindings,
@@ -188,19 +193,19 @@ fn recognize_single_loop_machine(function: &AbstractFunction) -> Option<SingleLo
             && is_only_retire_home(cleanup_actions)
             && target_blk.operations[..target_blk.operations.len() - 1]
                 .iter()
-                .all(|op| {
+                .all(|operation| {
                     matches!(
-                        op,
+                        operation,
                         AbstractOperation::StructuralLeafCopy {
-                            path: StructuralCopyPath::Ordinary(p),
+                            path: StructuralCopyPath::Ordinary(path),
                             ..
-                        } if p.is_empty()
+                        } if path.is_empty()
                     )
                 })
         {
             let mut copies = FlatMap::new();
-            for op in &target_blk.operations[..target_blk.operations.len() - 1] {
-                if let AbstractOperation::StructuralLeafCopy { result, source, .. } = op {
+            for operation in &target_blk.operations[..target_blk.operations.len() - 1] {
+                if let AbstractOperation::StructuralLeafCopy { result, source, .. } = operation {
                     copies.insert(result.place, *source);
                 }
             }
@@ -237,19 +242,19 @@ fn recognize_single_loop_machine(function: &AbstractFunction) -> Option<SingleLo
 
     // Track leaf copies inside body (used for shared-borrow descriptor forwarding on backedge).
     let mut body_leaf_copies = FlatMap::new();
-    for op in &body.operations[..body.operations.len() - 1] {
+    for operation in &body.operations[..body.operations.len() - 1] {
         if let AbstractOperation::StructuralLeafCopy {
             result,
             source,
-            path: StructuralCopyPath::Ordinary(p),
+            path: StructuralCopyPath::Ordinary(path),
             ..
-        } = op
-            && p.is_empty()
+        } = operation
+            && path.is_empty()
         {
             body_leaf_copies.insert(result.place, *source);
             continue;
         }
-        if !is_allowed_body_op(op) {
+        if !is_allowed_body_op(operation) {
             return None;
         }
     }
@@ -264,16 +269,16 @@ fn recognize_single_loop_machine(function: &AbstractFunction) -> Option<SingleLo
     let mut param_idx_to_body_val = FlatMap::new();
     for param in &header.parameters {
         let entry_arg = *entry_scalar.get(&param.value)?;
-        let idx = function
+        let param_index = function
             .parameters
             .iter()
             .position(|fp| fp.value == entry_arg)?;
-        header_val_to_param_idx.insert(param.value, idx);
+        header_val_to_param_idx.insert(param.value, param_index);
         let body_val = h_to_b_scalar
             .iter()
             .find_map(|(&bp, &arg)| (arg == param.value).then_some(bp))
             .unwrap_or(param.value);
-        param_idx_to_body_val.insert(idx, body_val);
+        param_idx_to_body_val.insert(param_index, body_val);
     }
     let iv_param_idx = *header_val_to_param_idx.get(&iv_header)?;
     let bound_param_idx = *header_val_to_param_idx.get(&bound_header)?;
@@ -282,7 +287,7 @@ fn recognize_single_loop_machine(function: &AbstractFunction) -> Option<SingleLo
     // Verify `iv_next = iv_body + 1` and all other scalar header params are invariant.
     let iv_next = *back_scalar.get(&iv_header)?;
     let mut found_inc = false;
-    for op in &body.operations[..body.operations.len() - 1] {
+    for operation in &body.operations[..body.operations.len() - 1] {
         if let AbstractOperation::IntegerArithmetic {
             result,
             scalar_type,
@@ -290,7 +295,7 @@ fn recognize_single_loop_machine(function: &AbstractFunction) -> Option<SingleLo
             left,
             right,
             ..
-        } = op
+        } = operation
             && *result == iv_next
             && *scalar_type == iv_type
             && arithmetic.operator() == IntegerArithmeticOperator::Add
@@ -319,31 +324,34 @@ fn recognize_single_loop_machine(function: &AbstractFunction) -> Option<SingleLo
     let mut struct_idx_to_header_place = FlatMap::new();
     let mut struct_idx_to_body_place = FlatMap::new();
     let mut place_to_struct_idx = FlatMap::new();
-    for (idx, fp) in function.structural_parameters.iter().enumerate() {
-        place_to_struct_idx.insert(fp.place, idx);
+    for (struct_index, fp) in function.structural_parameters.iter().enumerate() {
+        place_to_struct_idx.insert(fp.place, struct_index);
     }
     for hp in &header.structural_parameters {
         let entry_p = *entry_place.get(&hp.place)?;
-        let idx = *place_to_struct_idx.get(&entry_p)?;
-        if struct_idx_to_header_place.insert(idx, hp.place).is_some() {
+        let struct_index = *place_to_struct_idx.get(&entry_p)?;
+        if struct_idx_to_header_place
+            .insert(struct_index, hp.place)
+            .is_some()
+        {
             return None;
         }
-        place_to_struct_idx.insert(hp.place, idx);
+        place_to_struct_idx.insert(hp.place, struct_index);
     }
     for (&dst_p, &src_p) in &tramp_leaf_copies {
-        let idx = *place_to_struct_idx.get(&src_p)?;
-        place_to_struct_idx.insert(dst_p, idx);
+        let struct_index = *place_to_struct_idx.get(&src_p)?;
+        place_to_struct_idx.insert(dst_p, struct_index);
     }
     for (&bp, &arg_p) in &h_to_b_place {
-        let idx = *place_to_struct_idx.get(&arg_p)?;
-        if struct_idx_to_body_place.insert(idx, bp).is_some() {
+        let struct_index = *place_to_struct_idx.get(&arg_p)?;
+        if struct_idx_to_body_place.insert(struct_index, bp).is_some() {
             return None;
         }
-        place_to_struct_idx.insert(bp, idx);
+        place_to_struct_idx.insert(bp, struct_index);
     }
     for (&dst_p, &src_p) in &body_leaf_copies {
-        let idx = *place_to_struct_idx.get(&src_p)?;
-        place_to_struct_idx.insert(dst_p, idx);
+        let struct_index = *place_to_struct_idx.get(&src_p)?;
+        place_to_struct_idx.insert(dst_p, struct_index);
     }
     // Verify structural header params are loop-invariant on backedge.
     for hp in &header.structural_parameters {
@@ -376,8 +384,8 @@ fn recognize_single_loop_machine(function: &AbstractFunction) -> Option<SingleLo
                 cleanup_actions,
                 ..
             } if cleanup_actions.is_empty() => {
-                for op in &ops[..ops.len() - 1] {
-                    if !is_pure_header_op(op) {
+                for operation in &ops[..ops.len() - 1] {
+                    if !is_pure_header_op(operation) {
                         return None;
                     }
                 }
@@ -387,8 +395,8 @@ fn recognize_single_loop_machine(function: &AbstractFunction) -> Option<SingleLo
                 cleanup_actions, ..
             } if cleanup_actions.is_empty() => {
                 let mut tail_call = None;
-                for (i, op) in ops[..ops.len() - 1].iter().enumerate() {
-                    if is_pure_header_op(op) {
+                for (operation_index, operation) in ops[..ops.len() - 1].iter().enumerate() {
+                    if is_pure_header_op(operation) {
                         continue;
                     }
                     if tail_call.is_none()
@@ -401,12 +409,12 @@ fn recognize_single_loop_machine(function: &AbstractFunction) -> Option<SingleLo
                             result: AbstractStructuralCallResult::Unit,
                             crash_continuations,
                             ..
-                        } = op
+                        } = operation
                         && claim_transfers.is_empty()
                         && crash_continuations.is_empty()
                     {
                         tail_call = Some((
-                            i,
+                            operation_index,
                             *callee,
                             arguments.clone().into_boxed_slice(),
                             structural_arguments.clone().into_boxed_slice(),
@@ -466,14 +474,14 @@ fn is_noop_return_unit_machine(function: &AbstractFunction) -> bool {
 }
 
 fn allowed_body_op_place_mapped(
-    op: &AbstractOperation,
+    operation: &AbstractOperation,
     place_map: &FlatMap<PlaceId, PlaceTarget>,
 ) -> bool {
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "only allowlisted body AbstractOperation variants are accepted; all other variants fail closed"
     )]
-    match op {
+    match operation {
         AbstractOperation::ByteSequenceLength { source, .. }
         | AbstractOperation::ElementViewLength { source, .. }
         | AbstractOperation::ByteSequenceRead { source, .. }
@@ -492,7 +500,7 @@ fn allowed_body_op_place_mapped(
             StructuralScalarStoreDestination::OwnedResult { .. }
             | StructuralScalarStoreDestination::OwnedBlockParameter { .. } => false,
         },
-        _ => is_pure_header_op(op),
+        _ => is_pure_header_op(operation),
     }
 }
 
@@ -517,16 +525,16 @@ fn find_fusable_tail_chain(
         collect_reachable_and_address_taken(functions, entry, exposed_machines)?;
     let noop_machines: FlatSet<MachineId> = functions
         .iter()
-        .filter(|f| is_noop_return_unit_machine(f))
-        .map(|f| f.machine)
+        .filter(|function| is_noop_return_unit_machine(function))
+        .map(|function| function.machine)
         .collect();
     let mut loops: FlatMap<MachineId, (usize, SingleLoopMachine)> = FlatMap::new();
-    for (idx, func) in functions.iter().enumerate() {
+    for (function_index, func) in functions.iter().enumerate() {
         if !reachable.contains(func.machine) {
             continue;
         }
         if let Some(slm) = recognize_single_loop_machine(func) {
-            loops.insert(func.machine, (idx, slm));
+            loops.insert(func.machine, (function_index, slm));
         }
     }
 
@@ -679,31 +687,31 @@ fn find_fusable_tail_chain(
         // Collect memory accesses in F1.body and F2.body, using F1's canonical root PlaceId.
         let f1_b1 = f1.block(l1.body)?;
         let f2_b2 = f2.block(l2.body)?;
-        let f1_resolve = |p: PlaceId| -> PlaceId {
+        let f1_resolve = |place: PlaceId| -> PlaceId {
             l1.place_to_struct_idx
-                .get(&p)
+                .get(&place)
                 .map(|&sidx| f1.structural_parameters[sidx].place)
-                .unwrap_or(p)
+                .unwrap_or(place)
         };
-        let f2_resolve = |p: PlaceId| -> PlaceId {
+        let f2_resolve = |place: PlaceId| -> PlaceId {
             l2.place_to_struct_idx
-                .get(&p)
+                .get(&place)
                 .and_then(|sidx| f2_sidx_to_f1_sidx.get(sidx))
                 .map(|&f1_sidx| f1.structural_parameters[f1_sidx].place)
-                .unwrap_or(p)
+                .unwrap_or(place)
         };
 
         let mut f1_scalar_types = FlatMap::new();
-        for p in &f1.parameters {
-            f1_scalar_types.insert(p.value, p.scalar_type);
+        for parameter in &f1.parameters {
+            f1_scalar_types.insert(parameter.value, parameter.scalar_type);
         }
         for blk in &f1.blocks {
-            for p in &blk.parameters {
-                f1_scalar_types.insert(p.value, p.scalar_type);
+            for parameter in &blk.parameters {
+                f1_scalar_types.insert(parameter.value, parameter.scalar_type);
             }
-            for op in &blk.operations {
-                if let Some((v, ty)) = defined_scalar_value_and_type(op) {
-                    f1_scalar_types.insert(v, ty);
+            for operation in &blk.operations {
+                if let Some((value, ty)) = defined_scalar_value_and_type(operation) {
+                    f1_scalar_types.insert(value, ty);
                 }
             }
         }
@@ -712,26 +720,27 @@ fn find_fusable_tail_chain(
         let mut b1_last_write_at_iv: FlatMap<PlaceId, (ValueId, Option<ScalarType>)> =
             FlatMap::new();
         let mut access_ok = true;
-        for op in &f1_b1.operations[..f1_b1.operations.len() - 1] {
-            if matches!(op, AbstractOperation::StructuralLeafCopy { .. }) {
+        for operation in &f1_b1.operations[..f1_b1.operations.len() - 1] {
+            if matches!(operation, AbstractOperation::StructuralLeafCopy { .. }) {
                 continue;
             }
-            let Some(acc_opt) = classify_memory_access(op, l1.iv_header, l1.iv_body, &f1_resolve)
+            let Some(access_option) =
+                classify_memory_access(operation, l1.iv_header, l1.iv_body, &f1_resolve)
             else {
                 access_ok = false;
                 break;
             };
-            if let Some(acc) = acc_opt {
-                if acc.kind == AccessKind::Write && acc.index == IndexKind::Iv {
-                    if let Some((wval, wty)) = written_scalar_value(op, &f1_scalar_types) {
-                        b1_last_write_at_iv.insert(acc.root_place, (wval, wty));
+            if let Some(access) = access_option {
+                if access.kind == AccessKind::Write && access.index == IndexKind::Iv {
+                    if let Some((wval, wty)) = written_scalar_value(operation, &f1_scalar_types) {
+                        b1_last_write_at_iv.insert(access.root_place, (wval, wty));
                     } else {
-                        b1_last_write_at_iv.remove(&acc.root_place);
+                        b1_last_write_at_iv.remove(&access.root_place);
                     }
-                } else if acc.kind == AccessKind::Write {
-                    b1_last_write_at_iv.remove(&acc.root_place);
+                } else if access.kind == AccessKind::Write {
+                    b1_last_write_at_iv.remove(&access.root_place);
                 }
-                record_loop1_access_flags(&mut b1_place_access_flags, &acc);
+                record_loop1_access_flags(&mut b1_place_access_flags, &access);
             }
         }
         if !access_ok {
@@ -739,17 +748,18 @@ fn find_fusable_tail_chain(
         }
 
         // Strict fail-closed cross-loop dependence check in O((|B1| + |B2|) log P1).
-        for op in &f2_b2.operations[..f2_b2.operations.len() - 1] {
-            if matches!(op, AbstractOperation::StructuralLeafCopy { .. }) {
+        for operation in &f2_b2.operations[..f2_b2.operations.len() - 1] {
+            if matches!(operation, AbstractOperation::StructuralLeafCopy { .. }) {
                 continue;
             }
-            let Some(acc_opt) = classify_memory_access(op, l2.iv_header, l2.iv_body, &f2_resolve)
+            let Some(access_option) =
+                classify_memory_access(operation, l2.iv_header, l2.iv_body, &f2_resolve)
             else {
                 access_ok = false;
                 break;
             };
-            if let Some(acc) = acc_opt
-                && loop2_access_has_dependence_conflict(&b1_place_access_flags, &acc)
+            if let Some(access) = access_option
+                && loop2_access_has_dependence_conflict(&b1_place_access_flags, &access)
             {
                 access_ok = false;
                 break;
@@ -785,31 +795,31 @@ fn find_fusable_tail_chain(
         let mut skip_indices = FlatSet::new();
         let mut live_forwarded = b1_last_write_at_iv;
         let mut val_map = f2_body_val_to_f1_body_val;
-        for (idx, op) in f2_b2.operations[..f2_b2.operations.len() - 1]
+        for (operation_index, operation) in f2_b2.operations[..f2_b2.operations.len() - 1]
             .iter()
             .enumerate()
         {
-            if matches!(op, AbstractOperation::StructuralLeafCopy { .. })
-                || defined_scalar_value(op) == Some(l2.iv_next)
+            if matches!(operation, AbstractOperation::StructuralLeafCopy { .. })
+                || defined_scalar_value(operation) == Some(l2.iv_next)
             {
-                skip_indices.insert(idx);
+                skip_indices.insert(operation_index);
                 continue;
             }
-            if let Some(Some(acc)) =
-                classify_memory_access(op, l2.iv_header, l2.iv_body, &f2_resolve)
+            if let Some(Some(access)) =
+                classify_memory_access(operation, l2.iv_header, l2.iv_body, &f2_resolve)
             {
-                match acc.kind {
-                    AccessKind::Read if acc.index == IndexKind::Iv => {
-                        if let Some((fval, fty)) = live_forwarded.get(&acc.root_place).copied()
-                            && let Some((rval, rty)) = read_scalar_result(op)
-                            && fty.is_some_and(|t| t == rty)
+                match access.kind {
+                    AccessKind::Read if access.index == IndexKind::Iv => {
+                        if let Some((fval, fty)) = live_forwarded.get(&access.root_place).copied()
+                            && let Some((rval, rty)) = read_scalar_result(operation)
+                            && fty.is_some_and(|forwarded_type| forwarded_type == rty)
                         {
                             val_map.insert(rval, fval);
-                            skip_indices.insert(idx);
+                            skip_indices.insert(operation_index);
                         }
                     }
                     AccessKind::Write => {
-                        live_forwarded.remove(&acc.root_place);
+                        live_forwarded.remove(&access.root_place);
                     }
                     _ => {}
                 }
@@ -819,23 +829,23 @@ fn find_fusable_tail_chain(
         // Also skip dead pure ops in F2.body (like the constant `1` for `iv2 + 1`, or
         // `ByteSequenceLength` only used by an eliminated forwarded read).
         let mut live_vals_in_b2 = FlatSet::new();
-        for (idx, op) in f2_b2.operations[..f2_b2.operations.len() - 1]
+        for (operation_index, operation) in f2_b2.operations[..f2_b2.operations.len() - 1]
             .iter()
             .enumerate()
             .rev()
         {
-            if skip_indices.contains(&idx) {
+            if skip_indices.contains(&operation_index) {
                 continue;
             }
-            if is_pure_header_op(op)
-                && let Some(def) = defined_scalar_value(op)
+            if is_pure_header_op(operation)
+                && let Some(def) = defined_scalar_value(operation)
                 && !live_vals_in_b2.contains(&def)
             {
-                skip_indices.insert(idx);
+                skip_indices.insert(operation_index);
                 continue;
             }
-            visit_used_scalar_values(op, |v| {
-                live_vals_in_b2.insert(v);
+            visit_used_scalar_values(operation, |value| {
+                live_vals_in_b2.insert(value);
             });
         }
 
@@ -844,18 +854,18 @@ fn find_fusable_tail_chain(
         let mut next_op = max_operation_id(f1) + 1;
         let mut cloned_b2_ops = Vec::new();
         let mut clone_ok = true;
-        for (idx, op) in f2_b2.operations[..f2_b2.operations.len() - 1]
+        for (operation_index, operation) in f2_b2.operations[..f2_b2.operations.len() - 1]
             .iter()
             .enumerate()
         {
-            if skip_indices.contains(&idx) {
+            if skip_indices.contains(&operation_index) {
                 continue;
             }
             // Fail closed if any operand or place used by this F2 body op lacks an
             // explicit mapping into F1 (for instance, values defined in F2's entry/header
             // or a skipped `iv2_next`), so raw F2 IDs can never collide with F1 IDs.
-            let mut all_operands_mapped = allowed_body_op_place_mapped(op, &place_map);
-            visit_used_scalar_values(op, |operand| {
+            let mut all_operands_mapped = allowed_body_op_place_mapped(operation, &place_map);
+            visit_used_scalar_values(operation, |operand| {
                 if !val_map.contains_key(&operand) {
                     all_operands_mapped = false;
                 }
@@ -864,7 +874,7 @@ fn find_fusable_tail_chain(
                 clone_ok = false;
                 break;
             }
-            let mut cloned = op.clone();
+            let mut cloned = operation.clone();
             if !substitute_op(&mut cloned, &val_map, &place_map) {
                 clone_ok = false;
                 break;
@@ -899,7 +909,10 @@ fn find_fusable_tail_chain(
 fn apply_tail_chain_fusion(functions: &mut [AbstractFunction], plan: TailChainFusionPlan) {
     let f1 = &mut functions[plan.f1_index];
     // 1. Append cloned B2 ops into F1's loop body before its backedge Jump.
-    if let Ok(b1_idx) = f1.blocks.binary_search_by_key(&plan.f1_body, |b| b.block) {
+    if let Ok(b1_idx) = f1
+        .blocks
+        .binary_search_by_key(&plan.f1_body, |block| block.block)
+    {
         let ops = &mut f1.blocks[b1_idx].operations;
         let term = ops.pop().expect("F1 body has terminator");
         ops.extend(plan.cloned_b2_ops.into_vec());
@@ -908,7 +921,7 @@ fn apply_tail_chain_fusion(functions: &mut [AbstractFunction], plan: TailChainFu
     // 2. Remove the tail call to F2 from F1's exit block.
     if let Ok(exit_idx) = f1
         .blocks
-        .binary_search_by_key(&plan.f1_exit_block, |b| b.block)
+        .binary_search_by_key(&plan.f1_exit_block, |block| block.block)
     {
         f1.blocks[exit_idx].operations.remove(plan.f1_call_index);
     }
@@ -916,16 +929,16 @@ fn apply_tail_chain_fusion(functions: &mut [AbstractFunction], plan: TailChainFu
 
 fn max_value_id(function: &AbstractFunction) -> u64 {
     let mut max = 0u64;
-    for p in &function.parameters {
-        max = max.max(p.value.get());
+    for parameter in &function.parameters {
+        max = max.max(parameter.value.get());
     }
     for blk in &function.blocks {
-        for p in &blk.parameters {
-            max = max.max(p.value.get());
+        for parameter in &blk.parameters {
+            max = max.max(parameter.value.get());
         }
-        for op in &blk.operations {
-            if let Some(v) = defined_scalar_value(op) {
-                max = max.max(v.get());
+        for operation in &blk.operations {
+            if let Some(value) = defined_scalar_value(operation) {
+                max = max.max(value.get());
             }
         }
     }
@@ -941,12 +954,12 @@ fn max_operation_id(function: &AbstractFunction) -> u64 {
         .unwrap_or(0)
 }
 
-fn set_operation_id(op: &mut AbstractOperation, id: OperationId) {
+fn set_operation_id(operation: &mut AbstractOperation, id: OperationId) {
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "only called on is_allowed_body_op operations cloned during tail-chained loop fusion"
     )]
-    match op {
+    match operation {
         AbstractOperation::IntegerConstant { psi_operation, .. }
         | AbstractOperation::BooleanConstant { psi_operation, .. }
         | AbstractOperation::IeeeFloatConstant { psi_operation, .. }
@@ -975,12 +988,12 @@ fn set_operation_id(op: &mut AbstractOperation, id: OperationId) {
     }
 }
 
-fn set_defined_scalar_value(op: &mut AbstractOperation, new_val: ValueId) {
+fn set_defined_scalar_value(operation: &mut AbstractOperation, new_val: ValueId) {
     #[allow(
         clippy::wildcard_enum_match_arm,
         reason = "only called on is_allowed_body_op operations cloned during tail-chained loop fusion"
     )]
-    match op {
+    match operation {
         AbstractOperation::IntegerConstant { result, .. }
         | AbstractOperation::BooleanConstant { result, .. }
         | AbstractOperation::IeeeFloatConstant { result, .. }

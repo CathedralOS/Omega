@@ -283,7 +283,7 @@ impl FloatSpelling {
 impl crate::SyntaxEquivalent for FloatSpelling {
     fn same_syntax(&self, other: &Self, left: &SyntaxTextOwner, right: &SyntaxTextOwner) -> bool {
         match (self.materialized_ref(), other.materialized_ref()) {
-            (Some(l), Some(r)) => return l == r,
+            (Some(left), Some(right)) => return left == right,
             (Some(_), None) | (None, Some(_)) => return false,
             (None, None) => {}
         }

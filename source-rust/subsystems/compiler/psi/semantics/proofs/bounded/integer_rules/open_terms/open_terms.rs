@@ -85,38 +85,40 @@ impl Ord for Monomial<'_> {
             (Self::Constant, Self::Constant) => Ordering::Equal,
             (Self::Constant, _) => Ordering::Less,
             (_, Self::Constant) => Ordering::Greater,
-            (Self::Single(a), Self::Single(b)) => a.as_ref().cmp(b.as_ref()),
-            (Self::Single(a), Self::Product(v)) => {
-                let first = a
+            (Self::Single(left_atom), Self::Single(right_atom)) => {
+                left_atom.as_ref().cmp(right_atom.as_ref())
+            }
+            (Self::Single(left_atom), Self::Product(right_factors)) => {
+                let first = left_atom
                     .as_ref()
-                    .cmp(v[0].0.as_ref())
-                    .then_with(|| 1u32.cmp(&v[0].1));
+                    .cmp(right_factors[0].0.as_ref())
+                    .then_with(|| 1u32.cmp(&right_factors[0].1));
                 if first != Ordering::Equal {
                     first
                 } else {
-                    1usize.cmp(&v.len())
+                    1usize.cmp(&right_factors.len())
                 }
             }
-            (Self::Product(v), Self::Single(b)) => {
-                let first = v[0]
+            (Self::Product(right_factors), Self::Single(right_atom)) => {
+                let first = right_factors[0]
                     .0
                     .as_ref()
-                    .cmp(b.as_ref())
-                    .then_with(|| v[0].1.cmp(&1u32));
+                    .cmp(right_atom.as_ref())
+                    .then_with(|| right_factors[0].1.cmp(&1u32));
                 if first != Ordering::Equal {
                     first
                 } else {
-                    v.len().cmp(&1usize)
+                    right_factors.len().cmp(&1usize)
                 }
             }
-            (Self::Product(u), Self::Product(v)) => {
-                for ((ua, ue), (va, ve)) in u.iter().zip(v.iter()) {
+            (Self::Product(left_factors), Self::Product(right_factors)) => {
+                for ((ua, ue), (va, ve)) in left_factors.iter().zip(right_factors.iter()) {
                     let ord = ua.as_ref().cmp(va.as_ref()).then_with(|| ue.cmp(ve));
                     if ord != Ordering::Equal {
                         return ord;
                     }
                 }
-                u.len().cmp(&v.len())
+                left_factors.len().cmp(&right_factors.len())
             }
         }
     }
@@ -158,7 +160,7 @@ impl<'a> TermStorage<'a> {
     fn len(&self) -> usize {
         match self {
             Self::Inline { len, .. } => *len,
-            Self::Heap(v) => v.len(),
+            Self::Heap(entries) => entries.len(),
         }
     }
 
@@ -177,7 +179,7 @@ impl<'a> TermStorage<'a> {
                     None
                 }
             }
-            Self::Heap(v) => v.get(index),
+            Self::Heap(entries) => entries.get(index),
         }
     }
 
@@ -197,7 +199,7 @@ impl<'a> TermStorage<'a> {
                     *self = Self::Heap(vec);
                 }
             }
-            Self::Heap(v) => v.push(item),
+            Self::Heap(entries) => entries.push(item),
         }
     }
 
@@ -206,29 +208,37 @@ impl<'a> TermStorage<'a> {
             Self::Inline { len, mut slots } => {
                 let mut out: [Option<(Monomial<'static>, BigInt)>; INLINE_MONOMIALS] =
                     [None, None, None, None];
-                for i in 0..len {
-                    let (m, c) = slots[i].take().expect("occupied inline slot");
-                    out[i] = Some((m.into_owned(), c));
+                for slot_index in 0..len {
+                    let (monomial, coefficient) =
+                        slots[slot_index].take().expect("occupied inline slot");
+                    out[slot_index] = Some((monomial.into_owned(), coefficient));
                 }
                 TermStorage::Inline { len, slots: out }
             }
-            Self::Heap(v) => {
-                TermStorage::Heap(v.into_iter().map(|(m, c)| (m.into_owned(), c)).collect())
-            }
+            Self::Heap(entries) => TermStorage::Heap(
+                entries
+                    .into_iter()
+                    .map(|(monomial, coefficient)| (monomial.into_owned(), coefficient))
+                    .collect(),
+            ),
         }
     }
 
     fn into_iter_terms(self) -> TermStorageIntoIter<'a> {
         match self {
-            Self::Inline { len, slots } => TermStorageIntoIter::Inline { pos: 0, len, slots },
-            Self::Heap(v) => TermStorageIntoIter::Heap(v.into_iter()),
+            Self::Inline { len, slots } => TermStorageIntoIter::Inline {
+                position: 0,
+                len,
+                slots,
+            },
+            Self::Heap(entries) => TermStorageIntoIter::Heap(entries.into_iter()),
         }
     }
 }
 
 enum TermStorageIntoIter<'a> {
     Inline {
-        pos: usize,
+        position: usize,
         len: usize,
         slots: [Option<(Monomial<'a>, BigInt)>; INLINE_MONOMIALS],
     },
@@ -241,10 +251,14 @@ impl<'a> Iterator for TermStorageIntoIter<'a> {
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         match self {
-            Self::Inline { pos, len, slots } => {
-                if *pos < *len {
-                    let item = slots[*pos].take();
-                    *pos += 1;
+            Self::Inline {
+                position,
+                len,
+                slots,
+            } => {
+                if *position < *len {
+                    let item = slots[*position].take();
+                    *position += 1;
                     item
                 } else {
                     None
@@ -295,8 +309,8 @@ impl PartialEq for NormalForm<'_> {
         if self.constant != other.constant || self.terms.len() != other.terms.len() {
             return false;
         }
-        for i in 0..self.terms.len() {
-            if self.terms.get(i) != other.terms.get(i) {
+        for term_index in 0..self.terms.len() {
+            if self.terms.get(term_index) != other.terms.get(term_index) {
                 return false;
             }
         }
@@ -312,20 +326,28 @@ fn multiply_monomials<'a>(
 ) -> Result<Monomial<'a>, ClosedIntegerEvaluationError> {
     match (left, right) {
         (Monomial::Constant, other) | (other, Monomial::Constant) => Ok(other.clone()),
-        (Monomial::Single(a), Monomial::Single(b)) => match a.as_ref().cmp(b.as_ref()) {
-            Ordering::Equal => Ok(Monomial::Product(vec![(a.clone(), 2)])),
-            Ordering::Less => Ok(Monomial::Product(vec![(a.clone(), 1), (b.clone(), 1)])),
-            Ordering::Greater => Ok(Monomial::Product(vec![(b.clone(), 1), (a.clone(), 1)])),
-        },
-        (Monomial::Single(a), Monomial::Product(v))
-        | (Monomial::Product(v), Monomial::Single(a)) => {
-            let mut combined = Vec::with_capacity(v.len() + 1);
+        (Monomial::Single(left_atom), Monomial::Single(right_atom)) => {
+            match left_atom.as_ref().cmp(right_atom.as_ref()) {
+                Ordering::Equal => Ok(Monomial::Product(vec![(left_atom.clone(), 2)])),
+                Ordering::Less => Ok(Monomial::Product(vec![
+                    (left_atom.clone(), 1),
+                    (right_atom.clone(), 1),
+                ])),
+                Ordering::Greater => Ok(Monomial::Product(vec![
+                    (right_atom.clone(), 1),
+                    (left_atom.clone(), 1),
+                ])),
+            }
+        }
+        (Monomial::Single(left_atom), Monomial::Product(factors))
+        | (Monomial::Product(factors), Monomial::Single(left_atom)) => {
+            let mut combined = Vec::with_capacity(factors.len() + 1);
             let mut inserted = false;
-            for (atom, exp) in v {
+            for (atom, exp) in factors {
                 if !inserted {
-                    match a.as_ref().cmp(atom.as_ref()) {
+                    match left_atom.as_ref().cmp(atom.as_ref()) {
                         Ordering::Less => {
-                            combined.push((a.clone(), 1));
+                            combined.push((left_atom.clone(), 1));
                             combined.push((atom.clone(), *exp));
                             inserted = true;
                         }
@@ -343,7 +365,7 @@ fn multiply_monomials<'a>(
                 }
             }
             if !inserted {
-                combined.push((a.clone(), 1));
+                combined.push((left_atom.clone(), 1));
             }
             Ok(Monomial::Product(combined))
         }
@@ -463,38 +485,39 @@ impl Normalizer {
         match &mut acc.terms {
             TermStorage::Inline { len, slots } => {
                 let mut insert_pos = *len;
-                for i in 0..*len {
-                    let (existing, _) = slots[i].as_ref().expect("occupied inline slot");
+                for term_index in 0..*len {
+                    let (existing, _) = slots[term_index].as_ref().expect("occupied inline slot");
                     match existing.cmp(&monomial) {
                         Ordering::Equal => {
                             let merged = self.coefficient(
-                                slots[i]
+                                slots[term_index]
                                     .as_ref()
                                     .expect("occupied inline slot")
                                     .1
                                     .add(&coeff),
                             );
                             if merged.is_zero() {
-                                for j in i..(*len - 1) {
-                                    slots[j] = slots[j + 1].take();
+                                for shift_index in term_index..(*len - 1) {
+                                    slots[shift_index] = slots[shift_index + 1].take();
                                 }
                                 slots[*len - 1] = None;
                                 *len -= 1;
                             } else {
-                                slots[i].as_mut().expect("occupied inline slot").1 = merged;
+                                slots[term_index].as_mut().expect("occupied inline slot").1 =
+                                    merged;
                             }
                             return Ok(());
                         }
                         Ordering::Greater => {
-                            insert_pos = i;
+                            insert_pos = term_index;
                             break;
                         }
                         Ordering::Less => {}
                     }
                 }
                 if *len < INLINE_MONOMIALS {
-                    for j in (insert_pos..*len).rev() {
-                        slots[j + 1] = slots[j].take();
+                    for shift_index in (insert_pos..*len).rev() {
+                        slots[shift_index + 1] = slots[shift_index].take();
                     }
                     slots[insert_pos] = Some((monomial, coeff));
                     *len += 1;
@@ -678,13 +701,13 @@ impl Normalizer {
                 terms: out,
             });
         }
-        terms.sort_by(|a, b| a.0.cmp(&b.0));
+        terms.sort_by(|left_entry, right_entry| left_entry.0.cmp(&right_entry.0));
         let mut result = TermStorage::with_capacity_hint(terms.len());
         let mut iter = terms.into_iter();
         let (mut cur_m, mut cur_c) = iter.next().unwrap();
-        for (m, c) in iter {
-            if m == cur_m {
-                cur_c = self.coefficient(cur_c.add(&c));
+        for (monomial, coefficient) in iter {
+            if monomial == cur_m {
+                cur_c = self.coefficient(cur_c.add(&coefficient));
             } else {
                 if !cur_c.is_zero() {
                     if cur_m.is_constant() {
@@ -693,8 +716,8 @@ impl Normalizer {
                         result.push_sorted((cur_m, cur_c));
                     }
                 }
-                cur_m = m;
-                cur_c = c;
+                cur_m = monomial;
+                cur_c = coefficient;
             }
         }
         if !cur_c.is_zero() {
@@ -717,11 +740,11 @@ impl Normalizer {
             self.coefficient(factor.mul(&form.constant))
         };
         let mut terms = TermStorage::with_capacity_hint(form.terms.len());
-        for i in 0..form.terms.len() {
-            let (m, c) = form.terms.get(i).expect("term");
-            let scaled = self.coefficient(factor.mul(c));
+        for term_index in 0..form.terms.len() {
+            let (monomial, coefficient) = form.terms.get(term_index).expect("term");
+            let scaled = self.coefficient(factor.mul(coefficient));
             if !scaled.is_zero() {
-                terms.push_sorted((m.clone(), scaled));
+                terms.push_sorted((monomial.clone(), scaled));
             }
         }
         NormalForm { constant, terms }

@@ -43,7 +43,7 @@ pub(super) struct WindowsNetworkImport {
     #[cfg_attr(not(windows), allow(dead_code))]
     boundary: BoundaryMachineId,
     #[cfg_attr(not(windows), allow(dead_code))]
-    op: WindowsNetworkOp,
+    operation: WindowsNetworkOp,
     #[cfg_attr(not(windows), allow(dead_code))]
     layouts: Vec<NativeBorrowedStorageLayout>,
     aggregate_arguments: &'static [usize], // Prefix of `STORAGE_ARGUMENT_INDICES` matching `layouts.len()`.
@@ -81,7 +81,7 @@ impl WindowsNetworkImport {
         let Some(locator) = binding.foreign_import_locator() else {
             return Ok(None);
         };
-        let Some(op) = select(locator) else {
+        let Some(operation) = select(locator) else {
             return Ok(None);
         };
         if Some(locator.target()) != TargetProfile::host_if_supported() {
@@ -105,20 +105,20 @@ impl WindowsNetworkImport {
             TerminalRuntimeError::missing(
                 "runtime-windows-network",
                 format!(
-                    "Windows network import {op:?} differs from its exact declaration contract"
+                    "Windows network import {operation:?} differs from its exact declaration contract"
                 ),
             )
         };
 
         let mut layouts = Vec::new();
-        let require_layout = |idx: usize,
+        let require_layout = |parameter_index: usize,
                               access: StructuralAccess,
                               exact_bytes: Option<usize>,
                               layouts: &mut Vec<NativeBorrowedStorageLayout>|
          -> Result<(), TerminalRuntimeError> {
             let formal = declaration
                 .structural_parameters
-                .get(idx)
+                .get(parameter_index)
                 .ok_or_else(mismatch)?;
             if formal.access != access {
                 return Err(mismatch());
@@ -134,7 +134,7 @@ impl WindowsNetworkImport {
             Ok(())
         };
 
-        match op {
+        match operation {
             WindowsNetworkOp::WsaStartup => {
                 if declaration.scalar_parameters != [u16_t]
                     || declaration.structural_parameters.len() != 1
@@ -311,7 +311,7 @@ impl WindowsNetworkImport {
         Ok(Some(Self {
             signature,
             boundary: declaration.id,
-            op,
+            operation,
             layouts,
             aggregate_arguments,
         }))
@@ -350,13 +350,16 @@ fn find_storage_slot(
 }
 
 #[cfg(any(windows, test))]
-fn scalar_u16(args: &[TerminalScalarValue], idx: usize) -> Result<u16, TerminalEffectRejection> {
+fn scalar_u16(
+    args: &[TerminalScalarValue],
+    argument_index: usize,
+) -> Result<u16, TerminalEffectRejection> {
     let expected = IntegerType::new(IntegerSign::Unsigned, 16)
         .map_err(|_| TerminalEffectRejection::new("u16 carrier unavailable"))?;
     let Some(TerminalScalarValue::Integer {
         scalar_type,
-        value: int_value @ IntegerValue::Unsigned(v),
-    }) = args.get(idx)
+        value: int_value @ IntegerValue::Unsigned(raw_value),
+    }) = args.get(argument_index)
     else {
         return Err(TerminalEffectRejection::new(
             "Windows network expected u16 operand",
@@ -367,18 +370,21 @@ fn scalar_u16(args: &[TerminalScalarValue], idx: usize) -> Result<u16, TerminalE
             "Windows network u16 scalar carrier mismatch",
         ));
     }
-    u16::try_from(*v)
+    u16::try_from(*raw_value)
         .map_err(|_| TerminalEffectRejection::new("Windows network u16 operand out of range"))
 }
 
 #[cfg(any(windows, test))]
-fn scalar_i32(args: &[TerminalScalarValue], idx: usize) -> Result<i32, TerminalEffectRejection> {
+fn scalar_i32(
+    args: &[TerminalScalarValue],
+    argument_index: usize,
+) -> Result<i32, TerminalEffectRejection> {
     let expected = IntegerType::new(IntegerSign::Signed, 32)
         .map_err(|_| TerminalEffectRejection::new("i32 carrier unavailable"))?;
     let Some(TerminalScalarValue::Integer {
         scalar_type,
-        value: int_value @ IntegerValue::Signed(v),
-    }) = args.get(idx)
+        value: int_value @ IntegerValue::Signed(raw_value),
+    }) = args.get(argument_index)
     else {
         return Err(TerminalEffectRejection::new(
             "Windows network expected i32 operand",
@@ -389,18 +395,21 @@ fn scalar_i32(args: &[TerminalScalarValue], idx: usize) -> Result<i32, TerminalE
             "Windows network i32 scalar carrier mismatch",
         ));
     }
-    i32::try_from(*v)
+    i32::try_from(*raw_value)
         .map_err(|_| TerminalEffectRejection::new("Windows network i32 operand out of range"))
 }
 
 #[cfg(any(windows, test))]
-fn scalar_u64(args: &[TerminalScalarValue], idx: usize) -> Result<u64, TerminalEffectRejection> {
+fn scalar_u64(
+    args: &[TerminalScalarValue],
+    argument_index: usize,
+) -> Result<u64, TerminalEffectRejection> {
     let expected = IntegerType::new(IntegerSign::Unsigned, 64)
         .map_err(|_| TerminalEffectRejection::new("u64 carrier unavailable"))?;
     let Some(TerminalScalarValue::Integer {
         scalar_type,
-        value: int_value @ IntegerValue::Unsigned(v),
-    }) = args.get(idx)
+        value: int_value @ IntegerValue::Unsigned(raw_value),
+    }) = args.get(argument_index)
     else {
         return Err(TerminalEffectRejection::new(
             "Windows network expected u64 operand",
@@ -411,7 +420,7 @@ fn scalar_u64(args: &[TerminalScalarValue], idx: usize) -> Result<u64, TerminalE
             "Windows network u64 scalar carrier mismatch",
         ));
     }
-    u64::try_from(*v)
+    u64::try_from(*raw_value)
         .map_err(|_| TerminalEffectRejection::new("Windows network u64 operand out of range"))
 }
 
@@ -488,7 +497,7 @@ impl TerminalEffectHandler for WindowsNetworkImport {
             }
             let args = call.arguments;
             let map_err = |msg: &'static str| TerminalEffectRejection::new(msg);
-            match self.op {
+            match self.operation {
                 WindowsNetworkOp::WsaStartup => {
                     let data_slot = find_storage_slot(storage_buffers, 0)?;
                     let mut data_buf = CapturedStorage::capture(
@@ -502,7 +511,7 @@ impl TerminalEffectHandler for WindowsNetworkImport {
                     let mut raw: [u8; WINSOCK_STARTUP] = data_buf
                         .bytes
                         .get(..WINSOCK_STARTUP)
-                        .and_then(|s| s.try_into().ok())
+                        .and_then(|slice| slice.try_into().ok())
                         .ok_or_else(invalid)?;
                     let rc = windows_network::wsa_startup(scalar_u16(args, 0)?, &mut raw);
                     data_buf.bytes[..WINSOCK_STARTUP].copy_from_slice(&raw);
@@ -531,7 +540,7 @@ impl TerminalEffectHandler for WindowsNetworkImport {
                     let raw: [u8; SOCKET_ADDRESS] = addr_buf
                         .bytes
                         .get(..SOCKET_ADDRESS)
-                        .and_then(|s| s.try_into().ok())
+                        .and_then(|slice| slice.try_into().ok())
                         .ok_or_else(invalid)?;
                     let rc = windows_network::connect_socket(
                         scalar_u64(args, 0)?,
@@ -554,7 +563,7 @@ impl TerminalEffectHandler for WindowsNetworkImport {
                     let raw: [u8; SOCKET_ADDRESS] = addr_buf
                         .bytes
                         .get(..SOCKET_ADDRESS)
-                        .and_then(|s| s.try_into().ok())
+                        .and_then(|slice| slice.try_into().ok())
                         .ok_or_else(invalid)?;
                     let rc = windows_network::bind_socket(
                         scalar_u64(args, 0)?,
@@ -592,12 +601,12 @@ impl TerminalEffectHandler for WindowsNetworkImport {
                     let mut raw_addr: [u8; SOCKET_ADDRESS] = addr_buf
                         .bytes
                         .get(..SOCKET_ADDRESS)
-                        .and_then(|s| s.try_into().ok())
+                        .and_then(|slice| slice.try_into().ok())
                         .ok_or_else(invalid)?;
                     let raw_len: [u8; SOCKET_INTEGER] = len_buf
                         .bytes
                         .get(..SOCKET_INTEGER)
-                        .and_then(|s| s.try_into().ok())
+                        .and_then(|slice| slice.try_into().ok())
                         .ok_or_else(invalid)?;
                     let mut addrlen = i32::from_le_bytes(raw_len);
                     let accepted = windows_network::accept_socket(
@@ -634,12 +643,12 @@ impl TerminalEffectHandler for WindowsNetworkImport {
                     let mut raw_addr: [u8; SOCKET_ADDRESS] = addr_buf
                         .bytes
                         .get(..SOCKET_ADDRESS)
-                        .and_then(|s| s.try_into().ok())
+                        .and_then(|slice| slice.try_into().ok())
                         .ok_or_else(invalid)?;
                     let raw_len: [u8; SOCKET_INTEGER] = len_buf
                         .bytes
                         .get(..SOCKET_INTEGER)
-                        .and_then(|s| s.try_into().ok())
+                        .and_then(|slice| slice.try_into().ok())
                         .ok_or_else(invalid)?;
                     let mut addrlen = i32::from_le_bytes(raw_len);
                     let rc = windows_network::get_sock_name(
@@ -667,7 +676,7 @@ impl TerminalEffectHandler for WindowsNetworkImport {
                     let raw_opt: [u8; SOCKET_INTEGER] = opt_buf
                         .bytes
                         .get(..SOCKET_INTEGER)
-                        .and_then(|s| s.try_into().ok())
+                        .and_then(|slice| slice.try_into().ok())
                         .ok_or_else(invalid)?;
                     let rc = windows_network::set_sock_opt(
                         scalar_u64(args, 0)?,
@@ -746,7 +755,7 @@ impl TerminalEffectHandler for WindowsNetworkImport {
                     let raw_addr: [u8; SOCKET_ADDRESS] = addr_buf
                         .bytes
                         .get(..SOCKET_ADDRESS)
-                        .and_then(|s| s.try_into().ok())
+                        .and_then(|slice| slice.try_into().ok())
                         .ok_or_else(invalid)?;
                     let rc = windows_network::send_to(
                         scalar_u64(args, 0)?,
@@ -790,12 +799,12 @@ impl TerminalEffectHandler for WindowsNetworkImport {
                     let mut raw_addr: [u8; SOCKET_ADDRESS] = addr_buf
                         .bytes
                         .get(..SOCKET_ADDRESS)
-                        .and_then(|s| s.try_into().ok())
+                        .and_then(|slice| slice.try_into().ok())
                         .ok_or_else(invalid)?;
                     let raw_len: [u8; SOCKET_INTEGER] = len_buf
                         .bytes
                         .get(..SOCKET_INTEGER)
-                        .and_then(|s| s.try_into().ok())
+                        .and_then(|slice| slice.try_into().ok())
                         .ok_or_else(invalid)?;
                     let mut fromlen = i32::from_le_bytes(raw_len);
                     let rc = windows_network::recv_from(

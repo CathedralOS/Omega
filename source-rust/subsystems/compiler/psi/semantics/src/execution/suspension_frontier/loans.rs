@@ -75,9 +75,9 @@ fn record_birth_lifetime(
     birth_idx: usize,
     lifetime: DescriptorLifetime,
 ) {
-    for (pos, locs) in lifetime.surviving {
+    for (position, locs) in lifetime.surviving {
         for loc in locs {
-            index.push((pos, loc, birth_idx));
+            index.push((position, loc, birth_idx));
         }
     }
 }
@@ -212,7 +212,7 @@ fn classify_argument(
 
     // 2. Crossing an element index on an `ElementView` or borrowed `ByteSequence`
     //    reborrows that view descriptor.
-    for (idx, segment) in source.path.iter().enumerate() {
+    for (segment_index, segment) in source.path.iter().enumerate() {
         if !matches!(
             segment,
             StructuralPathSegment::FixedIndex(_)
@@ -222,7 +222,7 @@ fn classify_argument(
         ) {
             continue;
         }
-        let prefix = &source.path[..idx];
+        let prefix = &source.path[..segment_index];
         let Some(tip) = crate::runtime_structural_path_tip(types, root_ty, prefix) else {
             continue;
         };
@@ -327,13 +327,13 @@ impl LoanGraph {
             analysis.flow_arc(machine.id).ok().or_else(|| {
                 graphs
                     .as_ref()
-                    .and_then(|g| g.machine(machine.id))
+                    .and_then(|graphs| graphs.machine(machine.id))
                     .map(|graph| Arc::new(graph.flow.clone()))
             })
         } else {
             graphs
                 .as_ref()
-                .and_then(|g| g.machine(machine.id))
+                .and_then(|graphs| graphs.machine(machine.id))
                 .map(|graph| Arc::new(graph.flow.clone()))
         };
         let preds = flow.as_deref().map(FlowPredecessors::new);
@@ -349,7 +349,7 @@ impl LoanGraph {
         for param in &machine.structural_parameters {
             if param.access != StructuralAccess::Owned {
                 let whole = DescriptorLocation::whole(param.place);
-                let idx = births.len();
+                let birth_index = births.len();
                 births.push(BirthKind::Incoming {
                     param: param.place,
                     leaf_path: Vec::new(),
@@ -358,9 +358,9 @@ impl LoanGraph {
                 if let (Some(steps), Some(preds)) = (flow.as_deref(), preds.as_ref()) {
                     let lifetime =
                         descriptor_entry_lifetime_indexed(steps, preds, None, entry_at, &whole);
-                    record_birth_lifetime(&mut surviving_index, idx, lifetime);
+                    record_birth_lifetime(&mut surviving_index, birth_index, lifetime);
                 }
-                incoming_whole.push((param.place, idx));
+                incoming_whole.push((param.place, birth_index));
             }
             if contains_borrows(types, param.structural_type)
                 && let Some(inventory) = DescriptorSlotKind::BorrowedStorage.inventory_indexed(
@@ -378,7 +378,7 @@ impl LoanGraph {
                         continue;
                     };
                     let access = slot_access(types, param.structural_type, &leaf_path);
-                    let idx = births.len();
+                    let birth_index = births.len();
                     births.push(BirthKind::Incoming {
                         param: param.place,
                         leaf_path,
@@ -387,7 +387,7 @@ impl LoanGraph {
                     if let (Some(steps), Some(preds)) = (flow.as_deref(), preds.as_ref()) {
                         let lifetime =
                             descriptor_entry_lifetime_indexed(steps, preds, None, entry_at, &slot);
-                        record_birth_lifetime(&mut surviving_index, idx, lifetime);
+                        record_birth_lifetime(&mut surviving_index, birth_index, lifetime);
                     }
                 }
             }
@@ -413,7 +413,7 @@ impl LoanGraph {
                         let loc = DescriptorLocation::whole(result.place);
                         let lifetime =
                             descriptor_location_lifetime_indexed(steps, preds, None, at, &loc);
-                        let idx = births.len();
+                        let birth_index = births.len();
                         births.push(BirthKind::Formation {
                             operation: operation.id,
                             at,
@@ -421,7 +421,7 @@ impl LoanGraph {
                             source,
                             formed_access,
                         });
-                        record_birth_lifetime(&mut surviving_index, idx, lifetime);
+                        record_birth_lifetime(&mut surviving_index, birth_index, lifetime);
                         continue;
                     }
                     let is_call = operation.declared_invocation().is_some()
@@ -450,13 +450,13 @@ impl LoanGraph {
                             (target_id, 0),
                             &loc,
                         ) {
-                            let idx = births.len();
+                            let birth_index = births.len();
                             births.push(BirthKind::EdgeBorrow {
                                 at: edge_at,
                                 source: arg.clone(),
                                 access: param.access,
                             });
-                            record_birth_lifetime(&mut surviving_index, idx, lifetime);
+                            record_birth_lifetime(&mut surviving_index, birth_index, lifetime);
                         }
                     }
                 }
@@ -499,18 +499,21 @@ impl LoanGraph {
                     // reference inside an owned argument), keep that direct
                     // lineage rather than creating a duplicate CallOutput.
                     let existing_entries = &surviving_index[..pre_call_len];
-                    let transported_from_existing = steps.get(&at).is_some_and(|step| {
-                        step.derivations.iter().any(|(src, dst)| {
-                            if dst != &slot {
-                                return false;
-                            }
-                            let start = existing_entries
-                                .partition_point(|(p, l, _)| *p < at || (*p == at && l < src));
-                            existing_entries
-                                .get(start)
-                                .is_some_and(|(p, l, _)| *p == at && l == src)
-                        })
-                    });
+                    let transported_from_existing =
+                        steps.get(&at).is_some_and(|step| {
+                            step.derivations.iter().any(|(source, destination)| {
+                                if destination != &slot {
+                                    return false;
+                                }
+                                let start =
+                                    existing_entries.partition_point(|(position, location, _)| {
+                                        *position < at || (*position == at && location < source)
+                                    });
+                                existing_entries.get(start).is_some_and(
+                                    |(position, location, _)| *position == at && location == source,
+                                )
+                            })
+                        });
                     if transported_from_existing {
                         continue;
                     }
@@ -553,7 +556,7 @@ impl LoanGraph {
                     }
                     let lifetime =
                         descriptor_location_lifetime_indexed(steps, preds, None, at, &slot);
-                    let idx = births.len();
+                    let birth_index = births.len();
                     births.push(BirthKind::CallOutput {
                         operation: operation.id,
                         at,
@@ -562,7 +565,7 @@ impl LoanGraph {
                         leaf_access,
                         inputs,
                     });
-                    record_birth_lifetime(&mut surviving_index, idx, lifetime);
+                    record_birth_lifetime(&mut surviving_index, birth_index, lifetime);
                 }
             }
         }
@@ -593,12 +596,14 @@ impl LoanGraph {
     ) -> impl Iterator<Item = usize> + 'a {
         let start = self
             .surviving_index
-            .partition_point(|(p, l, _)| *p < at || (*p == at && l < loc));
+            .partition_point(|(position, location, _)| {
+                *position < at || (*position == at && location < loc)
+            });
         self.surviving_index[start..]
             .iter()
-            .take_while(move |(p, l, _)| *p == at && l == loc)
-            .map(|&(_, _, idx)| idx)
-            .filter(move |&idx| exclude != Some(idx))
+            .take_while(move |(position, location, _)| *position == at && location == loc)
+            .map(|&(_, _, birth_index)| birth_index)
+            .filter(move |&birth_index| exclude != Some(birth_index))
     }
 
     /// Phase 1: discover every backing root (`PlaceId`) needed to keep live
@@ -1310,8 +1315,10 @@ impl LoanEmitter<'_, '_> {
                             Some(ArgumentOrigin::DirectOwner(owner)) => {
                                 let backing = self
                                     .locate_root(owner)
-                                    .map(|idx| TerminalSuspensionLoanBacking::RetainedOwner {
-                                        live_value: idx as u32,
+                                    .map(|root_index| {
+                                        TerminalSuspensionLoanBacking::RetainedOwner {
+                                            live_value: root_index as u32,
+                                        }
                                     })
                                     .unwrap_or(TerminalSuspensionLoanBacking::CapturedInput);
                                 (backing, Vec::new())

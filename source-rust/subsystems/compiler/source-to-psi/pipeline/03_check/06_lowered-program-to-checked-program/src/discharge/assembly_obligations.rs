@@ -190,9 +190,9 @@ fn known_u32_constant(
 
     match term {
         ScalarTerm::Integer {
-            value: IntegerValue::Unsigned(n),
+            value: IntegerValue::Unsigned(unsigned_value),
             ..
-        } => u32::try_from(*n).ok(),
+        } => u32::try_from(*unsigned_value).ok(),
         ScalarTerm::Value { id, .. } => {
             let mut equalities = Vec::new();
             for (_, row) in tables.knowledge.iter() {
@@ -215,9 +215,9 @@ fn known_u32_constant(
                     }
                     match rhs {
                         ScalarTerm::Integer {
-                            value: IntegerValue::Unsigned(n),
+                            value: IntegerValue::Unsigned(unsigned_value),
                             ..
-                        } => return u32::try_from(*n).ok(),
+                        } => return u32::try_from(*unsigned_value).ok(),
                         ScalarTerm::Value { id: next, .. } if !visited.contains(next) => {
                             visited.push(*next);
                         }
@@ -499,7 +499,7 @@ pub(crate) fn goal<'a>(
     let concerns = Construct::Obligation(obligation);
     match (site, check) {
         (ExecutionSite::Operation(operation), AssemblyInstructionCheck::Cr3RootAddress) => {
-            let Some(op) = lowered.operation(operation) else {
+            let Some(operation_row) = lowered.operation(operation) else {
                 return Err(refusal(
                     RefusalReason::ForeignIdentity,
                     id,
@@ -514,7 +514,7 @@ pub(crate) fn goal<'a>(
                         value,
                     },
                 ..
-            } = op.kind
+            } = operation_row.kind
             else {
                 return Err(refusal(
                     RefusalReason::ForeignIdentity,
@@ -526,7 +526,7 @@ pub(crate) fn goal<'a>(
             Ok(cr3_root_goal(value))
         }
         (ExecutionSite::Operation(operation), AssemblyInstructionCheck::MsrSealedEntryIndex) => {
-            let Some(op) = lowered.operation(operation) else {
+            let Some(operation_row) = lowered.operation(operation) else {
                 return Err(refusal(
                     RefusalReason::ForeignIdentity,
                     id,
@@ -537,7 +537,7 @@ pub(crate) fn goal<'a>(
             let OperationKind::RegisterAccess {
                 event: RegisterAccessEvent::ModelSpecificEntryWrite { index, .. },
                 ..
-            } = op.kind
+            } = operation_row.kind
             else {
                 return Err(refusal(
                     RefusalReason::ForeignIdentity,

@@ -540,13 +540,13 @@ impl EdgeWorkTable {
             }
             return None;
         }
-        let mut idx = self.keys.partition_point(|&key| key < edge);
-        while idx < self.keys.len() && self.keys[idx] == edge {
-            if self.entries[idx].is_some() {
+        let mut entry_index = self.keys.partition_point(|&key| key < edge);
+        while entry_index < self.keys.len() && self.keys[entry_index] == edge {
+            if self.entries[entry_index].is_some() {
                 self.remaining -= 1;
-                return self.entries[idx].take();
+                return self.entries[entry_index].take();
             }
-            idx += 1;
+            entry_index += 1;
         }
         None
     }
@@ -568,16 +568,16 @@ impl EdgeWorkTable {
                 })
             });
         }
-        let mut idx = self.keys.partition_point(|&key| key < edge);
-        while idx < self.keys.len() && self.keys[idx] == edge {
-            if let Some(work) = self.entries[idx].as_ref()
+        let mut entry_index = self.keys.partition_point(|&key| key < edge);
+        while entry_index < self.keys.len() && self.keys[entry_index] == edge {
+            if let Some(work) = self.entries[entry_index].as_ref()
                 && (work.wide_case_payload
                     || !work.preparation.is_empty()
                     || !work.cleanup.is_empty())
             {
                 return true;
             }
-            idx += 1;
+            entry_index += 1;
         }
         false
     }
@@ -637,7 +637,11 @@ impl FallthroughChainIndex {
         let max_id = claimed_targets
             .iter()
             .copied()
-            .chain(edges.iter().flat_map(|&(a, b)| [a, b]))
+            .chain(
+                edges
+                    .iter()
+                    .flat_map(|&(from_node, to_node)| [from_node, to_node]),
+            )
             .map(|id| id.0 as usize + 1)
             .max()
             .unwrap_or(0);
@@ -724,32 +728,32 @@ impl BlockHeatAnalysis {
         blocks: &selected_instructions::SelectedBlocks,
         entry_block: SelectedBlockId,
     ) -> Self {
-        let n = blocks.len();
-        debug_assert!(u32::try_from(n).is_ok_and(|count| count < NONE_BLOCK_SLOT));
+        let block_count = blocks.len();
+        debug_assert!(u32::try_from(block_count).is_ok_and(|count| count < NONE_BLOCK_SLOT));
         let max_id = blocks
             .iter()
             .map(|block| block.id.0 as usize)
             .max()
-            .map_or(0, |m| m + 1);
+            .map_or(0, |max_id| max_id + 1);
         let mut block_index = vec![NONE_BLOCK_SLOT; max_id];
-        for (idx, block) in blocks.iter().enumerate() {
-            block_index[block.id.0 as usize] = idx as u32;
+        for (position, block) in blocks.iter().enumerate() {
+            block_index[block.id.0 as usize] = position as u32;
         }
 
         // 1. Function-exit blocks (no intra-function successors, or Jump chains to them).
-        let mut exits = vec![false; n];
+        let mut exits = vec![false; block_count];
         let mut any_exit = false;
-        let mut succ_offsets: Vec<u32> = Vec::with_capacity(n + 1);
-        let mut succ_targets: Vec<u32> = Vec::with_capacity(n.saturating_mul(2));
+        let mut succ_offsets: Vec<u32> = Vec::with_capacity(block_count + 1);
+        let mut succ_targets: Vec<u32> = Vec::with_capacity(block_count.saturating_mul(2));
         succ_offsets.push(0);
-        for (idx, block) in blocks.iter().enumerate() {
+        for (position, block) in blocks.iter().enumerate() {
             let successors = terminator_successors(&block.terminator);
             if successors.is_empty() {
-                exits[idx] = true;
+                exits[position] = true;
                 any_exit = true;
             } else {
-                for s in successors {
-                    if let Some(&target_idx) = block_index.get(s.block.0 as usize)
+                for successor in successors {
+                    if let Some(&target_idx) = block_index.get(successor.block.0 as usize)
                         && target_idx != NONE_BLOCK_SLOT
                     {
                         succ_targets.push(target_idx);
@@ -759,9 +763,9 @@ impl BlockHeatAnalysis {
             succ_offsets.push(succ_targets.len() as u32);
         }
         if any_exit {
-            let mut jump_pred_offsets = vec![0u32; n + 1];
-            for (idx, block) in blocks.iter().enumerate() {
-                if !exits[idx]
+            let mut jump_pred_offsets = vec![0u32; block_count + 1];
+            for (position, block) in blocks.iter().enumerate() {
+                if !exits[position]
                     && let SelectedTerminator::Jump { successor, .. } = &block.terminator
                     && let Some(&target_idx) = block_index.get(successor.block.0 as usize)
                     && target_idx != NONE_BLOCK_SLOT
@@ -769,29 +773,29 @@ impl BlockHeatAnalysis {
                     jump_pred_offsets[target_idx as usize + 1] += 1;
                 }
             }
-            for block_slot in 0..n {
+            for block_slot in 0..block_count {
                 jump_pred_offsets[block_slot + 1] += jump_pred_offsets[block_slot];
             }
-            let jump_edge_count = jump_pred_offsets[n] as usize;
+            let jump_edge_count = jump_pred_offsets[block_count] as usize;
             if jump_edge_count > 0 {
-                let mut jump_pred_cursor = jump_pred_offsets[..n].to_vec();
+                let mut jump_pred_cursor = jump_pred_offsets[..block_count].to_vec();
                 let mut jump_pred_blocks = vec![0u32; jump_edge_count];
-                for (idx, block) in blocks.iter().enumerate() {
-                    if !exits[idx]
+                for (position, block) in blocks.iter().enumerate() {
+                    if !exits[position]
                         && let SelectedTerminator::Jump { successor, .. } = &block.terminator
                         && let Some(&target_idx) = block_index.get(successor.block.0 as usize)
                         && target_idx != NONE_BLOCK_SLOT
                     {
                         let target_slot = target_idx as usize;
                         let write_slot = jump_pred_cursor[target_slot] as usize;
-                        jump_pred_blocks[write_slot] = idx as u32;
+                        jump_pred_blocks[write_slot] = position as u32;
                         jump_pred_cursor[target_slot] = (write_slot + 1) as u32;
                     }
                 }
                 let mut exit_worklist: Vec<u32> = Vec::new();
-                for (idx, &is_exit) in exits.iter().enumerate() {
-                    if is_exit && jump_pred_offsets[idx] < jump_pred_offsets[idx + 1] {
-                        exit_worklist.push(idx as u32);
+                for (position, &is_exit) in exits.iter().enumerate() {
+                    if is_exit && jump_pred_offsets[position] < jump_pred_offsets[position + 1] {
+                        exit_worklist.push(position as u32);
                     }
                 }
                 while let Some(target_idx) = exit_worklist.pop() {
@@ -812,14 +816,14 @@ impl BlockHeatAnalysis {
         }
 
         // 2. Reachable RPO from `entry_block`.
-        let mut rpo: Vec<u32> = Vec::with_capacity(n);
-        let mut rpo_num = vec![NONE_BLOCK_SLOT; n];
+        let mut rpo: Vec<u32> = Vec::with_capacity(block_count);
+        let mut rpo_num = vec![NONE_BLOCK_SLOT; block_count];
         let entry_idx = block_index
             .get(entry_block.0 as usize)
             .copied()
             .unwrap_or(NONE_BLOCK_SLOT);
         if entry_idx != NONE_BLOCK_SLOT {
-            let mut visited = vec![false; n];
+            let mut visited = vec![false; block_count];
             let mut stack: Vec<(u32, bool)> = vec![(entry_idx, false)];
             while let Some((node, expanded)) = stack.pop() {
                 if expanded {
@@ -841,21 +845,21 @@ impl BlockHeatAnalysis {
                 }
             }
             rpo.reverse();
-            for (pos, &node) in rpo.iter().enumerate() {
-                rpo_num[node as usize] = pos as u32;
+            for (rpo_index, &node) in rpo.iter().enumerate() {
+                rpo_num[node as usize] = rpo_index as u32;
             }
         }
 
         // Fast path for acyclic CFGs: if no reachable edge retreats in RPO
         // (`rpo_num[v] <= rpo_num[u]`), there are zero loops and zero backedges.
         let mut has_retreating_edge = false;
-        'retreat: for &u in &rpo {
-            let u_slot = u as usize;
+        'retreat: for &node in &rpo {
+            let u_slot = node as usize;
             let u_rpo = rpo_num[u_slot];
             let start = succ_offsets[u_slot] as usize;
             let end = succ_offsets[u_slot + 1] as usize;
-            for &v in &succ_targets[start..end] {
-                let v_rpo = rpo_num[v as usize];
+            for &successor in &succ_targets[start..end] {
+                let v_rpo = rpo_num[successor as usize];
                 if v_rpo != NONE_BLOCK_SLOT && v_rpo <= u_rpo {
                     has_retreating_edge = true;
                     break 'retreat;
@@ -875,14 +879,14 @@ impl BlockHeatAnalysis {
             };
         }
 
-        let mut pred_counts = vec![0u32; n];
+        let mut pred_counts = vec![0u32; block_count];
         let mut total_reachable_edges = 0usize;
-        for &u in &rpo {
-            let u_slot = u as usize;
+        for &node in &rpo {
+            let u_slot = node as usize;
             let start = succ_offsets[u_slot] as usize;
             let end = succ_offsets[u_slot + 1] as usize;
-            for &v in &succ_targets[start..end] {
-                let v_slot = v as usize;
+            for &successor in &succ_targets[start..end] {
+                let v_slot = successor as usize;
                 if rpo_num[v_slot] != NONE_BLOCK_SLOT {
                     pred_counts[v_slot] += 1;
                     total_reachable_edges += 1;
@@ -891,8 +895,8 @@ impl BlockHeatAnalysis {
         }
 
         // Flat CSR predecessor lists for reachable blocks.
-        let mut pred_offsets: Vec<u32> = Vec::with_capacity(n + 1);
-        let mut pred_cursor: Vec<u32> = Vec::with_capacity(n);
+        let mut pred_offsets: Vec<u32> = Vec::with_capacity(block_count + 1);
+        let mut pred_cursor: Vec<u32> = Vec::with_capacity(block_count);
         let mut running = 0u32;
         pred_offsets.push(0);
         for &count in &pred_counts {
@@ -901,48 +905,48 @@ impl BlockHeatAnalysis {
             pred_offsets.push(running);
         }
         let mut pred_targets = vec![0u32; total_reachable_edges];
-        for &u in &rpo {
-            let u_slot = u as usize;
+        for &node in &rpo {
+            let u_slot = node as usize;
             let start = succ_offsets[u_slot] as usize;
             let end = succ_offsets[u_slot + 1] as usize;
-            for &v in &succ_targets[start..end] {
-                let v_slot = v as usize;
+            for &successor in &succ_targets[start..end] {
+                let v_slot = successor as usize;
                 if rpo_num[v_slot] != NONE_BLOCK_SLOT {
                     let slot = pred_cursor[v_slot] as usize;
-                    pred_targets[slot] = u;
+                    pred_targets[slot] = node;
                     pred_cursor[v_slot] = (slot + 1) as u32;
                 }
             }
         }
 
         // 3. Cooper-Harvey-Kennedy immediate dominators over reachable blocks.
-        let mut idom = vec![NONE_BLOCK_SLOT; n];
+        let mut idom = vec![NONE_BLOCK_SLOT; block_count];
         if entry_idx != NONE_BLOCK_SLOT {
             idom[entry_idx as usize] = entry_idx;
-            let intersect = |mut a: u32, mut b: u32, idom: &[u32]| -> u32 {
-                while a != b {
-                    while rpo_num[a as usize] > rpo_num[b as usize] {
-                        a = idom[a as usize];
+            let intersect = |mut first_node: u32, mut second_node: u32, idom: &[u32]| -> u32 {
+                while first_node != second_node {
+                    while rpo_num[first_node as usize] > rpo_num[second_node as usize] {
+                        first_node = idom[first_node as usize];
                     }
-                    while rpo_num[b as usize] > rpo_num[a as usize] {
-                        b = idom[b as usize];
+                    while rpo_num[second_node as usize] > rpo_num[first_node as usize] {
+                        second_node = idom[second_node as usize];
                     }
                 }
-                a
+                first_node
             };
             loop {
                 let mut changed = false;
-                for &b in rpo.iter().skip(1) {
-                    let b_slot = b as usize;
+                for &block_node in rpo.iter().skip(1) {
+                    let b_slot = block_node as usize;
                     let mut new_idom = NONE_BLOCK_SLOT;
                     let start = pred_offsets[b_slot] as usize;
                     let end = pred_offsets[b_slot + 1] as usize;
-                    for &p in &pred_targets[start..end] {
-                        if idom[p as usize] != NONE_BLOCK_SLOT {
+                    for &predecessor in &pred_targets[start..end] {
+                        if idom[predecessor as usize] != NONE_BLOCK_SLOT {
                             new_idom = if new_idom == NONE_BLOCK_SLOT {
-                                p
+                                predecessor
                             } else {
-                                intersect(p, new_idom, &idom)
+                                intersect(predecessor, new_idom, &idom)
                             };
                         }
                     }
@@ -957,33 +961,36 @@ impl BlockHeatAnalysis {
             }
         }
 
-        let dominates_idx = |a: u32, b: u32| -> bool {
-            if a == NONE_BLOCK_SLOT
-                || b == NONE_BLOCK_SLOT
-                || idom[b as usize] == NONE_BLOCK_SLOT
-                || rpo_num[a as usize] > rpo_num[b as usize]
+        let dominates_idx = |first_node: u32, second_node: u32| -> bool {
+            if first_node == NONE_BLOCK_SLOT
+                || second_node == NONE_BLOCK_SLOT
+                || idom[second_node as usize] == NONE_BLOCK_SLOT
+                || rpo_num[first_node as usize] > rpo_num[second_node as usize]
             {
                 return false;
             }
-            let a_rpo = rpo_num[a as usize];
-            let mut cur = b;
-            while cur != a && cur != idom[cur as usize] && rpo_num[cur as usize] > a_rpo {
-                cur = idom[cur as usize];
+            let a_rpo = rpo_num[first_node as usize];
+            let mut current = second_node;
+            while current != first_node
+                && current != idom[current as usize]
+                && rpo_num[current as usize] > a_rpo
+            {
+                current = idom[current as usize];
             }
-            cur == a
+            current == first_node
         };
 
         // 4. Natural loop nesting depth: collect backedges `(header, latch)`
         // in a flat Vec and reverse-walk predecessors inside each loop body.
         let mut backedges: Vec<(u32, u32)> = Vec::new();
-        for &u in &rpo {
-            let u_slot = u as usize;
+        for &node in &rpo {
+            let u_slot = node as usize;
             let u_rpo = rpo_num[u_slot];
             let start = succ_offsets[u_slot] as usize;
             let end = succ_offsets[u_slot + 1] as usize;
-            for &h in &succ_targets[start..end] {
-                if rpo_num[h as usize] <= u_rpo && dominates_idx(h, u) {
-                    backedges.push((h, u));
+            for &header in &succ_targets[start..end] {
+                if rpo_num[header as usize] <= u_rpo && dominates_idx(header, node) {
+                    backedges.push((header, node));
                 }
             }
         }
@@ -1002,8 +1009,8 @@ impl BlockHeatAnalysis {
         if backedges.len() > 1 && !backedges.is_sorted_by_key(|&(header, _)| header) {
             backedges.sort_unstable_by_key(|&(header, _)| header);
         }
-        let mut loop_depth = vec![0u32; n];
-        let mut seen_stamp = vec![0u32; n];
+        let mut loop_depth = vec![0u32; block_count];
+        let mut seen_stamp = vec![0u32; block_count];
         let mut stamp = 0u32;
         let mut worklist: Vec<u32> = Vec::new();
         let mut edge_index = 0usize;
@@ -1038,12 +1045,12 @@ impl BlockHeatAnalysis {
             }
         }
 
-        let heat = (0..n)
-            .map(|idx| {
-                if exits[idx] {
+        let heat = (0..block_count)
+            .map(|position| {
+                if exits[position] {
                     0
                 } else {
-                    1u32.saturating_add(loop_depth[idx])
+                    1u32.saturating_add(loop_depth[position])
                 }
             })
             .collect();
@@ -1060,8 +1067,8 @@ impl BlockHeatAnalysis {
         self.block_index
             .get(id.0 as usize)
             .copied()
-            .filter(|&idx| idx != NONE_BLOCK_SLOT)
-            .map_or(1, |idx| self.heat[idx as usize])
+            .filter(|&block_slot| block_slot != NONE_BLOCK_SLOT)
+            .map_or(1, |block_slot| self.heat[block_slot as usize])
     }
 
     fn is_loop_backedge(&self, source: SelectedBlockId, target: SelectedBlockId) -> bool {
@@ -1071,18 +1078,18 @@ impl BlockHeatAnalysis {
         self.dominates(target, source)
     }
 
-    fn dominates(&self, a: SelectedBlockId, b: SelectedBlockId) -> bool {
+    fn dominates(&self, dominator: SelectedBlockId, target: SelectedBlockId) -> bool {
         let Some(&a_idx) = self
             .block_index
-            .get(a.0 as usize)
-            .filter(|&&idx| idx != NONE_BLOCK_SLOT)
+            .get(dominator.0 as usize)
+            .filter(|&&block_slot| block_slot != NONE_BLOCK_SLOT)
         else {
             return false;
         };
         let Some(&b_idx) = self
             .block_index
-            .get(b.0 as usize)
-            .filter(|&&idx| idx != NONE_BLOCK_SLOT)
+            .get(target.0 as usize)
+            .filter(|&&block_slot| block_slot != NONE_BLOCK_SLOT)
         else {
             return false;
         };
@@ -1095,14 +1102,14 @@ impl BlockHeatAnalysis {
             return false;
         }
         let a_rpo = self.rpo_num.get(a_slot).copied().unwrap_or(0);
-        let mut cur = b_idx;
-        while cur != a_idx && cur != self.idom[cur as usize] {
-            if !self.rpo_num.is_empty() && self.rpo_num[cur as usize] <= a_rpo {
+        let mut current = b_idx;
+        while current != a_idx && current != self.idom[current as usize] {
+            if !self.rpo_num.is_empty() && self.rpo_num[current as usize] <= a_rpo {
                 break;
             }
-            cur = self.idom[cur as usize];
+            current = self.idom[current as usize];
         }
-        cur == a_idx
+        current == a_idx
     }
 }
 
@@ -1397,7 +1404,10 @@ mod tests {
     fn heat_from_exits(exits: &[bool]) -> BlockHeatAnalysis {
         BlockHeatAnalysis {
             block_index: (0..exits.len() as u32).collect(),
-            heat: exits.iter().map(|&e| if e { 0 } else { 1 }).collect(),
+            heat: exits
+                .iter()
+                .map(|&is_exit| if is_exit { 0 } else { 1 })
+                .collect(),
             idom: vec![super::NONE_BLOCK_SLOT; exits.len()],
             rpo_num: Vec::new(),
         }
@@ -1995,7 +2005,7 @@ mod tests {
                 .rposition(|inst| {
                     inst.operands
                         .iter()
-                        .any(|op| op.virtual_register == param_reg)
+                        .any(|operand| operand.virtual_register == param_reg)
                 })
                 .expect("structural address store reads target parameter");
             let transfer_def = bridge
@@ -2004,7 +2014,7 @@ mod tests {
                 .position(|inst| {
                     inst.operands
                         .iter()
-                        .any(|op| op.virtual_register == transfer_reg)
+                        .any(|operand| operand.virtual_register == transfer_reg)
                 })
                 .expect("bridge defines transfer register");
             assert!(

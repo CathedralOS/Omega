@@ -262,8 +262,8 @@ const fn finalize_hash_u32(mut value: u64) -> u32 {
 }
 
 #[inline]
-const fn fold_hash_word(acc: u64, word: u32) -> u64 {
-    (acc ^ (word as u64)).wrapping_mul(HASH_STEP_MULTIPLIER)
+const fn fold_hash_word(accumulator: u64, word: u32) -> u64 {
+    (accumulator ^ (word as u64)).wrapping_mul(HASH_STEP_MULTIPLIER)
 }
 
 #[inline]
@@ -273,24 +273,28 @@ const fn hash_row_header(kind: TypeKind, first: u32, second: u32) -> u64 {
 }
 
 #[inline]
-fn hash_type_words_u32(mut acc: u64, words: &[u32]) -> u32 {
+fn hash_type_words_u32(mut accumulator: u64, words: &[u32]) -> u32 {
     for &word in words {
-        acc = fold_hash_word(acc, word);
+        accumulator = fold_hash_word(accumulator, word);
     }
-    finalize_hash_u32(acc)
+    finalize_hash_u32(accumulator)
 }
 
 #[inline]
-fn hash_type_ids_u32(mut acc: u64, ids: &[TypeId]) -> u32 {
+fn hash_type_ids_u32(mut accumulator: u64, ids: &[TypeId]) -> u32 {
     for &id in ids {
-        acc = fold_hash_word(acc, id.raw());
+        accumulator = fold_hash_word(accumulator, id.raw());
     }
-    finalize_hash_u32(acc)
+    finalize_hash_u32(accumulator)
 }
 
 #[inline]
 fn type_ids_match_raw(ids: &[TypeId], raw: &[u32]) -> bool {
-    ids.len() == raw.len() && ids.iter().zip(raw.iter()).all(|(id, &r)| id.raw() == r)
+    ids.len() == raw.len()
+        && ids
+            .iter()
+            .zip(raw.iter())
+            .all(|(id, &raw_id)| id.raw() == raw_id)
 }
 
 /// Open-addressed hash table indexing [`TypePool::rows`] by canonical structural identity.

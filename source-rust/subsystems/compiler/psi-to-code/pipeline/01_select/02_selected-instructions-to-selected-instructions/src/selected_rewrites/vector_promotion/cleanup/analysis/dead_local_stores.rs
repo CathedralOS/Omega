@@ -13,12 +13,12 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn collect_const_u64
         for inst in &block.instructions {
             if let SelectedInstructionKind::MaterializeI64 { value } = inst.kind
                 && inst.operands.len() == 1
-                && let v = inst.operands[0].virtual_register
-                && !is_multi_def(v)
-                && let Some(val) = integer_value_to_u64(value)
-                && let Ok(len) = usize::try_from(val)
+                && let register = inst.operands[0].virtual_register
+                && !is_multi_def(register)
+                && let Some(constant_value) = integer_value_to_u64(value)
+                && let Ok(len) = usize::try_from(constant_value)
             {
-                table.insert(v.0, len);
+                table.insert(register.0, len);
             }
         }
     }
@@ -88,7 +88,9 @@ fn bitset_any_in_range(words: &[u64], start: usize, end: usize) -> bool {
         (words[first_word] & first_mask & last_mask) != 0
     } else {
         (words[first_word] & first_mask) != 0
-            || words[first_word + 1..last_word].iter().any(|&w| w != 0)
+            || words[first_word + 1..last_word]
+                .iter()
+                .any(|&word| word != 0)
             || (words[last_word] & last_mask) != 0
     }
 }
@@ -193,20 +195,20 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_dead_lo
     if local_slots.is_empty() || function.blocks.is_empty() {
         return false;
     }
-    let slot_ptr = |v: VirtualRegisterId| frame_slot_ptr.get(v.0).copied();
-    let const_len = |v: VirtualRegisterId| const_u64.get(v.0).copied();
+    let slot_ptr = |register: VirtualRegisterId| frame_slot_ptr.get(register.0).copied();
+    let const_len = |register: VirtualRegisterId| const_u64.get(register.0).copied();
     let is_protected = |id: SelectedInstructionId| protected_origin_insts.contains(id.0);
 
     let active_slot_index = &mut dse_scratch.active_slot_index;
     active_slot_index.clear();
     let candidate_slots = &mut dse_scratch.candidate_slots;
     candidate_slots.clear();
-    for &s in local_slots {
-        let sz = slot_sizes.get(&s).copied().unwrap_or(0);
-        if sz > 0 {
-            let idx = candidate_slots.len();
-            active_slot_index.insert(s, idx);
-            candidate_slots.push((s, sz));
+    for &slot in local_slots {
+        let slot_size = slot_sizes.get(&slot).copied().unwrap_or(0);
+        if slot_size > 0 {
+            let slot_index = candidate_slots.len();
+            active_slot_index.insert(slot, slot_index);
+            candidate_slots.push((slot, slot_size));
         }
     }
     if candidate_slots.is_empty() {
@@ -217,22 +219,22 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_dead_lo
     slot_has_store.resize(candidate_slots.len(), false);
     let slot_endpoints_flat = &mut dse_scratch.slot_endpoints_flat;
     slot_endpoints_flat.clear();
-    let mut record_interval = |slot_idx: usize, lo: usize, hi: usize| {
-        slot_endpoints_flat.push((slot_idx, lo));
-        slot_endpoints_flat.push((slot_idx, hi));
+    let mut record_interval = |slot_idx: usize, lower: usize, upper: usize| {
+        slot_endpoints_flat.push((slot_idx, lower));
+        slot_endpoints_flat.push((slot_idx, upper));
     };
     let mut any_store_candidate = false;
     for block in &function.blocks {
         for inst in &block.instructions {
             if inst.kind == SelectedInstructionKind::ZeroBytes && inst.operands.len() == 3 {
-                if let Some((FrameStorageSlotId::Local(s), off)) =
+                if let Some((FrameStorageSlotId::Local(slot), slot_offset)) =
                     slot_ptr(inst.operands[0].virtual_register)
-                    && let Some(&slot_idx) = active_slot_index.get(&s)
+                    && let Some(&slot_idx) = active_slot_index.get(&slot)
                     && let Some(len) = const_len(inst.operands[1].virtual_register)
                 {
-                    let sz = candidate_slots[slot_idx].1;
-                    let start = off as usize;
-                    if len > 0 && start.checked_add(len).is_some_and(|end| end <= sz) {
+                    let slot_size = candidate_slots[slot_idx].1;
+                    let start = slot_offset as usize;
+                    if len > 0 && start.checked_add(len).is_some_and(|end| end <= slot_size) {
                         slot_has_store[slot_idx] = true;
                         any_store_candidate = true;
                         record_interval(slot_idx, start, start + len);
@@ -241,34 +243,35 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_dead_lo
                 continue;
             }
             if let Some((slot, writes, byte_offset, width)) = direct_frame_access(&inst.kind) {
-                if let FrameStorageSlotId::Local(s) = slot
-                    && let Some(&slot_idx) = active_slot_index.get(&s)
+                if let FrameStorageSlotId::Local(slot) = slot
+                    && let Some(&slot_idx) = active_slot_index.get(&slot)
                 {
-                    let sz = candidate_slots[slot_idx].1;
-                    let off = byte_offset as usize;
-                    if let Some(end) = off.checked_add(width)
-                        && end <= sz
+                    let slot_size = candidate_slots[slot_idx].1;
+                    let slot_offset = byte_offset as usize;
+                    if let Some(end) = slot_offset.checked_add(width)
+                        && end <= slot_size
                     {
                         if writes {
                             slot_has_store[slot_idx] = true;
                             any_store_candidate = true;
                         }
-                        record_interval(slot_idx, off, end);
+                        record_interval(slot_idx, slot_offset, end);
                     }
                 }
                 continue;
             }
             if let Some((writes, byte_offset, width)) = pointer_access(&inst.kind) {
-                if let Some((FrameStorageSlotId::Local(s), off)) = inst
+                if let Some((FrameStorageSlotId::Local(slot), slot_offset)) = inst
                     .operands
                     .first()
-                    .and_then(|o| slot_ptr(o.virtual_register))
-                    && let Some(&slot_idx) = active_slot_index.get(&s)
+                    .and_then(|operand| slot_ptr(operand.virtual_register))
+                    && let Some(&slot_idx) = active_slot_index.get(&slot)
                 {
-                    let sz = candidate_slots[slot_idx].1;
-                    if let Some(total_off) = (off as usize).checked_add(byte_offset as usize)
+                    let slot_size = candidate_slots[slot_idx].1;
+                    if let Some(total_off) =
+                        (slot_offset as usize).checked_add(byte_offset as usize)
                         && let Some(end) = total_off.checked_add(width)
-                        && end <= sz
+                        && end <= slot_size
                     {
                         if writes {
                             slot_has_store[slot_idx] = true;
@@ -280,33 +283,33 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_dead_lo
                 continue;
             }
             if let Some(spec) = packed_op_spec(&inst.kind) {
-                if let Some((FrameStorageSlotId::Local(s), off)) = inst
+                if let Some((FrameStorageSlotId::Local(slot), slot_offset)) = inst
                     .operands
                     .get(spec.in_count)
-                    .and_then(|o| slot_ptr(o.virtual_register))
-                    && let Some(&slot_idx) = active_slot_index.get(&s)
+                    .and_then(|operand| slot_ptr(operand.virtual_register))
+                    && let Some(&slot_idx) = active_slot_index.get(&slot)
                 {
-                    let sz = candidate_slots[slot_idx].1;
-                    let total_off = off as usize;
-                    let w = spec.out_bytes as usize;
-                    if let Some(end) = total_off.checked_add(w)
-                        && end <= sz
+                    let slot_size = candidate_slots[slot_idx].1;
+                    let total_off = slot_offset as usize;
+                    let out_width = spec.out_bytes as usize;
+                    if let Some(end) = total_off.checked_add(out_width)
+                        && end <= slot_size
                     {
                         record_interval(slot_idx, total_off, end);
                     }
                 }
-                for (i, &width) in spec.in_widths.iter().take(spec.in_count).enumerate() {
-                    if let Some((FrameStorageSlotId::Local(s), off)) = inst
+                for (input_index, &width) in spec.in_widths.iter().take(spec.in_count).enumerate() {
+                    if let Some((FrameStorageSlotId::Local(slot), slot_offset)) = inst
                         .operands
-                        .get(i)
-                        .and_then(|o| slot_ptr(o.virtual_register))
-                        && let Some(&slot_idx) = active_slot_index.get(&s)
+                        .get(input_index)
+                        .and_then(|operand| slot_ptr(operand.virtual_register))
+                        && let Some(&slot_idx) = active_slot_index.get(&slot)
                     {
-                        let sz = candidate_slots[slot_idx].1;
-                        let total_off = off as usize;
-                        let w = width as usize;
-                        if let Some(end) = total_off.checked_add(w)
-                            && end <= sz
+                        let slot_size = candidate_slots[slot_idx].1;
+                        let total_off = slot_offset as usize;
+                        let in_width = width as usize;
+                        if let Some(end) = total_off.checked_add(in_width)
+                            && end <= slot_size
                         {
                             record_interval(slot_idx, total_off, end);
                         }
@@ -319,10 +322,10 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_dead_lo
         return false;
     }
 
-    for (slot_idx, &(_, sz)) in candidate_slots.iter().enumerate() {
+    for (slot_idx, &(_, slot_size)) in candidate_slots.iter().enumerate() {
         if slot_has_store[slot_idx] {
             slot_endpoints_flat.push((slot_idx, 0));
-            slot_endpoints_flat.push((slot_idx, sz));
+            slot_endpoints_flat.push((slot_idx, slot_size));
         }
     }
     slot_endpoints_flat.sort_unstable();
@@ -345,7 +348,7 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_dead_lo
             flat_endpoints.truncate(endpoints_start);
             continue;
         }
-        let (s, sz) = candidate_slots[slot_idx];
+        let (slot, slot_size) = candidate_slots[slot_idx];
         let endpoints_len = flat_endpoints.len() - endpoints_start;
         let bit_len = endpoints_len.saturating_sub(1);
         if bit_len == 0 {
@@ -353,11 +356,11 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_dead_lo
             continue;
         }
         slot_base.insert(
-            s,
+            slot,
             CompressedSlotLayout {
                 bit_base: total_bits,
                 bit_len,
-                byte_size: sz,
+                byte_size: slot_size,
                 endpoints_start,
                 endpoints_len,
             },
@@ -368,32 +371,33 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_dead_lo
         return false;
     }
 
-    let bit_range_for = |layout: CompressedSlotLayout, lo: usize, hi: usize| -> (usize, usize) {
-        if lo == 0 && hi == layout.byte_size {
-            return (layout.bit_base, layout.bit_base + layout.bit_len);
-        }
-        let eps =
-            &flat_endpoints[layout.endpoints_start..layout.endpoints_start + layout.endpoints_len];
-        let lo_idx = eps
-            .binary_search(&lo)
-            .expect("recorded interval start endpoint");
-        let hi_idx = eps
-            .binary_search(&hi)
-            .expect("recorded interval end endpoint");
-        (layout.bit_base + lo_idx, layout.bit_base + hi_idx)
-    };
+    let bit_range_for =
+        |layout: CompressedSlotLayout, lower: usize, upper: usize| -> (usize, usize) {
+            if lower == 0 && upper == layout.byte_size {
+                return (layout.bit_base, layout.bit_base + layout.bit_len);
+            }
+            let eps = &flat_endpoints
+                [layout.endpoints_start..layout.endpoints_start + layout.endpoints_len];
+            let lo_idx = eps
+                .binary_search(&lower)
+                .expect("recorded interval start endpoint");
+            let hi_idx = eps
+                .binary_search(&upper)
+                .expect("recorded interval end endpoint");
+            (layout.bit_base + lo_idx, layout.bit_base + hi_idx)
+        };
 
-    let n = function.blocks.len();
+    let block_count = function.blocks.len();
     let words = total_bits.div_ceil(64);
     let succ_offsets = &mut dse_scratch.succ_offsets;
     succ_offsets.clear();
     let succ_targets = &mut dse_scratch.succ_targets;
     succ_targets.clear();
-    if n == 1 {
+    if block_count == 1 {
         let single_id = function.blocks[0].id;
         succ_offsets.push(0);
-        for e in terminator_successors(&function.blocks[0].terminator) {
-            if e.block == single_id {
+        for edge in terminator_successors(&function.blocks[0].terminator) {
+            if edge.block == single_id {
                 succ_targets.push(0);
             }
         }
@@ -401,14 +405,14 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_dead_lo
     } else {
         let id_to_idx = &mut dse_scratch.id_to_idx;
         id_to_idx.clear();
-        for (i, b) in function.blocks.iter().enumerate() {
-            id_to_idx.insert(b.id.0, i);
+        for (block_index, block) in function.blocks.iter().enumerate() {
+            id_to_idx.insert(block.id.0, block_index);
         }
         // Flat CSR successor indices (2 Vecs instead of `n` heap Vecs).
-        for b in &function.blocks {
+        for block in &function.blocks {
             succ_offsets.push(succ_targets.len());
-            for e in terminator_successors(&b.terminator) {
-                if let Some(&target) = id_to_idx.get(e.block.0) {
+            for edge in terminator_successors(&block.terminator) {
+                if let Some(&target) = id_to_idx.get(edge.block.0) {
                     succ_targets.push(target);
                 }
             }
@@ -421,18 +425,19 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_dead_lo
             if inst.kind != SelectedInstructionKind::ZeroBytes || inst.operands.len() != 3 {
                 return None;
             }
-            let (FrameStorageSlotId::Local(s), off) = slot_ptr(inst.operands[0].virtual_register)?
+            let (FrameStorageSlotId::Local(slot), slot_offset) =
+                slot_ptr(inst.operands[0].virtual_register)?
             else {
                 return None;
             };
-            let layout = *slot_base.get(&s)?;
+            let layout = *slot_base.get(&slot)?;
             let len = const_len(inst.operands[1].virtual_register)?;
-            let start = off as usize;
+            let start = slot_offset as usize;
             (len > 0
                 && start
                     .checked_add(len)
                     .is_some_and(|end| end <= layout.byte_size))
-            .then_some((s, start, len))
+            .then_some((slot, start, len))
         };
 
     // Applies an instruction's backward byte effect to `gen` and optionally
@@ -450,21 +455,21 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_dead_lo
                     bitset_clear_range(nk, bit_lo, bit_hi);
                 }
             };
-            if let Some((s, off, len)) = zero_bytes_range(inst) {
-                let layout = slot_base[&s];
-                let (bit_lo, bit_hi) = bit_range_for(layout, off, off + len);
+            if let Some((slot, slot_offset, len)) = zero_bytes_range(inst) {
+                let layout = slot_base[&slot];
+                let (bit_lo, bit_hi) = bit_range_for(layout, slot_offset, slot_offset + len);
                 apply_bit_range(bit_lo, bit_hi, false);
                 return;
             }
             if let Some((slot, writes, byte_offset, width)) = direct_frame_access(&inst.kind) {
-                if let FrameStorageSlotId::Local(s) = slot
-                    && let Some(&layout) = slot_base.get(&s)
+                if let FrameStorageSlotId::Local(slot) = slot
+                    && let Some(&layout) = slot_base.get(&slot)
                 {
-                    let off = byte_offset as usize;
-                    if let Some(end) = off.checked_add(width)
+                    let slot_offset = byte_offset as usize;
+                    if let Some(end) = slot_offset.checked_add(width)
                         && end <= layout.byte_size
                     {
-                        let (bit_lo, bit_hi) = bit_range_for(layout, off, end);
+                        let (bit_lo, bit_hi) = bit_range_for(layout, slot_offset, end);
                         apply_bit_range(bit_lo, bit_hi, !writes);
                     } else {
                         apply_bit_range(layout.bit_base, layout.bit_base + layout.bit_len, true);
@@ -473,13 +478,14 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_dead_lo
                 return;
             }
             if let Some((writes, byte_offset, width)) = pointer_access(&inst.kind) {
-                if let Some((FrameStorageSlotId::Local(s), off)) = inst
+                if let Some((FrameStorageSlotId::Local(slot), slot_offset)) = inst
                     .operands
                     .first()
-                    .and_then(|o| slot_ptr(o.virtual_register))
-                    && let Some(&layout) = slot_base.get(&s)
+                    .and_then(|operand| slot_ptr(operand.virtual_register))
+                    && let Some(&layout) = slot_base.get(&slot)
                 {
-                    if let Some(total_off) = (off as usize).checked_add(byte_offset as usize)
+                    if let Some(total_off) =
+                        (slot_offset as usize).checked_add(byte_offset as usize)
                         && let Some(end) = total_off.checked_add(width)
                         && end <= layout.byte_size
                     {
@@ -489,11 +495,11 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_dead_lo
                         apply_bit_range(layout.bit_base, layout.bit_base + layout.bit_len, true);
                     }
                 }
-                for op in inst.operands.iter().skip(1) {
-                    if !matches!(op.access, RegisterOperandAccess::Def)
-                        && let Some((FrameStorageSlotId::Local(s), _)) =
-                            slot_ptr(op.virtual_register)
-                        && let Some(&layout) = slot_base.get(&s)
+                for operand in inst.operands.iter().skip(1) {
+                    if !matches!(operand.access, RegisterOperandAccess::Def)
+                        && let Some((FrameStorageSlotId::Local(slot), _)) =
+                            slot_ptr(operand.virtual_register)
+                        && let Some(&layout) = slot_base.get(&slot)
                     {
                         apply_bit_range(layout.bit_base, layout.bit_base + layout.bit_len, true);
                     }
@@ -501,31 +507,31 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_dead_lo
                 return;
             }
             if let Some(spec) = packed_op_spec(&inst.kind) {
-                if let Some((FrameStorageSlotId::Local(s), off)) = inst
+                if let Some((FrameStorageSlotId::Local(slot), slot_offset)) = inst
                     .operands
                     .get(spec.in_count)
-                    .and_then(|o| slot_ptr(o.virtual_register))
-                    && let Some(&layout) = slot_base.get(&s)
+                    .and_then(|operand| slot_ptr(operand.virtual_register))
+                    && let Some(&layout) = slot_base.get(&slot)
                 {
-                    let total_off = off as usize;
-                    let w = spec.out_bytes as usize;
-                    if let Some(end) = total_off.checked_add(w)
+                    let total_off = slot_offset as usize;
+                    let out_width = spec.out_bytes as usize;
+                    if let Some(end) = total_off.checked_add(out_width)
                         && end <= layout.byte_size
                     {
                         let (bit_lo, bit_hi) = bit_range_for(layout, total_off, end);
                         apply_bit_range(bit_lo, bit_hi, false);
                     }
                 }
-                for (i, &width) in spec.in_widths.iter().take(spec.in_count).enumerate() {
-                    if let Some((FrameStorageSlotId::Local(s), off)) = inst
+                for (input_index, &width) in spec.in_widths.iter().take(spec.in_count).enumerate() {
+                    if let Some((FrameStorageSlotId::Local(slot), slot_offset)) = inst
                         .operands
-                        .get(i)
-                        .and_then(|o| slot_ptr(o.virtual_register))
-                        && let Some(&layout) = slot_base.get(&s)
+                        .get(input_index)
+                        .and_then(|operand| slot_ptr(operand.virtual_register))
+                        && let Some(&layout) = slot_base.get(&slot)
                     {
-                        let total_off = off as usize;
-                        let w = width as usize;
-                        if let Some(end) = total_off.checked_add(w)
+                        let total_off = slot_offset as usize;
+                        let in_width = width as usize;
+                        if let Some(end) = total_off.checked_add(in_width)
                             && end <= layout.byte_size
                         {
                             let (bit_lo, bit_hi) = bit_range_for(layout, total_off, end);
@@ -547,11 +553,11 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_dead_lo
                     | SelectedInstructionKind::AddressOffset { .. }
                     | SelectedInstructionKind::FrameAddress { .. }
             ) {
-                for op in &inst.operands {
-                    if !matches!(op.access, RegisterOperandAccess::Def)
-                        && let Some((FrameStorageSlotId::Local(s), _)) =
-                            slot_ptr(op.virtual_register)
-                        && let Some(&layout) = slot_base.get(&s)
+                for operand in &inst.operands {
+                    if !matches!(operand.access, RegisterOperandAccess::Def)
+                        && let Some((FrameStorageSlotId::Local(slot), _)) =
+                            slot_ptr(operand.virtual_register)
+                        && let Some(&layout) = slot_base.get(&slot)
                     {
                         apply_bit_range(layout.bit_base, layout.bit_base + layout.bit_len, true);
                     }
@@ -559,13 +565,13 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_dead_lo
             }
         };
 
-    let mut live_out = vec![0u64; n * words];
-    let mut cur = vec![0u64; words];
+    let mut live_out = vec![0u64; block_count * words];
+    let mut current_bits = vec![0u64; words];
 
-    if n == 1 && succ_targets.is_empty() {
+    if block_count == 1 && succ_targets.is_empty() {
         if let Some(read_slots) = structural_edge_read_slots.get(&0) {
-            for s in read_slots {
-                if let Some(&layout) = slot_base.get(s) {
+            for slot in read_slots {
+                if let Some(&layout) = slot_base.get(slot) {
                     bitset_set_range(
                         &mut live_out,
                         layout.bit_base,
@@ -576,15 +582,15 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_dead_lo
         }
     } else {
         // Summarize each block's gen/not-kill bitsets once before the CFG fixpoint.
-        let mut block_gen = vec![0u64; n * words];
-        let mut block_not_kill = vec![!0u64; n * words];
-        let mut block_edge_reads = vec![0u64; n * words];
-        for b_idx in 0..n {
+        let mut block_gen = vec![0u64; block_count * words];
+        let mut block_not_kill = vec![!0u64; block_count * words];
+        let mut block_edge_reads = vec![0u64; block_count * words];
+        for b_idx in 0..block_count {
             let range = b_idx * words..(b_idx + 1) * words;
             if let Some(read_slots) = structural_edge_read_slots.get(&b_idx) {
                 let edge_row = &mut block_edge_reads[range.clone()];
-                for s in read_slots {
-                    if let Some(&layout) = slot_base.get(s) {
+                for slot in read_slots {
+                    if let Some(&layout) = slot_base.get(slot) {
                         bitset_set_range(
                             edge_row,
                             layout.bit_base,
@@ -600,9 +606,9 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_dead_lo
             }
         }
 
-        let mut live_in = vec![0u64; n * words];
+        let mut live_in = vec![0u64; block_count * words];
         solve_dead_store_liveness_worklist(
-            n,
+            block_count,
             words,
             succ_offsets,
             succ_targets,
@@ -611,7 +617,7 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_dead_lo
             &block_not_kill,
             &mut live_in,
             &mut live_out,
-            &mut cur,
+            &mut current_bits,
         );
     }
 
@@ -629,7 +635,7 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_dead_lo
     };
     let mut any_removed = false;
     let mut removed: Vec<bool> = Vec::new();
-    for b_idx in 0..n {
+    for b_idx in 0..block_count {
         if has_settlements && settled_blocks.contains(function.blocks[b_idx].id.0) {
             continue;
         }
@@ -639,7 +645,12 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_dead_lo
                 | SelectedTerminator::OperationTrap { .. }
         ) && !terminator_successors(&function.blocks[b_idx].terminator)
             .iter()
-            .any(|s| matches!(s.role, SelectedSuccessorRole::OperationContinuation { .. }));
+            .any(|successor| {
+                matches!(
+                    successor.role,
+                    SelectedSuccessorRole::OperationContinuation { .. }
+                )
+            });
         let can_transfer_edges_to_term = can_transfer_to_term
             && matches!(
                 function.blocks[b_idx].origin,
@@ -683,71 +694,72 @@ pub(in crate::selected_rewrites::vector_promotion::cleanup) fn eliminate_dead_lo
         } else {
             host_pos.unwrap_or(insts.len())
         };
-        cur.copy_from_slice(&live_out[b_idx * words..(b_idx + 1) * words]);
+        current_bits.copy_from_slice(&live_out[b_idx * words..(b_idx + 1) * words]);
         removed.clear();
         removed.resize(insts.len(), false);
 
-        for (idx, inst) in insts.iter().enumerate().rev() {
+        for (inst_index, inst) in insts.iter().enumerate().rev() {
             let write_loc = match direct_frame_access(&inst.kind) {
-                Some((FrameStorageSlotId::Local(s), true, byte_offset, width))
-                    if slot_base.contains_key(&s) =>
+                Some((FrameStorageSlotId::Local(slot), true, byte_offset, width))
+                    if slot_base.contains_key(&slot) =>
                 {
-                    Some((s, byte_offset as usize, width))
+                    Some((slot, byte_offset as usize, width))
                 }
                 _ => {
-                    if let Some((s, off, len)) = zero_bytes_range(inst) {
-                        Some((s, off, len))
+                    if let Some((slot, slot_offset, len)) = zero_bytes_range(inst) {
+                        Some((slot, slot_offset, len))
                     } else if let Some((true, byte_offset, width)) = pointer_access(&inst.kind)
-                        && let Some((FrameStorageSlotId::Local(s), off)) = inst
+                        && let Some((FrameStorageSlotId::Local(slot), slot_offset)) = inst
                             .operands
                             .first()
-                            .and_then(|o| slot_ptr(o.virtual_register))
-                        && slot_base.contains_key(&s)
-                        && let Some(total_off) = (off as usize).checked_add(byte_offset as usize)
+                            .and_then(|operand| slot_ptr(operand.virtual_register))
+                        && slot_base.contains_key(&slot)
+                        && let Some(total_off) =
+                            (slot_offset as usize).checked_add(byte_offset as usize)
                     {
-                        Some((s, total_off, width))
+                        Some((slot, total_off, width))
                     } else {
                         None
                     }
                 }
             };
-            if let Some((s, off, width)) = write_loc {
-                let layout = slot_base[&s];
-                if let Some(end) = off.checked_add(width)
+            if let Some((slot, slot_offset, width)) = write_loc {
+                let layout = slot_base[&slot];
+                if let Some(end) = slot_offset.checked_add(width)
                     && end <= layout.byte_size
                 {
-                    let (bit_lo, bit_hi) = bit_range_for(layout, off, end);
+                    let (bit_lo, bit_hi) = bit_range_for(layout, slot_offset, end);
                     let work_ok = inst.provenance.work.is_empty()
                         || (can_transfer_work
                             && target_work_claim_ok
                             && inst.provenance.work_settles_only_claimed_sites()
-                            && can_transfer_work_between(insts, idx, dst_pos));
+                            && can_transfer_work_between(insts, inst_index, dst_pos));
                     let prov_ok = is_pure_provenance(&inst.provenance)
                         || (can_transfer_work
                             && work_ok
                             && !inst.provenance.has_any_obligations()
                             && (inst.provenance.edges.is_empty() || can_transfer_edges_to_term));
-                    if !bitset_any_in_range(&cur, bit_lo, bit_hi)
+                    if !bitset_any_in_range(&current_bits, bit_lo, bit_hi)
                         && prov_ok
                         && inst.implicit_defs.is_empty()
                         && !is_protected(inst.id)
                         && !obligation_mem_insts.contains(inst.id.0)
                         && !has_protected_foreign_op(inst, &protected_foreign_ops)
                     {
-                        removed[idx] = true;
+                        removed[inst_index] = true;
                         continue;
                     }
                 }
             }
-            apply_inst_backward_bits(inst, &mut cur, None);
+            apply_inst_backward_bits(inst, &mut current_bits, None);
         }
 
-        if removed.iter().any(|&r| r) {
+        if removed.iter().any(|&is_removed| is_removed) {
             any_removed = true;
             let mut transferred_provs: Vec<SelectedInstructionProvenance> = Vec::new();
             let mut keep = Vec::with_capacity(insts.len());
-            for (idx, inst) in std::mem::take(insts).into_iter().enumerate() {
-                if removed[idx] {
+            for (inst_index, inst) in std::mem::take(insts).into_iter().enumerate() {
+                if removed[inst_index] {
                     if !is_pure_provenance(&inst.provenance) {
                         transferred_provs.push(inst.provenance);
                     }
@@ -782,9 +794,9 @@ fn intervals_cover_range(intervals: &[(usize, usize)], start: usize, end: usize)
         let mut covered = start;
         loop {
             let mut next_covered = covered;
-            for &(lo, hi) in intervals {
-                if lo <= next_covered && hi > next_covered {
-                    next_covered = hi;
+            for &(lower, upper) in intervals {
+                if lower <= next_covered && upper > next_covered {
+                    next_covered = upper;
                     if next_covered >= end {
                         return true;
                     }
@@ -798,11 +810,11 @@ fn intervals_cover_range(intervals: &[(usize, usize)], start: usize, end: usize)
     }
     let mut clipped: Vec<(usize, usize)> = intervals
         .iter()
-        .filter_map(|&(lo, hi)| {
-            if hi <= start || lo >= end {
+        .filter_map(|&(lower, upper)| {
+            if upper <= start || lower >= end {
                 None
             } else {
-                Some((lo.max(start), hi.min(end)))
+                Some((lower.max(start), upper.min(end)))
             }
         })
         .collect();
@@ -813,11 +825,11 @@ fn intervals_cover_range(intervals: &[(usize, usize)], start: usize, end: usize)
         clipped.sort_unstable();
     }
     let mut covered = start;
-    for (lo, hi) in clipped {
-        if lo > covered {
+    for (lower, upper) in clipped {
+        if lower > covered {
             return false;
         }
-        covered = covered.max(hi);
+        covered = covered.max(upper);
         if covered >= end {
             return true;
         }
@@ -842,13 +854,13 @@ pub(in crate::selected_rewrites::vector_promotion) fn eliminate_entry_block_dead
     if slot_sizes.is_empty() {
         return false;
     }
-    let slot_ptr = |v: VirtualRegisterId| frame_slot_ptr.get(v.0).copied();
-    let const_len = |v: VirtualRegisterId| const_u64.get(v.0).copied();
+    let slot_ptr = |register: VirtualRegisterId| frame_slot_ptr.get(register.0).copied();
+    let const_len = |register: VirtualRegisterId| const_u64.get(register.0).copied();
     let is_protected = |id: SelectedInstructionId| protected_origin_insts.contains(id.0);
     let Some(entry_idx) = function
         .blocks
         .iter()
-        .position(|b| b.id == function.entry_block)
+        .position(|block| block.id == function.entry_block)
     else {
         return false;
     };
@@ -858,7 +870,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn eliminate_entry_block_dead
         || function
             .boundary_settlements
             .iter()
-            .any(|s| s.block == entry_id)
+            .any(|settlement| settlement.block == entry_id)
     {
         return false;
     }
@@ -868,7 +880,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn eliminate_entry_block_dead
     // not even contain at least two candidate writes to such slots, skip all
     // whole-function scans and `memory_accesses` indexing.
     let local_slot_of = |slot: FrameStorageSlotId| match slot {
-        FrameStorageSlotId::Local(s) => Some(s),
+        FrameStorageSlotId::Local(slot) => Some(slot),
         FrameStorageSlotId::ActivationBase
         | FrameStorageSlotId::Incoming { .. }
         | FrameStorageSlotId::Outgoing(_) => None,
@@ -881,24 +893,24 @@ pub(in crate::selected_rewrites::vector_promotion) fn eliminate_entry_block_dead
             slot_ptr(inst.operands[0].virtual_register).and_then(|(slot, _)| local_slot_of(slot))
         } else if inst.kind == SelectedInstructionKind::CopyBytes && inst.operands.len() == 5 {
             slot_ptr(inst.operands[1].virtual_register).and_then(|(slot, _)| local_slot_of(slot))
-        } else if let Some((FrameStorageSlotId::Local(s), true, _, _)) =
+        } else if let Some((FrameStorageSlotId::Local(slot), true, _, _)) =
             direct_frame_access(&inst.kind)
         {
-            Some(s)
+            Some(slot)
         } else if pointer_access(&inst.kind).is_some_and(|(writes, _, _)| writes) {
             inst.operands
                 .first()
-                .and_then(|o| slot_ptr(o.virtual_register))
+                .and_then(|operand| slot_ptr(operand.virtual_register))
                 .and_then(|(slot, _)| local_slot_of(slot))
         } else {
             None
         };
-        if let Some(s) = local_slot
+        if let Some(slot) = local_slot
             && matches!(
-                s,
+                slot,
                 LocalStorageSlotId::Structural { .. } | LocalStorageSlotId::Inlined { .. }
             )
-            && slot_sizes.get(&s).copied().unwrap_or(0) > 0
+            && slot_sizes.get(&slot).copied().unwrap_or(0) > 0
         {
             entry_candidate_writes += 1;
             if entry_candidate_writes >= 2 {
@@ -909,10 +921,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn eliminate_entry_block_dead
     if entry_candidate_writes < 2 {
         return false;
     }
-    let entry_has_preds = function.blocks.iter().any(|b| {
-        terminator_successors(&b.terminator)
+    let entry_has_preds = function.blocks.iter().any(|block| {
+        terminator_successors(&block.terminator)
             .into_iter()
-            .any(|e| e.block == entry_id)
+            .any(|edge| edge.block == entry_id)
     });
     if entry_has_preds {
         return false;
@@ -934,9 +946,9 @@ pub(in crate::selected_rewrites::vector_promotion) fn eliminate_entry_block_dead
     }
     for vreg in &function.virtual_registers {
         if let VirtualRegisterOrigin::SpillAddress { register, .. } = vreg.origin {
-            for r in [register, vreg.id] {
-                if let Some((FrameStorageSlotId::Local(s), _)) = slot_ptr(r) {
-                    forbidden_slots.insert(s);
+            for register in [register, vreg.id] {
+                if let Some((FrameStorageSlotId::Local(slot), _)) = slot_ptr(register) {
+                    forbidden_slots.insert(slot);
                 }
             }
         }
@@ -945,26 +957,26 @@ pub(in crate::selected_rewrites::vector_promotion) fn eliminate_entry_block_dead
     for block in &function.blocks {
         for inst in &block.instructions {
             if let SelectedInstructionKind::FrameAddress {
-                slot: FrameStorageSlotId::Local(s),
+                slot: FrameStorageSlotId::Local(slot),
                 ..
             } = inst.kind
                 && (inst.operands.len() != 1
                     || is_multi_def(inst.operands[0].virtual_register)
                     || slot_ptr(inst.operands[0].virtual_register).is_none())
             {
-                forbidden_slots.insert(s);
+                forbidden_slots.insert(slot);
             }
         }
     }
 
     let entry_block = &function.blocks[entry_idx];
     let inst_count = entry_block.instructions.len();
-    let is_candidate_slot = |s: LocalStorageSlotId| -> bool {
+    let is_candidate_slot = |slot: LocalStorageSlotId| -> bool {
         matches!(
-            s,
+            slot,
             LocalStorageSlotId::Structural { .. } | LocalStorageSlotId::Inlined { .. }
-        ) && !forbidden_slots.contains(&s)
-            && slot_sizes.get(&s).copied().unwrap_or(0) > 0
+        ) && !forbidden_slots.contains(&slot)
+            && slot_sizes.get(&slot).copied().unwrap_or(0) > 0
     };
 
     let mut entry_inst_ids = StampSet::new();
@@ -1006,23 +1018,23 @@ pub(in crate::selected_rewrites::vector_promotion) fn eliminate_entry_block_dead
                 ..
             }
         );
-        if let Some((FrameStorageSlotId::Local(s), _, byte_offset, width)) =
+        if let Some((FrameStorageSlotId::Local(slot), _, byte_offset, width)) =
             direct_frame_access(&inst.kind)
         {
-            let in_bounds = slot_sizes.get(&s).copied().is_some_and(|sz| {
+            let in_bounds = slot_sizes.get(&slot).copied().is_some_and(|slot_size| {
                 (byte_offset as usize)
                     .checked_add(width)
-                    .is_some_and(|end| end <= sz)
+                    .is_some_and(|end| end <= slot_size)
             });
             if in_bounds {
                 is_recognized_entry_access = true;
             } else {
-                first_escape.entry(s).or_insert(i_pos);
+                first_escape.entry(slot).or_insert(i_pos);
             }
-        } else if let Some(s) = inst.kind.local_slot()
+        } else if let Some(slot) = inst.kind.local_slot()
             && !matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. })
         {
-            first_escape.entry(s).or_insert(i_pos);
+            first_escape.entry(slot).or_insert(i_pos);
         }
         let is_tracked_addr_copy = matches!(
             inst.kind,
@@ -1050,58 +1062,65 @@ pub(in crate::selected_rewrites::vector_promotion) fn eliminate_entry_block_dead
             && inst.operands[0].access == RegisterOperandAccess::Use
             && inst.operands[1].access == RegisterOperandAccess::Use
             && inst.operands[2].access == RegisterOperandAccess::Def
-            && !inst.operands.iter().any(|op| op.early_clobber)
+            && !inst.operands.iter().any(|operand| operand.early_clobber)
             && inst.implicit_defs.is_empty()
             && inst.implicit_uses.is_empty()
-            && slot_ptr(inst.operands[0].virtual_register).is_some_and(|(slot, off)| {
-                let FrameStorageSlotId::Local(s) = slot else {
+            && slot_ptr(inst.operands[0].virtual_register).is_some_and(|(slot, slot_offset)| {
+                let FrameStorageSlotId::Local(local_slot) = slot else {
                     return false;
                 };
                 const_len(inst.operands[1].virtual_register).is_some_and(|len| {
                     len > 0
-                        && (off as usize)
-                            .checked_add(len)
-                            .is_some_and(|end| end <= slot_sizes.get(&s).copied().unwrap_or(0))
+                        && (slot_offset as usize).checked_add(len).is_some_and(|end| {
+                            end <= slot_sizes.get(&local_slot).copied().unwrap_or(0)
+                        })
                 })
             });
-        let is_safe_ptr_access = pointer_access(&inst.kind).is_some_and(|(writes, off, width)| {
-            let expected_op1 = if writes {
-                RegisterOperandAccess::Use
-            } else {
-                RegisterOperandAccess::Def
-            };
-            inst.operands.len() == 2
-                && inst.operands[0].access == RegisterOperandAccess::Use
-                && inst.operands[1].access == expected_op1
-                && inst.operands[0].fixed_view.is_none()
-                && inst.operands[0].tied_to.is_none()
-                && !inst.operands[0].early_clobber
-                && !inst.operands[1].early_clobber
-                && inst.clobbers.is_empty()
-                && inst.implicit_defs.is_empty()
-                && slot_ptr(inst.operands[0].virtual_register).is_some_and(|(slot, base_off)| {
-                    let FrameStorageSlotId::Local(s) = slot else {
-                        return false;
-                    };
-                    (base_off as usize)
-                        .checked_add(off as usize)
-                        .and_then(|start| start.checked_add(width))
-                        .is_some_and(|end| end <= slot_sizes.get(&s).copied().unwrap_or(0))
-                })
-        });
+        let is_safe_ptr_access =
+            pointer_access(&inst.kind).is_some_and(|(writes, access_offset, width)| {
+                let expected_op1 = if writes {
+                    RegisterOperandAccess::Use
+                } else {
+                    RegisterOperandAccess::Def
+                };
+                inst.operands.len() == 2
+                    && inst.operands[0].access == RegisterOperandAccess::Use
+                    && inst.operands[1].access == expected_op1
+                    && inst.operands[0].fixed_view.is_none()
+                    && inst.operands[0].tied_to.is_none()
+                    && !inst.operands[0].early_clobber
+                    && !inst.operands[1].early_clobber
+                    && inst.clobbers.is_empty()
+                    && inst.implicit_defs.is_empty()
+                    && slot_ptr(inst.operands[0].virtual_register).is_some_and(
+                        |(slot, base_off)| {
+                            let FrameStorageSlotId::Local(local_slot) = slot else {
+                                return false;
+                            };
+                            (base_off as usize)
+                                .checked_add(access_offset as usize)
+                                .and_then(|start| start.checked_add(width))
+                                .is_some_and(|end| {
+                                    end <= slot_sizes.get(&local_slot).copied().unwrap_or(0)
+                                })
+                        },
+                    )
+            });
         if is_safe_copy_bytes || is_safe_zero_bytes || is_safe_ptr_access {
             is_recognized_entry_access = true;
         }
         if !is_recognized_entry_access && let Some(slots) = entry_local_access_slots.get(&inst.id) {
-            for &s in slots {
-                first_escape.entry(s).or_insert(i_pos);
+            for &local_slot in slots {
+                first_escape.entry(local_slot).or_insert(i_pos);
             }
         }
-        for (op_pos, op) in inst.operands.iter().enumerate() {
-            if matches!(op.access, RegisterOperandAccess::Def) {
+        for (op_pos, operand) in inst.operands.iter().enumerate() {
+            if matches!(operand.access, RegisterOperandAccess::Def) {
                 continue;
             }
-            let Some((FrameStorageSlotId::Local(s), _)) = slot_ptr(op.virtual_register) else {
+            let Some((FrameStorageSlotId::Local(local_slot), _)) =
+                slot_ptr(operand.virtual_register)
+            else {
                 continue;
             };
             let safe_pos = if is_tracked_addr_copy {
@@ -1112,7 +1131,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn eliminate_entry_block_dead
                 (is_safe_zero_bytes || is_safe_ptr_access) && op_pos == 0
             };
             if !safe_pos {
-                first_escape.entry(s).or_insert(i_pos);
+                first_escape.entry(local_slot).or_insert(i_pos);
             }
         }
     }
@@ -1121,9 +1140,14 @@ pub(in crate::selected_rewrites::vector_promotion) fn eliminate_entry_block_dead
         entry_block.terminator,
         SelectedTerminator::OperationInvokeNoNormal { .. }
             | SelectedTerminator::OperationTrap { .. }
-    ) && !terminator_successors(&entry_block.terminator)
-        .iter()
-        .any(|s| matches!(s.role, SelectedSuccessorRole::OperationContinuation { .. }));
+    ) && !terminator_successors(&entry_block.terminator).iter().any(
+        |successor| {
+            matches!(
+                successor.role,
+                SelectedSuccessorRole::OperationContinuation { .. }
+            )
+        },
+    );
     let host_pos = if can_transfer_to_term {
         None
     } else {
@@ -1187,20 +1211,22 @@ pub(in crate::selected_rewrites::vector_promotion) fn eliminate_entry_block_dead
         }
 
         // Direct frame access (read or write).
-        if let Some((FrameStorageSlotId::Local(s), writes, byte_offset, width)) =
+        if let Some((FrameStorageSlotId::Local(slot), writes, byte_offset, width)) =
             direct_frame_access(&inst.kind)
         {
-            if is_candidate_slot(s) && i_pos < first_escape.get(&s).copied().unwrap_or(inst_count) {
+            if is_candidate_slot(slot)
+                && i_pos < first_escape.get(&slot).copied().unwrap_or(inst_count)
+            {
                 let start = byte_offset as usize;
                 let end = start.saturating_add(width);
-                if end <= slot_sizes[&s] {
+                if end <= slot_sizes[&slot] {
                     if !writes {
-                        if let Some(ranges) = overwritten.get_mut(&s) {
+                        if let Some(ranges) = overwritten.get_mut(&slot) {
                             ranges.retain(|&(w_s, w_e)| !(w_s < end && start < w_e));
                         }
                     } else {
                         let covered = overwritten
-                            .get(&s)
+                            .get(&slot)
                             .is_some_and(|ranges| intervals_cover_range(ranges, start, end));
                         let work_ok = inst.provenance.work.is_empty()
                             || (can_transfer_work
@@ -1227,10 +1253,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn eliminate_entry_block_dead
                             removed[i_pos] = true;
                             continue;
                         }
-                        overwritten.entry(s).or_default().push((start, end));
+                        overwritten.entry(slot).or_default().push((start, end));
                     }
                 } else {
-                    overwritten.remove(&s);
+                    overwritten.remove(&slot);
                 }
             }
             continue;
@@ -1238,23 +1264,23 @@ pub(in crate::selected_rewrites::vector_promotion) fn eliminate_entry_block_dead
 
         // Pointer-based load/store access.
         if let Some((writes, byte_offset, width)) = pointer_access(&inst.kind) {
-            if let Some((FrameStorageSlotId::Local(s), off)) = inst
+            if let Some((FrameStorageSlotId::Local(slot), slot_offset)) = inst
                 .operands
                 .first()
-                .and_then(|o| slot_ptr(o.virtual_register))
-                && is_candidate_slot(s)
-                && i_pos < first_escape.get(&s).copied().unwrap_or(inst_count)
+                .and_then(|operand| slot_ptr(operand.virtual_register))
+                && is_candidate_slot(slot)
+                && i_pos < first_escape.get(&slot).copied().unwrap_or(inst_count)
             {
-                let start = (off as usize).saturating_add(byte_offset as usize);
+                let start = (slot_offset as usize).saturating_add(byte_offset as usize);
                 let end = start.saturating_add(width);
-                if end <= slot_sizes[&s] {
+                if end <= slot_sizes[&slot] {
                     if !writes {
-                        if let Some(ranges) = overwritten.get_mut(&s) {
+                        if let Some(ranges) = overwritten.get_mut(&slot) {
                             ranges.retain(|&(w_s, w_e)| !(w_s < end && start < w_e));
                         }
                     } else {
                         let covered = overwritten
-                            .get(&s)
+                            .get(&slot)
                             .is_some_and(|ranges| intervals_cover_range(ranges, start, end));
                         let work_ok = inst.provenance.work.is_empty()
                             || (can_transfer_work
@@ -1281,10 +1307,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn eliminate_entry_block_dead
                             removed[i_pos] = true;
                             continue;
                         }
-                        overwritten.entry(s).or_default().push((start, end));
+                        overwritten.entry(slot).or_default().push((start, end));
                     }
                 } else {
-                    overwritten.remove(&s);
+                    overwritten.remove(&slot);
                 }
             }
             continue;
@@ -1292,19 +1318,19 @@ pub(in crate::selected_rewrites::vector_promotion) fn eliminate_entry_block_dead
 
         // Constant-size `ZeroBytes`.
         if inst.kind == SelectedInstructionKind::ZeroBytes && inst.operands.len() == 3 {
-            if let Some((FrameStorageSlotId::Local(s), off)) =
+            if let Some((FrameStorageSlotId::Local(slot), slot_offset)) =
                 slot_ptr(inst.operands[0].virtual_register)
-                && is_candidate_slot(s)
-                && i_pos < first_escape.get(&s).copied().unwrap_or(inst_count)
+                && is_candidate_slot(slot)
+                && i_pos < first_escape.get(&slot).copied().unwrap_or(inst_count)
             {
                 if let Some(len) = const_len(inst.operands[1].virtual_register)
                     && len > 0
-                    && let Some(end) = (off as usize).checked_add(len)
-                    && end <= slot_sizes[&s]
+                    && let Some(end) = (slot_offset as usize).checked_add(len)
+                    && end <= slot_sizes[&slot]
                 {
-                    let start = off as usize;
+                    let start = slot_offset as usize;
                     let covered = overwritten
-                        .get(&s)
+                        .get(&slot)
                         .is_some_and(|ranges| intervals_cover_range(ranges, start, end));
                     let work_ok = inst.provenance.work.is_empty()
                         || (can_transfer_work
@@ -1331,9 +1357,9 @@ pub(in crate::selected_rewrites::vector_promotion) fn eliminate_entry_block_dead
                         removed[i_pos] = true;
                         continue;
                     }
-                    overwritten.entry(s).or_default().push((start, end));
+                    overwritten.entry(slot).or_default().push((start, end));
                 } else {
-                    overwritten.remove(&s);
+                    overwritten.remove(&slot);
                 }
             }
             continue;
@@ -1351,25 +1377,26 @@ pub(in crate::selected_rewrites::vector_promotion) fn eliminate_entry_block_dead
         if !is_tracked_addr_copy
             && !matches!(inst.kind, SelectedInstructionKind::FrameAddress { .. })
         {
-            for op in &inst.operands {
-                if !matches!(op.access, RegisterOperandAccess::Def)
-                    && let Some((FrameStorageSlotId::Local(s), _)) = slot_ptr(op.virtual_register)
+            for operand in &inst.operands {
+                if !matches!(operand.access, RegisterOperandAccess::Def)
+                    && let Some((FrameStorageSlotId::Local(slot), _)) =
+                        slot_ptr(operand.virtual_register)
                 {
-                    overwritten.remove(&s);
+                    overwritten.remove(&slot);
                 }
             }
         }
     }
 
-    if !removed.iter().any(|&r| r) {
+    if !removed.iter().any(|&is_removed| is_removed) {
         return false;
     }
 
     let insts = &mut function.blocks[entry_idx].instructions;
     let mut transferred_provs: Vec<SelectedInstructionProvenance> = Vec::new();
     let mut keep = Vec::with_capacity(insts.len());
-    for (idx, inst) in std::mem::take(insts).into_iter().enumerate() {
-        if removed[idx] {
+    for (inst_index, inst) in std::mem::take(insts).into_iter().enumerate() {
+        if removed[inst_index] {
             if !is_pure_provenance(&inst.provenance) {
                 transferred_provs.push(inst.provenance);
             }

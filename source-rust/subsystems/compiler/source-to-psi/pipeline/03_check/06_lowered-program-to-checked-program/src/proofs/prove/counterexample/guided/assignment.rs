@@ -89,9 +89,10 @@ impl Prover<'_> {
             {
                 let range = effective_intervals.get(id).and_then(Option::as_ref);
                 let fits = |lit: &ScalarTerm| {
-                    !range.is_some_and(|r| {
-                        !lit.integer_value()
-                            .is_some_and(|(_, v)| r.contains_integer(v))
+                    !range.is_some_and(|interval| {
+                        !lit.integer_value().is_some_and(|(_, integer_value)| {
+                            interval.contains_integer(integer_value)
+                        })
                     })
                 };
                 let chosen = bits
@@ -99,12 +100,16 @@ impl Prover<'_> {
                     .filter(fits)
                     .or_else(|| bits.synthesize(!upper).filter(fits))
                     .or_else(|| {
-                        range.and_then(|r| {
-                            r.pick(upper)
+                        range.and_then(|interval| {
+                            interval
+                                .pick(upper)
                                 .filter(|lit| bits.matches_scalar(lit))
-                                .or_else(|| r.pick(!upper).filter(|lit| bits.matches_scalar(lit)))
                                 .or_else(|| {
-                                    r.pick_staggered(1, upper)
+                                    interval.pick(!upper).filter(|lit| bits.matches_scalar(lit))
+                                })
+                                .or_else(|| {
+                                    interval
+                                        .pick_staggered(1, upper)
                                         .filter(|lit| bits.matches_scalar(lit))
                                 })
                         })
@@ -116,31 +121,31 @@ impl Prover<'_> {
             }
         }
         // Apply two-variable boolean disequality hints (`a != b`).
-        for &(a, b) in &hints.distinct_booleans {
-            if !self.is_assignable_structural_read_target(a)
-                || !self.is_assignable_structural_read_target(b)
+        for &(first, second) in &hints.distinct_booleans {
+            if !self.is_assignable_structural_read_target(first)
+                || !self.is_assignable_structural_read_target(second)
             {
                 continue;
             }
-            let a_val = values.get(a).and_then(Option::as_ref).cloned();
-            let b_val = values.get(b).and_then(Option::as_ref).cloned();
+            let a_val = values.get(first).and_then(Option::as_ref).cloned();
+            let b_val = values.get(second).and_then(Option::as_ref).cloned();
             match (a_val, b_val) {
                 (None, None) => {
-                    if let Some(slot) = values.get_mut(a) {
+                    if let Some(slot) = values.get_mut(first) {
                         *slot = Some(ScalarTerm::Boolean(upper));
                     }
-                    if let Some(slot) = values.get_mut(b) {
+                    if let Some(slot) = values.get_mut(second) {
                         *slot = Some(ScalarTerm::Boolean(!upper));
                     }
                 }
-                (Some(ScalarTerm::Boolean(v)), None) => {
-                    if let Some(slot) = values.get_mut(b) {
-                        *slot = Some(ScalarTerm::Boolean(!v));
+                (Some(ScalarTerm::Boolean(flag)), None) => {
+                    if let Some(slot) = values.get_mut(second) {
+                        *slot = Some(ScalarTerm::Boolean(!flag));
                     }
                 }
-                (None, Some(ScalarTerm::Boolean(v))) => {
-                    if let Some(slot) = values.get_mut(a) {
-                        *slot = Some(ScalarTerm::Boolean(!v));
+                (None, Some(ScalarTerm::Boolean(flag))) => {
+                    if let Some(slot) = values.get_mut(first) {
+                        *slot = Some(ScalarTerm::Boolean(!flag));
                     }
                 }
                 _ => {}
@@ -149,21 +154,24 @@ impl Prover<'_> {
         // Apply two-variable disequality hints (`a != b`) by giving distinct values.
         // Pairs already ordered in `var_orders` were upgraded to strict edges in
         // `relax_var_orders`, so let `effective_intervals` place them in order.
-        for &(a, b, integer) in &hints.distinct_pairs {
-            if !self.is_assignable_structural_read_target(a)
-                || !self.is_assignable_structural_read_target(b)
+        for &(first, second, integer) in &hints.distinct_pairs {
+            if !self.is_assignable_structural_read_target(first)
+                || !self.is_assignable_structural_read_target(second)
             {
                 continue;
             }
             if hints
                 .var_orders
                 .iter()
-                .any(|&(l, r, _, _)| (l == a && r == b) || (l == b && r == a))
+                .any(|&(order_left, order_right, _, _)| {
+                    (order_left == first && order_right == second)
+                        || (order_left == second && order_right == first)
+                })
             {
                 continue;
             }
-            let a_val = values.get(a).and_then(Option::as_ref).cloned();
-            let b_val = values.get(b).and_then(Option::as_ref).cloned();
+            let a_val = values.get(first).and_then(Option::as_ref).cloned();
+            let b_val = values.get(second).and_then(Option::as_ref).cloned();
             match (a_val, b_val) {
                 (None, None) => {
                     let (first_raw, second_raw) = if upper {
@@ -175,10 +183,10 @@ impl Prover<'_> {
                         scalar_from_raw(integer, first_raw),
                         scalar_from_raw(integer, second_raw),
                     ) {
-                        if let Some(slot) = values.get_mut(a) {
+                        if let Some(slot) = values.get_mut(first) {
                             *slot = Some(la);
                         }
-                        if let Some(slot) = values.get_mut(b) {
+                        if let Some(slot) = values.get_mut(second) {
                             *slot = Some(lb);
                         }
                     }
@@ -186,7 +194,7 @@ impl Prover<'_> {
                 (Some(existing), None) => {
                     if let Some((_, raw)) = self.resolve_const_u128(&existing, &values, 2)
                         && let Some(other) = scalar_from_raw(integer, raw.wrapping_add(1))
-                        && let Some(slot) = values.get_mut(b)
+                        && let Some(slot) = values.get_mut(second)
                     {
                         *slot = Some(other);
                     }
@@ -194,7 +202,7 @@ impl Prover<'_> {
                 (None, Some(existing)) => {
                     if let Some((_, raw)) = self.resolve_const_u128(&existing, &values, 2)
                         && let Some(other) = scalar_from_raw(integer, raw.wrapping_add(1))
-                        && let Some(slot) = values.get_mut(a)
+                        && let Some(slot) = values.get_mut(first)
                     {
                         *slot = Some(other);
                     }
@@ -257,7 +265,9 @@ impl Prover<'_> {
                     && hints
                         .var_orders
                         .iter()
-                        .any(|&(l, r, _, _)| l == id || r == id);
+                        .any(|&(order_left, order_right, _, _)| {
+                            order_left == id || order_right == id
+                        });
                 let picked = if stagger && !ordered {
                     let offset = stagger_offset;
                     stagger_offset = stagger_offset.saturating_add(1);
@@ -286,19 +296,23 @@ impl Prover<'_> {
         if !hints.equal_pairs.is_empty() {
             for _ in 0..4 {
                 let mut eq_changed = false;
-                for &(a, b) in &hints.equal_pairs {
-                    let av = values.get(a).and_then(Option::as_ref).cloned();
-                    let bv = values.get(b).and_then(Option::as_ref).cloned();
+                for &(first, second) in &hints.equal_pairs {
+                    let av = values.get(first).and_then(Option::as_ref).cloned();
+                    let bv = values.get(second).and_then(Option::as_ref).cloned();
                     match (av, bv) {
-                        (Some(v), None) if self.is_assignable_structural_read_target(b) => {
-                            if let Some(slot) = values.get_mut(b) {
-                                *slot = Some(v);
+                        (Some(assigned), None)
+                            if self.is_assignable_structural_read_target(second) =>
+                        {
+                            if let Some(slot) = values.get_mut(second) {
+                                *slot = Some(assigned);
                                 eq_changed = true;
                             }
                         }
-                        (None, Some(v)) if self.is_assignable_structural_read_target(a) => {
-                            if let Some(slot) = values.get_mut(a) {
-                                *slot = Some(v);
+                        (None, Some(assigned))
+                            if self.is_assignable_structural_read_target(first) =>
+                        {
+                            if let Some(slot) = values.get_mut(first) {
+                                *slot = Some(assigned);
                                 eq_changed = true;
                             }
                         }
@@ -406,8 +420,14 @@ impl Prover<'_> {
             rows: &values,
             fallback: &extremal,
         };
-        let eval = |p: &Proposition| -> Option<bool> {
-            eval_prop_fast(p, &lookup, &read_values, Some(upper), has_structural_reads)
+        let eval = |proposition: &Proposition| -> Option<bool> {
+            eval_prop_fast(
+                proposition,
+                &lookup,
+                &read_values,
+                Some(upper),
+                has_structural_reads,
+            )
         };
         if eval(goal) != Some(false) {
             return Err(GuidedFail::Goal);
@@ -426,8 +446,12 @@ impl Prover<'_> {
             values
                 .get(id)?
                 .as_ref()
-                .and_then(|t| t.integer_value().map(|(_, n)| n))
-                .or_else(|| extremal(id)?.integer_value().map(|(_, n)| n))
+                .and_then(|term| term.integer_value().map(|(_, integer_value)| integer_value))
+                .or_else(|| {
+                    extremal(id)?
+                        .integer_value()
+                        .map(|(_, integer_value)| integer_value)
+                })
         }))
     }
 
@@ -445,7 +469,7 @@ impl Prover<'_> {
     ) -> bool {
         let mut changed = false;
         let mut undo_vals: Vec<ValueId> = Vec::new();
-        let eval_now = |p: &Proposition,
+        let eval_now = |proposition: &Proposition,
                         vals: &ValueRows<Option<ScalarTerm>>,
                         reads: &[(StructuralReadKey, ScalarTerm)]|
          -> Option<bool> {
@@ -459,7 +483,7 @@ impl Prover<'_> {
                     }
                 },
             };
-            eval_prop_fast(p, &lookup, reads, None, has_structural_reads)
+            eval_prop_fast(proposition, &lookup, reads, None, has_structural_reads)
         };
         for assumption in self.assumptions.iter().chain(self.axioms) {
             for_each_conjunctive_disjunction(assumption, 6, &mut |_disj, arms| {
@@ -640,11 +664,11 @@ impl Prover<'_> {
             }
             Proposition::Disjunction(parts) => {
                 let eval_part =
-                    |p: &Proposition,
+                    |proposition: &Proposition,
                      vals: &ValueRows<Option<ScalarTerm>>,
                      reads: &[(StructuralReadKey, ScalarTerm)]| {
                         let lv = |id: ValueId| lookup(id, vals);
-                        eval_prop_fast(p, &lv, reads, None, has_structural_reads)
+                        eval_prop_fast(proposition, &lv, reads, None, has_structural_reads)
                     };
                 if eval_part(prop, values, read_values) == Some(true) {
                     return Ok(false);
@@ -689,7 +713,8 @@ impl Prover<'_> {
                         path,
                         scalar_type,
                     } = read_side
-                        && let Some(resolved_path) = resolve_read_path(path, &|v| lookup(v, values))
+                        && let Some(resolved_path) =
+                            resolve_read_path(path, &|value_id| lookup(value_id, values))
                     {
                         let existing_read =
                             find_read_value(read_values, *root, &resolved_path, *scalar_type);
@@ -741,7 +766,8 @@ impl Prover<'_> {
                                 }
                                 _ => {}
                             }
-                        } else if let Some(lit) = eval_scalar_fast(val_side, &|v| lookup(v, values))
+                        } else if let Some(lit) =
+                            eval_scalar_fast(val_side, &|value_id| lookup(value_id, values))
                             && lit.scalar_type() == *scalar_type
                         {
                             if let Some(read_lit) = existing_read {
@@ -818,7 +844,7 @@ impl Prover<'_> {
                         | ScalarTerm::ByteSequencePredicate { .. }
                         | ScalarTerm::WideInteger { .. }
                         | ScalarTerm::IeeeFloatBits { .. } => {
-                            eval_scalar_fast(rhs, &|v| lookup(v, values))
+                            eval_scalar_fast(rhs, &|value_id| lookup(value_id, values))
                         }
                     };
                     if let Some(calculated) = calculated {
@@ -1006,11 +1032,11 @@ impl Prover<'_> {
         if *scalar_type != ScalarType::Integer(integer) {
             return None;
         }
-        let resolved_path = resolve_read_path(path, &|v| lookup(v, values))?;
+        let resolved_path = resolve_read_path(path, &|value_id| lookup(value_id, values))?;
         if find_read_value(read_values, *root, &resolved_path, *scalar_type).is_some() {
             return None;
         }
-        let lit = eval_scalar_fast(other_side, &|v| lookup(v, values))?;
+        let lit = eval_scalar_fast(other_side, &|value_id| lookup(value_id, values))?;
         let (lit_ty, lit_val) = lit.integer_value()?;
         if lit_ty != integer {
             return None;
@@ -1020,10 +1046,14 @@ impl Prover<'_> {
                 lit_val
             }
             ReadRelation::NotEqual => step(lit_val, true)
-                .filter(|v| integer.admits(*v))
-                .or_else(|| step(lit_val, false).filter(|v| integer.admits(*v)))?,
-            ReadRelation::LessThan => step(lit_val, false).filter(|v| integer.admits(*v))?,
-            ReadRelation::GreaterThan => step(lit_val, true).filter(|v| integer.admits(*v))?,
+                .filter(|candidate| integer.admits(*candidate))
+                .or_else(|| step(lit_val, false).filter(|candidate| integer.admits(*candidate)))?,
+            ReadRelation::LessThan => {
+                step(lit_val, false).filter(|candidate| integer.admits(*candidate))?
+            }
+            ReadRelation::GreaterThan => {
+                step(lit_val, true).filter(|candidate| integer.admits(*candidate))?
+            }
         };
         let chosen = ScalarTerm::integer(integer, chosen_val).ok()?;
         read_values.push((

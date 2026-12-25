@@ -119,7 +119,7 @@ impl MathematicalJudgmentReceipt {
         context_depth: usize,
         arena_slots: usize,
     ) -> Self {
-        let sat = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        let sat = |count: usize| u32::try_from(count).unwrap_or(u32::MAX);
         MathematicalJudgmentReceipt {
             declarations: sat(declarations),
             assumption_closure: sat(assumption_closure),
@@ -751,23 +751,24 @@ fn required_integer_theory_tier(
         use mathematical_kernel::arithmetic::IntegerTheoryTier;
         while let Some(prop) = prop_work.pop() {
             match prop {
-                Proposition::LessThan(l, r) | Proposition::LessOrEqual(l, r) => {
+                Proposition::LessThan(left_operand, right_operand)
+                | Proposition::LessOrEqual(left_operand, right_operand) => {
                     needs.need(IntegerTheoryTier::Core);
-                    scalar_work.push(l);
-                    scalar_work.push(r);
+                    scalar_work.push(left_operand);
+                    scalar_work.push(right_operand);
                     scan_scalars(scalar_work, needs);
                 }
-                Proposition::Equal(l, r) => {
-                    scalar_work.push(l);
-                    scalar_work.push(r);
+                Proposition::Equal(left_operand, right_operand) => {
+                    scalar_work.push(left_operand);
+                    scalar_work.push(right_operand);
                     scan_scalars(scalar_work, needs);
                 }
-                Proposition::IntegerMathEqual(l, r)
-                | Proposition::IntegerMathLessThan(l, r)
-                | Proposition::IntegerMathLessOrEqual(l, r) => {
+                Proposition::IntegerMathEqual(left_operand, right_operand)
+                | Proposition::IntegerMathLessThan(left_operand, right_operand)
+                | Proposition::IntegerMathLessOrEqual(left_operand, right_operand) => {
                     needs.need(IntegerTheoryTier::Core);
-                    math_work.push(l);
-                    math_work.push(r);
+                    math_work.push(left_operand);
+                    math_work.push(right_operand);
                     scan_math(math_work, scalar_work, needs);
                 }
                 Proposition::ScalarIeeeFloatComparison { left, right, .. } => {
@@ -828,11 +829,12 @@ fn required_integer_theory_tier(
                         let FloatMeaningClauseValue::Application { contract, .. } = row else {
                             continue;
                         };
-                        let Some(op) = FloatSemanticOperation::for_contract_identity(contract)
+                        let Some(operation) =
+                            FloatSemanticOperation::for_contract_identity(contract)
                         else {
                             continue;
                         };
-                        match op.name {
+                        match operation.name {
                             FloatSemanticName::Fixed(
                                 "divide"
                                 | "divide_toward_zero"
@@ -1257,12 +1259,12 @@ pub(crate) mod test_utilities;
 impl BoundedDenotation {
     fn denotation_forged_falsehood(&mut self) -> TermHandle {
         let two = self.arena.insert(Term::Two);
-        let z = self.arena.insert(Term::TwoZero);
-        let o = self.arena.insert(Term::TwoOne);
+        let zero_bit = self.arena.insert(Term::TwoZero);
+        let one_bit = self.arena.insert(Term::TwoOne);
         self.arena.insert(Term::Id {
             ty: two,
-            left: z,
-            right: o,
+            left: zero_bit,
+            right: one_bit,
         })
     }
 }
@@ -1279,11 +1281,12 @@ mod tier_tests {
     #[test]
     fn required_tier_separates_div_bitwise_and_combined_div_bitwise() {
         let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
-        let x = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(u32_ty));
+        let value_term = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(u32_ty));
         let mask = ScalarTerm::integer(u32_ty, IntegerValue::Unsigned(0xff)).unwrap();
         let shift = ScalarTerm::integer(u32_ty, IntegerValue::Unsigned(4)).unwrap();
-        let bit_and = ScalarTerm::integer_bitwise_and(u32_ty, x.clone(), mask.clone()).unwrap();
-        let shr = ScalarTerm::exact_integer_shift_right(u32_ty, u32_ty, x, shift).unwrap();
+        let bit_and =
+            ScalarTerm::integer_bitwise_and(u32_ty, value_term.clone(), mask.clone()).unwrap();
+        let shr = ScalarTerm::exact_integer_shift_right(u32_ty, u32_ty, value_term, shift).unwrap();
         let leaf = ProofNode {
             conclusion: Proposition::Truth,
             rule: ProofRule::Primitive(crate::PrimitiveJudgment::Truth),
@@ -1324,12 +1327,12 @@ mod tier_tests {
     fn required_tier_routes_ieee_float_terms_and_combined_div_bitwise() {
         let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
         let f64_ty = semantic_vocabulary::IeeeFloatFormat::Binary64;
-        let x = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::IeeeFloat(f64_ty));
+        let value_term = ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::IeeeFloat(f64_ty));
         let zero = ScalarTerm::IeeeFloatLiteral(semantic_vocabulary::IeeeFloatValue::Binary64(0));
         let flt_cmp = Proposition::ScalarIeeeFloatComparison {
             format: f64_ty,
             kind: semantic_vocabulary::IeeeFloatComparisonKind::LessThan,
-            left: x.clone(),
+            left: value_term.clone(),
             right: zero,
         };
         let leaf = ProofNode {
@@ -1341,9 +1344,9 @@ mod tier_tests {
             Some(IntegerTheoryTier::IeeeArith)
         );
 
-        let n = ScalarTerm::value(ValueId::new(2).unwrap(), ScalarType::Integer(u32_ty));
+        let input_term = ScalarTerm::value(ValueId::new(2).unwrap(), ScalarType::Integer(u32_ty));
         let mask = ScalarTerm::integer(u32_ty, IntegerValue::Unsigned(0xff)).unwrap();
-        let bit_and = ScalarTerm::integer_bitwise_and(u32_ty, n, mask).unwrap();
+        let bit_and = ScalarTerm::integer_bitwise_and(u32_ty, input_term, mask).unwrap();
         let bit_prem = Proposition::Equal(bit_and.clone(), bit_and);
         assert_eq!(
             required_integer_theory_tier(&flt_cmp, &[bit_prem], &[], &leaf),
@@ -1367,10 +1370,11 @@ mod tier_tests {
         let i32_ty = IntegerType::new(IntegerSign::Signed, 32).unwrap();
         let a_id = ValueId::new(1).unwrap();
         let b_id = ValueId::new(2).unwrap();
-        let a = ScalarTerm::value(a_id, ScalarType::Integer(i32_ty));
-        let b = ScalarTerm::value(b_id, ScalarType::Integer(i32_ty));
-        let ilit = |v: i128| ScalarTerm::integer(i32_ty, IntegerValue::Signed(v)).unwrap();
-        let ctx = PropositionContext::from_value_types([
+        let left_term = ScalarTerm::value(a_id, ScalarType::Integer(i32_ty));
+        let right_term = ScalarTerm::value(b_id, ScalarType::Integer(i32_ty));
+        let ilit =
+            |raw_value: i128| ScalarTerm::integer(i32_ty, IntegerValue::Signed(raw_value)).unwrap();
+        let context = PropositionContext::from_value_types([
             (a_id, ScalarType::Integer(i32_ty)),
             (b_id, ScalarType::Integer(i32_ty)),
         ])
@@ -1378,8 +1382,8 @@ mod tier_tests {
 
         let mul_target = ScalarTerm::ExactIntegerMultiply {
             scalar_type: i32_ty,
-            left: Box::new(a.clone()),
-            right: Box::new(b.clone()),
+            left: Box::new(left_term.clone()),
+            right: Box::new(right_term.clone()),
         };
         let mul_math = IntegerMathTerm::Multiply(
             Box::new(IntegerMathTerm::MathValue {
@@ -1392,10 +1396,10 @@ mod tier_tests {
             }),
         );
         let prem = Proposition::Conjunction(vec![
-            Proposition::LessOrEqual(a.clone(), ilit(4)),
-            Proposition::LessOrEqual(ilit(-5), a.clone()),
-            Proposition::LessOrEqual(b.clone(), ilit(7)),
-            Proposition::LessOrEqual(ilit(-3), b),
+            Proposition::LessOrEqual(left_term.clone(), ilit(4)),
+            Proposition::LessOrEqual(ilit(-5), left_term.clone()),
+            Proposition::LessOrEqual(right_term.clone(), ilit(7)),
+            Proposition::LessOrEqual(ilit(-3), right_term),
         ]);
         let goal = Proposition::IntegerMathLessOrEqual(
             mul_math.clone(),
@@ -1409,7 +1413,7 @@ mod tier_tests {
                     rule: ProofRule::Assumption { index: 0 },
                 }),
                 witness: Box::new(crate::IntegerAffineWitness {
-                    root: a.clone(),
+                    root: left_term.clone(),
                     target: mul_target.clone(),
                     definition_axioms: vec![],
                     literal_axioms: vec![],
@@ -1417,7 +1421,7 @@ mod tier_tests {
             },
         };
         let (denoted, receipt) = verify_bounded_proof_evidence_with_receipt(
-            &ctx,
+            &context,
             &goal,
             std::slice::from_ref(&prem),
             &[],
@@ -1452,7 +1456,7 @@ mod tier_tests {
                     rule: ProofRule::Assumption { index: 0 },
                 }),
                 witness: Box::new(crate::IntegerAffineWitness {
-                    root: a,
+                    root: left_term,
                     target: mul_target,
                     definition_axioms: vec![],
                     literal_axioms: vec![],
@@ -1461,7 +1465,7 @@ mod tier_tests {
         };
         assert!(
             verify_bounded_proof_evidence_with_receipt(
-                &ctx,
+                &context,
                 &bad_goal,
                 std::slice::from_ref(&prem),
                 &[],
@@ -1499,17 +1503,17 @@ mod tier_tests {
     #[test]
     fn pooled_receipt_only_matches_fresh_verification_across_tiers_and_errors() {
         let i32_ty = IntegerType::new(IntegerSign::Signed, 32).unwrap();
-        let a = ValueId::new(1).unwrap();
-        let b = ValueId::new(2).unwrap();
-        let ctx = PropositionContext::from_value_types([
-            (a, ScalarType::Integer(i32_ty)),
-            (b, ScalarType::Boolean),
+        let int_id = ValueId::new(1).unwrap();
+        let bool_id = ValueId::new(2).unwrap();
+        let context = PropositionContext::from_value_types([
+            (int_id, ScalarType::Integer(i32_ty)),
+            (bool_id, ScalarType::Boolean),
         ])
         .unwrap();
 
         // Tier None: pure boolean assumption.
         let bool_goal = Proposition::Equal(
-            ScalarTerm::value(b, ScalarType::Boolean),
+            ScalarTerm::value(bool_id, ScalarType::Boolean),
             ScalarTerm::Boolean(true),
         );
         let bool_proof = ProofNode {
@@ -1519,11 +1523,11 @@ mod tier_tests {
 
         // Tier Order/Standard: integer order weakening.
         let int_lt = Proposition::LessThan(
-            ScalarTerm::value(a, ScalarType::Integer(i32_ty)),
+            ScalarTerm::value(int_id, ScalarType::Integer(i32_ty)),
             ScalarTerm::integer(i32_ty, IntegerValue::Signed(5)).unwrap(),
         );
         let int_le = Proposition::LessOrEqual(
-            ScalarTerm::value(a, ScalarType::Integer(i32_ty)),
+            ScalarTerm::value(int_id, ScalarType::Integer(i32_ty)),
             ScalarTerm::integer(i32_ty, IntegerValue::Signed(5)).unwrap(),
         );
         let int_proof = ProofNode {
@@ -1538,12 +1542,12 @@ mod tier_tests {
 
         // Invalid proof (wrong conclusion) to verify error recovery leaves pool clean.
         let bad_goal = Proposition::LessOrEqual(
-            ScalarTerm::value(a, ScalarType::Integer(i32_ty)),
+            ScalarTerm::value(int_id, ScalarType::Integer(i32_ty)),
             ScalarTerm::integer(i32_ty, IntegerValue::Signed(4)).unwrap(),
         );
 
         let expected_bool = verify_bounded_proof_evidence_with_receipt(
-            &ctx,
+            &context,
             &bool_goal,
             std::slice::from_ref(&bool_goal),
             &[],
@@ -1555,7 +1559,7 @@ mod tier_tests {
         .unwrap()
         .1;
         let expected_int = verify_bounded_proof_evidence_with_receipt(
-            &ctx,
+            &context,
             &int_le,
             std::slice::from_ref(&int_lt),
             &[],
@@ -1570,7 +1574,7 @@ mod tier_tests {
         for _ in 0..2 {
             assert_eq!(
                 verify_bounded_proof_evidence_receipt_only(
-                    &ctx,
+                    &context,
                     &bool_goal,
                     std::slice::from_ref(&bool_goal),
                     &[],
@@ -1584,7 +1588,7 @@ mod tier_tests {
             );
             assert_eq!(
                 verify_bounded_proof_evidence_receipt_only(
-                    &ctx,
+                    &context,
                     &int_le,
                     std::slice::from_ref(&int_lt),
                     &[],
@@ -1598,7 +1602,7 @@ mod tier_tests {
             );
             assert!(
                 verify_bounded_proof_evidence_receipt_only(
-                    &ctx,
+                    &context,
                     &bad_goal,
                     std::slice::from_ref(&int_lt),
                     &[],
@@ -1611,7 +1615,7 @@ mod tier_tests {
             );
             assert_eq!(
                 verify_bounded_proof_evidence_receipt_only(
-                    &ctx,
+                    &context,
                     &int_le,
                     std::slice::from_ref(&int_lt),
                     &[],

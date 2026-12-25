@@ -282,14 +282,14 @@ pub(crate) fn inline_acyclic_calls(
             for &callee_idx in &edges[member] {
                 let callee_scc = scc_of[callee_idx];
                 if callee_scc != scc_idx {
-                    max_child_height = Some(
-                        max_child_height
-                            .map_or(scc_height[callee_scc], |h| h.max(scc_height[callee_scc])),
-                    );
+                    max_child_height =
+                        Some(max_child_height.map_or(scc_height[callee_scc], |height| {
+                            height.max(scc_height[callee_scc])
+                        }));
                 }
             }
         }
-        scc_height[scc_idx] = max_child_height.map_or(0, |h| h + 1);
+        scc_height[scc_idx] = max_child_height.map_or(0, |height| height + 1);
     }
     let max_height = scc_height.iter().copied().max().unwrap_or(0);
     let mut waves: Vec<Vec<usize>> = vec![Vec::new(); max_height + 1];
@@ -729,11 +729,11 @@ fn callee_non_vector_local_bytes(function: &AbstractFunction) -> u64 {
                 | AbstractOperation::EstablishStructuralArray { result, .. } => result.place,
                 _ => continue,
             };
-            if let Ok(idx) = function
+            if let Ok(slot_index) = function
                 .place_facts
                 .binary_search_by_key(&place, |fact| fact.place)
             {
-                let fact = function.place_facts[idx];
+                let fact = function.place_facts[slot_index];
                 if !fact.reg_class.is_vector() && fact.byte_size > 32 {
                     total = total.saturating_add(u64::from(fact.byte_size));
                 }
@@ -838,8 +838,8 @@ fn function_has_cfg_loop(function: &AbstractFunction) -> bool {
         return false;
     }
     let mut index_by_id: DenseIdMap<BlockId, usize> = DenseIdMap::new();
-    for (idx, block) in function.blocks.iter().enumerate() {
-        index_by_id.insert(block.block, idx);
+    for (block_index, block) in function.blocks.iter().enumerate() {
+        index_by_id.insert(block.block, block_index);
     }
     let mut state = vec![0u8; block_count];
     let mut targets = Vec::new();

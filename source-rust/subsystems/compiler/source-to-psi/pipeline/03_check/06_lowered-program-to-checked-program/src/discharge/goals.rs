@@ -213,12 +213,17 @@ pub(crate) struct ArrivalSlot<'a> {
 
 /// Builds the concrete proof goal for one obligation in this machine.
 pub(crate) fn goal(
-    ctx: &mut GoalBuildContext<'_, '_>,
+    build_context: &mut GoalBuildContext<'_, '_>,
     obligation: ObligationId,
     kind: &ObligationKind,
 ) -> Checked<Proposition> {
-    let goal = stated_goal(ctx, obligation, kind)?;
-    concrete(ctx.tables, ctx.id, Construct::Obligation(obligation), &goal)?;
+    let goal = stated_goal(build_context, obligation, kind)?;
+    concrete(
+        build_context.tables,
+        build_context.id,
+        Construct::Obligation(obligation),
+        &goal,
+    )?;
     Ok(goal)
 }
 
@@ -280,7 +285,7 @@ pub(crate) fn contract_covers_goal(clause: &Proposition, target: &Proposition) -
 }
 
 pub(crate) fn stated_goal(
-    ctx: &mut GoalBuildContext<'_, '_>,
+    build_context: &mut GoalBuildContext<'_, '_>,
     obligation: ObligationId,
     kind: &ObligationKind,
 ) -> Checked<Proposition> {
@@ -294,7 +299,7 @@ pub(crate) fn stated_goal(
         types,
         ranking_bindings,
         join_predicates,
-    } = ctx;
+    } = build_context;
     let (module, lowered, storage, id, tables, types, ranking_bindings) = (
         *module,
         *lowered,
@@ -1048,7 +1053,7 @@ fn admit_hint_propositions_pair(
     };
     let mut scratch = HypothesisProbeScratch::acquire();
     let mask = scratch.prepare(total_available);
-    for (idx, (&row_id, &prop)) in hypotheses
+    for (assumption_index, (&row_id, &prop)) in hypotheses
         .assumption_rows
         .iter()
         .zip(hypotheses.assumptions.iter())
@@ -1058,13 +1063,13 @@ fn admit_hint_propositions_pair(
         scratch.insert_if_absent(
             mask,
             hash,
-            idx as u32,
+            assumption_index as u32,
             prop,
             &hypotheses.assumptions,
             &hypotheses.axioms,
         );
     }
-    for (idx, (&row_id, prop)) in hypotheses
+    for (axiom_index, (&row_id, prop)) in hypotheses
         .axiom_rows
         .iter()
         .zip(hypotheses.axioms.iter())
@@ -1074,7 +1079,7 @@ fn admit_hint_propositions_pair(
         scratch.insert_if_absent(
             mask,
             hash,
-            (idx as u32) | AXIOM_INDEX_BIT,
+            (axiom_index as u32) | AXIOM_INDEX_BIT,
             prop,
             &hypotheses.assumptions,
             &hypotheses.axioms,
@@ -1161,14 +1166,14 @@ fn resolve_hypothesis_rows_hashed<Available: std::borrow::Borrow<Proposition>>(
     {
         for (needed, &needed_hash) in needed_propositions.iter().zip(needed_hashes) {
             let mut matched = None;
-            for (idx, (&row_id, available)) in available_rows
+            for (available_index, (&row_id, available)) in available_rows
                 .iter()
                 .zip(available_propositions.iter())
                 .enumerate()
             {
                 let available_prop = available.borrow();
                 if hash_avail(row_id, available_prop) == needed_hash && available_prop == needed {
-                    matched = Some(idx);
+                    matched = Some(available_index);
                     break;
                 }
             }
@@ -1336,7 +1341,7 @@ fn compact_arrival_assumptions<'a>(
 }
 
 pub(crate) fn decide_indexed_with_arrivals(
-    ctx: &mut DecisionContext<'_, '_>,
+    decision: &mut DecisionContext<'_, '_>,
     target: ObligationTarget<'_>,
     arrival: ArrivalSlot<'_>,
     counterexamples: Option<&mut Vec<(ObligationId, prove::OrderCounterexample)>>,
@@ -1346,7 +1351,8 @@ pub(crate) fn decide_indexed_with_arrivals(
     if target.goal == Proposition::Truth
         && !matches!(arrival.disposition, ArrivalDisposition::VerifyOnly { .. })
     {
-        return decide_indexed(ctx, target, &[], counterexamples).map(ArrivalOutcome::Evidence);
+        return decide_indexed(decision, target, &[], counterexamples)
+            .map(ArrivalOutcome::Evidence);
     }
     let DecisionContext {
         context,
@@ -1357,7 +1363,7 @@ pub(crate) fn decide_indexed_with_arrivals(
         activity,
         proof_hints,
         verified_goals,
-    } = ctx;
+    } = decision;
     let (context, graph, tables, id, proof_hints, verified_goals) = (
         *context,
         *graph,
@@ -1881,13 +1887,13 @@ pub(crate) fn decide_indexed_with_arrivals(
 }
 
 pub(crate) fn decide_indexed(
-    ctx: &mut DecisionContext<'_, '_>,
+    decision: &mut DecisionContext<'_, '_>,
     target: ObligationTarget<'_>,
     call_witnesses: &[prove::CallResultWitness],
     counterexamples: Option<&mut Vec<(ObligationId, prove::OrderCounterexample)>>,
 ) -> Checked<Evidence> {
     if let (Discharged::ProofEvidence(evidence), None) = decide_indexed_discharged(
-        ctx,
+        decision,
         target,
         call_witnesses,
         counterexamples,
@@ -1899,7 +1905,7 @@ pub(crate) fn decide_indexed(
 }
 
 pub(crate) fn decide_indexed_discharged(
-    ctx: &mut DecisionContext<'_, '_>,
+    decision: &mut DecisionContext<'_, '_>,
     target: ObligationTarget<'_>,
     call_witnesses: &[prove::CallResultWitness],
     counterexamples: Option<&mut Vec<(ObligationId, prove::OrderCounterexample)>>,
@@ -1914,7 +1920,7 @@ pub(crate) fn decide_indexed_discharged(
         activity,
         proof_hints,
         verified_goals,
-    } = ctx;
+    } = decision;
     let (context, graph, tables, id, proof_hints, verified_goals) = (
         *context,
         *graph,
@@ -1970,7 +1976,7 @@ pub(crate) fn decide_indexed_discharged(
             SealHintMode::OperationSafety => pass1_seals
                 .binary_search_by_key(&obligation, |seal| seal.obligation)
                 .ok()
-                .and_then(|pos| pass1_seals.get(pos))
+                .and_then(|seal_index| pass1_seals.get(seal_index))
                 .filter(|seal| {
                     seal.machine == id && seal.obligation == obligation && seal.goal == goal
                 })
@@ -1978,7 +1984,7 @@ pub(crate) fn decide_indexed_discharged(
             SealHintMode::CollectionRequirement => pass1_seals
                 .binary_search_by_key(&obligation, |seal| seal.obligation)
                 .ok()
-                .and_then(|pos| pass1_seals.get(pos))
+                .and_then(|seal_index| pass1_seals.get(seal_index))
                 .filter(|seal| {
                     seal.machine == id
                         && seal.obligation == obligation
@@ -2031,9 +2037,9 @@ pub(crate) fn decide_indexed_discharged(
                 match seal_mode {
                     SealHintMode::None => return Some((Discharged::Verified, None)),
                     SealHintMode::OperationSafety => {
-                        if let Ok(pos) =
+                        if let Ok(seal_index) =
                             pass1_seals.binary_search_by_key(&obligation, |seal| seal.obligation)
-                            && let Some(seal) = pass1_seals.get(pos)
+                            && let Some(seal) = pass1_seals.get(seal_index)
                             && seal.machine == id
                             && seal.obligation == obligation
                             && seal.goal == goal
@@ -2042,9 +2048,9 @@ pub(crate) fn decide_indexed_discharged(
                         }
                     }
                     SealHintMode::CollectionRequirement => {
-                        if let Ok(pos) =
+                        if let Ok(seal_index) =
                             pass1_seals.binary_search_by_key(&obligation, |seal| seal.obligation)
-                            && let Some(seal) = pass1_seals.get(pos)
+                            && let Some(seal) = pass1_seals.get(seal_index)
                             && seal.machine == id
                             && seal.obligation == obligation
                             && (allow_collection_seal_reuse || seal.goal == goal)
@@ -2331,7 +2337,7 @@ fn accept_borrowed_storage_proof(
 
 /// Proves a storage relation with the kernel from facts available at `point`.
 pub(super) fn decide_storage_predicate(
-    ctx: &mut DecisionContext<'_, '_>,
+    decision: &mut DecisionContext<'_, '_>,
     at: Construct,
     point: ProgramPoint,
     statement: &Proposition,
@@ -2345,7 +2351,7 @@ pub(super) fn decide_storage_predicate(
         activity,
         proof_hints: _,
         verified_goals,
-    } = ctx;
+    } = decision;
     let (context, graph, tables, id) = (*context, *graph, *tables, *id);
     let shared_index = verified_goals.is_some().then(|| knowledge.shared_handle());
     let accepted = |mut hypotheses: Hypotheses<&Proposition>,
@@ -2492,16 +2498,16 @@ pub(super) struct StorageIndexOracle<'a, 'b> {
 }
 
 impl<'a, 'b> StorageIndexOracle<'a, 'b> {
-    pub(super) fn new(ctx: DecisionContext<'a, 'b>, concerns: Construct) -> Self {
+    pub(super) fn new(decision: DecisionContext<'a, 'b>, concerns: Construct) -> Self {
         Self {
-            context: ctx.context,
-            graph: ctx.graph,
-            tables: ctx.tables,
-            knowledge: ctx.knowledge,
-            machine: ctx.id,
+            context: decision.context,
+            graph: decision.graph,
+            tables: decision.tables,
+            knowledge: decision.knowledge,
+            machine: decision.id,
             concerns,
-            activity: ctx.activity,
-            verified_goals: ctx.verified_goals,
+            activity: decision.activity,
+            verified_goals: decision.verified_goals,
             relations: FlatOracleTable::default(),
             fixed_indices: FlatOracleTable::default(),
         }
@@ -2522,7 +2528,7 @@ impl places::IndexOracle for StorageIndexOracle<'_, '_> {
         }
         let result = match index_relation(self.tables, self.graph, relation, left, right)? {
             Some(statement) => {
-                let mut ctx = DecisionContext {
+                let mut decision = DecisionContext {
                     context: self.context,
                     graph: self.graph,
                     tables: self.tables,
@@ -2532,7 +2538,7 @@ impl places::IndexOracle for StorageIndexOracle<'_, '_> {
                     proof_hints: None,
                     verified_goals: self.verified_goals,
                 };
-                decide_storage_predicate(&mut ctx, self.concerns, point, &statement)?
+                decide_storage_predicate(&mut decision, self.concerns, point, &statement)?
             }
             None => false,
         };
@@ -2551,7 +2557,7 @@ impl places::IndexOracle for StorageIndexOracle<'_, '_> {
         }
         let key = (point, index);
         if let Some(recorded) = self.fixed_indices.get(&key) {
-            return Ok(recorded.filter(|&k| k < extent));
+            return Ok(recorded.filter(|&constant_index| constant_index < extent));
         }
         let resolved = (|| -> Checked<Option<u64>> {
             let Some(row) = self.tables.values.get(index) else {
@@ -2624,7 +2630,7 @@ impl places::IndexOracle for StorageIndexOracle<'_, '_> {
             }
         })()?;
         self.fixed_indices.insert(key, resolved);
-        Ok(resolved.filter(|&k| k < extent))
+        Ok(resolved.filter(|&constant_index| constant_index < extent))
     }
 }
 
@@ -2644,7 +2650,7 @@ pub(super) fn index_proof(
         let Some(statement) = index_relation(tables, graph, relation, left, right)? else {
             return Ok(false);
         };
-        let mut ctx = DecisionContext {
+        let mut decision = DecisionContext {
             context,
             graph,
             tables,
@@ -2654,7 +2660,7 @@ pub(super) fn index_proof(
             proof_hints: None,
             verified_goals: None,
         };
-        decide_storage_predicate(&mut ctx, concerns, point, &statement)
+        decide_storage_predicate(&mut decision, concerns, point, &statement)
     }
 }
 
@@ -2682,7 +2688,9 @@ fn index_relation(
             let block = match row.origin {
                 ValueOrigin::MachineParameter { .. } => continue,
                 ValueOrigin::BlockParameter { block, .. } => block,
-                ValueOrigin::Operation(op) => graph.locate(ProgramPoint::AfterOperation(op))?.0,
+                ValueOrigin::Operation(operation) => {
+                    graph.locate(ProgramPoint::AfterOperation(operation))?.0
+                }
                 ValueOrigin::MachineResult
                 | ValueOrigin::StorageContent { .. }
                 | ValueOrigin::StorageCase { .. } => return Ok(None),
@@ -2719,38 +2727,39 @@ fn index_relation(
     };
     let terms = || {
         Some(match (left, right) {
-            (IndexSelector::Fixed(a), IndexSelector::Fixed(b)) => {
-                (fixed_term(u64_ty, a)?, fixed_term(u64_ty, b)?)
+            (IndexSelector::Fixed(left_index), IndexSelector::Fixed(right_index)) => (
+                fixed_term(u64_ty, left_index)?,
+                fixed_term(u64_ty, right_index)?,
+            ),
+            (IndexSelector::Runtime(left_value), IndexSelector::Fixed(right_index)) => {
+                let (ty, left_term) = runtime_term(left_value)?;
+                (left_term, fixed_with(ty, right_index)?)
             }
-            (IndexSelector::Runtime(v), IndexSelector::Fixed(k)) => {
-                let (ty, a) = runtime_term(v)?;
-                (a, fixed_with(ty, k)?)
+            (IndexSelector::Fixed(left_index), IndexSelector::Runtime(right_value)) => {
+                let (ty, right_term) = runtime_term(right_value)?;
+                (fixed_with(ty, left_index)?, right_term)
             }
-            (IndexSelector::Fixed(k), IndexSelector::Runtime(v)) => {
-                let (ty, b) = runtime_term(v)?;
-                (fixed_with(ty, k)?, b)
-            }
-            (IndexSelector::Runtime(l), IndexSelector::Runtime(r)) => {
-                let (lty, a) = runtime_term(l)?;
-                let (rty, b) = runtime_term(r)?;
+            (IndexSelector::Runtime(left_value), IndexSelector::Runtime(right_value)) => {
+                let (lty, left_term) = runtime_term(left_value)?;
+                let (rty, right_term) = runtime_term(right_value)?;
                 if relation == IndexRelation::Equal && lty != rty {
                     return None;
                 }
-                (a, b)
+                (left_term, right_term)
             }
         })
     };
-    let Some((a, b)) = terms() else {
+    let Some((left_term, right_term)) = terms() else {
         return Ok(None);
     };
     Ok(Some(match relation {
-        IndexRelation::Equal => Proposition::Equal(a, b),
+        IndexRelation::Equal => Proposition::Equal(left_term, right_term),
         IndexRelation::Distinct => Proposition::Disjunction(vec![
-            Proposition::LessThan(a.clone(), b.clone()),
-            Proposition::LessThan(b, a),
+            Proposition::LessThan(left_term.clone(), right_term.clone()),
+            Proposition::LessThan(right_term, left_term),
         ]),
-        IndexRelation::LessThan => Proposition::LessThan(a, b),
-        IndexRelation::LessOrEqual => Proposition::LessOrEqual(a, b),
+        IndexRelation::LessThan => Proposition::LessThan(left_term, right_term),
+        IndexRelation::LessOrEqual => Proposition::LessOrEqual(left_term, right_term),
     }))
 }
 

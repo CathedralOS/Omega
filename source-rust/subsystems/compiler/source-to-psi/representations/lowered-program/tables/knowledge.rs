@@ -67,9 +67,12 @@ impl MachineKnowledge {
     }
 
     pub fn iter(&self) -> impl Iterator<Item = (KnowledgeId, &KnowledgeRow)> {
-        self.values()
-            .enumerate()
-            .map(|(i, row)| (KnowledgeId::new(i as u64 + 1).expect("dense row"), row))
+        self.values().enumerate().map(|(row_index, row)| {
+            (
+                KnowledgeId::new(row_index as u64 + 1).expect("dense row"),
+                row,
+            )
+        })
     }
 
     pub fn get(&self, id: KnowledgeId) -> Option<&KnowledgeRow> {

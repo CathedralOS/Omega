@@ -369,7 +369,7 @@ impl<'a> ImmediateConstants<'a> {
                             || (plan.is_elidable_read(instruction.operation)
                                 && instruction
                                     .result
-                                    .is_some_and(|res| !required_values.contains(&res.value)))
+                                    .is_some_and(|result_info| !required_values.contains(&result_info.value)))
                     })
                 {
                     continue;
@@ -617,25 +617,39 @@ impl<'a> ImmediateConstants<'a> {
 
 fn decode_u12(value: IntegerValue) -> Option<u16> {
     match value {
-        IntegerValue::Unsigned(v) if v <= 4095 => Some(v as u16),
-        IntegerValue::Signed(v) if (0..=4095).contains(&v) => Some(v as u16),
+        IntegerValue::Unsigned(unsigned_value) if unsigned_value <= 4095 => {
+            Some(unsigned_value as u16)
+        }
+        IntegerValue::Signed(signed_value) if (0..=4095).contains(&signed_value) => {
+            Some(signed_value as u16)
+        }
         IntegerValue::Signed(_) | IntegerValue::Unsigned(_) => None,
     }
 }
 
 fn decode_u12_plus_one(value: IntegerValue) -> Option<u16> {
     match value {
-        IntegerValue::Unsigned(v) if v < 4095 => Some((v + 1) as u16),
-        IntegerValue::Signed(v) if (-1..4095).contains(&v) => Some((v + 1) as u16),
+        IntegerValue::Unsigned(unsigned_value) if unsigned_value < 4095 => {
+            Some((unsigned_value + 1) as u16)
+        }
+        IntegerValue::Signed(signed_value) if (-1..4095).contains(&signed_value) => {
+            Some((signed_value + 1) as u16)
+        }
         IntegerValue::Signed(_) | IntegerValue::Unsigned(_) => None,
     }
 }
 
 fn decode_signed_u12_delta(value: IntegerValue) -> Option<(bool, u16)> {
     match value {
-        IntegerValue::Unsigned(v) if v <= 4095 => Some((false, v as u16)),
-        IntegerValue::Signed(v) if (0..=4095).contains(&v) => Some((false, v as u16)),
-        IntegerValue::Signed(v) if (-4095..0).contains(&v) => Some((true, (-v) as u16)),
+        IntegerValue::Unsigned(unsigned_value) if unsigned_value <= 4095 => {
+            Some((false, unsigned_value as u16))
+        }
+        IntegerValue::Signed(signed_value) if (0..=4095).contains(&signed_value) => {
+            Some((false, signed_value as u16))
+        }
+        IntegerValue::Signed(signed_value) if (-4095..0).contains(&signed_value) => {
+            Some((true, (-signed_value) as u16))
+        }
         IntegerValue::Signed(_) | IntegerValue::Unsigned(_) => None,
     }
 }
@@ -839,8 +853,16 @@ fn match_byte_subslice_index<'a>(
 
 fn decode_power_of_two_shift(value: IntegerValue, value_bits: u16) -> Option<u8> {
     let magnitude = match value {
-        IntegerValue::Unsigned(v) if v >= 1 && v.is_power_of_two() => v,
-        IntegerValue::Signed(v) if v >= 1 && (v as u128).is_power_of_two() => v as u128,
+        IntegerValue::Unsigned(unsigned_value)
+            if unsigned_value >= 1 && unsigned_value.is_power_of_two() =>
+        {
+            unsigned_value
+        }
+        IntegerValue::Signed(signed_value)
+            if signed_value >= 1 && (signed_value as u128).is_power_of_two() =>
+        {
+            signed_value as u128
+        }
         IntegerValue::Signed(_) | IntegerValue::Unsigned(_) => return None,
     };
     let shift = magnitude.trailing_zeros() as u8;

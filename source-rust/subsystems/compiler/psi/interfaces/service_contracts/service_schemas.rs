@@ -161,7 +161,7 @@ impl TerminalProviderExport {
             || !self
                 .members
                 .windows(2)
-                .all(|w| w[0].boundary < w[1].boundary)
+                .all(|pair| pair[0].boundary < pair[1].boundary)
         {
             return Err("export must provide one checked member per requirement");
         }

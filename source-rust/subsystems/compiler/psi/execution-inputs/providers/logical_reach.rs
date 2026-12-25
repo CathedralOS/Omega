@@ -621,9 +621,12 @@ fn try_direct_close_roots(
         let caller = fast_machine(root.caller)?;
         let mut found = 0usize;
         for block in &caller.blocks {
-            for op in &block.operations {
-                if op.id == root.operation {
-                    if !matches!(op.kind, terminal_psi::OperationKind::BoundaryCall { .. }) {
+            for operation in &block.operations {
+                if operation.id == root.operation {
+                    if !matches!(
+                        operation.kind,
+                        terminal_psi::OperationKind::BoundaryCall { .. }
+                    ) {
                         return None;
                     }
                     found += 1;
@@ -668,7 +671,9 @@ fn try_direct_close_roots(
             return false;
         };
         !matches!(
-            decl.declaration.as_ref().map(|d| d.execution),
+            decl.declaration
+                .as_ref()
+                .map(|declaration| declaration.execution),
             Some(terminal_psi::CheckedBoundaryExecution::OwnedActivation(
                 language_core::sealed_intrinsics::ActivationOperation::StepFixed
                     | language_core::sealed_intrinsics::ActivationOperation::StepFixedProgress
@@ -726,7 +731,7 @@ fn try_direct_close_roots(
             let dense_blocks = blocks
                 .iter()
                 .enumerate()
-                .all(|(pos, block)| block.id.get() as usize == pos + 1);
+                .all(|(block_position, block)| block.id.get() as usize == block_position + 1);
             if block_epoch.len() < block_count {
                 block_epoch.resize(block_count, 0);
             }
@@ -744,7 +749,7 @@ fn try_direct_close_roots(
                     blocks
                         .iter()
                         .enumerate()
-                        .map(|(pos, block)| (block.id, pos)),
+                        .map(|(block_position, block)| (block.id, block_position)),
                 );
                 if block_index_pairs.len() > 1 && !block_index_pairs.is_sorted_by_key(|&(id, _)| id)
                 {
@@ -753,7 +758,7 @@ fn try_direct_close_roots(
                 block_index_pairs
                     .binary_search_by_key(&machine.entry, |&(id, _)| id)
                     .ok()
-                    .map(|idx| block_index_pairs[idx].1)
+                    .map(|entry_index| block_index_pairs[entry_index].1)
             };
             let Some(entry_pos) = entry_pos else {
                 return false;
@@ -792,10 +797,10 @@ fn try_direct_close_roots(
                                     return false;
                                 }
                                 if !callbacks.is_empty()
-                                    && let Ok(cb_idx) = callbacks
-                                        .binary_search_by_key(&(machine_id, operation.id), |r| {
-                                            (r.caller, r.operation)
-                                        })
+                                    && let Ok(cb_idx) = callbacks.binary_search_by_key(
+                                        &(machine_id, operation.id),
+                                        |callback| (callback.caller, callback.operation),
+                                    )
                                 {
                                     for &entry in &callbacks[cb_idx].entries {
                                         if invoked_machines.insert(entry) {
@@ -851,13 +856,13 @@ fn try_direct_close_roots(
                         block_index_pairs
                             .binary_search_by_key(&successor, |&(id, _)| id)
                             .ok()
-                            .map(|idx| block_index_pairs[idx].1)
+                            .map(|entry_index| block_index_pairs[entry_index].1)
                     };
-                    if let Some(pos) = succ_pos
-                        && block_epoch[pos] != *epoch
+                    if let Some(successor_position) = succ_pos
+                        && block_epoch[successor_position] != *epoch
                     {
-                        block_epoch[pos] = *epoch;
-                        block_queue.push(pos);
+                        block_epoch[successor_position] = *epoch;
+                        block_queue.push(successor_position);
                     }
                 }
             }

@@ -78,18 +78,18 @@ pub(super) fn collect_vreg_use_counts_into(
     }
     for block in &function.blocks {
         for inst in &block.instructions {
-            for op in &inst.operands {
+            for operand in &inst.operands {
                 if matches!(
-                    op.access,
+                    operand.access,
                     RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
                 ) {
-                    *counts.get_or_insert_with(op.virtual_register.0, || 0) += 1;
+                    *counts.get_or_insert_with(operand.virtual_register.0, || 0) += 1;
                 }
             }
         }
         let term = terminator_instruction(&block.terminator);
-        for op in &term.operands {
-            *counts.get_or_insert_with(op.virtual_register.0, || 0) += 1;
+        for operand in &term.operands {
+            *counts.get_or_insert_with(operand.virtual_register.0, || 0) += 1;
         }
         for succ in terminator_successors(&block.terminator) {
             successor_registers(succ, |role, register| {
@@ -165,7 +165,7 @@ pub(crate) fn collect_protected_foreign_ops_into(
         function
             .blocks
             .iter()
-            .flat_map(|b| b.instructions.iter())
+            .flat_map(|block| block.instructions.iter())
             .filter(|inst| {
                 matches!(
                     inst.kind,
@@ -175,11 +175,11 @@ pub(crate) fn collect_protected_foreign_ops_into(
             .flat_map(|inst| inst.provenance.operations.iter().copied()),
     );
     for record in &function.normalized_foreign_calls {
-        if let Some(op) = record.invocation_site.operation() {
-            ops.push(op);
+        if let Some(operation) = record.invocation_site.operation() {
+            ops.push(operation);
         }
         for arg in &record.call.scalar_arguments {
-            let op = match arg.source {
+            let defining_operation = match arg.source {
                 Src::Home(home) => Some(home.defining_operation),
                 Src::IntegerImmediate {
                     defining_operation, ..
@@ -192,8 +192,8 @@ pub(crate) fn collect_protected_foreign_ops_into(
                 } => Some(defining_operation),
                 Src::BlockParameter(_) | Src::Parameter { .. } => None,
             };
-            if let Some(op) = op {
-                ops.push(op);
+            if let Some(operation) = defining_operation {
+                ops.push(operation);
             }
         }
     }
@@ -212,7 +212,7 @@ pub(crate) fn has_protected_foreign_op(
             .provenance
             .operations
             .iter()
-            .any(|op| protected_foreign_ops.binary_search(op).is_ok())
+            .any(|operation| protected_foreign_ops.binary_search(operation).is_ok())
 }
 
 /// Collect sorted, deduplicated instruction IDs belonging to every normalized
@@ -270,18 +270,18 @@ pub(super) fn collect_used_vregs_into(function: &SelectedFunction, used: &mut St
     }
     for block in &function.blocks {
         for inst in &block.instructions {
-            for op in &inst.operands {
+            for operand in &inst.operands {
                 if matches!(
-                    op.access,
+                    operand.access,
                     RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
                 ) {
-                    used.insert(op.virtual_register.0);
+                    used.insert(operand.virtual_register.0);
                 }
             }
         }
         let term = terminator_instruction(&block.terminator);
-        for op in &term.operands {
-            used.insert(op.virtual_register.0);
+        for operand in &term.operands {
+            used.insert(operand.virtual_register.0);
         }
         for succ in terminator_successors(&block.terminator) {
             successor_registers(succ, |role, register| {
@@ -358,24 +358,24 @@ pub(super) fn make_operands(
     row.operands
         .iter()
         .zip(vregs.iter().copied())
-        .map(|(c, vreg)| SelectedOperand {
-            operand: c.operand,
+        .map(|(constraint_operand, vreg)| SelectedOperand {
+            operand: constraint_operand.operand,
             virtual_register: vreg,
-            access: c.access,
-            class: c.class,
-            fixed_view: c.fixed_view,
-            tied_to: c.tied_to,
-            early_clobber: c.early_clobber,
+            access: constraint_operand.access,
+            class: constraint_operand.class,
+            fixed_view: constraint_operand.fixed_view,
+            tied_to: constraint_operand.tied_to,
+            early_clobber: constraint_operand.early_clobber,
         })
         .collect()
 }
 
-pub(super) fn is_pure_provenance(p: &SelectedInstructionProvenance) -> bool {
-    p.work.is_empty() && !p.has_any_obligations() && p.edges.is_empty()
+pub(super) fn is_pure_provenance(provenance: &SelectedInstructionProvenance) -> bool {
+    provenance.work.is_empty() && !provenance.has_any_obligations() && provenance.edges.is_empty()
 }
 
-pub(super) fn is_pure_scalar_provenance(p: &SelectedInstructionProvenance) -> bool {
-    p.work.is_empty() && p.edges.is_empty()
+pub(super) fn is_pure_scalar_provenance(provenance: &SelectedInstructionProvenance) -> bool {
+    provenance.work.is_empty() && provenance.edges.is_empty()
 }
 
 fn is_provenance_transfer_host(inst: &SelectedInstruction) -> bool {
@@ -386,9 +386,11 @@ fn is_provenance_transfer_host(inst: &SelectedInstruction) -> bool {
         )
 }
 
-pub(super) fn integer_value_to_u64(v: IntegerValue) -> Option<u64> {
-    match v {
-        IntegerValue::Signed(x) => i64::try_from(x).ok().map(|n| n as u64),
-        IntegerValue::Unsigned(x) => u64::try_from(x).ok(),
+pub(super) fn integer_value_to_u64(value: IntegerValue) -> Option<u64> {
+    match value {
+        IntegerValue::Signed(signed_value) => i64::try_from(signed_value)
+            .ok()
+            .map(|narrow_value| narrow_value as u64),
+        IntegerValue::Unsigned(unsigned_value) => u64::try_from(unsigned_value).ok(),
     }
 }

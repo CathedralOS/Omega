@@ -9,7 +9,10 @@ fn combine_premises(mut premises: Vec<ProofNode>) -> ProofNode {
         0 => primitive(Proposition::Truth, PrimitiveJudgment::Truth),
         1 => premises.pop().expect("one premise"),
         _ => {
-            let conclusions = premises.iter().map(|p| p.conclusion.clone()).collect();
+            let conclusions = premises
+                .iter()
+                .map(|premise| premise.conclusion.clone())
+                .collect();
             node(
                 Proposition::Conjunction(conclusions),
                 ProofRule::ConjunctionIntroduction(premises.into_iter().map(Arc::new).collect()),
@@ -95,9 +98,8 @@ impl Prover<'_> {
         goal: &Proposition,
     ) -> Option<ProofNode> {
         let (left, right) = match goal {
-            Proposition::IntegerMathLessOrEqual(l, r) | Proposition::IntegerMathLessThan(l, r) => {
-                (l, r)
-            }
+            Proposition::IntegerMathLessOrEqual(left_term, right_term)
+            | Proposition::IntegerMathLessThan(left_term, right_term) => (left_term, right_term),
             Proposition::Truth
             | Proposition::Falsehood
             | Proposition::Atom(_)
@@ -125,23 +127,23 @@ impl Prover<'_> {
             | Proposition::ModelSpecificWritten { .. } => return None,
         };
         let dividend = match (left, right) {
-            (IntegerMathTerm::Quotient(x, _) | IntegerMathTerm::Remainder(x, _), _)
-            | (_, IntegerMathTerm::Quotient(x, _) | IntegerMathTerm::Remainder(x, _)) => {
-                x.as_ref().clone()
+            (IntegerMathTerm::Quotient(term, _) | IntegerMathTerm::Remainder(term, _), _)
+            | (_, IntegerMathTerm::Quotient(term, _) | IntegerMathTerm::Remainder(term, _)) => {
+                term.as_ref().clone()
             }
             _ => return None,
         };
         let lower = self.mathematical_term_bound(&dividend, Direction::Lower);
         let upper = self.mathematical_term_bound(&dividend, Direction::Upper);
         let mut candidates: Vec<ProofNode> = Vec::new();
-        if let Some(ref lo) = lower {
-            candidates.push(lo.clone());
+        if let Some(ref low) = lower {
+            candidates.push(low.clone());
         }
-        if let Some(ref hi) = upper {
-            candidates.push(hi.clone());
+        if let Some(ref high) = upper {
+            candidates.push(high.clone());
         }
-        if let (Some(lo), Some(hi)) = (lower, upper) {
-            candidates.push(combine_premises(vec![lo, hi]));
+        if let (Some(low), Some(high)) = (lower, upper) {
+            candidates.push(combine_premises(vec![low, high]));
         }
         for premise in candidates {
             let implication = Proposition::Implication {

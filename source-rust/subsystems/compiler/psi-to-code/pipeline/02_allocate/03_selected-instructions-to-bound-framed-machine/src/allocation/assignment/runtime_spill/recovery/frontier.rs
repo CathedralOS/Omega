@@ -403,9 +403,14 @@ fn certify(
         }
         let mut local: Vec<_> = peers
             .into_iter()
-            .filter(|r| r == seed || adjacent.get(r.0 as usize) == Some(&true))
+            .filter(|register| register == seed || adjacent.get(register.0 as usize) == Some(&true))
             .collect();
-        local.sort_by_key(|r| failures.iter().position(|f| f == r).unwrap_or(MAX_STEPS));
+        local.sort_by_key(|register| {
+            failures
+                .iter()
+                .position(|failure| failure == register)
+                .unwrap_or(MAX_STEPS)
+        });
         local.truncate(MAX_PEERS);
         local
     } else {
@@ -647,7 +652,10 @@ pub(super) fn compare(
         proof.rematerialize.len(),
         proof.simultaneous.len()
     ));
-    if comparison.as_ref().is_some_and(|c| c.prefer_ordinary(id)) {
+    if comparison
+        .as_ref()
+        .is_some_and(|setting| setting.prefer_ordinary(id))
+    {
         let mut run = run;
         let (ordinary, cost) = run("ordinary", &[]);
         if cost.is_some() {
@@ -659,9 +667,9 @@ pub(super) fn compare(
     let result = choose(mode, &proof, run);
     if selected != "ordinary"
         && ordinary_ok
-        && let Some(c) = comparison
+        && let Some(setting) = comparison
     {
-        c.finalist(id);
+        setting.finalist(id);
     }
     if best.is_some() {
         report(format_args!("recovery selected={selected}"));

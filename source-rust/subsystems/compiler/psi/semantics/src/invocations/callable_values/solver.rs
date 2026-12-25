@@ -25,21 +25,21 @@ impl QueryHasher {
 
 impl Hasher for QueryHasher {
     fn finish(&self) -> u64 {
-        let mut z = self.0;
-        z ^= z >> 30;
-        z = z.wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        z ^= z >> 27;
-        z = z.wrapping_mul(0x94d0_49bb_1331_11eb);
-        z ^ (z >> 31)
+        let mut mixed = self.0;
+        mixed ^= mixed >> 30;
+        mixed = mixed.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+        mixed ^= mixed >> 27;
+        mixed = mixed.wrapping_mul(0x94d0_49bb_1331_11eb);
+        mixed ^ (mixed >> 31)
     }
 
     fn write(&mut self, bytes: &[u8]) {
-        let mut h = self.0;
+        let mut hash = self.0;
         for &byte in bytes {
-            h ^= u64::from(byte);
-            h = h.wrapping_mul(Self::PRIME);
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(Self::PRIME);
         }
-        self.0 = h;
+        self.0 = hash;
     }
 }
 

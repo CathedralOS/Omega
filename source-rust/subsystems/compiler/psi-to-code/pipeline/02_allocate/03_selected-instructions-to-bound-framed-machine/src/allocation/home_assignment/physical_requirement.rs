@@ -32,7 +32,7 @@ pub(crate) fn referenced_in_relations(ranges: &FunctionLiveRanges) -> Referenced
     let max_reg = ranges
         .virtual_registers
         .iter()
-        .map(|r| r.virtual_register.0 as usize)
+        .map(|range| range.virtual_register.0 as usize)
         .max()
         .unwrap_or(0);
     let mut referenced = ReferencedRegisters(vec![0u64; (max_reg >> 6) + 1]);

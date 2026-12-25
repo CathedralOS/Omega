@@ -578,7 +578,7 @@ impl<Payment: WorkPayment> WorkMeter<Payment> {
                 }
             }
         }
-        rows.sort_unstable_by_key(|r| (r.machine, r.edge));
+        rows.sort_unstable_by_key(|row| (row.machine, row.edge));
         self.branches = Some(Box::new(BranchProfile { root, rows }));
     }
 
@@ -930,13 +930,13 @@ impl<P: WorkPayment> ExecutionMeter for WorkMeter<P> {
         terminator: &Terminator,
     ) -> Result<(), WorkMeterError> {
         self.charge_edge(edge, terminator)?;
-        if let Some(p) = &mut self.branches
-            && p.root == program
-            && let Ok(i) = p
+        if let Some(profile) = &mut self.branches
+            && profile.root == program
+            && let Ok(row_index) = profile
                 .rows
-                .binary_search_by_key(&(machine, edge), |r| (r.machine, r.edge))
+                .binary_search_by_key(&(machine, edge), |row| (row.machine, row.edge))
         {
-            p.rows[i].executions += 1;
+            profile.rows[row_index].executions += 1;
         }
         Ok(())
     }

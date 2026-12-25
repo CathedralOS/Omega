@@ -283,9 +283,12 @@ pub(super) fn prepare(
             .and_then(|body| body.structural_parameters.first())
             .filter(|param| {
                 param.access == StructuralAccess::Owned
-                    && module.machine(completion).is_some_and(|b| {
-                        b.structural_parameters.len() == 1 && b.parameters.is_empty()
-                    })
+                    && module
+                        .machine(completion)
+                        .is_some_and(|completion_machine| {
+                            completion_machine.structural_parameters.len() == 1
+                                && completion_machine.parameters.is_empty()
+                        })
             })
             .map(|param| param.structural_type)
             .ok_or("installation completion lost its owned acknowledgement formal")?;
@@ -1038,11 +1041,12 @@ fn require_masked_before_install(
     let body = module.machine(installer).ok_or_else(|| {
         format!("missing installer machine {installer:?} before table publication")
     })?;
-    let Some(install_block_idx) = body
-        .blocks
-        .iter()
-        .position(|block| block.operations.iter().any(|op| op.id == install_operation))
-    else {
+    let Some(install_block_idx) = body.blocks.iter().position(|block| {
+        block
+            .operations
+            .iter()
+            .any(|operation| operation.id == install_operation)
+    }) else {
         return Err(format!(
             "missing install operation {install_operation:?} in machine {installer:?}"
         ));
@@ -1051,12 +1055,12 @@ fn require_masked_before_install(
     let (can_reach_install, reachable_before_install) =
         compute_pre_install_reachability(body, install_block_idx);
 
-    for (idx, block) in body.blocks.iter().enumerate() {
-        if !can_reach_install[idx] {
+    for (block_index, block) in body.blocks.iter().enumerate() {
+        if !can_reach_install[block_index] {
             continue;
         }
         for operation in &block.operations {
-            if idx == install_block_idx && operation.id == install_operation {
+            if block_index == install_block_idx && operation.id == install_operation {
                 break;
             }
             if is_interrupt_enable(&operation.kind) {
@@ -1083,8 +1087,8 @@ fn require_masked_before_install(
         }
     }
 
-    for (idx, block) in body.blocks.iter().enumerate() {
-        if !reachable_before_install[idx] || idx == install_block_idx {
+    for (block_index, block) in body.blocks.iter().enumerate() {
+        if !reachable_before_install[block_index] || block_index == install_block_idx {
             continue;
         }
         if matches!(
@@ -1096,7 +1100,7 @@ fn require_masked_before_install(
                 installer, block.id,
             ));
         }
-        if !can_reach_install[idx] {
+        if !can_reach_install[block_index] {
             for operation in &block.operations {
                 if let Some(callee) = operation.kind.direct_callee() {
                     let closure = calls.from_root(callee)?;
@@ -1258,19 +1262,19 @@ fn require_authorized_post_publication_enablement(
     // Reject any boundary call inside `Work` (or its helpers) that invokes an
     // installed-interrupt operation owned by a different CPU / scope service.
     for body in &work_closure.machines {
-        for op in body.blocks.iter().flat_map(|b| &b.operations) {
-            if let OperationKind::BoundaryCall { boundary, .. } = op.kind
+        for operation in body.blocks.iter().flat_map(|block| &block.operations) {
+            if let OperationKind::BoundaryCall { boundary, .. } = operation.kind
                 && let Some(decl) = module.boundary_machine(boundary)
                 && decl
                     .declaration
                     .as_ref()
-                    .and_then(|d| d.execution.static_interrupt_operation())
+                    .and_then(|boundary_decl| boundary_decl.execution.static_interrupt_operation())
                     .is_some()
                 && !decl.published_service_ceiling.contains(&scope_service)
             {
                 return Err(format!(
                     "post-publication interrupt operation in machine {:?} operation {:?} uses authority for another CPU/scope service (missing {:?})",
-                    body.id, op.id, scope_service,
+                    body.id, operation.id, scope_service,
                 ));
             }
         }
@@ -1280,8 +1284,8 @@ fn require_authorized_post_publication_enablement(
             block
                 .operations
                 .iter()
-                .find(|op| is_interrupt_enable(&op.kind))
-                .map(|op| format!("machine {:?} operation {:?}", body.id, op.id))
+                .find(|operation| is_interrupt_enable(&operation.kind))
+                .map(|operation| format!("machine {:?} operation {:?}", body.id, operation.id))
                 .or_else(|| {
                     matches!(
                         block.terminator,

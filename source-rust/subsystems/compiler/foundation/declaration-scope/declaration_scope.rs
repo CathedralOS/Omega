@@ -229,9 +229,9 @@ impl DeclarationSelectionAuthority for PackageDeclarationScope {
     fn package_label(&self, identity: PackageKeyIdentity) -> String {
         const HEX: &[u8; 16] = b"0123456789abcdef";
         let mut hex_bytes = [0u8; 64];
-        for (i, byte) in identity.digest().into_iter().enumerate() {
-            hex_bytes[i * 2] = HEX[(byte >> 4) as usize];
-            hex_bytes[i * 2 + 1] = HEX[(byte & 0x0f) as usize];
+        for (byte_index, byte) in identity.digest().into_iter().enumerate() {
+            hex_bytes[byte_index * 2] = HEX[(byte >> 4) as usize];
+            hex_bytes[byte_index * 2 + 1] = HEX[(byte & 0x0f) as usize];
         }
         let digest =
             std::str::from_utf8(&hex_bytes).expect("hex nibbles are always valid ASCII UTF-8");

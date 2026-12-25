@@ -656,7 +656,7 @@ impl PropositionContext {
         };
         match result {
             Ok(()) => Ok(()),
-            Err(err) => Self::resolve_validate_error(proposition, err),
+            Err(error) => Self::resolve_validate_error(proposition, error),
         }
     }
 
@@ -664,10 +664,10 @@ impl PropositionContext {
     #[inline(never)]
     fn resolve_validate_error(
         proposition: &Proposition,
-        err: PropositionError,
+        error: PropositionError,
     ) -> Result<(), PropositionError> {
         if matches!(
-            err,
+            error,
             PropositionError::UnknownValue(_)
                 | PropositionError::ValueTypeMismatch { .. }
                 | PropositionError::UnknownStructuralPlace(_)
@@ -677,7 +677,7 @@ impl PropositionContext {
         ) {
             proposition.validate()?;
         }
-        Err(err)
+        Err(error)
     }
 
     #[inline]

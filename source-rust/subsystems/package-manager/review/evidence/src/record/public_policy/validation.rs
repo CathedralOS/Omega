@@ -61,7 +61,9 @@ impl PackagePolicyPublicApi {
             )?;
             value_type(&alias.expansion)?;
         }
-        ordered_by(&self.operators, |a, b| a.coordinate.cmp(&b.coordinate))?;
+        ordered_by(&self.operators, |left, right| {
+            left.coordinate.cmp(&right.coordinate)
+        })?;
         for value in &self.operators {
             root(&value.coordinate.identity, package)?;
             shared::operator(&value.coordinate)?;
@@ -107,7 +109,7 @@ fn roots<T>(
     package: PackageKeyIdentity,
     identity: impl Fn(&T) -> &PackageReviewNominalIdentity,
 ) -> Result {
-    ordered_by(values, |a, b| identity(a).cmp(identity(b)))?;
+    ordered_by(values, |left, right| identity(left).cmp(identity(right)))?;
     for value in values {
         root(identity(value), package)?;
     }

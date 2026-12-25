@@ -567,9 +567,11 @@ pub(crate) fn lower_machine_contracts_with_signatures(
                     authored_requires
                         .iter()
                         .enumerate()
-                        .find_map(|(pos, candidate)| {
+                        .find_map(|(clause_position, candidate)| {
                             (candidate == clause)
-                                .then(|| requires_texts.get(pos).and_then(Option::clone))
+                                .then(|| {
+                                    requires_texts.get(clause_position).and_then(Option::clone)
+                                })
                                 .flatten()
                         })
                         .unwrap_or_else(|| crate::ClauseText {
@@ -608,9 +610,9 @@ pub(crate) fn lower_machine_contracts_with_signatures(
                     authored_ensures
                         .iter()
                         .enumerate()
-                        .find_map(|(pos, candidate)| {
+                        .find_map(|(clause_position, candidate)| {
                             (candidate == clause)
-                                .then(|| ensures_texts.get(pos).and_then(Option::clone))
+                                .then(|| ensures_texts.get(clause_position).and_then(Option::clone))
                                 .flatten()
                         })
                         .unwrap_or_else(|| crate::ClauseText {
@@ -856,26 +858,27 @@ pub(super) fn write_clause_text_from_syntax(
                     out.pieces.push(crate::Piece::Formal(position));
                     return;
                 }
-                if let Some((_, term, _)) =
-                    const_bindings.iter().find(|(n, _, _)| n.as_ref() == name)
+                if let Some((_, term, _)) = const_bindings
+                    .iter()
+                    .find(|(const_name, _, _)| const_name.as_ref() == name)
                 {
                     match term {
                         ScalarTerm::Integer {
-                            value: IntegerValue::Unsigned(v),
+                            value: IntegerValue::Unsigned(unsigned_value),
                             ..
                         } => {
-                            out.push_text(&v.to_string());
+                            out.push_text(&unsigned_value.to_string());
                             return;
                         }
                         ScalarTerm::Integer {
-                            value: IntegerValue::Signed(v),
+                            value: IntegerValue::Signed(signed_value),
                             ..
                         } => {
-                            out.push_text(&v.to_string());
+                            out.push_text(&signed_value.to_string());
                             return;
                         }
-                        ScalarTerm::Boolean(b) => {
-                            out.push_text(if *b { "true" } else { "false" });
+                        ScalarTerm::Boolean(boolean_value) => {
+                            out.push_text(if *boolean_value { "true" } else { "false" });
                             return;
                         }
                         _ => {}

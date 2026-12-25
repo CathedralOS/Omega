@@ -196,9 +196,9 @@ pub(crate) fn belongs_to_normalized_foreign_call(
             record
                 .invocation_site
                 .operation()
-                .is_some_and(|op| instruction.provenance.operations.contains(&op))
+                .is_some_and(|operation| instruction.provenance.operations.contains(&operation))
                 || record.call.scalar_arguments.iter().any(|arg| {
-                    let op = match arg.source {
+                    let defining_operation = match arg.source {
                         Src::Home(home) => Some(home.defining_operation),
                         Src::IntegerImmediate {
                             defining_operation, ..
@@ -211,7 +211,9 @@ pub(crate) fn belongs_to_normalized_foreign_call(
                         } => Some(defining_operation),
                         Src::BlockParameter(_) | Src::Parameter { .. } => None,
                     };
-                    op.is_some_and(|op| instruction.provenance.operations.contains(&op))
+                    defining_operation.is_some_and(|operation| {
+                        instruction.provenance.operations.contains(&operation)
+                    })
                 })
         })
 }

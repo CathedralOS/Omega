@@ -96,17 +96,21 @@ impl TreeArena {
                     && offset.checked_add(displacement) == Some(other_offset)
             }
             (
-                FlatTreeNode::Binary { op, left, right },
+                FlatTreeNode::Binary {
+                    op: operator,
+                    left,
+                    right,
+                },
                 FlatTreeNode::Binary {
                     op: other_op,
                     left: other_left,
                     right: other_right,
                 },
             ) => {
-                op == other_op
+                operator == other_op
                     && ((self.matches_lane(left, other_left, displacement)
                         && self.matches_lane(right, other_right, displacement))
-                        || (op.commutative()
+                        || (operator.commutative()
                             && self.matches_lane(left, other_right, displacement)
                             && self.matches_lane(right, other_left, displacement)))
             }
@@ -176,26 +180,26 @@ impl Op {
     fn packed(
         self,
         width: u32,
-        c: &SelectedConstraintKeys,
+        constraints: &SelectedConstraintKeys,
     ) -> Option<(Kind, RegisterConstraintKey)> {
-        let k = c;
+        let keys = constraints;
         Some(match (self, width) {
-            (Self::Add, 1) => (Kind::PackedAddU8x16Reg, k.packed_add_u8x16_reg?),
-            (Self::Add, 2) => (Kind::PackedAddI16x8Reg, k.packed_add_i16x8_reg?),
-            (Self::Add, 4) => (Kind::PackedAddU32x4Reg, k.packed_add_u32x4_reg?),
-            (Self::Add, 8) => (Kind::PackedAddU64x2Reg, k.packed_add_u64x2_reg?),
-            (Self::Sub, 1) => (Kind::PackedSubU8x16Reg, k.packed_sub_u8x16_reg?),
-            (Self::Sub, 2) => (Kind::PackedSubI16x8Reg, k.packed_sub_i16x8_reg?),
-            (Self::Sub, 4) => (Kind::PackedSubI32x4Reg, k.packed_sub_i32x4_reg?),
-            (Self::Sub, 8) => (Kind::PackedSubU64x2Reg, k.packed_sub_u64x2_reg?),
-            (Self::Mul, 2) => (Kind::PackedMulI16x8Reg, k.packed_mul_i16x8_reg?),
-            (Self::Mul, 4) => (Kind::PackedMulI32x4Reg, k.packed_mul_i32x4_reg?),
-            (Self::And, _) => (Kind::PackedBitAndU8x16Reg, k.packed_bit_and_u8x16_reg?),
-            (Self::Or, _) => (Kind::PackedBitOrU8x16Reg, k.packed_bit_or_u8x16_reg?),
-            (Self::Xor, _) => (Kind::PackedBitXorU64x2Reg, k.packed_bit_xor_u64x2_reg?),
-            (Self::FloatAdd, 4) => (Kind::PackedAddF32x4Reg, k.packed_add_f32x4_reg?),
-            (Self::FloatSub, 4) => (Kind::PackedSubF32x4Reg, k.packed_sub_f32x4_reg?),
-            (Self::FloatMul, 4) => (Kind::PackedMulF32x4Reg, k.packed_mul_f32x4_reg?),
+            (Self::Add, 1) => (Kind::PackedAddU8x16Reg, keys.packed_add_u8x16_reg?),
+            (Self::Add, 2) => (Kind::PackedAddI16x8Reg, keys.packed_add_i16x8_reg?),
+            (Self::Add, 4) => (Kind::PackedAddU32x4Reg, keys.packed_add_u32x4_reg?),
+            (Self::Add, 8) => (Kind::PackedAddU64x2Reg, keys.packed_add_u64x2_reg?),
+            (Self::Sub, 1) => (Kind::PackedSubU8x16Reg, keys.packed_sub_u8x16_reg?),
+            (Self::Sub, 2) => (Kind::PackedSubI16x8Reg, keys.packed_sub_i16x8_reg?),
+            (Self::Sub, 4) => (Kind::PackedSubI32x4Reg, keys.packed_sub_i32x4_reg?),
+            (Self::Sub, 8) => (Kind::PackedSubU64x2Reg, keys.packed_sub_u64x2_reg?),
+            (Self::Mul, 2) => (Kind::PackedMulI16x8Reg, keys.packed_mul_i16x8_reg?),
+            (Self::Mul, 4) => (Kind::PackedMulI32x4Reg, keys.packed_mul_i32x4_reg?),
+            (Self::And, _) => (Kind::PackedBitAndU8x16Reg, keys.packed_bit_and_u8x16_reg?),
+            (Self::Or, _) => (Kind::PackedBitOrU8x16Reg, keys.packed_bit_or_u8x16_reg?),
+            (Self::Xor, _) => (Kind::PackedBitXorU64x2Reg, keys.packed_bit_xor_u64x2_reg?),
+            (Self::FloatAdd, 4) => (Kind::PackedAddF32x4Reg, keys.packed_add_f32x4_reg?),
+            (Self::FloatSub, 4) => (Kind::PackedSubF32x4Reg, keys.packed_sub_f32x4_reg?),
+            (Self::FloatMul, 4) => (Kind::PackedMulF32x4Reg, keys.packed_mul_f32x4_reg?),
             _ => return None,
         })
     }
@@ -376,17 +380,17 @@ struct Window<'a> {
 }
 
 fn operands_unpinned_and_untied(operands: &[selected_instructions::SelectedOperand]) -> bool {
-    operands
-        .iter()
-        .all(|op| op.fixed_view.is_none() && op.tied_to.is_none() && !op.early_clobber)
+    operands.iter().all(|operand| {
+        operand.fixed_view.is_none() && operand.tied_to.is_none() && !operand.early_clobber
+    })
 }
 
 fn constraint_operands_unpinned_and_untied(
     operands: &[register_model::RegisterOperandConstraint],
 ) -> bool {
-    operands
-        .iter()
-        .all(|op| op.fixed_view.is_none() && op.tied_to.is_none() && !op.early_clobber)
+    operands.iter().all(|operand| {
+        operand.fixed_view.is_none() && operand.tied_to.is_none() && !operand.early_clobber
+    })
 }
 
 impl Window<'_> {
@@ -402,30 +406,30 @@ impl Window<'_> {
         if depth > 8 || *self.facts.occurrences.get(value.0 as usize)? != 2 {
             return None;
         }
-        let index = self.rows[..before].iter().rposition(|r| {
-            r.operands
+        let index = self.rows[..before].iter().rposition(|row| {
+            row.operands
                 .last()
-                .is_some_and(|o| o.virtual_register == value)
+                .is_some_and(|operand| operand.virtual_register == value)
         })?;
-        let r = &self.rows[index];
+        let row = &self.rows[index];
         if self.used[index] {
             return None;
         }
         self.used[index] = true;
-        let base = r.operands.first()?.virtual_register;
-        if let Some((false, offset, size)) = r.kind.pointer_access() {
+        let base = row.operands.first()?.virtual_register;
+        if let Some((false, offset, size)) = row.kind.pointer_access() {
             if !matches!(
-                r.kind,
+                row.kind,
                 Kind::Load8 { .. }
                     | Kind::Load16 { .. }
                     | Kind::Load32 { .. }
                     | Kind::Load64 { .. }
             ) || size != self.width as usize
-                || r.operands.len() != 2
-                || r.operands[0].access != RegisterOperandAccess::Use
-                || r.operands[1].access != RegisterOperandAccess::Def
-                || !operands_unpinned_and_untied(&r.operands)
-                || r.operands[0].class != self.load_base_class
+                || row.operands.len() != 2
+                || row.operands[0].access != RegisterOperandAccess::Use
+                || row.operands[1].access != RegisterOperandAccess::Def
+                || !operands_unpinned_and_untied(&row.operands)
+                || row.operands[0].class != self.load_base_class
                 || self
                     .function
                     .virtual_registers
@@ -434,7 +438,7 @@ impl Window<'_> {
             {
                 return None;
             }
-            let (access, origin) = self.facts.single_memory(r, self.block)?;
+            let (access, origin) = self.facts.single_memory(row, self.block)?;
             if access.byte_offset != offset
                 || access.byte_count != self.width
                 || access.role != SelectedMemoryAccessRole::ReadPlace
@@ -485,14 +489,14 @@ impl Window<'_> {
         // Normalizing a wrapping result above the stored lane width is
         // redundant. Never look through a truncation within a wider lane.
         if matches!(
-            (self.width, r.kind),
+            (self.width, row.kind),
             (1, Kind::ZeroExtendU8 | Kind::SignExtendI8)
                 | (2, Kind::ZeroExtendU16 | Kind::SignExtendI16)
                 | (4, Kind::BitsToFloat32 | Kind::Float32ToBits)
-        ) && r.operands.len() == 2
-            && r.operands[0].access == RegisterOperandAccess::Use
-            && r.operands[1].access == RegisterOperandAccess::Def
-            && operands_unpinned_and_untied(&r.operands)
+        ) && row.operands.len() == 2
+            && row.operands[0].access == RegisterOperandAccess::Use
+            && row.operands[1].access == RegisterOperandAccess::Def
+            && operands_unpinned_and_untied(&row.operands)
         {
             let tree = self.trace(base, index, depth + 1, emit, packs, tree_arena)?;
             if emit {
@@ -500,8 +504,8 @@ impl Window<'_> {
             }
             return Some(tree);
         }
-        let op = Op::scalar(&r.kind, self.width)?;
-        let (kind, key) = op.packed(self.width, self.constraints)?;
+        let operator = Op::scalar(&row.kind, self.width)?;
+        let (kind, key) = operator.packed(self.width, self.constraints)?;
         let packed =
             crate::instruction_selection::selection::constraints::row(self.catalog, key).ok()?;
         if packed.operands.len() != 3
@@ -509,22 +513,25 @@ impl Window<'_> {
             || packed.operands[1].access != RegisterOperandAccess::Use
             || packed.operands[2].access != RegisterOperandAccess::Def
             || !constraint_operands_unpinned_and_untied(&packed.operands)
-            || packed.operands.iter().any(|op| op.class != self.vec_class)
-            || r.implicit_uses != packed.implicit_uses
+            || packed
+                .operands
+                .iter()
+                .any(|operand| operand.class != self.vec_class)
+            || row.implicit_uses != packed.implicit_uses
             || !packed.clobbers.is_empty()
             || !packed.implicit_defs.is_empty()
         {
             return None;
         }
-        if r.operands.len() != 3
-            || r.operands[0].access != RegisterOperandAccess::Use
-            || r.operands[1].access != RegisterOperandAccess::Use
-            || r.operands[2].access != RegisterOperandAccess::Def
-            || !operands_unpinned_and_untied(&r.operands)
+        if row.operands.len() != 3
+            || row.operands[0].access != RegisterOperandAccess::Use
+            || row.operands[1].access != RegisterOperandAccess::Use
+            || row.operands[2].access != RegisterOperandAccess::Def
+            || !operands_unpinned_and_untied(&row.operands)
         {
             return None;
         }
-        let rhs = r.operands[1].virtual_register;
+        let rhs = row.operands[1].virtual_register;
         let left = self.trace(base, index, depth + 1, emit, packs, tree_arena)?;
         let right = self.trace(rhs, index, depth + 1, emit, packs, tree_arena)?;
         if emit {
@@ -538,7 +545,11 @@ impl Window<'_> {
                 access: None,
             });
         }
-        tree_arena.push(FlatTreeNode::Binary { op, left, right })
+        tree_arena.push(FlatTreeNode::Binary {
+            op: operator,
+            left,
+            right,
+        })
     }
 }
 
@@ -623,10 +634,10 @@ fn candidate(
         return None;
     }
     let width = size as u32;
-    let a = facts.memory(first, &function.blocks[block])?;
-    if a.role != SelectedMemoryAccessRole::WritePlace
-        || a.byte_offset != offset
-        || a.byte_count != width
+    let first_access = facts.memory(first, &function.blocks[block])?;
+    if first_access.role != SelectedMemoryAccessRole::WritePlace
+        || first_access.byte_offset != offset
+        || first_access.byte_count != width
     {
         return None;
     }
@@ -646,8 +657,8 @@ fn candidate(
         }
         let (access, origin) = facts.single_memory(row, &function.blocks[block])?;
         if access.role != SelectedMemoryAccessRole::WritePlace
-            || access.place != a.place
-            || origin != a.origin
+            || access.place != first_access.place
+            || origin != first_access.origin
             || access.byte_offset != expected_offset
             || access.byte_count != width
         {
@@ -664,7 +675,7 @@ fn candidate(
         facts,
         catalog,
         constraints,
-        store: &a,
+        store: &first_access,
         dst: base,
         width,
         vec_class,
@@ -695,7 +706,7 @@ fn candidate(
         }
     }
     let used_slice = &window.used[..window_length];
-    let start = used_slice.iter().position(|v| *v)?;
+    let start = used_slice.iter().position(|is_used| *is_used)?;
     if used_slice[start..].contains(&false) {
         return None;
     }
@@ -705,36 +716,37 @@ fn candidate(
     // charges are transferred in source order to the single packed store.
     // Refuse any implicit machine state consumed elsewhere, including flags
     // carried into another block. Explicit operands alone do not describe it.
-    if rows[start..end].iter().any(|r| {
-        (Op::scalar(&r.kind, width).is_none() && !r.implicit_uses.is_empty())
-            || r.clobbers
+    if rows[start..end].iter().any(|row| {
+        (Op::scalar(&row.kind, width).is_none() && !row.implicit_uses.is_empty())
+            || row
+                .clobbers
                 .iter()
-                .chain(&r.implicit_defs)
+                .chain(&row.implicit_defs)
                 .any(|unit| facts.implicit_reads.contains(*unit))
     }) {
         return None;
     }
-    if rows[start..end].iter().any(|r| {
-        !r.provenance.edges.is_empty()
-            || r.provenance.has_any_obligations()
-            || r.provenance.inlined_machine().is_some()
+    if rows[start..end].iter().any(|row| {
+        !row.provenance.edges.is_empty()
+            || row.provenance.has_any_obligations()
+            || row.provenance.inlined_machine().is_some()
     }) {
         return None;
     }
-    for r in &rows[start..end] {
-        let expected = usize::from(r.kind.pointer_access().is_some());
-        if facts.access_count(r.id) != expected {
+    for row in &rows[start..end] {
+        let expected = usize::from(row.kind.pointer_access().is_some());
+        if facts.access_count(row.id) != expected {
             return None;
         }
-        let first = facts.anchors.partition_point(|(id, _)| *id < r.id.0);
+        let first = facts.anchors.partition_point(|(id, _)| *id < row.id.0);
         for (_, reg) in facts.anchors[first..]
             .iter()
-            .take_while(|(id, _)| *id == r.id.0)
+            .take_while(|(id, _)| *id == row.id.0)
         {
-            if !r
+            if !row
                 .operands
                 .iter()
-                .any(|o| o.access.writes() && o.virtual_register == *reg)
+                .any(|operand| operand.access.writes() && operand.virtual_register == *reg)
             {
                 return None;
             }
@@ -745,11 +757,11 @@ fn candidate(
     let mut live_base_count = 1usize;
     let mut live_bases_overflow = false;
     let mut has_load = false;
-    for p in &packs {
-        if let Some(load) = &p.access {
+    for pack in &packs {
+        if let Some(load) = &pack.access {
             has_load = true;
             load.byte_offset.checked_add(PACK_BYTES as u32)?;
-            let addr = p.inputs[0];
+            let addr = pack.inputs[0];
             if !live_bases[..live_base_count].contains(&addr) {
                 if live_base_count < live_bases.len() {
                     live_bases[live_base_count] = addr;
@@ -762,25 +774,25 @@ fn candidate(
     }
     if has_load {
         let checked_bases = &live_bases[..live_base_count];
-        for r in &rows[start..store] {
-            for op in &r.operands {
-                if !op.access.writes() {
+        for row in &rows[start..store] {
+            for operand in &row.operands {
+                if !operand.access.writes() {
                     continue;
                 }
-                let reg = op.virtual_register;
+                let reg = operand.virtual_register;
                 if checked_bases.contains(&reg)
                     || (live_bases_overflow
                         && packs
                             .iter()
-                            .any(|p| p.access.is_some() && p.inputs[0] == reg))
+                            .any(|pack| pack.access.is_some() && pack.inputs[0] == reg))
                 {
                     return None;
                 }
             }
         }
     }
-    for p in &mut packs {
-        p.scalar += lower;
+    for pack in &mut packs {
+        pack.scalar += lower;
     }
     packs.push(Pack {
         kind: Kind::PackedStore128 {
@@ -791,7 +803,7 @@ fn candidate(
         input_count: 2,
         scalar: store,
         output: None,
-        access: Some(a),
+        access: Some(first_access),
     });
     // Closed packs require no insert/extract instructions.
     (packs.len() < end - start).then_some(Candidate { start, end, packs })
@@ -889,19 +901,19 @@ pub(crate) fn vectorize(
             }
         }
     }
-    for r in function.instructions_and_terminators() {
-        for unit in &r.implicit_uses {
+    for row in function.instructions_and_terminators() {
+        for unit in &row.implicit_uses {
             implicit_reads.insert(*unit);
         }
-        for op in &r.operands {
-            if let Some(slot) = occurrences.get_mut(op.virtual_register.0 as usize) {
+        for operand in &row.operands {
+            if let Some(slot) = occurrences.get_mut(operand.virtual_register.0 as usize) {
                 *slot = slot.saturating_add(1);
             }
         }
     }
-    for b in function.blocks.iter() {
-        for s in crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&b.terminator) {
-            for binding in &s.bindings {
+    for block in function.blocks.iter() {
+        for successor in crate::instruction_selection::selection::transport::TerminatorSuccessors::from_terminator(&block.terminator) {
+            for binding in &successor.bindings {
                 if let SelectedValueTransport::Registers {
                     argument,
                     parameter,
@@ -921,8 +933,8 @@ pub(crate) fn vectorize(
     let mut anchors: Vec<_> = function
         .virtual_registers
         .iter()
-        .filter(|r| occurrences[r.id.0 as usize] != 0)
-        .filter_map(|r| Some((r.origin.origin_instruction()?.0, r.id)))
+        .filter(|row| occurrences[row.id.0 as usize] != 0)
+        .filter_map(|row| Some((row.origin.origin_instruction()?.0, row.id)))
         .collect();
     if !anchors.is_sorted_by_key(|(instruction_id, _)| *instruction_id) {
         anchors.sort_unstable_by_key(|(instruction_id, _)| *instruction_id);
@@ -1169,13 +1181,13 @@ fn apply(
     let mut provenance_operations = SlpUniqueList::default();
     let mut provenance_values = SlpUniqueList::default();
     let mut provenance = selected_instructions::SelectedInstructionProvenance::default();
-    for r in &function.blocks[block].instructions[plan.start..plan.end] {
-        provenance.work.extend_from_slice(&r.provenance.work);
-        for &op in &r.provenance.operations {
-            provenance_operations.insert(op, |id| id.get());
+    for row in &function.blocks[block].instructions[plan.start..plan.end] {
+        provenance.work.extend_from_slice(&row.provenance.work);
+        for &operand in &row.provenance.operations {
+            provenance_operations.insert(operand, |id| id.get());
         }
-        for &v in &r.provenance.values {
-            provenance_values.insert(v, |id| id.get());
+        for &value in &row.provenance.values {
+            provenance_values.insert(value, |id| id.get());
         }
     }
     provenance.operations = provenance_operations.into_vec();
@@ -1184,28 +1196,29 @@ fn apply(
     if !provenance.work_settles_only_claimed_sites() {
         return Ok(());
     }
-    for p in plan.packs {
-        let r = &function.blocks[block].instructions[p.scalar];
-        let id = r.id;
+    for pack in plan.packs {
+        let row = &function.blocks[block].instructions[pack.scalar];
+        let id = row.id;
         let mut inputs = [VirtualRegisterId(0); 3];
-        let mut input_count = p.input_count;
+        let mut input_count = pack.input_count;
         for slot_index in 0..input_count {
-            let mut register = p.inputs[slot_index];
+            let mut register = pack.inputs[slot_index];
             if let Some(packed) = regs.get(register) {
                 register = packed;
             }
             inputs[slot_index] = register;
         }
-        let store = matches!(p.kind, Kind::PackedStore128 { .. });
-        if let Some(old) = p.output {
+        let store = matches!(pack.kind, Kind::PackedStore128 { .. });
+        if let Some(old) = pack.output {
             let operand = input_count;
             let reg = VirtualRegisterId(
                 u32::try_from(function.virtual_registers.len())
                     .map_err(|_| SelectedInstructionError::custody())?,
             );
-            let class = crate::instruction_selection::selection::constraints::row(catalog, p.key)?
-                .operands[operand]
-                .class;
+            let class =
+                crate::instruction_selection::selection::constraints::row(catalog, pack.key)?
+                    .operands[operand]
+                    .class;
             function.virtual_registers.push(VirtualRegister {
                 id: reg,
                 scalar_type: ty,
@@ -1223,8 +1236,8 @@ fn apply(
         }
         output.push(instruction(
             id,
-            p.kind,
-            p.key,
+            pack.kind,
+            pack.key,
             &inputs[..input_count],
             if store {
                 std::mem::take(&mut provenance)
@@ -1233,9 +1246,9 @@ fn apply(
             },
             catalog,
         )?);
-        if let Some(mut a) = p.access {
-            a.byte_count = 16;
-            memory.push(a);
+        if let Some(mut access) = pack.access {
+            access.byte_count = 16;
+            memory.push(access);
         }
     }
     let rows = &function.blocks[block].instructions[plan.start..plan.end];
@@ -1294,28 +1307,29 @@ mod tests {
         operation: Kind,
     ) -> Fixture {
         let env = register_environment::baseline_target_register_environment(target).unwrap();
-        let k = env.selected_keys();
+        let keys = env.selected_keys();
         #[allow(
             clippy::wildcard_enum_match_arm,
             reason = "test dispatches over full 595+ variant SelectedInstructionKind ISA catalog"
         )]
         let key = match operation {
-            Kind::WrappingAddI64 => k.add_i64,
+            Kind::WrappingAddI64 => keys.add_i64,
             Kind::WrappingSubtractI64
             | Kind::BitwiseXorI64
             | Kind::BitwiseOrI64
-            | Kind::BitwiseAndI64 => k.subtract_i64,
-            Kind::WrappingMultiplyI64 => k.multiply_i64,
+            | Kind::BitwiseAndI64 => keys.subtract_i64,
+            Kind::WrappingMultiplyI64 => keys.multiply_i64,
             _ => unreachable!(),
         };
         let catalog = env.constraints().clone();
-        let constraints = k.clone();
+        let constraints = keys.clone();
         let base = VirtualRegisterId(0);
         let ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
-        let class = crate::instruction_selection::selection::constraints::row(&catalog, k.add_i64)
-            .unwrap()
-            .operands[0]
-            .class;
+        let class =
+            crate::instruction_selection::selection::constraints::row(&catalog, keys.add_i64)
+                .unwrap()
+                .operands[0]
+                .class;
         let mut regs = vec![VirtualRegister {
             id: base,
             scalar_type: ty,
@@ -1349,13 +1363,13 @@ mod tests {
                 });
                 inputs.push(reg);
             }
-            if let Some((write, off, sz)) = kind.pointer_access() {
+            if let Some((write, byte_offset, byte_size)) = kind.pointer_access() {
                 accesses.push(SelectedMemoryAccess {
                     instruction: id,
                     origin: SelectedMemoryAccessOrigin::Block(block),
                     place,
-                    byte_offset: off,
-                    byte_count: sz as u32,
+                    byte_offset: byte_offset,
+                    byte_count: byte_size as u32,
                     role: if write {
                         SelectedMemoryAccessRole::WritePlace
                     } else {
@@ -1370,21 +1384,21 @@ mod tests {
             let offset = u32::from(lane * width);
             let mut load = |byte_offset| {
                 let (kind, key) = match width {
-                    1 => (Kind::Load8 { byte_offset }, k.load8.unwrap()),
-                    2 => (Kind::Load16 { byte_offset }, k.load16.unwrap()),
-                    4 => (Kind::Load32 { byte_offset }, k.load32.unwrap()),
-                    8 => (Kind::Load64 { byte_offset }, k.load64.unwrap()),
+                    1 => (Kind::Load8 { byte_offset }, keys.load8.unwrap()),
+                    2 => (Kind::Load16 { byte_offset }, keys.load16.unwrap()),
+                    4 => (Kind::Load32 { byte_offset }, keys.load32.unwrap()),
+                    8 => (Kind::Load64 { byte_offset }, keys.load64.unwrap()),
                     _ => unreachable!(),
                 };
                 add(kind, key, vec![base], false)
             };
-            let a = load(offset);
-            let b = load(16 + offset);
+            let first_load = load(offset);
+            let second_load = load(16 + offset);
             let extra = chain.then(|| (load(48 + offset), load(64 + offset)));
             let operands = if swap && lane % 2 == 1 {
-                vec![b, a]
+                vec![second_load, first_load]
             } else {
-                vec![a, b]
+                vec![first_load, second_load]
             };
             let result = add(operation, key, operands, false);
             let result = if width == 1
@@ -1392,40 +1406,45 @@ mod tests {
             {
                 add(
                     Kind::ZeroExtendU8,
-                    k.extend_integer_word,
+                    keys.extend_integer_word,
                     vec![result],
                     false,
                 )
             } else {
                 result
             };
-            stores.push(if let Some((c, d)) = extra {
-                let product = add(Kind::WrappingMultiplyI64, k.multiply_i64, vec![c, d], false);
+            stores.push(if let Some((extra_left, extra_right)) = extra {
+                let product = add(
+                    Kind::WrappingMultiplyI64,
+                    keys.multiply_i64,
+                    vec![extra_left, extra_right],
+                    false,
+                );
                 let args = if swap && lane % 2 == 1 {
                     vec![product, result]
                 } else {
                     vec![result, product]
                 };
-                add(Kind::BitwiseXorI64, k.subtract_i64, args, false)
+                add(Kind::BitwiseXorI64, keys.subtract_i64, args, false)
             } else {
                 result
             });
         }
-        for (i, val) in stores.into_iter().enumerate() {
+        for (store_index, store_value) in stores.into_iter().enumerate() {
             add(
                 Kind::Store {
-                    byte_offset: 32 + i as u32 * u32::from(width),
+                    byte_offset: 32 + store_index as u32 * u32::from(width),
                     byte_size: width,
                 },
-                k.store.unwrap(),
-                vec![base, val],
+                keys.store.unwrap(),
+                vec![base, store_value],
                 true,
             );
         }
-        let ret = instruction(
+        let return_inst = instruction(
             SelectedInstructionId(rows.len() as u32),
             Kind::ReturnUnit,
-            k.return_unit,
+            keys.return_unit,
             &[],
             Default::default(),
             &catalog,
@@ -1452,7 +1471,7 @@ mod tests {
                 origin: SelectedBlockOrigin::Source(block),
                 instructions: rows,
                 terminator: SelectedTerminator::Return {
-                    instruction: ret,
+                    instruction: return_inst,
                     psi_return_edge: EdgeId::new(1).unwrap(),
                 },
             }]
@@ -1469,10 +1488,10 @@ mod tests {
             (8, Kind::PackedAddU64x2Reg),
         ] {
             for swap in [false, true] {
-                let (mut f, c, catalog) = fixture(width, swap, false);
-                let before: Vec<_> = f.instructions().map(|r| r.kind).collect();
-                vectorize(&mut f, &c, &catalog).unwrap();
-                let after: Vec<_> = f.instructions().map(|r| r.kind).collect();
+                let (mut function, constraints, catalog) = fixture(width, swap, false);
+                let before: Vec<_> = function.instructions().map(|row| row.kind).collect();
+                vectorize(&mut function, &constraints, &catalog).unwrap();
+                let after: Vec<_> = function.instructions().map(|row| row.kind).collect();
                 assert_eq!(
                     after,
                     [
@@ -1483,7 +1502,7 @@ mod tests {
                     ]
                 );
                 verify_selected_function_invariants_with_scratch(
-                    &f,
+                    &function,
                     &mut SelectedInvariantScratch::new(),
                 )
                 .unwrap();
@@ -1614,10 +1633,10 @@ mod tests {
 
     #[test]
     fn looks_through_alternating_add_and_multiply_subtrees() {
-        let (mut f, c, catalog) = fixture(4, true, true);
-        let before: Vec<_> = f.instructions().map(|r| r.kind).collect();
-        vectorize(&mut f, &c, &catalog).unwrap();
-        let after: Vec<_> = f.instructions().map(|r| r.kind).collect();
+        let (mut function, constraints, catalog) = fixture(4, true, true);
+        let before: Vec<_> = function.instructions().map(|row| row.kind).collect();
+        vectorize(&mut function, &constraints, &catalog).unwrap();
+        let after: Vec<_> = function.instructions().map(|row| row.kind).collect();
         assert_eq!(
             after,
             [
@@ -1631,19 +1650,26 @@ mod tests {
                 Kind::PackedStore128 { byte_offset: 32 }
             ]
         );
-        verify_selected_function_invariants_with_scratch(&f, &mut SelectedInvariantScratch::new())
-            .unwrap();
+        verify_selected_function_invariants_with_scratch(
+            &function,
+            &mut SelectedInvariantScratch::new(),
+        )
+        .unwrap();
         println!("before {before:?}\nafter {after:?}");
     }
 
     #[test]
     fn binary32_packs_preserve_operand_order() {
         for swap in [false, true] {
-            let (mut f, c, catalog) = fixture(4, swap, false);
+            let (mut function, constraints, catalog) = fixture(4, swap, false);
             for lane in 0..4 {
-                let old = &f.blocks[0].instructions[lane * 3 + 2];
-                let operands: Vec<_> = old.operands.iter().map(|o| o.virtual_register).collect();
-                f.blocks[0].instructions[lane * 3 + 2] = instruction(
+                let old = &function.blocks[0].instructions[lane * 3 + 2];
+                let operands: Vec<_> = old
+                    .operands
+                    .iter()
+                    .map(|operand| operand.virtual_register)
+                    .collect();
+                function.blocks[0].instructions[lane * 3 + 2] = instruction(
                     old.id,
                     Kind::NearestIeeeFloatArithmetic {
                         form: selected_instructions::IeeeFloatArithmeticForm {
@@ -1651,40 +1677,45 @@ mod tests {
                             format: IeeeFloatFormat::Binary32,
                         },
                     },
-                    c.ieee_float_arithmetic.unwrap(),
+                    constraints.ieee_float_arithmetic.unwrap(),
                     &operands,
                     Default::default(),
                     &catalog,
                 )
                 .unwrap();
             }
-            let before = f.clone();
-            vectorize(&mut f, &c, &catalog).unwrap();
+            let before = function.clone();
+            vectorize(&mut function, &constraints, &catalog).unwrap();
             if swap {
-                assert_eq!(f, before);
+                assert_eq!(function, before);
             } else {
-                assert_eq!(f.blocks[0].instructions[2].kind, Kind::PackedAddF32x4Reg);
+                assert_eq!(
+                    function.blocks[0].instructions[2].kind,
+                    Kind::PackedAddF32x4Reg
+                );
             }
         }
     }
 
     #[test]
     fn isolated_scalar_arithmetic_stays_scalar() {
-        let (mut f, c, catalog) = fixture(4, false, false);
-        f.blocks[0].instructions.truncate(3);
-        f.memory_accesses.retain(|a| a.instruction.0 < 3);
-        let before = f.clone();
-        vectorize(&mut f, &c, &catalog).unwrap();
-        assert_eq!(f, before);
+        let (mut function, constraints, catalog) = fixture(4, false, false);
+        function.blocks[0].instructions.truncate(3);
+        function
+            .memory_accesses
+            .retain(|access| access.instruction.0 < 3);
+        let before = function.clone();
+        vectorize(&mut function, &constraints, &catalog).unwrap();
+        assert_eq!(function, before);
     }
 
     #[test]
     fn rejects_noncontiguous_aliasing_mixed_incomplete_and_unsupported_trees() {
         for case in 0..5 {
-            let (mut f, c, catalog) = fixture(4, false, false);
+            let (mut function, constraints, catalog) = fixture(4, false, false);
             match case {
                 0 => {
-                    f.blocks[0].instructions[15].kind = Kind::Store {
+                    function.blocks[0].instructions[15].kind = Kind::Store {
                         byte_offset: 48,
                         byte_size: 4,
                     }
@@ -1692,22 +1723,23 @@ mod tests {
                 1 => {
                     for lane in 0..4 {
                         let offset = lane as u32 * 4;
-                        f.blocks[0].instructions[12 + lane].kind = Kind::Store {
+                        function.blocks[0].instructions[12 + lane].kind = Kind::Store {
                             byte_offset: offset,
                             byte_size: 4,
                         };
-                        let id = f.blocks[0].instructions[12 + lane].id;
-                        f.memory_accesses
+                        let id = function.blocks[0].instructions[12 + lane].id;
+                        function
+                            .memory_accesses
                             .iter_mut()
-                            .find(|a| a.instruction == id)
+                            .find(|access| access.instruction == id)
                             .unwrap()
                             .byte_offset = offset;
                     }
                 }
-                2 => f.blocks[0].instructions[5].kind = Kind::WrappingSubtractI64,
-                3 => f.blocks[0].instructions.truncate(13),
+                2 => function.blocks[0].instructions[5].kind = Kind::WrappingSubtractI64,
+                3 => function.blocks[0].instructions.truncate(13),
                 4 => {
-                    f.blocks[0].instructions[2].kind = Kind::ExactAddI64 {
+                    function.blocks[0].instructions[2].kind = Kind::ExactAddI64 {
                         obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
                         accepted_fact:
                             optimization_core::AcceptedObligationFactIdentity::from_bytes([1; 32]),
@@ -1715,9 +1747,9 @@ mod tests {
                 }
                 _ => unreachable!(),
             }
-            let before = f.clone();
-            vectorize(&mut f, &c, &catalog).unwrap();
-            assert_eq!(f, before, "case {case}");
+            let before = function.clone();
+            vectorize(&mut function, &constraints, &catalog).unwrap();
+            assert_eq!(function, before, "case {case}");
         }
     }
 
@@ -1932,18 +1964,18 @@ mod tests {
         let (mut func, constraints, catalog) = fixture(4, false, false);
         let base_off = u32::MAX - 15;
         for (lane, inst_idx) in [12usize, 13, 14, 15].into_iter().enumerate() {
-            let off = base_off + (lane as u32) * 4;
+            let byte_offset = base_off + (lane as u32) * 4;
             func.blocks[0].instructions[inst_idx].kind = Kind::Store {
-                byte_offset: off,
+                byte_offset: byte_offset,
                 byte_size: 4,
             };
             let inst_id = func.blocks[0].instructions[inst_idx].id;
             if let Some(access) = func
                 .memory_accesses
                 .iter_mut()
-                .find(|a| a.instruction == inst_id)
+                .find(|access| access.instruction == inst_id)
             {
-                access.byte_offset = off;
+                access.byte_offset = byte_offset;
             }
         }
         let before = func.clone();

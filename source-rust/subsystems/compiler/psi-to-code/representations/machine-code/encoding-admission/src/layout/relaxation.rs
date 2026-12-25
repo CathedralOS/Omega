@@ -177,7 +177,7 @@ impl<'a> BlockOffsets<'a> {
                 blocks
                     .binary_search_by_key(&block, |entry| entry.block)
                     .ok()
-                    .map(|pos| blocks[pos].offset)
+                    .map(|block_position| blocks[block_position].offset)
             }
             Self::Sorted(entries) => {
                 if let Some(&(id, offset)) = entries.get(hint)
@@ -188,7 +188,7 @@ impl<'a> BlockOffsets<'a> {
                 entries
                     .binary_search_by_key(&block, |(id, _)| *id)
                     .ok()
-                    .map(|pos| entries[pos].1)
+                    .map(|entry_position| entries[entry_position].1)
             }
         }
     }

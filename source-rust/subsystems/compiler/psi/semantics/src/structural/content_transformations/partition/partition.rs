@@ -503,10 +503,10 @@ pub(super) fn checked_return(
         let claim =
             crate::exactly_one::exactly_one(machine.content_entry_claims.iter(), |binding| {
                 binding.input == *entry.place
-                    && binding
-                        .projections
-                        .iter()
-                        .any(|p| p.projection == entry.projection && p.algebra == *law.algebra())
+                    && binding.projections.iter().any(|projected| {
+                        projected.projection == entry.projection
+                            && projected.algebra == *law.algebra()
+                    })
             })
             .ok_or("partition needs the consumed entry carrying its exact projection")?;
         input_places.push(formal.place);
@@ -643,8 +643,8 @@ pub(super) fn checked_return(
             result
                 .projected_qualifications
                 .iter()
-                .filter(|q| q.domain == domain_id)
-                .map(|q| q.path.as_slice()),
+                .filter(|qualification| qualification.domain == domain_id)
+                .map(|qualification| qualification.path.as_slice()),
         );
         // A whole result promised in the domain (`ensures result in D`) is an
         // occurrence too: the law is what establishes that promise.

@@ -199,7 +199,7 @@ impl BlockObservations {
             self.at_entry
                 .binary_search_by(|(key, _)| key.cmp(leaf))
                 .ok()
-                .map(|pos| self.at_entry[pos].1)
+                .map(|entry_index| self.at_entry[entry_index].1)
         }
     }
 
@@ -212,8 +212,8 @@ impl BlockObservations {
             return;
         }
         // Stable sort preserves the earliest declared value per backing place.
-        if !self.at_entry.is_sorted_by(|a, b| a.0 <= b.0) {
-            self.at_entry.sort_by(|a, b| a.0.cmp(&b.0));
+        if !self.at_entry.is_sorted_by(|left, right| left.0 <= right.0) {
+            self.at_entry.sort_by(|left, right| left.0.cmp(&right.0));
         }
         self.at_entry
             .dedup_by(|later, earlier| later.0 == earlier.0);
@@ -261,8 +261,8 @@ fn pack_sorted_csr<K: Ord, V>(
         return;
     }
     // Stable sort groups identical keys while keeping authored order within each group.
-    if raw.len() > 1 && !raw.is_sorted_by(|a, b| a.0 <= b.0) {
-        raw.sort_by(|a, b| a.0.cmp(&b.0));
+    if raw.len() > 1 && !raw.is_sorted_by(|left, right| left.0 <= right.0) {
+        raw.sort_by(|left, right| left.0.cmp(&right.0));
     }
     entries.reserve(raw.len());
     for (key, value) in raw.drain(..) {

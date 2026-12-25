@@ -687,9 +687,9 @@ impl ClosedCallEdges {
         let mut targets = vec![0u32; total as usize];
         for (caller, next) in edges {
             if caller < spec_count {
-                let pos = offsets[caller] as usize;
-                targets[pos] = next as u32;
-                offsets[caller] = (pos + 1) as u32;
+                let target_index = offsets[caller] as usize;
+                targets[target_index] = next as u32;
+                offsets[caller] = (target_index + 1) as u32;
             }
         }
         offsets.copy_within(0..spec_count, 1);
@@ -1751,11 +1751,11 @@ fn collect_array_extent_machine_symbols_in_ref(
                 }
                 syntax_trees::types::FixedArrayLength::ConstCall(ident) => {
                     let name = ident.as_str(context.syntax);
-                    let src = ident.source_span().source_id;
+                    let source_id = ident.source_span().source_id;
                     for &item_handle in context.syntax.root_item_handles() {
                         if let Item::Machine(machine) = context.syntax.items.item(item_handle)
                             && machine.name.as_str(context.syntax) == name
-                            && machine.name.source_span().source_id == src
+                            && machine.name.source_span().source_id == source_id
                             && let Some(sym) = context
                                 .resolved
                                 .item_symbol(context.dense_index, item_handle)

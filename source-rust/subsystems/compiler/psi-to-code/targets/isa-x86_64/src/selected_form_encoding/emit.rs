@@ -4,12 +4,12 @@ use super::X86_64SelectedFormEncodingError as Error;
 
 pub const X86_64_BYTE_LITERAL_ADDRESS_FIELD_OFFSET: u16 = 3; // Offset of `disp32` inside 7-byte `lea reg, [rip + disp32]`.
 
-pub(crate) const fn rex(w: bool, r: u8, x: u8, b: u8) -> u8 {
-    0x40 | (if w { 8 } else { 0 }) | ((r >> 3) << 2) | ((x >> 3) << 1) | (b >> 3)
+pub(crate) const fn rex(wide: bool, reg: u8, index: u8, base: u8) -> u8 {
+    0x40 | (if wide { 8 } else { 0 }) | ((reg >> 3) << 2) | ((index >> 3) << 1) | (base >> 3)
 }
 
-pub(crate) const fn rex64(r: u8, x: u8, b: u8) -> u8 {
-    rex(true, r, x, b)
+pub(crate) const fn rex64(reg: u8, index: u8, base: u8) -> u8 {
+    rex(true, reg, index, base)
 }
 
 pub(crate) const fn modrm(mode: u8, reg: u8, rm: u8) -> u8 {
@@ -98,15 +98,19 @@ pub(crate) fn append_indexed_byte_load(
 // Emits `setcc r8; movzx r32, r8` to materialize a 0/1 boolean across the full 64-bit GPR.
 // Registers 4..7 need an explicit REX (`0x40`) so the byte operand selects `spl`/`bpl`/`sil`/`dil`
 // instead of the legacy high-byte registers `ah`/`ch`/`dh`/`bh`.
-pub(crate) fn append_boolean(bytes: &mut Vec<u8>, dst: u8, condition: u8) {
-    if dst >= 4 {
-        bytes.push(0x40 | (dst >> 3));
+pub(crate) fn append_boolean(bytes: &mut Vec<u8>, destination: u8, condition: u8) {
+    if destination >= 4 {
+        bytes.push(0x40 | (destination >> 3));
     }
-    bytes.extend([0x0f, 0x90 | condition, 0xc0 | (dst & 7)]);
-    if dst >= 4 {
-        bytes.push(0x40 | ((dst >> 3) << 2) | (dst >> 3));
+    bytes.extend([0x0f, 0x90 | condition, 0xc0 | (destination & 7)]);
+    if destination >= 4 {
+        bytes.push(0x40 | ((destination >> 3) << 2) | (destination >> 3));
     }
-    bytes.extend([0x0f, 0xb6, 0xc0 | ((dst & 7) << 3) | (dst & 7)]);
+    bytes.extend([
+        0x0f,
+        0xb6,
+        0xc0 | ((destination & 7) << 3) | (destination & 7),
+    ]);
 }
 
 pub(crate) fn append_jcc_rel32<L>(

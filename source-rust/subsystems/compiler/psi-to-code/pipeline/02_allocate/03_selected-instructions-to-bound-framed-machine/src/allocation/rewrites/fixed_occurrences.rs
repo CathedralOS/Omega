@@ -1424,7 +1424,7 @@ fn select_copy_row<'a>(
         && f64_row
             .operands
             .first()
-            .is_some_and(|op| op.class == register.class)
+            .is_some_and(|operand| operand.class == register.class)
     {
         return Some((SelectedInstructionKind::CopyFloat64, f64_row));
     }
@@ -1433,7 +1433,7 @@ fn select_copy_row<'a>(
         && p128_row
             .operands
             .first()
-            .is_some_and(|op| op.class == register.class)
+            .is_some_and(|operand| operand.class == register.class)
     {
         return Some((SelectedInstructionKind::PackedCopy128Reg, p128_row));
     }
@@ -1442,7 +1442,7 @@ fn select_copy_row<'a>(
         && p256_row
             .operands
             .first()
-            .is_some_and(|op| op.class == register.class)
+            .is_some_and(|operand| operand.class == register.class)
     {
         return Some((SelectedInstructionKind::PackedCopy256Reg, p256_row));
     }

@@ -695,20 +695,20 @@ impl<'a> NativeFunction<'a> {
                             out.push(right.place);
                         }
                         crate::LegalizedScalarInstructionKind::PackedIntegerTernary {
-                            a,
-                            b,
-                            c,
+                            a: first_operand,
+                            b: second_operand,
+                            c: third_operand,
                             ..
                         }
                         | crate::LegalizedScalarInstructionKind::PackedFloatTernary {
-                            a,
-                            b,
-                            c,
+                            a: first_operand,
+                            b: second_operand,
+                            c: third_operand,
                             ..
                         } => {
-                            out.push(a.place);
-                            out.push(b.place);
-                            out.push(c.place);
+                            out.push(first_operand.place);
+                            out.push(second_operand.place);
+                            out.push(third_operand.place);
                         }
                         crate::LegalizedScalarInstructionKind::StoreStructuralField {
                             value,

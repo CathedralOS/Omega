@@ -956,15 +956,15 @@ impl BoundFacts {
                     Proposition::IntegerMathEqual(..)
                     | Proposition::IntegerMathLessThan(..)
                     | Proposition::IntegerMathLessOrEqual(..) => true,
-                    Proposition::Equal(l, r)
-                    | Proposition::LessThan(l, r)
-                    | Proposition::LessOrEqual(l, r) => {
-                        [l, r]
+                    Proposition::Equal(left_term, right_term)
+                    | Proposition::LessThan(left_term, right_term)
+                    | Proposition::LessOrEqual(left_term, right_term) => {
+                        [left_term, right_term]
                             .into_iter()
-                            .all(|t| t.scalar_type().as_integer().is_some())
-                            && [l, r]
+                            .all(|term| term.scalar_type().as_integer().is_some())
+                            && [left_term, right_term]
                                 .into_iter()
-                                .any(|t| !matches!(t, ScalarTerm::Value { .. }))
+                                .any(|term| !matches!(term, ScalarTerm::Value { .. }))
                     }
                     Proposition::Truth
                     | Proposition::Falsehood

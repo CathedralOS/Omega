@@ -162,7 +162,9 @@ impl EncodedExitRequirements {
         {
             return Some(function);
         }
-        self.functions.iter().find(|f| f.machine == machine)
+        self.functions
+            .iter()
+            .find(|function| function.machine == machine)
     }
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -201,15 +203,17 @@ pub struct ExitSourceRequirements {
 }
 impl ExitSourceRequirements {
     pub fn comparison_branch(&self) -> Option<MachineAlternativeFamily> {
-        self.special.as_deref().and_then(|s| s.comparison_branch)
+        self.special
+            .as_deref()
+            .and_then(|special| special.comparison_branch)
     }
 
     pub fn call(&self) -> Option<selected_instructions::SelectedCallTarget> {
-        self.special.as_deref().and_then(|s| s.call)
+        self.special.as_deref().and_then(|special| special.call)
     }
 
     pub fn foreign(&self) -> Option<register_model::RegisterConstraintKey> {
-        self.special.as_deref().and_then(|s| s.foreign)
+        self.special.as_deref().and_then(|special| special.foreign)
     }
 
     pub fn returned(

@@ -203,23 +203,23 @@ fn forwarded_projection(
     .ok_or("content forwarding has no exact owned entry claim and projection")?;
     // These operations move existing claims or assemble them beneath new roots.
     // A write can retain the claim while changing the projected fields.
-    if machine.operations().any(|op| {
+    if machine.operations().any(|operation| {
         // An owned direct call can affect the observed content only through a
         // returned claim. Its exact published projection is checked at that use.
         // A boundary call is the same kind of step: its result claim relates
         // to a consumed input only through the boundary's declared unchanged
         // projection (`ancestry::boundary_input_origins`).
-        let owned_call = (op.kind.direct_callee().is_some()
-            || matches!(op.kind, OperationKind::BoundaryCall { .. }))
-            && op.result.as_structural().is_some()
-            && op
+        let owned_call = (operation.kind.direct_callee().is_some()
+            || matches!(operation.kind, OperationKind::BoundaryCall { .. }))
+            && operation.result.as_structural().is_some()
+            && operation
                 .kind
                 .structural_arguments()
                 .iter()
                 .all(|arg| arg.access == StructuralAccess::Owned);
         !owned_call
             && !matches!(
-                op.kind,
+                operation.kind,
                 OperationKind::MoveStructuralValue { .. }
                     | OperationKind::MoveStructuralField { .. }
                     | OperationKind::DecomposeStructuralValue { .. }

@@ -119,7 +119,7 @@ impl ScopedValueRanges {
         let rpo = &scratch.rpo;
         let reachable = &scratch.reachable;
         let is_loop_header = &scratch.is_loop_header;
-        let any_loop_header = is_loop_header.iter().any(|&h| h);
+        let any_loop_header = is_loop_header.iter().any(|&is_header| is_header);
 
         // Single fused pass over RPO collecting condition definitions, sealed
         // comparisons, and ranged SSA value carriers.
@@ -314,7 +314,7 @@ impl ScopedValueRanges {
             let def_ranges = carriers
                 .iter()
                 .zip(def_slots.iter())
-                .filter_map(|(&(id, _), &range)| range.map(|r| (id, r)))
+                .filter_map(|(&(id, _), &range)| range.map(|range| (id, range)))
                 .collect();
             carriers.clear();
             scratch.value_carriers = carriers;
@@ -986,11 +986,11 @@ impl ScopedValueRanges {
                 } else if !block_refinements[b_idx].is_empty() {
                     if any_loop_header {
                         refined_scratch.clear();
-                        for &(val, range) in block_refinements[b_idx].as_slice() {
-                            if lookup_def(&value_slots, def_slots, val)
+                        for &(value_id, range) in block_refinements[b_idx].as_slice() {
+                            if lookup_def(&value_slots, def_slots, value_id)
                                 .is_none_or(|base| range.min > base.min || range.max < base.max)
                             {
-                                refined_scratch.push((val, range));
+                                refined_scratch.push((value_id, range));
                             }
                         }
                         block_refinements[b_idx].replace_from_slice(&refined_scratch);
@@ -1019,8 +1019,10 @@ impl ScopedValueRanges {
                     }
                     refinement_offsets.push(refinement_entries.len() as u32);
                 }
-                if op_blocks.len() > 1 && !op_blocks.is_sorted_by_key(|(op, _)| *op) {
-                    op_blocks.sort_unstable_by_key(|(op, _)| *op);
+                if op_blocks.len() > 1
+                    && !op_blocks.is_sorted_by_key(|(operation_id, _)| *operation_id)
+                {
+                    op_blocks.sort_unstable_by_key(|(operation_id, _)| *operation_id);
                 }
                 (refinement_offsets, refinement_entries, op_blocks)
             } else {
@@ -1031,7 +1033,7 @@ impl ScopedValueRanges {
         let def_ranges = carriers
             .iter()
             .zip(def_slots.iter())
-            .filter_map(|(&(id, _), &range)| range.map(|r| (id, r)))
+            .filter_map(|(&(id, _), &range)| range.map(|range| (id, range)))
             .collect();
         carriers.clear();
         scratch.value_carriers = carriers;
@@ -1052,9 +1054,9 @@ impl ScopedValueRanges {
             let end = self.block_refinement_offsets[block_idx + 1] as usize;
             let refined = &self.block_refinement_entries[start..end];
             if !refined.is_empty()
-                && let Ok(idx) = refined.binary_search_by_key(&value, |(id, _)| *id)
+                && let Ok(entry_index) = refined.binary_search_by_key(&value, |(id, _)| *id)
             {
-                return Some(refined[idx].1);
+                return Some(refined[entry_index].1);
             }
         }
         self.def_range(value)
@@ -1075,7 +1077,7 @@ impl ScopedValueRanges {
         self.def_ranges
             .binary_search_by_key(&value, |(id, _)| *id)
             .ok()
-            .map(|idx| self.def_ranges[idx].1)
+            .map(|entry_index| self.def_ranges[entry_index].1)
     }
 
     pub(crate) fn has_block_refinements(&self) -> bool {
@@ -1148,9 +1150,9 @@ fn lookup_effective(
     def_slots: &[Option<ValueRange>],
 ) -> Option<ValueRange> {
     if !refinements.is_empty()
-        && let Ok(idx) = refinements.binary_search_by_key(&value, |(id, _)| *id)
+        && let Ok(entry_index) = refinements.binary_search_by_key(&value, |(id, _)| *id)
     {
-        return Some(refinements[idx].1);
+        return Some(refinements[entry_index].1);
     }
     lookup_def(value_slots, def_slots, value)
 }
@@ -1439,21 +1441,21 @@ impl RpoPassWorklist {
         if self.next_pass.is_empty() {
             return false;
         }
-        for pos in self.next_pass.drain(..) {
-            let slot = pos as usize;
+        for position in self.next_pass.drain(..) {
+            let slot = position as usize;
             self.flags[slot] &= !WORKLIST_IN_NEXT_PASS;
             if (self.flags[slot] & WORKLIST_IN_CURRENT_PASS) == 0 {
                 self.flags[slot] |= WORKLIST_IN_CURRENT_PASS;
-                self.current_pass.push(Reverse(pos));
+                self.current_pass.push(Reverse(position));
             }
         }
         true
     }
 
     fn pop_current(&mut self) -> Option<u32> {
-        let Reverse(pos) = self.current_pass.pop()?;
-        self.flags[pos as usize] &= !WORKLIST_IN_CURRENT_PASS;
-        Some(pos)
+        let Reverse(position) = self.current_pass.pop()?;
+        self.flags[position as usize] &= !WORKLIST_IN_CURRENT_PASS;
+        Some(position)
     }
 }
 
@@ -1480,9 +1482,9 @@ fn update_outgoing_edges(
             apply_edge_guard(guards, &edge.guard, value_slots, def_slots, refined_scratch);
             // Drop any refinement that is no longer strictly narrower than `def_slots`.
             if !refined_scratch.is_empty() {
-                refined_scratch.retain(|(val, r)| {
-                    lookup_def(value_slots, def_slots, *val)
-                        .is_none_or(|base| r.min > base.min || r.max < base.max)
+                refined_scratch.retain(|(value_id, range)| {
+                    lookup_def(value_slots, def_slots, *value_id)
+                        .is_none_or(|base| range.min > base.min || range.max < base.max)
                 });
             }
             if edge_refinements[edge_idx].replace_from_slice(refined_scratch) {
@@ -1630,7 +1632,7 @@ fn compute_cfg_order_into(
 
     scratch
         .reachable
-        .extend(scratch.dfs_state.iter().map(|&s| s != 0));
+        .extend(scratch.dfs_state.iter().map(|&dfs_mark| dfs_mark != 0));
     scratch.rpo.reverse();
 }
 
@@ -1682,11 +1684,11 @@ fn join_block_entry(
                     .iter()
                     .position(|&(bound_param, _)| bound_param == param.value)
             };
-            if let Some(pos) = binding_pos
-                && let Some(arg_range) = edge_binding_ranges[binding_start + pos]
+            if let Some(position) = binding_pos
+                && let Some(arg_range) = edge_binding_ranges[binding_start + position]
             {
                 joined = Some(match joined {
-                    Some(acc) => acc.union(arg_range),
+                    Some(accumulated) => accumulated.union(arg_range),
                     None => arg_range,
                 });
             } else {
@@ -1699,7 +1701,9 @@ fn join_block_entry(
         let next = if missing_edge_arg {
             carrier
         } else {
-            joined.and_then(|r| r.intersect(carrier)).unwrap_or(carrier)
+            joined
+                .and_then(|range| range.intersect(carrier))
+                .unwrap_or(carrier)
         };
         let updated = match def_slots[slot] {
             None => next,
@@ -1748,7 +1752,7 @@ fn join_block_entry(
 
     next_refinements.clear();
     if !any_empty_edge && let Some(first) = first_edge {
-        for &(val, r0) in first {
+        for &(value_id, r0) in first {
             let mut joined = r0;
             let mut present_on_all = true;
             let mut skipped_first = false;
@@ -1761,8 +1765,8 @@ fn join_block_entry(
                     continue;
                 }
                 let other = edge_refinements[flat_edge_u32 as usize].as_slice();
-                if let Ok(idx) = other.binary_search_by_key(&val, |(id, _)| *id) {
-                    joined = joined.union(other[idx].1);
+                if let Ok(entry_index) = other.binary_search_by_key(&value_id, |(id, _)| *id) {
+                    joined = joined.union(other[entry_index].1);
                 } else {
                     present_on_all = false;
                     break;
@@ -1771,7 +1775,7 @@ fn join_block_entry(
             if !present_on_all {
                 continue;
             }
-            if let Some(base) = lookup_def(value_slots, def_slots, val)
+            if let Some(base) = lookup_def(value_slots, def_slots, value_id)
                 && joined.min <= base.min
                 && joined.max >= base.max
             {
@@ -1779,7 +1783,7 @@ fn join_block_entry(
             }
             let current_slice = current_refinements.as_slice();
             if widen_here
-                && let Ok(prev_idx) = current_slice.binary_search_by_key(&val, |(id, _)| *id)
+                && let Ok(prev_idx) = current_slice.binary_search_by_key(&value_id, |(id, _)| *id)
             {
                 let prev = current_slice[prev_idx].1;
                 if joined.min < prev.min || joined.max > prev.max {
@@ -1788,7 +1792,7 @@ fn join_block_entry(
                     continue;
                 }
             }
-            next_refinements.push((val, joined));
+            next_refinements.push((value_id, joined));
         }
     }
 
@@ -1810,7 +1814,7 @@ fn transfer_instruction(
     let result = inst.result?;
     let slot = value_slots.slot_of(result.value)?;
     let carrier = value_slots.carrier(slot);
-    let get = |v: ValueId| lookup_effective(v, refinements, value_slots, def_slots);
+    let get = |value_id: ValueId| lookup_effective(value_id, refinements, value_slots, def_slots);
 
     #[allow(
         clippy::wildcard_enum_match_arm,
@@ -1818,33 +1822,45 @@ fn transfer_instruction(
     )]
     let computed = match &inst.kind {
         LegalizedScalarInstructionKind::Constant(constant) => ValueRange::from_constant(*constant)
-            .and_then(|r| r.intersect(carrier))
+            .and_then(|range| range.intersect(carrier))
             .unwrap_or(carrier),
         LegalizedScalarInstructionKind::IntegerWiden { operand, .. }
         | LegalizedScalarInstructionKind::IntegerExactCast { operand, .. } => get(*operand)
-            .and_then(|r| r.intersect(carrier))
+            .and_then(|range| range.intersect(carrier))
             .unwrap_or(carrier),
         LegalizedScalarInstructionKind::BitwiseAnd { left, right } => {
             match (get(*left), get(*right)) {
-                (Some(l), Some(r)) => l.bitwise_and(r, carrier),
-                (Some(l), None) if l.is_non_negative() => ValueRange { min: 0, max: l.max }
-                    .intersect(carrier)
-                    .unwrap_or(carrier),
-                (None, Some(r)) if r.is_non_negative() => ValueRange { min: 0, max: r.max }
-                    .intersect(carrier)
-                    .unwrap_or(carrier),
+                (Some(left_range), Some(right_range)) => {
+                    left_range.bitwise_and(right_range, carrier)
+                }
+                (Some(left_range), None) if left_range.is_non_negative() => ValueRange {
+                    min: 0,
+                    max: left_range.max,
+                }
+                .intersect(carrier)
+                .unwrap_or(carrier),
+                (None, Some(range)) if range.is_non_negative() => ValueRange {
+                    min: 0,
+                    max: range.max,
+                }
+                .intersect(carrier)
+                .unwrap_or(carrier),
                 _ => carrier,
             }
         }
         LegalizedScalarInstructionKind::BitwiseOr { left, right } => {
             match (get(*left), get(*right)) {
-                (Some(l), Some(r)) => l.bitwise_or(r, carrier),
+                (Some(left_range), Some(right_range)) => {
+                    left_range.bitwise_or(right_range, carrier)
+                }
                 _ => carrier,
             }
         }
         LegalizedScalarInstructionKind::BitwiseXor { left, right } => {
             match (get(*left), get(*right)) {
-                (Some(l), Some(r)) => l.bitwise_xor(r, carrier),
+                (Some(left_range), Some(right_range)) => {
+                    left_range.bitwise_xor(right_range, carrier)
+                }
                 _ => carrier,
             }
         }
@@ -1852,9 +1868,13 @@ fn transfer_instruction(
         | LegalizedScalarInstructionKind::WrappingShiftRight { value, count } => {
             let word = fixed_integer_word(result.scalar_type);
             match (get(*value), get(*count), word) {
-                (Some(v), Some(c), Some(int)) => v
-                    .shift_right(c, int.bits() as u8, int.sign() == IntegerSign::Signed)
-                    .and_then(|r| r.intersect(carrier))
+                (Some(value_range), Some(shift_range), Some(int)) => value_range
+                    .shift_right(
+                        shift_range,
+                        int.bits() as u8,
+                        int.sign() == IntegerSign::Signed,
+                    )
+                    .and_then(|range| range.intersect(carrier))
                     .unwrap_or(carrier),
                 _ => carrier,
             }
@@ -1863,7 +1883,9 @@ fn transfer_instruction(
         | LegalizedScalarInstructionKind::WrappingShiftLeft { value, count } => {
             let word = fixed_integer_word(result.scalar_type);
             match (get(*value), get(*count), word) {
-                (Some(v), Some(c), Some(int)) => v.shift_left_checked(c, carrier, int.bits() as u8),
+                (Some(value_range), Some(shift_range), Some(int)) => {
+                    value_range.shift_left_checked(shift_range, carrier, int.bits() as u8)
+                }
                 _ => carrier,
             }
         }
@@ -1873,50 +1895,62 @@ fn transfer_instruction(
             right,
             ..
         } => match (get(*left), get(*right)) {
-            (Some(l), Some(r)) => match operator {
-                LegalizedExactIntegerOperator::Add => l.add_exact(r, carrier).unwrap_or(carrier),
-                LegalizedExactIntegerOperator::Subtract => {
-                    l.sub_exact(r, carrier).unwrap_or(carrier)
-                }
-                LegalizedExactIntegerOperator::Multiply => {
-                    l.mul_exact(r, carrier).unwrap_or(carrier)
-                }
-                LegalizedExactIntegerOperator::Divide => {
-                    l.div_by_positive(r, carrier).unwrap_or(carrier)
-                }
-                LegalizedExactIntegerOperator::Remainder => {
-                    l.rem_by_positive(r, carrier).unwrap_or(carrier)
-                }
+            (Some(left_range), Some(right_range)) => match operator {
+                LegalizedExactIntegerOperator::Add => left_range
+                    .add_exact(right_range, carrier)
+                    .unwrap_or(carrier),
+                LegalizedExactIntegerOperator::Subtract => left_range
+                    .sub_exact(right_range, carrier)
+                    .unwrap_or(carrier),
+                LegalizedExactIntegerOperator::Multiply => left_range
+                    .mul_exact(right_range, carrier)
+                    .unwrap_or(carrier),
+                LegalizedExactIntegerOperator::Divide => left_range
+                    .div_by_positive(right_range, carrier)
+                    .unwrap_or(carrier),
+                LegalizedExactIntegerOperator::Remainder => left_range
+                    .rem_by_positive(right_range, carrier)
+                    .unwrap_or(carrier),
             },
             _ => carrier,
         },
         LegalizedScalarInstructionKind::WrappingAdd { left, right } => {
             match (get(*left), get(*right)) {
-                (Some(l), Some(r)) => l.add_wrapping(r, carrier),
+                (Some(left_range), Some(right_range)) => {
+                    left_range.add_wrapping(right_range, carrier)
+                }
                 _ => carrier,
             }
         }
         LegalizedScalarInstructionKind::WrappingSubtract { left, right } => {
             match (get(*left), get(*right)) {
-                (Some(l), Some(r)) => l.sub_wrapping(r, carrier),
+                (Some(left_range), Some(right_range)) => {
+                    left_range.sub_wrapping(right_range, carrier)
+                }
                 _ => carrier,
             }
         }
         LegalizedScalarInstructionKind::WrappingMultiply { left, right } => {
             match (get(*left), get(*right)) {
-                (Some(l), Some(r)) => l.mul_wrapping(r, carrier),
+                (Some(left_range), Some(right_range)) => {
+                    left_range.mul_wrapping(right_range, carrier)
+                }
                 _ => carrier,
             }
         }
         LegalizedScalarInstructionKind::WrappingDivide { left, right, .. } => {
             match (get(*left), get(*right)) {
-                (Some(l), Some(r)) => l.div_by_positive(r, carrier).unwrap_or(carrier),
+                (Some(left_range), Some(right_range)) => left_range
+                    .div_by_positive(right_range, carrier)
+                    .unwrap_or(carrier),
                 _ => carrier,
             }
         }
         LegalizedScalarInstructionKind::WrappingRemainder { left, right, .. } => {
             match (get(*left), get(*right)) {
-                (Some(l), Some(r)) => l.rem_by_positive(r, carrier).unwrap_or(carrier),
+                (Some(left_range), Some(right_range)) => left_range
+                    .rem_by_positive(right_range, carrier)
+                    .unwrap_or(carrier),
                 _ => carrier,
             }
         }
@@ -1941,7 +1975,8 @@ fn transfer_instruction(
             | ScalarBitOperation::TrailingZeros
             | ScalarBitOperation::CountOnes => fixed_integer_word(result.scalar_type)
                 .and_then(|int| {
-                    ValueRange::new(0, i128::from(int.bits())).and_then(|r| r.intersect(carrier))
+                    ValueRange::new(0, i128::from(int.bits()))
+                        .and_then(|range| range.intersect(carrier))
                 })
                 .unwrap_or(carrier),
             ScalarBitOperation::SwapBytes => carrier,
@@ -1958,7 +1993,7 @@ fn transfer_instruction(
             target_vocabulary::NativeCallTarget::Machine(callee) => all_proved_ranges
                 .and_then(|all| all.machine(callee))
                 .and_then(|ranges| ranges.return_range)
-                .and_then(|r| r.intersect(carrier))
+                .and_then(|range| range.intersect(carrier))
                 .unwrap_or(carrier),
             _ => carrier,
         },
@@ -1988,8 +2023,8 @@ fn transfer_instruction(
             }
         }
         LegalizedScalarInstructionKind::BooleanNot { operand } => match get(*operand) {
-            Some(r) if r.min == 0 && r.max == 0 => ValueRange { min: 1, max: 1 },
-            Some(r) if r.min == 1 && r.max == 1 => ValueRange { min: 0, max: 0 },
+            Some(range) if range.min == 0 && range.max == 0 => ValueRange { min: 1, max: 1 },
+            Some(range) if range.min == 1 && range.max == 1 => ValueRange { min: 0, max: 0 },
             _ => carrier,
         },
         // Mutable place reads, structural/memory/atomic loads, and opaque ops
@@ -2142,18 +2177,30 @@ mod worklist_tests {
     #[test]
     fn upsert_refinement_preserves_sorted_order_and_intersects_duplicates() {
         let mut refined = Vec::new();
-        let v = |id: u64| ValueId::new(id).unwrap();
-        upsert_refinement(&mut refined, v(10), ValueRange { min: 0, max: 100 });
-        upsert_refinement(&mut refined, v(20), ValueRange { min: 5, max: 50 });
-        upsert_refinement(&mut refined, v(20), ValueRange { min: 10, max: 40 });
-        upsert_refinement(&mut refined, v(5), ValueRange { min: 1, max: 9 });
-        upsert_refinement(&mut refined, v(10), ValueRange { min: 20, max: 80 });
+        let make_value = |id: u64| ValueId::new(id).unwrap();
+        upsert_refinement(
+            &mut refined,
+            make_value(10),
+            ValueRange { min: 0, max: 100 },
+        );
+        upsert_refinement(&mut refined, make_value(20), ValueRange { min: 5, max: 50 });
+        upsert_refinement(
+            &mut refined,
+            make_value(20),
+            ValueRange { min: 10, max: 40 },
+        );
+        upsert_refinement(&mut refined, make_value(5), ValueRange { min: 1, max: 9 });
+        upsert_refinement(
+            &mut refined,
+            make_value(10),
+            ValueRange { min: 20, max: 80 },
+        );
         assert_eq!(
             refined,
             vec![
-                (v(5), ValueRange { min: 1, max: 9 }),
-                (v(10), ValueRange { min: 20, max: 80 }),
-                (v(20), ValueRange { min: 10, max: 40 }),
+                (make_value(5), ValueRange { min: 1, max: 9 }),
+                (make_value(10), ValueRange { min: 20, max: 80 }),
+                (make_value(20), ValueRange { min: 10, max: 40 }),
             ]
         );
     }

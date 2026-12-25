@@ -61,7 +61,7 @@ impl<Key, Value> FlatOrderedMap<Key, Value> {
     /// position `Err((chunk_index, entry_index))` (where `entry_index` may
     /// equal `chunks[chunk_index].len()` when appending to that chunk).
     #[inline]
-    fn find_pos_by(
+    fn find_position_by(
         &self,
         mut cmp: impl FnMut(&Key) -> Ordering,
     ) -> Result<(usize, usize), (usize, usize)> {
@@ -113,13 +113,13 @@ impl<Key, Value> FlatOrderedMap<Key, Value> {
 
     #[inline]
     pub(crate) fn get_by(&self, cmp: impl FnMut(&Key) -> Ordering) -> Option<&Value> {
-        let (chunk_index, entry_index) = self.find_pos_by(cmp).ok()?;
+        let (chunk_index, entry_index) = self.find_position_by(cmp).ok()?;
         Some(&self.chunks[chunk_index][entry_index].1)
     }
 
     #[inline]
     pub(crate) fn get_mut_by(&mut self, cmp: impl FnMut(&Key) -> Ordering) -> Option<&mut Value> {
-        let (chunk_index, entry_index) = self.find_pos_by(cmp).ok()?;
+        let (chunk_index, entry_index) = self.find_position_by(cmp).ok()?;
         Some(&mut self.chunks[chunk_index][entry_index].1)
     }
 
@@ -128,14 +128,14 @@ impl<Key, Value> FlatOrderedMap<Key, Value> {
         &self,
         cmp: impl FnMut(&Key) -> Ordering,
     ) -> Option<(&Key, &Value)> {
-        let (chunk_index, entry_index) = self.find_pos_by(cmp).ok()?;
+        let (chunk_index, entry_index) = self.find_position_by(cmp).ok()?;
         let (key, value) = &self.chunks[chunk_index][entry_index];
         Some((key, value))
     }
 
     #[inline]
     pub(crate) fn contains_key_by(&self, cmp: impl FnMut(&Key) -> Ordering) -> bool {
-        self.find_pos_by(cmp).is_ok()
+        self.find_position_by(cmp).is_ok()
     }
 
     #[inline]
@@ -184,7 +184,7 @@ impl<Key, Value> FlatOrderedMap<Key, Value> {
     }
 
     #[inline]
-    fn normalize_pos(&self, chunk_index: usize, entry_index: usize) -> (usize, usize) {
+    fn normalize_position(&self, chunk_index: usize, entry_index: usize) -> (usize, usize) {
         if chunk_index < self.chunks.len() && entry_index >= self.chunks[chunk_index].len() {
             (chunk_index + 1, 0)
         } else {
@@ -193,7 +193,7 @@ impl<Key, Value> FlatOrderedMap<Key, Value> {
     }
 
     #[inline]
-    fn lower_bound_pos(&self, bound: Bound<&Key>) -> (usize, usize)
+    fn lower_bound_position(&self, bound: Bound<&Key>) -> (usize, usize)
     where
         Key: Ord,
     {
@@ -204,20 +204,24 @@ impl<Key, Value> FlatOrderedMap<Key, Value> {
             Bound::Unbounded => (0, 0),
             Bound::Included(key) => {
                 let (chunk_index, entry_index) =
-                    match self.find_pos_by(|existing| existing.cmp(key)) {
-                        Ok(pos) | Err(pos) => pos,
+                    match self.find_position_by(|existing| existing.cmp(key)) {
+                        Ok(position) | Err(position) => position,
                     };
-                self.normalize_pos(chunk_index, entry_index)
+                self.normalize_position(chunk_index, entry_index)
             }
-            Bound::Excluded(key) => match self.find_pos_by(|existing| existing.cmp(key)) {
-                Ok((chunk_index, entry_index)) => self.normalize_pos(chunk_index, entry_index + 1),
-                Err((chunk_index, entry_index)) => self.normalize_pos(chunk_index, entry_index),
+            Bound::Excluded(key) => match self.find_position_by(|existing| existing.cmp(key)) {
+                Ok((chunk_index, entry_index)) => {
+                    self.normalize_position(chunk_index, entry_index + 1)
+                }
+                Err((chunk_index, entry_index)) => {
+                    self.normalize_position(chunk_index, entry_index)
+                }
             },
         }
     }
 
     #[inline]
-    fn upper_bound_pos(&self, bound: Bound<&Key>) -> (usize, usize)
+    fn upper_bound_position(&self, bound: Bound<&Key>) -> (usize, usize)
     where
         Key: Ord,
     {
@@ -226,16 +230,20 @@ impl<Key, Value> FlatOrderedMap<Key, Value> {
         }
         match bound {
             Bound::Unbounded => (self.chunks.len(), 0),
-            Bound::Included(key) => match self.find_pos_by(|existing| existing.cmp(key)) {
-                Ok((chunk_index, entry_index)) => self.normalize_pos(chunk_index, entry_index + 1),
-                Err((chunk_index, entry_index)) => self.normalize_pos(chunk_index, entry_index),
+            Bound::Included(key) => match self.find_position_by(|existing| existing.cmp(key)) {
+                Ok((chunk_index, entry_index)) => {
+                    self.normalize_position(chunk_index, entry_index + 1)
+                }
+                Err((chunk_index, entry_index)) => {
+                    self.normalize_position(chunk_index, entry_index)
+                }
             },
             Bound::Excluded(key) => {
                 let (chunk_index, entry_index) =
-                    match self.find_pos_by(|existing| existing.cmp(key)) {
-                        Ok(pos) | Err(pos) => pos,
+                    match self.find_position_by(|existing| existing.cmp(key)) {
+                        Ok(position) | Err(position) => position,
                     };
-                self.normalize_pos(chunk_index, entry_index)
+                self.normalize_position(chunk_index, entry_index)
             }
         }
     }
@@ -308,14 +316,14 @@ impl<Key, Value> FlatOrderedMap<Key, Value> {
     where
         Key: Ord,
     {
-        self.find_pos_by(|existing| existing.cmp(key)).is_ok()
+        self.find_position_by(|existing| existing.cmp(key)).is_ok()
     }
 
     pub(crate) fn insert(&mut self, key: Key, value: Value) -> Option<Value>
     where
         Key: Ord,
     {
-        match self.find_pos_by(|existing| existing.cmp(&key)) {
+        match self.find_position_by(|existing| existing.cmp(&key)) {
             Ok((chunk_index, entry_index)) => Some(std::mem::replace(
                 &mut self.chunks[chunk_index][entry_index].1,
                 value,
@@ -338,7 +346,7 @@ impl<Key, Value> FlatOrderedMap<Key, Value> {
     where
         Key: Ord,
     {
-        match self.find_pos_by(|existing| existing.cmp(&key)) {
+        match self.find_position_by(|existing| existing.cmp(&key)) {
             Ok((chunk_index, entry_index)) => {
                 on_occupied(&mut self.chunks[chunk_index][entry_index].1, arg)
             }
@@ -361,7 +369,7 @@ impl<Key, Value> FlatOrderedMap<Key, Value> {
     where
         Key: Ord,
     {
-        match self.find_pos_by(|existing| existing.cmp(&key)) {
+        match self.find_position_by(|existing| existing.cmp(&key)) {
             Ok(_) => Err(on_occupied()),
             Err((chunk_index, entry_index)) => {
                 before_insert()?;
@@ -374,7 +382,8 @@ impl<Key, Value> FlatOrderedMap<Key, Value> {
     where
         Key: Ord,
     {
-        let (chunk_index, entry_index) = self.find_pos_by(|existing| existing.cmp(key)).ok()?;
+        let (chunk_index, entry_index) =
+            self.find_position_by(|existing| existing.cmp(key)).ok()?;
         Some(self.remove_at(chunk_index, entry_index).1)
     }
 
@@ -383,8 +392,8 @@ impl<Key, Value> FlatOrderedMap<Key, Value> {
         Key: Ord,
         Range: RangeBounds<Key>,
     {
-        let start = self.lower_bound_pos(range.start_bound());
-        let end = self.upper_bound_pos(range.end_bound());
+        let start = self.lower_bound_position(range.start_bound());
+        let end = self.upper_bound_position(range.end_bound());
         let slice_range = if self.chunks.is_empty() || start >= end {
             0..0
         } else {
@@ -416,8 +425,8 @@ impl<Key, Value> FlatOrderedMap<Key, Value> {
         Key: Ord,
         Range: RangeBounds<Key>,
     {
-        let start = self.lower_bound_pos(range.start_bound());
-        let end = self.upper_bound_pos(range.end_bound());
+        let start = self.lower_bound_position(range.start_bound());
+        let end = self.upper_bound_position(range.end_bound());
         let slice_range = if self.chunks.is_empty() || start >= end {
             0..0
         } else {
@@ -455,8 +464,8 @@ impl<Key, Value> FlatOrderedMap<Key, Value> {
         if self.chunks.is_empty() {
             return false;
         }
-        let start = self.lower_bound_pos(range.start_bound());
-        let end = self.upper_bound_pos(range.end_bound());
+        let start = self.lower_bound_position(range.start_bound());
+        let end = self.upper_bound_position(range.end_bound());
         if start >= end {
             return false;
         }

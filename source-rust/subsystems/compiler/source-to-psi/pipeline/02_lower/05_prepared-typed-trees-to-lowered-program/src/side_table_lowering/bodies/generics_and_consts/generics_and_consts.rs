@@ -167,16 +167,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         for arg in call.machine_arguments.iter() {
             if let [single] = arg.path.as_ref()
                 && arg.application.is_none()
-                && let Some(pos) = caller_tparams
+                && let Some(position) = caller_tparams
                     .iter()
                     .position(|&name| name == single.as_str(self.context.syntax))
-                && let Some(&concrete) = self.spec_type_args.get(pos)
+                && let Some(&concrete) = self.spec_type_args.get(position)
             {
                 resolved_args.push(concrete);
                 resolved_arg_refs.push(
                     self.context
                         .active_spec_type_arg_refs
-                        .get(pos)
+                        .get(position)
                         .copied()
                         .unwrap_or_else(syntax_trees::types::TypeReferenceHandle::invalid),
                 );
@@ -878,10 +878,16 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     return true;
                 }
                 match (&self.0[left.0], &self.0[right.0]) {
-                    (CanonProp::Param(a), CanonProp::Param(b)) => a == b,
-                    (CanonProp::Int(a), CanonProp::Int(b)) => a == b,
-                    (CanonProp::Bool(a), CanonProp::Bool(b)) => a == b,
-                    (CanonProp::Ident(a), CanonProp::Ident(b)) => a == b,
+                    (CanonProp::Param(left_param), CanonProp::Param(right_param)) => {
+                        left_param == right_param
+                    }
+                    (CanonProp::Int(left_int), CanonProp::Int(right_int)) => left_int == right_int,
+                    (CanonProp::Bool(left_bool), CanonProp::Bool(right_bool)) => {
+                        left_bool == right_bool
+                    }
+                    (CanonProp::Ident(left_ident), CanonProp::Ident(right_ident)) => {
+                        left_ident == right_ident
+                    }
                     (CanonProp::Unary(op_a, sub_a), CanonProp::Unary(op_b, sub_b)) => {
                         op_a == op_b && self.eq(*sub_a, *sub_b)
                     }
@@ -895,7 +901,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             && args_a
                                 .iter()
                                 .zip(args_b.iter())
-                                .all(|(&a, &b)| self.eq(a, b))
+                                .all(|(&left_arg, &right_arg)| self.eq(left_arg, right_arg))
                     }
                     _ => false,
                 }
@@ -906,10 +912,14 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             syntax: &'a syntax_trees::SyntaxTrees,
             name: &str,
         ) -> Option<&'a syntax_trees::item::MathematicalDefinition> {
-            syntax.roots.mathematical_definitions.iter().find_map(|&h| {
-                let def = syntax.items.mathematical_definition(h);
-                (def.name.as_str(syntax) == name).then_some(def)
-            })
+            syntax
+                .roots
+                .mathematical_definitions
+                .iter()
+                .find_map(|&def_handle| {
+                    let def = syntax.items.mathematical_definition(def_handle);
+                    (def.name.as_str(syntax) == name).then_some(def)
+                })
         }
 
         fn canon_expr<'a>(
@@ -925,23 +935,25 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             }
             match syntax.expressions.expression(expr) {
                 ExpressionNode::Integer(lit) => {
-                    let val = lit.value_bignum()?.to_u64()?;
-                    Some(arena.push(CanonProp::Int(u128::from(val))))
+                    let value = lit.value_bignum()?.to_u64()?;
+                    Some(arena.push(CanonProp::Int(u128::from(value))))
                 }
                 ExpressionNode::Boolean(flag) => Some(arena.push(CanonProp::Bool(*flag))),
                 ExpressionNode::Name { members, .. } => {
                     let idents = syntax.expressions.identifier_path_members(*members);
                     let name = idents.last()?.as_str(syntax);
                     if idents.len() == 1
-                        && let Some(&(_, replacement)) =
-                            params.iter().rev().find(|(p, _)| *p == name)
+                        && let Some(&(_, replacement)) = params
+                            .iter()
+                            .rev()
+                            .find(|(param_name, _)| *param_name == name)
                     {
                         return Some(replacement);
                     }
                     let mapped = siblings
                         .iter()
-                        .find(|(k, _)| *k == name)
-                        .map(|(_, v)| *v)
+                        .find(|(source_name, _)| *source_name == name)
+                        .map(|(_, target_name)| *target_name)
                         .unwrap_or(name);
                     Some(arena.push(CanonProp::Ident(mapped)))
                 }
@@ -971,8 +983,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     };
                     let mapped_callee = siblings
                         .iter()
-                        .find(|(k, _)| *k == callee_name)
-                        .map(|(_, v)| *v)
+                        .find(|(source_name, _)| *source_name == callee_name)
+                        .map(|(_, target_name)| *target_name)
                         .unwrap_or(callee_name);
                     let mut args = Vec::new();
                     for &arg_h in syntax.expressions.expression_handles(call.arguments) {
@@ -1019,7 +1031,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         let target_params: Vec<(&str, CanonPropId)> = expected_binders
             .iter()
             .enumerate()
-            .map(|(idx, &name)| (name, arena.push(CanonProp::Param(idx))))
+            .map(|(param_index, &name)| (name, arena.push(CanonProp::Param(param_index))))
             .collect();
         let target_prop = match syntax.items.mathematical_type(current_math) {
             MathematicalTypeNode::Application { callee, arguments } => {
@@ -1039,8 +1051,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 };
                 let mapped_callee = sibling_subst
                     .iter()
-                    .find(|(k, _)| *k == callee_name)
-                    .map(|(_, v)| *v)
+                    .find(|(source_name, _)| *source_name == callee_name)
+                    .map(|(_, target_name)| *target_name)
                     .unwrap_or(callee_name);
                 let mut args = Vec::new();
                 for &arg_h in syntax.expressions.expression_handles(*arguments) {
@@ -1090,7 +1102,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         let cited_params: Vec<(&str, CanonPropId)> = cited_param_names
             .iter()
             .enumerate()
-            .map(|(idx, &name)| (name, arena.push(CanonProp::Param(idx))))
+            .map(|(param_index, &name)| (name, arena.push(CanonProp::Param(param_index))))
             .collect();
         let mut established = false;
         for contracts in [machine_decl.contracts, entry_state.contracts] {
@@ -1270,7 +1282,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 arguments,
                 designated: None,
             },
-            result: op_sig_info.and_then(|(_, res)| res).or(result_type),
+            result: op_sig_info
+                .and_then(|(_, signature_result)| signature_result)
+                .or(result_type),
             source,
         };
         crate::lower::operational::retain(&mut expression, call.operational_acknowledgement, true);
@@ -1624,9 +1638,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             {
                 u64::from(row.data_second) | (u64::from(row.data_third) << 32)
             } else if let Some(type_id) = TypeId::new(raw_arg)
-                && let Some(val) = self.context.resolve_const_type_arg_u64(type_id)
+                && let Some(const_value) = self.context.resolve_const_type_arg_u64(type_id)
             {
-                val
+                const_value
             } else {
                 // Never reinterpret an unresolved TypeId or unknown tag as an integer literal.
                 continue;
@@ -1966,7 +1980,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 if idents.len() == 1 {
                     let name = idents[0].as_str(self.context.syntax);
                     let param_names = self.effective_type_parameter_names();
-                    if let Some(ordinal) = param_names.iter().position(|&p| p == name)
+                    if let Some(ordinal) = param_names
+                        .iter()
+                        .position(|&param_name| param_name == name)
                         && let Some(&raw_arg) = self.spec_type_args.get(ordinal)
                         && (raw_arg & 0xC000_0000) == 0
                         && let Some(bound_ty) = TypeId::new(raw_arg)

@@ -103,10 +103,21 @@ pub(crate) fn visit_operation_place_accesses(operation: &O, mut visit: impl FnMu
             visit(left.place);
             visit(right.place);
         }
-        O::PackedIntegerTernary { a, b, c, .. } | O::PackedFloatTernary { a, b, c, .. } => {
-            visit(a.place);
-            visit(b.place);
-            visit(c.place);
+        O::PackedIntegerTernary {
+            a: first_operand,
+            b: second_operand,
+            c: third_operand,
+            ..
+        }
+        | O::PackedFloatTernary {
+            a: first_operand,
+            b: second_operand,
+            c: third_operand,
+            ..
+        } => {
+            visit(first_operand.place);
+            visit(second_operand.place);
+            visit(third_operand.place);
         }
         O::StructuralLeafCopy { source, .. } => visit(*source),
         O::ReleaseActivationClaim { source, .. }

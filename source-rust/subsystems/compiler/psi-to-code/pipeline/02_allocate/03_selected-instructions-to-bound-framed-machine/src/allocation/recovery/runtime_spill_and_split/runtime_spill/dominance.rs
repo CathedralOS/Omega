@@ -84,10 +84,10 @@ impl BlockDominance {
         resolve(entry, &mut successors, &mut pred_offsets)?;
         walk.push((entry as u32, 0));
         while let Some(&(block, next)) = walk.last() {
-            let b = block as usize;
+            let block_index = block as usize;
             let next_idx = next as usize;
             let succ = if next_idx < 2 {
-                successors[b][next_idx]
+                successors[block_index][next_idx]
             } else {
                 NO_BLOCK
             };
@@ -95,10 +95,10 @@ impl BlockDominance {
                 if let Some(top) = walk.last_mut() {
                     top.1 += 1;
                 }
-                let s = succ as usize;
-                if rank[s] == NO_BLOCK {
-                    rank[s] = 0;
-                    resolve(s, &mut successors, &mut pred_offsets)?;
+                let succ_index = succ as usize;
+                if rank[succ_index] == NO_BLOCK {
+                    rank[succ_index] = 0;
+                    resolve(succ_index, &mut successors, &mut pred_offsets)?;
                     walk.push((succ, 0));
                 }
             } else {
@@ -143,12 +143,12 @@ impl BlockDominance {
         while changed {
             changed = false;
             for &block in postorder.iter().rev() {
-                let b = block as usize;
-                if b == entry {
+                let block_index = block as usize;
+                if block_index == entry {
                     continue;
                 }
-                let start = pred_offsets[b] as usize;
-                let end = pred_offsets[b + 1] as usize;
+                let start = pred_offsets[block_index] as usize;
+                let end = pred_offsets[block_index + 1] as usize;
                 let mut chosen = NO_BLOCK;
                 for &predecessor in &pred_edges[start..end] {
                     if immediate[predecessor as usize] == NO_BLOCK {
@@ -160,8 +160,8 @@ impl BlockDominance {
                         intersect(&immediate, predecessor, chosen)
                     };
                 }
-                if chosen != immediate[b] {
-                    immediate[b] = chosen;
+                if chosen != immediate[block_index] {
+                    immediate[block_index] = chosen;
                     changed = true;
                 }
             }
@@ -171,10 +171,10 @@ impl BlockDominance {
         let mut first_child = vec![NO_BLOCK; block_count];
         let mut next_sibling = vec![NO_BLOCK; block_count];
         for &block in &postorder {
-            let b = block as usize;
-            if b != entry {
-                let parent = immediate[b] as usize;
-                next_sibling[b] = first_child[parent];
+            let block_index = block as usize;
+            if block_index != entry {
+                let parent = immediate[block_index] as usize;
+                next_sibling[block_index] = first_child[parent];
                 first_child[parent] = block;
             }
         }
@@ -475,7 +475,7 @@ mod tests {
 
         // Diamond + loop back-edge + unreachable block 4:
         // b0 -> {b1, b2}, b1 -> b3, b2 -> b3, b3 -> {b0, b3}, b4 unreachable.
-        let cfg = mk_fn(vec![
+        let function = mk_fn(vec![
             mk_block(
                 0,
                 SelectedTerminator::ConditionalBranch {
@@ -514,7 +514,7 @@ mod tests {
                 },
             ),
         ]);
-        let dom = BlockDominance::of_function(2, &cfg).unwrap();
+        let dom = BlockDominance::of_function(2, &function).unwrap();
         assert_eq!(dom.function(), 2);
         assert!(dom.dominates(0, 1));
         assert!(dom.dominates(0, 2));
@@ -524,7 +524,7 @@ mod tests {
         assert!(!dom.is_reachable(4));
         assert!(!dom.dominates(0, 4));
         // Unreachable block 4 is admitted by require_dominated_uses, while b1 does not dominate b3.
-        assert!(require_dominated_uses(&dom, 2, &cfg, 0, &[1, 3, 4]).is_ok());
-        assert!(require_dominated_uses(&dom, 2, &cfg, 1, &[3]).is_err());
+        assert!(require_dominated_uses(&dom, 2, &function, 0, &[1, 3, 4]).is_ok());
+        assert!(require_dominated_uses(&dom, 2, &function, 1, &[3]).is_err());
     }
 }

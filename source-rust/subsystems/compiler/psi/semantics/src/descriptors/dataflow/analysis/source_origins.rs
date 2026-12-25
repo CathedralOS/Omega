@@ -136,7 +136,9 @@ impl<'a> DescriptorAnalysis<'a> {
         let DescriptorCallOrigin::Argument { source, projection } = &origin else {
             return None;
         };
-        let parameter = exactly_one(machine.structural_parameters.iter(), |p| p.place == *source)?;
+        let parameter = exactly_one(machine.structural_parameters.iter(), |parameter| {
+            parameter.place == *source
+        })?;
         if !matches!(
             parameter.access,
             StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
@@ -171,7 +173,10 @@ impl<'a> DescriptorAnalysis<'a> {
             &path,
             None,
             |id| {
-                let scalar = machine.parameters.iter().find(|p| p.id == id)?;
+                let scalar = machine
+                    .parameters
+                    .iter()
+                    .find(|parameter| parameter.id == id)?;
                 Some(semantic_vocabulary::ScalarTerm::Value {
                     id,
                     scalar_type: scalar.scalar_type,

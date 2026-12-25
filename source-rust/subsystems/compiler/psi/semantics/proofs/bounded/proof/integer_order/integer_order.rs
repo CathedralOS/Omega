@@ -279,9 +279,14 @@ pub(crate) fn endpoint_substitution(
             endpoint,
             conclusion,
             |old, new, from, to| match (old, new) {
-                (IntegerMathTerm::Multiply(a, b), IntegerMathTerm::Multiply(c, d)) => {
-                    (a == c && b.as_ref() == from && d.as_ref() == to)
-                        || (b == d && a.as_ref() == from && c.as_ref() == to)
+                (
+                    IntegerMathTerm::Multiply(old_left, old_right),
+                    IntegerMathTerm::Multiply(new_left, new_right),
+                ) => {
+                    (old_left == new_left && old_right.as_ref() == from && new_right.as_ref() == to)
+                        || (old_right == new_right
+                            && old_left.as_ref() == from
+                            && new_left.as_ref() == to)
                 }
                 _ => false,
             },
@@ -432,20 +437,23 @@ pub(crate) fn order_antisymmetry(
     }
 
     match (forward, backward) {
-        (Proposition::LessOrEqual(a, b), Proposition::LessOrEqual(c, d)) => {
-            let Some(carrier) = a.scalar_type().as_integer() else {
+        (
+            Proposition::LessOrEqual(forward_left, forward_right),
+            Proposition::LessOrEqual(backward_left, backward_right),
+        ) => {
+            let Some(carrier) = forward_left.scalar_type().as_integer() else {
                 return Err(ProofError::RulePremiseMismatch(
                     "integer order antisymmetry carrier",
                 ));
             };
             // Address carriers are excluded from computational integer antisymmetry.
-            if carrier.is_address() || b.scalar_type() != ScalarType::Integer(carrier) {
+            if carrier.is_address() || forward_right.scalar_type() != ScalarType::Integer(carrier) {
                 return Err(ProofError::RulePremiseMismatch(
                     "integer order antisymmetry carrier",
                 ));
             }
             let result = match conclusion {
-                Proposition::Equal(x, y) => Some((x, y)),
+                Proposition::Equal(goal_left, goal_right) => Some((goal_left, goal_right)),
                 Proposition::Truth
                 | Proposition::Falsehood
                 | Proposition::Atom(_)
@@ -473,11 +481,20 @@ pub(crate) fn order_antisymmetry(
                 | Proposition::PortWritten { .. }
                 | Proposition::ModelSpecificWritten { .. } => None,
             };
-            endpoints((a, b), (c, d), result)
+            endpoints(
+                (forward_left, forward_right),
+                (backward_left, backward_right),
+                result,
+            )
         }
-        (Proposition::IntegerMathLessOrEqual(a, b), Proposition::IntegerMathLessOrEqual(c, d)) => {
+        (
+            Proposition::IntegerMathLessOrEqual(forward_left, forward_right),
+            Proposition::IntegerMathLessOrEqual(backward_left, backward_right),
+        ) => {
             let result = match conclusion {
-                Proposition::IntegerMathEqual(x, y) => Some((x, y)),
+                Proposition::IntegerMathEqual(goal_left, goal_right) => {
+                    Some((goal_left, goal_right))
+                }
                 Proposition::Truth
                 | Proposition::Falsehood
                 | Proposition::Atom(_)
@@ -505,7 +522,11 @@ pub(crate) fn order_antisymmetry(
                 | Proposition::PortWritten { .. }
                 | Proposition::ModelSpecificWritten { .. } => None,
             };
-            endpoints((a, b), (c, d), result)
+            endpoints(
+                (forward_left, forward_right),
+                (backward_left, backward_right),
+                result,
+            )
         }
         _ => Err(ProofError::RulePremiseMismatch(
             "integer order antisymmetry",

@@ -130,7 +130,7 @@ pub(super) fn plan(
                 ordered_difference_ops(*operation, VectorWidth::Bits512, constraints).is_some()
                     || absolute_instruction(*operation, VectorWidth::Bits512, constraints).is_some()
             }
-            VecDagNode::Binary { op, .. } => op.zmm_operation().is_some(),
+            VecDagNode::Binary { op: binary_op, .. } => binary_op.zmm_operation().is_some(),
             VecDagNode::Broadcast(UniformScalar::Gpr(_) | UniformScalar::Literal(_))
             | VecDagNode::SignExtend { .. }
             | VecDagNode::Select { .. } => true,
@@ -215,10 +215,10 @@ pub(super) fn plan(
     Some((memory, xmm))
 }
 
-pub(super) fn is_u8_sad(candidate: &VectorizableLoop, op: VectorBinaryOp) -> bool {
+pub(super) fn is_u8_sad(candidate: &VectorizableLoop, binary_op: VectorBinaryOp) -> bool {
     matches!(candidate.output, LoopOutput::Reduce(_))
         && matches!(
-            op,
+            binary_op,
             VectorBinaryOp::Difference {
                 operation: absolute_difference::Operation::Ordered(
                     PackedDifferenceOp::AbsDiffU8x16
@@ -546,20 +546,20 @@ impl VectorBinaryOp {
 impl VectorMemory {
     pub(super) fn binary(
         self,
-        op: VectorBinaryOp,
+        binary_op: VectorBinaryOp,
         constraints: &SelectedConstraintKeys,
     ) -> Option<(SelectedInstructionKind, RegisterConstraintKey)> {
         if self.width == VectorWidth::Bits512 {
             return Some((
                 SelectedInstructionKind::PackedIntegerBinary512 {
-                    operation: op.zmm_operation()?,
+                    operation: binary_op.zmm_operation()?,
                 },
                 constraints.packed_add_f32x16?,
             ));
         }
         if self.wide() {
-            let kind = op.avx2_operation()?;
-            let key = match op {
+            let kind = binary_op.avx2_operation()?;
+            let key = match binary_op {
                 VectorBinaryOp::SubF32x4 => constraints.packed_sub_f32x8_reg?,
                 VectorBinaryOp::MulF32x4 => constraints.packed_mul_f32x8_reg?,
                 VectorBinaryOp::Difference { .. }
@@ -598,14 +598,14 @@ impl VectorMemory {
             return Some((kind, key));
         }
         if self.x86
-            && let Some(operation) = op.sse_operation()
+            && let Some(operation) = binary_op.sse_operation()
         {
             return Some((
                 SelectedInstructionKind::PackedSseBinary128Reg { operation },
                 constraints.packed_binary_128_tied_left_reg?,
             ));
         }
-        op.kind_and_key(constraints)
+        binary_op.kind_and_key(constraints)
     }
 }
 

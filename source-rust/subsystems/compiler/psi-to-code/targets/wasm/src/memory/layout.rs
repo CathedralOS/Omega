@@ -82,8 +82,10 @@ impl WasmLayouts {
         let is_memory64 = pointer_size == 8;
         let reference_layout = ScalarReferenceLayout::for_pointer_width(pointer_size as u32);
 
-        let by_id: FlatIdMap<StructuralTypeId, &StructuralTypeDeclaration> =
-            declarations.iter().map(|d| (d.id, d)).collect();
+        let by_id: FlatIdMap<StructuralTypeId, &StructuralTypeDeclaration> = declarations
+            .iter()
+            .map(|declaration| (declaration.id, declaration))
+            .collect();
         let mut engine = Self {
             pointer_size,
             pointer_align,
@@ -158,20 +160,24 @@ impl WasmLayouts {
             {
                 (16, 16)
             }
-            StructuralFieldType::AtomicBoundedInteger(b)
-                if b.integer_type().bits() == Some(128) =>
+            StructuralFieldType::AtomicBoundedInteger(bounded)
+                if bounded.integer_type().bits() == Some(128) =>
             {
                 (16, 16)
             }
-            StructuralFieldType::Scalar(s) | StructuralFieldType::Atomic(s) => {
-                self.scalar_size_align(*s)
+            StructuralFieldType::Scalar(scalar) | StructuralFieldType::Atomic(scalar) => {
+                self.scalar_size_align(*scalar)
             }
-            StructuralFieldType::AtomicBoundedInteger(b)
-            | StructuralFieldType::BoundedInteger(b) => {
-                self.scalar_size_align(ScalarType::Integer(b.integer_type()))
+            StructuralFieldType::AtomicBoundedInteger(bounded)
+            | StructuralFieldType::BoundedInteger(bounded) => {
+                self.scalar_size_align(ScalarType::Integer(bounded.integer_type()))
             }
-            StructuralFieldType::RefinedScalar(r) => self.scalar_size_align(r.carrier()),
-            StructuralFieldType::IeeeFloat(f) => self.scalar_size_align(ScalarType::IeeeFloat(*f)),
+            StructuralFieldType::RefinedScalar(refined) => {
+                self.scalar_size_align(refined.carrier())
+            }
+            StructuralFieldType::IeeeFloat(format) => {
+                self.scalar_size_align(ScalarType::IeeeFloat(*format))
+            }
             StructuralFieldType::ByteSequence(carrier)
             | StructuralFieldType::PredicateByteSequence { carrier, .. } => {
                 self.byte_sequence_size_align(*carrier)
@@ -230,13 +236,13 @@ impl WasmLayouts {
         visiting: &mut Vec<StructuralTypeId>,
     ) -> WasmTypeLayout {
         match &decl.shape {
-            StructuralTypeShape::PrimitiveScalar(s) => {
-                let (size, align) = self.scalar_size_align(*s);
+            StructuralTypeShape::PrimitiveScalar(scalar) => {
+                let (size, align) = self.scalar_size_align(*scalar);
                 WasmTypeLayout {
                     id: decl.id,
                     size,
                     align,
-                    kind: WasmTypeLayoutKind::Scalar(*s),
+                    kind: WasmTypeLayoutKind::Scalar(*scalar),
                 }
             }
             StructuralTypeShape::AtomicCell(cell) => {
@@ -288,7 +294,7 @@ impl WasmLayouts {
             StructuralTypeShape::FixedArray { element, length } => {
                 let (elem_size, elem_align) = self.resolve_size_align(*element, by_id, visiting);
                 let count = match length {
-                    ArrayExtent::Literal(n) => *n,
+                    ArrayExtent::Literal(count) => *count,
                     ArrayExtent::Application(_) | ArrayExtent::Parameter { .. } => 0,
                 };
                 let eff_align = elem_align.max(1);
@@ -324,44 +330,51 @@ impl WasmLayouts {
                     let tag_size = geo.tag.byte_size.max(1);
                     let max_align = geo.storage.byte_alignment.max(1);
                     let mut shared_layouts = Vec::with_capacity(fields.len());
-                    for (i, f) in fields.iter().enumerate() {
-                        let (sz, al) = self.field_size_align(&f.field_type, by_id, visiting);
-                        let off = geo.common_field_offsets.get(i).copied().unwrap_or(0);
+                    for (field_index, field) in fields.iter().enumerate() {
+                        let (field_size, al) =
+                            self.field_size_align(&field.field_type, by_id, visiting);
+                        let offset = geo
+                            .common_field_offsets
+                            .get(field_index)
+                            .copied()
+                            .unwrap_or(0);
                         shared_layouts.push(WasmFieldLayout {
-                            id: f.id,
-                            offset: off,
-                            size: sz,
+                            id: field.id,
+                            offset,
+                            size: field_size,
                             align: al.max(1),
-                            field_type: f.field_type.clone(),
+                            field_type: field.field_type.clone(),
                         });
                     }
                     let mut case_layouts = Vec::with_capacity(cases.len());
-                    for (ord, c) in cases.iter().enumerate() {
+                    for (ord, case) in cases.iter().enumerate() {
                         let tag_val = geo
                             .case_tag_values
                             .as_ref()
                             .and_then(|vals| vals.get(ord).copied())
-                            .map(|v| v as i64)
+                            .map(|tag| tag as i64)
                             .unwrap_or(ord as i64);
                         let offsets = geo
                             .case_field_offsets
                             .get(ord)
                             .map(Vec::as_slice)
                             .unwrap_or(&[]);
-                        let mut cfields = Vec::with_capacity(c.fields.len());
-                        for (fi, f) in c.fields.iter().enumerate() {
-                            let (sz, al) = self.field_size_align(&f.field_type, by_id, visiting);
-                            let off = offsets.get(fi).copied().unwrap_or(geo.payload_byte_offset);
+                        let mut cfields = Vec::with_capacity(case.fields.len());
+                        for (fi, field) in case.fields.iter().enumerate() {
+                            let (field_size, al) =
+                                self.field_size_align(&field.field_type, by_id, visiting);
+                            let offset =
+                                offsets.get(fi).copied().unwrap_or(geo.payload_byte_offset);
                             cfields.push(WasmFieldLayout {
-                                id: f.id,
-                                offset: off,
-                                size: sz,
+                                id: field.id,
+                                offset,
+                                size: field_size,
                                 align: al.max(1),
-                                field_type: f.field_type.clone(),
+                                field_type: field.field_type.clone(),
                             });
                         }
                         case_layouts.push(WasmSumCaseLayout {
-                            id: c.id,
+                            id: case.id,
                             ordinal: ord,
                             tag_value: tag_val,
                             fields: cfields,
@@ -409,28 +422,28 @@ impl WasmLayouts {
         let mut cursor = start_offset;
         let mut max_align = 1u64;
         let mut out = Vec::with_capacity(fields.len());
-        for f in fields {
-            if f.relevance.is_erased() {
+        for field in fields {
+            if field.relevance.is_erased() {
                 out.push(WasmFieldLayout {
-                    id: f.id,
+                    id: field.id,
                     offset: cursor,
                     size: 0,
                     align: 1,
-                    field_type: f.field_type.clone(),
+                    field_type: field.field_type.clone(),
                 });
                 continue;
             }
-            let (sz, al) = self.field_size_align(&f.field_type, by_id, visiting);
+            let (field_size, al) = self.field_size_align(&field.field_type, by_id, visiting);
             let al = al.max(1);
             cursor = align_up(cursor, al);
             out.push(WasmFieldLayout {
-                id: f.id,
+                id: field.id,
                 offset: cursor,
-                size: sz,
+                size: field_size,
                 align: al,
-                field_type: f.field_type.clone(),
+                field_type: field.field_type.clone(),
             });
-            cursor += sz;
+            cursor += field_size;
             max_align = max_align.max(al);
         }
         (out, cursor, max_align)
@@ -451,31 +464,31 @@ impl WasmLayouts {
             let mut max_align = authored.byte_alignment.max(1);
             let mut max_end = authored.byte_size;
             let mut out = Vec::with_capacity(fields.len());
-            for f in fields {
-                if f.relevance.is_erased() {
+            for field in fields {
+                if field.relevance.is_erased() {
                     out.push(WasmFieldLayout {
-                        id: f.id,
+                        id: field.id,
                         offset: 0,
                         size: 0,
                         align: 1,
-                        field_type: f.field_type.clone(),
+                        field_type: field.field_type.clone(),
                     });
                     continue;
                 }
-                let (sz, al) = self.field_size_align(&f.field_type, by_id, visiting);
-                let off = f
+                let (field_size, al) = self.field_size_align(&field.field_type, by_id, visiting);
+                let offset = field
                     .storage
                     .as_ref()
-                    .and_then(|s| s.byte_offset())
+                    .and_then(|storage| storage.byte_offset())
                     .unwrap_or(0);
                 out.push(WasmFieldLayout {
-                    id: f.id,
-                    offset: off,
-                    size: sz,
+                    id: field.id,
+                    offset,
+                    size: field_size,
                     align: al.max(1),
-                    field_type: f.field_type.clone(),
+                    field_type: field.field_type.clone(),
                 });
-                max_end = max_end.max(off.saturating_add(sz));
+                max_end = max_end.max(offset.saturating_add(field_size));
                 max_align = max_align.max(al);
             }
             return WasmTypeLayout {

@@ -659,12 +659,12 @@ where
         node: &std::sync::Arc<ProofNode>,
         shared: &mut TransportedProofIndex,
     ) -> Result<std::sync::Arc<ProofNode>, Option<Refusal>> {
-        let ptr = std::sync::Arc::as_ptr(node) as usize;
-        if let Some(existing) = shared.get(ptr) {
+        let address = std::sync::Arc::as_ptr(node) as usize;
+        if let Some(existing) = shared.get(address) {
             return Ok(existing.clone());
         }
         let built = std::sync::Arc::new(self.node(node, shared)?);
-        shared.insert(ptr, built.clone());
+        shared.insert(address, built.clone());
         Ok(built)
     }
 

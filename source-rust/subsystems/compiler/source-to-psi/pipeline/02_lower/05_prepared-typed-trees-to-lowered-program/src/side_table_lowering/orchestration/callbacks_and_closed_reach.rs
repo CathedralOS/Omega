@@ -305,11 +305,11 @@ pub(in crate::side_table_lowering) fn prepare_callback_plans(
                                     syntax.expressions.identifier_path_members(*members)
                             {
                                 let name = ident.as_str(syntax);
-                                if let Some(pos) = parameters
+                                if let Some(parameter_position) = parameters
                                     .iter()
-                                    .position(|p| p.name.as_str(syntax) == name)
+                                    .position(|parameter| parameter.name.as_str(syntax) == name)
                                 {
-                                    out.push(pos as u32);
+                                    out.push(parameter_position as u32);
                                 }
                             }
                             for &arg in syntax.expressions.expression_handles(call.arguments) {
@@ -401,10 +401,11 @@ pub(in crate::side_table_lowering) fn prepare_callback_plans(
                     if let Some(callee) = operation.kind.direct_callee()
                         && selected.contains(&Some(callee))
                     {
-                        let matched = written_binder_order
-                            .get(binder_cursor)
-                            .copied()
-                            .filter(|&b| selected.get(b as usize) == Some(&Some(callee)));
+                        let matched = written_binder_order.get(binder_cursor).copied().filter(
+                            |&binder_index| {
+                                selected.get(binder_index as usize) == Some(&Some(callee))
+                            },
+                        );
                         if let Some(binder) = matched {
                             binder_cursor += 1;
                             operation.static_reach_binding = Some(binder);
@@ -875,8 +876,8 @@ pub(in crate::side_table_lowering) fn attach_side_table_closed_reach_application
         // so the specialization commitment is guaranteed non-zero and distinct per instance.
         let mut specialization_commitment = template_commitment;
         let raw_id = plan.machine_id.get().to_le_bytes();
-        for i in 0..8 {
-            specialization_commitment[i] ^= raw_id[i];
+        for byte_index in 0..8 {
+            specialization_commitment[byte_index] ^= raw_id[byte_index];
         }
         specialization_commitment[31] |= 0x01;
 

@@ -706,12 +706,11 @@ impl<A: Clone + PartialEq> ServiceReachTable<A> {
         self.definitions
             .iter()
             .enumerate()
-            .map(|(i, row)| (ServiceReachId(i as u32 + 1), row))
+            .map(|(row_index, row)| (ServiceReachId(row_index as u32 + 1), row))
             .chain(
-                self.derived
-                    .iter()
-                    .enumerate()
-                    .map(|(i, row)| (ServiceReachId(Self::DERIVED | i as u32), row)),
+                self.derived.iter().enumerate().map(|(row_index, row)| {
+                    (ServiceReachId(Self::DERIVED | row_index as u32), row)
+                }),
             )
     }
 

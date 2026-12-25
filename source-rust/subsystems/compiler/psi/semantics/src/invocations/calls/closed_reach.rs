@@ -182,11 +182,11 @@ pub fn body_write_dependency(
             &callee_app.write_frame_dependency,
             |callee_formal| site.arg_targets.slot(callee_formal),
             |callee_binder| {
-                if let Ok(pos) = site
+                if let Ok(binding_index) = site
                     .bindings
-                    .binary_search_by_key(&callee_binder, |(c, _)| *c)
+                    .binary_search_by_key(&callee_binder, |(binder, _)| *binder)
                 {
-                    Ok(Ok(site.bindings[pos].1))
+                    Ok(Ok(site.bindings[binding_index].1))
                 } else {
                     let Some(ClosedReachParameter::Machine(binding)) =
                         callee_app.parameter(callee_binder)

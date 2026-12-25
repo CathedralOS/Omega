@@ -353,7 +353,9 @@ impl TermArena {
             return true;
         }
         match (self.get(left), self.get(right)) {
-            (TermNode::Parameter(a), TermNode::Parameter(b)) => a == b,
+            (TermNode::Parameter(left_param), TermNode::Parameter(right_param)) => {
+                left_param == right_param
+            }
             (TermNode::Apply(m1, [l1, r1]), TermNode::Apply(m2, [l2, r2])) => {
                 m1 == m2 && self.eq(l1, l2) && self.eq(r1, r2)
             }

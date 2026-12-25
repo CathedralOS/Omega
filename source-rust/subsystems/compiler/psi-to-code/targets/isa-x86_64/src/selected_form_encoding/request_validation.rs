@@ -36,8 +36,8 @@ pub(super) fn byte_loop_registers<const N: usize>(
     for (slot, &id) in regs.iter_mut().zip(operands) {
         *slot = resolve_gpr64_code(physical, id)?;
     }
-    for pos in preserved..N {
-        if regs[..pos].contains(&regs[pos]) {
+    for position in preserved..N {
+        if regs[..position].contains(&regs[position]) {
             return Err(Error::EncodedFormMismatch);
         }
     }
@@ -286,7 +286,7 @@ pub(crate) fn resolve_scalar_registers(
         && physical
             .model()
             .view(id)
-            .is_some_and(|v| v.name.as_ref() == "xmm0")
+            .is_some_and(|view| view.name.as_ref() == "xmm0")
     {
         return Ok(vec![0]);
     }

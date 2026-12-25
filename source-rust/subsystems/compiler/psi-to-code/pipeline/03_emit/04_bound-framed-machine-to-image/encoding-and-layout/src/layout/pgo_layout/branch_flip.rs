@@ -107,8 +107,8 @@ impl<'a> ResolvedControls<'a> {
             .is_none_or(|&last| last < instruction)
         {
             self.fallthrough_guards.push(instruction);
-        } else if let Err(pos) = self.fallthrough_guards.binary_search(&instruction) {
-            self.fallthrough_guards.insert(pos, instruction);
+        } else if let Err(position) = self.fallthrough_guards.binary_search(&instruction) {
+            self.fallthrough_guards.insert(position, instruction);
         }
     }
 
@@ -122,11 +122,11 @@ impl<'a> ResolvedControls<'a> {
         instruction: SelectedInstructionId,
     ) -> Option<&EncodedControlAlternatives> {
         if !self.overrides.is_empty()
-            && let Ok(idx) = self
+            && let Ok(index) = self
                 .overrides
                 .binary_search_by_key(&instruction, |(id, _)| *id)
         {
-            return Some(&self.overrides[idx].1);
+            return Some(&self.overrides[index].1);
         }
         self.base.get(instruction)
     }

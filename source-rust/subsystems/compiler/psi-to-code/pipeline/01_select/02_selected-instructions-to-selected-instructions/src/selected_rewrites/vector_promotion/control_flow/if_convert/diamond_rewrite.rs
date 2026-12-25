@@ -39,10 +39,9 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
         || select_row.operands[0].class != gpr64_class
         || select_row.operands[1].class != gpr64_class
         || select_row.operands[2].class != gpr64_class
-        || select_row
-            .operands
-            .iter()
-            .any(|op| op.fixed_view.is_some() || op.tied_to.is_some() || op.early_clobber)
+        || select_row.operands.iter().any(|operand| {
+            operand.fixed_view.is_some() || operand.tied_to.is_some() || operand.early_clobber
+        })
         || !select_row.implicit_defs.is_empty()
         || !select_row.clobbers.is_empty()
         || !jump_row.operands.is_empty()
@@ -71,7 +70,9 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
             && row.operands[0].tied_to.is_none()
             && !row.operands[0].early_clobber
             && row.implicit_uses.is_empty()
-            && nzcv_units.iter().all(|u| row.implicit_defs.contains(u))
+            && nzcv_units
+                .iter()
+                .all(|unit| row.implicit_defs.contains(unit))
     });
     let jump_implicit_uses = jump_row.implicit_uses.as_slice();
     let jump_implicit_defs = jump_row.implicit_defs.as_slice();
@@ -82,16 +83,16 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
     let index_by_id = &mut scratch.index_by_id;
     index_by_id.clear();
     index_by_id.prepare_len(block_count);
-    for (i, b) in function.blocks.iter().enumerate() {
-        index_by_id.insert(b.id, i);
+    for (block_index, block) in function.blocks.iter().enumerate() {
+        index_by_id.insert(block.id, block_index);
     }
     let pred_counts = &mut scratch.pred_counts;
     pred_counts.clear();
     pred_counts.resize(block_count, 0usize);
     for block in function.blocks.iter() {
         for succ in terminator_successors(&block.terminator) {
-            if let Some(&dst) = index_by_id.get(&succ.block) {
-                pred_counts[dst] += 1;
+            if let Some(&destination_index) = index_by_id.get(&succ.block) {
+                pred_counts[destination_index] += 1;
             }
         }
     }
@@ -99,8 +100,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
     let block_has_params = &mut scratch.block_has_params;
     block_has_params.clear();
     block_has_params.prepare_len(block_count);
-    for r in &function.virtual_registers {
-        if let VirtualRegisterOrigin::BlockParameter { block, .. } = r.origin {
+    for register in &function.virtual_registers {
+        if let VirtualRegisterOrigin::BlockParameter { block, .. } = register.origin {
             block_has_params.insert(block);
         }
     }
@@ -116,7 +117,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
         let cond_flags_ok = match zero_cmp_vreg {
             None => nzcv_units
                 .iter()
-                .all(|u| branch_inst.implicit_uses.contains(u)),
+                .all(|unit| branch_inst.implicit_uses.contains(unit)),
             Some(_) => cmp0_row.is_some(),
         };
         if !cond_flags_ok
@@ -178,15 +179,18 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
     spill_referenced_vregs.prepare_len(vreg_count);
     // Single pass over `virtual_registers` populates `vreg_info`, `origin_vregs_by_inst`, and `spill_referenced_vregs`.
     let mut next_vreg_id = 0u32;
-    for r in &function.virtual_registers {
-        next_vreg_id = next_vreg_id.max(r.id.0);
-        vreg_info.insert(r.id, (r.class, r.scalar_type));
-        if let Some(inst_id) = origin_instruction(r.origin) {
+    for virtual_register in &function.virtual_registers {
+        next_vreg_id = next_vreg_id.max(virtual_register.id.0);
+        vreg_info.insert(
+            virtual_register.id,
+            (virtual_register.class, virtual_register.scalar_type),
+        );
+        if let Some(inst_id) = origin_instruction(virtual_register.origin) {
             origin_vregs_by_inst
-                .get_or_insert_with(inst_id, || InstOriginVregs::Single(r.id))
-                .record(r.id);
+                .get_or_insert_with(inst_id, || InstOriginVregs::Single(virtual_register.id))
+                .record(virtual_register.id);
         }
-        if let VirtualRegisterOrigin::SpillAddress { register, .. } = r.origin {
+        if let VirtualRegisterOrigin::SpillAddress { register, .. } = virtual_register.origin {
             spill_referenced_vregs.insert(register);
         }
     }
@@ -233,18 +237,18 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
             for sb in &succ.structural_bindings {
                 match sb.transport {
                     selected_instructions::SelectedStructuralTransport::Address {
-                        base: selected_instructions::SelectedAddressBase::Register(r),
+                        base: selected_instructions::SelectedAddressBase::Register(register),
                         ..
                     }
                     | selected_instructions::SelectedStructuralTransport::ScalarReference {
-                        base: selected_instructions::SelectedAddressBase::Register(r),
+                        base: selected_instructions::SelectedAddressBase::Register(register),
                         ..
                     }
                     | selected_instructions::SelectedStructuralTransport::WholeValue {
-                        argument: r,
+                        argument: register,
                         ..
                     } => {
-                        structural_used_vregs.insert(r);
+                        structural_used_vregs.insert(register);
                     }
                     selected_instructions::SelectedStructuralTransport::Address {
                         base: selected_instructions::SelectedAddressBase::Local(_),
@@ -280,11 +284,14 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
     let mut next_inst_id = function
         .blocks
         .iter()
-        .flat_map(|b| {
-            b.instructions
+        .flat_map(|block| {
+            block
+                .instructions
                 .iter()
-                .map(|i| i.id.0)
-                .chain(std::iter::once(terminator_instruction(&b.terminator).id.0))
+                .map(|instruction| instruction.id.0)
+                .chain(std::iter::once(
+                    terminator_instruction(&block.terminator).id.0,
+                ))
         })
         .max()
         .unwrap_or(0)
@@ -326,7 +333,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
         let cond_flags_ok = match zero_cmp_vreg {
             None => nzcv_units
                 .iter()
-                .all(|u| branch_inst.implicit_uses.contains(u)),
+                .all(|unit| branch_inst.implicit_uses.contains(unit)),
             Some(cond_vreg) => {
                 cmp0_row.is_some()
                     && vreg_info
@@ -385,7 +392,9 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
                 || then_blocks.contains(&else_join_idx)
                 || else_blocks.contains(&join_idx)
                 || else_blocks.contains(&else_join_idx)
-                || then_blocks.iter().any(|b| else_blocks.contains(b))
+                || then_blocks
+                    .iter()
+                    .any(|block_index| else_blocks.contains(block_index))
                 || block_has_params.contains(&function.blocks[join_idx].id)
                 || block_has_params.contains(&function.blocks[else_join_idx].id)
                 || !bindings_all_unused(&then_join_succ.bindings)
@@ -458,19 +467,19 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
 
             let then_inst_total: usize = full_then
                 .iter()
-                .map(|&idx| function.blocks[idx].instructions.len())
+                .map(|&block_index| function.blocks[block_index].instructions.len())
                 .sum();
             let else_inst_total: usize = full_else
                 .iter()
-                .map(|&idx| function.blocks[idx].instructions.len())
+                .map(|&block_index| function.blocks[block_index].instructions.len())
                 .sum();
             let then_nc: usize = full_then
                 .iter()
-                .map(|&idx| count_non_copy(&function.blocks[idx].instructions))
+                .map(|&block_index| count_non_copy(&function.blocks[block_index].instructions))
                 .sum();
             let else_nc: usize = full_else
                 .iter()
-                .map(|&idx| count_non_copy(&function.blocks[idx].instructions))
+                .map(|&block_index| count_non_copy(&function.blocks[block_index].instructions))
                 .sum();
             let budget_ok = then_inst_total <= MAX_RETURN_PER_ARM_INSTS
                 && else_inst_total <= MAX_RETURN_PER_ARM_INSTS
@@ -484,11 +493,11 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
             }
 
             let has_settlement_in_return_arms = !function.boundary_settlements.is_empty()
-                && function.boundary_settlements.iter().any(|s| {
+                && function.boundary_settlements.iter().any(|settlement| {
                     full_then
                         .iter()
                         .chain(full_else.iter())
-                        .any(|&idx| function.blocks[idx].id == s.block)
+                        .any(|&block_index| function.blocks[block_index].id == settlement.block)
                 });
             if has_settlement_in_return_arms {
                 continue;
@@ -501,9 +510,9 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
                 |edge: &selected_instructions::SelectedSuccessor| -> bool {
                     edge.work.is_empty()
                         || edge.psi_edge.is_some_and(|psi_edge| {
-                            edge.work.iter().all(|w| {
-                                w.units != 0
-                                    && w.site
+                            edge.work.iter().all(|work_item| {
+                                work_item.units != 0
+                                    && work_item.site
                                         == operation_evidence::provenance::PsiProvenance::Edge(
                                             psi_edge,
                                         )
@@ -511,9 +520,9 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
                         })
                 };
             if !edge_work_claims_own_edge(taken)
-                || full_then[..full_then.len() - 1].iter().any(|&idx| {
+                || full_then[..full_then.len() - 1].iter().any(|&block_index| {
                     matches!(
-                        &function.blocks[idx].terminator,
+                        &function.blocks[block_index].terminator,
                         SelectedTerminator::Jump { successor, .. }
                             if !edge_work_claims_own_edge(successor)
                     )
@@ -539,14 +548,14 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
                     full_then
                         .iter()
                         .chain(full_else.iter())
-                        .flat_map(|&idx| function.blocks[idx].instructions.iter()),
+                        .flat_map(|&block_index| function.blocks[block_index].instructions.iter()),
                 )
             };
             if let Some(start) = trailing_flag_group_start
                 && !function.boundary_settlements.is_empty()
-                && function.boundary_settlements.iter().any(|s| {
-                    s.block == function.blocks[header_idx].id
-                        && (s.instruction_index as usize) >= start
+                && function.boundary_settlements.iter().any(|settlement| {
+                    settlement.block == function.blocks[header_idx].id
+                        && (settlement.instruction_index as usize) >= start
                 })
             {
                 continue;
@@ -569,9 +578,9 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
             }
             let arm_chain_safe = |arm_blocks: &[usize]| -> bool {
                 let mut local_flags = false;
-                arm_blocks.iter().all(|&idx| {
+                arm_blocks.iter().all(|&block_index| {
                     arm_instructions_are_safe_with_limits(
-                        &function.blocks[idx].instructions,
+                        &function.blocks[block_index].instructions,
                         mem_access_insts,
                         vreg_info,
                         gpr64_class,
@@ -592,7 +601,9 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
             let any_mdef = full_then
                 .iter()
                 .chain(full_else.iter())
-                .any(|&idx| arm_has_mdef(&function.blocks[idx].instructions, multi_def_vregs));
+                .any(|&block_index| {
+                    arm_has_mdef(&function.blocks[block_index].instructions, multi_def_vregs)
+                });
             if any_mdef {
                 continue;
             }
@@ -605,11 +616,11 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
             ret_e_prov.clear_work();
             let mut merged_prov = branch_inst.provenance.clone();
             let select_provenance = inlined_context_provenance(&branch_inst.provenance);
-            for &idx in &full_then[..full_then.len() - 1] {
+            for &block_index in &full_then[..full_then.len() - 1] {
                 if let SelectedTerminator::Jump {
                     instruction,
                     successor,
-                } = &function.blocks[idx].terminator
+                } = &function.blocks[block_index].terminator
                 {
                     merge_provenance_data(&mut merged_prov, instruction.provenance.clone());
                     if !successor.work.is_empty() {
@@ -619,15 +630,15 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
                         {
                             data.edges.push(edge);
                         }
-                        for w in &successor.work {
+                        for work_item in &successor.work {
                             if let Some(existing) = data
                                 .work
                                 .iter_mut()
-                                .find(|existing| existing.site == w.site)
+                                .find(|existing| existing.site == work_item.site)
                             {
-                                existing.units = existing.units.saturating_add(w.units);
+                                existing.units = existing.units.saturating_add(work_item.units);
                             } else {
-                                data.work.push(*w);
+                                data.work.push(*work_item);
                             }
                         }
                         if data.edges.len() > 1 {
@@ -646,15 +657,15 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
                 {
                     data.edges.push(edge);
                 }
-                for w in &taken.work {
+                for work_item in &taken.work {
                     if let Some(existing) = data
                         .work
                         .iter_mut()
-                        .find(|existing| existing.site == w.site)
+                        .find(|existing| existing.site == work_item.site)
                     {
-                        existing.units = existing.units.saturating_add(w.units);
+                        existing.units = existing.units.saturating_add(work_item.units);
                     } else {
-                        data.work.push(*w);
+                        data.work.push(*work_item);
                     }
                 }
                 if data.edges.len() > 1 {
@@ -664,9 +675,9 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
                     data.edges.dedup();
                 }
             }
-            for &idx in &full_else[..full_else.len() - 1] {
+            for &block_index in &full_else[..full_else.len() - 1] {
                 if let SelectedTerminator::Jump { instruction, .. } =
-                    &function.blocks[idx].terminator
+                    &function.blocks[block_index].terminator
                 {
                     let mut else_prov = instruction.provenance.clone();
                     else_prov.clear_work();
@@ -682,12 +693,16 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
             let true_path = taken.block;
             let false_path = fallthrough.block;
             let mut moved_then = Vec::with_capacity(then_inst_total);
-            for &idx in &full_then {
-                moved_then.extend(std::mem::take(&mut function.blocks[idx].instructions));
+            for &block_index in &full_then {
+                moved_then.extend(std::mem::take(
+                    &mut function.blocks[block_index].instructions,
+                ));
             }
             let mut moved_else = Vec::with_capacity(else_inst_total);
-            for &idx in &full_else {
-                moved_else.extend(std::mem::take(&mut function.blocks[idx].instructions));
+            for &block_index in &full_else {
+                moved_else.extend(std::mem::take(
+                    &mut function.blocks[block_index].instructions,
+                ));
             }
 
             let mut select_insts = Vec::new();
@@ -849,9 +864,9 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
                 instruction: ret_inst,
                 psi_return_edge: ret_edge,
             };
-            for &idx in full_then.iter().chain(full_else.iter()) {
-                removed[idx] = true;
-                touched[idx] = true;
+            for &block_index in full_then.iter().chain(full_else.iter()) {
+                removed[block_index] = true;
+                touched[block_index] = true;
             }
             touched[header_idx] = true;
             changed = true;
@@ -863,7 +878,9 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
             || join_idx == entry_idx
             || then_blocks.contains(&join_idx)
             || else_blocks.contains(&join_idx)
-            || then_blocks.iter().any(|b| else_blocks.contains(b))
+            || then_blocks
+                .iter()
+                .any(|block_index| else_blocks.contains(block_index))
         {
             continue;
         }
@@ -886,11 +903,11 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
                 && then_join_succ
                     .bindings
                     .iter()
-                    .all(|b| b.transport == SelectedValueTransport::Unused)
+                    .all(|binding| binding.transport == SelectedValueTransport::Unused)
                 && else_join_succ
                     .bindings
                     .iter()
-                    .all(|b| b.transport == SelectedValueTransport::Unused) =>
+                    .all(|binding| binding.transport == SelectedValueTransport::Unused) =>
             {
                 Some((SelectedSuccessorRole::Semantic, Some(owner)))
             }
@@ -905,23 +922,33 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
                     && then_join_succ.structural_bindings.is_empty()
                     && branch_inst.provenance.edges.is_empty()
                     && branch_inst.provenance.work.is_empty()
-                    && then_blocks.iter().chain(else_blocks.iter()).all(|&idx| {
-                        let term = terminator_instruction(&function.blocks[idx].terminator);
-                        term.provenance.edges.is_empty()
-                            && term.provenance.work.is_empty()
-                            && function.blocks[idx].instructions.iter().all(|inst| {
-                                !matches!(inst.kind, SelectedInstructionKind::CopyI64)
-                                    || (inst.provenance.edges.is_empty()
-                                        && inst.provenance.work.is_empty())
-                            })
-                    })
+                    && then_blocks
+                        .iter()
+                        .chain(else_blocks.iter())
+                        .all(|&block_index| {
+                            let term =
+                                terminator_instruction(&function.blocks[block_index].terminator);
+                            term.provenance.edges.is_empty()
+                                && term.provenance.work.is_empty()
+                                && function.blocks[block_index]
+                                    .instructions
+                                    .iter()
+                                    .all(|inst| {
+                                        !matches!(inst.kind, SelectedInstructionKind::CopyI64)
+                                            || (inst.provenance.edges.is_empty()
+                                                && inst.provenance.work.is_empty())
+                                    })
+                        })
                     && (branch_inst.provenance.operations.contains(&operation)
-                        || then_blocks.iter().chain(else_blocks.iter()).any(|&idx| {
-                            terminator_instruction(&function.blocks[idx].terminator)
-                                .provenance
-                                .operations
-                                .contains(&operation)
-                        })) =>
+                        || then_blocks
+                            .iter()
+                            .chain(else_blocks.iter())
+                            .any(|&block_index| {
+                                terminator_instruction(&function.blocks[block_index].terminator)
+                                    .provenance
+                                    .operations
+                                    .contains(&operation)
+                            })) =>
             {
                 Some((
                     SelectedSuccessorRole::OperationContinuation { operation },
@@ -951,7 +978,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
                 then_blocks
                     .iter()
                     .chain(else_blocks.iter())
-                    .flat_map(|&idx| function.blocks[idx].instructions.iter()),
+                    .flat_map(|&block_index| function.blocks[block_index].instructions.iter()),
             )
         };
         let can_clobber_flags = zero_cmp_vreg.is_some() || trailing_flag_group_start.is_some();
@@ -1002,9 +1029,12 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
                 || st_e.operands[0].early_clobber
                 || st_t.clobbers != st_e.clobbers
                 || (join_reads_flags && !st_t.clobbers.is_empty())
-                || st_t.clobbers.iter().any(|u| !nzcv_units.contains(u))
+                || st_t.clobbers.iter().any(|unit| !nzcv_units.contains(unit))
                 || st_t.implicit_uses != st_e.implicit_uses
-                || st_t.implicit_uses.iter().any(|u| nzcv_units.contains(u))
+                || st_t
+                    .implicit_uses
+                    .iter()
+                    .any(|unit| nzcv_units.contains(unit))
                 || !st_t.implicit_defs.is_empty()
                 || !st_e.implicit_defs.is_empty()
                 || st_t.provenance.has_any_obligations()
@@ -1026,9 +1056,11 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
         let has_sunk_store = sunk_store_info.is_some();
         let then_last_blk = then_blocks.last().copied();
         let else_last_blk = else_blocks.last().copied();
-        let arm_slice = |idx: usize| -> &[SelectedInstruction] {
-            let insts = &function.blocks[idx].instructions;
-            if has_sunk_store && (Some(idx) == then_last_blk || Some(idx) == else_last_blk) {
+        let arm_slice = |block_index: usize| -> &[SelectedInstruction] {
+            let insts = &function.blocks[block_index].instructions;
+            if has_sunk_store
+                && (Some(block_index) == then_last_blk || Some(block_index) == else_last_blk)
+            {
                 &insts[..insts.len() - 1]
             } else {
                 insts.as_slice()
@@ -1037,11 +1069,11 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
 
         let then_nc: usize = then_blocks
             .iter()
-            .map(|&idx| count_effective_non_copy(arm_slice(idx)).0)
+            .map(|&block_index| count_effective_non_copy(arm_slice(block_index)).0)
             .sum();
         let else_nc: usize = else_blocks
             .iter()
-            .map(|&idx| count_effective_non_copy(arm_slice(idx)).0)
+            .map(|&block_index| count_effective_non_copy(arm_slice(block_index)).0)
             .sum();
         let total_non_copy = then_nc + else_nc;
         let is_select_chain_diamond = then_nc.min(else_nc) <= 2
@@ -1049,7 +1081,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
             && then_blocks
                 .iter()
                 .chain(else_blocks.iter())
-                .all(|&idx| arm_slice(idx).iter().all(is_pure_select_chain_inst));
+                .all(|&block_index| arm_slice(block_index).iter().all(is_pure_select_chain_inst));
         let (arm_max_insts, arm_max_nc, total_max_nc) = if is_select_chain_diamond {
             (
                 MAX_RETURN_PER_ARM_INSTS,
@@ -1060,14 +1092,14 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
             (MAX_PER_ARM_INSTS, MAX_PER_ARM_NON_COPY, MAX_TOTAL_NON_COPY)
         };
         let has_settlement_in_arms = !function.boundary_settlements.is_empty()
-            && function.boundary_settlements.iter().any(|s| {
+            && function.boundary_settlements.iter().any(|settlement| {
                 (trailing_flag_group_start.is_some_and(|start| {
-                    s.block == function.blocks[header_idx].id
-                        && (s.instruction_index as usize) >= start
+                    settlement.block == function.blocks[header_idx].id
+                        && (settlement.instruction_index as usize) >= start
                 })) || then_blocks
                     .iter()
                     .chain(else_blocks.iter())
-                    .any(|&idx| function.blocks[idx].id == s.block)
+                    .any(|&block_index| function.blocks[block_index].id == settlement.block)
             });
         let insertion_limit =
             trailing_flag_group_start.unwrap_or(function.blocks[header_idx].instructions.len());
@@ -1084,30 +1116,33 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
         }
         if has_settlement_in_arms
             || total_non_copy > total_max_nc
-            || !then_blocks.iter().chain(else_blocks.iter()).all(|&idx| {
-                arm_instructions_are_safe(
-                    arm_slice(idx),
-                    mem_access_insts,
-                    vreg_info,
-                    gpr64_class,
-                    clobberable_flag_units,
-                    arm_max_insts,
-                    arm_max_nc,
-                    speculation_site.as_ref(),
-                )
-            })
+            || !then_blocks
+                .iter()
+                .chain(else_blocks.iter())
+                .all(|&block_index| {
+                    arm_instructions_are_safe(
+                        arm_slice(block_index),
+                        mem_access_insts,
+                        vreg_info,
+                        gpr64_class,
+                        clobberable_flag_units,
+                        arm_max_insts,
+                        arm_max_nc,
+                        speculation_site.as_ref(),
+                    )
+                })
         {
             continue;
         }
 
         // Check shared multi-def destinations across the two arms.
         let mut then_mdefs = SmallVregSet::new();
-        for &idx in &then_blocks {
-            collect_arm_mdefs_into(arm_slice(idx), multi_def_vregs, &mut then_mdefs);
+        for &block_index in &then_blocks {
+            collect_arm_mdefs_into(arm_slice(block_index), multi_def_vregs, &mut then_mdefs);
         }
         let mut else_mdefs = SmallVregSet::new();
-        for &idx in &else_blocks {
-            collect_arm_mdefs_into(arm_slice(idx), multi_def_vregs, &mut else_mdefs);
+        for &block_index in &else_blocks {
+            collect_arm_mdefs_into(arm_slice(block_index), multi_def_vregs, &mut else_mdefs);
         }
         let mut shared_mdefs = SmallVregSet::new();
         shared_mdefs.extend(then_mdefs.iter().copied());
@@ -1118,38 +1153,39 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
             // defined for the other path.
             let header_id = function.blocks[header_idx].id;
             live_before_branch.clear();
-            for r in &function.virtual_registers {
-                if matches!(r.origin, VirtualRegisterOrigin::EntryParameter { .. })
-                    || matches!(
-                        r.origin,
-                        VirtualRegisterOrigin::BlockParameter { block, .. }
-                            if block == header_id || block == function.entry_block
-                    )
-                {
-                    live_before_branch.insert(r.id);
+            for register in &function.virtual_registers {
+                if matches!(
+                    register.origin,
+                    VirtualRegisterOrigin::EntryParameter { .. }
+                ) || matches!(
+                    register.origin,
+                    VirtualRegisterOrigin::BlockParameter { block, .. }
+                        if block == header_id || block == function.entry_block
+                ) {
+                    live_before_branch.insert(register.id);
                 }
             }
             let header_prefix_len =
                 trailing_flag_group_start.unwrap_or(function.blocks[header_idx].instructions.len());
             for inst in &function.blocks[header_idx].instructions[..header_prefix_len] {
-                for op in &inst.operands {
-                    if op.access == RegisterOperandAccess::Def {
-                        live_before_branch.insert(op.virtual_register);
+                for operand in &inst.operands {
+                    if operand.access == RegisterOperandAccess::Def {
+                        live_before_branch.insert(operand.virtual_register);
                     }
                 }
             }
             if entry_idx != header_idx {
                 for inst in &function.blocks[entry_idx].instructions {
-                    for op in &inst.operands {
-                        if op.access == RegisterOperandAccess::Def {
-                            live_before_branch.insert(op.virtual_register);
+                    for operand in &inst.operands {
+                        if operand.access == RegisterOperandAccess::Def {
+                            live_before_branch.insert(operand.virtual_register);
                         }
                     }
                 }
             }
-            if !then_mdefs
-                .all_symmetric_difference(&else_mdefs, |v| live_before_branch.contains(&v))
-            {
+            if !then_mdefs.all_symmetric_difference(&else_mdefs, |register| {
+                live_before_branch.contains(&register)
+            }) {
                 continue;
             }
         }
@@ -1193,8 +1229,12 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
                             bindings_ok = false;
                             break;
                         };
-                        let t_ok = vreg_info.get(&a_t).is_some_and(|&(c, _)| c == gpr64_class);
-                        let e_ok = vreg_info.get(&a_e).is_some_and(|&(c, _)| c == gpr64_class);
+                        let t_ok = vreg_info
+                            .get(&a_t)
+                            .is_some_and(|&(reg_class, _)| reg_class == gpr64_class);
+                        let e_ok = vreg_info
+                            .get(&a_e)
+                            .is_some_and(|&(reg_class, _)| reg_class == gpr64_class);
                         if p_class != gpr64_class || !t_ok || !e_ok {
                             bindings_ok = false;
                             break;
@@ -1232,11 +1272,11 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
             let mut jinst_units = 0u64;
             let mut has_edge_work = !branch_edge.work.is_empty();
             let mut jinst_ops_only = true;
-            for &idx in arm_blocks {
+            for &block_index in arm_blocks {
                 if let SelectedTerminator::Jump {
                     instruction,
                     successor,
-                } = &function.blocks[idx].terminator
+                } = &function.blocks[block_index].terminator
                 {
                     edge_units += work_units(&successor.work);
                     jinst_units += work_units(&instruction.provenance.work);
@@ -1271,7 +1311,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
             && else_jinst_ops_only
             && else_blocks
                 .iter()
-                .map(|&idx| function.blocks[idx].instructions.len())
+                .map(|&block_index| function.blocks[block_index].instructions.len())
                 .sum::<usize>()
                 > sunk_count
         {
@@ -1282,7 +1322,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
             && then_jinst_ops_only
             && then_blocks
                 .iter()
-                .map(|&idx| function.blocks[idx].instructions.len())
+                .map(|&block_index| function.blocks[block_index].instructions.len())
                 .sum::<usize>()
                 > sunk_count
         {
@@ -1298,43 +1338,44 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
             continue;
         }
 
-        let rehomed_arm_prov: Option<SelectedInstructionProvenance> = if let Some(is_then_arm) =
-            rehome_jump_work_to_arm
-        {
-            let arm_blocks = if is_then_arm {
-                &then_blocks
-            } else {
-                &else_blocks
-            };
-            let Some(first_inst) = arm_blocks
-                .iter()
-                .find_map(|&idx| function.blocks[idx].instructions.first())
-            else {
-                continue;
-            };
-            let mut host_prov = first_inst.provenance.clone();
-            for &idx in arm_blocks {
-                let SelectedTerminator::Jump { instruction, .. } = &function.blocks[idx].terminator
-                else {
-                    unreachable!()
+        let rehomed_arm_prov: Option<SelectedInstructionProvenance> =
+            if let Some(is_then_arm) = rehome_jump_work_to_arm {
+                let arm_blocks = if is_then_arm {
+                    &then_blocks
+                } else {
+                    &else_blocks
                 };
-                if !instruction.provenance.work.is_empty() {
-                    merge_provenance_data(&mut host_prov, instruction.provenance.clone());
+                let Some(first_inst) = arm_blocks
+                    .iter()
+                    .find_map(|&block_index| function.blocks[block_index].instructions.first())
+                else {
+                    continue;
+                };
+                let mut host_prov = first_inst.provenance.clone();
+                for &block_index in arm_blocks {
+                    let SelectedTerminator::Jump { instruction, .. } =
+                        &function.blocks[block_index].terminator
+                    else {
+                        unreachable!()
+                    };
+                    if !instruction.provenance.work.is_empty() {
+                        merge_provenance_data(&mut host_prov, instruction.provenance.clone());
+                    }
                 }
-            }
-            if !host_prov.work_settles_only_claimed_sites() {
-                continue;
-            }
-            Some(host_prov)
-        } else {
-            None
-        };
+                if !host_prov.work_settles_only_claimed_sites() {
+                    continue;
+                }
+                Some(host_prov)
+            } else {
+                None
+            };
 
         let branch_id = branch_inst.id;
         let mut merged_prov = branch_inst.provenance.clone();
         let select_provenance = inlined_context_provenance(&branch_inst.provenance);
-        for &idx in &then_blocks {
-            let SelectedTerminator::Jump { instruction, .. } = &function.blocks[idx].terminator
+        for &block_index in &then_blocks {
+            let SelectedTerminator::Jump { instruction, .. } =
+                &function.blocks[block_index].terminator
             else {
                 unreachable!()
             };
@@ -1344,8 +1385,9 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
             }
             merge_provenance_data(&mut merged_prov, then_prov);
         }
-        for &idx in &else_blocks {
-            let SelectedTerminator::Jump { instruction, .. } = &function.blocks[idx].terminator
+        for &block_index in &else_blocks {
+            let SelectedTerminator::Jump { instruction, .. } =
+                &function.blocks[block_index].terminator
             else {
                 unreachable!()
             };
@@ -1360,8 +1402,9 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
         // All checks passed! Perform the rewrite.
         let then_path_work = if then_has_work {
             let mut work = taken.work.clone();
-            for &idx in &then_blocks {
-                if let SelectedTerminator::Jump { successor, .. } = &function.blocks[idx].terminator
+            for &block_index in &then_blocks {
+                if let SelectedTerminator::Jump { successor, .. } =
+                    &function.blocks[block_index].terminator
                 {
                     work.extend(successor.work.iter().cloned());
                 }
@@ -1379,12 +1422,16 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
         let join_structural_bindings = then_join_succ.structural_bindings.clone();
 
         let mut raw_then = Vec::new();
-        for &idx in &then_blocks {
-            raw_then.extend(std::mem::take(&mut function.blocks[idx].instructions));
+        for &block_index in &then_blocks {
+            raw_then.extend(std::mem::take(
+                &mut function.blocks[block_index].instructions,
+            ));
         }
         let mut raw_else = Vec::new();
-        for &idx in &else_blocks {
-            raw_else.extend(std::mem::take(&mut function.blocks[idx].instructions));
+        for &block_index in &else_blocks {
+            raw_else.extend(std::mem::take(
+                &mut function.blocks[block_index].instructions,
+            ));
         }
         if let Some(host_prov) = rehomed_arm_prov {
             if rehome_jump_work_to_arm == Some(true) {
@@ -1431,15 +1478,15 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
         let mut rehomed_origins: Vec<(VirtualRegisterId, SelectedInstructionId, u16)> = Vec::new();
 
         // 1. Emit `SelectI64` for shared multi-def destinations (writing directly to `dst`).
-        for &dst in &shared_mdefs {
-            let true_arg = then_remap.get(dst).unwrap_or(dst);
-            let false_arg = else_remap.get(dst).unwrap_or(dst);
+        for &destination in &shared_mdefs {
+            let true_arg = then_remap.get(destination).unwrap_or(destination);
+            let false_arg = else_remap.get(destination).unwrap_or(destination);
             if true_arg == false_arg {
                 // Both arms produce the identical value; if it's already in `dst`, nothing to do.
-                if true_arg != dst {
+                if true_arg != destination {
                     let sel_inst_id = SelectedInstructionId(next_inst_id);
                     next_inst_id += 1;
-                    rehomed_origins.push((dst, sel_inst_id, 1));
+                    rehomed_origins.push((destination, sel_inst_id, 1));
                     select_insts.push(SelectedInstruction {
                         id: sel_inst_id,
                         kind: SelectedInstructionKind::CopyI64,
@@ -1456,7 +1503,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
                             },
                             SelectedOperand {
                                 operand: 1,
-                                virtual_register: dst,
+                                virtual_register: destination,
                                 access: RegisterOperandAccess::Def,
                                 class: gpr64_class,
                                 fixed_view: None,
@@ -1475,7 +1522,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
             }
             let sel_inst_id = SelectedInstructionId(next_inst_id);
             next_inst_id += 1;
-            rehomed_origins.push((dst, sel_inst_id, 2));
+            rehomed_origins.push((destination, sel_inst_id, 2));
             select_insts.push(SelectedInstruction {
                 id: sel_inst_id,
                 kind: SelectedInstructionKind::SelectI64 { condition: cond },
@@ -1501,7 +1548,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
                     },
                     SelectedOperand {
                         operand: 2,
-                        virtual_register: dst,
+                        virtual_register: destination,
                         access: RegisterOperandAccess::Def,
                         class: gpr64_class,
                         fixed_view: None,
@@ -1526,8 +1573,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
                     .virtual_registers
                     .iter()
                     .chain(new_vregs.iter())
-                    .find(|r| r.id == true_arg && r.scalar_type == scalar_type)
-                    .and_then(|r| match r.origin {
+                    .find(|register| register.id == true_arg && register.scalar_type == scalar_type)
+                    .and_then(|register| match register.origin {
                         VirtualRegisterOrigin::EntryParameter { source_value, .. }
                         | VirtualRegisterOrigin::BlockParameter { source_value, .. }
                         | VirtualRegisterOrigin::InstructionResult { source_value, .. } => {
@@ -1713,9 +1760,9 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
                                 || multi_def_vregs.contains(&remapped_vreg)
                                 || shared_mdefs.contains(&remapped_vreg)
                                 || use_counts.get(remapped_vreg.0).copied().unwrap_or(0) != 1
-                                || new_bindings.iter().any(|b| {
+                                || new_bindings.iter().any(|binding| {
                                     matches!(
-                                        b.transport,
+                                        binding.transport,
                                         SelectedValueTransport::Registers { argument, .. }
                                             if argument == remapped_vreg
                                     )
@@ -1723,7 +1770,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
                             {
                                 return;
                             }
-                            if let Some(pos) = arm_insts.iter().position(|inst| {
+                            if let Some(position) = arm_insts.iter().position(|inst| {
                                 matches!(inst.kind, SelectedInstructionKind::MaterializeI64 { .. })
                                     && inst.operands.len() == 1
                                     && inst.operands[0].access == RegisterOperandAccess::Def
@@ -1740,7 +1787,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
                                         .get(&inst.id)
                                         .is_some_and(|regs| regs.has_other_than(remapped_vreg))
                             }) {
-                                let dead = arm_insts.remove(pos);
+                                let dead = arm_insts.remove(position);
                                 merge_provenance_data(&mut merged_prov, dead.provenance);
                                 removed_scratch_vregs.push(remapped_vreg);
                             }
@@ -1860,10 +1907,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
                     .virtual_registers
                     .iter()
                     .chain(new_vregs.iter())
-                    .find(|r| r.id == arg)
-                    .is_some_and(|r| {
+                    .find(|register| register.id == arg)
+                    .is_some_and(|register| {
                         matches!(
-                            r.origin,
+                            register.origin,
                             VirtualRegisterOrigin::EntryParameter { .. }
                                 | VirtualRegisterOrigin::BlockParameter { .. }
                                 | VirtualRegisterOrigin::InstructionResult { .. }
@@ -1871,7 +1918,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
                         )
                     })
             };
-            let all_subst_safe = new_bindings.iter().all(|b| match b.transport {
+            let all_subst_safe = new_bindings.iter().all(|binding| match binding.transport {
                 SelectedValueTransport::Unused => true,
                 SelectedValueTransport::Registers {
                     argument,
@@ -1885,21 +1932,21 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
                 }
             });
             if all_subst_safe {
-                for b in &mut new_bindings {
+                for binding in &mut new_bindings {
                     if let SelectedValueTransport::Registers {
                         argument,
                         parameter,
-                    } = b.transport
+                    } = binding.transport
                     {
                         param_subst.insert(parameter, argument);
-                        b.transport = SelectedValueTransport::Unused;
+                        binding.transport = SelectedValueTransport::Unused;
                     }
                 }
             }
             let join_has_settlement = function
                 .boundary_settlements
                 .iter()
-                .any(|s| s.block == join_id);
+                .any(|settlement| settlement.block == join_id);
             if let Some((
                 sunk_slot,
                 sunk_off,
@@ -1932,18 +1979,18 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
                             && inst.provenance.work.is_empty()
                             && inst.provenance.edges.is_empty()
                         {
-                            let dst = inst.operands[0].virtual_register;
+                            let destination = inst.operands[0].virtual_register;
                             let other_origin = origin_vregs_by_inst
                                 .get(&inst.id)
-                                .is_some_and(|regs| regs.has_other_than(dst));
-                            if dst != stored_vreg
-                                && !multi_def_vregs.contains(&dst)
-                                && !spill_referenced_vregs.contains(&dst)
-                                && !structural_used_vregs.contains(&dst)
+                                .is_some_and(|regs| regs.has_other_than(destination));
+                            if destination != stored_vreg
+                                && !multi_def_vregs.contains(&destination)
+                                && !spill_referenced_vregs.contains(&destination)
+                                && !structural_used_vregs.contains(&destination)
                                 && !other_origin
-                                && vreg_info.get(&dst) == Some(&(gpr64_class, scalar_type))
+                                && vreg_info.get(&destination) == Some(&(gpr64_class, scalar_type))
                             {
-                                param_subst.insert(dst, stored_vreg);
+                                param_subst.insert(destination, stored_vreg);
                                 removed_mem_insts.push(inst.id);
                                 drop_indices.push(ji);
                             }
@@ -1986,8 +2033,9 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
         if !elided_inst_ids.is_empty() {
             for reg in &mut function.virtual_registers {
                 if origin_instruction(reg.origin).is_some_and(|id| elided_inst_ids.contains(&id))
-                    && let Some(&(_, new_inst_id, new_operand)) =
-                        rehomed_origins.iter().find(|&&(r, _, _)| r == reg.id)
+                    && let Some(&(_, new_inst_id, new_operand)) = rehomed_origins
+                        .iter()
+                        .find(|&&(register, _, _)| register == reg.id)
                 {
                     rehome_origin_instruction(&mut reg.origin, new_inst_id, new_operand);
                 }
@@ -2060,9 +2108,9 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
             },
         };
 
-        for &idx in then_blocks.iter().chain(else_blocks.iter()) {
-            removed[idx] = true;
-            touched[idx] = true;
+        for &block_index in then_blocks.iter().chain(else_blocks.iter()) {
+            removed[block_index] = true;
+            touched[block_index] = true;
         }
         touched[header_idx] = true;
         touched[join_idx] = true;
@@ -2078,26 +2126,26 @@ pub(in crate::selected_rewrites::vector_promotion) fn if_convert_diamonds_with_e
         replace_vreg_uses(function, param_subst, &mut next_value_id);
         function
             .virtual_registers
-            .retain(|r| !param_subst.contains_key(&r.id));
+            .retain(|register| !param_subst.contains_key(&register.id));
     }
     if !removed_scratch_vregs.is_empty() {
         function
             .virtual_registers
-            .retain(|r| !removed_scratch_vregs.contains(&r.id));
+            .retain(|register| !removed_scratch_vregs.contains(&register.id));
     }
     if !removed_mem_insts.is_empty() {
         function
             .memory_accesses
-            .retain(|a| !removed_mem_insts.contains(&a.instruction));
+            .retain(|access| !removed_mem_insts.contains(&access.instruction));
     }
 
-    if removed.iter().any(|&r| r) {
+    if removed.iter().any(|&is_removed| is_removed) {
         let kept: Vec<SelectedBlock> = function
             .blocks
             .iter()
             .enumerate()
-            .filter(|&(i, _)| !removed[i])
-            .map(|(_, b)| b.clone())
+            .filter(|&(block_index, _)| !removed[block_index])
+            .map(|(_, block)| block.clone())
             .collect();
         function.blocks = SelectedBlocks::from(kept);
     }

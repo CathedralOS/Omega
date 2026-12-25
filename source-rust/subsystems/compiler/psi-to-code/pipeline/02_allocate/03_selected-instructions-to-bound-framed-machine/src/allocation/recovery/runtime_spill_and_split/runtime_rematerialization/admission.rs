@@ -85,12 +85,12 @@ impl BatchAdmitContext {
         }
         let mut inst_offsets = vec![0u32; max_inst + 1];
         let mut op_writes = Vec::with_capacity(write_count);
-        for (idx, access) in function.memory_accesses.iter().enumerate() {
+        for (access_index, access) in function.memory_accesses.iter().enumerate() {
             inst_offsets[access.instruction.0 as usize + 1] += 1;
             if access.role == SelectedMemoryAccessRole::WritePlace
-                && let SelectedMemoryAccessOrigin::Operation(op) = access.origin
+                && let SelectedMemoryAccessOrigin::Operation(operation) = access.origin
             {
-                op_writes.push((op, access.place, idx as u32));
+                op_writes.push((operation, access.place, access_index as u32));
             }
         }
         for inst_index in 0..max_inst {
@@ -105,8 +105,8 @@ impl BatchAdmitContext {
         }
         inst_offsets.copy_within(0..max_inst, 1);
         inst_offsets[0] = 0;
-        if !op_writes.is_sorted_by_key(|&(op, place, _)| (op, place)) {
-            op_writes.sort_unstable_by_key(|&(op, place, _)| (op, place));
+        if !op_writes.is_sorted_by_key(|&(operation, place, _)| (operation, place)) {
+            op_writes.sort_unstable_by_key(|&(operation, place, _)| (operation, place));
         }
 
         Some(Self {
@@ -127,22 +127,28 @@ impl BatchAdmitContext {
     }
 
     fn accesses_for_instruction(&self, inst: SelectedInstructionId) -> &[u32] {
-        let idx = inst.0 as usize;
-        if idx + 1 >= self.inst_offsets.len() {
+        let inst_index = inst.0 as usize;
+        if inst_index + 1 >= self.inst_offsets.len() {
             return &[];
         }
-        let start = self.inst_offsets[idx] as usize;
-        let end = self.inst_offsets[idx + 1] as usize;
+        let start = self.inst_offsets[inst_index] as usize;
+        let end = self.inst_offsets[inst_index + 1] as usize;
         &self.inst_accesses[start..end]
     }
 
-    fn operation_writes(&self, op: OperationId, place: PlaceId) -> &[(OperationId, PlaceId, u32)] {
+    fn operation_writes(
+        &self,
+        operation: OperationId,
+        place: PlaceId,
+    ) -> &[(OperationId, PlaceId, u32)] {
         let start = self
             .op_writes
-            .partition_point(|&(o, p, _)| (o, p) < (op, place));
+            .partition_point(|&(entry_operation, entry_place, _)| {
+                (entry_operation, entry_place) < (operation, place)
+            });
         let mut end = start;
         while end < self.op_writes.len()
-            && self.op_writes[end].0 == op
+            && self.op_writes[end].0 == operation
             && self.op_writes[end].1 == place
         {
             end += 1;
@@ -314,7 +320,7 @@ fn admit_inner<'source>(
     let defined_instruction = function
         .blocks
         .instruction_index_in_block(block_index, definition)
-        .and_then(|idx| function.blocks[block_index].instructions.get(idx))
+        .and_then(|inst_index| function.blocks[block_index].instructions.get(inst_index))
         .ok_or(RuntimeRematerializationError::UnsupportedValue)?;
     let keys = environment.selected_keys_ref();
     let mut initializer = None;
@@ -331,7 +337,7 @@ fn admit_inner<'source>(
         Lineage::AbiTransport { .. } | Lineage::Scratch => victim.definition_site.is_none(),
     };
     let has_memory_access = || match batch_ctx {
-        Some(ctx) => !ctx.accesses_for_instruction(definition).is_empty(),
+        Some(context) => !context.accesses_for_instruction(definition).is_empty(),
         None => function
             .memory_accesses
             .iter()
@@ -446,8 +452,8 @@ fn admit_inner<'source>(
                                     place: access.place,
                                 }) =>
                     {
-                        let write = if let Some(ctx) = batch_ctx {
-                            let matching = ctx.operation_writes(operation, access.place);
+                        let write = if let Some(context) = batch_ctx {
+                            let matching = context.operation_writes(operation, access.place);
                             let [(_, _, write_idx)] = matching else {
                                 return Err(RuntimeRematerializationError::UnsupportedValue);
                             };
@@ -475,10 +481,10 @@ fn admit_inner<'source>(
                             .ok_or(RuntimeRematerializationError::UnsupportedValue)?;
                         let store = &function.blocks[block_index].instructions[position];
                         if !matches!(store.kind, SelectedInstructionKind::Store { byte_offset: 0, byte_size } if u32::from(byte_size) == write.byte_count)
-                            || !store.operands.first().is_some_and(|op| {
-                                op.operand == 0
-                                    && op.virtual_register == register
-                                    && op.access == RegisterOperandAccess::Use
+                            || !store.operands.first().is_some_and(|operand| {
+                                operand.operand == 0
+                                    && operand.virtual_register == register
+                                    && operand.access == RegisterOperandAccess::Use
                             })
                         {
                             return Err(RuntimeRematerializationError::UnsupportedValue);
@@ -492,8 +498,8 @@ fn admit_inner<'source>(
                 }
                 Ok(())
             };
-            if let Some(ctx) = batch_ctx {
-                for &access_idx in ctx.accesses_for_instruction(definition) {
+            if let Some(context) = batch_ctx {
+                for &access_idx in context.accesses_for_instruction(definition) {
                     check_access(&function.memory_accesses[access_idx as usize])?;
                 }
             } else {
@@ -746,7 +752,11 @@ fn admit_inner<'source>(
     });
     if !row.implicit_defs.is_empty()
         || !reads_only_fixed_units
-        || (local_batch && row.implicit_uses.iter().any(|u| row.clobbers.contains(u)))
+        || (local_batch
+            && row
+                .implicit_uses
+                .iter()
+                .any(|unit| row.clobbers.contains(unit)))
         || (is_pure_constant && (!row.implicit_uses.is_empty() || !row.clobbers.is_empty()))
         || row_operand.access != RegisterOperandAccess::Def
         || row_operand.class != victim.class
@@ -1047,7 +1057,7 @@ fn admit_inner<'source>(
         return Err(RuntimeRematerializationError::UnsupportedValue);
     }
     let base_scan = match batch_ctx {
-        Some(ctx) => ctx.base_scan,
+        Some(context) => context.base_scan,
         None => crate::allocation::rewrites::rewrite_scan(plan, function)
             .ok_or(RuntimeRematerializationError::IdentityOverflow)?,
     };
@@ -1062,10 +1072,10 @@ fn admit_inner<'source>(
         )
         .and_then(|total| total.checked_add(function.blocks.len().checked_mul(2)?))
         .ok_or(RuntimeRematerializationError::IdentityOverflow)?;
-    if let Some(ctx) = batch_ctx {
+    if let Some(context) = batch_ctx {
         let charged =
             u64::try_from(steps).map_err(|_| RuntimeRematerializationError::IdentityOverflow)?;
-        if charged > ctx.budget_limit {
+        if charged > context.budget_limit {
             return Err(RuntimeRematerializationError::WorkBudgetExceeded);
         }
     } else {
@@ -1119,7 +1129,7 @@ fn admit_inner<'source>(
         .map_err(spill_error)?;
     }
     let (first_instruction, first_register) = match batch_ctx {
-        Some(ctx) => (ctx.first_instruction, ctx.first_register),
+        Some(context) => (context.first_instruction, context.first_register),
         None => (
             next_instruction_id(function).ok_or(RuntimeRematerializationError::IdentityOverflow)?,
             next_register_id(function).ok_or(RuntimeRematerializationError::IdentityOverflow)?,
@@ -1366,7 +1376,7 @@ fn single_def_info(
     reg: VirtualRegisterId,
 ) -> Option<Option<(usize, &SelectedInstruction)>> {
     if matches!(
-        function.virtual_register(reg).map(|v| v.origin),
+        function.virtual_register(reg).map(|vreg| vreg.origin),
         Some(VirtualRegisterOrigin::BlockParameter { .. })
     ) {
         return None;
@@ -1376,13 +1386,13 @@ fn single_def_info(
         if !function.blocks.block_references_register(b_idx, reg) {
             continue;
         }
-        if let Some((s, e)) = function.blocks.block_register_instruction_span(b_idx, reg) {
-            for inst in &block.instructions[s..=e] {
-                if inst
-                    .operands
-                    .iter()
-                    .any(|op| op.virtual_register == reg && op.access != RegisterOperandAccess::Use)
-                {
+        if let Some((span_start, span_end)) =
+            function.blocks.block_register_instruction_span(b_idx, reg)
+        {
+            for inst in &block.instructions[span_start..=span_end] {
+                if inst.operands.iter().any(|operand| {
+                    operand.virtual_register == reg && operand.access != RegisterOperandAccess::Use
+                }) {
                     if found.is_some() {
                         return None;
                     }
@@ -1391,11 +1401,9 @@ fn single_def_info(
             }
         }
         let (term, succs) = control(&block.terminator);
-        if term
-            .operands
-            .iter()
-            .any(|op| op.virtual_register == reg && op.access != RegisterOperandAccess::Use)
-        {
+        if term.operands.iter().any(|operand| {
+            operand.virtual_register == reg && operand.access != RegisterOperandAccess::Use
+        }) {
             return None;
         }
         for succ in succs.into_iter().flatten() {
@@ -1480,10 +1488,10 @@ fn is_provably_readonly_single_def_base(
     }
     // Only a `SharedBorrow` structural parameter can root a provably read-only base.
     // Check before scanning memory accesses or computing `single_def_info`.
-    if !function.structural.as_ref().is_some_and(|s| {
-        s.parameters
-            .iter()
-            .any(|p| p.semantic.access == terminal_psi::StructuralAccess::SharedBorrow)
+    if !function.structural.as_ref().is_some_and(|structural| {
+        structural.parameters.iter().any(|parameter| {
+            parameter.semantic.access == terminal_psi::StructuralAccess::SharedBorrow
+        })
     }) {
         return false;
     }
@@ -1492,15 +1500,15 @@ fn is_provably_readonly_single_def_base(
     // unwritten place.
     let place_is_written = |place: PlaceId| -> bool {
         match batch_ctx {
-            Some(ctx) => ctx.is_place_written(place),
+            Some(context) => context.is_place_written(place),
             None => function
                 .memory_accesses
                 .iter()
-                .any(|a| a.place == place && is_write_memory_access_role(a.role)),
+                .any(|access| access.place == place && is_write_memory_access_role(access.role)),
         }
     };
-    if let Some(ctx) = batch_ctx {
-        for &access_idx in ctx.accesses_for_instruction(definition) {
+    if let Some(context) = batch_ctx {
+        for &access_idx in context.accesses_for_instruction(definition) {
             let access = &function.memory_accesses[access_idx as usize];
             if access.role != SelectedMemoryAccessRole::ReadPlace || place_is_written(access.place)
             {
@@ -1511,7 +1519,7 @@ fn is_provably_readonly_single_def_base(
         for access in function
             .memory_accesses
             .iter()
-            .filter(|a| a.instruction == definition)
+            .filter(|access| access.instruction == definition)
         {
             if access.role != SelectedMemoryAccessRole::ReadPlace || place_is_written(access.place)
             {
@@ -1530,10 +1538,10 @@ fn is_provably_readonly_single_def_base(
     }
 
     let is_shared_borrow_place = |place: PlaceId| -> bool {
-        function.structural.as_ref().is_some_and(|s| {
-            s.parameters.iter().any(|p| {
-                p.semantic.place == place
-                    && p.semantic.access == terminal_psi::StructuralAccess::SharedBorrow
+        function.structural.as_ref().is_some_and(|structural| {
+            structural.parameters.iter().any(|parameter| {
+                parameter.semantic.place == place
+                    && parameter.semantic.access == terminal_psi::StructuralAccess::SharedBorrow
             })
         }) && !place_is_written(place)
     };
@@ -1545,10 +1553,10 @@ fn is_provably_readonly_single_def_base(
     // temporaries extends all of those GPRs simultaneously and inflates GPR
     // pressure (whereas a `SharedBorrow` struct parameter shares one base GPR
     // across all `PackedLoad256 { byte_offset }` field reads).
-    let mut cur = base_reg;
+    let mut current = base_reg;
     let mut cur_def = base_def;
     for _ in 0..=2 {
-        let Some(vreg) = function.virtual_register(cur) else {
+        let Some(vreg) = function.virtual_register(current) else {
             return false;
         };
         match vreg.origin {
@@ -1592,8 +1600,8 @@ fn is_provably_readonly_single_def_base(
             && let [src_op, _] = inst.operands.as_slice()
             && src_op.access == RegisterOperandAccess::Use
         {
-            cur = src_op.virtual_register;
-            let Some(next_def) = single_def_info(function, cur) else {
+            current = src_op.virtual_register;
+            let Some(next_def) = single_def_info(function, current) else {
                 return false;
             };
             cur_def = next_def;

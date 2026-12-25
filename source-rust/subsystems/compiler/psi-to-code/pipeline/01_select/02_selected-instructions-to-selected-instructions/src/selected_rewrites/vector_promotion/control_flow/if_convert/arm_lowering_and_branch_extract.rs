@@ -143,28 +143,30 @@ pub(super) fn find_trailing_flag_group_start<'a>(
     if header_insts.is_empty() {
         return None;
     }
-    let mut idx = header_insts.len();
+    let mut inst_index = header_insts.len();
     let mut tail_defs = SmallVregSet::new();
-    while idx > 0 {
-        idx -= 1;
-        let inst = &header_insts[idx];
+    while inst_index > 0 {
+        inst_index -= 1;
+        let inst = &header_insts[inst_index];
         if is_pure_flag_setter(inst)
             && inst.implicit_uses.is_empty()
-            && nzcv_units.iter().all(|u| inst.implicit_defs.contains(u))
+            && nzcv_units
+                .iter()
+                .all(|unit| inst.implicit_defs.contains(unit))
         {
             if tail_defs.is_empty() {
-                return Some(idx);
+                return Some(inst_index);
             }
             for arm_inst in arm_insts {
-                for op in &arm_inst.operands {
-                    if op.access != RegisterOperandAccess::Def
-                        && tail_defs.contains(&op.virtual_register)
+                for operand in &arm_inst.operands {
+                    if operand.access != RegisterOperandAccess::Def
+                        && tail_defs.contains(&operand.virtual_register)
                     {
                         return None;
                     }
                 }
             }
-            return Some(idx);
+            return Some(inst_index);
         }
         let can_step_past = (is_pure_flag_consumer(&inst.kind)
             || matches!(
@@ -178,9 +180,9 @@ pub(super) fn find_trailing_flag_group_start<'a>(
         if !can_step_past {
             return None;
         }
-        for op in &inst.operands {
-            if op.access != RegisterOperandAccess::Use {
-                tail_defs.insert(op.virtual_register);
+        for operand in &inst.operands {
+            if operand.access != RegisterOperandAccess::Use {
+                tail_defs.insert(operand.virtual_register);
             }
         }
     }
@@ -192,7 +194,7 @@ pub(super) fn is_pure_flag_setter(inst: &SelectedInstruction) -> bool {
         && inst
             .operands
             .iter()
-            .all(|op| op.access == RegisterOperandAccess::Use)
+            .all(|operand| operand.access == RegisterOperandAccess::Use)
 }
 
 pub(super) fn is_pure_flag_consumer(kind: &SelectedInstructionKind) -> bool {
@@ -234,7 +236,7 @@ pub(super) fn successor_is_plain(succ: &selected_instructions::SelectedSuccessor
             && case
                 .payloads
                 .iter()
-                .all(|p| matches!(p.transport, SelectedCasePayloadTransport::Unused))
+                .all(|payload| matches!(payload.transport, SelectedCasePayloadTransport::Unused))
     }) && succ
         .structural_bindings
         .iter()
@@ -259,7 +261,7 @@ pub(super) fn flags_live_on_entry_by_index<'a>(
     scratch.passes.clear();
     scratch.passes.resize(block_count, false);
     scratch.pending.clear();
-    for (idx, block) in blocks.iter().enumerate() {
+    for (block_index, block) in blocks.iter().enumerate() {
         let mut reads_before_write = false;
         let mut block_passes = true;
         for inst in block
@@ -285,18 +287,18 @@ pub(super) fn flags_live_on_entry_by_index<'a>(
             reads_before_write = true;
             block_passes = false;
         }
-        scratch.live_in[idx] = reads_before_write;
-        scratch.passes[idx] = block_passes;
+        scratch.live_in[block_index] = reads_before_write;
+        scratch.passes[block_index] = block_passes;
         if reads_before_write {
-            scratch.pending.push(idx);
+            scratch.pending.push(block_index);
         }
     }
     if !scratch.pending.is_empty() {
         // Flat 2-vec CSR predecessor graph (zero per-block heap Vecs).
         scratch.pred_counts.clear();
         scratch.pred_counts.resize(block_count, 0);
-        for (idx, block) in blocks.iter().enumerate() {
-            if !scratch.passes[idx] {
+        for (block_index, block) in blocks.iter().enumerate() {
+            if !scratch.passes[block_index] {
                 continue;
             }
             for succ in terminator_successors(&block.terminator) {
@@ -318,21 +320,21 @@ pub(super) fn flags_live_on_entry_by_index<'a>(
         scratch
             .pred_counts
             .copy_from_slice(&scratch.pred_offsets[..block_count]);
-        for (idx, block) in blocks.iter().enumerate() {
-            if !scratch.passes[idx] {
+        for (block_index, block) in blocks.iter().enumerate() {
+            if !scratch.passes[block_index] {
                 continue;
             }
             for succ in terminator_successors(&block.terminator) {
                 if let Some(&target) = index_by_id.get(&succ.block) {
                     let slot = scratch.pred_counts[target];
-                    scratch.pred_sources[slot] = idx;
+                    scratch.pred_sources[slot] = block_index;
                     scratch.pred_counts[target] = slot + 1;
                 }
             }
         }
-        while let Some(idx) = scratch.pending.pop() {
-            let start = scratch.pred_offsets[idx];
-            let end = scratch.pred_offsets[idx + 1];
+        while let Some(block_index) = scratch.pending.pop() {
+            let start = scratch.pred_offsets[block_index];
+            let end = scratch.pred_offsets[block_index + 1];
             for &pred in &scratch.pred_sources[start..end] {
                 if !scratch.live_in[pred] {
                     scratch.live_in[pred] = true;
@@ -345,19 +347,19 @@ pub(super) fn flags_live_on_entry_by_index<'a>(
 }
 
 pub(super) fn work_units(work: &[operation_evidence::provenance::WorkSettlement]) -> u64 {
-    work.iter().map(|s| s.units).sum()
+    work.iter().map(|site| site.units).sum()
 }
 
 pub(super) fn bindings_all_unused(bindings: &[SelectedValueBinding]) -> bool {
     bindings
         .iter()
-        .all(|b| b.transport == SelectedValueTransport::Unused)
+        .all(|binding| binding.transport == SelectedValueTransport::Unused)
 }
 
 pub(super) fn count_non_copy(insts: &[SelectedInstruction]) -> usize {
     insts
         .iter()
-        .filter(|i| !matches!(i.kind, SelectedInstructionKind::CopyI64))
+        .filter(|instruction| !matches!(instruction.kind, SelectedInstructionKind::CopyI64))
         .count()
 }
 
@@ -430,18 +432,18 @@ pub(super) fn arm_instructions_are_safe_with_limits(
             };
             if !inst.implicit_uses.is_empty()
                 || inst.implicit_defs.is_empty()
-                || !inst.implicit_defs.iter().all(|u| flags.contains(u))
-                || !inst.clobbers.iter().all(|u| flags.contains(u))
+                || !inst.implicit_defs.iter().all(|unit| flags.contains(unit))
+                || !inst.clobbers.iter().all(|unit| flags.contains(unit))
             {
                 return false;
             }
-            for op in &inst.operands {
-                if op.fixed_view.is_some()
-                    || op.tied_to.is_some()
-                    || op.early_clobber
-                    || op.access != RegisterOperandAccess::Use
+            for operand in &inst.operands {
+                if operand.fixed_view.is_some()
+                    || operand.tied_to.is_some()
+                    || operand.early_clobber
+                    || operand.access != RegisterOperandAccess::Use
                     || vreg_info
-                        .get(&op.virtual_register)
+                        .get(&operand.virtual_register)
                         .is_none_or(|&(class, _)| class != gpr64_class)
                 {
                     return false;
@@ -456,20 +458,20 @@ pub(super) fn arm_instructions_are_safe_with_limits(
             };
             if !*local_flags_defined
                 || inst.implicit_uses.is_empty()
-                || !inst.implicit_uses.iter().all(|u| flags.contains(u))
+                || !inst.implicit_uses.iter().all(|unit| flags.contains(unit))
                 || inst.implicit_defs.is_empty()
-                || !inst.implicit_defs.iter().all(|u| flags.contains(u))
-                || !inst.clobbers.iter().all(|u| flags.contains(u))
+                || !inst.implicit_defs.iter().all(|unit| flags.contains(unit))
+                || !inst.clobbers.iter().all(|unit| flags.contains(unit))
             {
                 return false;
             }
-            for op in &inst.operands {
-                if op.fixed_view.is_some()
-                    || op.tied_to.is_some()
-                    || op.early_clobber
-                    || op.access != RegisterOperandAccess::Use
+            for operand in &inst.operands {
+                if operand.fixed_view.is_some()
+                    || operand.tied_to.is_some()
+                    || operand.early_clobber
+                    || operand.access != RegisterOperandAccess::Use
                     || vreg_info
-                        .get(&op.virtual_register)
+                        .get(&operand.virtual_register)
                         .is_none_or(|&(class, _)| class != gpr64_class)
                 {
                     return false;
@@ -484,25 +486,25 @@ pub(super) fn arm_instructions_are_safe_with_limits(
             };
             if !*local_flags_defined
                 || inst.implicit_uses.is_empty()
-                || !inst.implicit_uses.iter().all(|u| flags.contains(u))
+                || !inst.implicit_uses.iter().all(|unit| flags.contains(unit))
                 || !inst.implicit_defs.is_empty()
-                || !inst.clobbers.iter().all(|u| flags.contains(u))
+                || !inst.clobbers.iter().all(|unit| flags.contains(unit))
             {
                 return false;
             }
             let mut def_count = 0usize;
-            for op in &inst.operands {
-                if op.fixed_view.is_some()
-                    || op.tied_to.is_some()
-                    || (op.access != RegisterOperandAccess::Def && op.early_clobber)
+            for operand in &inst.operands {
+                if operand.fixed_view.is_some()
+                    || operand.tied_to.is_some()
+                    || (operand.access != RegisterOperandAccess::Def && operand.early_clobber)
                 {
                     return false;
                 }
-                match op.access {
+                match operand.access {
                     RegisterOperandAccess::Def => {
                         def_count += 1;
                         if vreg_info
-                            .get(&op.virtual_register)
+                            .get(&operand.virtual_register)
                             .is_none_or(|&(class, _)| class != gpr64_class)
                         {
                             return false;
@@ -510,7 +512,7 @@ pub(super) fn arm_instructions_are_safe_with_limits(
                     }
                     RegisterOperandAccess::Use => {
                         if vreg_info
-                            .get(&op.virtual_register)
+                            .get(&operand.virtual_register)
                             .is_none_or(|&(class, _)| class != gpr64_class)
                         {
                             return false;
@@ -537,18 +539,18 @@ pub(super) fn arm_instructions_are_safe_with_limits(
             return false;
         }
         let mut def_count = 0usize;
-        for op in &inst.operands {
-            if op.fixed_view.is_some()
-                || op.tied_to.is_some()
-                || (op.access != RegisterOperandAccess::Def && op.early_clobber)
+        for operand in &inst.operands {
+            if operand.fixed_view.is_some()
+                || operand.tied_to.is_some()
+                || (operand.access != RegisterOperandAccess::Def && operand.early_clobber)
             {
                 return false;
             }
-            match op.access {
+            match operand.access {
                 RegisterOperandAccess::Def => {
                     def_count += 1;
                     if vreg_info
-                        .get(&op.virtual_register)
+                        .get(&operand.virtual_register)
                         .is_none_or(|&(class, _)| class != gpr64_class)
                     {
                         return false;
@@ -598,11 +600,11 @@ pub(super) fn collect_arm_mdefs_into(
     out: &mut SmallVregSet,
 ) {
     for inst in insts {
-        for op in &inst.operands {
-            if op.access == RegisterOperandAccess::Def
-                && multi_def_vregs.contains(&op.virtual_register)
+        for operand in &inst.operands {
+            if operand.access == RegisterOperandAccess::Def
+                && multi_def_vregs.contains(&operand.virtual_register)
             {
-                out.insert(op.virtual_register);
+                out.insert(operand.virtual_register);
             }
         }
     }
@@ -613,9 +615,9 @@ pub(super) fn arm_has_mdef(
     multi_def_vregs: &DenseIdSet<VirtualRegisterId>,
 ) -> bool {
     insts.iter().any(|inst| {
-        inst.operands.iter().any(|op| {
-            op.access == RegisterOperandAccess::Def
-                && multi_def_vregs.contains(&op.virtual_register)
+        inst.operands.iter().any(|operand| {
+            operand.access == RegisterOperandAccess::Def
+                && multi_def_vregs.contains(&operand.virtual_register)
         })
     })
 }
@@ -687,17 +689,17 @@ pub(super) fn lower_arm_shared_defs(
 
     for mut inst in insts {
         // Rewrite Uses through the arm's current local remap.
-        for op in &mut inst.operands {
-            if op.access == RegisterOperandAccess::Use
-                && let Some(mapped) = remap.get(op.virtual_register)
+        for operand in &mut inst.operands {
+            if operand.access == RegisterOperandAccess::Use
+                && let Some(mapped) = remap.get(operand.virtual_register)
             {
-                op.virtual_register = mapped;
+                operand.virtual_register = mapped;
             }
         }
         let def_pos = inst
             .operands
             .iter()
-            .position(|op| op.access == RegisterOperandAccess::Def);
+            .position(|operand| operand.access == RegisterOperandAccess::Def);
         if let Some(dp) = def_pos {
             let def_vreg = inst.operands[dp].virtual_register;
             if shared_mdefs.contains(&def_vreg) {
@@ -721,10 +723,10 @@ pub(super) fn lower_arm_shared_defs(
                     && inst.provenance.edges.is_empty()
                     && inst.provenance.work_settles_only_claimed_sites()
                 {
-                    let src = inst.operands[0].virtual_register;
+                    let source = inst.operands[0].virtual_register;
                     elided_inst_ids.push(inst.id);
                     merge_provenance_data(merged_prov, inst.provenance);
-                    remap.insert(def_vreg, src);
+                    remap.insert(def_vreg, source);
                     continue;
                 }
                 let fresh = VirtualRegisterId(*next_vreg_id);
@@ -772,44 +774,48 @@ pub(super) fn inlined_context_provenance(
 }
 
 pub(in crate::selected_rewrites::vector_promotion) fn merge_provenance_data(
-    dst: &mut SelectedInstructionProvenance,
-    src: SelectedInstructionProvenance,
+    destination: &mut SelectedInstructionProvenance,
+    source: SelectedInstructionProvenance,
 ) {
-    let inlined_obligations: Vec<_> = src.inlined_obligations().to_vec();
-    let src = src.into_data();
-    if src.is_empty() && inlined_obligations.is_empty() {
+    let inlined_obligations: Vec<_> = source.inlined_obligations().to_vec();
+    let source_data = source.into_data();
+    if source_data.is_empty() && inlined_obligations.is_empty() {
         return;
     }
     if !inlined_obligations.is_empty() {
-        dst.extend_inlined_obligations(inlined_obligations);
+        destination.extend_inlined_obligations(inlined_obligations);
     }
-    if src.is_empty() {
+    if source_data.is_empty() {
         return;
     }
-    let dst_data = &mut **dst;
-    for op in src.operations {
-        if !dst_data.operations.contains(&op) {
-            dst_data.operations.push(op);
+    let dst_data = &mut **destination;
+    for operation in source_data.operations {
+        if !dst_data.operations.contains(&operation) {
+            dst_data.operations.push(operation);
         }
     }
-    for val in src.values {
-        if !dst_data.values.contains(&val) {
-            dst_data.values.push(val);
+    for value in source_data.values {
+        if !dst_data.values.contains(&value) {
+            dst_data.values.push(value);
         }
     }
-    for obl in src.obligations {
+    for obl in source_data.obligations {
         if !dst_data.obligations.contains(&obl) {
             dst_data.obligations.push(obl);
         }
     }
-    for work in src.work {
-        if let Some(existing) = dst_data.work.iter_mut().find(|w| w.site == work.site) {
+    for work in source_data.work {
+        if let Some(existing) = dst_data
+            .work
+            .iter_mut()
+            .find(|work_item| work_item.site == work.site)
+        {
             existing.units = existing.units.saturating_add(work.units);
         } else {
             dst_data.work.push(work);
         }
     }
-    for edge in src.edges {
+    for edge in source_data.edges {
         if !dst_data.edges.contains(&edge) {
             dst_data.edges.push(edge);
         }
@@ -981,26 +987,27 @@ pub(super) fn replace_vreg_uses(
     if subst.is_empty() {
         return;
     }
-    let resolve = |v: VirtualRegisterId| -> VirtualRegisterId { resolve_subst_vreg(subst, v) };
+    let resolve =
+        |register: VirtualRegisterId| -> VirtualRegisterId { resolve_subst_vreg(subst, register) };
     let resolved_subst_targets = collect_resolved_subst_targets(subst);
     let mut sv_by_vreg: DenseIdMap<VirtualRegisterId, ValueId> =
         DenseIdMap::with_capacity(function.virtual_registers.len());
-    for r in &mut function.virtual_registers {
-        match r.origin {
+    for register in &mut function.virtual_registers {
+        match register.origin {
             VirtualRegisterOrigin::EntryParameter { source_value, .. }
             | VirtualRegisterOrigin::BlockParameter { source_value, .. }
             | VirtualRegisterOrigin::InstructionResult { source_value, .. } => {
-                sv_by_vreg.insert(r.id, source_value);
+                sv_by_vreg.insert(register.id, source_value);
             }
             VirtualRegisterOrigin::InstructionScratch { instruction, .. }
-                if resolved_subst_targets.contains(r.id.0) =>
+                if resolved_subst_targets.contains(register.id.0) =>
             {
                 let sv = alloc_value_id(next_value_id);
-                r.origin = VirtualRegisterOrigin::InstructionResult {
+                register.origin = VirtualRegisterOrigin::InstructionResult {
                     instruction,
                     source_value: sv,
                 };
-                sv_by_vreg.insert(r.id, sv);
+                sv_by_vreg.insert(register.id, sv);
             }
             VirtualRegisterOrigin::ActivationOwner
             | VirtualRegisterOrigin::StructuralParameter { .. }
@@ -1026,18 +1033,18 @@ pub(super) fn replace_vreg_uses(
         for sb in &mut succ.structural_bindings {
             match &mut sb.transport {
                 selected_instructions::SelectedStructuralTransport::Address {
-                    base: selected_instructions::SelectedAddressBase::Register(r),
+                    base: selected_instructions::SelectedAddressBase::Register(register),
                     ..
                 }
                 | selected_instructions::SelectedStructuralTransport::ScalarReference {
-                    base: selected_instructions::SelectedAddressBase::Register(r),
+                    base: selected_instructions::SelectedAddressBase::Register(register),
                     ..
                 }
                 | selected_instructions::SelectedStructuralTransport::WholeValue {
-                    argument: r,
+                    argument: register,
                     ..
                 } => {
-                    *r = resolve(*r);
+                    *register = resolve(*register);
                 }
                 selected_instructions::SelectedStructuralTransport::Address {
                     base: selected_instructions::SelectedAddressBase::Local(_),
@@ -1069,9 +1076,9 @@ pub(super) fn replace_vreg_uses(
     };
     for block in function.blocks.iter_mut() {
         for inst in &mut block.instructions {
-            for op in &mut inst.operands {
-                if !matches!(op.access, RegisterOperandAccess::Def) {
-                    op.virtual_register = resolve(op.virtual_register);
+            for operand in &mut inst.operands {
+                if !matches!(operand.access, RegisterOperandAccess::Def) {
+                    operand.virtual_register = resolve(operand.virtual_register);
                 }
             }
         }
@@ -1085,9 +1092,9 @@ pub(super) fn replace_vreg_uses(
             | SelectedTerminator::HostedExitProcess { instruction, .. }
             | SelectedTerminator::Return { instruction, .. }
             | SelectedTerminator::TailCall { instruction, .. } => {
-                for op in &mut instruction.operands {
-                    if !matches!(op.access, RegisterOperandAccess::Def) {
-                        op.virtual_register = resolve(op.virtual_register);
+                for operand in &mut instruction.operands {
+                    if !matches!(operand.access, RegisterOperandAccess::Def) {
+                        operand.virtual_register = resolve(operand.virtual_register);
                     }
                 }
             }
@@ -1095,9 +1102,9 @@ pub(super) fn replace_vreg_uses(
                 instruction,
                 successor,
             } => {
-                for op in &mut instruction.operands {
-                    if !matches!(op.access, RegisterOperandAccess::Def) {
-                        op.virtual_register = resolve(op.virtual_register);
+                for operand in &mut instruction.operands {
+                    if !matches!(operand.access, RegisterOperandAccess::Def) {
+                        operand.virtual_register = resolve(operand.virtual_register);
                     }
                 }
                 rewrite_succ(successor);
@@ -1142,9 +1149,9 @@ pub(super) fn replace_vreg_uses(
                 when_greater: s1,
                 when_less_or_equal: s2,
             } => {
-                for op in &mut instruction.operands {
-                    if !matches!(op.access, RegisterOperandAccess::Def) {
-                        op.virtual_register = resolve(op.virtual_register);
+                for operand in &mut instruction.operands {
+                    if !matches!(operand.access, RegisterOperandAccess::Def) {
+                        operand.virtual_register = resolve(operand.virtual_register);
                     }
                 }
                 rewrite_succ(s1);

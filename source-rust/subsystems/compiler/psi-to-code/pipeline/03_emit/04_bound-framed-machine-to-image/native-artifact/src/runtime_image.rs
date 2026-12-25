@@ -150,11 +150,10 @@ impl RuntimeImageSections<'_> {
     ) -> Result<RuntimeCodeLayout, &'static str> {
         let decoded = self.read_descriptor(row.machine, row.data_section_offset)?;
         if decoded.entry != row.entry
-            || !decoded
+            || !decoded.regions.iter().copied().eq(row
                 .regions
                 .iter()
-                .copied()
-                .eq(row.regions.iter().map(|r| (r.base, r.length)))
+                .map(|region| (region.base, region.length)))
         {
             return Err(
                 "completed descriptor differs from its machine's placed instruction attribution",

@@ -118,8 +118,10 @@ impl<'a> FunctionOrder<'a> {
     #[inline]
     fn binary_search(&self, target: MachineId) -> Result<usize, usize> {
         match self {
-            Self::Direct(slice) => slice.binary_search_by_key(&target, |f| f.machine),
-            Self::Sorted(sorted) => sorted.binary_search_by_key(&target, |f| f.machine),
+            Self::Direct(slice) => slice.binary_search_by_key(&target, |function| function.machine),
+            Self::Sorted(sorted) => {
+                sorted.binary_search_by_key(&target, |function| function.machine)
+            }
         }
     }
 }
@@ -161,7 +163,7 @@ pub fn derive_physical_stack_demand(
             let mut index: Vec<([u8; function_identity::ENCODED_LEN], usize)> = private_demands
                 .iter()
                 .enumerate()
-                .map(|(idx, (identity, _))| (identity.to_bytes(), idx))
+                .map(|(demand_index, (identity, _))| (identity.to_bytes(), demand_index))
                 .collect();
             if !index.is_sorted() {
                 index.sort_unstable();
@@ -255,7 +257,7 @@ fn lookup_private_demand<'a>(
         index
             .binary_search_by_key(&key, |(entry_key, _)| *entry_key)
             .ok()
-            .map(|pos| &private_demands[index[pos].1].1)
+            .map(|entry_position| &private_demands[index[entry_position].1].1)
     } else {
         private_demands
             .iter()

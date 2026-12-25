@@ -19,7 +19,7 @@ pub(super) fn produce(
     let entry_machine = realization
         .entry_settlement
         .as_ref()
-        .and_then(|s| s.physical_entry_machine());
+        .and_then(|settlement| settlement.physical_entry_machine());
     let plan = target_lowering::stack::StackBodyPlan::lower(
         realization.admitted.input.optimization_input(),
     )
@@ -89,8 +89,8 @@ pub(super) fn produce(
         })
         .map_err(|reason| vec![Diagnostic::error(reason)])?;
 
-    let retained_inputs =
-        RetainedStageInputs::from_bodies(None, Vec::new()).map_err(|d| vec![d])?;
+    let retained_inputs = RetainedStageInputs::from_bodies(None, Vec::new())
+        .map_err(|diagnostic| vec![diagnostic])?;
     Ok(Produced::Image(
         native_artifact::FinishedNativeImage::from_wasm(wasm_artifact, runtime_provisions),
         retained_inputs,

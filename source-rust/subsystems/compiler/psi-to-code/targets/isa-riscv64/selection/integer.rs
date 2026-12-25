@@ -753,14 +753,14 @@ impl Selector<'_> {
                     self.simple(Operation::Trap);
                     self.simple(Operation::Label(ok));
                 }
-                let op = match (form.operation, is_signed) {
+                let alu_op = match (form.operation, is_signed) {
                     (TrappingOperation::Divide, true) => Alu::Div,
                     (TrappingOperation::Divide, false) => Alu::Divu,
                     (TrappingOperation::Remainder, true) => Alu::Rem,
                     (TrappingOperation::Remainder, false) => Alu::Remu,
                     _ => unreachable!(),
                 };
-                self.emit(Operation::Binary(op), destination, left, right);
+                self.emit(Operation::Binary(alu_op), destination, left, right);
             }
             TrappingOperation::ShiftLeft | TrappingOperation::ShiftRight => {
                 let ok = self.label();
@@ -773,9 +773,10 @@ impl Selector<'_> {
                 );
                 self.simple(Operation::Trap);
                 self.simple(Operation::Label(ok));
-                let op = shift_alu_op(form.operation == TrappingOperation::ShiftLeft, is_signed);
+                let alu_op =
+                    shift_alu_op(form.operation == TrappingOperation::ShiftLeft, is_signed);
                 if bits < 64 {
-                    self.emit(Operation::Binary(op), TEMP, left, right);
+                    self.emit(Operation::Binary(alu_op), TEMP, left, right);
                     self.normalize(
                         destination,
                         TEMP,
@@ -787,7 +788,7 @@ impl Selector<'_> {
                         ),
                     );
                 } else {
-                    self.emit(Operation::Binary(op), destination, left, right);
+                    self.emit(Operation::Binary(alu_op), destination, left, right);
                 }
             }
             TrappingOperation::Convert { .. } => {
@@ -1090,14 +1091,14 @@ mod tests {
         let dst_v = ValueId::new(2).unwrap();
         let mut regs = [0i64; 32];
         let mut v_dst = 0i64;
-        let read = |r: Register, regs: &[i64; 32], dst_val: i64| -> i64 {
-            match r {
+        let read = |register: Register, regs: &[i64; 32], dst_val: i64| -> i64 {
+            match register {
                 Fixed(0) => 0,
-                Fixed(n) => regs[n as usize],
-                Value(v) if v == src_v => input_val,
-                Value(v) if v == dst_v => dst_val,
+                Fixed(reg_num) => regs[reg_num as usize],
+                Value(value_id) if value_id == src_v => input_val,
+                Value(value_id) if value_id == dst_v => dst_val,
                 FixedFloat(_) | Register::FixedVector(_) | Value(_) | Parameter(_) => {
-                    panic!("unexpected read {r:?}")
+                    panic!("unexpected read {register:?}")
                 }
             }
         };
@@ -1105,54 +1106,58 @@ mod tests {
         while pc < code.len() {
             let inst = code[pc];
             let mut next_pc = pc + 1;
-            let write = |r: Register, val: i64, regs: &mut [i64; 32], v_dst: &mut i64| match r {
-                Fixed(0) => {}
-                Fixed(n) => regs[n as usize] = val,
-                Value(v) if v == dst_v => *v_dst = val,
-                FixedFloat(_) | Register::FixedVector(_) | Value(_) | Parameter(_) => {
-                    panic!("unexpected write {r:?}")
+            let write = |register: Register, value: i64, regs: &mut [i64; 32], v_dst: &mut i64| {
+                match register {
+                    Fixed(0) => {}
+                    Fixed(reg_num) => regs[reg_num as usize] = value,
+                    Value(value_id) if value_id == dst_v => *v_dst = value,
+                    FixedFloat(_) | Register::FixedVector(_) | Value(_) | Parameter(_) => {
+                        panic!("unexpected write {register:?}")
+                    }
                 }
             };
             match inst.operation {
                 Operation::Label(_) => {}
                 Operation::Trap => return Err("trap"),
-                Operation::Constant(c) => write(inst.destination, c, &mut regs, &mut v_dst),
+                Operation::Constant(constant) => {
+                    write(inst.destination, constant, &mut regs, &mut v_dst)
+                }
                 Operation::AddImmediate(imm) => {
-                    let v = read(inst.left, &regs, v_dst).wrapping_add(imm);
-                    write(inst.destination, v, &mut regs, &mut v_dst);
+                    let value = read(inst.left, &regs, v_dst).wrapping_add(imm);
+                    write(inst.destination, value, &mut regs, &mut v_dst);
                 }
                 Operation::AndImmediate(imm) => {
-                    let v = read(inst.left, &regs, v_dst) & i64::from(imm);
-                    write(inst.destination, v, &mut regs, &mut v_dst);
+                    let value = read(inst.left, &regs, v_dst) & i64::from(imm);
+                    write(inst.destination, value, &mut regs, &mut v_dst);
                 }
                 Operation::ShiftLeft(sh) => {
-                    let v = ((read(inst.left, &regs, v_dst) as u64) << sh) as i64;
-                    write(inst.destination, v, &mut regs, &mut v_dst);
+                    let value = ((read(inst.left, &regs, v_dst) as u64) << sh) as i64;
+                    write(inst.destination, value, &mut regs, &mut v_dst);
                 }
                 Operation::ShiftRight(sh, signed) => {
-                    let l = read(inst.left, &regs, v_dst);
-                    let v = if signed {
-                        l >> sh
+                    let left = read(inst.left, &regs, v_dst);
+                    let value = if signed {
+                        left >> sh
                     } else {
-                        ((l as u64) >> sh) as i64
+                        ((left as u64) >> sh) as i64
                     };
-                    write(inst.destination, v, &mut regs, &mut v_dst);
+                    write(inst.destination, value, &mut regs, &mut v_dst);
                 }
                 Operation::Branch(cond, label) => {
-                    let l = read(inst.left, &regs, v_dst);
-                    let r = read(inst.right, &regs, v_dst);
+                    let left = read(inst.left, &regs, v_dst);
+                    let right = read(inst.right, &regs, v_dst);
                     let take = match cond {
-                        Condition::Equal => l == r,
-                        Condition::NotEqual => l != r,
-                        Condition::Less => l < r,
-                        Condition::GreaterEqual => l >= r,
-                        Condition::LessUnsigned => (l as u64) < (r as u64),
-                        Condition::GreaterEqualUnsigned => (l as u64) >= (r as u64),
+                        Condition::Equal => left == right,
+                        Condition::NotEqual => left != right,
+                        Condition::Less => left < right,
+                        Condition::GreaterEqual => left >= right,
+                        Condition::LessUnsigned => (left as u64) < (right as u64),
+                        Condition::GreaterEqualUnsigned => (left as u64) >= (right as u64),
                     };
                     if take {
                         next_pc = code
                             .iter()
-                            .position(|i| i.operation == Operation::Label(label))
+                            .position(|inst| inst.operation == Operation::Label(label))
                             .expect("branch target");
                     }
                 }
@@ -1199,8 +1204,8 @@ mod tests {
     fn shift_range_traps_and_log_bit_counts_match_rust_semantics() {
         use semantic_vocabulary::ClosedIntegerType;
         let machine = MachineId::new(1).unwrap();
-        let src = Value(ValueId::new(1).unwrap());
-        let dst = Value(ValueId::new(2).unwrap());
+        let source = Value(ValueId::new(1).unwrap());
+        let destination = Value(ValueId::new(2).unwrap());
 
         fn make_selector<'a>(machine: MachineId, data: &'a mut Vec<Vec<u8>>) -> Selector<'a> {
             Selector {
@@ -1267,19 +1272,24 @@ mod tests {
                     },
                 },
             };
-            sel.trapping_convert(dst, form, src_c, src).unwrap();
+            sel.trapping_convert(destination, form, src_c, source)
+                .unwrap();
             assert!(
                 sel.code
                     .iter()
-                    .filter(|i| matches!(i.operation, Operation::Trap))
+                    .filter(|inst| matches!(inst.operation, Operation::Trap))
                     .count()
                     <= 1
             );
             for (input, should_pass) in samples {
-                let res = eval_selected(&sel.code, input);
-                assert_eq!(res.is_ok(), should_pass, "{src_c:?}->{dst_c:?} on {input}");
+                let eval_result = eval_selected(&sel.code, input);
+                assert_eq!(
+                    eval_result.is_ok(),
+                    should_pass,
+                    "{src_c:?}->{dst_c:?} on {input}"
+                );
                 if should_pass {
-                    assert_eq!(res.unwrap(), input);
+                    assert_eq!(eval_result.unwrap(), input);
                 }
             }
         }
@@ -1307,24 +1317,24 @@ mod tests {
             let mut data = Vec::new();
             let mut clz_sel = make_selector(machine, &mut data);
             clz_sel
-                .bit_op(dst, ty, ScalarBitOperation::LeadingZeros, src)
+                .bit_op(destination, ty, ScalarBitOperation::LeadingZeros, source)
                 .unwrap();
             assert!(
                 !clz_sel
                     .code
                     .iter()
-                    .any(|i| matches!(i.operation, Operation::Jump(_)))
+                    .any(|inst| matches!(inst.operation, Operation::Jump(_)))
             );
             let mut data2 = Vec::new();
             let mut ctz_sel = make_selector(machine, &mut data2);
             ctz_sel
-                .bit_op(dst, ty, ScalarBitOperation::TrailingZeros, src)
+                .bit_op(destination, ty, ScalarBitOperation::TrailingZeros, source)
                 .unwrap();
             assert!(
                 !ctz_sel
                     .code
                     .iter()
-                    .any(|i| matches!(i.operation, Operation::Jump(_)))
+                    .any(|inst| matches!(inst.operation, Operation::Jump(_)))
             );
             for raw in samples {
                 let masked = raw & mask;

@@ -27,8 +27,9 @@ pub(crate) struct CheckedReferenceScalar {
     pub(crate) restriction: Option<terminal_psi::StructuralFieldType>,
 }
 impl std::fmt::Debug for CheckedReferenceScalar {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("CheckedReferenceScalar")
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("CheckedReferenceScalar")
             .field("scalar", &self.scalar)
             .finish_non_exhaustive()
     }

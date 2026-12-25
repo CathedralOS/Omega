@@ -37,8 +37,8 @@ fn fill_block_indices(
 ) {
     indices.clear();
     indices.reserve(function.blocks.len());
-    for (i, b) in function.blocks.iter().enumerate() {
-        indices.push((b.block, i));
+    for (block_index, block) in function.blocks.iter().enumerate() {
+        indices.push((block.block, block_index));
     }
     if !indices.is_sorted_by_key(|(id, _)| *id) {
         indices.sort_unstable_by_key(|(id, _)| *id);
@@ -57,7 +57,7 @@ fn lookup_block_index(
     indices
         .binary_search_by_key(&block, |(id, _)| *id)
         .ok()
-        .map(|pos| indices[pos].1)
+        .map(|position| indices[position].1)
 }
 
 fn destinations(
@@ -160,7 +160,7 @@ fn thread_one_function(
         } else {
             BlockIndex::Sorted(indices)
         };
-        for row in function.blocks.iter().flat_map(|b| &b.instructions) {
+        for row in function.blocks.iter().flat_map(|block| &block.instructions) {
             let Some(branch) = row.branch.as_deref() else {
                 continue;
             };

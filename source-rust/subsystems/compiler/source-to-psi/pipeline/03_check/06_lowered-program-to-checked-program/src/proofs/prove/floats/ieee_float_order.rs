@@ -369,8 +369,8 @@ impl Prover<'_> {
             })
             .collect();
         let prove_positive = |positive: &Proposition| {
-            if let Ok(pos) = exact.binary_search_by(|(key, _)| (*key).cmp(positive)) {
-                return Some(self.facts[exact[pos].1].proof(&self.facts));
+            if let Ok(fact_index) = exact.binary_search_by(|(key, _)| (*key).cmp(positive)) {
+                return Some(self.facts[exact[fact_index].1].proof(&self.facts));
             }
             let Proposition::ScalarIeeeFloatComparison { kind, format, .. } = positive else {
                 return None;

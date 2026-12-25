@@ -15,10 +15,10 @@ impl<'a> Storage<'a> {
         operation: OperationId,
         concerns: Construct,
     ) -> Checked<Proposition> {
-        let Some(op) = self.lowered.operation(operation) else {
+        let Some(lowered_op) = self.lowered.operation(operation) else {
             return Err(self.foreign(concerns, "fx-state obligation names no operation"));
         };
-        let OperationKind::FxState { source, .. } = &op.kind else {
+        let OperationKind::FxState { source, .. } = &lowered_op.kind else {
             return Err(self.foreign(
                 concerns,
                 "fx-state alignment obligation does not name an fx-state operation",
@@ -367,8 +367,10 @@ impl<'a> Storage<'a> {
             if let Projection::Index(index) = &observed[position]
                 && let Some(index) = index_literal(self, tables, index)
                 && let Some(index) = match index {
-                    semantic_vocabulary::IntegerValue::Unsigned(n) => u64::try_from(n).ok(),
-                    semantic_vocabulary::IntegerValue::Signed(n) => u64::try_from(n).ok(),
+                    semantic_vocabulary::IntegerValue::Unsigned(unsigned) => {
+                        u64::try_from(unsigned).ok()
+                    }
+                    semantic_vocabulary::IntegerValue::Signed(signed) => u64::try_from(signed).ok(),
                 }
             {
                 observed[position] = Static::FixedIndex(index).into();

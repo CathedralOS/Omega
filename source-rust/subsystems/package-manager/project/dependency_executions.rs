@@ -158,7 +158,11 @@ impl SourceHost<'_, '_> {
             }
             earlier.registrations.append(&mut source.registrations);
             for entry in source.stored_handoffs {
-                if !earlier.stored_handoffs.iter().any(|(k, _)| *k == entry.0) {
+                if !earlier
+                    .stored_handoffs
+                    .iter()
+                    .any(|(key, _)| *key == entry.0)
+                {
                     earlier.stored_handoffs.push(entry);
                 }
             }

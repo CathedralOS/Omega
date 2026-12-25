@@ -11,14 +11,14 @@ fn vex3_ymm0_sib(index: u8, base: u8) -> [u8; 3] {
     [0xc4, 0x81 | (x_inv << 6) | (b_inv << 5), 0x7e]
 }
 
-pub(super) fn encode_bytes([src, dst, count, cursor, tmp]: [u8; 5]) -> [u8; 94] {
-    let src_sib = ((cursor & 7) << 3) | (src & 7);
-    let dst_sib = ((cursor & 7) << 3) | (dst & 7);
+pub(super) fn encode_bytes([source, destination, count, cursor, scratch]: [u8; 5]) -> [u8; 94] {
+    let src_sib = ((cursor & 7) << 3) | (source & 7);
+    let dst_sib = ((cursor & 7) << 3) | (destination & 7);
     let cmp_cc = [rex64(count, 0, cursor), 0x39, modrm(3, count, cursor)];
-    let src_vex = vex3_ymm0_sib(cursor, src);
-    let dst_vex = vex3_ymm0_sib(cursor, dst);
+    let src_vex = vex3_ymm0_sib(cursor, source);
+    let dst_vex = vex3_ymm0_sib(cursor, destination);
     // 32-byte AVX vector loop followed by 8-byte QWORD loop and 1-byte tail;
-    // preserves src, dst, and count; clobbers condition_flags and ymm0.
+    // preserves source, destination, and count; clobbers condition_flags and ymm0.
     // We bias `cursor` ahead by the active stride (32, then 8) and index at
     // `[ptr + cursor - stride]` so `add cursor, stride; jc` catches unsigned
     // wraparound before `cmp cursor, count` can loop forever near `u64::MAX`.
@@ -37,7 +37,7 @@ pub(super) fn encode_bytes([src, dst, count, cursor, tmp]: [u8; 5]) -> [u8; 94] 
         // ja vec_done (+25 -> 36) (2B, offsets 9..11)
         0x77,
         25,
-        // vec_loop (11): vmovdqu ymm0, YMMWORD PTR [src + cursor - 32] (7B, offsets 11..18)
+        // vec_loop (11): vmovdqu ymm0, YMMWORD PTR [source + cursor - 32] (7B, offsets 11..18)
         src_vex[0],
         src_vex[1],
         src_vex[2],
@@ -45,7 +45,7 @@ pub(super) fn encode_bytes([src, dst, count, cursor, tmp]: [u8; 5]) -> [u8; 94] 
         modrm(1, 0, 4),
         src_sib,
         (-32i8) as u8,
-        // vmovdqu YMMWORD PTR [dst + cursor - 32], ymm0 (7B, offsets 18..25)
+        // vmovdqu YMMWORD PTR [destination + cursor - 32], ymm0 (7B, offsets 18..25)
         dst_vex[0],
         dst_vex[1],
         dst_vex[2],
@@ -80,16 +80,16 @@ pub(super) fn encode_bytes([src, dst, count, cursor, tmp]: [u8; 5]) -> [u8; 94] 
         // ja word_done (+21 -> 66) (2B, offsets 43..45)
         0x77,
         21,
-        // word_loop (45): mov tmp, QWORD PTR [src + cursor - 8] (5B, offsets 45..50)
-        rex64(tmp, cursor, src),
+        // word_loop (45): mov scratch, QWORD PTR [source + cursor - 8] (5B, offsets 45..50)
+        rex64(scratch, cursor, source),
         0x8b,
-        modrm(1, tmp, 4),
+        modrm(1, scratch, 4),
         src_sib,
         (-8i8) as u8,
-        // mov QWORD PTR [dst + cursor - 8], tmp (5B, offsets 50..55)
-        rex64(tmp, cursor, dst),
+        // mov QWORD PTR [destination + cursor - 8], scratch (5B, offsets 50..55)
+        rex64(scratch, cursor, destination),
         0x89,
-        modrm(1, tmp, 4),
+        modrm(1, scratch, 4),
         dst_sib,
         (-8i8) as u8,
         // add cursor, 8 (4B, offsets 55..59)
@@ -119,17 +119,17 @@ pub(super) fn encode_bytes([src, dst, count, cursor, tmp]: [u8; 5]) -> [u8; 94] 
         // jae done (+19 -> 94) (2B, offsets 73..75)
         0x73,
         19,
-        // byte_loop (75): movzx tmp, BYTE PTR [src + cursor + 0] (6B, offsets 75..81)
-        rex64(tmp, cursor, src),
+        // byte_loop (75): movzx scratch, BYTE PTR [source + cursor + 0] (6B, offsets 75..81)
+        rex64(scratch, cursor, source),
         0x0f,
         0xb6,
-        modrm(1, tmp, 4),
+        modrm(1, scratch, 4),
         src_sib,
         0,
-        // mov BYTE PTR [dst + cursor + 0], tmp_b (5B, offsets 81..86)
-        rex(false, tmp, cursor, dst),
+        // mov BYTE PTR [destination + cursor + 0], tmp_b (5B, offsets 81..86)
+        rex(false, scratch, cursor, destination),
         0x88,
-        modrm(1, tmp, 4),
+        modrm(1, scratch, 4),
         dst_sib,
         0,
         // inc cursor (3B, offsets 86..89)
@@ -177,9 +177,16 @@ fn encode_streaming_bytes(regs: [u8; 5]) -> Result<Vec<u8>, Error> {
         JumpIfNotEqual(Label),
         Jump(Label),
     }
-    let [src, dst, count, _, _] = regs;
+    let [source, destination, count, _, _] = regs;
     let cmp_count = |value| [rex64(0, 0, count), 0x83, modrm(3, 7, count), value];
-    let test_alignment = |mask| [rex(false, 0, 0, dst), 0xf6, modrm(3, 0, dst), mask];
+    let test_alignment = |mask| {
+        [
+            rex(false, 0, 0, destination),
+            0xf6,
+            modrm(3, 0, destination),
+            mask,
+        ]
+    };
     // Hosted x86-64 promises SSE2. We emit non-temporal stores (`movntdq` for 16B,
     // two `movntps` lanes for 32B) only when the exact length and destination
     // alignment match, so we keep the streaming hint without requiring AVX and
@@ -196,13 +203,13 @@ fn encode_streaming_bytes(regs: [u8; 5]) -> Result<Vec<u8>, Error> {
         append_base_displacement(bytes, register, base, displacement);
     };
     let mut short = Vec::new();
-    memory(&mut short, Some(0xf3), 0x6f, 0, src, 0);
-    memory(&mut short, Some(0x66), 0xe7, 0, dst, 0);
+    memory(&mut short, Some(0xf3), 0x6f, 0, source, 0);
+    memory(&mut short, Some(0x66), 0xe7, 0, destination, 0);
     let mut wide = Vec::new();
-    memory(&mut wide, None, 0x10, 0, src, 0);
-    memory(&mut wide, None, 0x10, 1, src, 16);
-    memory(&mut wide, None, 0x2b, 0, dst, 0);
-    memory(&mut wide, None, 0x2b, 1, dst, 16);
+    memory(&mut wide, None, 0x10, 0, source, 0);
+    memory(&mut wide, None, 0x10, 1, source, 16);
+    memory(&mut wide, None, 0x2b, 0, destination, 0);
+    memory(&mut wide, None, 0x2b, 1, destination, 16);
     // Complete the non-temporal stores before returning to ordinary program memory effects.
     let fence = [0x0f, 0xae, 0xf8];
     short.extend(fence);
@@ -235,11 +242,11 @@ fn encode_streaming_bytes(regs: [u8; 5]) -> Result<Vec<u8>, Error> {
     )
 }
 
-fn encode_scalar_bytes([src, dst, count, cursor, tmp]: [u8; 5]) -> [u8; 60] {
-    let src_sib = ((cursor & 7) << 3) | (src & 7);
-    let dst_sib = ((cursor & 7) << 3) | (dst & 7);
+fn encode_scalar_bytes([source, destination, count, cursor, scratch]: [u8; 5]) -> [u8; 60] {
+    let src_sib = ((cursor & 7) << 3) | (source & 7);
+    let dst_sib = ((cursor & 7) << 3) | (destination & 7);
     let cmp_cc = [rex64(count, 0, cursor), 0x39, modrm(3, count, cursor)];
-    // 8-byte QWORD loop followed by 1-byte tail; preserves src, dst, and count.
+    // 8-byte QWORD loop followed by 1-byte tail; preserves source, destination, and count.
     // Clobbers only condition_flags (no XMM/YMM/VEX).
     [
         // mov cursor32, 8 (6B, offsets 0..6)
@@ -256,16 +263,16 @@ fn encode_scalar_bytes([src, dst, count, cursor, tmp]: [u8; 5]) -> [u8; 60] {
         // ja word_done (+21 -> 32) (2B, offsets 9..11)
         0x77,
         21,
-        // word_loop (11): mov tmp, QWORD PTR [src + cursor - 8] (5B, offsets 11..16)
-        rex64(tmp, cursor, src),
+        // word_loop (11): mov scratch, QWORD PTR [source + cursor - 8] (5B, offsets 11..16)
+        rex64(scratch, cursor, source),
         0x8b,
-        modrm(1, tmp, 4),
+        modrm(1, scratch, 4),
         src_sib,
         (-8i8) as u8,
-        // mov QWORD PTR [dst + cursor - 8], tmp (5B, offsets 16..21)
-        rex64(tmp, cursor, dst),
+        // mov QWORD PTR [destination + cursor - 8], scratch (5B, offsets 16..21)
+        rex64(scratch, cursor, destination),
         0x89,
-        modrm(1, tmp, 4),
+        modrm(1, scratch, 4),
         dst_sib,
         (-8i8) as u8,
         // add cursor, 8 (4B, offsets 21..25)
@@ -295,17 +302,17 @@ fn encode_scalar_bytes([src, dst, count, cursor, tmp]: [u8; 5]) -> [u8; 60] {
         // jae done (+19 -> 60) (2B, offsets 39..41)
         0x73,
         19,
-        // byte_loop (41): movzx tmp, BYTE PTR [src + cursor + 0] (6B, offsets 41..47)
-        rex64(tmp, cursor, src),
+        // byte_loop (41): movzx scratch, BYTE PTR [source + cursor + 0] (6B, offsets 41..47)
+        rex64(scratch, cursor, source),
         0x0f,
         0xb6,
-        modrm(1, tmp, 4),
+        modrm(1, scratch, 4),
         src_sib,
         0,
-        // mov BYTE PTR [dst + cursor + 0], tmp_b (5B, offsets 47..52)
-        rex(false, tmp, cursor, dst),
+        // mov BYTE PTR [destination + cursor + 0], tmp_b (5B, offsets 47..52)
+        rex(false, scratch, cursor, destination),
         0x88,
-        modrm(1, tmp, 4),
+        modrm(1, scratch, 4),
         dst_sib,
         0,
         // inc cursor (3B, offsets 52..55)

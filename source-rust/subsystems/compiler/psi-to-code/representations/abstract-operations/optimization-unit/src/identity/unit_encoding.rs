@@ -104,7 +104,7 @@ pub(super) struct FastDigest256 {
     lane1: u64,
     lane2: u64,
     lane3: u64,
-    buf: [u64; 4],
+    buffer: [u64; 4],
     buffered: usize,
     words: u64,
 }
@@ -131,7 +131,7 @@ impl FastDigest256 {
             lane1: 0x1319_8a2e_0370_7344,
             lane2: 0xa409_3822_299f_31d0,
             lane3: 0x082e_fa98_ec4e_6c89,
-            buf: [0; 4],
+            buffer: [0; 4],
             buffered: 0,
             words: 0,
         };
@@ -167,10 +167,10 @@ impl FastDigest256 {
     #[inline(always)]
     pub(super) fn absorb_word(&mut self, word: u64, salt: u64) {
         let slot = self.buffered;
-        self.buf[slot] = word ^ salt;
+        self.buffer[slot] = word ^ salt;
         let next = slot + 1;
         if next == 4 {
-            let [w0, w1, w2, w3] = self.buf;
+            let [w0, w1, w2, w3] = self.buffer;
             self.buffered = 0;
             self.mix_four(w0, w1, w2, w3);
         } else {
@@ -215,32 +215,32 @@ impl FastDigest256 {
 
     fn finish(mut self) -> [u8; 32] {
         let total = self.words.wrapping_add(self.buffered as u64);
-        let rem = self.buffered;
-        if rem > 0 {
+        let remaining = self.buffered;
+        if remaining > 0 {
             self.lane0 = self
                 .lane0
-                .wrapping_add(self.buf[0].wrapping_mul(Self::P0))
+                .wrapping_add(self.buffer[0].wrapping_mul(Self::P0))
                 .rotate_left(27)
                 .wrapping_mul(Self::P1);
         }
-        if rem > 1 {
+        if remaining > 1 {
             self.lane1 = self
                 .lane1
-                .wrapping_add(self.buf[1].wrapping_mul(Self::P1))
+                .wrapping_add(self.buffer[1].wrapping_mul(Self::P1))
                 .rotate_left(27)
                 .wrapping_mul(Self::P2);
         }
-        if rem > 2 {
+        if remaining > 2 {
             self.lane2 = self
                 .lane2
-                .wrapping_add(self.buf[2].wrapping_mul(Self::P2))
+                .wrapping_add(self.buffer[2].wrapping_mul(Self::P2))
                 .rotate_left(27)
                 .wrapping_mul(Self::P3);
         }
         let mut l0 = self.lane0;
         let mut l1 = self.lane1;
         let mut l2 = self.lane2;
-        let mut l3 = self.lane3 ^ (rem as u64).rotate_left(52);
+        let mut l3 = self.lane3 ^ (remaining as u64).rotate_left(52);
         for round in 0..3u64 {
             let salt = total.wrapping_add(round.wrapping_mul(Self::P0));
             let n0 = avalanche64(l0 ^ l1.rotate_left(13) ^ salt);

@@ -795,10 +795,10 @@ impl crate::Bindings for AtCall<'_, '_> {
                         integer,
                         semantic_vocabulary::IntegerValue::Unsigned(u128::from(byte)),
                     )
-                    .map_err(|err| {
+                    .map_err(|scalar_error| {
                         crate::Unbound::Refused(self.storage.foreign(
                             self.concerns,
-                            &format!("invalid literal byte scalar: {err:?}"),
+                            &format!("invalid literal byte scalar: {scalar_error:?}"),
                         ))
                     });
                 }
@@ -849,15 +849,20 @@ impl crate::Bindings for AtCall<'_, '_> {
                     return Err(error);
                 };
                 let mut runtime_positions =
-                    leaf.segments.iter().enumerate().filter_map(|(pos, seg)| {
-                        matches!(seg, Segment::RuntimeIndex { .. }).then_some(pos)
-                    });
-                let (Some(pos), None) = (runtime_positions.next(), runtime_positions.next()) else {
+                    leaf.segments
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(segment_index, seg)| {
+                            matches!(seg, Segment::RuntimeIndex { .. }).then_some(segment_index)
+                        });
+                let (Some(runtime_position), None) =
+                    (runtime_positions.next(), runtime_positions.next())
+                else {
                     return Err(error);
                 };
                 let prefix = Lineage {
                     root: leaf.root,
-                    segments: leaf.segments[..pos].to_vec(),
+                    segments: leaf.segments[..runtime_position].to_vec(),
                 };
                 let Shape::Typed(array_type) = self
                     .storage
@@ -883,7 +888,7 @@ impl crate::Bindings for AtCall<'_, '_> {
                 let mut alternatives = Vec::new();
                 for index in 0..length {
                     let mut segments = leaf.segments.clone();
-                    segments[pos] = Segment::FixedIndex(index);
+                    segments[runtime_position] = Segment::FixedIndex(index);
                     let cell = Lineage {
                         root: leaf.root,
                         segments,

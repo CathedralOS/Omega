@@ -415,7 +415,7 @@ impl SourceHost<'_, '_> {
             if let Some(registration) = self.settled[settled_source_index]
                 .registrations
                 .iter()
-                .find(|r| r.matches(backing))
+                .find(|registration| registration.matches(backing))
             {
                 super::require_programs(&registration.required_programs, &backing.programs)?;
                 if let Some(key) = self.settled[settled_source_index].bundled_store_key

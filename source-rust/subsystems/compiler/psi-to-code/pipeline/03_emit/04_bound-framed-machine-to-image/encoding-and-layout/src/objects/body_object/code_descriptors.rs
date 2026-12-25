@@ -48,7 +48,7 @@ pub fn place(
         .layout
         .symbols
         .iter()
-        .any(|(_, s)| s.name.starts_with("omega_machine_descriptor_"));
+        .any(|(_, symbol)| symbol.name.starts_with("omega_machine_descriptor_"));
     let mut data = Vec::new();
     let mut descriptors = Vec::with_capacity(selected.len());
     for descriptor in selected {
@@ -154,7 +154,7 @@ pub fn records_for_symbols(
             pool.descriptors
                 .binary_search_by_key(&key, |descriptor| descriptor_key(descriptor.source))
                 .ok()
-                .map(|idx| &pool.descriptors[idx])
+                .map(|index| &pool.descriptors[index])
         } else {
             pool.descriptors
                 .iter()

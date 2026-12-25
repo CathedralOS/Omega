@@ -25,7 +25,7 @@ pub(super) fn derive(
         if block
             .operations
             .iter()
-            .any(|op| !matches!(op.kind, OperationKind::IntegerConstant { .. }))
+            .any(|operation| !matches!(operation.kind, OperationKind::IntegerConstant { .. }))
         {
             return Err(
                 "the assembly instruction's register placement and effects are not yet represented"
@@ -48,7 +48,12 @@ pub(super) fn derive(
             let definition = block
                 .operations
                 .iter()
-                .find(|op| op.result.scalar_ref().is_some_and(|decl| decl.id == value))
+                .find(|operation| {
+                    operation
+                        .result
+                        .scalar_ref()
+                        .is_some_and(|decl| decl.id == value)
+                })
                 .ok_or("the incoming assembly register has no checked definition")?;
             let OperationKind::IntegerConstant { value: literal } = definition.kind else {
                 return Err("the assembly register definition has no physical materialization");

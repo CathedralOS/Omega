@@ -51,8 +51,8 @@ impl ValType {
         }
     }
 
-    pub fn from_byte(b: u8) -> Option<Self> {
-        match b {
+    pub fn from_byte(byte: u8) -> Option<Self> {
+        match byte {
             0x7F => Some(Self::I32),
             0x7E => Some(Self::I64),
             0x7D => Some(Self::F32),
@@ -86,8 +86,8 @@ impl RefType {
         }
     }
 
-    pub fn from_byte(b: u8) -> Option<Self> {
-        match b {
+    pub fn from_byte(byte: u8) -> Option<Self> {
+        match byte {
             0x70 => Some(Self::FuncRef),
             0x6F => Some(Self::ExternRef),
             _ => None,
@@ -181,15 +181,15 @@ pub struct ConstExpr {
 }
 
 impl ConstExpr {
-    pub fn i32(v: i32) -> Self {
+    pub fn i32(value: i32) -> Self {
         Self {
-            ops: vec![ConstInstruction::I32Const(v)],
+            ops: vec![ConstInstruction::I32Const(value)],
         }
     }
 
-    pub fn i64(v: i64) -> Self {
+    pub fn i64(value: i64) -> Self {
         Self {
-            ops: vec![ConstInstruction::I64Const(v)],
+            ops: vec![ConstInstruction::I64Const(value)],
         }
     }
 }
@@ -538,12 +538,12 @@ pub struct WasmModule {
 impl WasmModule {
     #[cfg(test)]
     pub fn intern_type(&mut self, sig: FuncType) -> u32 {
-        if let Some(idx) = self.types.iter().position(|existing| existing == &sig) {
-            return idx as u32;
+        if let Some(type_index) = self.types.iter().position(|existing| existing == &sig) {
+            return type_index as u32;
         }
-        let idx = self.types.len() as u32;
+        let type_index = self.types.len() as u32;
         self.types.push(sig);
-        idx
+        type_index
     }
 
     pub fn imported_func_count(&self) -> u32 {
@@ -554,7 +554,7 @@ impl WasmModule {
     }
 
     pub fn is_memory64(&self) -> bool {
-        self.memories.iter().any(|m| m.limits.is_memory64)
+        self.memories.iter().any(|memory| memory.limits.is_memory64)
             || self
                 .imports
                 .iter()
@@ -852,15 +852,15 @@ fn encode_global_type(out: &mut Vec<u8>, global: &GlobalType) {
 }
 
 fn encode_const_expr(out: &mut Vec<u8>, expr: &ConstExpr) {
-    for op in &expr.ops {
-        match op {
-            ConstInstruction::I32Const(v) => {
+    for instruction in &expr.ops {
+        match instruction {
+            ConstInstruction::I32Const(value) => {
                 out.push(0x41);
-                encode_i32(out, *v);
+                encode_i32(out, *value);
             }
-            ConstInstruction::I64Const(v) => {
+            ConstInstruction::I64Const(value) => {
                 out.push(0x42);
-                encode_i64(out, *v);
+                encode_i64(out, *value);
             }
             ConstInstruction::F32Const(bits) => {
                 out.push(0x43);
@@ -870,17 +870,17 @@ fn encode_const_expr(out: &mut Vec<u8>, expr: &ConstExpr) {
                 out.push(0x44);
                 out.extend_from_slice(&bits.to_le_bytes());
             }
-            ConstInstruction::GlobalGet(idx) => {
+            ConstInstruction::GlobalGet(target_index) => {
                 out.push(0x23);
-                encode_u32(out, *idx);
+                encode_u32(out, *target_index);
             }
             ConstInstruction::RefNull(rt) => {
                 out.push(0xD0);
                 out.push(rt.byte());
             }
-            ConstInstruction::RefFunc(idx) => {
+            ConstInstruction::RefFunc(target_index) => {
                 out.push(0xD2);
-                encode_u32(out, *idx);
+                encode_u32(out, *target_index);
             }
         }
     }
@@ -919,13 +919,13 @@ fn encode_block_type(out: &mut Vec<u8>, bt: BlockType) {
     match bt {
         BlockType::Empty => out.push(0x40),
         BlockType::Val(vt) => out.push(vt.byte()),
-        BlockType::TypeIdx(idx) => encode_i33(out, i64::from(idx)),
+        BlockType::TypeIdx(type_index) => encode_i33(out, i64::from(type_index)),
     }
 }
 
-fn encode_memarg(out: &mut Vec<u8>, m: MemArg) {
-    encode_u32(out, m.align);
-    encode_u64(out, m.offset);
+fn encode_memarg(out: &mut Vec<u8>, memarg: MemArg) {
+    encode_u32(out, memarg.align);
+    encode_u64(out, memarg.offset);
 }
 
 fn encode_instruction(out: &mut Vec<u8>, insn: &Instruction) {
@@ -963,9 +963,9 @@ fn encode_instruction(out: &mut Vec<u8>, insn: &Instruction) {
             encode_u32(out, *default);
         }
         Instruction::Return => out.push(0x0F),
-        Instruction::Call(idx) => {
+        Instruction::Call(target_index) => {
             out.push(0x10);
-            encode_u32(out, *idx);
+            encode_u32(out, *target_index);
         }
         Instruction::CallIndirect {
             type_idx,
@@ -975,9 +975,9 @@ fn encode_instruction(out: &mut Vec<u8>, insn: &Instruction) {
             encode_u32(out, *type_idx);
             encode_u32(out, *table_idx);
         }
-        Instruction::ReturnCall(idx) => {
+        Instruction::ReturnCall(target_index) => {
             out.push(0x12);
-            encode_u32(out, *idx);
+            encode_u32(out, *target_index);
         }
         Instruction::ReturnCallIndirect {
             type_idx,
@@ -992,121 +992,121 @@ fn encode_instruction(out: &mut Vec<u8>, insn: &Instruction) {
         Instruction::TypedSelect(types) => {
             out.push(0x1C);
             encode_u32(out, types.len() as u32);
-            for t in types {
-                out.push(t.byte());
+            for val_type in types {
+                out.push(val_type.byte());
             }
         }
-        Instruction::LocalGet(idx) => {
+        Instruction::LocalGet(target_index) => {
             out.push(0x20);
-            encode_u32(out, *idx);
+            encode_u32(out, *target_index);
         }
-        Instruction::LocalSet(idx) => {
+        Instruction::LocalSet(target_index) => {
             out.push(0x21);
-            encode_u32(out, *idx);
+            encode_u32(out, *target_index);
         }
-        Instruction::LocalTee(idx) => {
+        Instruction::LocalTee(target_index) => {
             out.push(0x22);
-            encode_u32(out, *idx);
+            encode_u32(out, *target_index);
         }
-        Instruction::GlobalGet(idx) => {
+        Instruction::GlobalGet(target_index) => {
             out.push(0x23);
-            encode_u32(out, *idx);
+            encode_u32(out, *target_index);
         }
-        Instruction::GlobalSet(idx) => {
+        Instruction::GlobalSet(target_index) => {
             out.push(0x24);
-            encode_u32(out, *idx);
+            encode_u32(out, *target_index);
         }
-        Instruction::I32Load(m) => {
+        Instruction::I32Load(memarg) => {
             out.push(0x28);
-            encode_memarg(out, *m);
+            encode_memarg(out, *memarg);
         }
-        Instruction::I64Load(m) => {
+        Instruction::I64Load(memarg) => {
             out.push(0x29);
-            encode_memarg(out, *m);
+            encode_memarg(out, *memarg);
         }
-        Instruction::F32Load(m) => {
+        Instruction::F32Load(memarg) => {
             out.push(0x2A);
-            encode_memarg(out, *m);
+            encode_memarg(out, *memarg);
         }
-        Instruction::F64Load(m) => {
+        Instruction::F64Load(memarg) => {
             out.push(0x2B);
-            encode_memarg(out, *m);
+            encode_memarg(out, *memarg);
         }
-        Instruction::I32Load8S(m) => {
+        Instruction::I32Load8S(memarg) => {
             out.push(0x2C);
-            encode_memarg(out, *m);
+            encode_memarg(out, *memarg);
         }
-        Instruction::I32Load8U(m) => {
+        Instruction::I32Load8U(memarg) => {
             out.push(0x2D);
-            encode_memarg(out, *m);
+            encode_memarg(out, *memarg);
         }
-        Instruction::I32Load16S(m) => {
+        Instruction::I32Load16S(memarg) => {
             out.push(0x2E);
-            encode_memarg(out, *m);
+            encode_memarg(out, *memarg);
         }
-        Instruction::I32Load16U(m) => {
+        Instruction::I32Load16U(memarg) => {
             out.push(0x2F);
-            encode_memarg(out, *m);
+            encode_memarg(out, *memarg);
         }
-        Instruction::I64Load8S(m) => {
+        Instruction::I64Load8S(memarg) => {
             out.push(0x30);
-            encode_memarg(out, *m);
+            encode_memarg(out, *memarg);
         }
-        Instruction::I64Load8U(m) => {
+        Instruction::I64Load8U(memarg) => {
             out.push(0x31);
-            encode_memarg(out, *m);
+            encode_memarg(out, *memarg);
         }
-        Instruction::I64Load16S(m) => {
+        Instruction::I64Load16S(memarg) => {
             out.push(0x32);
-            encode_memarg(out, *m);
+            encode_memarg(out, *memarg);
         }
-        Instruction::I64Load16U(m) => {
+        Instruction::I64Load16U(memarg) => {
             out.push(0x33);
-            encode_memarg(out, *m);
+            encode_memarg(out, *memarg);
         }
-        Instruction::I64Load32S(m) => {
+        Instruction::I64Load32S(memarg) => {
             out.push(0x34);
-            encode_memarg(out, *m);
+            encode_memarg(out, *memarg);
         }
-        Instruction::I64Load32U(m) => {
+        Instruction::I64Load32U(memarg) => {
             out.push(0x35);
-            encode_memarg(out, *m);
+            encode_memarg(out, *memarg);
         }
-        Instruction::I32Store(m) => {
+        Instruction::I32Store(memarg) => {
             out.push(0x36);
-            encode_memarg(out, *m);
+            encode_memarg(out, *memarg);
         }
-        Instruction::I64Store(m) => {
+        Instruction::I64Store(memarg) => {
             out.push(0x37);
-            encode_memarg(out, *m);
+            encode_memarg(out, *memarg);
         }
-        Instruction::F32Store(m) => {
+        Instruction::F32Store(memarg) => {
             out.push(0x38);
-            encode_memarg(out, *m);
+            encode_memarg(out, *memarg);
         }
-        Instruction::F64Store(m) => {
+        Instruction::F64Store(memarg) => {
             out.push(0x39);
-            encode_memarg(out, *m);
+            encode_memarg(out, *memarg);
         }
-        Instruction::I32Store8(m) => {
+        Instruction::I32Store8(memarg) => {
             out.push(0x3A);
-            encode_memarg(out, *m);
+            encode_memarg(out, *memarg);
         }
-        Instruction::I32Store16(m) => {
+        Instruction::I32Store16(memarg) => {
             out.push(0x3B);
-            encode_memarg(out, *m);
+            encode_memarg(out, *memarg);
         }
-        Instruction::I64Store8(m) => {
+        Instruction::I64Store8(memarg) => {
             out.push(0x3C);
-            encode_memarg(out, *m);
+            encode_memarg(out, *memarg);
         }
-        Instruction::I64Store16(m) => {
+        Instruction::I64Store16(memarg) => {
             out.push(0x3D);
-            encode_memarg(out, *m);
+            encode_memarg(out, *memarg);
         }
-        Instruction::I64Store32(m) => {
+        Instruction::I64Store32(memarg) => {
             out.push(0x3E);
-            encode_memarg(out, *m);
+            encode_memarg(out, *memarg);
         }
         Instruction::MemorySize(mem) => {
             out.push(0x3F);
@@ -1116,13 +1116,13 @@ fn encode_instruction(out: &mut Vec<u8>, insn: &Instruction) {
             out.push(0x40);
             encode_u32(out, *mem);
         }
-        Instruction::I32Const(v) => {
+        Instruction::I32Const(value) => {
             out.push(0x41);
-            encode_i32(out, *v);
+            encode_i32(out, *value);
         }
-        Instruction::I64Const(v) => {
+        Instruction::I64Const(value) => {
             out.push(0x42);
-            encode_i64(out, *v);
+            encode_i64(out, *value);
         }
         Instruction::F32Const(bits) => {
             out.push(0x43);
@@ -1332,8 +1332,8 @@ fn encode_instruction(out: &mut Vec<u8>, insn: &Instruction) {
         } => {
             out.push(*prefix);
             encode_u32(out, *subopcode);
-            if let Some(m) = memarg {
-                encode_memarg(out, *m);
+            if let Some(memarg_value) = memarg {
+                encode_memarg(out, *memarg_value);
             }
             if !lane_or_imm.is_empty() {
                 out.extend_from_slice(lane_or_imm.as_slice());

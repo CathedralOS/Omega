@@ -55,13 +55,13 @@ pub(crate) fn caller_and_callee(
         .find(|row| {
             row.operands
                 .iter()
-                .filter(|op| op.access == RegisterOperandAccess::Use)
+                .filter(|operand| operand.access == RegisterOperandAccess::Use)
                 .count()
                 == 1
                 && row
                     .operands
                     .iter()
-                    .filter(|op| op.access == RegisterOperandAccess::Def)
+                    .filter(|operand| operand.access == RegisterOperandAccess::Def)
                     .count()
                     == 1
         })
@@ -69,14 +69,14 @@ pub(crate) fn caller_and_callee(
     let arg_view = call_row
         .operands
         .iter()
-        .find(|op| op.access == RegisterOperandAccess::Use)
+        .find(|operand| operand.access == RegisterOperandAccess::Use)
         .unwrap()
         .fixed_view
         .unwrap();
     let ret_view = call_row
         .operands
         .iter()
-        .find(|op| op.access == RegisterOperandAccess::Def)
+        .find(|operand| operand.access == RegisterOperandAccess::Def)
         .unwrap()
         .fixed_view
         .unwrap();

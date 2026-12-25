@@ -524,10 +524,10 @@ fn retained_access_conflict(
     let Construct::Operation(id) = conflict.at else {
         return None;
     };
-    let op = body.operation(id)?;
+    let operation = body.operation(id)?;
     if conflict.conflict == crate::LoanConflict::ChangeWhileBorrowed
         && matches!(
-            op.kind,
+            operation.kind,
             terminal_psi::OperationKind::MoveStructuralField { .. }
                 | terminal_psi::OperationKind::MoveStructuralValue { .. }
         )
@@ -676,10 +676,12 @@ pub(super) fn conflict_statement(
         && let Some(span) = elaboration
             .sources
             .get(machine)
-            .and_then(|s| s.obligations.get(earlier))
-            .and_then(|s| s.span())
-        && let Some(terminal_check_tables::names::Binder::Local(name)) =
-            elaboration.names.get(machine).and_then(|n| n.binder(span))
+            .and_then(|source_map| source_map.obligations.get(earlier))
+            .and_then(|obligation_source| obligation_source.span())
+        && let Some(terminal_check_tables::names::Binder::Local(name)) = elaboration
+            .names
+            .get(machine)
+            .and_then(|name_table| name_table.binder(span))
     {
         statement.push_str(&format!(" while local borrow `{name}` is still active"));
     }

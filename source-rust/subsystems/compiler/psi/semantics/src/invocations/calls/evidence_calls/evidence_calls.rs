@@ -55,7 +55,11 @@ struct EvidenceTables<'a> {
 
 impl<'a> EvidenceTables<'a> {
     fn new(module: &RuntimeEvidenceInputs<'a>) -> Self {
-        let mut terms: Vec<_> = module.evidence_terms.iter().map(|t| (t.id, t)).collect();
+        let mut terms: Vec<_> = module
+            .evidence_terms
+            .iter()
+            .map(|term| (term.id, term))
+            .collect();
         terms.sort_unstable_by_key(|&(id, _)| id);
 
         let mut applications: Vec<_> = module
@@ -90,11 +94,11 @@ impl<'a> EvidenceTables<'a> {
         &self,
         id: EvidenceTermId,
     ) -> Result<&'a terminal_psi::EvidenceTermDeclaration, &'static str> {
-        let start = self.terms.partition_point(|&(k, _)| k < id);
-        let Some(&(k, row)) = self.terms.get(start) else {
+        let start = self.terms.partition_point(|&(entry_key, _)| entry_key < id);
+        let Some(&(entry_key, row)) = self.terms.get(start) else {
             return Err("runtime evidence term is absent");
         };
-        if k != id {
+        if entry_key != id {
             return Err("runtime evidence term is absent");
         }
         if self
@@ -111,11 +115,13 @@ impl<'a> EvidenceTables<'a> {
         &self,
         id: PropositionId,
     ) -> Result<&'a terminal_psi::PropositionApplicationIdentity, &'static str> {
-        let start = self.applications.partition_point(|&(k, _)| k < id);
-        let Some(&(k, row)) = self.applications.get(start) else {
+        let start = self
+            .applications
+            .partition_point(|&(entry_key, _)| entry_key < id);
+        let Some(&(entry_key, row)) = self.applications.get(start) else {
             return Err("runtime evidence proposition is absent");
         };
-        if k != id {
+        if entry_key != id {
             return Err("runtime evidence proposition is absent");
         }
         if self

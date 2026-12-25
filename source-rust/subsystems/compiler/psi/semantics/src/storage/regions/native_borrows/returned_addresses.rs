@@ -85,7 +85,7 @@ impl AddressReturnBody {
                     self.definitions
                         .binary_search_by_key(&id, |&(key, _)| key)
                         .ok()
-                        .map(|i| self.definitions[i].1.clone())
+                        .map(|definition_index| self.definitions[definition_index].1.clone())
                         .unwrap_or(AddressDefinition::Opaque)
                 },
                 |call| {
@@ -118,8 +118,8 @@ impl AddressReturnBody {
                     Some(index) => {
                         if parameters.last().is_some_and(|&last| last < index) {
                             parameters.push(index);
-                        } else if let Err(pos) = parameters.binary_search(&index) {
-                            parameters.insert(pos, index);
+                        } else if let Err(insert_index) = parameters.binary_search(&index) {
+                            parameters.insert(insert_index, index);
                         }
                     }
                     None => opaque = true,

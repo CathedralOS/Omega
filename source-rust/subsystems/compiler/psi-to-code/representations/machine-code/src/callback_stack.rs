@@ -160,16 +160,16 @@ impl<'a, T> RosterLookup<'a, T> {
                 .iter()
                 .position(|body| identity(body).to_bytes() == key),
             Self::DirectSorted(roster) => {
-                let pos = roster.partition_point(|body| identity(body).to_bytes() < key);
+                let body_position = roster.partition_point(|body| identity(body).to_bytes() < key);
                 roster
-                    .get(pos)
+                    .get(body_position)
                     .filter(|body| identity(body).to_bytes() == key)
-                    .map(|_| pos)
+                    .map(|_| body_position)
             }
             Self::Indexed(index) => {
-                let pos = index.partition_point(|(candidate, _)| *candidate < key);
+                let entry_position = index.partition_point(|(candidate, _)| *candidate < key);
                 index
-                    .get(pos)
+                    .get(entry_position)
                     .filter(|(candidate, _)| *candidate == key)
                     .map(|&(_, row)| row)
             }

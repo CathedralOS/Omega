@@ -285,7 +285,10 @@ pub(super) fn prepare_promises(
             places: &boundary.structural_parameters,
             result: binding,
         };
-        let boundary_state = boundary.declaration.as_ref().map(|c| &c.source.state);
+        let boundary_state = boundary
+            .declaration
+            .as_ref()
+            .map(|declaration| &declaration.source.state);
         let boundary_established = |row: &RuntimeDomainMembership| {
             is_result_subject(&subjects.result, row)
                 && matches!(
@@ -368,8 +371,8 @@ pub(crate) fn normal_membership_refinement(
         return Ok(());
     }
     let type_index = StructuralTypeIndex::new(&module.types.structural_types);
-    validate_roster(None, &required.proof.membership_ensures).map_err(|e| e.detail)?;
-    validate_roster(None, &selected.proof.membership_ensures).map_err(|e| e.detail)?;
+    validate_roster(None, &required.proof.membership_ensures).map_err(|error| error.detail)?;
+    validate_roster(None, &selected.proof.membership_ensures).map_err(|error| error.detail)?;
     let required_subjects = NormalSubjects {
         values: required.scalar_parameters,
         places: required.structural_parameters,
@@ -389,7 +392,7 @@ pub(crate) fn normal_membership_refinement(
             let fact = selected_subjects
                 .binding(&type_index, row, None)
                 .and_then(|binding| binding.membership(module, &type_index, None, row))
-                .map_err(|e| e.detail)?;
+                .map_err(|error| error.detail)?;
             provided.insert(fact, Some(DependencySet::new()));
         }
     }
@@ -406,7 +409,7 @@ pub(crate) fn normal_membership_refinement(
                 selected.structural_parameters,
             )
             .and_then(|binding| binding.membership(module, &type_index, None, row))
-            .map_err(|e| e.detail)?;
+            .map_err(|error| error.detail)?;
             if !provided.proves(module, &query) {
                 return Err(
                     "selected callable does not guarantee the same input membership on normal return",

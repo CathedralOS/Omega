@@ -121,7 +121,9 @@ impl TerminalIeeeFloatComparisonOccurrenceProposal {
             if (machine.id, operation.id) != key
                 || comparisons
                     .get(first + 1)
-                    .is_some_and(|(m, op)| (m.id, op.id) == key)
+                    .is_some_and(|(other_machine, other_operation)| {
+                        (other_machine.id, other_operation.id) == key
+                    })
             {
                 return Err("Terminal IEEE comparison does not name one exact operation");
             }
@@ -144,7 +146,7 @@ impl TerminalIeeeFloatComparisonOccurrenceProposal {
             let machine_ptr = machine as *const terminal_psi::TerminalMachine;
             if current_scalars
                 .as_ref()
-                .is_none_or(|(ptr, _)| *ptr != machine_ptr)
+                .is_none_or(|(pointer, _)| *pointer != machine_ptr)
             {
                 current_scalars = Some((machine_ptr, sorted_scalar_declarations(machine)));
             }

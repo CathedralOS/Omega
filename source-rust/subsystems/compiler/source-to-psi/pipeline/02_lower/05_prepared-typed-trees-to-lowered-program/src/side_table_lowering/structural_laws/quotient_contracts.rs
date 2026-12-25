@@ -385,7 +385,7 @@ pub(in crate::side_table_lowering) fn formation(
                 if args.iter().any(|&arg| {
                     TypeId::new(arg)
                         .and_then(|id| context.typed.type_pool.row(id))
-                        .is_none_or(|r| r.kind == TypeKind::GenericParam)
+                        .is_none_or(|type_row| type_row.kind == TypeKind::GenericParam)
                 }) {
                     continue;
                 }

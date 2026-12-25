@@ -498,10 +498,10 @@ impl InstBuilder {
     }
 
     fn def_type(&mut self, def: ComponentTypeDef) -> u32 {
-        let idx = self.next_type;
+        let type_index = self.next_type;
         self.next_type += 1;
         self.decls.push(InstanceDecl::Type(def));
-        idx
+        type_index
     }
 
     fn export_resource(&mut self, name: &'static str) -> u32 {
@@ -509,10 +509,10 @@ impl InstBuilder {
             name: ExternName::kebab(name),
             desc: ExternDesc::Type(TypeBound::SubResource),
         });
-        let idx = self.next_type;
+        let type_index = self.next_type;
         self.next_type += 1;
         self.exported_types.insert(name);
-        idx
+        type_index
     }
 
     fn alias_outer_and_export_type(&mut self, name: &'static str, outer_type_idx: u32) -> u32 {

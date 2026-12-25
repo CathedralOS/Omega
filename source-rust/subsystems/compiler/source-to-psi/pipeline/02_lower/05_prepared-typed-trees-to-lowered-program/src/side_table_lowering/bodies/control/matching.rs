@@ -412,7 +412,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         }
         let param_names: Vec<&str> = params
             .iter()
-            .map(|p| p.name.as_str(self.context.syntax))
+            .map(|parameter| parameter.name.as_str(self.context.syntax))
             .collect();
         expr_mentions_any_name(self.context.syntax, handle, &param_names)
     }
@@ -1053,9 +1053,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             None
         } else {
             arms.iter()
-                .map(|(_, val)| val)
+                .map(|(_, arm_value)| arm_value)
                 .chain(default.as_deref())
-                .find_map(|val| match &val.kind {
+                .find_map(|arm_value| match &arm_value.kind {
                     ExpressionKind::Borrow { access, .. } => Some(*access),
                     ExpressionKind::Slot(slot) => self.scope.borrowed_access(*slot),
                     ExpressionKind::Block {
@@ -1235,7 +1235,9 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
             .get(record_id)
             .and_then(|record| match &record.shape {
                 StorageShape::Record(fields) => Some(fields.as_slice()),
-                StorageShape::Sum(cases) => cases.get(case_index).map(|c| c.fields.as_slice()),
+                StorageShape::Sum(cases) => cases
+                    .get(case_index)
+                    .map(|case_shape| case_shape.fields.as_slice()),
                 _ => None,
             })
             .map(|fields| fields.iter().map(|field| field.value_type).collect())
@@ -1811,8 +1813,10 @@ fn expr_mentions_any_name(
 
 fn eval_pure_constant_int(expr: &Expression) -> Option<i128> {
     match &expr.kind {
-        ExpressionKind::Integer(IntegerValue::Unsigned(v)) => i128::try_from(*v).ok(),
-        ExpressionKind::Integer(IntegerValue::Signed(v)) => Some(*v),
+        ExpressionKind::Integer(IntegerValue::Unsigned(unsigned_value)) => {
+            i128::try_from(*unsigned_value).ok()
+        }
+        ExpressionKind::Integer(IntegerValue::Signed(signed_value)) => Some(*signed_value),
         _ => None,
     }
 }
@@ -1820,7 +1824,9 @@ fn eval_pure_constant_int(expr: &Expression) -> Option<i128> {
 fn eval_pure_constant_boolean(expr: &Expression) -> Option<bool> {
     match &expr.kind {
         ExpressionKind::Boolean(value) => Some(*value),
-        ExpressionKind::Not(inner) => eval_pure_constant_boolean(inner).map(|v| !v),
+        ExpressionKind::Not(inner) => {
+            eval_pure_constant_boolean(inner).map(|boolean_value| !boolean_value)
+        }
         ExpressionKind::ShortCircuit {
             conjunction,
             left,
@@ -1845,26 +1851,26 @@ fn eval_pure_constant_boolean(expr: &Expression) -> Option<bool> {
             right,
             ..
         } => {
-            if let (Some(l), Some(r)) =
+            if let (Some(left_int), Some(right_int)) =
                 (eval_pure_constant_int(left), eval_pure_constant_int(right))
             {
                 return match operation {
-                    Strict::Equal => Some(l == r),
-                    Strict::NotEqual => Some(l != r),
-                    Strict::Less => Some(l < r),
-                    Strict::LessOrEqual => Some(l <= r),
-                    Strict::Greater => Some(l > r),
-                    Strict::GreaterOrEqual => Some(l >= r),
+                    Strict::Equal => Some(left_int == right_int),
+                    Strict::NotEqual => Some(left_int != right_int),
+                    Strict::Less => Some(left_int < right_int),
+                    Strict::LessOrEqual => Some(left_int <= right_int),
+                    Strict::Greater => Some(left_int > right_int),
+                    Strict::GreaterOrEqual => Some(left_int >= right_int),
                     _ => None,
                 };
             }
-            if let (Some(l), Some(r)) = (
+            if let (Some(left_bool), Some(right_bool)) = (
                 eval_pure_constant_boolean(left),
                 eval_pure_constant_boolean(right),
             ) {
                 return match operation {
-                    Strict::Equal => Some(l == r),
-                    Strict::NotEqual => Some(l != r),
+                    Strict::Equal => Some(left_bool == right_bool),
+                    Strict::NotEqual => Some(left_bool != right_bool),
                     _ => None,
                 };
             }

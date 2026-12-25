@@ -53,7 +53,8 @@ impl Contract {
         declaration: &BoundaryMachineDeclaration,
         entry: &BoundaryEntryPlan,
     ) -> bool {
-        let [a, b, c] = declaration.scalar_parameters.as_slice() else {
+        let [first_param, second_param, third_param] = declaration.scalar_parameters.as_slice()
+        else {
             return false;
         };
         if declaration.parameter_order != [BoundaryParameterKind::Scalar; 3]
@@ -62,19 +63,20 @@ impl Contract {
         {
             return false;
         }
-        let integer = |ty: &ScalarType, sign, widths: &[u16]| matches!(ty, ScalarType::Integer(i) if !i.is_address() && i.sign() == sign && i.bits().is_some_and(|width| widths.contains(&width)));
+        let integer = |ty: &ScalarType, sign, widths: &[u16]| matches!(ty, ScalarType::Integer(integer_type) if !integer_type.is_address() && integer_type.sign() == sign && integer_type.bits().is_some_and(|width| widths.contains(&width)));
         let shape = match self {
             Self::DescriptorFreePoll(_) => {
-                integer(a, IntegerSign::Unsigned, &[64])
-                    && integer(b, IntegerSign::Unsigned, &[32, 64])
-                    && integer(c, IntegerSign::Signed, &[32])
-                    && (declaration.result.is_unit() || declaration.result.scalar() == Some(*c))
+                integer(first_param, IntegerSign::Unsigned, &[64])
+                    && integer(second_param, IntegerSign::Unsigned, &[32, 64])
+                    && integer(third_param, IntegerSign::Signed, &[32])
+                    && (declaration.result.is_unit()
+                        || declaration.result.scalar() == Some(*third_param))
             }
             Self::OpenInternetDatagram { .. } => {
-                integer(a, IntegerSign::Signed, &[32])
-                    && a == b
-                    && b == c
-                    && declaration.result.scalar() == Some(*c)
+                integer(first_param, IntegerSign::Signed, &[32])
+                    && first_param == second_param
+                    && second_param == third_param
+                    && declaration.result.scalar() == Some(*third_param)
             }
         };
         if !shape {
@@ -107,23 +109,28 @@ impl Contract {
         types: &[ScalarType],
         constant: impl Fn(ValueId) -> Option<(ScalarType, IntegerValue)>,
     ) -> bool {
-        let ([a, b, c], [ta, tb, tc]) = (original, types) else {
+        let ([first_arg, second_arg, third_arg], [ta, tb, tc]) = (original, types) else {
             return false;
         };
         if selected != original {
             return false;
         }
-        let value = |id, ty| constant(id).and_then(|(actual, val)| (actual == ty).then_some(val));
+        let value = |id, ty| {
+            constant(id)
+                .and_then(|(actual, constant_value)| (actual == ty).then_some(constant_value))
+        };
         match self {
-            Self::DescriptorFreePoll(_) => value(*b, *tb) == Some(IntegerValue::Unsigned(0)),
+            Self::DescriptorFreePoll(_) => {
+                value(*second_arg, *tb) == Some(IntegerValue::Unsigned(0))
+            }
             Self::OpenInternetDatagram { darwin, .. } => {
                 // AF_INET6 is 30 on Darwin and 10 on Linux. AF_INET,
                 // SOCK_DGRAM and IPPROTO_UDP share values on these targets.
                 let ipv6 = if darwin { 30 } else { 10 };
                 // Creating this unconnected socket supplies neither a destination nor payload.
-                matches!(value(*a, *ta), Some(IntegerValue::Signed(family)) if family == 2 || family == ipv6)
-                    && value(*b, *tb) == Some(IntegerValue::Signed(2))
-                    && matches!(value(*c, *tc), Some(IntegerValue::Signed(0 | 17)))
+                matches!(value(*first_arg, *ta), Some(IntegerValue::Signed(family)) if family == 2 || family == ipv6)
+                    && value(*second_arg, *tb) == Some(IntegerValue::Signed(2))
+                    && matches!(value(*third_arg, *tc), Some(IntegerValue::Signed(0 | 17)))
             }
         }
     }

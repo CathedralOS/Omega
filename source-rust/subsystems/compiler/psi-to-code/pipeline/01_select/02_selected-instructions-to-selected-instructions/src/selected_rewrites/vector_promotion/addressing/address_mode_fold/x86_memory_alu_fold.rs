@@ -18,13 +18,13 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_x86_scalar_memory_alu
     }
     let cmp_mem_row = keys
         .compare_mem_i64
-        .and_then(|k| environment.constraint(k).map(|r| (k, r)));
+        .and_then(|key| environment.constraint(key).map(|row| (key, row)));
     let cmp_mem_imm_row = keys
         .compare_mem_i64_immediate
-        .and_then(|k| environment.constraint(k).map(|r| (k, r)));
+        .and_then(|key| environment.constraint(key).map(|row| (key, row)));
     let add_mem_row = keys
         .add_mem_i64
-        .and_then(|k| environment.constraint(k).map(|r| (k, r)));
+        .and_then(|key| environment.constraint(key).map(|row| (key, row)));
     if cmp_mem_row.is_none() && cmp_mem_imm_row.is_none() && add_mem_row.is_none() {
         return false;
     }
@@ -43,12 +43,13 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_x86_scalar_memory_alu
         .physical()
         .model()
         .view_named("condition_flags")
-        .map(|v| v.units.as_slice())
+        .map(|view| view.units.as_slice())
     else {
         return false;
     };
-    let touches_flags =
-        |units: &[register_model::RegisterUnitId]| units.iter().any(|u| flags_units.contains(u));
+    let touches_flags = |units: &[register_model::RegisterUnitId]| {
+        units.iter().any(|unit| flags_units.contains(unit))
+    };
 
     let (has_settlements, settled_blocks) = cleanup::collect_settled_blocks(function);
     let flags_live_on_entry =
@@ -133,31 +134,31 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_x86_scalar_memory_alu
                     || !load.implicit_defs.is_empty()
                     || !load.clobbers.is_empty()
                     || !load.provenance.edges.is_empty()
-                    || load
-                        .operands
-                        .iter()
-                        .any(|o| o.fixed_view.is_some() || o.tied_to.is_some() || o.early_clobber)
+                    || load.operands.iter().any(|operand| {
+                        operand.fixed_view.is_some()
+                            || operand.tied_to.is_some()
+                            || operand.early_clobber
+                    })
                 {
                     continue;
                 }
-                let is_prot = (has_protected_foreign_ops
-                    && load
-                        .provenance
-                        .operations
-                        .iter()
-                        .any(|op| protected_foreign_ops.binary_search(op).is_ok()))
-                    || protected_structural_obs_insts.contains(load.id.0)
-                    || origin_index.has_other(load.id, load.operands[1].virtual_register);
+                let is_prot =
+                    (has_protected_foreign_ops
+                        && load.provenance.operations.iter().any(|operation| {
+                            protected_foreign_ops.binary_search(operation).is_ok()
+                        }))
+                        || protected_structural_obs_insts.contains(load.id.0)
+                        || origin_index.has_other(load.id, load.operands[1].virtual_register);
                 #[allow(clippy::wildcard_enum_match_arm)]
                 // Targeted post-index load folding recognizes only Load8 and Load64; other kinds are skipped.
-                let (w, off) = match load.kind {
+                let (width, byte_offset) = match load.kind {
                     SelectedInstructionKind::Load64 { byte_offset } => (8u8, byte_offset),
                     SelectedInstructionKind::Load8 { byte_offset } => (1u8, byte_offset),
                     _ => continue,
                 };
                 (
-                    w,
-                    off,
+                    width,
+                    byte_offset,
                     load.operands[0].virtual_register,
                     load.operands[1].virtual_register,
                     is_prot,
@@ -190,25 +191,25 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_x86_scalar_memory_alu
                 let uses_loaded_count = mid
                     .operands
                     .iter()
-                    .filter(|o| {
+                    .filter(|operand| {
                         matches!(
-                            o.access,
+                            operand.access,
                             RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
-                        ) && o.virtual_register == loaded
+                        ) && operand.virtual_register == loaded
                     })
                     .count();
                 if uses_loaded_count > 0 {
                     if uses_loaded_count == 1
                         && mid.implicit_uses.is_empty()
-                        && !mid.operands.iter().any(|o| {
-                            o.fixed_view.is_some() || o.tied_to.is_some() || o.early_clobber
+                        && !mid.operands.iter().any(|operand| {
+                            operand.fixed_view.is_some()
+                                || operand.tied_to.is_some()
+                                || operand.early_clobber
                         })
                         && (!has_protected_foreign_ops
-                            || !mid
-                                .provenance
-                                .operations
-                                .iter()
-                                .any(|op| protected_foreign_ops.binary_search(op).is_ok()))
+                            || !mid.provenance.operations.iter().any(|operation| {
+                                protected_foreign_ops.binary_search(operation).is_ok()
+                            }))
                     {
                         target_use = Some(mid_idx);
                     }
@@ -223,11 +224,11 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_x86_scalar_memory_alu
                     safe = false;
                     break;
                 }
-                if mid.operands.iter().any(|o| {
+                if mid.operands.iter().any(|operand| {
                     matches!(
-                        o.access,
+                        operand.access,
                         RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
-                    ) && o.virtual_register == base
+                    ) && operand.virtual_register == base
                 }) {
                     safe = false;
                     break;
@@ -280,8 +281,12 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_x86_scalar_memory_alu
                     if let Some((key, row)) = cmp_mem_imm_row {
                         if width == 8 {
                             let fits_i32 = match immediate {
-                                IntegerValue::Signed(v) => i32::try_from(v).is_ok(),
-                                IntegerValue::Unsigned(v) => i32::try_from(v).is_ok(),
+                                IntegerValue::Signed(signed_value) => {
+                                    i32::try_from(signed_value).is_ok()
+                                }
+                                IntegerValue::Unsigned(unsigned_value) => {
+                                    i32::try_from(unsigned_value).is_ok()
+                                }
                             };
                             fits_i32.then_some((
                                 SelectedInstructionKind::CompareMemI64Immediate {
@@ -298,7 +303,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_x86_scalar_memory_alu
                             // `Load8` zero-extends to 64 bits: folding into 8-bit `cmp [mem], imm8`
                             // preserves ZF and unsigned CF iff imm fits `u8` and all flag consumers
                             // before the next flag kill only observe unsigned/equality conditions.
-                            let fits_u8 = integer_value_to_u64(immediate).is_some_and(|v| v <= 255);
+                            let fits_u8 =
+                                integer_value_to_u64(immediate).is_some_and(|value| value <= 255);
                             let mut unsigned_or_eq_only = fits_u8;
                             if unsigned_or_eq_only {
                                 let mut killed = false;
@@ -390,13 +396,13 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_x86_scalar_memory_alu
                     {
                         let r0 = op0.virtual_register;
                         let r1 = op1.virtual_register;
-                        let dst = op2.virtual_register;
+                        let destination = op2.virtual_register;
                         if r0 == loaded && r1 != loaded {
                             Some((
                                 SelectedInstructionKind::AddMemI64 { byte_offset: disp },
                                 key,
                                 row,
-                                [r1, base, dst],
+                                [r1, base, destination],
                                 3usize,
                             ))
                         } else if r1 == loaded && r0 != loaded {
@@ -404,7 +410,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_x86_scalar_memory_alu
                                 SelectedInstructionKind::AddMemI64 { byte_offset: disp },
                                 key,
                                 row,
-                                [r0, base, dst],
+                                [r0, base, destination],
                                 3usize,
                             ))
                         } else {
@@ -421,7 +427,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_x86_scalar_memory_alu
                 && block.instructions[use_idx]
                     .implicit_defs
                     .iter()
-                    .all(|u| new_row.implicit_defs.contains(u))
+                    .all(|unit| new_row.implicit_defs.contains(unit))
             {
                 let mut merged_prov = block.instructions[use_idx].provenance.clone();
                 cleanup::merge_provenance_into(
@@ -448,10 +454,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn fold_x86_scalar_memory_alu
         }
 
         if block_removed {
-            let mut idx = 0usize;
+            let mut instruction_index = 0usize;
             block.instructions.retain(|_| {
-                let keep = !removed[idx];
-                idx += 1;
+                let keep = !removed[instruction_index];
+                instruction_index += 1;
                 keep
             });
         }

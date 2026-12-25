@@ -70,18 +70,21 @@ impl WeightedTerm {
     }
 
     fn split_sum(sum: &IntegerMathTerm, on_left: bool) -> Option<(OrderTerm, Self)> {
-        let IntegerMathTerm::Add(a, b) = sum else {
+        let IntegerMathTerm::Add(left_term, right_term) = sum else {
             return None;
         };
-        let (remainder, product) = if matches!(a.as_ref(), IntegerMathTerm::Multiply(..)) {
-            (b, a)
+        let (remainder, product) = if matches!(left_term.as_ref(), IntegerMathTerm::Multiply(..)) {
+            (right_term, left_term)
         } else {
-            (a, b)
+            (left_term, right_term)
         };
-        let IntegerMathTerm::Multiply(a, b) = product.as_ref() else {
+        let IntegerMathTerm::Multiply(left_factor, right_factor) = product.as_ref() else {
             return None;
         };
-        let (factor, coefficient) = match (parse_math_term(a)?, parse_math_term(b)?) {
+        let (factor, coefficient) = match (
+            parse_math_term(left_factor)?,
+            parse_math_term(right_factor)?,
+        ) {
             (
                 factor,
                 OrderTerm {

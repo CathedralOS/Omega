@@ -178,12 +178,16 @@ fn ordinary_request_into(
         ),
     };
     scratch.clear_effects();
-    scratch
-        .register_reads
-        .extend(reads.iter().map(|&i| operands[i as usize]));
-    scratch
-        .register_writes
-        .extend(writes.iter().map(|&i| operands[i as usize]));
+    scratch.register_reads.extend(
+        reads
+            .iter()
+            .map(|&operand_index| operands[operand_index as usize]),
+    );
+    scratch.register_writes.extend(
+        writes
+            .iter()
+            .map(|&operand_index| operands[operand_index as usize]),
+    );
     scratch
         .encoded
         .external_operand_reads
@@ -282,11 +286,11 @@ fn mem_alu_request(
             let base = regs[0];
             if byte_size == 1 {
                 let imm8: u8 = match immediate {
-                    semantic_vocabulary::IntegerValue::Signed(v) => {
-                        u8::try_from(v).map_err(|_| Error::EncodedFormMismatch)?
+                    semantic_vocabulary::IntegerValue::Signed(value) => {
+                        u8::try_from(value).map_err(|_| Error::EncodedFormMismatch)?
                     }
-                    semantic_vocabulary::IntegerValue::Unsigned(v) => {
-                        u8::try_from(v).map_err(|_| Error::EncodedFormMismatch)?
+                    semantic_vocabulary::IntegerValue::Unsigned(value) => {
+                        u8::try_from(value).map_err(|_| Error::EncodedFormMismatch)?
                     }
                 };
                 let rex_b = rex(false, 0, 0, base);
@@ -298,14 +302,15 @@ fn mem_alu_request(
                 bytes.push(imm8);
             } else {
                 let imm64: i64 = match immediate {
-                    semantic_vocabulary::IntegerValue::Signed(v) => {
-                        i64::try_from(v).map_err(|_| Error::EncodedFormMismatch)?
+                    semantic_vocabulary::IntegerValue::Signed(value) => {
+                        i64::try_from(value).map_err(|_| Error::EncodedFormMismatch)?
                     }
-                    semantic_vocabulary::IntegerValue::Unsigned(v) => {
-                        if v <= u128::from(i64::MAX as u64) {
-                            v as i64
+                    semantic_vocabulary::IntegerValue::Unsigned(value) => {
+                        if value <= u128::from(i64::MAX as u64) {
+                            value as i64
                         } else {
-                            let bits = u64::try_from(v).map_err(|_| Error::EncodedFormMismatch)?;
+                            let bits =
+                                u64::try_from(value).map_err(|_| Error::EncodedFormMismatch)?;
                             bits as i64
                         }
                     }
@@ -325,20 +330,20 @@ fn mem_alu_request(
             (vec![0u16], Vec::new(), 0u16, u16::from(byte_size))
         }
         Kind::AddMemI64 { .. } => {
-            let (acc, base, dst) = (regs[0], regs[1], regs[2]);
-            if dst == acc {
-                bytes.extend([rex64(dst, 0, base), 0x03]);
-                append_base_displacement(&mut bytes, dst, base, disp);
-            } else if dst != base {
-                rr64(&mut bytes, 0x89, acc, dst);
-                bytes.extend([rex64(dst, 0, base), 0x03]);
-                append_base_displacement(&mut bytes, dst, base, disp);
+            let (accumulator, base, destination) = (regs[0], regs[1], regs[2]);
+            if destination == accumulator {
+                bytes.extend([rex64(destination, 0, base), 0x03]);
+                append_base_displacement(&mut bytes, destination, base, disp);
+            } else if destination != base {
+                rr64(&mut bytes, 0x89, accumulator, destination);
+                bytes.extend([rex64(destination, 0, base), 0x03]);
+                append_base_displacement(&mut bytes, destination, base, disp);
             } else {
-                // `dst == base`: load `[base + disp]` first so we do not
+                // `destination == base`: load `[base + disp]` first so we do not
                 // clobber the base pointer before reading memory.
-                bytes.extend([rex64(dst, 0, base), 0x8b]);
-                append_base_displacement(&mut bytes, dst, base, disp);
-                rr64(&mut bytes, 0x01, acc, dst);
+                bytes.extend([rex64(destination, 0, base), 0x8b]);
+                append_base_displacement(&mut bytes, destination, base, disp);
+                rr64(&mut bytes, 0x01, accumulator, destination);
             }
             (vec![0u16, 1], vec![2u16], 1u16, 8u16)
         }
@@ -349,8 +354,14 @@ fn mem_alu_request(
         .constraint(key)
         .expect("canonical memory-ALU constraint");
     let footprint = X86_64SelectedFormFootprint {
-        register_reads: reads.iter().map(|&i| operands[i as usize]).collect(),
-        register_writes: writes.iter().map(|&i| operands[i as usize]).collect(),
+        register_reads: reads
+            .iter()
+            .map(|&operand_index| operands[operand_index as usize])
+            .collect(),
+        register_writes: writes
+            .iter()
+            .map(|&operand_index| operands[operand_index as usize])
+            .collect(),
         writes_rflags: true,
         encoded: MachineEncodedEffects {
             external_operand_reads: reads,

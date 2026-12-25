@@ -33,17 +33,17 @@ pub(super) struct WasiStat {
 
 // @Volatile: byte offsets match Linux x86_64 `struct stat` produced by
 // `native_provider_runtime`'s private filesystem backend.
-fn linux_stat_to_wasi(buf: &[u8]) -> WasiStat {
-    let ino = u64::from_le_bytes(buf[8..16].try_into().unwrap());
-    let links = u64::from_le_bytes(buf[16..24].try_into().unwrap());
-    let mode = u32::from_le_bytes(buf[24..28].try_into().unwrap());
-    let size = i64::from_le_bytes(buf[48..56].try_into().unwrap()).max(0) as u64;
-    let atime_s = i64::from_le_bytes(buf[72..80].try_into().unwrap()).max(0) as u64;
-    let atime_ns_part = i64::from_le_bytes(buf[80..88].try_into().unwrap()).max(0) as u64;
-    let mtime_s = i64::from_le_bytes(buf[88..96].try_into().unwrap()).max(0) as u64;
-    let mtime_ns_part = i64::from_le_bytes(buf[96..104].try_into().unwrap()).max(0) as u64;
-    let ctime_s = i64::from_le_bytes(buf[104..112].try_into().unwrap()).max(0) as u64;
-    let ctime_ns_part = i64::from_le_bytes(buf[112..120].try_into().unwrap()).max(0) as u64;
+fn linux_stat_to_wasi(buffer: &[u8]) -> WasiStat {
+    let ino = u64::from_le_bytes(buffer[8..16].try_into().unwrap());
+    let links = u64::from_le_bytes(buffer[16..24].try_into().unwrap());
+    let mode = u32::from_le_bytes(buffer[24..28].try_into().unwrap());
+    let size = i64::from_le_bytes(buffer[48..56].try_into().unwrap()).max(0) as u64;
+    let atime_s = i64::from_le_bytes(buffer[72..80].try_into().unwrap()).max(0) as u64;
+    let atime_ns_part = i64::from_le_bytes(buffer[80..88].try_into().unwrap()).max(0) as u64;
+    let mtime_s = i64::from_le_bytes(buffer[88..96].try_into().unwrap()).max(0) as u64;
+    let mtime_ns_part = i64::from_le_bytes(buffer[96..104].try_into().unwrap()).max(0) as u64;
+    let ctime_s = i64::from_le_bytes(buffer[104..112].try_into().unwrap()).max(0) as u64;
+    let ctime_ns_part = i64::from_le_bytes(buffer[112..120].try_into().unwrap()).max(0) as u64;
     let filetype = match mode & 0o170000 {
         0o040000 => WASI_FILETYPE_DIRECTORY,
         0o100000 => WASI_FILETYPE_REGULAR_FILE,
@@ -76,10 +76,11 @@ fn host_meta_to_wasi(meta: &std::fs::Metadata) -> WasiStat {
     } else {
         WASI_FILETYPE_REGULAR_FILE
     };
-    let to_ns = |t: std::io::Result<std::time::SystemTime>| -> u64 {
-        t.ok()
+    let to_ns = |timestamp: std::io::Result<std::time::SystemTime>| -> u64 {
+        timestamp
+            .ok()
             .and_then(|st| st.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|d| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX))
+            .map(|duration| u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX))
             .unwrap_or(0)
     };
     let mtime = to_ns(meta.modified());
@@ -140,7 +141,7 @@ pub(super) fn path_open(
                 flags |= 0o400000;
             }
             let mode = if wants_dir { 0o755 } else { 0o644 };
-            let res = {
+            let open_result = {
                 let fs = state.filesystem.private().ok_or(WASI_EBADF)?;
                 let mut guard = fs.borrow_mut();
                 guard.call(
@@ -153,10 +154,10 @@ pub(super) fn path_open(
                     ],
                 )
             };
-            if res < 0 {
-                return Err(linux_errno_to_wasi(res));
+            if open_result < 0 {
+                return Err(linux_errno_to_wasi(open_result));
             }
-            let pfd = res as i32;
+            let pfd = open_result as i32;
             match state.alloc_fd(OpenEntry::PrivateFd(pfd)) {
                 Ok(fd) => Ok(fd),
                 Err(error) => {
@@ -193,7 +194,9 @@ pub(super) fn path_open(
             opts.create_new(wants_excl && wants_create);
             opts.truncate(wants_trunc && !append);
             opts.append(append);
-            let file = opts.open(&host_path).map_err(|e| io_error_to_wasi(&e))?;
+            let file = opts
+                .open(&host_path)
+                .map_err(|error| io_error_to_wasi(&error))?;
             state.alloc_fd(OpenEntry::HostFile {
                 file,
                 readable: read,
@@ -209,7 +212,7 @@ pub(super) fn path_open(
             let mappings = state.mapped_directories.as_ref().ok_or(WASI_EACCES)?;
             let (mapping, rel) = mappings
                 .resolve_entry(guest_path.as_bytes())
-                .map_err(|e| io_error_to_wasi(&e))?;
+                .map_err(|error| io_error_to_wasi(&error))?;
             if wants_dir || (mapping.is_directory(rel).unwrap_or(false) && !needs_write) {
                 if !mapping.is_directory(rel).unwrap_or(false) {
                     return Err(WASI_ENOTDIR);
@@ -221,12 +224,16 @@ pub(super) fn path_open(
                     mapping
                         .backing()
                         .create_new(rel)
-                        .map_err(|e| io_error_to_wasi(&e))?
+                        .map_err(|error| io_error_to_wasi(&error))?
                 } else {
-                    mapping.open_write(rel).map_err(|e| io_error_to_wasi(&e))?
+                    mapping
+                        .open_write(rel)
+                        .map_err(|error| io_error_to_wasi(&error))?
                 }
             } else {
-                mapping.open_read(rel).map_err(|e| io_error_to_wasi(&e))?
+                mapping
+                    .open_read(rel)
+                    .map_err(|error| io_error_to_wasi(&error))?
             };
             state.alloc_fd(OpenEntry::HostFile {
                 file,
@@ -259,7 +266,7 @@ pub(super) fn fd_close(state: &mut WasmHostState<'_>, fd: u32) -> Result<(), i32
 pub(super) fn fd_read(
     state: &mut WasmHostState<'_>,
     fd: u32,
-    buf: &mut [u8],
+    buffer: &mut [u8],
     offset: Option<u64>,
 ) -> Result<usize, i32> {
     match state.fd_entry_mut(fd) {
@@ -269,18 +276,18 @@ pub(super) fn fd_read(
             let rc = {
                 let mut guard = fs.borrow_mut();
                 match offset {
-                    Some(off) => {
-                        let off = i64::try_from(off).map_err(|_| WASI_EINVAL)?;
+                    Some(byte_offset) => {
+                        let signed_offset = i64::try_from(byte_offset).map_err(|_| WASI_EINVAL)?;
                         guard.call(
                             LinuxFilesystemOperation::Pread64,
                             &mut [
                                 KernelOperand::Descriptor(pfd),
-                                KernelOperand::OutputView(buf),
-                                KernelOperand::Value(off),
+                                KernelOperand::OutputView(buffer),
+                                KernelOperand::Value(signed_offset),
                             ],
                         )
                     }
-                    None => guard.read(pfd, buf),
+                    None => guard.read(pfd, buffer),
                 }
             };
             if rc < 0 {
@@ -298,17 +305,19 @@ pub(super) fn fd_read(
             if !*readable {
                 return Err(WASI_EBADF);
             }
-            if let Some(off) = offset {
+            if let Some(byte_offset) = offset {
                 let saved = *cur_off;
-                file.seek(SeekFrom::Start(off))
-                    .map_err(|e| io_error_to_wasi(&e))?;
-                let res = file.read(buf).map_err(|e| io_error_to_wasi(&e));
+                file.seek(SeekFrom::Start(byte_offset))
+                    .map_err(|error| io_error_to_wasi(&error))?;
+                let read_result = file.read(buffer).map_err(|error| io_error_to_wasi(&error));
                 let _ = file.seek(SeekFrom::Start(saved));
-                res
+                read_result
             } else {
-                let n = file.read(buf).map_err(|e| io_error_to_wasi(&e))?;
-                *cur_off = cur_off.saturating_add(n as u64);
-                Ok(n)
+                let bytes_read = file
+                    .read(buffer)
+                    .map_err(|error| io_error_to_wasi(&error))?;
+                *cur_off = cur_off.saturating_add(bytes_read as u64);
+                Ok(bytes_read)
             }
         }
         _ => Err(WASI_EBADF),
@@ -328,14 +337,14 @@ pub(super) fn fd_write(
             let rc = {
                 let mut guard = fs.borrow_mut();
                 match offset {
-                    Some(off) => {
-                        let off = i64::try_from(off).map_err(|_| WASI_EINVAL)?;
+                    Some(byte_offset) => {
+                        let signed_offset = i64::try_from(byte_offset).map_err(|_| WASI_EINVAL)?;
                         guard.call(
                             LinuxFilesystemOperation::Pwrite64,
                             &mut [
                                 KernelOperand::Descriptor(pfd),
                                 KernelOperand::InputView(data),
-                                KernelOperand::Value(off),
+                                KernelOperand::Value(signed_offset),
                             ],
                         )
                     }
@@ -362,25 +371,25 @@ pub(super) fn fd_write(
                 let saved = *cur_off;
                 let end = file
                     .seek(SeekFrom::End(0))
-                    .map_err(|e| io_error_to_wasi(&e))?;
-                let res = file.write(data).map_err(|e| io_error_to_wasi(&e));
+                    .map_err(|error| io_error_to_wasi(&error))?;
+                let write_result = file.write(data).map_err(|error| io_error_to_wasi(&error));
                 if offset.is_some() {
                     let _ = file.seek(SeekFrom::Start(saved));
-                } else if let Ok(n) = res {
-                    *cur_off = end.saturating_add(n as u64);
+                } else if let Ok(bytes_written) = write_result {
+                    *cur_off = end.saturating_add(bytes_written as u64);
                 }
-                res
-            } else if let Some(off) = offset {
+                write_result
+            } else if let Some(byte_offset) = offset {
                 let saved = *cur_off;
-                file.seek(SeekFrom::Start(off))
-                    .map_err(|e| io_error_to_wasi(&e))?;
-                let res = file.write(data).map_err(|e| io_error_to_wasi(&e));
+                file.seek(SeekFrom::Start(byte_offset))
+                    .map_err(|error| io_error_to_wasi(&error))?;
+                let write_result = file.write(data).map_err(|error| io_error_to_wasi(&error));
                 let _ = file.seek(SeekFrom::Start(saved));
-                res
+                write_result
             } else {
-                let n = file.write(data).map_err(|e| io_error_to_wasi(&e))?;
-                *cur_off = cur_off.saturating_add(n as u64);
-                Ok(n)
+                let bytes_written = file.write(data).map_err(|error| io_error_to_wasi(&error))?;
+                *cur_off = cur_off.saturating_add(bytes_written as u64);
+                Ok(bytes_written)
             }
         }
         _ => Err(WASI_EBADF),
@@ -392,14 +401,14 @@ pub(super) fn fd_sync(state: &mut WasmHostState<'_>, fd: u32, data_only: bool) -
         Some(OpenEntry::PreopenRoot | OpenEntry::HostDir { .. }) => Ok(()),
         Some(OpenEntry::PrivateFd(pfd)) => {
             let fs = state.filesystem.private().ok_or(WASI_EBADF)?;
-            let op = if data_only {
+            let operation = if data_only {
                 LinuxFilesystemOperation::Fdatasync
             } else {
                 LinuxFilesystemOperation::Fsync
             };
             let rc = fs
                 .borrow_mut()
-                .call(op, &mut [KernelOperand::Descriptor(*pfd)]);
+                .call(operation, &mut [KernelOperand::Descriptor(*pfd)]);
             if rc < 0 {
                 Err(linux_errno_to_wasi(rc))
             } else {
@@ -407,12 +416,12 @@ pub(super) fn fd_sync(state: &mut WasmHostState<'_>, fd: u32, data_only: bool) -
             }
         }
         Some(OpenEntry::HostFile { file, .. }) => {
-            let r = if data_only {
+            let sync_result = if data_only {
                 file.sync_data()
             } else {
                 file.sync_all()
             };
-            r.map_err(|e| io_error_to_wasi(&e))
+            sync_result.map_err(|error| io_error_to_wasi(&error))
         }
         None => Err(WASI_EBADF),
     }
@@ -422,23 +431,23 @@ pub(super) fn fd_stat(state: &WasmHostState<'_>, fd: u32) -> Result<WasiStat, i3
     match state.fd_entry(fd) {
         Some(OpenEntry::PreopenRoot) => {
             if let Some(fs) = state.filesystem.private() {
-                let mut buf = [0u8; 144];
+                let mut buffer = [0u8; 144];
                 let rc = fs.borrow_mut().call(
                     LinuxFilesystemOperation::Newfstatat,
                     &mut [
                         KernelOperand::Directory(LINUX_AT_FDCWD),
                         KernelOperand::Path(DOT_PATH),
-                        KernelOperand::Output(&mut buf),
+                        KernelOperand::Output(&mut buffer),
                         KernelOperand::Value(0),
                     ],
                 );
                 if rc < 0 {
                     return Err(linux_errno_to_wasi(rc));
                 }
-                return Ok(linux_stat_to_wasi(&buf));
+                return Ok(linux_stat_to_wasi(&buffer));
             }
             if let Some(root) = state.host_directory.as_ref() {
-                let meta = std::fs::metadata(root).map_err(|e| io_error_to_wasi(&e))?;
+                let meta = std::fs::metadata(root).map_err(|error| io_error_to_wasi(&error))?;
                 return Ok(host_meta_to_wasi(&meta));
             }
             Ok(WasiStat {
@@ -454,35 +463,37 @@ pub(super) fn fd_stat(state: &WasmHostState<'_>, fd: u32) -> Result<WasiStat, i3
         }
         Some(OpenEntry::PrivateFd(pfd)) => {
             let fs = state.filesystem.private().ok_or(WASI_EBADF)?;
-            let mut buf = [0u8; 144];
+            let mut buffer = [0u8; 144];
             let rc = fs.borrow_mut().call(
                 LinuxFilesystemOperation::Fstat,
                 &mut [
                     KernelOperand::Descriptor(*pfd),
-                    KernelOperand::Output(&mut buf),
+                    KernelOperand::Output(&mut buffer),
                 ],
             );
             if rc < 0 {
                 Err(linux_errno_to_wasi(rc))
             } else {
-                Ok(linux_stat_to_wasi(&buf))
+                Ok(linux_stat_to_wasi(&buffer))
             }
         }
         Some(OpenEntry::HostFile { file, .. }) => {
-            let meta = file.metadata().map_err(|e| io_error_to_wasi(&e))?;
+            let meta = file.metadata().map_err(|error| io_error_to_wasi(&error))?;
             Ok(host_meta_to_wasi(&meta))
         }
         Some(OpenEntry::HostDir { rel_path }) => {
             if let Some(root) = state.host_directory.as_ref() {
-                let meta =
-                    std::fs::metadata(root.join(rel_path)).map_err(|e| io_error_to_wasi(&e))?;
+                let meta = std::fs::metadata(root.join(rel_path))
+                    .map_err(|error| io_error_to_wasi(&error))?;
                 return Ok(host_meta_to_wasi(&meta));
             }
             if let Some(mappings) = state.mapped_directories.as_ref() {
                 let mut guest_path = String::with_capacity(rel_path.as_os_str().len() + 1);
                 guest_path.push('/');
-                for (component_index, component) in
-                    rel_path.iter().filter_map(|c| c.to_str()).enumerate()
+                for (component_index, component) in rel_path
+                    .iter()
+                    .filter_map(|component| component.to_str())
+                    .enumerate()
                 {
                     if component_index > 0 {
                         guest_path.push('/');
@@ -491,7 +502,7 @@ pub(super) fn fd_stat(state: &WasmHostState<'_>, fd: u32) -> Result<WasiStat, i3
                 }
                 let (mapping, tail) = mappings
                     .resolve_entry(guest_path.as_bytes())
-                    .map_err(|e| io_error_to_wasi(&e))?;
+                    .map_err(|error| io_error_to_wasi(&error))?;
                 if !mapping.is_directory(tail).unwrap_or(false) {
                     return Err(WASI_ENOTDIR);
                 }
@@ -531,7 +542,7 @@ pub(super) fn fd_set_size(state: &mut WasmHostState<'_>, fd: u32, size: u64) -> 
             if !*writable {
                 return Err(WASI_EBADF);
             }
-            file.set_len(size).map_err(|e| io_error_to_wasi(&e))
+            file.set_len(size).map_err(|error| io_error_to_wasi(&error))
         }
         _ => Err(WASI_EBADF),
     }
@@ -609,21 +620,21 @@ pub(super) fn path_stat(
     match host_resolve_path(state, dir_fd, path, false)? {
         ResolvedFsTarget::Private { at_fd, c_path } => {
             let fs = state.filesystem.private().ok_or(WASI_EBADF)?;
-            let mut buf = [0u8; 144];
+            let mut buffer = [0u8; 144];
             let at_flags = if follow_symlinks { 0 } else { 0x100 };
             let rc = fs.borrow_mut().call(
                 LinuxFilesystemOperation::Newfstatat,
                 &mut [
                     KernelOperand::Directory(at_fd),
                     KernelOperand::Path(&c_path),
-                    KernelOperand::Output(&mut buf),
+                    KernelOperand::Output(&mut buffer),
                     KernelOperand::Value(at_flags),
                 ],
             );
             if rc < 0 {
                 Err(linux_errno_to_wasi(rc))
             } else {
-                Ok(linux_stat_to_wasi(&buf))
+                Ok(linux_stat_to_wasi(&buffer))
             }
         }
         ResolvedFsTarget::Host { host_path, .. } => {
@@ -632,14 +643,14 @@ pub(super) fn path_stat(
             } else {
                 std::fs::symlink_metadata(&host_path)
             }
-            .map_err(|e| io_error_to_wasi(&e))?;
+            .map_err(|error| io_error_to_wasi(&error))?;
             Ok(host_meta_to_wasi(&meta))
         }
         ResolvedFsTarget::Mapped { guest_path, .. } => {
             let mappings = state.mapped_directories.as_ref().ok_or(WASI_EACCES)?;
             let (mapping, rel) = mappings
                 .resolve_entry(guest_path.as_bytes())
-                .map_err(|e| io_error_to_wasi(&e))?;
+                .map_err(|error| io_error_to_wasi(&error))?;
             if mapping.is_directory(rel).unwrap_or(false) {
                 Ok(WasiStat {
                     dev: 1,
@@ -652,8 +663,10 @@ pub(super) fn path_stat(
                     ctime_ns: 0,
                 })
             } else {
-                let file = mapping.open_read(rel).map_err(|e| io_error_to_wasi(&e))?;
-                let meta = file.metadata().map_err(|e| io_error_to_wasi(&e))?;
+                let file = mapping
+                    .open_read(rel)
+                    .map_err(|error| io_error_to_wasi(&error))?;
+                let meta = file.metadata().map_err(|error| io_error_to_wasi(&error))?;
                 Ok(host_meta_to_wasi(&meta))
             }
         }
@@ -683,14 +696,16 @@ pub(super) fn path_create_directory(
             }
         }
         ResolvedFsTarget::Host { host_path, .. } => {
-            std::fs::create_dir(&host_path).map_err(|e| io_error_to_wasi(&e))
+            std::fs::create_dir(&host_path).map_err(|error| io_error_to_wasi(&error))
         }
         ResolvedFsTarget::Mapped { guest_path, .. } => {
             let mappings = state.mapped_directories.as_ref().ok_or(WASI_EACCES)?;
             let (mapping, rel) = mappings
                 .resolve_entry(guest_path.as_bytes())
-                .map_err(|e| io_error_to_wasi(&e))?;
-            mapping.create_dir(rel).map_err(|e| io_error_to_wasi(&e))
+                .map_err(|error| io_error_to_wasi(&error))?;
+            mapping
+                .create_dir(rel)
+                .map_err(|error| io_error_to_wasi(&error))
         }
     }
 }
@@ -718,7 +733,7 @@ pub(super) fn path_unlink_file(
             }
         }
         ResolvedFsTarget::Host { host_path, .. } => {
-            std::fs::remove_file(&host_path).map_err(|e| io_error_to_wasi(&e))
+            std::fs::remove_file(&host_path).map_err(|error| io_error_to_wasi(&error))
         }
         ResolvedFsTarget::Mapped { .. } => Err(WASI_ENOTSUP),
     }
@@ -747,7 +762,7 @@ pub(super) fn path_remove_directory(
             }
         }
         ResolvedFsTarget::Host { host_path, .. } => {
-            std::fs::remove_dir(&host_path).map_err(|e| io_error_to_wasi(&e))
+            std::fs::remove_dir(&host_path).map_err(|error| io_error_to_wasi(&error))
         }
         ResolvedFsTarget::Mapped { .. } => Err(WASI_ENOTSUP),
     }
@@ -760,9 +775,9 @@ pub(super) fn path_rename(
     new_fd: u32,
     new_path: &str,
 ) -> Result<(), i32> {
-    let src = host_resolve_path(state, old_fd, old_path, true)?;
-    let dst = host_resolve_path(state, new_fd, new_path, true)?;
-    match (src, dst) {
+    let source = host_resolve_path(state, old_fd, old_path, true)?;
+    let destination = host_resolve_path(state, new_fd, new_path, true)?;
+    match (source, destination) {
         (
             ResolvedFsTarget::Private {
                 at_fd: old_at,
@@ -796,7 +811,7 @@ pub(super) fn path_rename(
             ResolvedFsTarget::Host {
                 host_path: dst_p, ..
             },
-        ) => std::fs::rename(&src_p, &dst_p).map_err(|e| io_error_to_wasi(&e)),
+        ) => std::fs::rename(&src_p, &dst_p).map_err(|error| io_error_to_wasi(&error)),
         _ => Err(WASI_EINVAL),
     }
 }
@@ -833,7 +848,7 @@ pub(super) fn path_readlink(
     state: &WasmHostState<'_>,
     dir_fd: u32,
     path: &str,
-    buf: &mut [u8],
+    buffer: &mut [u8],
 ) -> Result<usize, i32> {
     match host_resolve_path(state, dir_fd, path, false)? {
         ResolvedFsTarget::Private { at_fd, c_path } => {
@@ -843,7 +858,7 @@ pub(super) fn path_readlink(
                 &mut [
                     KernelOperand::Directory(at_fd),
                     KernelOperand::Path(&c_path),
-                    KernelOperand::OutputView(buf),
+                    KernelOperand::OutputView(buffer),
                 ],
             );
             if rc < 0 {
@@ -853,11 +868,12 @@ pub(super) fn path_readlink(
             }
         }
         ResolvedFsTarget::Host { host_path, .. } => {
-            let target = std::fs::read_link(&host_path).map_err(|e| io_error_to_wasi(&e))?;
+            let target =
+                std::fs::read_link(&host_path).map_err(|error| io_error_to_wasi(&error))?;
             let bytes = target.to_string_lossy();
-            let src = bytes.as_bytes();
-            let count = src.len().min(buf.len());
-            buf[..count].copy_from_slice(&src[..count]);
+            let source = bytes.as_bytes();
+            let count = source.len().min(buffer.len());
+            buffer[..count].copy_from_slice(&source[..count]);
             Ok(count)
         }
         ResolvedFsTarget::Mapped { .. } => Err(WASI_ENOTSUP),
@@ -872,9 +888,9 @@ pub(super) fn path_link(
     new_path: &str,
     follow_symlinks: bool,
 ) -> Result<(), i32> {
-    let src = host_resolve_path(state, old_fd, old_path, false)?;
-    let dst = host_resolve_path(state, new_fd, new_path, true)?;
-    match (src, dst) {
+    let source = host_resolve_path(state, old_fd, old_path, false)?;
+    let destination = host_resolve_path(state, new_fd, new_path, true)?;
+    match (source, destination) {
         (
             ResolvedFsTarget::Private {
                 at_fd: old_at,
@@ -910,7 +926,7 @@ pub(super) fn path_link(
             ResolvedFsTarget::Host {
                 host_path: dst_p, ..
             },
-        ) => std::fs::hard_link(&src_p, &dst_p).map_err(|e| io_error_to_wasi(&e)),
+        ) => std::fs::hard_link(&src_p, &dst_p).map_err(|error| io_error_to_wasi(&error)),
         _ => Err(WASI_EINVAL),
     }
 }
@@ -954,38 +970,39 @@ pub(super) fn list_directory(
             _ => return Err(WASI_EBADF),
         };
         let mut out = Vec::new();
-        let mut buf = vec![0u8; 8192];
+        let mut buffer = vec![0u8; 8192];
         loop {
-            let n = fs.borrow_mut().call(
+            let bytes_read = fs.borrow_mut().call(
                 LinuxFilesystemOperation::Getdents64,
                 &mut [
                     KernelOperand::Descriptor(pfd),
-                    KernelOperand::OutputView(&mut buf),
+                    KernelOperand::OutputView(&mut buffer),
                 ],
             );
-            if n < 0 {
+            if bytes_read < 0 {
                 if dir_fd == 3 {
                     let _ = fs.borrow_mut().close(pfd);
                 }
-                return Err(linux_errno_to_wasi(n));
+                return Err(linux_errno_to_wasi(bytes_read));
             }
-            if n == 0 {
+            if bytes_read == 0 {
                 break;
             }
-            let mut pos = 0usize;
-            let limit = n as usize;
+            let mut offset = 0usize;
+            let limit = bytes_read as usize;
             // @Volatile: Linux `linux_dirent64` header is 19 bytes (d_ino: 8, d_off: 8, d_reclen: 2, d_type: 1).
-            while pos + 19 <= limit {
+            while offset + 19 <= limit {
                 let reclen =
-                    u16::from_le_bytes(buf[pos + 16..pos + 18].try_into().unwrap()) as usize;
-                let dtype = buf[pos + 18];
-                if reclen == 0 || pos + reclen > limit {
+                    u16::from_le_bytes(buffer[offset + 16..offset + 18].try_into().unwrap())
+                        as usize;
+                let dtype = buffer[offset + 18];
+                if reclen == 0 || offset + reclen > limit {
                     break;
                 }
-                let name_slice = &buf[pos + 19..pos + reclen];
+                let name_slice = &buffer[offset + 19..offset + reclen];
                 let end = name_slice
                     .iter()
-                    .position(|&b| b == 0)
+                    .position(|&byte| byte == 0)
                     .unwrap_or(name_slice.len());
                 let raw_name = &name_slice[..end];
                 if raw_name != b"." && raw_name != b".." {
@@ -998,7 +1015,7 @@ pub(super) fn list_directory(
                     };
                     out.push((name, wtype));
                 }
-                pos += reclen;
+                offset += reclen;
             }
         }
         if dir_fd == 3 {
@@ -1014,10 +1031,12 @@ pub(super) fn list_directory(
             _ => return Err(WASI_EBADF),
         };
         let mut out = Vec::new();
-        for entry in std::fs::read_dir(&path).map_err(|e| io_error_to_wasi(&e))? {
-            let entry = entry.map_err(|e| io_error_to_wasi(&e))?;
+        for entry in std::fs::read_dir(&path).map_err(|error| io_error_to_wasi(&error))? {
+            let entry = entry.map_err(|error| io_error_to_wasi(&error))?;
             let name = entry.file_name().to_string_lossy().into_owned();
-            let ft = entry.file_type().map_err(|e| io_error_to_wasi(&e))?;
+            let ft = entry
+                .file_type()
+                .map_err(|error| io_error_to_wasi(&error))?;
             let wtype = if ft.is_dir() {
                 WASI_FILETYPE_DIRECTORY
             } else if ft.is_symlink() {
@@ -1043,7 +1062,11 @@ pub(super) fn list_directory(
         };
         let mut guest_path = String::with_capacity(rel.as_os_str().len() + 1);
         guest_path.push('/');
-        for (component_index, component) in rel.iter().filter_map(|c| c.to_str()).enumerate() {
+        for (component_index, component) in rel
+            .iter()
+            .filter_map(|component| component.to_str())
+            .enumerate()
+        {
             if component_index > 0 {
                 guest_path.push('/');
             }
@@ -1051,9 +1074,13 @@ pub(super) fn list_directory(
         }
         let (mapping, tail) = mappings
             .resolve_entry(guest_path.as_bytes())
-            .map_err(|e| io_error_to_wasi(&e))?;
-        let dir = mapping.subtree(tail).map_err(|e| io_error_to_wasi(&e))?;
-        let entries = dir.list_entries().map_err(|e| io_error_to_wasi(&e))?;
+            .map_err(|error| io_error_to_wasi(&error))?;
+        let dir = mapping
+            .subtree(tail)
+            .map_err(|error| io_error_to_wasi(&error))?;
+        let entries = dir
+            .list_entries()
+            .map_err(|error| io_error_to_wasi(&error))?;
         let mut out: Vec<(String, u8)> = entries
             .into_iter()
             .map(|(name, is_dir)| {

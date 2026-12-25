@@ -33,8 +33,14 @@ pub(crate) fn validate_packed_integer(
             ([source, source, source], 1)
         } else if let OperationKind::PackedIntegerBinary { left, right, .. } = &operation.kind {
             ([left, right, right], 2)
-        } else if let OperationKind::PackedIntegerTernary { a, b, c, .. } = &operation.kind {
-            ([a, b, c], 3)
+        } else if let OperationKind::PackedIntegerTernary {
+            a: first_operand,
+            b: second_operand,
+            c: third_operand,
+            ..
+        } = &operation.kind
+        {
+            ([first_operand, second_operand, third_operand], 3)
         } else {
             unreachable!("dispatched packed integer operation")
         };
@@ -171,12 +177,18 @@ pub(crate) fn validate_packed_float(
                 ],
                 2,
             )
-        } else if let OperationKind::PackedFloatTernary { a, b, c, .. } = &operation.kind {
+        } else if let OperationKind::PackedFloatTernary {
+            a: first_operand,
+            b: second_operand,
+            c: third_operand,
+            ..
+        } = &operation.kind
+        {
             (
                 [
-                    (a, PackedFloatRole::FirstInput),
-                    (b, PackedFloatRole::SecondInput),
-                    (c, PackedFloatRole::ThirdInput),
+                    (first_operand, PackedFloatRole::FirstInput),
+                    (second_operand, PackedFloatRole::SecondInput),
+                    (third_operand, PackedFloatRole::ThirdInput),
                 ],
                 3,
             )

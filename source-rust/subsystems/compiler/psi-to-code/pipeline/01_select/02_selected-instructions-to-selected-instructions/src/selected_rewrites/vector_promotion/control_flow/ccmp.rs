@@ -72,12 +72,16 @@ const fn materialize_boolean_kind(cond: SelectI64Condition) -> Option<SelectedIn
 }
 
 fn inst_reads_nzcv(inst: &SelectedInstruction, nzcv_units: &[RegisterUnitId]) -> bool {
-    inst.implicit_uses.iter().any(|u| nzcv_units.contains(u))
+    inst.implicit_uses
+        .iter()
+        .any(|unit| nzcv_units.contains(unit))
 }
 
 fn inst_writes_nzcv(inst: &SelectedInstruction, nzcv_units: &[RegisterUnitId]) -> bool {
-    inst.implicit_defs.iter().any(|u| nzcv_units.contains(u))
-        || inst.clobbers.iter().any(|u| nzcv_units.contains(u))
+    inst.implicit_defs
+        .iter()
+        .any(|unit| nzcv_units.contains(unit))
+        || inst.clobbers.iter().any(|unit| nzcv_units.contains(unit))
 }
 
 const fn is_plain_compare(kind: SelectedInstructionKind) -> bool {
@@ -106,10 +110,9 @@ fn is_simple_inst(
 ) -> bool {
     (!has_mem_accesses || !mem_access_insts.contains(inst.id.0))
         && !inst.provenance.has_any_obligations()
-        && inst
-            .operands
-            .iter()
-            .all(|op| op.fixed_view.is_none() && op.tied_to.is_none() && !op.early_clobber)
+        && inst.operands.iter().all(|operand| {
+            operand.fixed_view.is_none() && operand.tied_to.is_none() && !operand.early_clobber
+        })
 }
 
 fn is_work_motion_barrier(inst: &SelectedInstruction) -> bool {
@@ -120,7 +123,10 @@ fn is_work_motion_barrier(inst: &SelectedInstruction) -> bool {
 
 fn row_effects_fit(row: &RegisterInstructionConstraint, existing: &SelectedInstruction) -> bool {
     row.implicit_defs == existing.implicit_defs
-        && row.clobbers.iter().all(|u| existing.clobbers.contains(u))
+        && row
+            .clobbers
+            .iter()
+            .all(|unit| existing.clobbers.contains(unit))
 }
 
 fn merged_provenance_valid(
@@ -140,9 +146,9 @@ fn terminator_allows_work_transfer(terminator: &SelectedTerminator) -> bool {
         terminator,
         SelectedTerminator::OperationInvokeNoNormal { .. }
             | SelectedTerminator::OperationTrap { .. }
-    ) && !terminator_successors(terminator).iter().any(|s| {
+    ) && !terminator_successors(terminator).iter().any(|successor| {
         matches!(
-            s.role,
+            successor.role,
             selected_instructions::SelectedSuccessorRole::OperationContinuation { .. }
         )
     }) && !is_work_motion_barrier(terminator_instruction(terminator))
@@ -167,8 +173,8 @@ fn ccmp_form_for(
                 && inst.operands[0].access == RegisterOperandAccess::Use =>
         {
             let imm5 = match immediate {
-                IntegerValue::Unsigned(v) if v <= 31 => Some(v as u8),
-                IntegerValue::Signed(v) if (0..=31).contains(&v) => Some(v as u8),
+                IntegerValue::Unsigned(value) if value <= 31 => Some(value as u8),
+                IntegerValue::Signed(value) if (0..=31).contains(&value) => Some(value as u8),
                 IntegerValue::Unsigned(_) | IntegerValue::Signed(_) => None,
             }?;
             Some((CcmpForm::Imm(imm5), cond))
@@ -232,12 +238,12 @@ fn rewrite_compare_to_ccmp(
 fn rewrite_select_to_materialize_boolean(
     inst: &mut SelectedInstruction,
     mat_kind: SelectedInstructionKind,
-    dst: VirtualRegisterId,
+    destination: VirtualRegisterId,
     mat_row: &RegisterInstructionConstraint,
 ) {
     inst.kind = mat_kind;
     inst.constraint = mat_row.key;
-    inst.operands = make_operands(mat_row, &[dst]).into();
+    inst.operands = make_operands(mat_row, &[destination]).into();
     inst.implicit_uses = (mat_row.implicit_uses.as_slice()).into();
     inst.implicit_defs = (mat_row.implicit_defs.as_slice()).into();
     inst.clobbers = (mat_row.clobbers.as_slice()).into();
@@ -270,14 +276,14 @@ fn nzcv_live_after(
 const fn combine_uniform_op(
     chain_len: usize,
     prev: Option<BoolCombineOp>,
-    op: BoolCombineOp,
+    combine_operation: BoolCombineOp,
 ) -> Option<BoolCombineOp> {
     if chain_len == 1 {
-        Some(op)
+        Some(combine_operation)
     } else if let Some(prev_op) = prev {
-        match (prev_op, op) {
+        match (prev_op, combine_operation) {
             (BoolCombineOp::Or, BoolCombineOp::Or) | (BoolCombineOp::And, BoolCombineOp::And) => {
-                Some(op)
+                Some(combine_operation)
             }
             (BoolCombineOp::Or, BoolCombineOp::And) | (BoolCombineOp::And, BoolCombineOp::Or) => {
                 None
@@ -292,25 +298,25 @@ fn count_vreg_uses_and_multi_def(function: &SelectedFunction) -> (Vec<usize>, Ve
     let max_id = function
         .virtual_registers
         .iter()
-        .map(|r| r.id.0 as usize)
+        .map(|register| register.id.0 as usize)
         .max()
         .unwrap_or(0);
     let mut uses = vec![0usize; max_id + 1];
     let mut def_counts = vec![0u8; max_id + 1];
     let mut block_entry_param_seen = StampSet::new();
-    let bump_def = |defs: &mut Vec<u8>, v: VirtualRegisterId| {
-        let idx = v.0 as usize;
-        if idx >= defs.len() {
-            defs.resize(idx + 1, 0);
+    let bump_def = |defs: &mut Vec<u8>, register: VirtualRegisterId| {
+        let register_index = register.0 as usize;
+        if register_index >= defs.len() {
+            defs.resize(register_index + 1, 0);
         }
-        defs[idx] = defs[idx].saturating_add(1);
+        defs[register_index] = defs[register_index].saturating_add(1);
     };
-    let mut bump_use = |v: VirtualRegisterId| {
-        let idx = v.0 as usize;
-        if idx >= uses.len() {
-            uses.resize(idx + 1, 0);
+    let mut bump_use = |register: VirtualRegisterId| {
+        let register_index = register.0 as usize;
+        if register_index >= uses.len() {
+            uses.resize(register_index + 1, 0);
         }
-        uses[idx] += 1;
+        uses[register_index] += 1;
     };
     for reg in &function.virtual_registers {
         if reg.origin.is_entry_defined()
@@ -336,27 +342,27 @@ fn count_vreg_uses_and_multi_def(function: &SelectedFunction) -> (Vec<usize>, Ve
     }
     for block in &function.blocks {
         for inst in &block.instructions {
-            for op in &inst.operands {
-                if !matches!(op.access, RegisterOperandAccess::Def) {
-                    bump_use(op.virtual_register);
+            for operand in &inst.operands {
+                if !matches!(operand.access, RegisterOperandAccess::Def) {
+                    bump_use(operand.virtual_register);
                 }
                 if matches!(
-                    op.access,
+                    operand.access,
                     RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                 ) {
-                    bump_def(&mut def_counts, op.virtual_register);
+                    bump_def(&mut def_counts, operand.virtual_register);
                 }
             }
         }
-        for op in &terminator_instruction(&block.terminator).operands {
-            if !matches!(op.access, RegisterOperandAccess::Def) {
-                bump_use(op.virtual_register);
+        for operand in &terminator_instruction(&block.terminator).operands {
+            if !matches!(operand.access, RegisterOperandAccess::Def) {
+                bump_use(operand.virtual_register);
             }
             if matches!(
-                op.access,
+                operand.access,
                 RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
             ) {
-                bump_def(&mut def_counts, op.virtual_register);
+                bump_def(&mut def_counts, operand.virtual_register);
             }
         }
         for succ in terminator_successors(&block.terminator) {
@@ -372,7 +378,7 @@ fn count_vreg_uses_and_multi_def(function: &SelectedFunction) -> (Vec<usize>, Ve
             });
         }
     }
-    let is_multi_def = def_counts.into_iter().map(|c| c > 1).collect();
+    let is_multi_def = def_counts.into_iter().map(|count| count > 1).collect();
     (uses, is_multi_def)
 }
 
@@ -403,8 +409,8 @@ fn vreg_use_count(uses: &[usize], vreg: VirtualRegisterId) -> usize {
     uses.get(vreg.0 as usize).copied().unwrap_or(usize::MAX)
 }
 
-fn dec_vreg_use(uses: &mut [usize], v: VirtualRegisterId) {
-    if let Some(slot) = uses.get_mut(v.0 as usize) {
+fn dec_vreg_use(uses: &mut [usize], register: VirtualRegisterId) {
+    if let Some(slot) = uses.get_mut(register.0 as usize) {
         *slot = slot.saturating_sub(1);
     }
 }
@@ -555,8 +561,8 @@ fn fold_one_select_in_block(
     let chain_metas = &mut scratch.chain_metas;
     let mut flag_track = FlagTrack::default();
 
-    for i in 0..block.instructions.len() {
-        let inst = &block.instructions[i];
+    for inst_index in 0..block.instructions.len() {
+        let inst = &block.instructions[inst_index];
 
         if let SelectedInstructionKind::SelectI64 {
             condition: sel_cond,
@@ -571,7 +577,7 @@ fn fold_one_select_in_block(
             && row_effects_fit(mat_row, inst)
             && is_simple_inst(inst, has_mem_accesses, mem_access_insts)
             && let Some(cmp2_idx) = flag_track.live_plain_compare
-            && !nzcv_live_after(block, i, nzcv_units, flags_live_on_entry)
+            && !nzcv_live_after(block, inst_index, nzcv_units, flags_live_on_entry)
         {
             let t_vreg = inst.operands[0].virtual_register;
             let f_vreg = inst.operands[1].virtual_register;
@@ -588,10 +594,10 @@ fn fold_one_select_in_block(
                 _ => None,
             };
 
-            if let Some((op, c2, inner_vreg, const_vreg)) = candidate
+            if let Some((combine_operation, c2, inner_vreg, const_vreg)) = candidate
                 && let Some(&chain1) = bool_chains.get(inner_vreg.0)
                 && chain1.mat_idx < cmp2_idx
-                && cmp2_idx < i
+                && cmp2_idx < inst_index
                 && vreg_use_count(use_counts, inner_vreg) == 1
                 && !is_multi_def_vreg(is_multi_def, inner_vreg)
                 && !origin_index.has_other(inst.id, dst_vreg)
@@ -615,21 +621,22 @@ fn fold_one_select_in_block(
                     .provenance
                     .work
                     .is_empty()
-                    || ((chain1.mat_idx + 1)..i)
-                        .all(|k| !is_work_motion_barrier(&block.instructions[k])))
+                    || ((chain1.mat_idx + 1)..inst_index).all(|between_index| {
+                        !is_work_motion_barrier(&block.instructions[between_index])
+                    }))
                 && merged_provenance_valid(
-                    &block.instructions[i].provenance,
+                    &block.instructions[inst_index].provenance,
                     &block.instructions[chain1.mat_idx].provenance,
                 )
             {
-                let gap_a_clean = ((chain1.last_idx + 1)..cmp2_idx).all(|k| {
-                    k == chain1.mat_idx
-                        || (!inst_reads_nzcv(&block.instructions[k], nzcv_units)
-                            && !inst_writes_nzcv(&block.instructions[k], nzcv_units))
+                let gap_a_clean = ((chain1.last_idx + 1)..cmp2_idx).all(|between_index| {
+                    between_index == chain1.mat_idx
+                        || (!inst_reads_nzcv(&block.instructions[between_index], nzcv_units)
+                            && !inst_writes_nzcv(&block.instructions[between_index], nzcv_units))
                 });
-                let gap_b_clean = ((cmp2_idx + 1)..i).all(|k| {
-                    !inst_reads_nzcv(&block.instructions[k], nzcv_units)
-                        && !inst_writes_nzcv(&block.instructions[k], nzcv_units)
+                let gap_b_clean = ((cmp2_idx + 1)..inst_index).all(|between_index| {
+                    !inst_reads_nzcv(&block.instructions[between_index], nzcv_units)
+                        && !inst_writes_nzcv(&block.instructions[between_index], nzcv_units)
                 });
 
                 if gap_a_clean && gap_b_clean {
@@ -646,7 +653,7 @@ fn fold_one_select_in_block(
                             &block.instructions[cmp2_idx],
                         )
                     {
-                        let (ccmp_cond, nzcv) = match op {
+                        let (ccmp_cond, nzcv) = match combine_operation {
                             BoolCombineOp::Or => {
                                 (chain1.meta.out_cond.invert(), eff_c2.aarch64_nzcv_true())
                             }
@@ -654,7 +661,7 @@ fn fold_one_select_in_block(
                                 (chain1.meta.out_cond, eff_c2.aarch64_nzcv_false())
                             }
                         };
-                        let sel_id = block.instructions[i].id;
+                        let sel_id = block.instructions[inst_index].id;
                         rewrite_compare_to_ccmp(
                             &mut block.instructions[cmp2_idx],
                             form,
@@ -664,14 +671,17 @@ fn fold_one_select_in_block(
                             ccmp_imm_row,
                         );
                         rewrite_select_to_materialize_boolean(
-                            &mut block.instructions[i],
+                            &mut block.instructions[inst_index],
                             mat_kind,
                             dst_vreg,
                             mat_row,
                         );
                         let mat_prov =
                             std::mem::take(&mut block.instructions[chain1.mat_idx].provenance);
-                        merge_provenance_data(&mut block.instructions[i].provenance, mat_prov);
+                        merge_provenance_data(
+                            &mut block.instructions[inst_index].provenance,
+                            mat_prov,
+                        );
                         block.instructions.remove(chain1.mat_idx);
 
                         dec_vreg_use(use_counts, inner_vreg);
@@ -684,7 +694,7 @@ fn fold_one_select_in_block(
                             uniform_op: combine_uniform_op(
                                 chain1.meta.chain_len,
                                 chain1.meta.uniform_op,
-                                op,
+                                combine_operation,
                             ),
                             chain_len: chain1.meta.chain_len + 1,
                         };
@@ -696,8 +706,8 @@ fn fold_one_select_in_block(
                     // head compare into `ccmp` (sound when `chain1` is length 1 or all
                     // existing `ccmp` steps in `chain1` use the same associative op).
                     let head_idx = chain1.first_idx;
-                    let uniform_ok =
-                        chain1.meta.chain_len == 1 || chain1.meta.uniform_op == Some(op);
+                    let uniform_ok = chain1.meta.chain_len == 1
+                        || chain1.meta.uniform_op == Some(combine_operation);
                     if uniform_ok
                         && let Some(mat_kind) = materialize_boolean_kind(chain1.meta.out_cond)
                         && is_simple_inst(
@@ -711,15 +721,16 @@ fn fold_one_select_in_block(
                         && block.instructions[cmp2_idx]
                             .implicit_defs
                             .iter()
-                            .all(|u| nzcv_units.contains(u))
+                            .all(|unit| nzcv_units.contains(unit))
                         && block.instructions[cmp2_idx]
                             .clobbers
                             .iter()
-                            .all(|u| nzcv_units.contains(u))
+                            .all(|unit| nzcv_units.contains(unit))
                         && block.instructions[cmp2_idx].provenance.edges.is_empty()
                         && (block.instructions[cmp2_idx].provenance.work.is_empty()
-                            || (head_idx..cmp2_idx)
-                                .all(|k| !is_work_motion_barrier(&block.instructions[k])))
+                            || (head_idx..cmp2_idx).all(|between_index| {
+                                !is_work_motion_barrier(&block.instructions[between_index])
+                            }))
                         && let Some((head_form, _)) = ccmp_form_for(
                             &block.instructions[head_idx],
                             chain1.meta.head_cond,
@@ -735,21 +746,30 @@ fn fold_one_select_in_block(
                     {
                         let cmp2_inputs_safe =
                             block.instructions[cmp2_idx].operands.iter().all(|use_op| {
-                                (head_idx..cmp2_idx).all(|k| {
-                                    block.instructions[k].operands.iter().all(|op_k| {
-                                        !op_k.access.writes()
-                                            || op_k.virtual_register != use_op.virtual_register
-                                    })
+                                (head_idx..cmp2_idx).all(|between_index| {
+                                    block.instructions[between_index]
+                                        .operands
+                                        .iter()
+                                        .all(|op_k| {
+                                            !op_k.access.writes()
+                                                || op_k.virtual_register != use_op.virtual_register
+                                        })
                                 })
                             });
-                        let span_flags_clean = ((head_idx + 1)..cmp2_idx).all(|k| {
-                            k == chain1.mat_idx
-                                || (k <= chain1.last_idx && is_ccmp(block.instructions[k].kind))
-                                || (!inst_reads_nzcv(&block.instructions[k], nzcv_units)
-                                    && !inst_writes_nzcv(&block.instructions[k], nzcv_units))
+                        let span_flags_clean = ((head_idx + 1)..cmp2_idx).all(|between_index| {
+                            between_index == chain1.mat_idx
+                                || (between_index <= chain1.last_idx
+                                    && is_ccmp(block.instructions[between_index].kind))
+                                || (!inst_reads_nzcv(
+                                    &block.instructions[between_index],
+                                    nzcv_units,
+                                ) && !inst_writes_nzcv(
+                                    &block.instructions[between_index],
+                                    nzcv_units,
+                                ))
                         });
                         if cmp2_inputs_safe && span_flags_clean {
-                            let (ccmp_cond, nzcv) = match op {
+                            let (ccmp_cond, nzcv) = match combine_operation {
                                 BoolCombineOp::Or => {
                                     (c2.invert(), chain1.meta.head_cond.aarch64_nzcv_true())
                                 }
@@ -757,7 +777,7 @@ fn fold_one_select_in_block(
                                     (c2, chain1.meta.head_cond.aarch64_nzcv_false())
                                 }
                             };
-                            let sel_id = block.instructions[i].id;
+                            let sel_id = block.instructions[inst_index].id;
                             let cmp2_inst = block.instructions.remove(cmp2_idx);
                             block.instructions.insert(head_idx, cmp2_inst);
                             // `head_idx..cmp2_idx` shifted right by 1; `i` is unchanged.
@@ -770,7 +790,7 @@ fn fold_one_select_in_block(
                                 ccmp_imm_row,
                             );
                             rewrite_select_to_materialize_boolean(
-                                &mut block.instructions[i],
+                                &mut block.instructions[inst_index],
                                 mat_kind,
                                 dst_vreg,
                                 mat_row,
@@ -778,7 +798,10 @@ fn fold_one_select_in_block(
                             let mat_prov = std::mem::take(
                                 &mut block.instructions[chain1.mat_idx + 1].provenance,
                             );
-                            merge_provenance_data(&mut block.instructions[i].provenance, mat_prov);
+                            merge_provenance_data(
+                                &mut block.instructions[inst_index].provenance,
+                                mat_prov,
+                            );
                             block.instructions.remove(chain1.mat_idx + 1);
 
                             dec_vreg_use(use_counts, inner_vreg);
@@ -788,7 +811,7 @@ fn fold_one_select_in_block(
                             let new_meta = ChainMeta {
                                 head_cond: c2,
                                 out_cond: chain1.meta.out_cond,
-                                uniform_op: Some(op),
+                                uniform_op: Some(combine_operation),
                                 chain_len: chain1.meta.chain_len + 1,
                             };
                             chain_metas.insert(sel_id.0, new_meta);
@@ -800,17 +823,17 @@ fn fold_one_select_in_block(
         }
 
         // Advance per-instruction state.
-        let inst = &block.instructions[i];
+        let inst = &block.instructions[inst_index];
         if inst_writes_nzcv(inst, nzcv_units) {
             if is_plain_compare(inst.kind) {
                 flag_track = FlagTrack {
-                    first_index: i,
-                    last_index: i,
+                    first_index: inst_index,
+                    last_index: inst_index,
                     chain_len: 1,
-                    live_plain_compare: Some(i),
+                    live_plain_compare: Some(inst_index),
                 };
             } else if is_ccmp(inst.kind) && flag_track.chain_len > 0 {
-                flag_track.last_index = i;
+                flag_track.last_index = inst_index;
                 flag_track.chain_len += 1;
                 flag_track.live_plain_compare = None;
             } else {
@@ -818,10 +841,10 @@ fn fold_one_select_in_block(
             }
         }
 
-        for op in &inst.operands {
-            if op.access.writes() {
-                const_01.remove(op.virtual_register.0);
-                bool_chains.remove(op.virtual_register.0);
+        for operand in &inst.operands {
+            if operand.access.writes() {
+                const_01.remove(operand.virtual_register.0);
+                bool_chains.remove(operand.virtual_register.0);
             }
         }
 
@@ -852,7 +875,7 @@ fn fold_one_select_in_block(
                         let meta = chain_metas
                             .get(inst.id.0)
                             .copied()
-                            .filter(|m| m.chain_len == flag_track.chain_len)
+                            .filter(|match_info| match_info.chain_len == flag_track.chain_len)
                             .or_else(|| {
                                 (flag_track.chain_len == 1).then_some(ChainMeta {
                                     head_cond: cond,
@@ -866,7 +889,7 @@ fn fold_one_select_in_block(
                             bool_chains.insert(
                                 vreg.0,
                                 ActiveBoolChain {
-                                    mat_idx: i,
+                                    mat_idx: inst_index,
                                     first_idx: flag_track.first_index,
                                     last_idx: flag_track.last_index,
                                     meta,
@@ -897,8 +920,8 @@ fn cleanup_dead_materialize_i64(
     delete.resize(len, false);
     let mut removed_any = false;
 
-    for i in (0..len).rev() {
-        let inst = &block.instructions[i];
+    for inst_index in (0..len).rev() {
+        let inst = &block.instructions[inst_index];
         if !matches!(inst.kind, SelectedInstructionKind::MaterializeI64 { .. })
             || !is_simple_inst(inst, has_mem_accesses, mem_access_insts)
             || !inst.implicit_uses.is_empty()
@@ -917,7 +940,7 @@ fn cleanup_dead_materialize_i64(
         {
             continue;
         }
-        let later_host = ((i + 1)..len).find(|&k| !delete[k]);
+        let later_host = ((inst_index + 1)..len).find(|&later_index| !delete[later_index]);
         let has_work = !inst.provenance.work.is_empty();
         if let Some(host_idx) = later_host {
             if has_work
@@ -938,7 +961,7 @@ fn cleanup_dead_materialize_i64(
         {
             continue;
         }
-        let dead_prov = std::mem::take(&mut block.instructions[i].provenance);
+        let dead_prov = std::mem::take(&mut block.instructions[inst_index].provenance);
         if let Some(host_idx) = later_host {
             merge_provenance_data(&mut block.instructions[host_idx].provenance, dead_prov);
         } else {
@@ -947,15 +970,15 @@ fn cleanup_dead_materialize_i64(
                     .provenance;
             merge_provenance_data(term_prov, dead_prov);
         }
-        delete[i] = true;
+        delete[inst_index] = true;
         removed_any = true;
     }
 
     if removed_any {
-        let mut idx = 0usize;
+        let mut inst_index = 0usize;
         block.instructions.retain(|_| {
-            let keep = !delete[idx];
-            idx += 1;
+            let keep = !delete[inst_index];
+            inst_index += 1;
             keep
         });
     }

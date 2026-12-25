@@ -63,20 +63,27 @@ pub enum Binary {
 impl PartialEq for Expr {
     fn eq(&self, other: &Self) -> bool {
         match (self.word(), other.word()) {
-            (Word::RootBoundary { kind: a, .. }, Word::RootBoundary { kind: b, .. }) => a == b,
+            (
+                Word::RootBoundary {
+                    kind: left_kind, ..
+                },
+                Word::RootBoundary {
+                    kind: right_kind, ..
+                },
+            ) => left_kind == right_kind,
             (
                 Word::Load {
-                    address: a,
-                    bytes: aw,
+                    address: left_address,
+                    bytes: left_bytes,
                     ..
                 },
                 Word::Load {
-                    address: b,
-                    bytes: bw,
+                    address: right_address,
+                    bytes: right_bytes,
                     ..
                 },
-            ) => a == b && aw == bw,
-            (a, b) => a == b,
+            ) => left_address == right_address && left_bytes == right_bytes,
+            (left_word, right_word) => left_word == right_word,
         }
     }
 }
@@ -90,12 +97,12 @@ impl Expr {
     }
     fn shifted(input: Self, direction: selected_instructions::ShiftDirection, shift: u8) -> Self {
         use selected_instructions::ShiftDirection;
-        let op = match direction {
+        let binary_op = match direction {
             ShiftDirection::Left => Binary::Left,
             ShiftDirection::RightUnsigned => Binary::Right,
             ShiftDirection::RightSigned => Binary::RightSigned,
         };
-        Self::binary(op, input, Self::constant(u64::from(shift)))
+        Self::binary(binary_op, input, Self::constant(u64::from(shift)))
     }
     fn low_word(self) -> Self {
         Self::binary(Binary::And, self, Self::constant(u64::from(u32::MAX)))
@@ -120,20 +127,24 @@ impl Expr {
         Self::new(Word::Constant(value))
     }
     pub fn binary(kind: Binary, left: Self, right: Self) -> Self {
-        if let (Word::Constant(a), Word::Constant(b)) = (left.word(), right.word()) {
+        if let (Word::Constant(left_value), Word::Constant(right_value)) =
+            (left.word(), right.word())
+        {
             let value = match kind {
-                Binary::Add => a.wrapping_add(*b),
-                Binary::Subtract => a.wrapping_sub(*b),
-                Binary::Multiply => a.wrapping_mul(*b),
-                Binary::And => a & b,
-                Binary::Or => a | b,
-                Binary::Xor => a ^ b,
-                Binary::Left => a.wrapping_shl(*b as u32),
-                Binary::Right => a.wrapping_shr(*b as u32),
-                Binary::RightSigned => (*a as i64).wrapping_shr(*b as u32) as u64,
-                Binary::Equal => u64::from(a == b),
-                Binary::Less => u64::from(a < b),
-                Binary::AtMost => u64::from(a <= b),
+                Binary::Add => left_value.wrapping_add(*right_value),
+                Binary::Subtract => left_value.wrapping_sub(*right_value),
+                Binary::Multiply => left_value.wrapping_mul(*right_value),
+                Binary::And => left_value & right_value,
+                Binary::Or => left_value | right_value,
+                Binary::Xor => left_value ^ right_value,
+                Binary::Left => left_value.wrapping_shl(*right_value as u32),
+                Binary::Right => left_value.wrapping_shr(*right_value as u32),
+                Binary::RightSigned => {
+                    (*left_value as i64).wrapping_shr(*right_value as u32) as u64
+                }
+                Binary::Equal => u64::from(left_value == right_value),
+                Binary::Less => u64::from(left_value < right_value),
+                Binary::AtMost => u64::from(left_value <= right_value),
             };
             return Self::constant(value);
         }
@@ -471,12 +482,12 @@ impl<'a> Expressions<'a> {
                 Expr::binary(Binary::Multiply, self.input(row, 0)?, self.input(row, 1)?),
             ),
             Kind::ShiftedAluI32 {
-                op,
+                op: alu_op,
                 shift_kind,
                 shift,
             }
             | Kind::ShiftedAluI64 {
-                op,
+                op: alu_op,
                 shift_kind,
                 shift,
             } if *shift
@@ -487,7 +498,7 @@ impl<'a> Expressions<'a> {
                 }) =>
             {
                 let narrow = matches!(row.kind, Kind::ShiftedAluI32 { .. });
-                let alu = match op {
+                let alu = match alu_op {
                     selected_instructions::ShiftedAluOp::Add => Binary::Add,
                     selected_instructions::ShiftedAluOp::Subtract => Binary::Subtract,
                     selected_instructions::ShiftedAluOp::BitwiseAnd => Binary::And,

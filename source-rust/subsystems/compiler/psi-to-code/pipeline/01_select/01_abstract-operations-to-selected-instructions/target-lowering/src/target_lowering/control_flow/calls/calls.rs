@@ -384,7 +384,7 @@ fn lower_call_inner<'a>(
         CallContract::Ordinary => ordinary_contract(
             &call,
             declaration,
-            callee_function.and_then(|f| scalar_abis.get(&f.machine)),
+            callee_function.and_then(|callee| scalar_abis.get(&callee.machine)),
             function,
             target,
             types,
@@ -439,7 +439,9 @@ fn lower_call_inner<'a>(
                 let opened = if call.opened_arguments.is_empty() {
                     None
                 } else {
-                    call.opened_arguments.iter().find(|(i, _)| *i == position)
+                    call.opened_arguments
+                        .iter()
+                        .find(|(arg_index, _)| *arg_index == position)
                 };
                 let opened_referent = opened
                     .filter(|_| {

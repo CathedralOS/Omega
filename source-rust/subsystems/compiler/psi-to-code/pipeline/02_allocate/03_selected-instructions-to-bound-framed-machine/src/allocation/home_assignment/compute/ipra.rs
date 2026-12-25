@@ -132,14 +132,14 @@ impl CallGraphOrder {
                     has_any_call[caller_index] = true;
                     let callee_index = target.machine().and_then(|callee_machine| {
                         if functions_sorted {
-                            let mut lo = 0usize;
-                            let mut hi = plan.functions.len();
-                            while lo < hi {
-                                let mid = lo + (hi - lo) / 2;
+                            let mut low = 0usize;
+                            let mut high = plan.functions.len();
+                            while low < high {
+                                let mid = low + (high - low) / 2;
                                 match plan.functions[mid].machine.cmp(&callee_machine) {
                                     std::cmp::Ordering::Equal => return Some(mid),
-                                    std::cmp::Ordering::Less => lo = mid + 1,
-                                    std::cmp::Ordering::Greater => hi = mid,
+                                    std::cmp::Ordering::Less => low = mid + 1,
+                                    std::cmp::Ordering::Greater => high = mid,
                                 }
                             }
                             None
@@ -147,7 +147,7 @@ impl CallGraphOrder {
                             machine_to_index
                                 .binary_search_by_key(&callee_machine, |&(machine, _)| machine)
                                 .ok()
-                                .map(|pos| machine_to_index[pos].1)
+                                .map(|position| machine_to_index[position].1)
                         }
                     });
                     if let Some(callee_index) = callee_index {
@@ -380,7 +380,7 @@ impl IpraContext {
         let max_class_id = model
             .classes
             .iter()
-            .map(|c| usize::from(c.id.0))
+            .map(|class| usize::from(class.id.0))
             .max()
             .unwrap_or(0);
         const NO_CLASS: u32 = u32::MAX;
@@ -694,12 +694,12 @@ impl IpraClobberTable {
     }
 
     fn remove(&mut self, machine: MachineId) {
-        if let Some(pos) = self
+        if let Some(entry_position) = self
             .clobbers
             .iter()
             .position(|(entry_machine, _)| *entry_machine == machine)
         {
-            self.clobbers.swap_remove(pos);
+            self.clobbers.swap_remove(entry_position);
             if !self.buckets.is_empty() {
                 if self.clobbers.len() <= 8 {
                     self.buckets.clear();
@@ -717,21 +717,21 @@ impl IpraClobberTable {
         func: &SelectedFunction,
         homes: &FunctionRegisterHomes,
         physical: &ValidatedPhysicalRegisterModel,
-        ctx: &IpraContext,
+        context: &IpraContext,
         private_windows_x64: bool,
     ) {
         let model = physical.model();
         let max_reg_id = func
             .virtual_registers
             .iter()
-            .map(|r| r.id.0 as usize)
+            .map(|register| register.id.0 as usize)
             .max()
             .unwrap_or(0);
         let mut home_of = vec![None::<RegisterViewId>; max_reg_id + 1];
         for assignment in &homes.assignments {
-            let idx = assignment.virtual_register.0 as usize;
-            if idx < home_of.len() {
-                home_of[idx] = Some(assignment.view);
+            let register_index = assignment.virtual_register.0 as usize;
+            if register_index < home_of.len() {
+                home_of[register_index] = Some(assignment.view);
             }
         }
 
@@ -780,7 +780,7 @@ impl IpraClobberTable {
                     clobbered.extend_slice(callee_clobbers);
                     extended_argument_writes(&mut clobbered, inst, physical);
                     for &unit in &inst.clobbers {
-                        if !ctx.is_allocatable_unit(unit) {
+                        if !context.is_allocatable_unit(unit) {
                             clobbered.insert(unit);
                         }
                     }
@@ -791,7 +791,7 @@ impl IpraClobberTable {
         }
 
         // 4. Target frame-protocol / veneer scratch registers (AArch64 x16/x17).
-        clobbered.union_with(&ctx.frame_scratch_units);
+        clobbered.union_with(&context.frame_scratch_units);
 
         // 5. Subtract ABI callee-saved units: any callee-saved unit written by
         //    `func` is saved in its prologue and restored in its epilogue.
@@ -807,7 +807,7 @@ impl IpraClobberTable {
             preserved.extend_slice(units);
             clobbered.subtract(&preserved);
         } else {
-            clobbered.subtract(&ctx.callee_saved);
+            clobbered.subtract(&context.callee_saved);
         }
 
         self.insert(func.machine, clobbered.to_sorted_vec());
@@ -851,7 +851,7 @@ pub(crate) fn refine_caller_legality<'a>(
     legality: &'a FunctionAllocationLegality,
     ranges: &FunctionLiveRanges,
     physical: &ValidatedPhysicalRegisterModel,
-    ctx: &IpraContext,
+    context: &IpraContext,
     ipra: &IpraClobberTable,
 ) -> Cow<'a, FunctionAllocationLegality> {
     if ipra.is_empty() || legality.virtual_registers.len() != ranges.virtual_registers.len() {
@@ -869,8 +869,10 @@ pub(crate) fn refine_caller_legality<'a>(
         }
         let expected_len = (sb.instructions.len() as u32)
             .checked_add(1)
-            .and_then(|n| n.checked_mul(2));
-        if expected_len.and_then(|n| domain.start.0.checked_add(n)) != Some(domain.end.0) {
+            .and_then(|count| count.checked_mul(2));
+        if expected_len.and_then(|span_len| domain.start.0.checked_add(span_len))
+            != Some(domain.end.0)
+        {
             continue;
         }
         let term = terminator_instruction(&sb.terminator);
@@ -892,7 +894,7 @@ pub(crate) fn refine_caller_legality<'a>(
             extended_argument_writes(&mut effective, inst, physical);
             effective.extend_slice(&inst.implicit_defs);
             for &unit in &inst.clobbers {
-                if !ctx.is_allocatable_unit(unit) {
+                if !context.is_allocatable_unit(unit) {
                     effective.insert(unit);
                 }
             }
@@ -971,7 +973,7 @@ pub(crate) fn refine_caller_legality<'a>(
     }
 
     // 4. Deduplicate refined candidate slices per `(class_id, site_idx, is_write)`.
-    let class_count = ctx.class_count();
+    let class_count = context.class_count();
     let site_count = narrowed_sites.len();
     let mut site_candidates: Vec<Option<Arc<[RegisterViewId]>>> =
         vec![None; class_count * site_count * 2];
@@ -986,16 +988,19 @@ pub(crate) fn refine_caller_legality<'a>(
         .zip(&ranges.virtual_registers)
     {
         let v_spans = legality.spans(v_legality);
-        let first_hit = v_spans.iter().enumerate().find_map(|(pos, span)| {
-            (span.end.0 == span.start.0 + 1)
-                .then(|| {
-                    narrowed_sites
-                        .binary_search_by_key(&(span.block, span.start), |&(site, _)| site)
-                        .ok()
-                        .map(|site_idx| (pos, site_idx))
-                })
-                .flatten()
-        });
+        let first_hit = v_spans
+            .iter()
+            .enumerate()
+            .find_map(|(span_position, span)| {
+                (span.end.0 == span.start.0 + 1)
+                    .then(|| {
+                        narrowed_sites
+                            .binary_search_by_key(&(span.block, span.start), |&(site, _)| site)
+                            .ok()
+                            .map(|site_idx| (span_position, site_idx))
+                    })
+                    .flatten()
+            });
         let span_start = refined_spans.len();
         let Some((first_pos, first_site_idx)) = first_hit else {
             for span in v_spans {
@@ -1092,7 +1097,7 @@ pub(crate) fn refine_caller_legality<'a>(
                     .any(|occ| occ.point == span.start && occ.access != RegisterOperandAccess::Use);
                 let table_slot = (class_idx * site_count + site_idx) * 2 + usize::from(is_write);
                 let refined_cands = site_candidates[table_slot].get_or_insert_with(|| {
-                    let base = ctx.available_for_class(class_idx);
+                    let base = context.available_for_class(class_idx);
                     let filtered: Vec<RegisterViewId> = base
                         .iter()
                         .filter(|view_units| {
@@ -1396,7 +1401,7 @@ mod tests {
             },
             &[v0.id],
         );
-        let ret = make_inst(
+        let return_inst = make_inst(
             1,
             env,
             keys.return_unit,
@@ -1408,7 +1413,7 @@ mod tests {
             vec![v0],
             vec![inst0],
             SelectedTerminator::Return {
-                instruction: ret,
+                instruction: return_inst,
                 psi_return_edge: EdgeId::new(1).unwrap(),
             },
         )
@@ -1454,7 +1459,7 @@ mod tests {
             SelectedInstructionKind::WrappingAddI64,
             &[v2.id, v0.id, v1.id],
         );
-        let ret = make_inst(
+        let return_inst = make_inst(
             4,
             env,
             keys.return_unit,
@@ -1466,7 +1471,7 @@ mod tests {
             vec![v0, v1, v2],
             vec![inst0, call, inst2, inst3],
             SelectedTerminator::Return {
-                instruction: ret,
+                instruction: return_inst,
                 psi_return_edge: EdgeId::new(1).unwrap(),
             },
         )
@@ -1484,28 +1489,28 @@ mod tests {
             .copied()
             .collect();
         let view = &env.physical().model().views[usize::from(view_id.0)];
-        view.units.iter().all(|u| callee_saved.contains(u))
+        view.units.iter().all(|unit| callee_saved.contains(unit))
     }
 
     #[test]
     fn preserve_arg_regs_skips_non_leaf_and_high_pressure_callees() {
         let target = NativeTarget::macos_arm64();
         let env = baseline_target_register_environment(target).unwrap();
-        let id = |i| MachineId::new(i).unwrap();
-        let caller = |i, target| {
+        let id = |raw_id| MachineId::new(raw_id).unwrap();
+        let caller = |raw_id, target| {
             make_caller_fn(
-                id(i),
+                id(raw_id),
                 &env,
                 SelectedInstructionKind::CallUnit { target },
                 env.selected_keys().call_unit[0],
             )
         };
-        let direct = |i| SelectedCallTarget::Machine(id(i));
+        let direct = |raw_id| SelectedCallTarget::Machine(id(raw_id));
         for count in [16, 17] {
             let mut leaf = make_leaf_fn(id(3), &env);
             let regs = &mut Arc::make_mut(&mut leaf.contracts).virtual_registers;
             let class = regs[0].class;
-            regs.extend((1..count).map(|i| make_vreg(i, class, i)));
+            regs.extend((1..count).map(|reg_index| make_vreg(reg_index, class, reg_index)));
             let program = make_program(
                 target,
                 vec![caller(1, direct(2)), caller(2, direct(3)), leaf],
@@ -1727,7 +1732,7 @@ mod tests {
             let baseline_v_live = baseline_homes.plan().functions[0]
                 .assignments
                 .iter()
-                .find(|a| a.virtual_register == VirtualRegisterId(0))
+                .find(|assignment| assignment.virtual_register == VirtualRegisterId(0))
                 .unwrap()
                 .view;
             assert!(
@@ -1743,7 +1748,7 @@ mod tests {
             let v_live_view = caller_homes
                 .assignments
                 .iter()
-                .find(|a| a.virtual_register == VirtualRegisterId(0))
+                .find(|assignment| assignment.virtual_register == VirtualRegisterId(0))
                 .unwrap()
                 .view;
             let leaf_written_view = leaf_homes.assignments[0].view;
@@ -1759,7 +1764,7 @@ mod tests {
             let leaf_units =
                 &env.physical().model().views[usize::from(leaf_written_view.0)].write_units;
             assert!(
-                live_units.iter().all(|u| !leaf_units.contains(u)),
+                live_units.iter().all(|unit| !leaf_units.contains(unit)),
                 "{target:?}: v_live register must not alias leaf's written register"
             );
         }
@@ -1829,7 +1834,7 @@ mod tests {
             let v_live_rec = rec_homes.plan().functions[0]
                 .assignments
                 .iter()
-                .find(|a| a.virtual_register == VirtualRegisterId(0))
+                .find(|assignment| assignment.virtual_register == VirtualRegisterId(0))
                 .unwrap()
                 .view;
             assert!(
@@ -1858,7 +1863,7 @@ mod tests {
             let v_live_indirect = indirect_homes.plan().functions[0]
                 .assignments
                 .iter()
-                .find(|a| a.virtual_register == VirtualRegisterId(0))
+                .find(|assignment| assignment.virtual_register == VirtualRegisterId(0))
                 .unwrap()
                 .view;
             assert!(
@@ -1886,7 +1891,7 @@ mod tests {
             let v_live_foreign = foreign_homes.plan().functions[0]
                 .assignments
                 .iter()
-                .find(|a| a.virtual_register == VirtualRegisterId(0))
+                .find(|assignment| assignment.virtual_register == VirtualRegisterId(0))
                 .unwrap()
                 .view;
             assert!(
@@ -2037,13 +2042,13 @@ mod tests {
             AllocatorAvailabilityPolicy::AllEnvironmentAllocatableViewsV1,
         )
         .unwrap();
-        let ctx = IpraContext::with_availability(&env, &availability).unwrap();
+        let context = IpraContext::with_availability(&env, &availability).unwrap();
         let mut table = IpraClobberTable::default();
         table.record_function(
             &leaf,
             &homes.plan().functions[0],
             env.physical(),
-            &ctx,
+            &context,
             false,
         );
         let clobbers = table.get(leaf_id).unwrap();
@@ -2053,7 +2058,7 @@ mod tests {
                 .model()
                 .views
                 .iter()
-                .find(|v| &*v.name == scratch_name)
+                .find(|view| &*view.name == scratch_name)
                 .unwrap();
             for unit in &view.units {
                 assert!(
@@ -2225,7 +2230,7 @@ mod tests {
                 let view = callee_homes
                     .assignments
                     .iter()
-                    .find(|a| a.virtual_register == scratch_id)
+                    .find(|assignment| assignment.virtual_register == scratch_id)
                     .unwrap()
                     .view;
                 let name = &env.physical().model().views[usize::from(view.0)].name;
@@ -2240,13 +2245,13 @@ mod tests {
             let a0_view = caller_homes
                 .assignments
                 .iter()
-                .find(|a| a.virtual_register == VirtualRegisterId(0))
+                .find(|assignment| assignment.virtual_register == VirtualRegisterId(0))
                 .unwrap()
                 .view;
             let a1_view = caller_homes
                 .assignments
                 .iter()
-                .find(|a| a.virtual_register == VirtualRegisterId(1))
+                .find(|assignment| assignment.virtual_register == VirtualRegisterId(1))
                 .unwrap()
                 .view;
             assert_eq!(
@@ -2371,7 +2376,7 @@ mod tests {
             let a1_view = homes.plan().functions[0]
                 .assignments
                 .iter()
-                .find(|a| a.virtual_register == VirtualRegisterId(1))
+                .find(|assignment| assignment.virtual_register == VirtualRegisterId(1))
                 .unwrap()
                 .view;
             assert_ne!(
@@ -2392,14 +2397,14 @@ mod tests {
         let leaf = make_leaf_fn(callee_id, &env);
         let program = make_program(NativeTarget::macos_arm64(), vec![leaf.clone()]);
         let (availability, _, _) = allocation_inputs(&env, &program);
-        let ctx = IpraContext::with_availability(&env, &availability).unwrap();
+        let context = IpraContext::with_availability(&env, &availability).unwrap();
 
         let mut table = IpraClobberTable::default();
         let empty_homes = FunctionRegisterHomes {
             machine: callee_id,
             assignments: Vec::new(),
         };
-        table.record_function(&leaf, &empty_homes, env.physical(), &ctx, false);
+        table.record_function(&leaf, &empty_homes, env.physical(), &context, false);
         assert!(
             table.get(callee_id).is_none(),
             "incomplete homes missing a Def operand must fail closed instead of recording an empty clobber set"
@@ -2421,7 +2426,7 @@ mod tests {
         let leaf = make_leaf_fn(callee_id, &env);
         let program = make_program(NativeTarget::macos_arm64(), vec![caller.clone(), leaf]);
         let (availability, legality, ranges) = allocation_inputs(&env, &program);
-        let ctx = IpraContext::with_availability(&env, &availability).unwrap();
+        let context = IpraContext::with_availability(&env, &availability).unwrap();
 
         // Callee claims to clobber a callee-saved register (`x19`) that is NOT
         // in the call instruction's architectural clobber actions.
@@ -2434,7 +2439,7 @@ mod tests {
             &legality.plan().functions[0],
             &ranges.plan().functions[0],
             env.physical(),
-            &ctx,
+            &context,
             &table,
         );
         // Live-across-call vreg 0 must NOT retain `x19` at the call's after_point.
@@ -2443,7 +2448,7 @@ mod tests {
         let span = refined
             .spans(&refined.virtual_registers[0])
             .iter()
-            .find(|s| s.start <= call_after_point && call_after_point < s.end)
+            .find(|span| span.start <= call_after_point && call_after_point < span.end)
             .expect("vreg 0 span at call after_point");
         assert!(
             !refined.span_candidates(span).contains(&x19.id),
@@ -2464,13 +2469,13 @@ mod tests {
             &legality.plan().functions[0],
             &ranges.plan().functions[0],
             env.physical(),
-            &ctx,
+            &context,
             &table,
         );
         let empty_span = refined_empty
             .spans(&refined_empty.virtual_registers[0])
             .iter()
-            .find(|s| s.start <= call_after_point && call_after_point < s.end)
+            .find(|span| span.start <= call_after_point && call_after_point < span.end)
             .expect("vreg 0 span at call after_point");
         assert!(
             refined_empty.span_candidates(empty_span).is_empty(),

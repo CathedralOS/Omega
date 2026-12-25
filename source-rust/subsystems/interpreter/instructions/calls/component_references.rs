@@ -167,7 +167,7 @@ impl TerminalExecution<'_> {
                 let index = entry
                     .structural_parameters
                     .iter()
-                    .position(|p| p.place == parameter.place)
+                    .position(|candidate| candidate.place == parameter.place)
                     .ok_or(malformed())?;
                 let input = child_inputs.get(index).ok_or(malformed())?;
                 let argument = arguments.get(index).ok_or(malformed())?;

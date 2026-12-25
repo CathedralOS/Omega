@@ -330,18 +330,20 @@ fn format_windows_cmdline<S: AsRef<str>>(guest_arguments: &[S]) -> String {
     for arg in guest_arguments {
         let arg = arg.as_ref();
         line.push(' ');
-        let needs_quotes =
-            arg.is_empty() || arg.bytes().any(|b| b == b' ' || b == b'\t' || b == b'"');
+        let needs_quotes = arg.is_empty()
+            || arg
+                .bytes()
+                .any(|byte| byte == b' ' || byte == b'\t' || byte == b'"');
         if !needs_quotes {
             line.push_str(arg);
             continue;
         }
         line.push('"');
         let mut backslashes = 0usize;
-        for ch in arg.chars() {
-            if ch == '\\' {
+        for character in arg.chars() {
+            if character == '\\' {
                 backslashes += 1;
-            } else if ch == '"' {
+            } else if character == '"' {
                 for _ in 0..(backslashes * 2 + 1) {
                     line.push('\\');
                 }
@@ -352,7 +354,7 @@ fn format_windows_cmdline<S: AsRef<str>>(guest_arguments: &[S]) -> String {
                     line.push('\\');
                 }
                 backslashes = 0;
-                line.push(ch);
+                line.push(character);
             }
         }
         for _ in 0..(backslashes * 2) {
@@ -683,7 +685,7 @@ const MODELED_MACOS_PID: i32 = 1000;
 const MODELED_POSIX_ARGV0: &str = "omega-program";
 
 fn extract_nul_terminated_bytes(bytes: &[u8]) -> Option<&[u8]> {
-    let nul_pos = bytes.iter().position(|&b| b == 0)?;
+    let nul_pos = bytes.iter().position(|&byte| byte == 0)?;
     Some(&bytes[..nul_pos])
 }
 

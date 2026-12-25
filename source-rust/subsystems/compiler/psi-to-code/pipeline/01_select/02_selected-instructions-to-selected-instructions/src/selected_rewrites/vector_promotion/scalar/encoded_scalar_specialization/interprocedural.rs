@@ -9,14 +9,14 @@ pub(super) fn resolve_qword(
     param_mutated_at_8: &FunctionSetBuckets<ParamPtrNode>,
     lattices: &InterproceduralCodecLattices,
     f_idx: usize,
-    src: QwordSource,
+    source: QwordSource,
     depth: u8,
 ) -> ConstLattice {
-    let mut cur = src;
+    let mut current = source;
     let mut remaining = depth;
     loop {
-        match cur {
-            QwordSource::Const(c) => return ConstLattice::Const(c),
+        match current {
+            QwordSource::Const(constant) => return ConstLattice::Const(constant),
             QwordSource::EntryDirect(view) => {
                 return if lattices.failed_closed || externally_callable[f_idx] {
                     ConstLattice::Top
@@ -54,24 +54,25 @@ pub(super) fn resolve_qword(
                     lattices.incoming_deref8.get(f_idx, param_idx)
                 };
             }
-            QwordSource::LocalSlot(slot, off) => {
+            QwordSource::LocalSlot(slot, byte_offset) => {
                 // `param_mutated_at_8` only proves that callees do not mutate bytes `[8, 16)`
                 // of a pointer passed at offset 0. Any other offset of a slot passed to a call
                 // may have been overwritten by the callee.
                 if remaining == 0
                     || !local_safe.contains(f_idx, slot)
-                    || (off != 8 && analyses[f_idx].local_passed_to_call.contains_key(&slot))
+                    || (byte_offset != 8
+                        && analyses[f_idx].local_passed_to_call.contains_key(&slot))
                 {
                     return ConstLattice::Top;
                 }
                 match analyses[f_idx]
                     .local_qwords
-                    .get(&(slot, off))
+                    .get(&(slot, byte_offset))
                     .copied()
                     .unwrap_or(QwordLattice::Top)
                 {
                     QwordLattice::Known(next) => {
-                        cur = next;
+                        current = next;
                         remaining -= 1;
                     }
                     QwordLattice::Bottom | QwordLattice::Top => return ConstLattice::Top,
@@ -161,10 +162,12 @@ pub(super) fn propagate_interprocedural_const_lattices(
     param_mutated_at_8: &FunctionSetBuckets<ParamPtrNode>,
     max_pops: u8,
 ) -> InterproceduralCodecLattices {
-    let n = analyses.len();
+    let function_count = analyses.len();
     let has_internal_callee = externally_callable.iter().any(|&ext| !ext)
-        && analyses.iter().any(|a| !a.direct_calls.is_empty());
-    let mut lattices = InterproceduralCodecLattices::new(n, has_internal_callee);
+        && analyses
+            .iter()
+            .any(|analysis| !analysis.direct_calls.is_empty());
+    let mut lattices = InterproceduralCodecLattices::new(function_count, has_internal_callee);
     if !has_internal_callee {
         return lattices;
     }
@@ -172,10 +175,10 @@ pub(super) fn propagate_interprocedural_const_lattices(
     // Collect register and stack-passed parameter indices referenced by each internal
     // callee so any caller missing an argument (or stripped invocation_sites) widens
     // that parameter to Top instead of silently contributing Bottom.
-    let mut callee_entry_direct: Vec<Vec<RegisterViewId>> = vec![Vec::new(); n];
-    let mut callee_entry_deref8: Vec<Vec<RegisterViewId>> = vec![Vec::new(); n];
-    let mut callee_incoming_direct8: Vec<Vec<u32>> = vec![Vec::new(); n];
-    let mut callee_incoming_deref8: Vec<Vec<u32>> = vec![Vec::new(); n];
+    let mut callee_entry_direct: Vec<Vec<RegisterViewId>> = vec![Vec::new(); function_count];
+    let mut callee_entry_deref8: Vec<Vec<RegisterViewId>> = vec![Vec::new(); function_count];
+    let mut callee_incoming_direct8: Vec<Vec<u32>> = vec![Vec::new(); function_count];
+    let mut callee_incoming_deref8: Vec<Vec<u32>> = vec![Vec::new(); function_count];
     for (callee_idx, analysis) in analyses.iter().enumerate() {
         if externally_callable[callee_idx] {
             continue;
@@ -184,15 +187,15 @@ pub(super) fn propagate_interprocedural_const_lattices(
         let mut entry_deref8 = Vec::new();
         let mut direct8 = Vec::new();
         let mut deref8 = Vec::new();
-        let record_src = |src: QwordSource,
+        let record_src = |source: QwordSource,
                           entry_direct: &mut Vec<RegisterViewId>,
                           entry_deref8: &mut Vec<RegisterViewId>,
                           direct8: &mut Vec<u32>,
-                          deref8: &mut Vec<u32>| match src {
-            QwordSource::EntryDirect(v) => entry_direct.push(v),
-            QwordSource::EntryDeref8(v) => entry_deref8.push(v),
-            QwordSource::IncomingDirect8(p) => direct8.push(p),
-            QwordSource::IncomingDeref8(p) => deref8.push(p),
+                          deref8: &mut Vec<u32>| match source {
+            QwordSource::EntryDirect(view) => entry_direct.push(view),
+            QwordSource::EntryDeref8(view) => entry_deref8.push(view),
+            QwordSource::IncomingDirect8(param_index) => direct8.push(param_index),
+            QwordSource::IncomingDeref8(param_index) => deref8.push(param_index),
             QwordSource::Const(_) | QwordSource::LocalSlot(_, _) => {}
         };
         let record_ptr = |orig: PtrOriginKind,
@@ -208,9 +211,9 @@ pub(super) fn propagate_interprocedural_const_lattices(
             } => deref8.push(parameter_index),
             PtrOriginKind::Local { .. } => {}
         };
-        for (_, &src) in analysis.vreg_qword.iter() {
+        for (_, &source) in analysis.vreg_qword.iter() {
             record_src(
-                src,
+                source,
                 &mut entry_direct,
                 &mut entry_deref8,
                 &mut direct8,
@@ -221,9 +224,9 @@ pub(super) fn propagate_interprocedural_const_lattices(
             record_ptr(orig, &mut entry_deref8, &mut direct8, &mut deref8);
         }
         for (_, &lat) in analysis.local_qwords.iter() {
-            if let QwordLattice::Known(src) = lat {
+            if let QwordLattice::Known(source) = lat {
                 record_src(
-                    src,
+                    source,
                     &mut entry_direct,
                     &mut entry_deref8,
                     &mut direct8,
@@ -232,9 +235,9 @@ pub(super) fn propagate_interprocedural_const_lattices(
             }
         }
         for (_, &lat) in analysis.outgoing_qwords.iter() {
-            if let QwordLattice::Known(src) = lat {
+            if let QwordLattice::Known(source) = lat {
                 record_src(
-                    src,
+                    source,
                     &mut entry_direct,
                     &mut entry_deref8,
                     &mut direct8,
@@ -249,9 +252,9 @@ pub(super) fn propagate_interprocedural_const_lattices(
         }
         for node in analysis.param_forwarded.keys() {
             match node {
-                ParamPtrNode::EntryView(v) => entry_deref8.push(v),
-                ParamPtrNode::IncomingDirect(p) => direct8.push(p),
-                ParamPtrNode::IncomingDeref(p) => deref8.push(p),
+                ParamPtrNode::EntryView(view) => entry_deref8.push(view),
+                ParamPtrNode::IncomingDirect(param_index) => direct8.push(param_index),
+                ParamPtrNode::IncomingDeref(param_index) => deref8.push(param_index),
             }
         }
         entry_direct.sort_unstable();
@@ -268,9 +271,9 @@ pub(super) fn propagate_interprocedural_const_lattices(
         callee_incoming_deref8[callee_idx] = deref8;
     }
 
-    let mut has_internal_call = vec![false; n];
-    let mut in_worklist = vec![false; n];
-    let mut pop_counts = vec![0u8; n];
+    let mut has_internal_call = vec![false; function_count];
+    let mut in_worklist = vec![false; function_count];
+    let mut pop_counts = vec![0u8; function_count];
     let mut worklist = std::collections::VecDeque::new();
     for (caller_idx, caller_analysis) in analyses.iter().enumerate() {
         if caller_analysis
@@ -301,7 +304,7 @@ pub(super) fn propagate_interprocedural_const_lattices(
             for &(view, arg_vreg) in &call.reg_args {
                 let direct_val = caller_analysis.vreg_qword.get(&arg_vreg).copied().map_or(
                     ConstLattice::Top,
-                    |src| {
+                    |source| {
                         resolve_qword(
                             analyses,
                             externally_callable,
@@ -309,7 +312,7 @@ pub(super) fn propagate_interprocedural_const_lattices(
                             param_mutated_at_8,
                             &lattices,
                             caller_idx,
-                            src,
+                            source,
                             4,
                         )
                     },
@@ -341,28 +344,31 @@ pub(super) fn propagate_interprocedural_const_lattices(
             if has_out_qwords || has_out_ptrs {
                 for &site in &call.invocation_sites {
                     if has_out_qwords {
-                        for &((row_site, arg_idx, off), lat) in caller_analysis
+                        for &((row_site, arg_idx, byte_offset), lat) in caller_analysis
                             .outgoing_qwords
                             .range_from(|(row_site, _, _)| *row_site < site)
                         {
                             if row_site != site {
                                 break;
                             }
-                            if off == 8 {
-                                let val = match lat {
-                                    QwordLattice::Known(src) => resolve_qword(
+                            if byte_offset == 8 {
+                                let resolved_value = match lat {
+                                    QwordLattice::Known(source) => resolve_qword(
                                         analyses,
                                         externally_callable,
                                         local_safe,
                                         param_mutated_at_8,
                                         &lattices,
                                         caller_idx,
-                                        src,
+                                        source,
                                         4,
                                     ),
                                     QwordLattice::Bottom | QwordLattice::Top => ConstLattice::Top,
                                 };
-                                if lattices.incoming_direct8.join(callee, arg_idx, val) {
+                                if lattices
+                                    .incoming_direct8
+                                    .join(callee, arg_idx, resolved_value)
+                                {
                                     callee_changed = true;
                                 }
                             }
@@ -376,7 +382,7 @@ pub(super) fn propagate_interprocedural_const_lattices(
                             if row_site != site {
                                 break;
                             }
-                            let val = maybe_orig.map_or(ConstLattice::Top, |orig| {
+                            let resolved_value = maybe_orig.map_or(ConstLattice::Top, |orig| {
                                 resolve_ptr_deref8(
                                     analyses,
                                     externally_callable,
@@ -387,7 +393,10 @@ pub(super) fn propagate_interprocedural_const_lattices(
                                     orig,
                                 )
                             });
-                            if lattices.incoming_deref8.join(callee, arg_idx, val) {
+                            if lattices
+                                .incoming_deref8
+                                .join(callee, arg_idx, resolved_value)
+                            {
                                 callee_changed = true;
                             }
                         }
@@ -395,14 +404,14 @@ pub(super) fn propagate_interprocedural_const_lattices(
                 }
             }
             for &view in &callee_entry_direct[callee] {
-                if !call.reg_args.iter().any(|&(v, _)| v == view)
+                if !call.reg_args.iter().any(|&(arg_view, _)| arg_view == view)
                     && lattices.param_direct.join(callee, view, ConstLattice::Top)
                 {
                     callee_changed = true;
                 }
             }
             for &view in &callee_entry_deref8[callee] {
-                if !call.reg_args.iter().any(|&(v, _)| v == view)
+                if !call.reg_args.iter().any(|&(arg_view, _)| arg_view == view)
                     && lattices.param_deref8.join(callee, view, ConstLattice::Top)
                 {
                     callee_changed = true;

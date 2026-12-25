@@ -94,23 +94,23 @@ pub fn bind_reference_origin<'types, 'origin>(
     let mut selection = None;
     let mut first_element = None;
     let mut last_crossing = None;
-    for (idx, projection) in origin.path.iter().enumerate() {
+    for (segment_index, projection) in origin.path.iter().enumerate() {
         match projection {
             Element => {
                 if selection.is_none() {
-                    selection = Some(idx);
+                    selection = Some(segment_index);
                 }
                 if first_element.is_none() {
-                    first_element = Some(idx);
+                    first_element = Some(segment_index);
                 }
             }
             Exact(FixedIndex(_)) => {
                 if selection.is_none() {
-                    selection = Some(idx);
+                    selection = Some(segment_index);
                 }
             }
             Exact(Referent) => {
-                last_crossing = Some(idx);
+                last_crossing = Some(segment_index);
             }
             _ => {}
         }

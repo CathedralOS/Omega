@@ -128,7 +128,10 @@ fn parameter_has_backing_grant(
             || parameter
                 .additional_input_qualifications
                 .iter()
-                .any(|q| q.path.as_slice() == region_path.as_slice() && q.domain == granted)
+                .any(|qualification| {
+                    qualification.path.as_slice() == region_path.as_slice()
+                        && qualification.domain == granted
+                })
     } else {
         parameter_has_root_qualification(parameter, granted)
     }
@@ -190,7 +193,7 @@ fn resolve_access_view_function_field(
     if !view_field
         .operations
         .iter()
-        .any(|op| op.kind == terminal_psi::TerminalAccessorKind::Read)
+        .any(|operation| operation.kind == terminal_psi::TerminalAccessorKind::Read)
     {
         return Err("function field is not readable through the borrowed access view".into());
     }
@@ -213,12 +216,14 @@ fn resolve_access_view_function_field(
         .access()
         .field_region(access_entry.key());
     let offset = descriptor
-        .map(|d| d.container_byte_offset())
-        .or_else(|| region.map(|r| r.byte_offset()))
+        .map(|field_descriptor| field_descriptor.container_byte_offset())
+        .or_else(|| region.map(|field_region| field_region.byte_offset()))
         .ok_or("function field has no single native address offset")?;
     let byte_length = region
-        .map(|r| r.byte_length())
-        .or_else(|| descriptor.map(|d| d.effect_footprint().length_bytes()))
+        .map(|field_region| field_region.byte_length())
+        .or_else(|| {
+            descriptor.map(|field_descriptor| field_descriptor.effect_footprint().length_bytes())
+        })
         .ok_or("function field has no single native address representation")?;
     let pointer_bytes =
         runtime_abi::target_carrier_layout(evaluated.target().native_target()).pointer_byte_size;
@@ -333,8 +338,8 @@ impl DenseMachineSet {
         } else {
             match self.overflow.binary_search(&id) {
                 Ok(_) => false,
-                Err(pos) => {
-                    self.overflow.insert(pos, id);
+                Err(insert_position) => {
+                    self.overflow.insert(insert_position, id);
                     true
                 }
             }
@@ -374,14 +379,14 @@ impl TableProvenanceIndex {
             let mut found = Vec::new();
             for machine in &module.machines {
                 for block in &machine.blocks {
-                    for op in &block.operations {
+                    for operation in &block.operations {
                         if !matches!(
-                            op.kind,
+                            operation.kind,
                             terminal_psi::OperationKind::EstablishAccessReference { .. }
                         ) {
                             continue;
                         }
-                        if let Some(result) = op.result.structural()
+                        if let Some(result) = operation.result.structural()
                             && let Some(ty) = module.structural_type(result.structural_type)
                             && let StructuralTypeShape::Reference { referent, .. } = ty.shape
                         {
@@ -663,8 +668,8 @@ pub(super) fn check_table_issuers(
     let required = table
         .additional_input_qualifications
         .iter()
-        .filter(|q| q.path.is_empty())
-        .map(|q| q.domain);
+        .filter(|qualification| qualification.path.is_empty())
+        .map(|qualification| qualification.domain);
     let mut visited = Vec::new();
     let mut index = TableProvenanceIndex::default();
     for id in table.qualifications.iter().copied().chain(required) {
@@ -1229,8 +1234,8 @@ fn admits_view_extent_wrapper_machine(
                     parameter
                         .additional_input_qualifications
                         .iter()
-                        .filter(|q| q.path.is_empty())
-                        .map(|q| q.domain),
+                        .filter(|qualification| qualification.path.is_empty())
+                        .map(|qualification| qualification.domain),
                 )
                 .any(|extent_domain| {
                     admits_extent_domain(
@@ -1294,10 +1299,10 @@ fn wrapper_closure_only_views_input_extent(
             return false;
         };
         for block in &machine.blocks {
-            for op in &block.operations {
+            for operation in &block.operations {
                 // Only invocation and structural-establishment operations affect reachability/construction.
                 #[allow(clippy::wildcard_enum_match_arm)]
-                match &op.kind {
+                match &operation.kind {
                     terminal_psi::OperationKind::CallMachine { .. }
                     | terminal_psi::OperationKind::BorrowAt { .. } => {
                         return false;
@@ -1349,7 +1354,7 @@ fn wrapper_closure_only_views_input_extent(
                         storage: Some(_), ..
                     }
                     | terminal_psi::OperationKind::EstablishAccessReference { .. } => {
-                        if let Some(result) = op.result.structural()
+                        if let Some(result) = operation.result.structural()
                             && structural_type_contains(
                                 module,
                                 result.structural_type,
@@ -1366,7 +1371,7 @@ fn wrapper_closure_only_views_input_extent(
                     | terminal_psi::OperationKind::EstablishTrivialAffineLocal { .. }
                     | terminal_psi::OperationKind::EstablishStructuralCase { .. }
                     | terminal_psi::OperationKind::EstablishStructuralArray { .. } => {
-                        if let Some(result) = op.result.structural()
+                        if let Some(result) = operation.result.structural()
                             && (result.structural_type == carrier
                                 || structural_type_contains(
                                     module,
@@ -1437,7 +1442,7 @@ fn boundary_returns_or_qualifies_domain(
                 || output
                     .projected_qualifications
                     .iter()
-                    .any(|q| q.domain == domain)
+                    .any(|qualification| qualification.domain == domain)
     );
     let ensures_domain = issuer.membership_ensures.iter().any(|membership| {
         matches!(
@@ -1453,7 +1458,7 @@ fn boundary_returns_or_qualifies_domain(
         || issuer
             .normal_qualifications
             .iter()
-            .any(|q| q.domain == domain)
+            .any(|qualification| qualification.domain == domain)
 }
 
 /// An `AccessView` record cannot be constructed by ordinary source literals.
@@ -1591,8 +1596,8 @@ fn admits_view_extent_plan(
             storage
                 .additional_input_qualifications
                 .iter()
-                .filter(|q| q.path.is_empty())
-                .map(|q| q.domain),
+                .filter(|qualification| qualification.path.is_empty())
+                .map(|qualification| qualification.domain),
         )
         .any(|extent_domain| {
             admits_extent_domain(
@@ -1749,8 +1754,8 @@ fn parameters_require_admitted_table(
         let required = parameter
             .additional_input_qualifications
             .iter()
-            .filter(|q| q.path.is_empty())
-            .map(|q| q.domain);
+            .filter(|qualification| qualification.path.is_empty())
+            .map(|qualification| qualification.domain);
         parameter
             .qualifications
             .iter()
@@ -1817,11 +1822,11 @@ fn parameter_supplies_domain(
             || parameter
                 .projected_qualifications
                 .iter()
-                .any(|q| q.domain == domain)
+                .any(|qualification| qualification.domain == domain)
             || parameter
                 .additional_input_qualifications
                 .iter()
-                .any(|q| q.domain == domain))
+                .any(|qualification| qualification.domain == domain))
 }
 
 fn machine_supplies_domain(

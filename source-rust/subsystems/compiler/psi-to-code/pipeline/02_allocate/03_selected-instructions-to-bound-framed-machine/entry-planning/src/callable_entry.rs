@@ -24,12 +24,12 @@ pub enum CallableEntryError {
 }
 use CallableEntryError as Error;
 impl std::fmt::Display for Error {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Mismatch(reason) => f.write_str(reason),
-            Self::Cpu(reason) => f.write_str(reason),
-            Self::NativeEntryBridge(error) => write!(f, "native entry transport: {error}"),
-            Self::Request(error) => error.fmt(f),
+            Self::Mismatch(reason) => formatter.write_str(reason),
+            Self::Cpu(reason) => formatter.write_str(reason),
+            Self::NativeEntryBridge(error) => write!(formatter, "native entry transport: {error}"),
+            Self::Request(error) => error.fmt(formatter),
         }
     }
 }

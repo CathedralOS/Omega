@@ -125,11 +125,11 @@ impl ClaimsState {
         let target_place = place_slot as u32;
         let len = self.place_claims.len();
         let start_index = if len <= 8 {
-            let mut idx = 0;
-            while idx < len && self.place_claims[idx].place_slot < target_place {
-                idx += 1;
+            let mut claim_index = 0;
+            while claim_index < len && self.place_claims[claim_index].place_slot < target_place {
+                claim_index += 1;
             }
-            idx
+            claim_index
         } else {
             self.place_claims
                 .partition_point(|entry| entry.place_slot < target_place)
@@ -1358,7 +1358,7 @@ fn prepare_loan_completions(
             if argument.access != StructuralAccess::MutableBorrow
                 || machine
                     .structural_parameter(argument.place)
-                    .is_some_and(|p| p.access != StructuralAccess::Owned)
+                    .is_some_and(|parameter| parameter.access != StructuralAccess::Owned)
             {
                 continue;
             }
@@ -1410,9 +1410,11 @@ fn prepare_loan_completions(
         ));
     }
     let mut completions = Vec::new();
-    for (i, (operation, place, path, multiplicity, paths)) in requests.into_iter().enumerate() {
+    for (request_index, (operation, place, path, multiplicity, paths)) in
+        requests.into_iter().enumerate()
+    {
         let claims = if mode == Mode::Verify {
-            let row = published[i];
+            let row = published[request_index];
             if row.operation != operation
                 || row.place != place
                 || row.path != path

@@ -121,7 +121,7 @@ pub(super) fn compile_shared_library(
         let explicit_msvc = cc_env.as_ref().is_some_and(|cc| {
             let name = std::path::Path::new(cc)
                 .file_name()
-                .and_then(|n| n.to_str())
+                .and_then(|file_name| file_name.to_str())
                 .unwrap_or_default();
             name.eq_ignore_ascii_case("cl") || name.eq_ignore_ascii_case("cl.exe")
         });

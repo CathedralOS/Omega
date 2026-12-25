@@ -1290,8 +1290,8 @@ impl<'a> DescriptorDataflow<'a> {
         identity: MachineId,
         active: &mut Vec<MachineId>,
     ) -> Result<usize, &'static str> {
-        if let Some(pos) = active.iter().position(|&m| m == identity) {
-            return Ok(pos);
+        if let Some(active_index) = active.iter().position(|&entry| entry == identity) {
+            return Ok(active_index);
         }
         let Some(machine) = self.machine(identity) else {
             return Ok(usize::MAX);

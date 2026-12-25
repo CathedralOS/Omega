@@ -88,12 +88,13 @@ impl Transfers {
         let mut last_zero = None;
         let mut previous_word = None;
         let mut one_base = true;
-        for (i, word) in words.iter().enumerate() {
+        for (word_index, word) in words.iter().enumerate() {
             let word = u32::from_le_bytes(*word);
             let prior = previous_word.replace(word);
             if word & 0x0a00_0000 != 0x0800_0000 {
                 if let Some(distance) = backward_distance(word)
-                    && last_zero.is_some_and(|at| i - at <= distance && distance <= i)
+                    && last_zero
+                        .is_some_and(|at| word_index - at <= distance && distance <= word_index)
                 {
                     totals.zero_backedges += 1;
                 }
@@ -108,12 +109,12 @@ impl Transfers {
             } else {
                 totals.stores[bucket] += 1;
                 if zero {
-                    last_zero = Some(i);
+                    last_zero = Some(word_index);
                 }
                 let base = (word >> 5) & 31;
                 let width = 1_i64 << bucket;
-                one_base &= last.is_none_or(|prev| prev == (i, base));
-                last = Some((i + 1, base));
+                one_base &= last.is_none_or(|prev| prev == (word_index, base));
+                last = Some((word_index + 1, base));
                 if one_base && totals.unclassified == 0 {
                     if word & 0x3b00_0000 == 0x3900_0000 {
                         let offset = i64::from((word >> 10) & 4095) * width;
@@ -139,9 +140,9 @@ impl Transfers {
             }
             let mut end = i64::MIN;
             let mut unique = 0;
-            for &(a, b) in slice.iter() {
-                unique += (b - a.max(end)).max(0) as u64;
-                end = end.max(b);
+            for &(range_start, range_end) in slice.iter() {
+                unique += (range_end - range_start.max(end)).max(0) as u64;
+                end = end.max(range_end);
             }
             totals.distinct_bytes = Some(unique);
         }
@@ -180,7 +181,7 @@ fn repeats(previous: u32, store: u32) -> bool {
     }
     // A load into the base changes the following address. Loading into
     // XZR discards the value, so the following store writes a fresh zero.
-    let retains = |r: u32| r != 31 && r != (store >> 5) & 31;
+    let retains = |register: u32| register != 31 && register != (store >> 5) & 31;
     retains(store & 31) && (!pair || retains((store >> 10) & 31))
 }
 
@@ -206,14 +207,14 @@ fn transfer(word: u32) -> Option<(bool, usize, bool)> {
             if word & (1 << 24) == 0 && word & (1 << 21) != 0 && word & 0xc00 != 0x800 {
                 return None;
             }
-            let op = (word >> 22) & 3;
-            if vector && op >= 2 {
-                return (size == 0).then_some((op == 3, 4, false));
+            let opcode = (word >> 22) & 3;
+            if vector && opcode >= 2 {
+                return (size == 0).then_some((opcode == 3, 4, false));
             }
-            if (size == 3 && op >= 2) || (size == 2 && op == 3) {
+            if (size == 3 && opcode >= 2) || (size == 2 && opcode == 3) {
                 return None;
             }
-            Some((op != 0, size, zero))
+            Some((opcode != 0, size, zero))
         }
         _ => None,
     }

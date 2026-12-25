@@ -118,8 +118,8 @@ pub fn compose_claim_bounds<'a>(
     }
     // Lexicographical order groups every prefix immediately before all branches it covers,
     // so a single ancestor stack computes the exact worst-case root-to-leaf sum in O(N log N).
-    if entries.len() > 1 && !entries.is_sorted_by(|a, b| a.0 <= b.0) {
-        entries.sort_unstable_by(|a, b| a.0.cmp(b.0));
+    if entries.len() > 1 && !entries.is_sorted_by(|left, right| left.0 <= right.0) {
+        entries.sort_unstable_by(|left, right| left.0.cmp(right.0));
     }
     let mut stack: Vec<(&'a [u32], u64)> = Vec::new();
     let mut worst = trunk_sum;

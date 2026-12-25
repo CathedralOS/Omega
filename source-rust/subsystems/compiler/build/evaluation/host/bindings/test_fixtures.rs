@@ -69,7 +69,7 @@ impl<T> Retained<T> {
         if let Some(account) = account {
             account
                 .charge_result_custody(1, self.size)
-                .map_err(|e| e.to_string())?;
+                .map_err(|error| error.to_string())?;
         }
         Ok(self.value)
     }
@@ -81,7 +81,9 @@ impl TestFixture {
         private_filesystem: bool,
         account: Option<&EvaluationInvocationAccount>,
     ) -> Result<(TestInvocationInputs, TestExpectations), String> {
-        let stream = |v: Option<Retained<Arc<[u8]>>>| v.map(|v| v.publish(account)).transpose();
+        let stream = |bytes: Option<Retained<Arc<[u8]>>>| {
+            bytes.map(|retained| retained.publish(account)).transpose()
+        };
         let inputs = TestInvocationInputs {
             private_filesystem,
             stdin: stream(self.stdin)?,
@@ -120,7 +122,7 @@ fn validate_fixture_request(setting: u128, path: &[u8], bytes: &[u8]) -> Result<
             path, false,
         )
         || path
-            .split(|b| *b == b'/')
+            .split(|byte| *byte == b'/')
             .any(|segment| segment.len() > 255)
     {
         return Err("test fixture path must be a normalized relative file name");
@@ -176,7 +178,9 @@ impl TerminalBuildBindingAdapter {
             .as_ref()
             .map(|account| account.reserve_storage(1, size))
             .transpose()
-            .map_err(|e| TerminalEffectRejection::new(format!("test fixture storage: {e}")))?;
+            .map_err(|error| {
+                TerminalEffectRejection::new(format!("test fixture storage: {error}"))
+            })?;
         let mut state = lock_state(&self.host.state).map_err(refuse)?;
         let Some(ActivationSelection::TestGroup(group)) = state.executed.get_mut(group) else {
             return Err(refuse(

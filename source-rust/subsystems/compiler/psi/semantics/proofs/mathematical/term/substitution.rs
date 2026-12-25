@@ -755,18 +755,19 @@ fn remap(
                     head_preserved = true;
                     break;
                 }
-                let Some((k, f, s, sb)) = binary_children(arena.node(head)) else {
+                let Some((kind, first_child, second_child, sb)) = binary_children(arena.node(head))
+                else {
                     break;
                 };
                 let s_scope = operation.child_scope(scope, sb);
-                let s_preserved = operation.preserves(arena, s, s_scope);
-                let s_leaf = !s_preserved && arena.node(s).is_leaf();
+                let s_preserved = operation.preserves(arena, second_child, s_scope);
+                let s_leaf = !s_preserved && arena.node(second_child).is_leaf();
                 if !s_preserved && !s_leaf {
                     break;
                 }
-                spine[spine_len] = (k, head, f, s, s_scope, s_preserved);
+                spine[spine_len] = (kind, head, first_child, second_child, s_scope, s_preserved);
                 spine_len += 1;
-                head = f;
+                head = first_child;
                 head_preserved = operation.preserves(arena, head, scope);
                 if head_preserved {
                     break;
@@ -778,15 +779,15 @@ fn remap(
             }
             if head_preserved || head_leaf {
                 let mut shifted_arg = [None; 8];
-                let mut acc = if head_preserved {
+                let mut accumulated = if head_preserved {
                     head
                 } else {
                     #[cfg(test)]
                     REMAPPED_NODES.set(REMAPPED_NODES.get().saturating_add(1));
                     operation.leaf_small(arena, head, scope, &mut shifted_arg)?
                 };
-                for i in (0..spine_len).rev() {
-                    let (k, node_term, old0, old1, s_scope, s_preserved) = spine[i];
+                for spine_index in (0..spine_len).rev() {
+                    let (kind, node_term, old0, old1, s_scope, s_preserved) = spine[spine_index];
                     #[cfg(test)]
                     REMAPPED_NODES.set(REMAPPED_NODES.get().saturating_add(1));
                     let c1 = if s_preserved {
@@ -796,9 +797,17 @@ fn remap(
                         REMAPPED_NODES.set(REMAPPED_NODES.get().saturating_add(1));
                         operation.leaf_small(arena, old1, s_scope, &mut shifted_arg)?
                     };
-                    acc = rebuild_binary_kind_if_changed(arena, k, node_term, old0, old1, acc, c1);
+                    accumulated = rebuild_binary_kind_if_changed(
+                        arena,
+                        kind,
+                        node_term,
+                        old0,
+                        old1,
+                        accumulated,
+                        c1,
+                    );
                 }
-                return Ok(acc);
+                return Ok(accumulated);
             }
         }
         Some((
@@ -815,9 +824,9 @@ fn remap(
         // leaf (for example `Id(ty, v1, v0)`), remap directly without initializing
         // stack worklist buffers.
         let mut all_shallow = true;
-        for i in 0..root_count {
-            let child = root_slots.handle(i);
-            let child_scope = operation.child_scope(scope, root_slots.binders(i));
+        for slot_index in 0..root_count {
+            let child = root_slots.handle(slot_index);
+            let child_scope = operation.child_scope(scope, root_slots.binders(slot_index));
             if !operation.preserves(arena, child, child_scope) && !arena.node(child).is_leaf() {
                 all_shallow = false;
                 break;
@@ -897,10 +906,10 @@ fn remap(
         pending_len = 1;
         let root_slots = arena.node(root).subterms();
         let root_count = root_slots.len();
-        for i in (0..root_count).rev() {
+        for slot_index in (0..root_count).rev() {
             pending[pending_len] = Work::Enter {
-                term: root_slots.handle(i),
-                scope: operation.child_scope(scope, root_slots.binders(i)),
+                term: root_slots.handle(slot_index),
+                scope: operation.child_scope(scope, root_slots.binders(slot_index)),
             };
             pending_len += 1;
         }
@@ -1088,10 +1097,10 @@ fn remap(
                     REMAPPED_NODES.set(REMAPPED_NODES.get().saturating_add(1));
                     pending[pending_len] = Work::Finish { term, scope };
                     pending_len += 1;
-                    for i in (0..count).rev() {
+                    for slot_index in (0..count).rev() {
                         pending[pending_len] = Work::Enter {
-                            term: slots.handle(i),
-                            scope: operation.child_scope(scope, slots.binders(i)),
+                            term: slots.handle(slot_index),
+                            scope: operation.child_scope(scope, slots.binders(slot_index)),
                         };
                         pending_len += 1;
                     }
@@ -1405,10 +1414,10 @@ fn remap_with_scratch_loop(
                     let slots = node.subterms();
                     let count = slots.len();
                     scratch.pending.push(Work::Finish { term, scope });
-                    for i in (0..count).rev() {
+                    for slot_index in (0..count).rev() {
                         scratch.pending.push(Work::Enter {
-                            term: slots.handle(i),
-                            scope: operation.child_scope(scope, slots.binders(i)),
+                            term: slots.handle(slot_index),
+                            scope: operation.child_scope(scope, slots.binders(slot_index)),
                         });
                     }
                 }

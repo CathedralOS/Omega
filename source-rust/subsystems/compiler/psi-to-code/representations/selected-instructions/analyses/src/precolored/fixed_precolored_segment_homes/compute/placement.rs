@@ -68,7 +68,11 @@ pub(super) fn assign(
             let neighbor_idx = neighbor.0 as usize;
             let Some(keeps) = viables
                 .get_mut(neighbor_idx)
-                .filter(|_| domains.get(neighbor_idx).is_some_and(|d| d.id == neighbor))
+                .filter(|_| {
+                    domains
+                        .get(neighbor_idx)
+                        .is_some_and(|domain| domain.id == neighbor)
+                })
                 .and_then(Option::as_mut)
             else {
                 continue;
@@ -268,13 +272,14 @@ fn preferred_view(
             let partner = if lower == domain_index { upper } else { lower };
             if assigned.get(partner).copied().flatten() == Some(view) {
                 guaranteed += 1;
-            } else if let Ok(pos) = outlooks.binary_search_by_key(&partner, |&(id, _)| id)
+            } else if let Ok(outlook_position) =
+                outlooks.binary_search_by_key(&partner, |&(id, _)| id)
                 && viables
                     .get(partner)
                     .and_then(Option::as_ref)
                     .is_some_and(|viable| viable.binary_search(&view).is_ok())
             {
-                let outlook = &outlooks[pos].1;
+                let outlook = &outlooks[outlook_position].1;
                 let drawn = view_count_get(&outlook.assigned, view) + outlook.pending;
                 if drawn > outlook.peak
                     || (drawn == outlook.peak && outlook.peak_view.is_some_and(|peak| view < peak))
@@ -312,11 +317,11 @@ struct AssignedPartnerViews {
 
 impl AssignedPartnerViews {
     fn get(&self, member: usize) -> Option<&[(RegisterViewId, usize)]> {
-        let pos = self
+        let member_position = self
             .members
             .binary_search_by_key(&member, |&(candidate, _, _)| candidate)
             .ok()?;
-        let (_, start, end) = self.members[pos];
+        let (_, start, end) = self.members[member_position];
         Some(&self.counts[start as usize..end as usize])
     }
 }
@@ -615,10 +620,10 @@ fn propagate_forced(
             work.candidates(1)?;
             work.validation_steps(1)?;
             work.iterations(1)?;
-            let Ok(pos) = retained.binary_search_by_key(&neighbor, |(id, _)| *id) else {
+            let Ok(entry_position) = retained.binary_search_by_key(&neighbor, |(id, _)| *id) else {
                 continue;
             };
-            let keeps = &mut retained[pos].1;
+            let keeps = &mut retained[entry_position].1;
             if let Some(position) = keeps
                 .iter()
                 .position(|&candidate| candidate == conflicting_view)

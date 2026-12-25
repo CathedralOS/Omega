@@ -367,14 +367,14 @@ impl PartialEq for SelectedInstructionProvenance {
 impl Eq for SelectedInstructionProvenance {}
 
 impl std::fmt::Debug for SelectedInstructionProvenance {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self.inner.as_deref() {
-            None => std::fmt::Debug::fmt(&EMPTY_PROVENANCE_DATA, f),
-            Some(ProvenanceStorage::Plain(data)) => std::fmt::Debug::fmt(data, f),
+            None => std::fmt::Debug::fmt(&EMPTY_PROVENANCE_DATA, formatter),
+            Some(ProvenanceStorage::Plain(data)) => std::fmt::Debug::fmt(data, formatter),
             Some(ProvenanceStorage::Inlined(inlined)) if !inlined.has_inlined_metadata() => {
-                std::fmt::Debug::fmt(&inlined.data, f)
+                std::fmt::Debug::fmt(&inlined.data, formatter)
             }
-            Some(ProvenanceStorage::Inlined(inlined)) => std::fmt::Debug::fmt(inlined, f),
+            Some(ProvenanceStorage::Inlined(inlined)) => std::fmt::Debug::fmt(inlined, formatter),
         }
     }
 }

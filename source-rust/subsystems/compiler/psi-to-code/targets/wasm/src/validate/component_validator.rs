@@ -46,7 +46,7 @@ pub fn validate_wasm_component_binary(
         ));
     }
 
-    let mut r = Reader::new(bytes, 8);
+    let mut reader = Reader::new(bytes, 8);
     let mut spaces = ComponentIndexSpaces::default();
     let mut seen_component_imports = Vec::<&str>::new();
     let mut core_modules_raw = Vec::<(usize, &[u8])>::new();
@@ -62,12 +62,12 @@ pub fn validate_wasm_component_binary(
         Vec::new()
     };
 
-    while !r.is_eof() {
-        let sec_offset = r.pos;
-        let sec_id = r.read_u8()?;
-        let sec_len = r.read_u32_leb()? as usize;
-        let sec_end = r
-            .pos
+    while !reader.is_eof() {
+        let sec_offset = reader.position;
+        let sec_id = reader.read_u8()?;
+        let sec_len = reader.read_u32_leb()? as usize;
+        let sec_end = reader
+            .position
             .checked_add(sec_len)
             .ok_or_else(|| ValidationError::new(sec_offset, "component section length overflow"))?;
         if sec_end > bytes.len() {
@@ -80,7 +80,7 @@ pub fn validate_wasm_component_binary(
             ));
         }
 
-        let mut sr = Reader::new(&bytes[..sec_end], r.pos);
+        let mut sr = Reader::new(&bytes[..sec_end], reader.position);
         match sec_id {
             0 => {
                 // Custom section: must begin with a valid UTF-8 name.
@@ -88,7 +88,7 @@ pub fn validate_wasm_component_binary(
             }
             1 => {
                 // CoreModule: raw core Wasm module spanning the entire section payload.
-                core_modules_raw.push((r.pos, &bytes[r.pos..sec_end]));
+                core_modules_raw.push((reader.position, &bytes[reader.position..sec_end]));
                 spaces.core_modules += 1;
             }
             2 => {
@@ -107,15 +107,15 @@ pub fn validate_wasm_component_binary(
             }
             4 => {
                 // Nested Component section (rare; validate inner header).
-                let inner = &bytes[r.pos..sec_end];
+                let inner = &bytes[reader.position..sec_end];
                 if inner.len() < 8 || &inner[0..8] != b"\0asm\x0d\x00\x01\x00" {
                     return Err(ValidationError::new(
-                        r.pos,
+                        reader.position,
                         "nested component lacks \\0asm\\x0d\\x00\\x01\\x00 header",
                     ));
                 }
                 spaces.components += 1;
-                sr.pos = sec_end;
+                sr.position = sec_end;
             }
             5 => {
                 let count = sr.read_u32_leb()?;
@@ -146,7 +146,7 @@ pub fn validate_wasm_component_binary(
                 let func_idx = sr.read_u32_leb()?;
                 if func_idx >= spaces.comp_funcs {
                     return Err(ValidationError::new(
-                        sr.pos,
+                        sr.position,
                         format!("component start func {func_idx} out of bounds"),
                     ));
                 }
@@ -155,7 +155,7 @@ pub fn validate_wasm_component_binary(
                     let val_idx = sr.read_u32_leb()?;
                     if val_idx >= spaces.comp_values {
                         return Err(ValidationError::new(
-                            sr.pos,
+                            sr.position,
                             "component start arg value out of bounds",
                         ));
                     }
@@ -172,7 +172,7 @@ pub fn validate_wasm_component_binary(
                         && allowed_imports_sorted.binary_search(&imp_name).is_err()
                     {
                         return Err(ValidationError::new(
-                            sr.pos,
+                            sr.position,
                             format!(
                                 "ambient or un-admitted component import `{imp_name}` violates zero-ambient-import contract"
                             ),
@@ -194,7 +194,7 @@ pub fn validate_wasm_component_binary(
                         }
                         other => {
                             return Err(ValidationError::new(
-                                sr.pos,
+                                sr.position,
                                 format!("invalid component export type flag 0x{other:02x}"),
                             ));
                         }
@@ -211,16 +211,16 @@ pub fn validate_wasm_component_binary(
             }
         }
 
-        if sec_id != 0 && sec_id != 1 && sec_id != 4 && sr.pos != sec_end {
+        if sec_id != 0 && sec_id != 1 && sec_id != 4 && sr.position != sec_end {
             return Err(ValidationError::new(
-                sr.pos,
+                sr.position,
                 format!(
                     "component section {sec_id} size mismatch (stopped at {}, section ends at {sec_end})",
-                    sr.pos
+                    sr.position
                 ),
             ));
         }
-        r.pos = sec_end;
+        reader.position = sec_end;
     }
 
     if core_modules_raw.is_empty() {
@@ -233,7 +233,7 @@ pub fn validate_wasm_component_binary(
     // Recursively validate every embedded CoreModule.
     // Identify helper shim/fixup modules (`extract_helper_module_imports` returns `Some`)
     // vs the main compiled core module (`None`), enforcing exact expected imports on main.
-    for (i, (off, mod_bytes)) in core_modules_raw.iter().enumerate() {
+    for (module_index, (module_offset, mod_bytes)) in core_modules_raw.iter().enumerate() {
         let mod_contract = if let Some(helper_imports) = extract_helper_module_imports(mod_bytes) {
             ValidationContract {
                 expect_memory64: false,
@@ -245,10 +245,13 @@ pub fn validate_wasm_component_binary(
                 expected_imports: contract.expected_core_imports.clone(),
             }
         };
-        validate_wasm_binary(mod_bytes, &mod_contract).map_err(|err| {
+        validate_wasm_binary(mod_bytes, &mod_contract).map_err(|error| {
             ValidationError::new(
-                *off + err.offset,
-                format!("embedded core module #{i} invalid: {}", err.message),
+                *module_offset + error.offset,
+                format!(
+                    "embedded core module #{module_index} invalid: {}",
+                    error.message
+                ),
             )
         })?;
     }
@@ -280,7 +283,7 @@ fn extract_helper_module_imports(bytes: &[u8]) -> Option<Vec<ExpectedWasmImport>
     if bytes.len() < 8 || &bytes[0..8] != b"\0asm\x01\0\0\0" {
         return None;
     }
-    let mut r = Reader::new(bytes, 8);
+    let mut reader = Reader::new(bytes, 8);
     let mut types = Vec::<(
         Vec<crate::wasm::codec::ValType>,
         Vec<crate::wasm::codec::ValType>,
@@ -288,14 +291,14 @@ fn extract_helper_module_imports(bytes: &[u8]) -> Option<Vec<ExpectedWasmImport>
     let mut out = Vec::new();
     let mut saw_any_import = false;
     let mut exports_shim_table = false;
-    while !r.is_eof() {
-        let sec_id = r.read_u8().ok()?;
-        let sec_len = r.read_u32_leb().ok()? as usize;
-        let sec_end = r.pos.checked_add(sec_len)?;
+    while !reader.is_eof() {
+        let sec_id = reader.read_u8().ok()?;
+        let sec_len = reader.read_u32_leb().ok()? as usize;
+        let sec_end = reader.position.checked_add(sec_len)?;
         if sec_end > bytes.len() {
             return None;
         }
-        let mut sr = Reader::new(&bytes[..sec_end], r.pos);
+        let mut sr = Reader::new(&bytes[..sec_end], reader.position);
         match sec_id {
             1 => {
                 let count = sr.read_u32_leb().ok()?;
@@ -369,7 +372,7 @@ fn extract_helper_module_imports(bytes: &[u8]) -> Option<Vec<ExpectedWasmImport>
             }
             _ => {}
         }
-        r.pos = sec_end;
+        reader.position = sec_end;
     }
     if saw_any_import || exports_shim_table {
         Some(out)
@@ -378,8 +381,8 @@ fn extract_helper_module_imports(bytes: &[u8]) -> Option<Vec<ExpectedWasmImport>
     }
 }
 
-fn byte_to_val_type(b: u8) -> Option<crate::wasm::codec::ValType> {
-    match b {
+fn byte_to_val_type(byte: u8) -> Option<crate::wasm::codec::ValType> {
+    match byte {
         0x7F => Some(crate::wasm::codec::ValType::I32),
         0x7E => Some(crate::wasm::codec::ValType::I64),
         0x7D => Some(crate::wasm::codec::ValType::F32),
@@ -401,7 +404,7 @@ fn validate_core_instance(
             let module_idx = sr.read_u32_leb()?;
             if module_idx >= spaces.core_modules {
                 return Err(ValidationError::new(
-                    sr.pos,
+                    sr.position,
                     format!("core instantiate module_idx {module_idx} out of bounds"),
                 ));
             }
@@ -411,14 +414,14 @@ fn validate_core_instance(
                 let kind = sr.read_u8()?;
                 if kind != 0x12 {
                     return Err(ValidationError::new(
-                        sr.pos,
+                        sr.position,
                         format!("invalid core instantiate arg kind 0x{kind:02x}"),
                     ));
                 }
                 let inst_idx = sr.read_u32_leb()?;
                 if inst_idx >= spaces.core_instances {
                     return Err(ValidationError::new(
-                        sr.pos,
+                        sr.position,
                         format!("core instantiate arg instance {inst_idx} out of bounds"),
                     ));
                 }
@@ -429,13 +432,13 @@ fn validate_core_instance(
             for _ in 0..count {
                 let _name = sr.read_name()?;
                 let kind = sr.read_u8()?;
-                let idx = sr.read_u32_leb()?;
-                check_core_index(sr.pos, kind, idx, spaces)?;
+                let core_index = sr.read_u32_leb()?;
+                check_core_index(sr.position, kind, core_index, spaces)?;
             }
         }
         other => {
             return Err(ValidationError::new(
-                sr.pos,
+                sr.position,
                 format!("invalid core instance tag 0x{other:02x}"),
             ));
         }
@@ -445,9 +448,9 @@ fn validate_core_instance(
 }
 
 fn check_core_index(
-    pos: usize,
+    position: usize,
     kind: u8,
-    idx: u32,
+    external_index: u32,
     spaces: &ComponentIndexSpaces,
 ) -> Result<(), ValidationError> {
     let limit = match kind {
@@ -457,16 +460,16 @@ fn check_core_index(
         0x03 => spaces.core_globals,
         _ => {
             return Err(ValidationError::new(
-                pos,
+                position,
                 format!("invalid core external kind 0x{kind:02x}"),
             ));
         }
     };
-    if idx >= limit {
+    if external_index >= limit {
         return Err(ValidationError::new(
-            pos,
+            position,
             format!(
-                "core external index {idx} out of bounds for kind 0x{kind:02x} (limit {limit})"
+                "core external index {external_index} out of bounds for kind 0x{kind:02x} (limit {limit})"
             ),
         ));
     }
@@ -474,7 +477,7 @@ fn check_core_index(
 }
 
 fn inc_core_kind(
-    pos: usize,
+    position: usize,
     kind: u8,
     spaces: &mut ComponentIndexSpaces,
 ) -> Result<(), ValidationError> {
@@ -485,7 +488,7 @@ fn inc_core_kind(
         0x03 => spaces.core_globals += 1,
         _ => {
             return Err(ValidationError::new(
-                pos,
+                position,
                 format!("invalid core external kind 0x{kind:02x}"),
             ));
         }
@@ -530,7 +533,7 @@ fn validate_core_type(sr: &mut Reader<'_>) -> Result<(), ValidationError> {
                     }
                     other => {
                         return Err(ValidationError::new(
-                            sr.pos,
+                            sr.position,
                             format!("invalid core module type decl tag 0x{other:02x}"),
                         ));
                     }
@@ -539,7 +542,7 @@ fn validate_core_type(sr: &mut Reader<'_>) -> Result<(), ValidationError> {
         }
         other => {
             return Err(ValidationError::new(
-                sr.pos,
+                sr.position,
                 format!("invalid core type tag 0x{other:02x}"),
             ));
         }
@@ -564,7 +567,7 @@ fn skip_core_import_desc(sr: &mut Reader<'_>) -> Result<(), ValidationError> {
         }
         other => {
             return Err(ValidationError::new(
-                sr.pos,
+                sr.position,
                 format!("invalid core import desc 0x{other:02x}"),
             ));
         }
@@ -591,7 +594,7 @@ fn validate_comp_instance(
             let comp_idx = sr.read_u32_leb()?;
             if comp_idx >= spaces.components {
                 return Err(ValidationError::new(
-                    sr.pos,
+                    sr.position,
                     "component index out of bounds",
                 ));
             }
@@ -610,7 +613,7 @@ fn validate_comp_instance(
         }
         other => {
             return Err(ValidationError::new(
-                sr.pos,
+                sr.position,
                 format!("invalid component instance tag 0x{other:02x}"),
             ));
         }
@@ -629,19 +632,19 @@ fn validate_alias(
         let target = sr.read_u8()?;
         if target != 0x01 {
             return Err(ValidationError::new(
-                sr.pos,
+                sr.position,
                 format!("unexpected core alias target 0x{target:02x}"),
             ));
         }
         let inst_idx = sr.read_u32_leb()?;
         if inst_idx >= spaces.core_instances {
             return Err(ValidationError::new(
-                sr.pos,
+                sr.position,
                 format!("core alias instance {inst_idx} out of bounds"),
             ));
         }
         let _name = sr.read_name()?;
-        inc_core_kind(sr.pos, core_sort, spaces)?;
+        inc_core_kind(sr.position, core_sort, spaces)?;
         return Ok(());
     }
 
@@ -652,21 +655,21 @@ fn validate_alias(
             let inst_idx = sr.read_u32_leb()?;
             if inst_idx >= spaces.comp_instances {
                 return Err(ValidationError::new(
-                    sr.pos,
+                    sr.position,
                     format!("component alias instance {inst_idx} out of bounds"),
                 ));
             }
             let _name = sr.read_name()?;
-            inc_comp_sort(sr.pos, comp_sort, spaces)?;
+            inc_comp_sort(sr.position, comp_sort, spaces)?;
         }
         0x02 => {
             let _count = sr.read_u32_leb()?;
             let _idx = sr.read_u32_leb()?;
-            inc_comp_sort(sr.pos, comp_sort, spaces)?;
+            inc_comp_sort(sr.position, comp_sort, spaces)?;
         }
         other => {
             return Err(ValidationError::new(
-                sr.pos,
+                sr.position,
                 format!("invalid component alias target 0x{other:02x}"),
             ));
         }
@@ -675,7 +678,7 @@ fn validate_alias(
 }
 
 fn inc_comp_sort(
-    pos: usize,
+    position: usize,
     sort: u8,
     spaces: &mut ComponentIndexSpaces,
 ) -> Result<(), ValidationError> {
@@ -687,7 +690,7 @@ fn inc_comp_sort(
         0x05 => spaces.comp_instances += 1,
         _ => {
             return Err(ValidationError::new(
-                pos,
+                position,
                 format!("invalid component sort 0x{sort:02x}"),
             ));
         }
@@ -750,7 +753,7 @@ fn validate_comp_type(
             let tidx = sr.read_u32_leb()?;
             if tidx >= spaces.comp_types {
                 return Err(ValidationError::new(
-                    sr.pos,
+                    sr.position,
                     format!("own/borrow resource type {tidx} out of bounds"),
                 ));
             }
@@ -773,7 +776,7 @@ fn validate_comp_type(
                 }
                 other => {
                     return Err(ValidationError::new(
-                        sr.pos,
+                        sr.position,
                         format!("invalid component func result tag 0x{other:02x}"),
                     ));
                 }
@@ -808,17 +811,17 @@ fn validate_comp_type(
                             }
                             0x02 => {
                                 let _c = sr.read_u32_leb()?;
-                                let idx = sr.read_u32_leb()?;
-                                if sort == 0x03 && idx >= spaces.comp_types {
+                                let target_index = sr.read_u32_leb()?;
+                                if sort == 0x03 && target_index >= spaces.comp_types {
                                     return Err(ValidationError::new(
-                                        sr.pos,
-                                        format!("outer type alias {idx} out of bounds"),
+                                        sr.position,
+                                        format!("outer type alias {target_index} out of bounds"),
                                     ));
                                 }
                             }
                             other => {
                                 return Err(ValidationError::new(
-                                    sr.pos,
+                                    sr.position,
                                     format!("invalid instance type alias target 0x{other:02x}"),
                                 ));
                             }
@@ -833,14 +836,14 @@ fn validate_comp_type(
                             comp_types: local_types,
                             ..ComponentIndexSpaces::default()
                         };
-                        let k = validate_extern_desc_allow_eq(sr, &mut sub)?;
-                        if matches!(k, CompKind::Type) {
+                        let extern_kind = validate_extern_desc_allow_eq(sr, &mut sub)?;
+                        if matches!(extern_kind, CompKind::Type) {
                             local_types += 1;
                         }
                     }
                     other => {
                         return Err(ValidationError::new(
-                            sr.pos,
+                            sr.position,
                             format!("invalid component instance type decl 0x{other:02x}"),
                         ));
                     }
@@ -851,7 +854,7 @@ fn validate_comp_type(
             // Resource type
             let rep = sr.read_u8()?;
             if rep != 0x7f {
-                return Err(ValidationError::new(sr.pos, "invalid resource rep"));
+                return Err(ValidationError::new(sr.position, "invalid resource rep"));
             }
             if sr.read_u8()? == 0x01 {
                 let _dtor = sr.read_u32_leb()?;
@@ -859,7 +862,7 @@ fn validate_comp_type(
         }
         other => {
             return Err(ValidationError::new(
-                sr.pos,
+                sr.position,
                 format!("unsupported component type tag 0x{other:02x}"),
             ));
         }
@@ -871,15 +874,15 @@ fn validate_comp_valtype(
     sr: &mut Reader<'_>,
     spaces: &ComponentIndexSpaces,
 ) -> Result<(), ValidationError> {
-    let b = sr.peek_u8()?;
-    if (0x73..=0x7f).contains(&b) {
+    let tag_byte = sr.peek_u8()?;
+    if (0x73..=0x7f).contains(&tag_byte) {
         let _ = sr.read_u8()?;
         Ok(())
     } else {
         let raw = sr.read_i64_leb()?;
         if raw < 0 || raw >= i64::from(spaces.comp_types) {
             return Err(ValidationError::new(
-                sr.pos,
+                sr.position,
                 format!(
                     "component valtype type index {raw} out of bounds ({})",
                     spaces.comp_types
@@ -898,12 +901,15 @@ fn validate_canon(
     match tag {
         0x00 => {
             if sr.read_u8()? != 0x00 {
-                return Err(ValidationError::new(sr.pos, "invalid canon lift subtag"));
+                return Err(ValidationError::new(
+                    sr.position,
+                    "invalid canon lift subtag",
+                ));
             }
             let core_fn = sr.read_u32_leb()?;
             if core_fn >= spaces.core_funcs {
                 return Err(ValidationError::new(
-                    sr.pos,
+                    sr.position,
                     format!("canon lift core_func {core_fn} out of bounds"),
                 ));
             }
@@ -914,7 +920,7 @@ fn validate_canon(
             let ty = sr.read_u32_leb()?;
             if ty >= spaces.comp_types {
                 return Err(ValidationError::new(
-                    sr.pos,
+                    sr.position,
                     format!("canon lift type {ty} out of bounds"),
                 ));
             }
@@ -922,12 +928,15 @@ fn validate_canon(
         }
         0x01 => {
             if sr.read_u8()? != 0x00 {
-                return Err(ValidationError::new(sr.pos, "invalid canon lower subtag"));
+                return Err(ValidationError::new(
+                    sr.position,
+                    "invalid canon lower subtag",
+                ));
             }
             let comp_fn = sr.read_u32_leb()?;
             if comp_fn >= spaces.comp_funcs {
                 return Err(ValidationError::new(
-                    sr.pos,
+                    sr.position,
                     format!("canon lower func {comp_fn} out of bounds"),
                 ));
             }
@@ -941,7 +950,7 @@ fn validate_canon(
             let res_ty = sr.read_u32_leb()?;
             if res_ty >= spaces.comp_types {
                 return Err(ValidationError::new(
-                    sr.pos,
+                    sr.position,
                     format!("canon resource type {res_ty} out of bounds"),
                 ));
             }
@@ -949,7 +958,7 @@ fn validate_canon(
         }
         other => {
             return Err(ValidationError::new(
-                sr.pos,
+                sr.position,
                 format!("invalid canonical section op 0x{other:02x}"),
             ));
         }
@@ -967,7 +976,7 @@ fn validate_canon_opt(
             let mem = sr.read_u32_leb()?;
             if mem >= spaces.core_memories {
                 return Err(ValidationError::new(
-                    sr.pos,
+                    sr.position,
                     "canon opt memory out of bounds",
                 ));
             }
@@ -976,12 +985,15 @@ fn validate_canon_opt(
         0x04 | 0x05 => {
             let fn_idx = sr.read_u32_leb()?;
             if fn_idx >= spaces.core_funcs {
-                return Err(ValidationError::new(sr.pos, "canon opt func out of bounds"));
+                return Err(ValidationError::new(
+                    sr.position,
+                    "canon opt func out of bounds",
+                ));
             }
             Ok(())
         }
         other => Err(ValidationError::new(
-            sr.pos,
+            sr.position,
             format!("invalid canonical option 0x{other:02x}"),
         )),
     }
@@ -1036,7 +1048,7 @@ fn validate_extern_desc_no_inc(
         0x00 => {
             if sr.read_u8()? != 0x11 {
                 return Err(ValidationError::new(
-                    sr.pos,
+                    sr.position,
                     "invalid core module extern desc",
                 ));
             }
@@ -1047,7 +1059,7 @@ fn validate_extern_desc_no_inc(
             let tidx = sr.read_u32_leb()?;
             if tidx >= spaces.comp_types {
                 return Err(ValidationError::new(
-                    sr.pos,
+                    sr.position,
                     "extern func type out of bounds",
                 ));
             }
@@ -1063,13 +1075,16 @@ fn validate_extern_desc_no_inc(
                 0x00 => {
                     let tidx = sr.read_u32_leb()?;
                     if tidx >= spaces.comp_types {
-                        return Err(ValidationError::new(sr.pos, "extern eq type out of bounds"));
+                        return Err(ValidationError::new(
+                            sr.position,
+                            "extern eq type out of bounds",
+                        ));
                     }
                 }
                 0x01 => {}
                 other => {
                     return Err(ValidationError::new(
-                        sr.pos,
+                        sr.position,
                         format!("invalid type bound 0x{other:02x}"),
                     ));
                 }
@@ -1080,7 +1095,7 @@ fn validate_extern_desc_no_inc(
             let tidx = sr.read_u32_leb()?;
             if tidx >= spaces.comp_types {
                 return Err(ValidationError::new(
-                    sr.pos,
+                    sr.position,
                     "extern component type out of bounds",
                 ));
             }
@@ -1090,14 +1105,14 @@ fn validate_extern_desc_no_inc(
             let tidx = sr.read_u32_leb()?;
             if tidx >= spaces.comp_types {
                 return Err(ValidationError::new(
-                    sr.pos,
+                    sr.position,
                     "extern instance type out of bounds",
                 ));
             }
             Ok(CompKind::Instance)
         }
         other => Err(ValidationError::new(
-            sr.pos,
+            sr.position,
             format!("invalid component extern desc tag 0x{other:02x}"),
         )),
     }
@@ -1113,7 +1128,7 @@ fn validate_extern_kind_index(
             let core_sort = sr.read_u8()?;
             if core_sort != 0x11 {
                 return Err(ValidationError::new(
-                    sr.pos,
+                    sr.position,
                     "expected core module extern kind",
                 ));
             }
@@ -1126,12 +1141,12 @@ fn validate_extern_kind_index(
         0x05 => CompKind::Instance,
         other => {
             return Err(ValidationError::new(
-                sr.pos,
+                sr.position,
                 format!("invalid component extern kind 0x{other:02x}"),
             ));
         }
     };
-    let idx = sr.read_u32_leb()?;
+    let extern_index = sr.read_u32_leb()?;
     let limit = match kind {
         CompKind::CoreModule => spaces.core_modules,
         CompKind::Func => spaces.comp_funcs,
@@ -1140,10 +1155,10 @@ fn validate_extern_kind_index(
         CompKind::Component => spaces.components,
         CompKind::Instance => spaces.comp_instances,
     };
-    if idx >= limit {
+    if extern_index >= limit {
         return Err(ValidationError::new(
-            sr.pos,
-            format!("component extern index {idx} out of bounds (limit {limit})"),
+            sr.position,
+            format!("component extern index {extern_index} out of bounds (limit {limit})"),
         ));
     }
     Ok(kind)
@@ -1151,29 +1166,29 @@ fn validate_extern_kind_index(
 
 struct Reader<'a> {
     data: &'a [u8],
-    pos: usize,
+    position: usize,
 }
 
 impl<'a> Reader<'a> {
-    fn new(data: &'a [u8], pos: usize) -> Self {
-        Self { data, pos }
+    fn new(data: &'a [u8], position: usize) -> Self {
+        Self { data, position }
     }
 
     fn is_eof(&self) -> bool {
-        self.pos >= self.data.len()
+        self.position >= self.data.len()
     }
 
     fn peek_u8(&self) -> Result<u8, ValidationError> {
         self.data
-            .get(self.pos)
+            .get(self.position)
             .copied()
-            .ok_or_else(|| ValidationError::new(self.pos, "unexpected EOF"))
+            .ok_or_else(|| ValidationError::new(self.position, "unexpected EOF"))
     }
 
     fn read_u8(&mut self) -> Result<u8, ValidationError> {
-        let b = self.peek_u8()?;
-        self.pos += 1;
-        Ok(b)
+        let byte = self.peek_u8()?;
+        self.position += 1;
+        Ok(byte)
     }
 
     #[inline]
@@ -1182,61 +1197,61 @@ impl<'a> Reader<'a> {
         if first < 0x80 {
             return Ok(u32::from(first));
         }
-        let mut res = u32::from(first & 0x7f);
+        let mut result = u32::from(first & 0x7f);
         let mut shift = 7u32;
         for _ in 1..5 {
-            let b = self.read_u8()?;
-            res |= u32::from(b & 0x7f) << shift;
-            if b & 0x80 == 0 {
-                return Ok(res);
+            let byte = self.read_u8()?;
+            result |= u32::from(byte & 0x7f) << shift;
+            if byte & 0x80 == 0 {
+                return Ok(result);
             }
             shift += 7;
         }
-        Err(ValidationError::new(self.pos, "malformed u32 LEB128"))
+        Err(ValidationError::new(self.position, "malformed u32 LEB128"))
     }
 
     fn read_i64_leb(&mut self) -> Result<i64, ValidationError> {
-        let mut res = 0i64;
+        let mut result = 0i64;
         let mut shift = 0u32;
         let mut byte = 0u8;
         for _ in 0..10 {
             byte = self.read_u8()?;
-            res |= i64::from(byte & 0x7f) << shift;
+            result |= i64::from(byte & 0x7f) << shift;
             shift += 7;
             if byte & 0x80 == 0 {
                 if shift < 64 && (byte & 0x40) != 0 {
-                    res |= !0i64 << shift;
+                    result |= !0i64 << shift;
                 }
-                return Ok(res);
+                return Ok(result);
             }
         }
         let _ = byte;
-        Err(ValidationError::new(self.pos, "malformed i64 LEB128"))
+        Err(ValidationError::new(self.position, "malformed i64 LEB128"))
     }
 
     fn read_name(&mut self) -> Result<&'a str, ValidationError> {
         let len = self.read_u32_leb()? as usize;
         let end = self
-            .pos
+            .position
             .checked_add(len)
-            .ok_or_else(|| ValidationError::new(self.pos, "string length overflow"))?;
+            .ok_or_else(|| ValidationError::new(self.position, "string length overflow"))?;
         if end > self.data.len() {
             return Err(ValidationError::new(
-                self.pos,
+                self.position,
                 "string extends past section end",
             ));
         }
-        let s = std::str::from_utf8(&self.data[self.pos..end])
-            .map_err(|_| ValidationError::new(self.pos, "invalid UTF-8 in component name"))?;
-        self.pos = end;
-        Ok(s)
+        let text = std::str::from_utf8(&self.data[self.position..end])
+            .map_err(|_| ValidationError::new(self.position, "invalid UTF-8 in component name"))?;
+        self.position = end;
+        Ok(text)
     }
 
     fn read_extern_name(&mut self) -> Result<&'a str, ValidationError> {
         let tag = self.read_u8()?;
         if tag != 0x00 && tag != 0x01 {
             return Err(ValidationError::new(
-                self.pos,
+                self.position,
                 format!("invalid component extern name tag 0x{tag:02x}"),
             ));
         }

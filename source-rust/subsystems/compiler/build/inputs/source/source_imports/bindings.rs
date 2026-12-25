@@ -232,10 +232,14 @@ pub(crate) fn pending_build_imports(
             .windows(2)
             .all(|pair| (pair[0].source.0, &pair[0].target) < (pair[1].source.0, &pair[1].target))
     {
-        if !pending.is_sorted_by(|a, b| (a.source.0, &a.target) <= (b.source.0, &b.target)) {
-            pending.sort_unstable_by(|a, b| (a.source.0, &a.target).cmp(&(b.source.0, &b.target)));
+        if !pending.is_sorted_by(|left, right| {
+            (left.source.0, &left.target) <= (right.source.0, &right.target)
+        }) {
+            pending.sort_unstable_by(|left, right| {
+                (left.source.0, &left.target).cmp(&(right.source.0, &right.target))
+            });
         }
-        pending.dedup_by(|a, b| a.source == b.source && a.target == b.target);
+        pending.dedup_by(|left, right| left.source == right.source && left.target == right.target);
     }
     pending
 }

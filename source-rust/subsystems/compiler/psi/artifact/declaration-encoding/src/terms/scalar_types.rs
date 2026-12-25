@@ -65,10 +65,10 @@ pub fn encode_integer_type(
         if let Some(first_tag) = pending_tag.take()
             && bytes.len() <= 16
         {
-            let mut buf = [0u8; 17];
-            buf[0] = first_tag;
-            buf[1..1 + bytes.len()].copy_from_slice(bytes);
-            writer.bytes(&buf[..1 + bytes.len()]);
+            let mut buffer = [0u8; 17];
+            buffer[0] = first_tag;
+            buffer[1..1 + bytes.len()].copy_from_slice(bytes);
+            writer.bytes(&buffer[..1 + bytes.len()]);
         } else {
             if let Some(first_tag) = pending_tag.take() {
                 writer.u8(first_tag);

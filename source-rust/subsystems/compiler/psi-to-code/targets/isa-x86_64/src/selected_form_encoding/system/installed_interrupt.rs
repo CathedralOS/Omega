@@ -9,8 +9,8 @@ use super::super::{
 pub(crate) use target_x86_64::form_effects::installed_interrupt::{Form, effects};
 
 impl From<crate::X86InstalledTableEncodingError> for Error {
-    fn from(e: crate::X86InstalledTableEncodingError) -> Self {
-        Self::InstalledTable(Box::new(e))
+    fn from(error: crate::X86InstalledTableEncodingError) -> Self {
+        Self::InstalledTable(Box::new(error))
     }
 }
 

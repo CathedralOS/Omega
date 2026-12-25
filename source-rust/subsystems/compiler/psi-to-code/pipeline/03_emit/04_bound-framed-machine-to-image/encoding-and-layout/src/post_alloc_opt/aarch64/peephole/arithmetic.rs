@@ -174,9 +174,15 @@ fn fuse_zero_extend_u32(producer: u32, consumer: u32) -> Option<u32> {
         let immr = (producer >> 16) & 0x3f;
         let imms = (producer >> 10) & 0x3f;
         if immr > 32 && imms + 1 == immr {
-            let k = 64 - immr;
+            let shift_width = 64 - immr;
             let source = (producer >> 5) & REGISTER;
-            return Some(0x5300_0000 | ((32 - k) << 16) | ((31 - k) << 10) | (source << 5) | rd);
+            return Some(
+                0x5300_0000
+                    | ((32 - shift_width) << 16)
+                    | ((31 - shift_width) << 10)
+                    | (source << 5)
+                    | rd,
+            );
         }
         return None;
     }
@@ -370,7 +376,7 @@ fn fold_add_memory_offsets(words: &mut [Option<u32>]) -> bool {
         let mut killed_by_last = false;
         let mut ok = true;
         while count < MAX_RUN
-            && let Some((pos, mem)) = next_active(words, cursor)
+            && let Some((position, mem)) = next_active(words, cursor)
         {
             if !matches!(mem & 0x3fc0_0000, 0x3900_0000 | 0x3940_0000) {
                 break;
@@ -395,10 +401,10 @@ fn fold_add_memory_offsets(words: &mut [Option<u32>]) -> bool {
                 ok = false;
                 break;
             }
-            positions[count] = pos;
+            positions[count] = position;
             rewritten[count] = (mem & 0xffc0_001f) | ((total / scale) << 10) | (add_base << 5);
             count += 1;
-            cursor = pos + 1;
+            cursor = position + 1;
             if is_load && mem_rt == add_dst {
                 killed_by_last = true;
                 break;
@@ -448,8 +454,10 @@ fn fold_redundant_zero_stores(words: &mut [Option<u32>]) -> bool {
     const WINDOW: usize = 8;
     let mut changed = false;
     let len = words.len();
-    for i in 0..len {
-        let Some(first) = words[i] else { continue };
+    for first_index in 0..len {
+        let Some(first) = words[first_index] else {
+            continue;
+        };
         let Some((base, off1, size1)) = zero_store_range(first) else {
             continue;
         };
@@ -463,10 +471,10 @@ fn fold_redundant_zero_stores(words: &mut [Option<u32>]) -> bool {
             size: size1 as u8,
         };
         let mut seen = 0usize;
-        let mut j = i + 1;
-        while j < len && seen < WINDOW {
-            let Some(word) = words[j] else {
-                j += 1;
+        let mut next_index = first_index + 1;
+        while next_index < len && seen < WINDOW {
+            let Some(word) = words[next_index] else {
+                next_index += 1;
                 continue;
             };
             seen += 1;
@@ -476,9 +484,9 @@ fn fold_redundant_zero_stores(words: &mut [Option<u32>]) -> bool {
                 && off2 >= off1
                 && end2 <= end1
             {
-                words[j] = None;
+                words[next_index] = None;
                 changed = true;
-                j += 1;
+                next_index += 1;
                 continue;
             }
             let decoded = decode_aarch64(word);
@@ -490,7 +498,7 @@ fn fold_redundant_zero_stores(words: &mut [Option<u32>]) -> bool {
             {
                 break;
             }
-            j += 1;
+            next_index += 1;
         }
     }
     changed
@@ -542,26 +550,36 @@ fn rewrite_mem_with_base(
     base_delta: i64,
 ) -> Option<(u32, bool, bool)> {
     // Returns `(rewritten_word, is_load, overwrites_expected_base)`.
-    if let Some(op) = match_signed_offset_pair_op(word)
-        && op.rn == expected_base
+    if let Some(mem_op) = match_signed_offset_pair_op(word)
+        && mem_op.rn == expected_base
     {
-        if !op.is_load && op.class.is_gpr() && (op.rt1 == expected_base || op.rt2 == expected_base)
+        if !mem_op.is_load
+            && mem_op.class.is_gpr()
+            && (mem_op.rt1 == expected_base || mem_op.rt2 == expected_base)
         {
             return None;
         }
-        let new_off = op.offset.checked_add(base_delta)?;
-        let rewritten = encode_ldp_stp(op.is_load, op.class, op.rt1, op.rt2, new_base, new_off)?;
-        let overwrites_expected =
-            op.is_load && op.class.is_gpr() && (op.rt1 == expected_base || op.rt2 == expected_base);
-        return Some((rewritten, op.is_load, overwrites_expected));
+        let new_off = mem_op.offset.checked_add(base_delta)?;
+        let rewritten = encode_ldp_stp(
+            mem_op.is_load,
+            mem_op.class,
+            mem_op.rt1,
+            mem_op.rt2,
+            new_base,
+            new_off,
+        )?;
+        let overwrites_expected = mem_op.is_load
+            && mem_op.class.is_gpr()
+            && (mem_op.rt1 == expected_base || mem_op.rt2 == expected_base);
+        return Some((rewritten, mem_op.is_load, overwrites_expected));
     }
-    if let Some(op) = match_single_mem_op(word)
-        && op.rn == expected_base
+    if let Some(mem_op) = match_single_mem_op(word)
+        && mem_op.rn == expected_base
     {
-        let new_off = op.offset.checked_add(base_delta)?;
+        let new_off = mem_op.offset.checked_add(base_delta)?;
         let (rewritten, is_load, rt) = rewrite_unsigned_single(word, new_base, new_off)?;
-        let overwrites_expected = is_load && op.class.is_gpr() && rt == expected_base;
-        let writes_or_reads_expected = op.class.is_gpr() && rt == expected_base;
+        let overwrites_expected = is_load && mem_op.class.is_gpr() && rt == expected_base;
+        let writes_or_reads_expected = mem_op.class.is_gpr() && rt == expected_base;
         if !is_load && writes_or_reads_expected {
             return None;
         }
@@ -603,7 +621,9 @@ fn fold_address_anchors(words: &mut [Option<u32>]) -> bool {
         {
             let resolved = if rn < 31 {
                 match anchors[rn as usize] {
-                    Some((root, base_off)) => base_off.checked_add(delta).map(|off| (root, off)),
+                    Some((root, base_off)) => base_off
+                        .checked_add(delta)
+                        .map(|resolved_offset| (root, resolved_offset)),
                     None => Some((rn, delta)),
                 }
             } else {
@@ -712,8 +732,10 @@ pub(in crate::post_alloc_opt) fn fold_store_to_load(words: &mut [Option<u32>]) -
 
     let mut changed = false;
     let len = words.len();
-    for i in 0..len {
-        let Some(store_word) = words[i] else { continue };
+    for store_index in 0..len {
+        let Some(store_word) = words[store_index] else {
+            continue;
+        };
         let mut slots: [Option<ForwardSlot>; 2] = [None, None];
         if matches!(store_word & 0xffc0_0000, 0xf900_0000 | 0xb900_0000)
             && let Some(store) = match_single_mem_op(store_word)
@@ -771,10 +793,10 @@ pub(in crate::post_alloc_opt) fn fold_store_to_load(words: &mut [Option<u32>]) -
             continue;
         }
         let mut seen = 0usize;
-        let mut j = i + 1;
-        while j < len && seen < S2L_WINDOW {
-            let Some(word) = words[j] else {
-                j += 1;
+        let mut scan_index = store_index + 1;
+        while scan_index < len && seen < S2L_WINDOW {
+            let Some(word) = words[scan_index] else {
+                scan_index += 1;
                 continue;
             };
             seen += 1;
@@ -798,14 +820,14 @@ pub(in crate::post_alloc_opt) fn fold_store_to_load(words: &mut [Option<u32>]) -
                     match slot.class {
                         SingleRegClass::X => {
                             if load.rt == slot.rt {
-                                words[j] = None;
+                                words[scan_index] = None;
                             } else {
-                                words[j] = Some(0xaa00_03e0 | (slot.rt << 16) | load.rt);
+                                words[scan_index] = Some(0xaa00_03e0 | (slot.rt << 16) | load.rt);
                             }
                             changed = true;
                         }
                         SingleRegClass::W => {
-                            words[j] = Some(0x2a00_03e0 | (slot.rt << 16) | load.rt);
+                            words[scan_index] = Some(0x2a00_03e0 | (slot.rt << 16) | load.rt);
                             changed = true;
                         }
                         SingleRegClass::B
@@ -816,8 +838,8 @@ pub(in crate::post_alloc_opt) fn fold_store_to_load(words: &mut [Option<u32>]) -
                     }
                     let load_mask = gpr_or_zr(load.rt);
                     for active in &mut slots {
-                        if let Some(s) = active
-                            && (load_mask & s.watch_mask) != 0
+                        if let Some(slot) = active
+                            && (load_mask & slot.watch_mask) != 0
                         {
                             *active = None;
                         }
@@ -825,16 +847,16 @@ pub(in crate::post_alloc_opt) fn fold_store_to_load(words: &mut [Option<u32>]) -
                     if slots[0].is_none() && slots[1].is_none() {
                         break;
                     }
-                    j += 1;
+                    scan_index += 1;
                     continue;
                 }
             }
             for active in &mut slots {
-                if let Some(s) = active {
-                    if (decoded.writes & s.watch_mask) != 0 {
+                if let Some(slot) = active {
+                    if (decoded.writes & slot.watch_mask) != 0 {
                         *active = None;
                     } else if let MemAccess::Store(other_loc) = decoded.mem
-                        && may_alias_loc(other_loc, s.loc)
+                        && may_alias_loc(other_loc, slot.loc)
                     {
                         *active = None;
                     }
@@ -843,7 +865,7 @@ pub(in crate::post_alloc_opt) fn fold_store_to_load(words: &mut [Option<u32>]) -
             if slots[0].is_none() && slots[1].is_none() {
                 break;
             }
-            j += 1;
+            scan_index += 1;
         }
     }
     changed

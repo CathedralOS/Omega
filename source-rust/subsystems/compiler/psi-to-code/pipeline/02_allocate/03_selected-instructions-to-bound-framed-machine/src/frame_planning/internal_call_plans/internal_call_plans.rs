@@ -234,23 +234,24 @@ fn prepare(
                             .memory_accesses
                             .iter()
                             .enumerate()
-                            .filter_map(|(idx, row)| match row.origin {
+                            .filter_map(|(row_index, row)| match row.origin {
                                 selected_instructions::SelectedMemoryAccessOrigin::Operation(
-                                    op,
-                                ) => Some((op, row.place, idx)),
+                                    entry_operation,
+                                ) => Some((entry_operation, row.place, row_index)),
                                 selected_instructions::SelectedMemoryAccessOrigin::Edge(_)
                                 | selected_instructions::SelectedMemoryAccessOrigin::Block(_) => {
                                     None
                                 }
                             })
                             .collect();
-                        rows.sort_by_key(|&(op, place, _)| (op, place));
+                        rows.sort_by_key(|&(entry_operation, place, _)| (entry_operation, place));
                         rows
                     });
-                    let start = index
-                        .partition_point(|&(op, place, _)| (op, place) < (operation, target.place));
-                    for &(op, place, row_idx) in &index[start..] {
-                        if op != operation || place != target.place {
+                    let start = index.partition_point(|&(entry_operation, place, _)| {
+                        (entry_operation, place) < (operation, target.place)
+                    });
+                    for &(entry_operation, place, row_idx) in &index[start..] {
+                        if entry_operation != operation || place != target.place {
                             break;
                         }
                         let row = &selected.memory_accesses[row_idx];

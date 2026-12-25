@@ -77,58 +77,62 @@ impl Comparison {
     }
 
     pub fn finalist(&self, id: u64) {
-        let mut s = self.0.lock().unwrap();
-        if s.phase == Phase::Candidate {
-            s.ensure_pair(id);
+        let mut state = self.0.lock().unwrap();
+        if state.phase == Phase::Candidate {
+            state.ensure_pair(id);
         }
     }
     pub fn measuring(&self, id: u64) -> bool {
-        let s = self.0.lock().unwrap();
-        s.phase != Phase::Publish && s.index_of(id).is_ok()
+        let state = self.0.lock().unwrap();
+        state.phase != Phase::Publish && state.index_of(id).is_ok()
     }
     pub fn record(&self, id: u64, cost: Cost) {
-        let mut s = self.0.lock().unwrap();
-        let phase = s.phase;
-        let Some(p) = s.get_mut(id) else {
+        let mut state = self.0.lock().unwrap();
+        let phase = state.phase;
+        let Some(pair) = state.get_mut(id) else {
             return;
         };
         let slot = match phase {
-            Phase::Candidate => &mut p.candidate,
-            Phase::Ordinary => &mut p.ordinary,
+            Phase::Candidate => &mut pair.candidate,
+            Phase::Ordinary => &mut pair.ordinary,
             Phase::Publish => return,
         };
         if slot.replace(cost).is_some_and(|old| old != cost) {
-            p.ambiguous = true;
+            pair.ambiguous = true;
         }
     }
     pub fn baseline(&self) -> bool {
-        let mut s = self.0.lock().unwrap();
-        s.phase = Phase::Ordinary;
-        s.pairs
+        let mut state = self.0.lock().unwrap();
+        state.phase = Phase::Ordinary;
+        state
+            .pairs
             .iter()
-            .any(|(_, p)| p.candidate.is_some() && !p.ambiguous)
+            .any(|(_, pair)| pair.candidate.is_some() && !pair.ambiguous)
     }
     pub fn finish(&self) -> Vec<(u64, Cost, Cost)> {
-        let mut s = self.0.lock().unwrap();
-        s.phase = Phase::Publish;
-        s.pairs
+        let mut state = self.0.lock().unwrap();
+        state.phase = Phase::Publish;
+        state
+            .pairs
             .iter()
-            .filter(|(_, p)| !p.ambiguous)
-            .filter_map(|&(id, ref p)| Some((id, p.candidate?, p.ordinary?)))
+            .filter(|(_, pair)| !pair.ambiguous)
+            .filter_map(|&(id, ref pair)| Some((id, pair.candidate?, pair.ordinary?)))
             .collect()
     }
     pub fn prefer_ordinary(&self, id: u64) -> bool {
-        let s = self.0.lock().unwrap();
-        let Some(p) = s.get(id) else {
+        let state = self.0.lock().unwrap();
+        let Some(pair) = state.get(id) else {
             return false;
         };
-        if p.ambiguous {
+        if pair.ambiguous {
             return false;
         }
-        match (s.phase, p.candidate, p.ordinary) {
+        match (state.phase, pair.candidate, pair.ordinary) {
             (Phase::Ordinary, Some(_), _) => true,
             // Ties stay with ordinary recovery; a finalist must strictly beat the baseline to replace it.
-            (Phase::Publish, Some(c), Some(o)) => o.score() <= c.score(),
+            (Phase::Publish, Some(candidate), Some(ordinary)) => {
+                ordinary.score() <= candidate.score()
+            }
             _ => false,
         }
     }

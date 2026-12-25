@@ -17,12 +17,12 @@ pub(in crate::selected_rewrites::vector_promotion) fn specialize_encoded_scalar_
     keys: &SelectedConstraintKeys,
     gpr64_class: RegisterClassId,
 ) {
-    let n = functions.len();
-    let has_encoded_scalar = |f: &SelectedFunction| {
-        f.blocks.iter().any(|b| {
-            b.instructions.iter().any(|i| {
+    let function_count = functions.len();
+    let has_encoded_scalar = |function: &SelectedFunction| {
+        function.blocks.iter().any(|block| {
+            block.instructions.iter().any(|instruction| {
                 matches!(
-                    i.kind,
+                    instruction.kind,
                     SelectedInstructionKind::LoadEncodedScalar
                         | SelectedInstructionKind::StoreEncodedScalar
                 )
@@ -50,7 +50,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn specialize_encoded_scalar_
     let machine_to_idx: FlatMap<MachineId, usize> = functions
         .iter()
         .enumerate()
-        .map(|(i, f)| (f.machine, i))
+        .map(|(function_index, function)| (function.machine, function_index))
         .collect();
 
     // Each summary reads the unchanged program. Keep the input order for
@@ -69,10 +69,10 @@ pub(in crate::selected_rewrites::vector_promotion) fn specialize_encoded_scalar_
                                 identity,
                             },
                     } => {
-                        if let Some(idx) = identity.callback_thunk_placement_index()
-                            && idx < n
+                        if let Some(placement_index) = identity.callback_thunk_placement_index()
+                            && placement_index < function_count
                         {
-                            taken_indices.push(idx);
+                            taken_indices.push(placement_index);
                         } else {
                             take_all = true;
                         }
@@ -83,8 +83,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn specialize_encoded_scalar_
                                 machine,
                             },
                     } => {
-                        if let Some(&idx) = machine_to_idx.get(&machine) {
-                            taken_indices.push(idx);
+                        if let Some(&function_index) = machine_to_idx.get(&machine) {
+                            taken_indices.push(function_index);
                         }
                     }
                     _ => {}
@@ -94,47 +94,49 @@ pub(in crate::selected_rewrites::vector_promotion) fn specialize_encoded_scalar_
         (analysis, taken_indices, take_all)
     };
     let mut scratch = AnalyzeScratch::default();
-    let analyzed: Vec<(FuncAnalysis, Vec<usize>, bool)> =
-        functions.iter().map(|f| analyze(&mut scratch, f)).collect();
+    let analyzed: Vec<(FuncAnalysis, Vec<usize>, bool)> = functions
+        .iter()
+        .map(|function| analyze(&mut scratch, function))
+        .collect();
 
     // 1. Determine which functions may be called externally / indirectly.
-    let mut has_internal_caller = vec![false; n];
-    let mut address_taken = vec![false; n];
-    let mut analyses = Vec::with_capacity(n);
-    for (a, taken_indices, take_all) in analyzed {
-        for call in &a.direct_calls {
+    let mut has_internal_caller = vec![false; function_count];
+    let mut address_taken = vec![false; function_count];
+    let mut analyses = Vec::with_capacity(function_count);
+    for (analysis, taken_indices, take_all) in analyzed {
+        for call in &analysis.direct_calls {
             has_internal_caller[call.callee_idx] = true;
         }
-        for &callee_idx in &a.untracked_direct_callees {
+        for &callee_idx in &analysis.untracked_direct_callees {
             address_taken[callee_idx] = true;
         }
         if take_all {
             address_taken.fill(true);
         } else {
-            for idx in taken_indices {
-                address_taken[idx] = true;
+            for callee_index in taken_indices {
+                address_taken[callee_index] = true;
             }
         }
-        analyses.push(a);
+        analyses.push(analysis);
     }
 
-    let mut externally_callable = vec![false; n];
-    if let Some(c) = contracts
-        && let Some(execution) = c.execution()
+    let mut externally_callable = vec![false; function_count];
+    if let Some(contract_table) = contracts
+        && let Some(execution) = contract_table.execution()
     {
         let reach = execution.callable_invocations();
-        for &m in &reach.roots {
-            if let Some(&idx) = machine_to_idx.get(&m) {
-                externally_callable[idx] = true;
+        for &machine_id in &reach.roots {
+            if let Some(&function_index) = machine_to_idx.get(&machine_id) {
+                externally_callable[function_index] = true;
             }
         }
         for &(entry, _) in execution.entry_callable_invocations() {
-            if let Some(&idx) = machine_to_idx.get(&entry) {
-                externally_callable[idx] = true;
+            if let Some(&function_index) = machine_to_idx.get(&entry) {
+                externally_callable[function_index] = true;
             }
         }
-        if let Some(&idx) = machine_to_idx.get(&execution.roots().entry) {
-            externally_callable[idx] = true;
+        if let Some(&function_index) = machine_to_idx.get(&execution.roots().entry) {
+            externally_callable[function_index] = true;
         }
         for reached in &reach.invocations {
             if !reached.targets_are_resolved() {
@@ -145,19 +147,22 @@ pub(in crate::selected_rewrites::vector_promotion) fn specialize_encoded_scalar_
                 reached.target,
                 terminal_psi::execution::callable_reach::ReachedCallableTarget::Declaration(_)
             ) {
-                for &m in &reached.selected_machines {
-                    if let Some(&idx) = machine_to_idx.get(&m) {
-                        externally_callable[idx] = true;
+                for &machine_id in &reached.selected_machines {
+                    if let Some(&function_index) = machine_to_idx.get(&machine_id) {
+                        externally_callable[function_index] = true;
                     }
                 }
             }
         }
-        for (i, f) in functions.iter().enumerate() {
-            let is_hw_entry = c.function_abi(f.machine).is_some_and(|abi| {
-                abi.assembly_hardware_entry.is_some() || abi.assembly_return.is_some()
-            });
-            if !has_internal_caller[i] || address_taken[i] || is_hw_entry {
-                externally_callable[i] = true;
+        for (function_index, function) in functions.iter().enumerate() {
+            let is_hw_entry = contract_table
+                .function_abi(function.machine)
+                .is_some_and(|abi| {
+                    abi.assembly_hardware_entry.is_some() || abi.assembly_return.is_some()
+                });
+            if !has_internal_caller[function_index] || address_taken[function_index] || is_hw_entry
+            {
+                externally_callable[function_index] = true;
             }
         }
     } else {
@@ -172,7 +177,11 @@ pub(in crate::selected_rewrites::vector_promotion) fn specialize_encoded_scalar_
         .iter()
         .any(|analysis| !analysis.param_mutated_at_8.is_empty());
     let mut param_mutated_at_8: FunctionSetBuckets<ParamPtrNode> =
-        FunctionSetBuckets::new(if has_any_mutated_param { n } else { 0 });
+        FunctionSetBuckets::new(if has_any_mutated_param {
+            function_count
+        } else {
+            0
+        });
     if has_any_mutated_param {
         for (fn_idx, analysis) in analyses.iter().enumerate() {
             for &node in analysis.param_mutated_at_8.iter() {
@@ -198,7 +207,8 @@ pub(in crate::selected_rewrites::vector_promotion) fn specialize_encoded_scalar_
     }
 
     // Finalize which local slots are provably NOT mutated at offset 8 by callees.
-    let mut local_safe: FunctionSetBuckets<LocalStorageSlotId> = FunctionSetBuckets::new(n);
+    let mut local_safe: FunctionSetBuckets<LocalStorageSlotId> =
+        FunctionSetBuckets::new(function_count);
     for (fn_idx, analysis) in analyses.iter().enumerate() {
         for (slot, _) in analysis.local_qwords.keys() {
             if analysis.local_escaped_mutably.contains(&slot) {
@@ -229,27 +239,30 @@ pub(in crate::selected_rewrites::vector_promotion) fn specialize_encoded_scalar_
     );
 
     // 4. Rewrite: materialize resolved constant codecs directly before LoadEncodedScalar / StoreEncodedScalar.
-    for f_idx in 0..n {
+    for f_idx in 0..function_count {
         if !analyses[f_idx].has_encoded_scalar {
             continue;
         }
         let mut next_inst_id = functions[f_idx]
             .blocks
             .iter()
-            .flat_map(|b| {
-                b.instructions
+            .flat_map(|block| {
+                block
+                    .instructions
                     .iter()
-                    .map(|i| i.id.0)
-                    .chain(std::iter::once(terminator_instruction(&b.terminator).id.0))
+                    .map(|instruction| instruction.id.0)
+                    .chain(std::iter::once(
+                        terminator_instruction(&block.terminator).id.0,
+                    ))
             })
             .max()
-            .map_or(0, |m| m.saturating_add(1));
+            .map_or(0, |max_id| max_id.saturating_add(1));
         let mut next_vreg_id = functions[f_idx]
             .virtual_registers
             .iter()
-            .map(|r| r.id.0)
+            .map(|register| register.id.0)
             .max()
-            .map_or(0, |m| m.saturating_add(1));
+            .map_or(0, |max_id| max_id.saturating_add(1));
         let (has_settlements, settled_blocks) = cleanup::collect_settled_blocks(&functions[f_idx]);
         let mut added_vregs: Vec<VirtualRegister> = Vec::new();
 
@@ -281,11 +294,11 @@ pub(in crate::selected_rewrites::vector_promotion) fn specialize_encoded_scalar_
                     && !inst
                         .operands
                         .iter()
-                        .any(|o| o.fixed_view.is_some() || o.tied_to.is_some())
+                        .any(|operand| operand.fixed_view.is_some() || operand.tied_to.is_some())
                 {
                     let codec_vreg = inst.operands[1].virtual_register;
                     if !analyses[f_idx].const_gpr.contains_key(&codec_vreg)
-                        && let Some(&src) = analyses[f_idx].vreg_qword.get(&codec_vreg)
+                        && let Some(&source) = analyses[f_idx].vreg_qword.get(&codec_vreg)
                         && let Some(codec) = resolve_qword(
                             &analyses,
                             &externally_callable,
@@ -293,7 +306,7 @@ pub(in crate::selected_rewrites::vector_promotion) fn specialize_encoded_scalar_
                             &param_mutated_at_8,
                             &lattices,
                             f_idx,
-                            src,
+                            source,
                             4,
                         )
                         .as_const()
@@ -360,7 +373,7 @@ pub(super) fn lower_constant_codec_encoded_scalars(
         || copy_row
             .operands
             .iter()
-            .any(|o| o.fixed_view.is_some() || o.tied_to.is_some())
+            .any(|operand| operand.fixed_view.is_some() || operand.tied_to.is_some())
     {
         return;
     }
@@ -372,7 +385,7 @@ pub(super) fn lower_constant_codec_encoded_scalars(
             && row
                 .operands
                 .iter()
-                .all(|o| o.fixed_view.is_none() && o.tied_to.is_none()))
+                .all(|operand| operand.fixed_view.is_none() && operand.tied_to.is_none()))
         .then_some((key, row))
     });
     let multi_def = collect_multi_def_vregs(function);
@@ -385,20 +398,23 @@ pub(super) fn lower_constant_codec_encoded_scalars(
     let mut next_inst_id = function
         .blocks
         .iter()
-        .flat_map(|b| {
-            b.instructions
+        .flat_map(|block| {
+            block
+                .instructions
                 .iter()
-                .map(|i| i.id.0)
-                .chain(std::iter::once(terminator_instruction(&b.terminator).id.0))
+                .map(|instruction| instruction.id.0)
+                .chain(std::iter::once(
+                    terminator_instruction(&block.terminator).id.0,
+                ))
         })
         .max()
-        .map_or(0, |m| m.saturating_add(1));
+        .map_or(0, |max_id| max_id.saturating_add(1));
     let mut next_vreg_id = function
         .virtual_registers
         .iter()
-        .map(|r| r.id.0)
+        .map(|register| register.id.0)
         .max()
-        .map_or(0, |m| m.saturating_add(1));
+        .map_or(0, |max_id| max_id.saturating_add(1));
     let mut added_vregs: Vec<VirtualRegister> = Vec::new();
     let mut rehomed_origins: Vec<(
         VirtualRegisterId,
@@ -434,23 +450,23 @@ pub(super) fn lower_constant_codec_encoded_scalars(
             )]
             match inst.kind {
                 SelectedInstructionKind::MaterializeI64 { value } if inst.operands.len() == 1 => {
-                    let dst = inst.operands[0].virtual_register;
-                    if !multi_def.contains(&dst)
+                    let destination = inst.operands[0].virtual_register;
+                    if !multi_def.contains(&destination)
                         && let Some(raw) = integer_value_to_u64(value)
                     {
-                        const_gpr.insert(dst, raw);
+                        const_gpr.insert(destination, raw);
                     }
                     out.push(inst);
                 }
                 SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
-                    let src = inst.operands[0].virtual_register;
-                    let dst = inst.operands[1].virtual_register;
-                    if !multi_def.contains(&dst) {
-                        if let Some(&val) = const_gpr.get(&src) {
-                            const_gpr.insert(dst, val);
+                    let source = inst.operands[0].virtual_register;
+                    let destination = inst.operands[1].virtual_register;
+                    if !multi_def.contains(&destination) {
+                        if let Some(&constant) = const_gpr.get(&source) {
+                            const_gpr.insert(destination, constant);
                         }
-                        if let Some(&loc) = local_ptr.get(&src) {
-                            local_ptr.insert(dst, loc);
+                        if let Some(&loc) = local_ptr.get(&source) {
+                            local_ptr.insert(destination, loc);
                         }
                     }
                     out.push(inst);
@@ -458,28 +474,28 @@ pub(super) fn lower_constant_codec_encoded_scalars(
                 SelectedInstructionKind::WrappingAddI64Immediate { offset }
                     if inst.operands.len() == 2 =>
                 {
-                    let src = inst.operands[0].virtual_register;
-                    let dst = inst.operands[1].virtual_register;
-                    if !multi_def.contains(&dst)
-                        && let Some(&(slot, base_off)) = local_ptr.get(&src)
+                    let source = inst.operands[0].virtual_register;
+                    let destination = inst.operands[1].virtual_register;
+                    if !multi_def.contains(&destination)
+                        && let Some(&(slot, base_off)) = local_ptr.get(&source)
                         && let Ok(delta) = u32::try_from(offset)
-                        && let Some(off) = base_off.checked_add(delta)
+                        && let Some(byte_offset) = base_off.checked_add(delta)
                     {
-                        local_ptr.insert(dst, (slot, off));
+                        local_ptr.insert(destination, (slot, byte_offset));
                     }
                     out.push(inst);
                 }
                 SelectedInstructionKind::ByteViewAddress if inst.operands.len() == 3 => {
                     let base = inst.operands[0].virtual_register;
                     let offset_vreg = inst.operands[1].virtual_register;
-                    let dst = inst.operands[2].virtual_register;
-                    if !multi_def.contains(&dst)
+                    let destination = inst.operands[2].virtual_register;
+                    if !multi_def.contains(&destination)
                         && let Some(&(slot, base_off)) = local_ptr.get(&base)
                         && let Some(&delta_u64) = const_gpr.get(&offset_vreg)
                         && let Ok(delta) = u32::try_from(delta_u64)
-                        && let Some(off) = base_off.checked_add(delta)
+                        && let Some(byte_offset) = base_off.checked_add(delta)
                     {
-                        local_ptr.insert(dst, (slot, off));
+                        local_ptr.insert(destination, (slot, byte_offset));
                     }
                     out.push(inst);
                 }
@@ -487,9 +503,9 @@ pub(super) fn lower_constant_codec_encoded_scalars(
                     slot: FrameStorageSlotId::Local(slot),
                     byte_offset,
                 } if inst.operands.len() == 1 => {
-                    let dst = inst.operands[0].virtual_register;
-                    if !multi_def.contains(&dst) {
-                        local_ptr.insert(dst, (slot, byte_offset));
+                    let destination = inst.operands[0].virtual_register;
+                    if !multi_def.contains(&destination) {
+                        local_ptr.insert(destination, (slot, byte_offset));
                     }
                     out.push(inst);
                 }
@@ -497,22 +513,23 @@ pub(super) fn lower_constant_codec_encoded_scalars(
                     byte_offset,
                     byte_size,
                 } if inst.operands.len() == 2 => {
-                    let ptr = inst.operands[0].virtual_register;
-                    let val = inst.operands[1].virtual_register;
-                    if let Some(&(slot, base_off)) = local_ptr.get(&ptr) {
-                        let off = base_off.saturating_add(byte_offset);
-                        if !multi_def.contains(&val) {
-                            last_local_store.insert((slot, off), (byte_size, val));
+                    let pointer_register = inst.operands[0].virtual_register;
+                    let value_register = inst.operands[1].virtual_register;
+                    if let Some(&(slot, base_off)) = local_ptr.get(&pointer_register) {
+                        let combined_offset = base_off.saturating_add(byte_offset);
+                        if !multi_def.contains(&value_register) {
+                            last_local_store
+                                .insert((slot, combined_offset), (byte_size, value_register));
                             if byte_size == 8
-                                && let Some(&target_loc) = local_ptr.get(&val)
+                                && let Some(&target_loc) = local_ptr.get(&value_register)
                             {
-                                slot_stored_ptr.insert((slot, off), target_loc);
+                                slot_stored_ptr.insert((slot, combined_offset), target_loc);
                             } else {
-                                slot_stored_ptr.remove(&(slot, off));
+                                slot_stored_ptr.remove(&(slot, combined_offset));
                             }
                         } else {
-                            last_local_store.remove(&(slot, off));
-                            slot_stored_ptr.remove(&(slot, off));
+                            last_local_store.remove(&(slot, combined_offset));
+                            slot_stored_ptr.remove(&(slot, combined_offset));
                         }
                     } else {
                         last_local_store.clear();
@@ -547,11 +564,11 @@ pub(super) fn lower_constant_codec_encoded_scalars(
                         SelectedInstructionKind::Store64 { .. } => 8,
                         _ => unreachable!(),
                     };
-                    let val = inst.operands[0].virtual_register;
-                    if !multi_def.contains(&val) {
-                        last_local_store.insert((slot, byte_offset), (byte_size, val));
+                    let value_register = inst.operands[0].virtual_register;
+                    if !multi_def.contains(&value_register) {
+                        last_local_store.insert((slot, byte_offset), (byte_size, value_register));
                         if byte_size == 8
-                            && let Some(&target_loc) = local_ptr.get(&val)
+                            && let Some(&target_loc) = local_ptr.get(&value_register)
                         {
                             slot_stored_ptr.insert((slot, byte_offset), target_loc);
                         } else {
@@ -564,14 +581,14 @@ pub(super) fn lower_constant_codec_encoded_scalars(
                     out.push(inst);
                 }
                 SelectedInstructionKind::Load64 { byte_offset } if inst.operands.len() == 2 => {
-                    let ptr = inst.operands[0].virtual_register;
-                    let dst = inst.operands[1].virtual_register;
-                    if !multi_def.contains(&dst)
-                        && let Some(&(slot, base_off)) = local_ptr.get(&ptr)
+                    let pointer_register = inst.operands[0].virtual_register;
+                    let destination = inst.operands[1].virtual_register;
+                    if !multi_def.contains(&destination)
+                        && let Some(&(slot, base_off)) = local_ptr.get(&pointer_register)
                         && let Some(&target_loc) =
                             slot_stored_ptr.get(&(slot, base_off.saturating_add(byte_offset)))
                     {
-                        local_ptr.insert(dst, target_loc);
+                        local_ptr.insert(destination, target_loc);
                     }
                     out.push(inst);
                 }
@@ -579,11 +596,11 @@ pub(super) fn lower_constant_codec_encoded_scalars(
                     slot: FrameStorageSlotId::Local(slot),
                     byte_offset,
                 } if inst.operands.len() == 1 => {
-                    let dst = inst.operands[0].virtual_register;
-                    if !multi_def.contains(&dst)
+                    let destination = inst.operands[0].virtual_register;
+                    if !multi_def.contains(&destination)
                         && let Some(&target_loc) = slot_stored_ptr.get(&(slot, byte_offset))
                     {
-                        local_ptr.insert(dst, target_loc);
+                        local_ptr.insert(destination, target_loc);
                     }
                     out.push(inst);
                 }
@@ -591,23 +608,23 @@ pub(super) fn lower_constant_codec_encoded_scalars(
                     if inst.operands.len() == 6
                         && inst.implicit_uses.is_empty()
                         && inst.implicit_defs.is_empty()
-                        && !inst
-                            .operands
-                            .iter()
-                            .any(|o| o.fixed_view.is_some() || o.tied_to.is_some())
+                        && !inst.operands.iter().any(|operand| {
+                            operand.fixed_view.is_some() || operand.tied_to.is_some()
+                        })
                         && let Some(&codec) = const_gpr.get(&inst.operands[1].virtual_register)
                         && (codec & !0x1ff) == 0
                         && matches!(codec & 0xff, 1 | 2 | 4 | 8)
                         && let Some((store_key, store_row)) = store_pair =>
                 {
                     let byte_size = (codec & 0xff) as u8;
-                    let ptr = inst.operands[0].virtual_register;
-                    let val = inst.operands[2].virtual_register;
-                    if let Some(&(slot, off)) = local_ptr.get(&ptr) {
-                        if !multi_def.contains(&val) {
-                            last_local_store.insert((slot, off), (byte_size, val));
+                    let pointer_register = inst.operands[0].virtual_register;
+                    let value_register = inst.operands[2].virtual_register;
+                    if let Some(&(slot, slot_offset)) = local_ptr.get(&pointer_register) {
+                        if !multi_def.contains(&value_register) {
+                            last_local_store
+                                .insert((slot, slot_offset), (byte_size, value_register));
                         } else {
-                            last_local_store.remove(&(slot, off));
+                            last_local_store.remove(&(slot, slot_offset));
                         }
                     } else {
                         last_local_store.clear();
@@ -619,7 +636,8 @@ pub(super) fn lower_constant_codec_encoded_scalars(
                             byte_size,
                         },
                         constraint: store_key,
-                        operands: make_operands(store_row, &[ptr, val]).into(),
+                        operands: make_operands(store_row, &[pointer_register, value_register])
+                            .into(),
                         implicit_uses: (store_row.implicit_uses.as_slice()).into(),
                         implicit_defs: (store_row.implicit_defs.as_slice()).into(),
                         clobbers: (store_row.clobbers.as_slice()).into(),
@@ -630,44 +648,43 @@ pub(super) fn lower_constant_codec_encoded_scalars(
                     if inst.operands.len() == 6
                         && inst.implicit_uses.is_empty()
                         && inst.implicit_defs.is_empty()
-                        && !inst
-                            .operands
-                            .iter()
-                            .any(|o| o.fixed_view.is_some() || o.tied_to.is_some())
+                        && !inst.operands.iter().any(|operand| {
+                            operand.fixed_view.is_some() || operand.tied_to.is_some()
+                        })
                         && let Some(&codec) = const_gpr.get(&inst.operands[1].virtual_register)
                         && (codec & !0x1ff) == 0
                         && matches!(codec & 0xff, 1 | 2 | 4 | 8)
                         && let Some((load_kind, load_key)) = match (codec & 0xff) as u8 {
-                            1 => keys
-                                .load8
-                                .map(|k| (SelectedInstructionKind::Load8 { byte_offset: 0 }, k)),
-                            2 => keys
-                                .load16
-                                .map(|k| (SelectedInstructionKind::Load16 { byte_offset: 0 }, k)),
-                            4 => keys
-                                .load32
-                                .map(|k| (SelectedInstructionKind::Load32 { byte_offset: 0 }, k)),
-                            8 => keys
-                                .load64
-                                .map(|k| (SelectedInstructionKind::Load64 { byte_offset: 0 }, k)),
+                            1 => keys.load8.map(|key| {
+                                (SelectedInstructionKind::Load8 { byte_offset: 0 }, key)
+                            }),
+                            2 => keys.load16.map(|key| {
+                                (SelectedInstructionKind::Load16 { byte_offset: 0 }, key)
+                            }),
+                            4 => keys.load32.map(|key| {
+                                (SelectedInstructionKind::Load32 { byte_offset: 0 }, key)
+                            }),
+                            8 => keys.load64.map(|key| {
+                                (SelectedInstructionKind::Load64 { byte_offset: 0 }, key)
+                            }),
                             _ => None,
                         }
                         && let Some(load_row) = environment.constraint(load_key)
                         && load_row.operands.len() == 2
-                        && load_row
-                            .operands
-                            .iter()
-                            .all(|o| o.fixed_view.is_none() && o.tied_to.is_none()) =>
+                        && load_row.operands.iter().all(|operand| {
+                            operand.fixed_view.is_none() && operand.tied_to.is_none()
+                        }) =>
                 {
                     let byte_size = (codec & 0xff) as u8;
                     let is_signed = (codec & 0x100) != 0 && byte_size < 8;
-                    let ptr = inst.operands[0].virtual_register;
-                    let dst = inst.operands[5].virtual_register;
-                    let forwarded = if !multi_def.contains(&dst)
+                    let pointer_register = inst.operands[0].virtual_register;
+                    let destination = inst.operands[5].virtual_register;
+                    let forwarded = if !multi_def.contains(&destination)
                         && !inst.provenance.has_any_obligations()
                         && !obligation_read_insts.contains(&inst.id)
-                        && let Some(&(slot, off)) = local_ptr.get(&ptr)
-                        && let Some(&(stored_size, src_vreg)) = last_local_store.get(&(slot, off))
+                        && let Some(&(slot, slot_offset)) = local_ptr.get(&pointer_register)
+                        && let Some(&(stored_size, src_vreg)) =
+                            last_local_store.get(&(slot, slot_offset))
                         && stored_size >= byte_size
                     {
                         Some(src_vreg)
@@ -689,7 +706,7 @@ pub(super) fn lower_constant_codec_encoded_scalars(
                             id: inst.id,
                             kind: ext_kind,
                             constraint: keys.copy_i64,
-                            operands: make_operands(copy_row, &[src_vreg, dst]).into(),
+                            operands: make_operands(copy_row, &[src_vreg, destination]).into(),
                             implicit_uses: (copy_row.implicit_uses.as_slice()).into(),
                             implicit_defs: (copy_row.implicit_defs.as_slice()).into(),
                             clobbers: (copy_row.clobbers.as_slice()).into(),
@@ -717,7 +734,7 @@ pub(super) fn lower_constant_codec_encoded_scalars(
                             id: inst.id,
                             kind: load_kind,
                             constraint: load_key,
-                            operands: make_operands(load_row, &[ptr, raw]).into(),
+                            operands: make_operands(load_row, &[pointer_register, raw]).into(),
                             implicit_uses: (load_row.implicit_uses.as_slice()).into(),
                             implicit_defs: (load_row.implicit_defs.as_slice()).into(),
                             clobbers: (load_row.clobbers.as_slice()).into(),
@@ -735,19 +752,20 @@ pub(super) fn lower_constant_codec_encoded_scalars(
                             id: ext_id,
                             kind: sign_ext_kind,
                             constraint: keys.copy_i64,
-                            operands: make_operands(copy_row, &[raw, dst]).into(),
+                            operands: make_operands(copy_row, &[raw, destination]).into(),
                             implicit_uses: (copy_row.implicit_uses.as_slice()).into(),
                             implicit_defs: (copy_row.implicit_defs.as_slice()).into(),
                             clobbers: (copy_row.clobbers.as_slice()).into(),
                             provenance: SelectedInstructionProvenance::default(),
                         });
-                        rehomed_origins.push((dst, inst.id, ext_id, 1));
+                        rehomed_origins.push((destination, inst.id, ext_id, 1));
                     } else {
                         out.push(SelectedInstruction {
                             id: inst.id,
                             kind: load_kind,
                             constraint: load_key,
-                            operands: make_operands(load_row, &[ptr, dst]).into(),
+                            operands: make_operands(load_row, &[pointer_register, destination])
+                                .into(),
                             implicit_uses: (load_row.implicit_uses.as_slice()).into(),
                             implicit_defs: (load_row.implicit_defs.as_slice()).into(),
                             clobbers: (load_row.clobbers.as_slice()).into(),
@@ -757,8 +775,9 @@ pub(super) fn lower_constant_codec_encoded_scalars(
                 }
                 _ => {
                     if is_call_like_inst(&inst.kind)
-                        || pointer_access(&inst.kind).is_some_and(|(w, _, _)| w)
-                        || direct_frame_access(&inst.kind).is_some_and(|(_, w, _, _)| w)
+                        || pointer_access(&inst.kind).is_some_and(|(is_write, _, _)| is_write)
+                        || direct_frame_access(&inst.kind)
+                            .is_some_and(|(_, is_write, _, _)| is_write)
                     {
                         last_local_store.clear();
                         slot_stored_ptr.clear();

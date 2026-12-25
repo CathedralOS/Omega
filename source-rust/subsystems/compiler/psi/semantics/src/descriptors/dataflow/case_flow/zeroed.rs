@@ -126,15 +126,15 @@ impl ZeroedExclusions {
 
     fn pack_ordered(&self, order: &[u32]) -> Option<Self> {
         let mut total_segments = 0usize;
-        for &idx in order {
-            total_segments = total_segments.checked_add(self.path(idx as usize).len())?;
+        for &path_index in order {
+            total_segments = total_segments.checked_add(self.path(path_index as usize).len())?;
         }
         u32::try_from(total_segments).ok()?;
         let mut offsets = Vec::with_capacity(order.len() + 1);
         offsets.push(0);
         let mut segments = Vec::with_capacity(total_segments);
-        for &idx in order {
-            segments.extend_from_slice(self.path(idx as usize));
+        for &path_index in order {
+            segments.extend_from_slice(self.path(path_index as usize));
             offsets.push(segments.len() as u32);
         }
         Some(Self { offsets, segments })
@@ -160,7 +160,10 @@ impl ZeroedExclusions {
     fn compact_with_order(&mut self, mut order: Vec<u32>) -> Option<Self> {
         self.sort_and_dedup_order_lex(&mut order);
         if order.len() <= MAX_EXCLUDED_PATHS {
-            if order.iter().any(|&idx| self.path(idx as usize).is_empty()) {
+            if order
+                .iter()
+                .any(|&path_index| self.path(path_index as usize).is_empty())
+            {
                 return None;
             }
             return self.pack_ordered(&order);
@@ -185,7 +188,9 @@ impl ZeroedExclusions {
         }
         order.truncate(write_index);
         if order.len() > MAX_EXCLUDED_PATHS
-            || order.iter().any(|&idx| self.path(idx as usize).is_empty())
+            || order
+                .iter()
+                .any(|&path_index| self.path(path_index as usize).is_empty())
         {
             return None;
         }
@@ -496,19 +501,22 @@ fn path_covers(broad: &[DescriptorPathSegment], narrow: &[DescriptorPathSegment]
     if broad.len() > narrow.len() {
         return false;
     }
-    broad.iter().zip(narrow.iter()).all(|(b, n)| {
-        b == n
-            || matches!(
-                (b, n),
-                (
-                    DescriptorPathSegment::AnyElement,
-                    DescriptorPathSegment::FixedIndex(_)
-                        | DescriptorPathSegment::FixedRange { .. }
-                        | DescriptorPathSegment::RuntimeIndex { .. }
-                        | DescriptorPathSegment::AnyElement
+    broad
+        .iter()
+        .zip(narrow.iter())
+        .all(|(broad_segment, narrow_segment)| {
+            broad_segment == narrow_segment
+                || matches!(
+                    (broad_segment, narrow_segment),
+                    (
+                        DescriptorPathSegment::AnyElement,
+                        DescriptorPathSegment::FixedIndex(_)
+                            | DescriptorPathSegment::FixedRange { .. }
+                            | DescriptorPathSegment::RuntimeIndex { .. }
+                            | DescriptorPathSegment::AnyElement
+                    )
                 )
-            )
-    })
+        })
 }
 
 /// Walk `path` from `root_type` staying strictly inside zero-initialized

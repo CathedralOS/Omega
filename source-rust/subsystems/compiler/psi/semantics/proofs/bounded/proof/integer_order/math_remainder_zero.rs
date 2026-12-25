@@ -74,14 +74,14 @@ fn scalar_is_zero(term: &ScalarTerm) -> bool {
 pub(crate) fn match_divisibility_premise(prop: &Proposition) -> Option<(VarKey, BigInt)> {
     match prop {
         Proposition::IntegerMathEqual(left, right) => {
-            let rem = if is_zero_math_term(right) {
+            let remainder_term = if is_zero_math_term(right) {
                 left
             } else if is_zero_math_term(left) {
                 right
             } else {
                 return None;
             };
-            let IntegerMathTerm::Remainder(dividend, divisor) = rem else {
+            let IntegerMathTerm::Remainder(dividend, divisor) = remainder_term else {
                 return None;
             };
             let IntegerMathTerm::MathValue { source_type, value } = dividend.as_ref() else {
@@ -94,7 +94,7 @@ pub(crate) fn match_divisibility_premise(prop: &Proposition) -> Option<(VarKey, 
             Some(((*source_type, *value), divisor_big))
         }
         Proposition::Equal(left, right) => {
-            let rem = if scalar_is_zero(right) {
+            let remainder_term = if scalar_is_zero(right) {
                 left
             } else if scalar_is_zero(left) {
                 right
@@ -105,7 +105,7 @@ pub(crate) fn match_divisibility_premise(prop: &Proposition) -> Option<(VarKey, 
                 scalar_type,
                 left: dividend,
                 right: divisor,
-            } = rem
+            } = remainder_term
             else {
                 return None;
             };
@@ -241,7 +241,7 @@ fn combine_polynomials(left: Polynomial, right: Polynomial, subtract: bool) -> O
         }
     }
     out.retain(|(_, coeff)| !coeff.is_zero());
-    out.sort_by(|(a, _), (b, _)| a.cmp(b));
+    out.sort_by(|(left_entry, _), (right_entry, _)| left_entry.cmp(right_entry));
     Some(out)
 }
 
@@ -268,7 +268,7 @@ fn multiply_polynomials(left: &Polynomial, right: &Polynomial) -> Option<Polynom
         }
     }
     out.retain(|(_, coeff)| !coeff.is_zero());
-    out.sort_by(|(a, _), (b, _)| a.cmp(b));
+    out.sort_by(|(left_entry, _), (right_entry, _)| left_entry.cmp(right_entry));
     Some(out)
 }
 
@@ -542,7 +542,7 @@ pub fn check<'a>(
         if let Some((var_key, premise_divisor)) = match_divisibility_premise(prop)
             && premise_divisor
                 .div_rem(&divisor_big)
-                .is_some_and(|(_, rem)| rem.is_zero())
+                .is_some_and(|(_, remainder)| remainder.is_zero())
             && !divisible.contains(&var_key)
         {
             divisible.push(var_key);
@@ -557,7 +557,7 @@ pub fn check<'a>(
     for (factors, coeff) in &poly {
         if coeff
             .div_rem(&divisor_big)
-            .is_some_and(|(_, rem)| rem.is_zero())
+            .is_some_and(|(_, remainder)| remainder.is_zero())
         {
             continue;
         }

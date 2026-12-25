@@ -628,8 +628,8 @@ impl IncomingCalls {
                 continue;
             }
             for (block, body) in caller.blocks.iter().enumerate() {
-                for (operation, op) in body.operations.iter().enumerate() {
-                    if let Some(call) = op.module_invocation()
+                for (operation, entry) in body.operations.iter().enumerate() {
+                    if let Some(call) = entry.module_invocation()
                         && call.required_contract.is_none()
                         && let Some(calls) = incoming.get_mut(call.callee)
                     {

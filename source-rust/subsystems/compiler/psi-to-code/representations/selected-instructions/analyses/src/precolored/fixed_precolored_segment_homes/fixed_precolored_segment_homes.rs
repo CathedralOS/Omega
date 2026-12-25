@@ -106,21 +106,21 @@ fn affinity_edges(
         .virtual_registers
         .iter()
         .enumerate()
-        .map(|(idx, range)| (range.virtual_register, idx))
+        .map(|(range_index, range)| (range.virtual_register, range_index))
         .collect();
     if by_register.len() > 1 {
         by_register.sort_unstable_by_key(|&(reg, _)| reg);
     }
     let lookup_range = |reg: VirtualRegisterId| -> Option<&VirtualLiveRange> {
-        let end = by_register.partition_point(|&(r, _)| r <= reg);
+        let end = by_register.partition_point(|&(entry_reg, _)| entry_reg <= reg);
         end.checked_sub(1)
-            .and_then(|pos| by_register.get(pos))
-            .filter(|&&(r, _)| r == reg)
-            .map(|&(_, idx)| &ranges.virtual_registers[idx])
+            .and_then(|entry_position| by_register.get(entry_position))
+            .filter(|&&(entry_reg, _)| entry_reg == reg)
+            .map(|&(_, range_index)| &ranges.virtual_registers[range_index])
     };
     let member_slice = |reg: VirtualRegisterId| -> &[(VirtualRegisterId, usize)] {
-        let start = members.partition_point(|&(r, _)| r < reg);
-        let end = members[start..].partition_point(|&(r, _)| r == reg) + start;
+        let start = members.partition_point(|&(entry_reg, _)| entry_reg < reg);
+        let end = members[start..].partition_point(|&(entry_reg, _)| entry_reg == reg) + start;
         &members[start..end]
     };
     let mut edges = Vec::new();

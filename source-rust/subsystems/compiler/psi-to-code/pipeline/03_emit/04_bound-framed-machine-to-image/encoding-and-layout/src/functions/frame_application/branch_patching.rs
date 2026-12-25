@@ -43,7 +43,7 @@ fn lookup_sorted_block_offset(
     blocks
         .binary_search_by_key(&block, |entry| entry.block)
         .ok()
-        .map(|pos| blocks[pos].offset)
+        .map(|position| blocks[position].offset)
 }
 
 fn lookup_block_offset(
@@ -58,7 +58,7 @@ fn lookup_block_offset(
     block_offsets
         .binary_search_by_key(&block, |(id, _)| *id)
         .ok()
-        .map(|pos| block_offsets[pos].1)
+        .map(|position| block_offsets[position].1)
 }
 
 /// Compact bitset for x86-64 loop-header block indices: 256 blocks inline
@@ -159,7 +159,7 @@ pub(super) fn x86_64_loop_header_blocks(
         .blocks
         .iter()
         .enumerate()
-        .all(|(idx, block)| block.block.0 as usize == idx)
+        .all(|(block_pos, block)| block.block.0 as usize == block_pos)
     {
         BlockIndex::Identity
     } else if function.blocks.is_sorted_by_key(|block| block.block) {
@@ -169,7 +169,7 @@ pub(super) fn x86_64_loop_header_blocks(
             .blocks
             .iter()
             .enumerate()
-            .map(|(idx, block)| (block.block, idx))
+            .map(|(block_pos, block)| (block.block, block_pos))
             .collect();
         table.sort_unstable_by_key(|&(id, _)| id);
         BlockIndex::Sorted(table)
@@ -180,11 +180,11 @@ pub(super) fn x86_64_loop_header_blocks(
     // physical positions or allocating for straight-line functions.
     let mut guards: Vec<usize> = Vec::new();
     let mut arm = None;
-    for (src, block) in function.blocks.iter().enumerate() {
-        if let Some(&guard) = guards.get(src)
-            && guard < src
+    for (source_index, block) in function.blocks.iter().enumerate() {
+        if let Some(&guard) = guards.get(source_index)
+            && guard < source_index
         {
-            arm = Some((guard, src));
+            arm = Some((guard, source_index));
         }
         for row in &block.instructions {
             let Some(branch) = row.branch.as_deref() else {
@@ -194,34 +194,45 @@ pub(super) fn x86_64_loop_header_blocks(
                 FunctionFragmentBranchEvidence::Jump(jump) => jump.target_block,
                 FunctionFragmentBranchEvidence::Conditional(cond) => cond.when_taken_block,
             };
-            let dst = match &block_index {
+            let destination_index = match &block_index {
                 BlockIndex::Identity => {
                     let candidate = target.0 as usize;
                     (candidate < block_count).then_some(candidate)
                 }
                 BlockIndex::DirectSorted(blocks) => {
                     let candidate = target.0 as usize;
-                    if blocks.get(candidate).is_some_and(|b| b.block == target) {
+                    if blocks
+                        .get(candidate)
+                        .is_some_and(|block| block.block == target)
+                    {
                         Some(candidate)
                     } else {
-                        blocks.binary_search_by_key(&target, |b| b.block).ok()
+                        blocks
+                            .binary_search_by_key(&target, |block| block.block)
+                            .ok()
                     }
                 }
                 BlockIndex::Sorted(id_to_idx) => id_to_idx
-                    .binary_search_by_key(&target, |&(bid, _)| bid)
+                    .binary_search_by_key(&target, |&(block_id, _)| block_id)
                     .ok()
-                    .map(|pos| id_to_idx[pos].1),
+                    .map(|position| id_to_idx[position].1),
             };
-            let Some(dst) = dst else { continue };
-            if dst > src + 1 && matches!(branch, FunctionFragmentBranchEvidence::Conditional(_)) {
+            let Some(destination_index) = destination_index else {
+                continue;
+            };
+            if destination_index > source_index + 1
+                && matches!(branch, FunctionFragmentBranchEvidence::Conditional(_))
+            {
                 if guards.is_empty() {
                     guards.resize(block_count, usize::MAX);
                 }
-                guards[dst] = guards[dst].min(src);
-            } else if dst > 0 && dst <= src {
-                let rejoin = arm.is_some_and(|(guard, entry)| guard < dst && dst < entry);
+                guards[destination_index] = guards[destination_index].min(source_index);
+            } else if destination_index > 0 && destination_index <= source_index {
+                let rejoin = arm.is_some_and(|(guard, entry)| {
+                    guard < destination_index && destination_index < entry
+                });
                 if !rejoin {
-                    headers.set(dst);
+                    headers.set(destination_index);
                 }
             }
         }
@@ -543,7 +554,7 @@ fn rebuild_with_x86_64_loop_alignment(
     let prologue_len = function
         .blocks
         .first()
-        .map_or(old_bytes.len() as u64, |b| b.offset);
+        .map_or(old_bytes.len() as u64, |block| block.offset);
     let prologue_end = usize::try_from(prologue_len)
         .map_err(|_| FunctionFragmentFrameApplicationError::OffsetOverflow)?;
     let prologue = old_bytes

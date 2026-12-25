@@ -394,30 +394,30 @@ pub(crate) fn project<'a>(
         Operation::PackedIntegerTernary {
             result_home,
             operation,
-            a,
-            b,
-            c,
+            a: first_operand,
+            b: second_operand,
+            c: third_operand,
             ..
         } => Kind::PackedIntegerTernary {
             result: result(result_home)?,
             operation: *operation,
-            a: a.clone(),
-            b: b.clone(),
-            c: c.clone(),
+            a: first_operand.clone(),
+            b: second_operand.clone(),
+            c: third_operand.clone(),
         },
         Operation::PackedFloatTernary {
             result_home,
             operation,
-            a,
-            b,
-            c,
+            a: first_operand,
+            b: second_operand,
+            c: third_operand,
             ..
         } => Kind::PackedFloatTernary {
             result: result(result_home)?,
             operation: *operation,
-            a: a.clone(),
-            b: b.clone(),
-            c: c.clone(),
+            a: first_operand.clone(),
+            b: second_operand.clone(),
+            c: third_operand.clone(),
         },
         Operation::EstablishStructuralArray {
             result_home,

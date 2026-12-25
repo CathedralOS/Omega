@@ -111,10 +111,9 @@ pub(crate) fn fuse_compare_zero_branches(
             continue;
         }
         let last_index = block.instructions.len() - 1;
-        if settlements
-            .iter()
-            .any(|s| s.block == block.id && (s.instruction_index as usize) >= last_index)
-        {
+        if settlements.iter().any(|settlement| {
+            settlement.block == block.id && (settlement.instruction_index as usize) >= last_index
+        }) {
             continue;
         }
         let src_reg = last.operands[0].virtual_register;
@@ -249,10 +248,9 @@ fn fuse_multiply_add_inner(
         || constraint_row.operands[1].access != register_model::RegisterOperandAccess::Use
         || constraint_row.operands[2].access != register_model::RegisterOperandAccess::Use
         || constraint_row.operands[3].access != register_model::RegisterOperandAccess::Def
-        || constraint_row
-            .operands
-            .iter()
-            .any(|op| op.fixed_view.is_some() || op.tied_to.is_some() || op.early_clobber)
+        || constraint_row.operands.iter().any(|operand| {
+            operand.fixed_view.is_some() || operand.tied_to.is_some() || operand.early_clobber
+        })
         || !constraint_row.implicit_uses.is_empty()
         || !constraint_row.implicit_defs.is_empty()
         || !constraint_row.clobbers.is_empty()
@@ -263,7 +261,7 @@ fn fuse_multiply_add_inner(
     if constraint_row
         .operands
         .iter()
-        .any(|op| op.class != expected_class)
+        .any(|operand| operand.class != expected_class)
     {
         return Ok(());
     }
@@ -320,15 +318,17 @@ fn fuse_multiply_add_inner(
         }
         let mut block_changed = false;
 
-        for i in 0..len {
-            if deleted[i] {
+        for producer_index in 0..len {
+            if deleted[producer_index] {
                 continue;
             }
-            if !block_settlement_indices.is_empty() && block_settlement_indices.contains(&i) {
+            if !block_settlement_indices.is_empty()
+                && block_settlement_indices.contains(&producer_index)
+            {
                 continue;
             }
             let (lhs_op, rhs_op, prod_reg, mul_has_work, mul_has_obl) = {
-                let mul = &block.instructions[i];
+                let mul = &block.instructions[producer_index];
                 if !matches!(
                     mul.kind,
                     SelectedInstructionKind::WrappingMultiplyI64
@@ -393,21 +393,21 @@ fn fuse_multiply_add_inner(
             let lhs_reg = lhs_op.virtual_register;
             let rhs_reg = rhs_op.virtual_register;
 
-            for j in (i + 1)..len {
-                if deleted[j] {
+            for consumer_index in (producer_index + 1)..len {
+                if deleted[consumer_index] {
                     continue;
                 }
                 if mul_has_work_or_obl
                     && !block_settlement_indices.is_empty()
-                    && block_settlement_indices.contains(&j)
+                    && block_settlement_indices.contains(&consumer_index)
                 {
                     break;
                 }
-                let cand = &block.instructions[j];
-                let reads_prod = cand.operands.iter().any(|op| {
-                    op.virtual_register == prod_reg
+                let cand = &block.instructions[consumer_index];
+                let reads_prod = cand.operands.iter().any(|operand| {
+                    operand.virtual_register == prod_reg
                         && matches!(
-                            op.access,
+                            operand.access,
                             register_model::RegisterOperandAccess::Use
                                 | register_model::RegisterOperandAccess::UseDef
                         )
@@ -461,12 +461,16 @@ fn fuse_multiply_add_inner(
                                 .copied()
                                 .unwrap_or(false)
                         {
-                            let mut merged_prov = block.instructions[j].provenance.clone();
-                            merge_provenance(&mut merged_prov, &block.instructions[i].provenance);
+                            let mut merged_prov =
+                                block.instructions[consumer_index].provenance.clone();
+                            merge_provenance(
+                                &mut merged_prov,
+                                &block.instructions[producer_index].provenance,
+                            );
                             if !merged_prov.work_settles_only_claimed_sites() {
                                 break;
                             }
-                            let dst_inst = &mut block.instructions[j];
+                            let dst_inst = &mut block.instructions[consumer_index];
                             dst_inst.kind = SelectedInstructionKind::MultiplyAddI64;
                             dst_inst.constraint = madd_key;
                             dst_inst.operands = [
@@ -490,7 +494,7 @@ fn fuse_multiply_add_inner(
                             dst_inst.clobbers = (clobbers.clone()).into();
                             dst_inst.provenance = merged_prov;
                             rehomed_scratch_defs.push((dst_inst.id, a2.virtual_register));
-                            deleted[i] = true;
+                            deleted[producer_index] = true;
                             block_changed = true;
                             any_fused = true;
                         }
@@ -500,12 +504,13 @@ fn fuse_multiply_add_inner(
                 // Stop if an intervening instruction redefines `lhs` or `rhs`, or
                 // is a call/barrier/trap/obligation while `mul` carries work/obligation provenance,
                 // or carries work while `mul` carries obligations.
-                let clobbers_input = cand.operands.iter().any(|op| {
+                let clobbers_input = cand.operands.iter().any(|operand| {
                     matches!(
-                        op.access,
+                        operand.access,
                         register_model::RegisterOperandAccess::Def
                             | register_model::RegisterOperandAccess::UseDef
-                    ) && (op.virtual_register == lhs_reg || op.virtual_register == rhs_reg)
+                    ) && (operand.virtual_register == lhs_reg
+                        || operand.virtual_register == rhs_reg)
                 });
                 let is_call_barrier = cand.kind.is_call_or_barrier()
                     || cand.kind.effect().may_trap
@@ -533,10 +538,10 @@ fn fuse_multiply_add_inner(
                 prefix.push(kept);
                 settlement_remaps.push((block.id, prefix));
             }
-            let mut idx = 0usize;
+            let mut reg_index = 0usize;
             block.instructions.retain(|_| {
-                let keep = !deleted[idx];
-                idx += 1;
+                let keep = !deleted[reg_index];
+                reg_index += 1;
                 keep
             });
         }
@@ -548,19 +553,19 @@ fn fuse_multiply_add_inner(
             let vreg_idx = function
                 .virtual_registers
                 .get(dst_reg.0 as usize)
-                .filter(|v| v.id == dst_reg)
+                .filter(|vreg| vreg.id == dst_reg)
                 .map(|_| dst_reg.0 as usize)
                 .or_else(|| {
                     function
                         .virtual_registers
                         .iter()
-                        .position(|v| v.id == dst_reg)
+                        .position(|vreg| vreg.id == dst_reg)
                 });
-            if let Some(idx) = vreg_idx
+            if let Some(reg_index) = vreg_idx
                 && let VirtualRegisterOrigin::InstructionScratch {
                     instruction,
                     operand,
-                } = &mut function.virtual_registers[idx].origin
+                } = &mut function.virtual_registers[reg_index].origin
                 && *instruction == inst_id
             {
                 *operand = 3;
@@ -599,13 +604,13 @@ fn collect_vreg_def_use_facts(
     let mut uses = vec![0u32; vreg_count];
     let mut pinned_or_tied = vec![false; vreg_count];
     for reg in &function.virtual_registers {
-        let idx = reg.id.0 as usize;
-        if idx < vreg_count {
+        let reg_index = reg.id.0 as usize;
+        if reg_index < vreg_count {
             if reg.entry_fixed_view.is_some() {
-                pinned_or_tied[idx] = true;
+                pinned_or_tied[reg_index] = true;
             }
             if reg.origin.is_entry_defined() || reg.entry_fixed_view.is_some() {
-                defs[idx] = defs[idx].saturating_add(1);
+                defs[reg_index] = defs[reg_index].saturating_add(1);
             }
         }
         if let VirtualRegisterOrigin::SpillAddress { register, .. } = reg.origin {
@@ -613,9 +618,9 @@ fn collect_vreg_def_use_facts(
                 uses[register.0 as usize] = uses[register.0 as usize].saturating_add(1);
                 pinned_or_tied[register.0 as usize] = true;
             }
-            if idx < vreg_count {
-                uses[idx] = uses[idx].saturating_add(1);
-                pinned_or_tied[idx] = true;
+            if reg_index < vreg_count {
+                uses[reg_index] = uses[reg_index].saturating_add(1);
+                pinned_or_tied[reg_index] = true;
             }
         }
     }
@@ -629,25 +634,25 @@ fn collect_vreg_def_use_facts(
                       defs: &mut [u32],
                       uses: &mut [u32],
                       pinned_or_tied: &mut [bool]| {
-        for op in ops {
-            let idx = op.virtual_register.0 as usize;
-            if idx >= defs.len() {
+        for operand in ops {
+            let reg_index = operand.virtual_register.0 as usize;
+            if reg_index >= defs.len() {
                 continue;
             }
-            if op.fixed_view.is_some() || op.tied_to.is_some() || op.early_clobber {
-                pinned_or_tied[idx] = true;
+            if operand.fixed_view.is_some() || operand.tied_to.is_some() || operand.early_clobber {
+                pinned_or_tied[reg_index] = true;
             }
-            match op.access {
+            match operand.access {
                 register_model::RegisterOperandAccess::Use => {
-                    uses[idx] = uses[idx].saturating_add(1);
+                    uses[reg_index] = uses[reg_index].saturating_add(1);
                 }
                 register_model::RegisterOperandAccess::Def => {
-                    defs[idx] = defs[idx].saturating_add(1);
+                    defs[reg_index] = defs[reg_index].saturating_add(1);
                 }
                 register_model::RegisterOperandAccess::UseDef => {
-                    defs[idx] = defs[idx].saturating_add(1);
-                    uses[idx] = uses[idx].saturating_add(1);
-                    pinned_or_tied[idx] = true;
+                    defs[reg_index] = defs[reg_index].saturating_add(1);
+                    uses[reg_index] = uses[reg_index].saturating_add(1);
+                    pinned_or_tied[reg_index] = true;
                 }
             }
         }
@@ -815,10 +820,9 @@ fn fuse_rotate_right_inner(
         || ror_row.operands[0].access != register_model::RegisterOperandAccess::Use
         || ror_row.operands[1].access != register_model::RegisterOperandAccess::Def
         || ror_row.operands[0].class != ror_row.operands[1].class
-        || ror_row
-            .operands
-            .iter()
-            .any(|op| op.fixed_view.is_some() || op.tied_to.is_some() || op.early_clobber)
+        || ror_row.operands.iter().any(|operand| {
+            operand.fixed_view.is_some() || operand.tied_to.is_some() || operand.early_clobber
+        })
         || !ror_row.implicit_uses.is_empty()
         || !ror_row.implicit_defs.is_empty()
     {
@@ -880,9 +884,9 @@ fn fuse_rotate_right_inner(
             }
         }
         for (inst_pos, inst) in block.instructions.iter().enumerate() {
-            for op in &inst.operands {
-                if op.access == register_model::RegisterOperandAccess::Def {
-                    let vreg_idx = op.virtual_register.0 as usize;
+            for operand in &inst.operands {
+                if operand.access == register_model::RegisterOperandAccess::Def {
+                    let vreg_idx = operand.virtual_register.0 as usize;
                     if vreg_idx < vreg_count && defs[vreg_idx] == 1 {
                         single_def_pos[vreg_idx] = inst_pos;
                         touched_single_defs.push(vreg_idx);
@@ -892,12 +896,12 @@ fn fuse_rotate_right_inner(
         }
         let mut block_changed = false;
 
-        for k in 2..len {
-            if deleted[k] {
+        for candidate_index in 2..len {
+            if deleted[candidate_index] {
                 continue;
             }
             let (a0, a1, dst_op) = {
-                let cand = &block.instructions[k];
+                let cand = &block.instructions[candidate_index];
                 if !matches!(
                     cand.kind,
                     SelectedInstructionKind::BitwiseOrI64
@@ -955,18 +959,18 @@ fn fuse_rotate_right_inner(
             // Locate the two single-def shift instructions earlier in this block in O(1).
             let i0 = single_def_pos[r0_idx];
             let i1 = single_def_pos[r1_idx];
-            if i0 >= k || i1 >= k || deleted[i0] || deleted[i1] {
+            if i0 >= candidate_index || i1 >= candidate_index || deleted[i0] || deleted[i1] {
                 continue;
             }
 
-            let inspect_shift = |idx: usize| -> Option<(
+            let inspect_shift = |inst_index: usize| -> Option<(
                 bool,
                 u8,
                 selected_instructions::SelectedOperand,
                 bool,
                 bool,
             )> {
-                let inst = &block.instructions[idx];
+                let inst = &block.instructions[inst_index];
                 #[allow(
                     clippy::wildcard_enum_match_arm,
                     reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
@@ -1053,11 +1057,11 @@ fn fuse_rotate_right_inner(
              -> bool {
                 let vreg_idx = vreg.0 as usize;
                 if vreg_idx < vreg_count && defs[vreg_idx] == 1 {
-                    let p = single_def_pos[vreg_idx];
-                    if p >= before || deleted[p] {
+                    let def_position = single_def_pos[vreg_idx];
+                    if def_position >= before || deleted[def_position] {
                         return false;
                     }
-                    let inst = &block.instructions[p];
+                    let inst = &block.instructions[def_position];
                     return inst.operands.len() == 1
                         && inst.operands[0].access == register_model::RegisterOperandAccess::Def
                         && inst.operands[0].virtual_register == vreg
@@ -1068,15 +1072,15 @@ fn fuse_rotate_right_inner(
                             }
                         );
                 }
-                for p in (0..before).rev() {
-                    if deleted[p] {
+                for def_position in (0..before).rev() {
+                    if deleted[def_position] {
                         continue;
                     }
-                    let inst = &block.instructions[p];
+                    let inst = &block.instructions[def_position];
                     if inst
                         .operands
                         .iter()
-                        .any(|op| op.access.writes() && op.virtual_register == vreg)
+                        .any(|operand| operand.access.writes() && operand.virtual_register == vreg)
                     {
                         return inst.operands.len() == 1
                             && inst.operands[0].access
@@ -1093,7 +1097,7 @@ fn fuse_rotate_right_inner(
                 false
             };
 
-            let mut target_idx = k;
+            let mut target_idx = candidate_index;
             let mut target_dst = dst_op;
             let mut ror_src_op = src0;
             let mut del_src_def: Option<usize> = None;
@@ -1108,9 +1112,12 @@ fn fuse_rotate_right_inner(
                     || defs[comb_idx] != 1
                     || uses[comb_idx] != 1
                     || pinned_or_tied[comb_idx]
-                    || !block.instructions[k].provenance.edges.is_empty()
-                    || origin_index.has_other(block.instructions[k].id, comb_reg)
-                    || block_settlement_indices.contains(&k)
+                    || !block.instructions[candidate_index]
+                        .provenance
+                        .edges
+                        .is_empty()
+                    || origin_index.has_other(block.instructions[candidate_index].id, comb_reg)
+                    || block_settlement_indices.contains(&candidate_index)
                 {
                     continue;
                 }
@@ -1120,8 +1127,8 @@ fn fuse_rotate_right_inner(
                     None;
                 let src_def_idx = single_def_pos[src_idx];
                 if src_def_idx < i0.min(i1) && !deleted[src_def_idx] {
-                    let p = src_def_idx;
-                    let inst = &block.instructions[p];
+                    let def_position = src_def_idx;
+                    let inst = &block.instructions[def_position];
                     #[allow(
                         clippy::wildcard_enum_match_arm,
                         reason = "subset dispatch over full 595+ variant SelectedInstructionKind ISA catalog"
@@ -1136,8 +1143,11 @@ fn fuse_rotate_right_inner(
                             mask <= 0xffff_ffff
                         }
                         SelectedInstructionKind::BitwiseAndI64 if inst.operands.len() == 3 => {
-                            is_const_u32_mask(inst.operands[0].virtual_register, p)
-                                || is_const_u32_mask(inst.operands[1].virtual_register, p)
+                            is_const_u32_mask(inst.operands[0].virtual_register, def_position)
+                                || is_const_u32_mask(
+                                    inst.operands[1].virtual_register,
+                                    def_position,
+                                )
                         }
                         _ => false,
                     };
@@ -1150,7 +1160,7 @@ fn fuse_rotate_right_inner(
                         && inst.provenance.edges.is_empty()
                         && mem_inst_ids.binary_search(&inst.id).is_err()
                         && !origin_index.has_other(inst.id, src_reg)
-                        && !block_settlement_indices.contains(&p)
+                        && !block_settlement_indices.contains(&def_position)
                         && del0
                         && del1
                         && uses[src_idx] == 2
@@ -1178,9 +1188,15 @@ fn fuse_rotate_right_inner(
                                     && inst.operands[1].access
                                         == register_model::RegisterOperandAccess::Use =>
                             {
-                                if is_const_u32_mask(inst.operands[1].virtual_register, p) {
+                                if is_const_u32_mask(
+                                    inst.operands[1].virtual_register,
+                                    def_position,
+                                ) {
                                     Some(inst.operands[0])
-                                } else if is_const_u32_mask(inst.operands[0].virtual_register, p) {
+                                } else if is_const_u32_mask(
+                                    inst.operands[0].virtual_register,
+                                    def_position,
+                                ) {
                                     Some(inst.operands[1])
                                 } else {
                                     None
@@ -1189,8 +1205,10 @@ fn fuse_rotate_right_inner(
                             _ => None,
                         };
                         if let Some(rop) = raw_op
-                            && inst.operands.iter().all(|op| {
-                                op.fixed_view.is_none() && op.tied_to.is_none() && !op.early_clobber
+                            && inst.operands.iter().all(|operand| {
+                                operand.fixed_view.is_none()
+                                    && operand.tied_to.is_none()
+                                    && !operand.early_clobber
                             })
                             && rop.class == expected_class
                             && is_expected_class
@@ -1198,7 +1216,7 @@ fn fuse_rotate_right_inner(
                                 .copied()
                                 .unwrap_or(false)
                         {
-                            src_unmasked = Some((p, rop));
+                            src_unmasked = Some((def_position, rop));
                         }
                     }
                 }
@@ -1207,11 +1225,11 @@ fn fuse_rotate_right_inner(
                 }
                 // Locate the single 32-bit mask consumer `z > k` of `comb_reg`.
                 let mut mask_match: Option<(usize, selected_instructions::SelectedOperand)> = None;
-                for z in (k + 1)..len {
-                    if deleted[z] {
+                for mask_index in (candidate_index + 1)..len {
+                    if deleted[mask_index] {
                         continue;
                     }
-                    let cand = &block.instructions[z];
+                    let cand = &block.instructions[mask_index];
                     if !cand.implicit_uses.is_empty()
                         || !cand.implicit_defs.is_empty()
                         || mem_inst_ids.binary_search(&cand.id).is_ok()
@@ -1246,12 +1264,12 @@ fn fuse_rotate_right_inner(
                                 && ((cand.operands[0].virtual_register == comb_reg
                                     && is_const_u32_mask(
                                         cand.operands[1].virtual_register,
-                                        z,
+                                        mask_index,
                                     ))
                                     || (cand.operands[1].virtual_register == comb_reg
                                         && is_const_u32_mask(
                                             cand.operands[0].virtual_register,
-                                            z,
+                                            mask_index,
                                         ))) =>
                         {
                             Some(cand.operands[2])
@@ -1259,30 +1277,32 @@ fn fuse_rotate_right_inner(
                         _ => None,
                     };
                     if let Some(mdst) = matched_dst {
-                        if cand.operands.iter().all(|op| {
-                            op.fixed_view.is_none() && op.tied_to.is_none() && !op.early_clobber
+                        if cand.operands.iter().all(|operand| {
+                            operand.fixed_view.is_none()
+                                && operand.tied_to.is_none()
+                                && !operand.early_clobber
                         }) && mdst.class == expected_class
                             && is_expected_class
                                 .get(mdst.virtual_register.0 as usize)
                                 .copied()
                                 .unwrap_or(false)
                         {
-                            mask_match = Some((z, mdst));
+                            mask_match = Some((mask_index, mdst));
                         }
                         break;
                     }
                     if cand
                         .operands
                         .iter()
-                        .any(|op| op.virtual_register == comb_reg)
+                        .any(|operand| operand.virtual_register == comb_reg)
                     {
                         break;
                     }
                 }
-                let Some((z, mdst)) = mask_match else {
+                let Some((zero_index, mdst)) = mask_match else {
                     continue;
                 };
-                target_idx = z;
+                target_idx = zero_index;
                 target_dst = mdst;
                 is_ror32 = true;
                 if let Some((sp, rop)) = src_unmasked {
@@ -1293,21 +1313,21 @@ fn fuse_rotate_right_inner(
                         && !block_settlement_indices.is_empty()
                         && block_settlement_indices
                             .iter()
-                            .any(|&idx| idx > sp && idx <= target_idx);
-                    for m in (sp + 1)..target_idx {
+                            .any(|&inst_index| inst_index > sp && inst_index <= target_idx);
+                    for mid_index in (sp + 1)..target_idx {
                         if raw_blocked {
                             break;
                         }
-                        if deleted[m] {
+                        if deleted[mid_index] {
                             continue;
                         }
-                        let mid = &block.instructions[m];
-                        let writes_raw = mid.operands.iter().any(|op| {
+                        let mid = &block.instructions[mid_index];
+                        let writes_raw = mid.operands.iter().any(|operand| {
                             matches!(
-                                op.access,
+                                operand.access,
                                 register_model::RegisterOperandAccess::Def
                                     | register_model::RegisterOperandAccess::UseDef
-                            ) && op.virtual_register == rop.virtual_register
+                            ) && operand.virtual_register == rop.virtual_register
                         });
                         if writes_raw {
                             raw_blocked = true;
@@ -1330,33 +1350,38 @@ fn fuse_rotate_right_inner(
                 }
             }
 
-            let work_k = !block.instructions[k].provenance.work.is_empty();
-            let obl_k = block.instructions[k].provenance.has_any_obligations();
+            let work_k = !block.instructions[candidate_index]
+                .provenance
+                .work
+                .is_empty();
+            let obl_k = block.instructions[candidate_index]
+                .provenance
+                .has_any_obligations();
             let work_or_obl_0 = work0 || obl0;
             let work_or_obl_1 = work1 || obl1;
             let work_or_obl_k = work_k || obl_k;
             let earliest = i0.min(i1);
             let mut blocked = !block_settlement_indices.is_empty()
-                && block_settlement_indices.iter().any(|&idx| {
-                    idx <= target_idx
-                        && ((del0 && work_or_obl_0 && idx > i0)
-                            || (del1 && work_or_obl_1 && idx > i1)
-                            || (is_ror32 && work_or_obl_k && idx > k))
+                && block_settlement_indices.iter().any(|&settle_index| {
+                    settle_index <= target_idx
+                        && ((del0 && work_or_obl_0 && settle_index > i0)
+                            || (del1 && work_or_obl_1 && settle_index > i1)
+                            || (is_ror32 && work_or_obl_k && settle_index > candidate_index))
                 });
-            for m in earliest..target_idx {
+            for mid_index in earliest..target_idx {
                 if blocked {
                     break;
                 }
-                if deleted[m] {
+                if deleted[mid_index] {
                     continue;
                 }
-                let mid = &block.instructions[m];
-                let writes_src = mid.operands.iter().any(|op| {
+                let mid = &block.instructions[mid_index];
+                let writes_src = mid.operands.iter().any(|operand| {
                     matches!(
-                        op.access,
+                        operand.access,
                         register_model::RegisterOperandAccess::Def
                             | register_model::RegisterOperandAccess::UseDef
-                    ) && op.virtual_register == src_reg
+                    ) && operand.virtual_register == src_reg
                 });
                 if writes_src {
                     blocked = true;
@@ -1366,17 +1391,17 @@ fn fuse_rotate_right_inner(
                     || mid.kind.effect().may_trap
                     || mid.provenance.has_any_obligations();
                 if is_call_barrier
-                    && ((del0 && work_or_obl_0 && m > i0)
-                        || (del1 && work_or_obl_1 && m > i1)
-                        || (is_ror32 && work_or_obl_k && m > k))
+                    && ((del0 && work_or_obl_0 && mid_index > i0)
+                        || (del1 && work_or_obl_1 && mid_index > i1)
+                        || (is_ror32 && work_or_obl_k && mid_index > candidate_index))
                 {
                     blocked = true;
                     break;
                 }
                 if !mid.provenance.work.is_empty()
-                    && ((del0 && obl0 && m > i0)
-                        || (del1 && obl1 && m > i1)
-                        || (is_ror32 && obl_k && m > k))
+                    && ((del0 && obl0 && mid_index > i0)
+                        || (del1 && obl1 && mid_index > i1)
+                        || (is_ror32 && obl_k && mid_index > candidate_index))
                 {
                     blocked = true;
                     break;
@@ -1390,25 +1415,30 @@ fn fuse_rotate_right_inner(
             // on x86-64 clobbers `condition_flags`), ensure every newly clobbered
             // unit is dead after `target_idx` (overwritten before any use in this block, or
             // unused by a Return terminator).
-            if clobbers
-                .iter()
-                .any(|u| !block.instructions[target_idx].clobbers.contains(u))
-            {
+            if clobbers.iter().any(|implicit_reg| {
+                !block.instructions[target_idx]
+                    .clobbers
+                    .contains(implicit_reg)
+            }) {
                 let mut dead_after = false;
                 let mut live_after = false;
-                for m in (target_idx + 1)..len {
-                    if deleted[m] {
+                for mid_index in (target_idx + 1)..len {
+                    if deleted[mid_index] {
                         continue;
                     }
-                    let after = &block.instructions[m];
-                    if after.implicit_uses.iter().any(|u| clobbers.contains(u)) {
+                    let after = &block.instructions[mid_index];
+                    if after
+                        .implicit_uses
+                        .iter()
+                        .any(|implicit_reg| clobbers.contains(implicit_reg))
+                    {
                         live_after = true;
                         break;
                     }
-                    if clobbers
-                        .iter()
-                        .all(|u| after.implicit_defs.contains(u) || after.clobbers.contains(u))
-                    {
+                    if clobbers.iter().all(|implicit_reg| {
+                        after.implicit_defs.contains(implicit_reg)
+                            || after.clobbers.contains(implicit_reg)
+                    }) {
                         dead_after = true;
                         break;
                     }
@@ -1419,7 +1449,7 @@ fn fuse_rotate_right_inner(
                             || selected_instructions::terminator_instruction(&block.terminator)
                                 .implicit_uses
                                 .iter()
-                                .any(|u| clobbers.contains(u))))
+                                .any(|implicit_reg| clobbers.contains(implicit_reg))))
                 {
                     continue;
                 }
@@ -1439,7 +1469,10 @@ fn fuse_rotate_right_inner(
                 merge_provenance(&mut merged_prov, &block.instructions[i1].provenance);
             }
             if is_ror32 {
-                merge_provenance(&mut merged_prov, &block.instructions[k].provenance);
+                merge_provenance(
+                    &mut merged_prov,
+                    &block.instructions[candidate_index].provenance,
+                );
             }
             if let Some(sp) = del_src_def {
                 merge_provenance(&mut merged_prov, &block.instructions[sp].provenance);
@@ -1477,7 +1510,7 @@ fn fuse_rotate_right_inner(
                 deleted[i1] = true;
             }
             if is_ror32 {
-                deleted[k] = true;
+                deleted[candidate_index] = true;
                 uses[dst_op.virtual_register.0 as usize] =
                     uses[dst_op.virtual_register.0 as usize].saturating_sub(1);
             }
@@ -1507,10 +1540,10 @@ fn fuse_rotate_right_inner(
                 prefix.push(kept);
                 settlement_remaps.push((block.id, prefix));
             }
-            let mut idx = 0usize;
+            let mut reg_index = 0usize;
             block.instructions.retain(|_| {
-                let keep = !deleted[idx];
-                idx += 1;
+                let keep = !deleted[reg_index];
+                reg_index += 1;
                 keep
             });
         }
@@ -1522,19 +1555,19 @@ fn fuse_rotate_right_inner(
             let vreg_idx = function
                 .virtual_registers
                 .get(dst_reg.0 as usize)
-                .filter(|v| v.id == dst_reg)
+                .filter(|vreg| vreg.id == dst_reg)
                 .map(|_| dst_reg.0 as usize)
                 .or_else(|| {
                     function
                         .virtual_registers
                         .iter()
-                        .position(|v| v.id == dst_reg)
+                        .position(|vreg| vreg.id == dst_reg)
                 });
-            if let Some(idx) = vreg_idx
+            if let Some(reg_index) = vreg_idx
                 && let VirtualRegisterOrigin::InstructionScratch {
                     instruction,
                     operand,
-                } = &mut function.virtual_registers[idx].origin
+                } = &mut function.virtual_registers[reg_index].origin
                 && *instruction == inst_id
             {
                 *operand = 1;

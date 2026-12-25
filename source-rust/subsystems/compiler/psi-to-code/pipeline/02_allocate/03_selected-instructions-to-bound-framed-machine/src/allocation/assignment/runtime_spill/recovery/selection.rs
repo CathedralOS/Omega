@@ -90,20 +90,20 @@ impl<'ranges> FailedDomain<'ranges> {
                 .copied()
                 .filter(|&neighbor| index.units_overlap_mask(neighbor, failed_unit_mask))
                 .collect();
-            let split = neighbors.partition_point(|&r| r < *member);
+            let split = neighbors.partition_point(|&neighbor| neighbor < *member);
             let mut direct_pressure = Vec::with_capacity(neighbors.len() + 1);
-            for &r in &neighbors[..split] {
-                direct_pressure.push((r, 1));
+            for &neighbor in &neighbors[..split] {
+                direct_pressure.push((neighbor, 1));
             }
             direct_pressure.push((*member, 1));
-            for &r in &neighbors[split..] {
-                direct_pressure.push((r, 1));
+            for &neighbor in &neighbors[split..] {
+                direct_pressure.push((neighbor, 1));
             }
             let pressure = if neighbors
                 .iter()
                 .all(|&other| index.components.leader(other) == other)
             {
-                neighbors.iter().map(|&r| (r, 1)).collect()
+                neighbors.iter().map(|&neighbor| (neighbor, 1)).collect()
             } else {
                 let reg_count = index.live_points.len();
                 // Use a flat bitset to deduplicate component leaders in O(deg)
@@ -138,7 +138,10 @@ impl<'ranges> FailedDomain<'ranges> {
                             .collect();
                         covered.sort_unstable();
                         covered.dedup();
-                        covered.into_iter().map(|c| (c, 1)).collect()
+                        covered
+                            .into_iter()
+                            .map(|component| (component, 1))
+                            .collect()
                     }
                 } else {
                     let mut covered: Vec<VirtualRegisterId> = neighbors
@@ -147,7 +150,10 @@ impl<'ranges> FailedDomain<'ranges> {
                         .collect();
                     covered.sort_unstable();
                     covered.dedup();
-                    covered.into_iter().map(|c| (c, 1)).collect()
+                    covered
+                        .into_iter()
+                        .map(|component| (component, 1))
+                        .collect()
                 }
             };
             return Self {
@@ -174,7 +180,7 @@ impl<'ranges> FailedDomain<'ranges> {
         let (pressure, direct_pressure) = if total_neighbors > 256
             && reg_count <= 16_384
             && members.len() < u16::MAX as usize
-            && members.iter().all(|m| (m.0 as usize) < reg_count)
+            && members.iter().all(|member| (member.0 as usize) < reg_count)
         {
             let mut pressure_counts = vec![0u16; reg_count];
             let mut pressure_stamp = vec![0u16; reg_count];
@@ -305,24 +311,22 @@ impl<'ranges> FailedDomain<'ranges> {
         direct_covered.sort_unstable();
         direct_covered.dedup();
         let direct_pressure = region_counts(direct_covered);
-        let max_reg_id = ranges
-            .virtual_registers
-            .iter()
-            .map(|r| r.virtual_register.0 as usize)
-            .chain(
-                ranges
-                    .interference
-                    .iter()
-                    .flat_map(|p| [p.lower.0 as usize, p.higher.0 as usize]),
-            )
-            .chain(
-                ranges
-                    .edge_transfers
-                    .iter()
-                    .flat_map(|t| [t.argument.0 as usize, t.parameter.0 as usize]),
-            )
-            .max()
-            .unwrap_or(0);
+        let max_reg_id =
+            ranges
+                .virtual_registers
+                .iter()
+                .map(|range| range.virtual_register.0 as usize)
+                .chain(
+                    ranges
+                        .interference
+                        .iter()
+                        .flat_map(|pair| [pair.lower.0 as usize, pair.higher.0 as usize]),
+                )
+                .chain(ranges.edge_transfers.iter().flat_map(|transfer| {
+                    [transfer.argument.0 as usize, transfer.parameter.0 as usize]
+                }))
+                .max()
+                .unwrap_or(0);
         let loop_uses = super::candidates::compute_loop_uses(ranges, None, max_reg_id);
         Self {
             function,
@@ -396,7 +400,7 @@ impl<'ranges> FailedDomain<'ranges> {
             !self.intrinsic
                 && self
                     .pressure
-                    .binary_search_by_key(&leader, |&(c, _)| c)
+                    .binary_search_by_key(&leader, |&(component, _)| component)
                     .is_ok()
         };
         if let Some(index) = self.index {
@@ -501,7 +505,7 @@ impl<'ranges> FailedDomain<'ranges> {
     fn direct_relief(&self, register: VirtualRegisterId) -> usize {
         self.direct_pressure
             .binary_search_by_key(&register, |&(reg, _)| reg)
-            .map_or(0, |pos| self.direct_pressure[pos].1)
+            .map_or(0, |position| self.direct_pressure[position].1)
     }
 
     pub(super) fn visit_rewrite_candidates(
@@ -520,10 +524,10 @@ impl<'ranges> FailedDomain<'ranges> {
 
     fn visit_overlapping_registers_with_direct_relief(
         &self,
-        mut f: impl FnMut(VirtualRegisterId, usize),
+        mut visit: impl FnMut(VirtualRegisterId, usize),
     ) {
         for &(reg, count) in &self.direct_pressure {
-            f(reg, count);
+            visit(reg, count);
         }
         if !self.intrinsic {
             let components = self.components();
@@ -532,10 +536,10 @@ impl<'ranges> FailedDomain<'ranges> {
                     components.visit_members(component, |member| {
                         if self
                             .direct_pressure
-                            .binary_search_by_key(&member, |&(r, _)| r)
+                            .binary_search_by_key(&member, |&(register, _)| register)
                             .is_err()
                         {
-                            f(member, 0);
+                            visit(member, 0);
                         }
                     });
                 }
@@ -598,7 +602,7 @@ impl<'ranges> FailedDomain<'ranges> {
                 .ranges
                 .edge_transfers
                 .iter()
-                .any(|t| t.argument == register || t.parameter == register)
+                .any(|transfer| transfer.argument == register || transfer.parameter == register)
             {
                 return false;
             }
@@ -753,8 +757,8 @@ impl FunctionRoster {
             .max()
             .unwrap_or(0);
         let mut pos_by_reg = vec![u32::MAX; max_reg + 1];
-        for (idx, &(_, reg)) in entries.iter().enumerate() {
-            pos_by_reg[reg.0 as usize] = idx as u32;
+        for (entry_index, &(_, reg)) in entries.iter().enumerate() {
+            pos_by_reg[reg.0 as usize] = entry_index as u32;
         }
         Self {
             function,
@@ -799,10 +803,11 @@ impl FunctionRoster {
             total_insts += block.instructions.len() + 1;
             for inst in &block.instructions {
                 max_inst_id = max_inst_id.max(inst.id.0 as usize);
-                for op in &inst.operands {
-                    if op.fixed_view.is_some()
-                        && op.access != register_model::RegisterOperandAccess::Use
-                        && let Some(slot) = has_fixed_def.get_mut(op.virtual_register.0 as usize)
+                for operand in &inst.operands {
+                    if operand.fixed_view.is_some()
+                        && operand.access != register_model::RegisterOperandAccess::Use
+                        && let Some(slot) =
+                            has_fixed_def.get_mut(operand.virtual_register.0 as usize)
                     {
                         *slot = true;
                     }
@@ -810,10 +815,10 @@ impl FunctionRoster {
             }
             let term = selected_instructions::terminator_instruction(&block.terminator);
             max_inst_id = max_inst_id.max(term.id.0 as usize);
-            for op in &term.operands {
-                if op.fixed_view.is_some()
-                    && op.access != register_model::RegisterOperandAccess::Use
-                    && let Some(slot) = has_fixed_def.get_mut(op.virtual_register.0 as usize)
+            for operand in &term.operands {
+                if operand.fixed_view.is_some()
+                    && operand.access != register_model::RegisterOperandAccess::Use
+                    && let Some(slot) = has_fixed_def.get_mut(operand.virtual_register.0 as usize)
                 {
                     *slot = true;
                 }
@@ -890,7 +895,7 @@ impl FunctionRoster {
         self.pos_by_reg
             .get(register.0 as usize)
             .copied()
-            .filter(|&pos| pos != u32::MAX)
+            .filter(|&position| position != u32::MAX)
     }
 
     #[inline]
@@ -978,8 +983,8 @@ impl FunctionRoster {
         body: &selected_instructions::SelectedFunction,
         register: VirtualRegisterId,
     ) -> Option<RematerializableKind> {
-        let idx = register.0 as usize;
-        if let Some(&tag) = self.remat_kind_by_reg.get(idx)
+        let register_index = register.0 as usize;
+        if let Some(&tag) = self.remat_kind_by_reg.get(register_index)
             && tag != REMAT_UNCACHED
         {
             return match tag {
@@ -991,10 +996,11 @@ impl FunctionRoster {
             };
         }
         let kind = rematerializable_kind(body, self.architecture, register);
-        if idx >= self.remat_kind_by_reg.len() {
-            self.remat_kind_by_reg.resize(idx + 1, REMAT_UNCACHED);
+        if register_index >= self.remat_kind_by_reg.len() {
+            self.remat_kind_by_reg
+                .resize(register_index + 1, REMAT_UNCACHED);
         }
-        self.remat_kind_by_reg[idx] = match kind {
+        self.remat_kind_by_reg[register_index] = match kind {
             Some(RematerializableKind::CheapImmediate) => REMAT_CHEAP_IMMEDIATE,
             Some(RematerializableKind::Immediate) => REMAT_IMMEDIATE,
             Some(RematerializableKind::CheapFrameAddress) => REMAT_CHEAP_FRAME_ADDRESS,
@@ -1008,13 +1014,13 @@ impl FunctionRoster {
         self.remaining_split_candidates = None;
         self.remaining_remat_candidates = None;
         for (func, reg) in iter {
-            let pos = self.entries.len() as u32;
+            let position = self.entries.len() as u32;
             self.entries.push((func, reg));
             let reg_idx = reg.0 as usize;
             if reg_idx >= self.pos_by_reg.len() {
                 self.pos_by_reg.resize(reg_idx + 1, u32::MAX);
             }
-            self.pos_by_reg[reg_idx] = pos;
+            self.pos_by_reg[reg_idx] = position;
         }
     }
 
@@ -1024,13 +1030,13 @@ impl FunctionRoster {
         iter: impl IntoIterator<Item = (usize, VirtualRegisterId)>,
     ) {
         for (func, reg) in iter {
-            let pos = self.entries.len() as u32;
+            let position = self.entries.len() as u32;
             self.entries.push((func, reg));
             let reg_idx = reg.0 as usize;
             if reg_idx >= self.pos_by_reg.len() {
                 self.pos_by_reg.resize(reg_idx + 1, u32::MAX);
             }
-            self.pos_by_reg[reg_idx] = pos;
+            self.pos_by_reg[reg_idx] = position;
             if self.remaining_split_candidates.is_some() {
                 if body.blocks.has_fixed_definition(reg) {
                     if let Some(count) = &mut self.remaining_split_candidates {
@@ -1226,8 +1232,8 @@ pub(super) fn select_spill(
             if *function != roster.function {
                 return None;
             }
-            let pos = roster.active_position(VirtualRegisterId(*register))?;
-            let (function, register) = roster.entries[pos as usize];
+            let position = roster.active_position(VirtualRegisterId(*register))?;
+            let (function, register) = roster.entries[position as usize];
             return Some((function, register, None));
         }
         crate::allocation::RegisterHomeError::RootMismatch
@@ -1475,7 +1481,7 @@ pub(super) fn admissible_split_indexed(
         (usize, VirtualRegisterId),
     )> = Vec::new();
     domain.visit_rewrite_candidates(scope, |reg, direct_relief| {
-        let Some(pos) = roster.active_position(reg) else {
+        let Some(position) = roster.active_position(reg) else {
             return;
         };
         if roster.is_split_inadmissible(reg) {
@@ -1491,7 +1497,7 @@ pub(super) fn admissible_split_indexed(
             (
                 domain.has_outside_views(reg),
                 std::cmp::Reverse(direct_relief),
-                pos,
+                position,
             ),
             (roster.function, reg),
         ));
@@ -1868,15 +1874,17 @@ fn rematerializable_kind_indexed(
         | selected_instructions::VirtualRegisterOrigin::BlockParameter { .. } => return None,
     };
     let (block_index, inst_index) = if let Some(locs) = inst_locs {
-        let &(b, i) = locs.get(definition.0 as usize)?;
-        if b == u32::MAX {
+        let &(block_position, instruction_position) = locs.get(definition.0 as usize)?;
+        if block_position == u32::MAX {
             return None;
         }
-        (b as usize, i as usize)
+        (block_position as usize, instruction_position as usize)
     } else {
-        let b = body.blocks.instruction_block(definition)?;
-        let i = body.blocks.instruction_index_in_block(b, definition)?;
-        (b, i)
+        let block_position = body.blocks.instruction_block(definition)?;
+        let instruction_position = body
+            .blocks
+            .instruction_index_in_block(block_position, definition)?;
+        (block_position, instruction_position)
     };
     let defined = body.blocks[block_index].instructions.get(inst_index)?;
     use selected_instructions::{RematerializationClass as Class, SelectedInstructionKind as Kind};
@@ -1897,8 +1905,12 @@ fn rematerializable_kind_indexed(
                 return None;
             };
             let bits = match value {
-                semantic_vocabulary::IntegerValue::Signed(v) => v as i64 as u64,
-                semantic_vocabulary::IntegerValue::Unsigned(v) => v as u64,
+                semantic_vocabulary::IntegerValue::Signed(signed_value) => {
+                    signed_value as i64 as u64
+                }
+                semantic_vocabulary::IntegerValue::Unsigned(unsigned_value) => {
+                    unsigned_value as u64
+                }
             };
             let cheap = match architecture {
                 target::Architecture::X86_64 => true,

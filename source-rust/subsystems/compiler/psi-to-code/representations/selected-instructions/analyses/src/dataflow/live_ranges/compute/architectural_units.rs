@@ -67,11 +67,11 @@ pub(super) fn ensure_unit(
     rows: &mut Vec<ArchitecturalUnitBuilder>,
     open_unit_end: &mut Vec<u32>,
 ) -> usize {
-    let idx = usize::from(unit.0);
-    let slot = if idx < RegisterMask::CAPACITY {
-        &mut fast_unit_indices[idx]
+    let unit_index = usize::from(unit.0);
+    let slot = if unit_index < RegisterMask::CAPACITY {
+        &mut fast_unit_indices[unit_index]
     } else {
-        let high_idx = idx - RegisterMask::CAPACITY;
+        let high_idx = unit_index - RegisterMask::CAPACITY;
         if high_idx >= high_unit_indices.len() {
             high_unit_indices.resize(high_idx + 1, u32::MAX);
         }
@@ -188,7 +188,9 @@ pub(super) fn architectural_units(
                                 );
                                 if open_unit_end[slot] != u32::MAX {
                                     let frags = &mut rows[slot].fragments;
-                                    if frags.last().map(|f| f.block) != Some(block.block) {
+                                    if frags.last().map(|fragment| fragment.block)
+                                        != Some(block.block)
+                                    {
                                         touched_units.push((slot, frags.len()));
                                     }
                                     frags.push(LiveRangeFragment {
@@ -227,7 +229,7 @@ pub(super) fn architectural_units(
                     );
                     if open_unit_end[slot] != u32::MAX {
                         let frags = &mut rows[slot].fragments;
-                        if frags.last().map(|f| f.block) != Some(block.block) {
+                        if frags.last().map(|fragment| fragment.block) != Some(block.block) {
                             touched_units.push((slot, frags.len()));
                         }
                         frags.push(LiveRangeFragment {
@@ -247,9 +249,10 @@ pub(super) fn architectural_units(
                     } else {
                         term
                     };
-                    let pos = selected_instructions::LivenessPosition(first_pos + inst_idx as u32);
-                    let before = LiveRangePoint(pos.0 * 2);
-                    let after = LiveRangePoint(pos.0 * 2 + 1);
+                    let position =
+                        selected_instructions::LivenessPosition(first_pos + inst_idx as u32);
+                    let before = LiveRangePoint(position.0 * 2);
+                    let after = LiveRangePoint(position.0 * 2 + 1);
                     for (kind, values, point) in [
                         (
                             ArchitecturalUnitActionKind::Use,
@@ -268,8 +271,8 @@ pub(super) fn architectural_units(
                         ),
                     ] {
                         let mut seen_low_mask = RegisterMask::EMPTY;
-                        for (idx, &unit) in values.iter().enumerate() {
-                            if !record_unit_seen(unit, &values[..idx], &mut seen_low_mask) {
+                        for (unit_index, &unit) in values.iter().enumerate() {
+                            if !record_unit_seen(unit, &values[..unit_index], &mut seen_low_mask) {
                                 continue;
                             }
                             let slot = ensure_unit(
@@ -281,7 +284,7 @@ pub(super) fn architectural_units(
                             );
                             rows[slot].actions.push(ArchitecturalUnitAction {
                                 block: block.block,
-                                position: pos,
+                                position,
                                 point,
                                 instruction: sel_inst.id,
                                 kind,
@@ -329,7 +332,8 @@ pub(super) fn architectural_units(
                             );
                             if open_unit_end[slot] != u32::MAX {
                                 let frags = &mut rows[slot].fragments;
-                                if frags.last().map(|f| f.block) != Some(block.block) {
+                                if frags.last().map(|fragment| fragment.block) != Some(block.block)
+                                {
                                     touched_units.push((slot, frags.len()));
                                 }
                                 frags.push(LiveRangeFragment {
@@ -364,7 +368,7 @@ pub(super) fn architectural_units(
                     );
                     if open_unit_end[slot] != u32::MAX {
                         let frags = &mut rows[slot].fragments;
-                        if frags.last().map(|f| f.block) != Some(block.block) {
+                        if frags.last().map(|fragment| fragment.block) != Some(block.block) {
                             touched_units.push((slot, frags.len()));
                         }
                         frags.push(LiveRangeFragment {
@@ -402,8 +406,8 @@ pub(super) fn architectural_units(
                         (ArchitecturalUnitActionKind::Clobber, unit_clobbers, after),
                     ] {
                         let mut seen_low_mask = RegisterMask::EMPTY;
-                        for (idx, &unit) in values.iter().enumerate() {
-                            if !record_unit_seen(unit, &values[..idx], &mut seen_low_mask) {
+                        for (unit_index, &unit) in values.iter().enumerate() {
+                            if !record_unit_seen(unit, &values[..unit_index], &mut seen_low_mask) {
                                 continue;
                             }
                             let slot = ensure_unit(
@@ -427,8 +431,8 @@ pub(super) fn architectural_units(
         }
         for edge in &block.successors {
             let mut seen_low_mask = RegisterMask::EMPTY;
-            for (idx, &unit) in edge.unit_live.iter().enumerate() {
-                if !record_unit_seen(unit, &edge.unit_live[..idx], &mut seen_low_mask) {
+            for (unit_index, &unit) in edge.unit_live.iter().enumerate() {
+                if !record_unit_seen(unit, &edge.unit_live[..unit_index], &mut seen_low_mask) {
                     continue;
                 }
                 let slot = ensure_unit(
@@ -447,9 +451,9 @@ pub(super) fn architectural_units(
     if rows.len() > 1 {
         rows.sort_unstable_by_key(|row| row.unit);
     }
-    let total_actions: usize = rows.iter().map(|r| r.actions.len()).sum();
-    let total_fragments: usize = rows.iter().map(|r| r.fragments.len()).sum();
-    let total_edges: usize = rows.iter().map(|r| r.edge_connectors.len()).sum();
+    let total_actions: usize = rows.iter().map(|row| row.actions.len()).sum();
+    let total_fragments: usize = rows.iter().map(|row| row.fragments.len()).sum();
+    let total_edges: usize = rows.iter().map(|row| row.edge_connectors.len()).sum();
     let mut arch_actions = Vec::with_capacity(total_actions);
     let mut arch_fragments = Vec::with_capacity(total_fragments);
     let mut arch_edge_connectors = Vec::with_capacity(total_edges);

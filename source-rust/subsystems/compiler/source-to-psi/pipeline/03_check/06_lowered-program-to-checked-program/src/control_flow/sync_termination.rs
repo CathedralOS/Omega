@@ -102,20 +102,20 @@ fn canonical_place_roots(machine: &TerminalMachine) -> Vec<PlaceId> {
         for param in &block.structural_parameters {
             max_place = max_place.max(place_index(param.place));
         }
-        for op in &block.operations {
-            if let Some(res) = op.result.as_structural() {
-                max_place = max_place.max(place_index(res.place));
+        for operation in &block.operations {
+            if let Some(result) = operation.result.as_structural() {
+                max_place = max_place.max(place_index(result.place));
             }
         }
     }
     let mut parent: Vec<PlaceId> = (0..=max_place)
-        .map(|i| PlaceId::new(i.max(1) as u64).unwrap())
+        .map(|index| PlaceId::new(index.max(1) as u64).unwrap())
         .collect();
     let find = |parent: &[PlaceId], mut id: PlaceId| -> PlaceId {
         let mut steps = 0usize;
         while steps <= max_place {
-            let idx = place_index(id);
-            let Some(&next) = parent.get(idx) else {
+            let index = place_index(id);
+            let Some(&next) = parent.get(index) else {
                 break;
             };
             if next == id {
@@ -126,9 +126,9 @@ fn canonical_place_roots(machine: &TerminalMachine) -> Vec<PlaceId> {
         }
         id
     };
-    let union = |parent: &mut [PlaceId], a: PlaceId, b: PlaceId| {
-        let ra = find(parent, a);
-        let rb = find(parent, b);
+    let union = |parent: &mut [PlaceId], first: PlaceId, second: PlaceId| {
+        let ra = find(parent, first);
+        let rb = find(parent, second);
         if ra == rb {
             return false;
         }
@@ -137,9 +137,9 @@ fn canonical_place_roots(machine: &TerminalMachine) -> Vec<PlaceId> {
         } else {
             (rb, ra)
         };
-        let hi = place_index(high);
-        if hi < parent.len() {
-            parent[hi] = low;
+        let high_index = place_index(high);
+        if high_index < parent.len() {
+            parent[high_index] = low;
             true
         } else {
             false
@@ -153,14 +153,14 @@ fn canonical_place_roots(machine: &TerminalMachine) -> Vec<PlaceId> {
     while changed {
         changed = false;
         for block in &machine.blocks {
-            for op in &block.operations {
+            for operation in &block.operations {
                 if let OperationKind::EstablishReference { source, .. }
                 | OperationKind::EstablishAccessReference { source, .. }
-                | OperationKind::MoveStructuralValue { source } = &op.kind
+                | OperationKind::MoveStructuralValue { source } = &operation.kind
                     && is_whole_or_referent(&source.path)
                 {
-                    if let Some(res) = op.result.as_structural() {
-                        changed |= union(&mut parent, res.place, source.place);
+                    if let Some(result) = operation.result.as_structural() {
+                        changed |= union(&mut parent, result.place, source.place);
                     }
                 } else if let OperationKind::StoreStructuralField {
                     destination,
@@ -168,7 +168,7 @@ fn canonical_place_roots(machine: &TerminalMachine) -> Vec<PlaceId> {
                     field,
                     value,
                     ..
-                } = &op.kind
+                } = &operation.kind
                     && is_whole_or_referent(path)
                     && field.is_none()
                     && is_whole_or_referent(&value.path)
@@ -194,8 +194,8 @@ fn canonical_place_roots(machine: &TerminalMachine) -> Vec<PlaceId> {
         }
     }
     let mut roots = vec![PlaceId::new(1).unwrap(); max_place + 1];
-    for (i, slot) in roots.iter_mut().enumerate().skip(1) {
-        let id = PlaceId::new(i as u64).unwrap();
+    for (index, slot) in roots.iter_mut().enumerate().skip(1) {
+        let id = PlaceId::new(index as u64).unwrap();
         *slot = find(&parent, id);
     }
     roots
@@ -280,9 +280,9 @@ fn atomic_observed_words(
         for param in &block.parameters {
             max_val = max_val.max(value_index(param.id));
         }
-        for op in &block.operations {
-            if let Some(val) = op.result.as_scalar() {
-                max_val = max_val.max(value_index(val.id));
+        for operation in &block.operations {
+            if let Some(scalar_result) = operation.result.as_scalar() {
+                max_val = max_val.max(value_index(scalar_result.id));
             }
         }
     }
@@ -294,7 +294,7 @@ fn atomic_observed_words(
     };
     let mut observed: Vec<Option<PlaceId>> = vec![None; max_val + 1];
     for block in &machine.blocks {
-        for op in &block.operations {
+        for operation in &block.operations {
             if let OperationKind::AtomicAccess {
                 place,
                 path,
@@ -303,13 +303,13 @@ fn atomic_observed_words(
                     | AtomicAccessEvent::Swap { .. }
                     | AtomicAccessEvent::ReadModifyWrite { .. },
                 ..
-            } = &op.kind
+            } = &operation.kind
                 && is_whole_or_referent_path(path)
-                && let Some(val) = op.result.as_scalar()
+                && let Some(scalar_result) = operation.result.as_scalar()
             {
-                let idx = value_index(val.id);
-                if idx < observed.len() {
-                    observed[idx] = Some(canonical(*place));
+                let slot_index = value_index(scalar_result.id);
+                if slot_index < observed.len() {
+                    observed[slot_index] = Some(canonical(*place));
                 }
             }
         }
@@ -354,10 +354,14 @@ fn verify_core_park_helper(module: &TerminalModule, helper_id: MachineId) -> boo
     {
         return false;
     }
-    let Some(word_param) = helper.structural_parameters.first().map(|p| p.place) else {
+    let Some(word_param) = helper
+        .structural_parameters
+        .first()
+        .map(|param| param.place)
+    else {
         return false;
     };
-    let Some(expected_param) = helper.parameters.first().map(|p| p.id) else {
+    let Some(expected_param) = helper.parameters.first().map(|param| param.id) else {
         return false;
     };
     let roots = canonical_place_roots(helper);
@@ -367,13 +371,13 @@ fn verify_core_park_helper(module: &TerminalModule, helper_id: MachineId) -> boo
     let mut calls_progress = false;
     let mut calls_wait_on_word = false;
     for block in &helper.blocks {
-        for op in &block.operations {
+        for operation in &block.operations {
             if let OperationKind::BoundaryCall {
                 boundary,
                 arguments,
                 structural_arguments,
                 ..
-            } = &op.kind
+            } = &operation.kind
             {
                 if is_atomic_parking_boundary(module, *boundary, "acquisition_progress") {
                     calls_progress = true;
@@ -407,20 +411,20 @@ fn verified_parked_wait_word(
             .unwrap_or(place)
     };
     let mut block_calls_progress = false;
-    for op in &block.operations {
-        if let OperationKind::BoundaryCall { boundary, .. } = &op.kind
+    for operation in &block.operations {
+        if let OperationKind::BoundaryCall { boundary, .. } = &operation.kind
             && is_atomic_parking_boundary(module, *boundary, "acquisition_progress")
         {
             block_calls_progress = true;
         }
     }
-    for op in &block.operations {
+    for operation in &block.operations {
         if let OperationKind::BoundaryCall {
             boundary,
             arguments,
             structural_arguments,
             ..
-        } = &op.kind
+        } = &operation.kind
             && block_calls_progress
             && is_atomic_parking_boundary(module, *boundary, "wait")
         {
@@ -438,7 +442,7 @@ fn verified_parked_wait_word(
             {
                 return Some(word_root);
             }
-        } else if let Some(call) = op.kind.module_invocation() {
+        } else if let Some(call) = operation.kind.module_invocation() {
             if !verify_core_park_helper(module, call.callee) {
                 continue;
             }
@@ -527,9 +531,12 @@ fn cas_mismatch_predecessor_word(
     let (eq_val, mismatch_is_true) = pred_block
         .operations
         .iter()
-        .find_map(|op| {
-            if let OperationKind::BooleanNot { operand } = &op.kind
-                && op.result.as_scalar().is_some_and(|v| v.id == *condition)
+        .find_map(|operation| {
+            if let OperationKind::BooleanNot { operand } = &operation.kind
+                && operation
+                    .result
+                    .as_scalar()
+                    .is_some_and(|scalar| scalar.id == *condition)
             {
                 Some((*operand, true))
             } else {
@@ -541,9 +548,12 @@ fn cas_mismatch_predecessor_word(
         return None;
     }
 
-    let (left, right) = pred_block.operations.iter().find_map(|op| {
-        if let OperationKind::IntegerEqual { left, right } = &op.kind
-            && op.result.as_scalar().is_some_and(|v| v.id == eq_val)
+    let (left, right) = pred_block.operations.iter().find_map(|operation| {
+        if let OperationKind::IntegerEqual { left, right } = &operation.kind
+            && operation
+                .result
+                .as_scalar()
+                .is_some_and(|scalar| scalar.id == eq_val)
         {
             Some((*left, *right))
         } else {
@@ -551,15 +561,15 @@ fn cas_mismatch_predecessor_word(
         }
     })?;
 
-    for op in &pred_block.operations {
+    for operation in &pred_block.operations {
         if let OperationKind::AtomicAccess {
             place,
             path: atomic_path,
             event: AtomicAccessEvent::CompareExchange { expected, .. },
             ..
-        } = &op.kind
+        } = &operation.kind
             && is_whole_or_referent_path(atomic_path)
-            && let Some(prior) = op.result.as_scalar()
+            && let Some(prior) = operation.result.as_scalar()
         {
             let matches_pair = (left == prior.id && right == *expected)
                 || (left == *expected && right == prior.id);
@@ -613,15 +623,15 @@ fn verified_cas_contention_word(
     let case_root = canonical(*case_place);
 
     // Path A: Direct structural `CompareExchange` producing the outcome in `block`.
-    for op in &block.operations {
+    for operation in &block.operations {
         if let OperationKind::AtomicAccess {
             place,
             path: atomic_path,
             event: AtomicAccessEvent::CompareExchange { expected, .. },
             ..
-        } = &op.kind
+        } = &operation.kind
             && is_whole_or_referent_path(atomic_path)
-            && let Some(result) = op.result.as_structural()
+            && let Some(result) = operation.result.as_structural()
             && canonical(result.place) == case_root
         {
             if !is_mismatched_outcome_case(module, result.structural_type, arm.case) {
@@ -655,15 +665,15 @@ fn verified_cas_contention_word(
 
     let mut mismatched_ctor_blocks: Vec<BlockId> = Vec::new();
     for candidate_block in &machine.blocks {
-        for op in &candidate_block.operations {
-            let Some(result) = op.result.as_structural() else {
+        for operation in &candidate_block.operations {
+            let Some(result) = operation.result.as_structural() else {
                 continue;
             };
             if canonical(result.place) != case_root {
                 continue;
             }
             if let OperationKind::EstablishScalarCase { result_case, .. }
-            | OperationKind::EstablishStructuralCase { result_case, .. } = &op.kind
+            | OperationKind::EstablishStructuralCase { result_case, .. } = &operation.kind
             {
                 if *result_case == arm.case {
                     if !is_mismatched_outcome_case(module, result.structural_type, arm.case) {
@@ -674,7 +684,7 @@ fn verified_cas_contention_word(
                     }
                 }
             } else if !matches!(
-                &op.kind,
+                &operation.kind,
                 OperationKind::EstablishStructuralLocal {}
                     | OperationKind::EstablishReference { .. }
                     | OperationKind::EstablishAccessReference { .. }
@@ -755,21 +765,21 @@ pub(crate) fn verify_retry_cycles(
             };
             match edge.kind {
                 TerminalSynchronizationRetryKind::ControlFlow => {
-                    let src = cycle.blocks.binary_search(&edge.source).map_err(|_| {
+                    let source_index = cycle.blocks.binary_search(&edge.source).map_err(|_| {
                         violation(
                             machine.id,
                             Construct::Edge(edge.edge),
                             "synchronization retry edge source outside cycle",
                         )
                     })?;
-                    let dst = cycle.blocks.binary_search(&edge.target).map_err(|_| {
+                    let target_index = cycle.blocks.binary_search(&edge.target).map_err(|_| {
                         violation(
                             machine.id,
                             Construct::Edge(edge.edge),
                             "synchronization retry edge target outside cycle",
                         )
                     })?;
-                    control_flow_edges.push((src, dst));
+                    control_flow_edges.push((source_index, target_index));
                 }
                 TerminalSynchronizationRetryKind::ParkedWait => {
                     let Some(word) =

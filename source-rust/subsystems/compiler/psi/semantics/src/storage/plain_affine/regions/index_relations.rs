@@ -45,12 +45,12 @@ impl BoolFact {
     fn assume(&self, truth: bool, bounds: &mut IndexBounds) {
         match (self, truth) {
             (Self::Not(inner), truth) => inner.assume(!truth, bounds),
-            (Self::Equal(a, b), true) => bounds.add_equal(a.clone(), b.clone()),
-            (Self::Equal(a, b), false) => bounds.add_not_equal(a.clone(), b.clone()),
-            (Self::Less(a, b), true) => bounds.add_strict(a.clone(), b.clone()),
-            (Self::Less(a, b), false) => bounds.add_weak(b.clone(), a.clone()),
-            (Self::AtMost(a, b), true) => bounds.add_weak(a.clone(), b.clone()),
-            (Self::AtMost(a, b), false) => bounds.add_strict(b.clone(), a.clone()),
+            (Self::Equal(left, right), true) => bounds.add_equal(left.clone(), right.clone()),
+            (Self::Equal(left, right), false) => bounds.add_not_equal(left.clone(), right.clone()),
+            (Self::Less(left, right), true) => bounds.add_strict(left.clone(), right.clone()),
+            (Self::Less(left, right), false) => bounds.add_weak(right.clone(), left.clone()),
+            (Self::AtMost(left, right), true) => bounds.add_weak(left.clone(), right.clone()),
+            (Self::AtMost(left, right), false) => bounds.add_strict(right.clone(), left.clone()),
             (Self::Literal(_), _) => {}
         }
     }
@@ -466,15 +466,21 @@ fn eval_constant_i128(term: &Term) -> Option<i128> {
                 if literal.magnitude() == (i128::MAX as u128) + 1 {
                     Some(i128::MIN)
                 } else {
-                    i128::try_from(literal.magnitude()).ok().map(|v| -v)
+                    i128::try_from(literal.magnitude())
+                        .ok()
+                        .map(|magnitude| -magnitude)
                 }
             } else {
                 i128::try_from(literal.magnitude()).ok()
             }
         }
-        Term::Add(a, b) => eval_constant_i128(a)?.checked_add(eval_constant_i128(b)?),
-        Term::Subtract(a, b) => eval_constant_i128(a)?.checked_sub(eval_constant_i128(b)?),
-        Term::Multiply(a, b) => eval_constant_i128(a)?.checked_mul(eval_constant_i128(b)?),
+        Term::Add(left, right) => eval_constant_i128(left)?.checked_add(eval_constant_i128(right)?),
+        Term::Subtract(left, right) => {
+            eval_constant_i128(left)?.checked_sub(eval_constant_i128(right)?)
+        }
+        Term::Multiply(left, right) => {
+            eval_constant_i128(left)?.checked_mul(eval_constant_i128(right)?)
+        }
         _ => None,
     }
 }
@@ -484,8 +490,8 @@ fn eval_constant_u64(term: &Term) -> Option<u64> {
     u64::try_from(value).ok()
 }
 
-fn within_budget(a: &Term, b: &Term) -> bool {
-    closed_predicates::check_integer_math_term_size(a, b).is_ok()
+fn within_budget(left: &Term, right: &Term) -> bool {
+    closed_predicates::check_integer_math_term_size(left, right).is_ok()
 }
 
 fn embed_scalar(term: &ScalarTerm) -> Option<Term> {
@@ -588,55 +594,60 @@ impl IndexBounds {
 
     fn normalize(&self, term: &Term) -> Term {
         match term {
-            Term::Add(a, b) => Term::Add(Box::new(self.normalize(a)), Box::new(self.normalize(b))),
-            Term::Subtract(a, b) => {
-                Term::Subtract(Box::new(self.normalize(a)), Box::new(self.normalize(b)))
-            }
-            Term::Multiply(a, b) => {
-                Term::Multiply(Box::new(self.normalize(a)), Box::new(self.normalize(b)))
-            }
+            Term::Add(left, right) => Term::Add(
+                Box::new(self.normalize(left)),
+                Box::new(self.normalize(right)),
+            ),
+            Term::Subtract(left, right) => Term::Subtract(
+                Box::new(self.normalize(left)),
+                Box::new(self.normalize(right)),
+            ),
+            Term::Multiply(left, right) => Term::Multiply(
+                Box::new(self.normalize(left)),
+                Box::new(self.normalize(right)),
+            ),
             other => self.representative(other).clone(),
         }
     }
 
-    fn add_equal(&mut self, a: Term, b: Term) {
-        if self.fact_count() >= MAX_BOUND_FACTS || !within_budget(&a, &b) {
+    fn add_equal(&mut self, left: Term, right: Term) {
+        if self.fact_count() >= MAX_BOUND_FACTS || !within_budget(&left, &right) {
             return;
         }
-        if is_atom(&a) && is_atom(&b) {
-            record_atom_equal(&mut self.equal, &a, &b);
+        if is_atom(&left) && is_atom(&right) {
+            record_atom_equal(&mut self.equal, &left, &right);
         } else {
-            self.equations.push((a.clone(), b.clone()));
+            self.equations.push((left.clone(), right.clone()));
         }
-        self.weak.insert(a.clone(), b.clone());
-        self.weak.insert(b, a);
+        self.weak.insert(left.clone(), right.clone());
+        self.weak.insert(right, left);
     }
 
-    fn add_weak(&mut self, a: Term, b: Term) {
-        if self.fact_count() >= MAX_BOUND_FACTS || !within_budget(&a, &b) || a == b {
+    fn add_weak(&mut self, left: Term, right: Term) {
+        if self.fact_count() >= MAX_BOUND_FACTS || !within_budget(&left, &right) || left == right {
             return;
         }
-        if !self.weak.is_empty() && self.weak.contains(&b, &a) {
-            self.add_equal(a, b);
+        if !self.weak.is_empty() && self.weak.contains(&right, &left) {
+            self.add_equal(left, right);
             return;
         }
-        self.weak.insert(a, b);
+        self.weak.insert(left, right);
     }
 
-    fn add_strict(&mut self, a: Term, b: Term) {
-        if self.fact_count() >= MAX_BOUND_FACTS || !within_budget(&a, &b) {
+    fn add_strict(&mut self, left: Term, right: Term) {
+        if self.fact_count() >= MAX_BOUND_FACTS || !within_budget(&left, &right) {
             return;
         }
-        self.strict.insert(a.clone(), b.clone());
-        self.weak.insert(a.clone(), b.clone());
-        self.not_equal.insert(a, b);
+        self.strict.insert(left.clone(), right.clone());
+        self.weak.insert(left.clone(), right.clone());
+        self.not_equal.insert(left, right);
     }
 
-    fn add_not_equal(&mut self, a: Term, b: Term) {
-        if self.fact_count() >= MAX_BOUND_FACTS || !within_budget(&a, &b) {
+    fn add_not_equal(&mut self, left: Term, right: Term) {
+        if self.fact_count() >= MAX_BOUND_FACTS || !within_budget(&left, &right) {
             return;
         }
-        self.not_equal.insert(a, b);
+        self.not_equal.insert(left, right);
     }
 
     fn assume_proposition(&mut self, proposition: &Proposition, depth: usize) {
@@ -649,24 +660,36 @@ impl IndexBounds {
                     self.assume_proposition(part, depth + 1);
                 }
             }
-            Proposition::Equal(a, b) => {
-                if let (Some(a), Some(b)) = (embed_scalar(a), embed_scalar(b)) {
-                    self.add_equal(a, b);
+            Proposition::Equal(left, right) => {
+                if let (Some(left_term), Some(right_term)) =
+                    (embed_scalar(left), embed_scalar(right))
+                {
+                    self.add_equal(left_term, right_term);
                 }
             }
-            Proposition::IntegerMathEqual(a, b) => self.add_equal(a.clone(), b.clone()),
-            Proposition::LessThan(a, b) => {
-                if let (Some(a), Some(b)) = (embed_scalar(a), embed_scalar(b)) {
-                    self.add_strict(a, b);
+            Proposition::IntegerMathEqual(left, right) => {
+                self.add_equal(left.clone(), right.clone())
+            }
+            Proposition::LessThan(left, right) => {
+                if let (Some(left_term), Some(right_term)) =
+                    (embed_scalar(left), embed_scalar(right))
+                {
+                    self.add_strict(left_term, right_term);
                 }
             }
-            Proposition::IntegerMathLessThan(a, b) => self.add_strict(a.clone(), b.clone()),
-            Proposition::LessOrEqual(a, b) => {
-                if let (Some(a), Some(b)) = (embed_scalar(a), embed_scalar(b)) {
-                    self.add_weak(a, b);
+            Proposition::IntegerMathLessThan(left, right) => {
+                self.add_strict(left.clone(), right.clone())
+            }
+            Proposition::LessOrEqual(left, right) => {
+                if let (Some(left_term), Some(right_term)) =
+                    (embed_scalar(left), embed_scalar(right))
+                {
+                    self.add_weak(left_term, right_term);
                 }
             }
-            Proposition::IntegerMathLessOrEqual(a, b) => self.add_weak(a.clone(), b.clone()),
+            Proposition::IntegerMathLessOrEqual(left, right) => {
+                self.add_weak(left.clone(), right.clone())
+            }
             Proposition::Implication {
                 premise,
                 conclusion,
@@ -675,8 +698,8 @@ impl IndexBounds {
             }
             // Ordered `a != b` lowers to `a < b || b < a`.
             Proposition::Disjunction(parts) => {
-                if let Some((a, b)) = disequality_from_disjunction(parts) {
-                    self.add_not_equal(a, b);
+                if let Some((left, right)) = disequality_from_disjunction(parts) {
+                    self.add_not_equal(left, right);
                 }
             }
             _ => {}
@@ -685,24 +708,36 @@ impl IndexBounds {
 
     fn assume_negated(&mut self, proposition: &Proposition) {
         match proposition {
-            Proposition::Equal(a, b) => {
-                if let (Some(a), Some(b)) = (embed_scalar(a), embed_scalar(b)) {
-                    self.add_not_equal(a, b);
+            Proposition::Equal(left, right) => {
+                if let (Some(left_term), Some(right_term)) =
+                    (embed_scalar(left), embed_scalar(right))
+                {
+                    self.add_not_equal(left_term, right_term);
                 }
             }
-            Proposition::IntegerMathEqual(a, b) => self.add_not_equal(a.clone(), b.clone()),
-            Proposition::LessThan(a, b) => {
-                if let (Some(a), Some(b)) = (embed_scalar(a), embed_scalar(b)) {
-                    self.add_weak(b, a);
+            Proposition::IntegerMathEqual(left, right) => {
+                self.add_not_equal(left.clone(), right.clone())
+            }
+            Proposition::LessThan(left, right) => {
+                if let (Some(left_term), Some(right_term)) =
+                    (embed_scalar(left), embed_scalar(right))
+                {
+                    self.add_weak(right_term, left_term);
                 }
             }
-            Proposition::IntegerMathLessThan(a, b) => self.add_weak(b.clone(), a.clone()),
-            Proposition::LessOrEqual(a, b) => {
-                if let (Some(a), Some(b)) = (embed_scalar(a), embed_scalar(b)) {
-                    self.add_strict(b, a);
+            Proposition::IntegerMathLessThan(left, right) => {
+                self.add_weak(right.clone(), left.clone())
+            }
+            Proposition::LessOrEqual(left, right) => {
+                if let (Some(left_term), Some(right_term)) =
+                    (embed_scalar(left), embed_scalar(right))
+                {
+                    self.add_strict(right_term, left_term);
                 }
             }
-            Proposition::IntegerMathLessOrEqual(a, b) => self.add_strict(b.clone(), a.clone()),
+            Proposition::IntegerMathLessOrEqual(left, right) => {
+                self.add_strict(right.clone(), left.clone())
+            }
             _ => {}
         }
     }
@@ -955,13 +990,15 @@ impl IndexBounds {
         }
     }
 
-    fn compare_terms(&self, a: &Term, b: &Term) -> IndexRelation {
-        let na = self.normalize(a);
-        let nb = self.normalize(b);
-        if !within_budget(&na, &nb) {
+    fn compare_terms(&self, left: &Term, right: &Term) -> IndexRelation {
+        let normalized_left = self.normalize(left);
+        let normalized_right = self.normalize(right);
+        if !within_budget(&normalized_left, &normalized_right) {
             return IndexRelation::Unknown;
         }
-        if let Ok(Some(order)) = proof_admission::compare_integer_math_terms(&na, &nb) {
+        if let Ok(Some(order)) =
+            proof_admission::compare_integer_math_terms(&normalized_left, &normalized_right)
+        {
             return match order {
                 Ordering::Equal => IndexRelation::Equal,
                 Ordering::Less | Ordering::Greater => IndexRelation::NotEqual,
@@ -970,13 +1007,19 @@ impl IndexBounds {
         if self.equations.is_empty() && self.not_equal.is_empty() && self.strict.is_empty() {
             return IndexRelation::Unknown;
         }
-        let diff = Term::Subtract(Box::new(na.clone()), Box::new(nb.clone()));
+        let diff = Term::Subtract(
+            Box::new(normalized_left.clone()),
+            Box::new(normalized_right.clone()),
+        );
         let diff_ok = within_budget(&diff, &diff);
         if diff_ok {
             for (lhs, rhs) in &self.equations {
-                let nl = self.normalize(lhs);
-                let nr = self.normalize(rhs);
-                let eq_diff = Term::Subtract(Box::new(nl.clone()), Box::new(nr.clone()));
+                let normalized_equation_left = self.normalize(lhs);
+                let normalized_equation_right = self.normalize(rhs);
+                let eq_diff = Term::Subtract(
+                    Box::new(normalized_equation_left.clone()),
+                    Box::new(normalized_equation_right.clone()),
+                );
                 if within_budget(&diff, &eq_diff)
                     && matches!(
                         proof_admission::compare_integer_math_terms(&diff, &eq_diff),
@@ -985,7 +1028,10 @@ impl IndexBounds {
                 {
                     return IndexRelation::Equal;
                 }
-                let rev_diff = Term::Subtract(Box::new(nr), Box::new(nl));
+                let rev_diff = Term::Subtract(
+                    Box::new(normalized_equation_right),
+                    Box::new(normalized_equation_left),
+                );
                 if within_budget(&diff, &rev_diff)
                     && matches!(
                         proof_admission::compare_integer_math_terms(&diff, &rev_diff),
@@ -996,14 +1042,19 @@ impl IndexBounds {
                 }
             }
         }
-        for (u, v) in self.not_equal.iter().chain(self.strict.iter()) {
-            let nu = self.normalize(u);
-            let nv = self.normalize(v);
-            if (nu == na && nv == nb) || (nu == nb && nv == na) {
+        for (first, second) in self.not_equal.iter().chain(self.strict.iter()) {
+            let normalized_first = self.normalize(first);
+            let normalized_second = self.normalize(second);
+            if (normalized_first == normalized_left && normalized_second == normalized_right)
+                || (normalized_first == normalized_right && normalized_second == normalized_left)
+            {
                 return IndexRelation::NotEqual;
             }
             if diff_ok {
-                let ne_diff = Term::Subtract(Box::new(nu.clone()), Box::new(nv.clone()));
+                let ne_diff = Term::Subtract(
+                    Box::new(normalized_first.clone()),
+                    Box::new(normalized_second.clone()),
+                );
                 if within_budget(&diff, &ne_diff)
                     && matches!(
                         proof_admission::compare_integer_math_terms(&diff, &ne_diff),
@@ -1012,7 +1063,8 @@ impl IndexBounds {
                 {
                     return IndexRelation::NotEqual;
                 }
-                let rev_diff = Term::Subtract(Box::new(nv), Box::new(nu));
+                let rev_diff =
+                    Term::Subtract(Box::new(normalized_second), Box::new(normalized_first));
                 if within_budget(&diff, &rev_diff)
                     && matches!(
                         proof_admission::compare_integer_math_terms(&diff, &rev_diff),
@@ -1032,13 +1084,13 @@ fn disequality_from_disjunction(parts: &[Proposition]) -> Option<(Term, Term)> {
         return None;
     };
     let strict_pair = |proposition: &Proposition| match proposition {
-        Proposition::LessThan(a, b) => Some((embed_scalar(a)?, embed_scalar(b)?)),
-        Proposition::IntegerMathLessThan(a, b) => Some((a.clone(), b.clone())),
+        Proposition::LessThan(left, right) => Some((embed_scalar(left)?, embed_scalar(right)?)),
+        Proposition::IntegerMathLessThan(left, right) => Some((left.clone(), right.clone())),
         _ => None,
     };
-    let (a1, b1) = strict_pair(first)?;
-    let (a2, b2) = strict_pair(second)?;
-    (a1 == b2 && b1 == a2).then_some((a1, b1))
+    let (first_left, first_right) = strict_pair(first)?;
+    let (second_left, second_right) = strict_pair(second)?;
+    (first_left == second_right && first_right == second_left).then_some((first_left, first_right))
 }
 
 fn substitute_call_term(
@@ -1065,19 +1117,22 @@ fn substitute_call_term(
             _ => None,
         },
         Term::Add(left, right) => {
-            let a = substitute_call_term(left, bindings, result_id, saw_result)?;
-            let b = substitute_call_term(right, bindings, result_id, saw_result)?;
-            within_budget(&a, &b).then(|| Term::Add(Box::new(a), Box::new(b)))
+            let substituted_left = substitute_call_term(left, bindings, result_id, saw_result)?;
+            let substituted_right = substitute_call_term(right, bindings, result_id, saw_result)?;
+            within_budget(&substituted_left, &substituted_right)
+                .then(|| Term::Add(Box::new(substituted_left), Box::new(substituted_right)))
         }
         Term::Subtract(left, right) => {
-            let a = substitute_call_term(left, bindings, result_id, saw_result)?;
-            let b = substitute_call_term(right, bindings, result_id, saw_result)?;
-            within_budget(&a, &b).then(|| Term::Subtract(Box::new(a), Box::new(b)))
+            let substituted_left = substitute_call_term(left, bindings, result_id, saw_result)?;
+            let substituted_right = substitute_call_term(right, bindings, result_id, saw_result)?;
+            within_budget(&substituted_left, &substituted_right)
+                .then(|| Term::Subtract(Box::new(substituted_left), Box::new(substituted_right)))
         }
         Term::Multiply(left, right) => {
-            let a = substitute_call_term(left, bindings, result_id, saw_result)?;
-            let b = substitute_call_term(right, bindings, result_id, saw_result)?;
-            within_budget(&a, &b).then(|| Term::Multiply(Box::new(a), Box::new(b)))
+            let substituted_left = substitute_call_term(left, bindings, result_id, saw_result)?;
+            let substituted_right = substitute_call_term(right, bindings, result_id, saw_result)?;
+            within_budget(&substituted_left, &substituted_right)
+                .then(|| Term::Multiply(Box::new(substituted_left), Box::new(substituted_right)))
         }
         _ => None,
     }
@@ -1090,9 +1145,10 @@ fn substitute_call_pair(
     result_id: ValueId,
 ) -> Option<(Term, Term)> {
     let mut saw_result = false;
-    let a = substitute_call_term(left, bindings, result_id, &mut saw_result)?;
-    let b = substitute_call_term(right, bindings, result_id, &mut saw_result)?;
-    (saw_result && within_budget(&a, &b)).then_some((a, b))
+    let substituted_left = substitute_call_term(left, bindings, result_id, &mut saw_result)?;
+    let substituted_right = substitute_call_term(right, bindings, result_id, &mut saw_result)?;
+    (saw_result && within_budget(&substituted_left, &substituted_right))
+        .then_some((substituted_left, substituted_right))
 }
 
 fn collect_call_ensures_facts(
@@ -1111,89 +1167,114 @@ fn collect_call_ensures_facts(
                 collect_call_ensures_facts(part, depth + 1, bindings, result_id, out);
             }
         }
-        Proposition::Equal(a, b) => {
-            if let (Some(a), Some(b)) = (embed_scalar(a), embed_scalar(b))
-                && let Some((a, b)) = substitute_call_pair(&a, &b, bindings, result_id)
+        Proposition::Equal(left, right) => {
+            if let (Some(embedded_left), Some(embedded_right)) =
+                (embed_scalar(left), embed_scalar(right))
+                && let Some((substituted_left, substituted_right)) =
+                    substitute_call_pair(&embedded_left, &embedded_right, bindings, result_id)
             {
-                out.push((BoolFact::Equal(a, b), true));
+                out.push((BoolFact::Equal(substituted_left, substituted_right), true));
             }
         }
-        Proposition::IntegerMathEqual(a, b) => {
-            if let Some((a, b)) = substitute_call_pair(a, b, bindings, result_id) {
-                out.push((BoolFact::Equal(a, b), true));
-            }
-        }
-        Proposition::LessThan(a, b) => {
-            if let (Some(a), Some(b)) = (embed_scalar(a), embed_scalar(b))
-                && let Some((a, b)) = substitute_call_pair(&a, &b, bindings, result_id)
+        Proposition::IntegerMathEqual(left, right) => {
+            if let Some((substituted_left, substituted_right)) =
+                substitute_call_pair(left, right, bindings, result_id)
             {
-                out.push((BoolFact::Less(a, b), true));
+                out.push((BoolFact::Equal(substituted_left, substituted_right), true));
             }
         }
-        Proposition::IntegerMathLessThan(a, b) => {
-            if let Some((a, b)) = substitute_call_pair(a, b, bindings, result_id) {
-                out.push((BoolFact::Less(a, b), true));
-            }
-        }
-        Proposition::LessOrEqual(a, b) => {
-            if let (Some(a), Some(b)) = (embed_scalar(a), embed_scalar(b))
-                && let Some((a, b)) = substitute_call_pair(&a, &b, bindings, result_id)
+        Proposition::LessThan(left, right) => {
+            if let (Some(embedded_left), Some(embedded_right)) =
+                (embed_scalar(left), embed_scalar(right))
+                && let Some((substituted_left, substituted_right)) =
+                    substitute_call_pair(&embedded_left, &embedded_right, bindings, result_id)
             {
-                out.push((BoolFact::AtMost(a, b), true));
+                out.push((BoolFact::Less(substituted_left, substituted_right), true));
             }
         }
-        Proposition::IntegerMathLessOrEqual(a, b) => {
-            if let Some((a, b)) = substitute_call_pair(a, b, bindings, result_id) {
-                out.push((BoolFact::AtMost(a, b), true));
+        Proposition::IntegerMathLessThan(left, right) => {
+            if let Some((substituted_left, substituted_right)) =
+                substitute_call_pair(left, right, bindings, result_id)
+            {
+                out.push((BoolFact::Less(substituted_left, substituted_right), true));
+            }
+        }
+        Proposition::LessOrEqual(left, right) => {
+            if let (Some(embedded_left), Some(embedded_right)) =
+                (embed_scalar(left), embed_scalar(right))
+                && let Some((substituted_left, substituted_right)) =
+                    substitute_call_pair(&embedded_left, &embedded_right, bindings, result_id)
+            {
+                out.push((BoolFact::AtMost(substituted_left, substituted_right), true));
+            }
+        }
+        Proposition::IntegerMathLessOrEqual(left, right) => {
+            if let Some((substituted_left, substituted_right)) =
+                substitute_call_pair(left, right, bindings, result_id)
+            {
+                out.push((BoolFact::AtMost(substituted_left, substituted_right), true));
             }
         }
         Proposition::Implication {
             premise,
             conclusion,
         } if matches!(**conclusion, Proposition::Falsehood) => match premise.as_ref() {
-            Proposition::Equal(a, b) => {
-                if let (Some(a), Some(b)) = (embed_scalar(a), embed_scalar(b))
-                    && let Some((a, b)) = substitute_call_pair(&a, &b, bindings, result_id)
+            Proposition::Equal(left, right) => {
+                if let (Some(embedded_left), Some(embedded_right)) =
+                    (embed_scalar(left), embed_scalar(right))
+                    && let Some((substituted_left, substituted_right)) =
+                        substitute_call_pair(&embedded_left, &embedded_right, bindings, result_id)
                 {
-                    out.push((BoolFact::Equal(a, b), false));
+                    out.push((BoolFact::Equal(substituted_left, substituted_right), false));
                 }
             }
-            Proposition::IntegerMathEqual(a, b) => {
-                if let Some((a, b)) = substitute_call_pair(a, b, bindings, result_id) {
-                    out.push((BoolFact::Equal(a, b), false));
-                }
-            }
-            Proposition::LessThan(a, b) => {
-                if let (Some(a), Some(b)) = (embed_scalar(a), embed_scalar(b))
-                    && let Some((a, b)) = substitute_call_pair(&a, &b, bindings, result_id)
+            Proposition::IntegerMathEqual(left, right) => {
+                if let Some((substituted_left, substituted_right)) =
+                    substitute_call_pair(left, right, bindings, result_id)
                 {
-                    out.push((BoolFact::Less(a, b), false));
+                    out.push((BoolFact::Equal(substituted_left, substituted_right), false));
                 }
             }
-            Proposition::IntegerMathLessThan(a, b) => {
-                if let Some((a, b)) = substitute_call_pair(a, b, bindings, result_id) {
-                    out.push((BoolFact::Less(a, b), false));
-                }
-            }
-            Proposition::LessOrEqual(a, b) => {
-                if let (Some(a), Some(b)) = (embed_scalar(a), embed_scalar(b))
-                    && let Some((a, b)) = substitute_call_pair(&a, &b, bindings, result_id)
+            Proposition::LessThan(left, right) => {
+                if let (Some(embedded_left), Some(embedded_right)) =
+                    (embed_scalar(left), embed_scalar(right))
+                    && let Some((substituted_left, substituted_right)) =
+                        substitute_call_pair(&embedded_left, &embedded_right, bindings, result_id)
                 {
-                    out.push((BoolFact::AtMost(a, b), false));
+                    out.push((BoolFact::Less(substituted_left, substituted_right), false));
                 }
             }
-            Proposition::IntegerMathLessOrEqual(a, b) => {
-                if let Some((a, b)) = substitute_call_pair(a, b, bindings, result_id) {
-                    out.push((BoolFact::AtMost(a, b), false));
+            Proposition::IntegerMathLessThan(left, right) => {
+                if let Some((substituted_left, substituted_right)) =
+                    substitute_call_pair(left, right, bindings, result_id)
+                {
+                    out.push((BoolFact::Less(substituted_left, substituted_right), false));
+                }
+            }
+            Proposition::LessOrEqual(left, right) => {
+                if let (Some(embedded_left), Some(embedded_right)) =
+                    (embed_scalar(left), embed_scalar(right))
+                    && let Some((substituted_left, substituted_right)) =
+                        substitute_call_pair(&embedded_left, &embedded_right, bindings, result_id)
+                {
+                    out.push((BoolFact::AtMost(substituted_left, substituted_right), false));
+                }
+            }
+            Proposition::IntegerMathLessOrEqual(left, right) => {
+                if let Some((substituted_left, substituted_right)) =
+                    substitute_call_pair(left, right, bindings, result_id)
+                {
+                    out.push((BoolFact::AtMost(substituted_left, substituted_right), false));
                 }
             }
             _ => {}
         },
         Proposition::Disjunction(parts) => {
-            if let Some((a, b)) = disequality_from_disjunction(parts)
-                && let Some((a, b)) = substitute_call_pair(&a, &b, bindings, result_id)
+            if let Some((left, right)) = disequality_from_disjunction(parts)
+                && let Some((substituted_left, substituted_right)) =
+                    substitute_call_pair(&left, &right, bindings, result_id)
             {
-                out.push((BoolFact::Equal(a, b), false));
+                out.push((BoolFact::Equal(substituted_left, substituted_right), false));
             }
         }
         _ => {}
@@ -1271,33 +1352,35 @@ impl IndexRelations {
                             }
                         }
                         Op::ExactIntegerAdd { left, right, .. } => {
-                            if let (Some(a), Some(b)) =
+                            if let (Some(left_term), Some(right_term)) =
                                 (terms.get(*left).cloned(), terms.get(*right).cloned())
-                                && within_budget(&a, &b)
+                                && within_budget(&left_term, &right_term)
                             {
-                                let combined = Term::Add(Box::new(a), Box::new(b));
+                                let combined = Term::Add(Box::new(left_term), Box::new(right_term));
                                 if within_budget(&combined, &combined) {
                                     terms.set(result.id, combined);
                                 }
                             }
                         }
                         Op::ExactIntegerSubtract { left, right, .. } => {
-                            if let (Some(a), Some(b)) =
+                            if let (Some(left_term), Some(right_term)) =
                                 (terms.get(*left).cloned(), terms.get(*right).cloned())
-                                && within_budget(&a, &b)
+                                && within_budget(&left_term, &right_term)
                             {
-                                let combined = Term::Subtract(Box::new(a), Box::new(b));
+                                let combined =
+                                    Term::Subtract(Box::new(left_term), Box::new(right_term));
                                 if within_budget(&combined, &combined) {
                                     terms.set(result.id, combined);
                                 }
                             }
                         }
                         Op::ExactIntegerMultiply { left, right, .. } => {
-                            if let (Some(a), Some(b)) =
+                            if let (Some(left_term), Some(right_term)) =
                                 (terms.get(*left).cloned(), terms.get(*right).cloned())
-                                && within_budget(&a, &b)
+                                && within_budget(&left_term, &right_term)
                             {
-                                let combined = Term::Multiply(Box::new(a), Box::new(b));
+                                let combined =
+                                    Term::Multiply(Box::new(left_term), Box::new(right_term));
                                 if within_budget(&combined, &combined) {
                                     terms.set(result.id, combined);
                                 }
@@ -1312,10 +1395,10 @@ impl IndexRelations {
                             }
                         }
                         Op::BooleanEqual { left, right } => {
-                            if let (Some(a), Some(b)) =
+                            if let (Some(left_fact), Some(right_fact)) =
                                 (booleans.get(*left).cloned(), booleans.get(*right).cloned())
                             {
-                                let combined = match (a, b) {
+                                let combined = match (left_fact, right_fact) {
                                     (BoolFact::Literal(true), other)
                                     | (other, BoolFact::Literal(true)) => Some(other),
                                     (BoolFact::Literal(false), other)
@@ -1328,24 +1411,24 @@ impl IndexRelations {
                             }
                         }
                         Op::IntegerEqual { left, right } => {
-                            if let (Some(a), Some(b)) =
+                            if let (Some(left_term), Some(right_term)) =
                                 (terms.get(*left).cloned(), terms.get(*right).cloned())
                             {
-                                booleans.set(result.id, BoolFact::Equal(a, b));
+                                booleans.set(result.id, BoolFact::Equal(left_term, right_term));
                             }
                         }
                         Op::IntegerLessThan { left, right } => {
-                            if let (Some(a), Some(b)) =
+                            if let (Some(left_term), Some(right_term)) =
                                 (terms.get(*left).cloned(), terms.get(*right).cloned())
                             {
-                                booleans.set(result.id, BoolFact::Less(a, b));
+                                booleans.set(result.id, BoolFact::Less(left_term, right_term));
                             }
                         }
                         Op::IntegerLessOrEqual { left, right } => {
-                            if let (Some(a), Some(b)) =
+                            if let (Some(left_term), Some(right_term)) =
                                 (terms.get(*left).cloned(), terms.get(*right).cloned())
                             {
-                                booleans.set(result.id, BoolFact::AtMost(a, b));
+                                booleans.set(result.id, BoolFact::AtMost(left_term, right_term));
                             }
                         }
                         _ => {}
@@ -1402,17 +1485,18 @@ impl IndexRelations {
                         }
                         list
                     });
-                    let Ok(pos) = sorted_machines.binary_search_by_key(&callee_id, |&(id, _)| id)
+                    let Ok(machine_index) =
+                        sorted_machines.binary_search_by_key(&callee_id, |&(id, _)| id)
                     else {
                         continue;
                     };
-                    if (pos > 0 && sorted_machines[pos - 1].0 == callee_id)
-                        || (pos + 1 < sorted_machines.len()
-                            && sorted_machines[pos + 1].0 == callee_id)
+                    if (machine_index > 0 && sorted_machines[machine_index - 1].0 == callee_id)
+                        || (machine_index + 1 < sorted_machines.len()
+                            && sorted_machines[machine_index + 1].0 == callee_id)
                     {
                         continue;
                     }
-                    let callee = sorted_machines[pos].1;
+                    let callee = sorted_machines[machine_index].1;
                     let TerminalMachineResult::Scalar(signature) = &callee.result else {
                         continue;
                     };
@@ -1465,7 +1549,8 @@ impl IndexRelations {
             if incoming_count[slot] != 1 {
                 return;
             }
-            let Some(destination) = machine.blocks.get(slot).filter(|b| b.id == target) else {
+            let Some(destination) = machine.blocks.get(slot).filter(|block| block.id == target)
+            else {
                 return;
             };
             for (parameter, argument) in destination.parameters.iter().zip(arguments) {
@@ -1643,17 +1728,20 @@ impl IndexRelations {
         if left == right {
             return IndexRelation::Equal;
         }
-        if let (IndexSelector::Fixed(a), IndexSelector::Fixed(b)) = (left, right) {
-            return if a == b {
+        if let (IndexSelector::Fixed(left_index), IndexSelector::Fixed(right_index)) = (left, right)
+        {
+            return if left_index == right_index {
                 IndexRelation::Equal
             } else {
                 IndexRelation::NotEqual
             };
         }
-        let (Some(a), Some(b)) = (self.selector_term(left), self.selector_term(right)) else {
+        let (Some(left_term), Some(right_term)) =
+            (self.selector_term(left), self.selector_term(right))
+        else {
             return IndexRelation::Unknown;
         };
-        self.bounds_at(block).compare_terms(&a, &b)
+        self.bounds_at(block).compare_terms(&left_term, &right_term)
     }
 }
 

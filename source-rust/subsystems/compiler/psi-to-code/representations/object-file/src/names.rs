@@ -50,7 +50,7 @@ pub fn object_symbol_handle_by_import_locator(
 const HEX: &[u8; 16] = b"0123456789abcdef";
 
 #[inline]
-fn write_decimal_u64(mut value: u64, dst: &mut [u8]) -> usize {
+fn write_decimal_u64(mut value: u64, destination: &mut [u8]) -> usize {
     let mut digits = [0u8; 20];
     let mut len = 0usize;
     loop {
@@ -62,7 +62,7 @@ fn write_decimal_u64(mut value: u64, dst: &mut [u8]) -> usize {
         }
     }
     for index in 0..len {
-        dst[index] = digits[len - 1 - index];
+        destination[index] = digits[len - 1 - index];
     }
     len
 }
@@ -72,21 +72,22 @@ pub fn private_function_symbol_name(identity: MachineFunctionIdentity) -> Option
     let placement = identity.callback_thunk_placement_index()?;
     let caller = identity.caller();
     // Max length: 18 (prefix) + 5 (u16) + 1 ('_') + 64 (hex) + 2 ("_p") + 20 (u64) = 110.
-    let mut buf = [0u8; 110];
-    buf[..18].copy_from_slice(PREFIX);
-    let mut pos = 18 + write_decimal_u64(u64::from(caller.vocabulary_marker.get()), &mut buf[18..]);
-    buf[pos] = b'_';
-    pos += 1;
+    let mut buffer = [0u8; 110];
+    buffer[..18].copy_from_slice(PREFIX);
+    let mut position =
+        18 + write_decimal_u64(u64::from(caller.vocabulary_marker.get()), &mut buffer[18..]);
+    buffer[position] = b'_';
+    position += 1;
     for &byte in caller.program_fingerprint.as_bytes() {
-        buf[pos] = HEX[(byte >> 4) as usize];
-        buf[pos + 1] = HEX[(byte & 0x0f) as usize];
-        pos += 2;
+        buffer[position] = HEX[(byte >> 4) as usize];
+        buffer[position + 1] = HEX[(byte & 0x0f) as usize];
+        position += 2;
     }
-    buf[pos] = b'_';
-    buf[pos + 1] = b'p';
-    pos += 2;
-    pos += write_decimal_u64(placement as u64, &mut buf[pos..]);
-    Some(String::from_utf8(buf[..pos].to_vec()).expect("ASCII callback symbol name"))
+    buffer[position] = b'_';
+    buffer[position + 1] = b'p';
+    position += 2;
+    position += write_decimal_u64(placement as u64, &mut buffer[position..]);
+    Some(String::from_utf8(buffer[..position].to_vec()).expect("ASCII callback symbol name"))
 }
 
 pub fn normalized_foreign_import_symbol_name(locator: &NormalizedForeignLocator) -> String {

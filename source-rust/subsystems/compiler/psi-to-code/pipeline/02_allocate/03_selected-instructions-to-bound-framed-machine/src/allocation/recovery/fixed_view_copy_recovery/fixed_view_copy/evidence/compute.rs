@@ -395,7 +395,7 @@ mod tests {
             assert_eq!(
                 table
                     .get(SelectedBlockId(step * 7))
-                    .map(|h| h.allocation_domain.0),
+                    .map(|home| home.allocation_domain.0),
                 Some(step + 100)
             );
         }
@@ -404,7 +404,9 @@ mod tests {
         assert_eq!(table.get(SelectedBlockId(7)), None);
         table.upsert(SelectedBlockId(7), home_for(42));
         assert_eq!(
-            table.get(SelectedBlockId(7)).map(|h| h.allocation_domain.0),
+            table
+                .get(SelectedBlockId(7))
+                .map(|home| home.allocation_domain.0),
             Some(42)
         );
     }

@@ -26,10 +26,10 @@ pub(super) fn placed_calls<'a>(
         let mut rows: Vec<(semantic_vocabulary::MachineId, u64, usize)> = calls
             .iter()
             .enumerate()
-            .filter_map(|(idx, call)| {
+            .filter_map(|(call_index, call)| {
                 call.binding.import_locator()?;
                 let text_offset = u64::try_from(call.text_offset).ok()?;
-                Some((call.machine, text_offset, idx))
+                Some((call.machine, text_offset, call_index))
             })
             .collect();
         rows.sort_unstable_by_key(|&(machine, offset, _)| (machine, offset));
@@ -46,8 +46,8 @@ pub(super) fn placed_calls<'a>(
             let mut matches = index[start..]
                 .iter()
                 .take_while(|&&(machine, offset, _)| (machine, offset) == key)
-                .filter_map(|&(_, _, idx)| {
-                    let call = &calls[idx];
+                .filter_map(|&(_, _, call_index)| {
+                    let call = &calls[call_index];
                     let locator = call.binding.import_locator()?;
                     (call.owner == owner).then_some((call, locator))
                 });

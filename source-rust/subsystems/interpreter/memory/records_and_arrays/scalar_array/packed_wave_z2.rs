@@ -23,14 +23,14 @@ impl TerminalExecution<'_> {
     ) -> Option<Result<(), TerminalInterpretError>> {
         use semantic_vocabulary::PackedFloatUnaryOperation::*;
         let terminal_psi::OperationKind::PackedFloatUnary {
-            operation: op,
+            operation: unary_operation,
             source,
         } = kind
         else {
             return None;
         };
         if !matches!(
-            op,
+            unary_operation,
             AbsF32x4
                 | AbsF64x2
                 | NegF64x2
@@ -51,13 +51,13 @@ impl TerminalExecution<'_> {
         ) {
             return None;
         }
-        Some(self.execute_packed_wave_z2_float(result, *op, source))
+        Some(self.execute_packed_wave_z2_float(result, *unary_operation, source))
     }
 
     fn execute_packed_wave_z2_float(
         &mut self,
         result: &StructuralOperationResult,
-        op: semantic_vocabulary::PackedFloatUnaryOperation,
+        unary_operation: semantic_vocabulary::PackedFloatUnaryOperation,
         source: &StructuralArgument,
     ) -> Result<(), TerminalInterpretError> {
         use semantic_vocabulary::{IeeeFloatValue, PackedFloatUnaryOperation::*};
@@ -65,7 +65,7 @@ impl TerminalExecution<'_> {
         let result_scalar = terminal_semantics::packed_float_unary_operand_type(
             self.structural_types(),
             result.structural_type,
-            op,
+            unary_operation,
             PackedFloatRole::Result,
         )
         .ok_or(malformed())?;
@@ -73,11 +73,11 @@ impl TerminalExecution<'_> {
             terminal_semantics::packed_float_unary_operand_type(
                 self.structural_types(),
                 ty,
-                op,
+                unary_operation,
                 PackedFloatRole::FirstInput,
             )
         };
-        let values: Vec<TerminalScalarValue> = match op {
+        let values: Vec<TerminalScalarValue> = match unary_operation {
             ConvertF16x4ToF32x4 => {
                 let lanes: [u64; 4] = self.packed_input_u64_lanes(source, |ty| {
                     let semantic_vocabulary::ScalarType::Integer(integer) = input_check(ty)? else {
@@ -137,74 +137,81 @@ impl TerminalExecution<'_> {
                     .collect()
             }
             AbsF32x4 => {
-                let a = self.packed_input_f32_vec(source, 4, input_check)?;
-                a.into_iter()
-                    .map(|v| {
+                let input_lanes = self.packed_input_f32_vec(source, 4, input_check)?;
+                input_lanes
+                    .into_iter()
+                    .map(|lane_value| {
                         TerminalScalarValue::IeeeFloat(IeeeFloatValue::Binary32(
-                            v.to_bits() & 0x7FFF_FFFF,
+                            lane_value.to_bits() & 0x7FFF_FFFF,
                         ))
                     })
                     .collect()
             }
             AbsF64x2 => {
-                let a = self.packed_input_f64_lanes(source, input_check)?;
-                a.into_iter()
-                    .map(|v| {
+                let input_lanes = self.packed_input_f64_lanes(source, input_check)?;
+                input_lanes
+                    .into_iter()
+                    .map(|lane_value| {
                         TerminalScalarValue::IeeeFloat(IeeeFloatValue::Binary64(
-                            v.to_bits() & 0x7FFF_FFFF_FFFF_FFFF,
+                            lane_value.to_bits() & 0x7FFF_FFFF_FFFF_FFFF,
                         ))
                     })
                     .collect()
             }
             NegF64x2 => {
-                let a = self.packed_input_f64_lanes(source, input_check)?;
-                a.into_iter()
-                    .map(|v| {
+                let input_lanes = self.packed_input_f64_lanes(source, input_check)?;
+                input_lanes
+                    .into_iter()
+                    .map(|lane_value| {
                         TerminalScalarValue::IeeeFloat(IeeeFloatValue::Binary64(
-                            v.to_bits() ^ 0x8000_0000_0000_0000,
+                            lane_value.to_bits() ^ 0x8000_0000_0000_0000,
                         ))
                     })
                     .collect()
             }
             HsumF32x4 => {
-                let a = self.packed_input_f32_vec(source, 4, input_check)?;
-                let sum = (a[0] + a[1]) + (a[2] + a[3]);
+                let input_lanes = self.packed_input_f32_vec(source, 4, input_check)?;
+                let sum = (input_lanes[0] + input_lanes[1]) + (input_lanes[2] + input_lanes[3]);
                 vec![TerminalScalarValue::IeeeFloat(IeeeFloatValue::Binary32(
                     sum.to_bits(),
                 ))]
             }
             HminF32x4 => {
-                let a = self.packed_input_f32_vec(source, 4, input_check)?;
-                let m =
-                    ieee_min_num_f32(ieee_min_num_f32(a[0], a[1]), ieee_min_num_f32(a[2], a[3]));
+                let input_lanes = self.packed_input_f32_vec(source, 4, input_check)?;
+                let reduced = ieee_min_num_f32(
+                    ieee_min_num_f32(input_lanes[0], input_lanes[1]),
+                    ieee_min_num_f32(input_lanes[2], input_lanes[3]),
+                );
                 vec![TerminalScalarValue::IeeeFloat(IeeeFloatValue::Binary32(
-                    m.to_bits(),
+                    reduced.to_bits(),
                 ))]
             }
             HmaxF32x4 => {
-                let a = self.packed_input_f32_vec(source, 4, input_check)?;
-                let m =
-                    ieee_max_num_f32(ieee_max_num_f32(a[0], a[1]), ieee_max_num_f32(a[2], a[3]));
+                let input_lanes = self.packed_input_f32_vec(source, 4, input_check)?;
+                let reduced = ieee_max_num_f32(
+                    ieee_max_num_f32(input_lanes[0], input_lanes[1]),
+                    ieee_max_num_f32(input_lanes[2], input_lanes[3]),
+                );
                 vec![TerminalScalarValue::IeeeFloat(IeeeFloatValue::Binary32(
-                    m.to_bits(),
+                    reduced.to_bits(),
                 ))]
             }
             HsumF64x2 => {
-                let a = self.packed_input_f64_lanes(source, input_check)?;
+                let input_lanes = self.packed_input_f64_lanes(source, input_check)?;
                 vec![TerminalScalarValue::IeeeFloat(IeeeFloatValue::Binary64(
-                    (a[0] + a[1]).to_bits(),
+                    (input_lanes[0] + input_lanes[1]).to_bits(),
                 ))]
             }
             HminF64x2 => {
-                let a = self.packed_input_f64_lanes(source, input_check)?;
+                let input_lanes = self.packed_input_f64_lanes(source, input_check)?;
                 vec![TerminalScalarValue::IeeeFloat(IeeeFloatValue::Binary64(
-                    ieee_min_num_f64(a[0], a[1]).to_bits(),
+                    ieee_min_num_f64(input_lanes[0], input_lanes[1]).to_bits(),
                 ))]
             }
             HmaxF64x2 => {
-                let a = self.packed_input_f64_lanes(source, input_check)?;
+                let input_lanes = self.packed_input_f64_lanes(source, input_check)?;
                 vec![TerminalScalarValue::IeeeFloat(IeeeFloatValue::Binary64(
-                    ieee_max_num_f64(a[0], a[1]).to_bits(),
+                    ieee_max_num_f64(input_lanes[0], input_lanes[1]).to_bits(),
                 ))]
             }
             LoadLeF32x4 => {
@@ -215,8 +222,8 @@ impl TerminalExecution<'_> {
                     Some(int_ty)
                 })?;
                 (0..4)
-                    .map(|j| {
-                        let base = j * 4;
+                    .map(|group_index| {
+                        let base = group_index * 4;
                         let bits = u32::from_le_bytes([
                             bytes[base] as u8,
                             bytes[base + 1] as u8,
@@ -231,17 +238,17 @@ impl TerminalExecution<'_> {
                 let semantic_vocabulary::ScalarType::Integer(result_int) = result_scalar else {
                     return Err(malformed());
                 };
-                let a = self.packed_input_f32_vec(source, 4, input_check)?;
-                let mut out = Vec::with_capacity(16);
-                for lane in a {
-                    for b in lane.to_bits().to_le_bytes() {
-                        out.push(TerminalScalarValue::Integer {
+                let input_lanes = self.packed_input_f32_vec(source, 4, input_check)?;
+                let mut output_values = Vec::with_capacity(16);
+                for lane in input_lanes {
+                    for byte in lane.to_bits().to_le_bytes() {
+                        output_values.push(TerminalScalarValue::Integer {
                             scalar_type: result_int,
-                            value: IntegerValue::Unsigned(u128::from(b)),
+                            value: IntegerValue::Unsigned(u128::from(byte)),
                         });
                     }
                 }
-                out
+                output_values
             }
             LoadLeF64x2 => {
                 let bytes: [u64; 16] = self.packed_input_u64_lanes(source, |ty| {
@@ -251,8 +258,8 @@ impl TerminalExecution<'_> {
                     Some(int_ty)
                 })?;
                 (0..2)
-                    .map(|j| {
-                        let base = j * 8;
+                    .map(|group_index| {
+                        let base = group_index * 8;
                         let bits = u64::from_le_bytes([
                             bytes[base] as u8,
                             bytes[base + 1] as u8,
@@ -271,17 +278,17 @@ impl TerminalExecution<'_> {
                 let semantic_vocabulary::ScalarType::Integer(result_int) = result_scalar else {
                     return Err(malformed());
                 };
-                let a = self.packed_input_f64_lanes(source, input_check)?;
-                let mut out = Vec::with_capacity(16);
-                for lane in a {
-                    for b in lane.to_bits().to_le_bytes() {
-                        out.push(TerminalScalarValue::Integer {
+                let input_lanes = self.packed_input_f64_lanes(source, input_check)?;
+                let mut output_values = Vec::with_capacity(16);
+                for lane in input_lanes {
+                    for byte in lane.to_bits().to_le_bytes() {
+                        output_values.push(TerminalScalarValue::Integer {
                             scalar_type: result_int,
-                            value: IntegerValue::Unsigned(u128::from(b)),
+                            value: IntegerValue::Unsigned(u128::from(byte)),
                         });
                     }
                 }
-                out
+                output_values
             }
             SplatF32x8
             | HsumF32x8
@@ -316,17 +323,19 @@ impl TerminalExecution<'_> {
         match kind {
             terminal_psi::OperationKind::PackedIntegerBinary {
                 operation:
-                    op @ (Bin::CmpGeU16x8
+                    packed_operation @ (Bin::CmpGeU16x8
                     | Bin::CmpGtU16x8
                     | Bin::SubHalvingU16x8
                     | Bin::ShiftLanesI16x8
                     | Bin::ShiftLanesU16x8),
                 left,
                 right,
-            } => Some(self.execute_packed_wave_z2_binary(result, *op, left, right)),
+            } => Some(self.execute_packed_wave_z2_binary(result, *packed_operation, left, right)),
             terminal_psi::OperationKind::PackedIntegerUnary {
                 operation:
-                    op @ (Un::RoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturating { .. }
+                    packed_operation @ (Un::RoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturating {
+                        ..
+                    }
                     | Un::ReduceAddU8x16
                     | Un::ReduceMinU8x16
                     | Un::ReduceMaxU8x16
@@ -354,7 +363,7 @@ impl TerminalExecution<'_> {
                     | Un::CastU64x2ToU8x16
                     | Un::CastU8x16ToU64x2),
                 source,
-            } => Some(self.execute_packed_wave_z2_unary(result, *op, source)),
+            } => Some(self.execute_packed_wave_z2_unary(result, *packed_operation, source)),
             terminal_psi::OperationKind::CpuSupports { .. }
             | terminal_psi::OperationKind::ActivateTaskRegister { .. }
             | terminal_psi::OperationKind::PackedIntegerUnary { .. }
@@ -483,7 +492,7 @@ impl TerminalExecution<'_> {
     fn execute_packed_wave_z2_binary(
         &mut self,
         result: &StructuralOperationResult,
-        op: semantic_vocabulary::PackedIntegerBinaryOperation,
+        binary_operation: semantic_vocabulary::PackedIntegerBinaryOperation,
         left: &StructuralArgument,
         right: &StructuralArgument,
     ) -> Result<(), TerminalInterpretError> {
@@ -492,45 +501,52 @@ impl TerminalExecution<'_> {
         let result_int = terminal_semantics::packed_integer_array_type(
             types,
             result.structural_type,
-            op,
+            binary_operation,
             PackedArrayRole::Result,
         )
         .ok_or(malformed())?;
         let left_check = |ty| {
-            terminal_semantics::packed_integer_array_type(types, ty, op, PackedArrayRole::Input)
+            terminal_semantics::packed_integer_array_type(
+                types,
+                ty,
+                binary_operation,
+                PackedArrayRole::Input,
+            )
         };
         let right_check = |ty| {
             terminal_semantics::packed_integer_array_type(
                 types,
                 ty,
-                op,
+                binary_operation,
                 PackedArrayRole::RightInput,
             )
         };
-        let values: Vec<TerminalScalarValue> = match op {
+        let values: Vec<TerminalScalarValue> = match binary_operation {
             CmpGeU16x8 | CmpGtU16x8 | SubHalvingU16x8 => {
-                let l: [u64; 8] = self.packed_input_u64_lanes(left, left_check)?;
-                let r: [u64; 8] = self.packed_input_u64_lanes(right, right_check)?;
+                let left_lanes: [u64; 8] = self.packed_input_u64_lanes(left, left_check)?;
+                let right_lanes: [u64; 8] = self.packed_input_u64_lanes(right, right_check)?;
                 (0..8)
-                    .map(|i| {
-                        let a = l[i] as u16;
-                        let b = r[i] as u16;
-                        let v: u16 = match op {
+                    .map(|lane_index| {
+                        let left_value = left_lanes[lane_index] as u16;
+                        let right_value = right_lanes[lane_index] as u16;
+                        let lane_value: u16 = match binary_operation {
                             CmpGeU16x8 => {
-                                if a >= b {
+                                if left_value >= right_value {
                                     u16::MAX
                                 } else {
                                     0
                                 }
                             }
                             CmpGtU16x8 => {
-                                if a > b {
+                                if left_value > right_value {
                                     u16::MAX
                                 } else {
                                     0
                                 }
                             }
-                            SubHalvingU16x8 => ((i32::from(a) - i32::from(b)) >> 1) as u16,
+                            SubHalvingU16x8 => {
+                                ((i32::from(left_value) - i32::from(right_value)) >> 1) as u16
+                            }
                             WrappingAddI16x8
                             | WrappingSubI16x8
                             | ShuffleI16x8 { .. }
@@ -740,51 +756,59 @@ impl TerminalExecution<'_> {
                         };
                         TerminalScalarValue::Integer {
                             scalar_type: result_int,
-                            value: IntegerValue::Unsigned(u128::from(v)),
+                            value: IntegerValue::Unsigned(u128::from(lane_value)),
                         }
                     })
                     .collect()
             }
             ShiftLanesI16x8 => {
-                let l: [i64; 8] = self.packed_input_i64_lanes(left, left_check)?;
-                let r: [i64; 8] = self.packed_input_i64_lanes(right, right_check)?;
+                let left_lanes: [i64; 8] = self.packed_input_i64_lanes(left, left_check)?;
+                let right_lanes: [i64; 8] = self.packed_input_i64_lanes(right, right_check)?;
                 (0..8)
-                    .map(|i| {
-                        let a = l[i] as i16;
-                        let shift = (r[i] as i16 as u16 as u8) as i8;
-                        let v: i16 = if shift >= 0 {
+                    .map(|lane_index| {
+                        let left_value = left_lanes[lane_index] as i16;
+                        let shift = (right_lanes[lane_index] as i16 as u16 as u8) as i8;
+                        let lane_value: i16 = if shift >= 0 {
                             if shift >= 16 {
                                 0
                             } else {
-                                ((a as u16) << shift) as i16
+                                ((left_value as u16) << shift) as i16
                             }
                         } else {
                             let rshift = -(shift as i32);
-                            if rshift >= 16 { a >> 15 } else { a >> rshift }
+                            if rshift >= 16 {
+                                left_value >> 15
+                            } else {
+                                left_value >> rshift
+                            }
                         };
                         TerminalScalarValue::Integer {
                             scalar_type: result_int,
-                            value: IntegerValue::Signed(i128::from(v)),
+                            value: IntegerValue::Signed(i128::from(lane_value)),
                         }
                     })
                     .collect()
             }
             ShiftLanesU16x8 => {
-                let l: [u64; 8] = self.packed_input_u64_lanes(left, left_check)?;
-                let r: [i64; 8] = self.packed_input_i64_lanes(right, right_check)?;
+                let left_lanes: [u64; 8] = self.packed_input_u64_lanes(left, left_check)?;
+                let right_lanes: [i64; 8] = self.packed_input_i64_lanes(right, right_check)?;
                 (0..8)
-                    .map(|i| {
-                        let a = l[i] as u16;
-                        let shift = (r[i] as i16 as u16 as u8) as i8;
-                        let v: u16 = if shift >= 0 {
-                            if shift >= 16 { 0 } else { a << shift }
+                    .map(|lane_index| {
+                        let left_value = left_lanes[lane_index] as u16;
+                        let shift = (right_lanes[lane_index] as i16 as u16 as u8) as i8;
+                        let lane_value: u16 = if shift >= 0 {
+                            if shift >= 16 { 0 } else { left_value << shift }
                         } else {
                             let rshift = -(shift as i32);
-                            if rshift >= 16 { 0 } else { a >> rshift }
+                            if rshift >= 16 {
+                                0
+                            } else {
+                                left_value >> rshift
+                            }
                         };
                         TerminalScalarValue::Integer {
                             scalar_type: result_int,
-                            value: IntegerValue::Unsigned(u128::from(v)),
+                            value: IntegerValue::Unsigned(u128::from(lane_value)),
                         }
                     })
                     .collect()
@@ -1006,7 +1030,7 @@ impl TerminalExecution<'_> {
     fn execute_packed_wave_z2_unary(
         &mut self,
         result: &StructuralOperationResult,
-        op: semantic_vocabulary::PackedIntegerUnaryOperation,
+        unary_operation: semantic_vocabulary::PackedIntegerUnaryOperation,
         source: &StructuralArgument,
     ) -> Result<(), TerminalInterpretError> {
         use semantic_vocabulary::PackedIntegerUnaryOperation::*;
@@ -1014,7 +1038,7 @@ impl TerminalExecution<'_> {
         let result_int = terminal_semantics::packed_integer_unary_array_type(
             types,
             result.structural_type,
-            op,
+            unary_operation,
             PackedArrayRole::Result,
         )
         .ok_or(malformed())?;
@@ -1022,42 +1046,53 @@ impl TerminalExecution<'_> {
             terminal_semantics::packed_integer_unary_array_type(
                 types,
                 ty,
-                op,
+                unary_operation,
                 PackedArrayRole::Input,
             )
         };
-        let uval = |v: u128| TerminalScalarValue::Integer {
+        let unsigned_scalar = |value: u128| TerminalScalarValue::Integer {
             scalar_type: result_int,
-            value: IntegerValue::Unsigned(v),
+            value: IntegerValue::Unsigned(value),
         };
-        let sval = |v: i128| TerminalScalarValue::Integer {
+        let signed_scalar = |value: i128| TerminalScalarValue::Integer {
             scalar_type: result_int,
-            value: IntegerValue::Signed(v),
+            value: IntegerValue::Signed(value),
         };
-        let values: Vec<TerminalScalarValue> = match op {
+        let values: Vec<TerminalScalarValue> = match unary_operation {
             RoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturating { count } => {
                 if count > 8 {
                     return Err(malformed());
                 }
-                let src: [i64; 8] = self.packed_input_i64_lanes(source, input_check)?;
+                let source_lanes: [i64; 8] = self.packed_input_i64_lanes(source, input_check)?;
                 let round = if count == 0 {
                     0i32
                 } else {
                     1i32 << (count - 1)
                 };
-                src.into_iter()
+                source_lanes
+                    .into_iter()
                     .map(|raw| {
                         let shifted = (i32::from(raw as i16) + round) >> count;
-                        uval(u128::from(shifted.clamp(0, 255) as u8))
+                        unsigned_scalar(u128::from(shifted.clamp(0, 255) as u8))
                     })
                     .collect()
             }
             ReduceAddU8x16 | ReduceMinU8x16 | ReduceMaxU8x16 => {
-                let src: [u64; 16] = self.packed_input_u64_lanes(source, input_check)?;
-                let acc: u8 = match op {
-                    ReduceAddU8x16 => src.into_iter().fold(0u8, |a, b| a.wrapping_add(b as u8)),
-                    ReduceMinU8x16 => src.into_iter().map(|b| b as u8).min().unwrap_or(0),
-                    ReduceMaxU8x16 => src.into_iter().map(|b| b as u8).max().unwrap_or(0),
+                let source_lanes: [u64; 16] = self.packed_input_u64_lanes(source, input_check)?;
+                let reduced: u8 = match unary_operation {
+                    ReduceAddU8x16 => source_lanes.into_iter().fold(0u8, |accumulator, lane| {
+                        accumulator.wrapping_add(lane as u8)
+                    }),
+                    ReduceMinU8x16 => source_lanes
+                        .into_iter()
+                        .map(|lane| lane as u8)
+                        .min()
+                        .unwrap_or(0),
+                    ReduceMaxU8x16 => source_lanes
+                        .into_iter()
+                        .map(|lane| lane as u8)
+                        .max()
+                        .unwrap_or(0),
                     ShiftRightArithmeticI16x8 { .. }
                     | WidenU8x8ToI16x8
                     | NarrowI16x8ToU8x8Saturating
@@ -1144,14 +1179,24 @@ impl TerminalExecution<'_> {
                     | CastU64x2ToU8x16
                     | CastU8x16ToU64x2 => unreachable!(),
                 };
-                vec![uval(u128::from(acc))]
+                vec![unsigned_scalar(u128::from(reduced))]
             }
             ReduceAddI16x8 | ReduceMinI16x8 | ReduceMaxI16x8 => {
-                let src: [i64; 8] = self.packed_input_i64_lanes(source, input_check)?;
-                let acc: i16 = match op {
-                    ReduceAddI16x8 => src.into_iter().fold(0i16, |a, b| a.wrapping_add(b as i16)),
-                    ReduceMinI16x8 => src.into_iter().map(|b| b as i16).min().unwrap_or(0),
-                    ReduceMaxI16x8 => src.into_iter().map(|b| b as i16).max().unwrap_or(0),
+                let source_lanes: [i64; 8] = self.packed_input_i64_lanes(source, input_check)?;
+                let reduced: i16 = match unary_operation {
+                    ReduceAddI16x8 => source_lanes.into_iter().fold(0i16, |accumulator, lane| {
+                        accumulator.wrapping_add(lane as i16)
+                    }),
+                    ReduceMinI16x8 => source_lanes
+                        .into_iter()
+                        .map(|lane| lane as i16)
+                        .min()
+                        .unwrap_or(0),
+                    ReduceMaxI16x8 => source_lanes
+                        .into_iter()
+                        .map(|lane| lane as i16)
+                        .max()
+                        .unwrap_or(0),
                     ShiftRightArithmeticI16x8 { .. }
                     | WidenU8x8ToI16x8
                     | NarrowI16x8ToU8x8Saturating
@@ -1238,13 +1283,21 @@ impl TerminalExecution<'_> {
                     | CastU64x2ToU8x16
                     | CastU8x16ToU64x2 => unreachable!(),
                 };
-                vec![uval(u128::from(acc as u16))]
+                vec![unsigned_scalar(u128::from(reduced as u16))]
             }
             ReduceMinU16x8 | ReduceMaxU16x8 => {
-                let src: [u64; 8] = self.packed_input_u64_lanes(source, input_check)?;
-                let acc: u16 = match op {
-                    ReduceMinU16x8 => src.into_iter().map(|b| b as u16).min().unwrap_or(0),
-                    ReduceMaxU16x8 => src.into_iter().map(|b| b as u16).max().unwrap_or(0),
+                let source_lanes: [u64; 8] = self.packed_input_u64_lanes(source, input_check)?;
+                let reduced: u16 = match unary_operation {
+                    ReduceMinU16x8 => source_lanes
+                        .into_iter()
+                        .map(|lane| lane as u16)
+                        .min()
+                        .unwrap_or(0),
+                    ReduceMaxU16x8 => source_lanes
+                        .into_iter()
+                        .map(|lane| lane as u16)
+                        .max()
+                        .unwrap_or(0),
                     ShiftRightArithmeticI16x8 { .. }
                     | WidenU8x8ToI16x8
                     | NarrowI16x8ToU8x8Saturating
@@ -1332,14 +1385,24 @@ impl TerminalExecution<'_> {
                     | CastU64x2ToU8x16
                     | CastU8x16ToU64x2 => unreachable!(),
                 };
-                vec![uval(u128::from(acc))]
+                vec![unsigned_scalar(u128::from(reduced))]
             }
             ReduceAddI32x4 | ReduceMinI32x4 | ReduceMaxI32x4 => {
-                let src: [i64; 4] = self.packed_input_i64_lanes(source, input_check)?;
-                let acc: i32 = match op {
-                    ReduceAddI32x4 => src.into_iter().fold(0i32, |a, b| a.wrapping_add(b as i32)),
-                    ReduceMinI32x4 => src.into_iter().map(|b| b as i32).min().unwrap_or(0),
-                    ReduceMaxI32x4 => src.into_iter().map(|b| b as i32).max().unwrap_or(0),
+                let source_lanes: [i64; 4] = self.packed_input_i64_lanes(source, input_check)?;
+                let reduced: i32 = match unary_operation {
+                    ReduceAddI32x4 => source_lanes.into_iter().fold(0i32, |accumulator, lane| {
+                        accumulator.wrapping_add(lane as i32)
+                    }),
+                    ReduceMinI32x4 => source_lanes
+                        .into_iter()
+                        .map(|lane| lane as i32)
+                        .min()
+                        .unwrap_or(0),
+                    ReduceMaxI32x4 => source_lanes
+                        .into_iter()
+                        .map(|lane| lane as i32)
+                        .max()
+                        .unwrap_or(0),
                     ShiftRightArithmeticI16x8 { .. }
                     | WidenU8x8ToI16x8
                     | NarrowI16x8ToU8x8Saturating
@@ -1426,13 +1489,21 @@ impl TerminalExecution<'_> {
                     | CastU64x2ToU8x16
                     | CastU8x16ToU64x2 => unreachable!(),
                 };
-                vec![uval(u128::from(acc as u32))]
+                vec![unsigned_scalar(u128::from(reduced as u32))]
             }
             ReduceMinU32x4 | ReduceMaxU32x4 => {
-                let src: [u64; 4] = self.packed_input_u64_lanes(source, input_check)?;
-                let acc: u32 = match op {
-                    ReduceMinU32x4 => src.into_iter().map(|b| b as u32).min().unwrap_or(0),
-                    ReduceMaxU32x4 => src.into_iter().map(|b| b as u32).max().unwrap_or(0),
+                let source_lanes: [u64; 4] = self.packed_input_u64_lanes(source, input_check)?;
+                let reduced: u32 = match unary_operation {
+                    ReduceMinU32x4 => source_lanes
+                        .into_iter()
+                        .map(|lane| lane as u32)
+                        .min()
+                        .unwrap_or(0),
+                    ReduceMaxU32x4 => source_lanes
+                        .into_iter()
+                        .map(|lane| lane as u32)
+                        .max()
+                        .unwrap_or(0),
                     ShiftRightArithmeticI16x8 { .. }
                     | WidenU8x8ToI16x8
                     | NarrowI16x8ToU8x8Saturating
@@ -1520,119 +1591,136 @@ impl TerminalExecution<'_> {
                     | CastU64x2ToU8x16
                     | CastU8x16ToU64x2 => unreachable!(),
                 };
-                vec![uval(u128::from(acc))]
+                vec![unsigned_scalar(u128::from(reduced))]
             }
             LoadLeI16x8 => {
-                let b: [u64; 16] = self.packed_input_u64_lanes(source, input_check)?;
+                let input_bytes: [u64; 16] = self.packed_input_u64_lanes(source, input_check)?;
                 (0..8)
-                    .map(|j| {
-                        sval(i128::from(i16::from_le_bytes([
-                            b[2 * j] as u8,
-                            b[2 * j + 1] as u8,
+                    .map(|group_index| {
+                        signed_scalar(i128::from(i16::from_le_bytes([
+                            input_bytes[2 * group_index] as u8,
+                            input_bytes[2 * group_index + 1] as u8,
                         ])))
                     })
                     .collect()
             }
             StoreLeI16x8 => {
-                let s: [i64; 8] = self.packed_input_i64_lanes(source, input_check)?;
-                let mut out = Vec::with_capacity(16);
-                for v in s {
-                    for byte in (v as i16).to_le_bytes() {
-                        out.push(uval(u128::from(byte)));
+                let source_lanes: [i64; 8] = self.packed_input_i64_lanes(source, input_check)?;
+                let mut output_values = Vec::with_capacity(16);
+                for lane_value in source_lanes {
+                    for byte in (lane_value as i16).to_le_bytes() {
+                        output_values.push(unsigned_scalar(u128::from(byte)));
                     }
                 }
-                out
+                output_values
             }
             LoadLeU16x8 => {
-                let b: [u64; 16] = self.packed_input_u64_lanes(source, input_check)?;
+                let input_bytes: [u64; 16] = self.packed_input_u64_lanes(source, input_check)?;
                 (0..8)
-                    .map(|j| {
-                        uval(u128::from(u16::from_le_bytes([
-                            b[2 * j] as u8,
-                            b[2 * j + 1] as u8,
+                    .map(|group_index| {
+                        unsigned_scalar(u128::from(u16::from_le_bytes([
+                            input_bytes[2 * group_index] as u8,
+                            input_bytes[2 * group_index + 1] as u8,
                         ])))
                     })
                     .collect()
             }
             StoreLeU16x8 => {
-                let s: [u64; 8] = self.packed_input_u64_lanes(source, input_check)?;
-                let mut out = Vec::with_capacity(16);
-                for v in s {
-                    for byte in (v as u16).to_le_bytes() {
-                        out.push(uval(u128::from(byte)));
+                let source_lanes: [u64; 8] = self.packed_input_u64_lanes(source, input_check)?;
+                let mut output_values = Vec::with_capacity(16);
+                for lane_value in source_lanes {
+                    for byte in (lane_value as u16).to_le_bytes() {
+                        output_values.push(unsigned_scalar(u128::from(byte)));
                     }
                 }
-                out
+                output_values
             }
             LoadLeI32x4 => {
-                let b: [u64; 16] = self.packed_input_u64_lanes(source, input_check)?;
+                let input_bytes: [u64; 16] = self.packed_input_u64_lanes(source, input_check)?;
                 (0..4)
-                    .map(|j| {
-                        let k = j * 4;
-                        sval(i128::from(i32::from_le_bytes([
-                            b[k] as u8,
-                            b[k + 1] as u8,
-                            b[k + 2] as u8,
-                            b[k + 3] as u8,
+                    .map(|group_index| {
+                        let byte_offset = group_index * 4;
+                        signed_scalar(i128::from(i32::from_le_bytes([
+                            input_bytes[byte_offset] as u8,
+                            input_bytes[byte_offset + 1] as u8,
+                            input_bytes[byte_offset + 2] as u8,
+                            input_bytes[byte_offset + 3] as u8,
                         ])))
                     })
                     .collect()
             }
             StoreLeI32x4 => {
-                let s: [i64; 4] = self.packed_input_i64_lanes(source, input_check)?;
-                let mut out = Vec::with_capacity(16);
-                for v in s {
-                    for byte in (v as i32).to_le_bytes() {
-                        out.push(uval(u128::from(byte)));
+                let source_lanes: [i64; 4] = self.packed_input_i64_lanes(source, input_check)?;
+                let mut output_values = Vec::with_capacity(16);
+                for lane_value in source_lanes {
+                    for byte in (lane_value as i32).to_le_bytes() {
+                        output_values.push(unsigned_scalar(u128::from(byte)));
                     }
                 }
-                out
+                output_values
             }
             StoreLeU32x4 => {
-                let s: [u64; 4] = self.packed_input_u64_lanes(source, input_check)?;
-                let mut out = Vec::with_capacity(16);
-                for v in s {
-                    for byte in (v as u32).to_le_bytes() {
-                        out.push(uval(u128::from(byte)));
+                let source_lanes: [u64; 4] = self.packed_input_u64_lanes(source, input_check)?;
+                let mut output_values = Vec::with_capacity(16);
+                for lane_value in source_lanes {
+                    for byte in (lane_value as u32).to_le_bytes() {
+                        output_values.push(unsigned_scalar(u128::from(byte)));
                     }
                 }
-                out
+                output_values
             }
             CastU16x8ToI16x8 => {
-                let s: [u64; 8] = self.packed_input_u64_lanes(source, input_check)?;
-                s.into_iter()
-                    .map(|v| sval(i128::from(v as u16 as i16)))
+                let source_lanes: [u64; 8] = self.packed_input_u64_lanes(source, input_check)?;
+                source_lanes
+                    .into_iter()
+                    .map(|lane_value| signed_scalar(i128::from(lane_value as u16 as i16)))
                     .collect()
             }
             CastI16x8ToU16x8 => {
-                let s: [i64; 8] = self.packed_input_i64_lanes(source, input_check)?;
-                s.into_iter()
-                    .map(|v| uval(u128::from(v as i16 as u16)))
+                let source_lanes: [i64; 8] = self.packed_input_i64_lanes(source, input_check)?;
+                source_lanes
+                    .into_iter()
+                    .map(|lane_value| unsigned_scalar(u128::from(lane_value as i16 as u16)))
                     .collect()
             }
             CastU32x4ToI32x4 => {
-                let s: [u64; 4] = self.packed_input_u64_lanes(source, input_check)?;
-                s.into_iter()
-                    .map(|v| sval(i128::from(v as u32 as i32)))
+                let source_lanes: [u64; 4] = self.packed_input_u64_lanes(source, input_check)?;
+                source_lanes
+                    .into_iter()
+                    .map(|lane_value| signed_scalar(i128::from(lane_value as u32 as i32)))
                     .collect()
             }
             CastI32x4ToU32x4 => {
-                let s: [i64; 4] = self.packed_input_i64_lanes(source, input_check)?;
-                s.into_iter()
-                    .map(|v| uval(u128::from(v as i32 as u32)))
+                let source_lanes: [i64; 4] = self.packed_input_i64_lanes(source, input_check)?;
+                source_lanes
+                    .into_iter()
+                    .map(|lane_value| unsigned_scalar(u128::from(lane_value as i32 as u32)))
                     .collect()
             }
             CastU64x2ToU8x16 => {
-                let s: [u64; 2] = self.packed_input_u64_lanes(source, input_check)?;
-                s.into_iter()
-                    .flat_map(|v| v.to_le_bytes().into_iter().map(|b| uval(u128::from(b))))
+                let source_lanes: [u64; 2] = self.packed_input_u64_lanes(source, input_check)?;
+                source_lanes
+                    .into_iter()
+                    .flat_map(|lane_value| {
+                        lane_value
+                            .to_le_bytes()
+                            .into_iter()
+                            .map(|byte| unsigned_scalar(u128::from(byte)))
+                    })
                     .collect()
             }
             CastU8x16ToU64x2 => {
-                let s: [u64; 16] = self.packed_input_u64_lanes(source, input_check)?;
-                let lo = u64::from_le_bytes(std::array::from_fn(|i| s[i] as u8));
-                let hi = u64::from_le_bytes(std::array::from_fn(|i| s[8 + i] as u8));
-                vec![uval(u128::from(lo)), uval(u128::from(hi))]
+                let source_lanes: [u64; 16] = self.packed_input_u64_lanes(source, input_check)?;
+                let low_word = u64::from_le_bytes(std::array::from_fn(|byte_index| {
+                    source_lanes[byte_index] as u8
+                }));
+                let high_word = u64::from_le_bytes(std::array::from_fn(|byte_index| {
+                    source_lanes[8 + byte_index] as u8
+                }));
+                vec![
+                    unsigned_scalar(u128::from(low_word)),
+                    unsigned_scalar(u128::from(high_word)),
+                ]
             }
             ShiftRightArithmeticI16x8 { .. }
             | WidenU8x8ToI16x8

@@ -65,8 +65,8 @@ impl DeferredBuildImports {
     ) -> bool {
         self.by_declaration
             .iter()
-            .any(|&((src, decl_start, decl_end), _)| {
-                src == source.0 && decl_start >= start && decl_end <= end
+            .any(|&((decl_source, decl_start, decl_end), _)| {
+                decl_source == source.0 && decl_start >= start && decl_end <= end
             })
     }
 
@@ -79,8 +79,8 @@ impl DeferredBuildImports {
         }
         let mut missing = Vec::new();
         for &(source, start, end) in ranges {
-            for &((src, decl_start, decl_end), index) in &self.by_declaration {
-                if src == source.0 && decl_start >= start && decl_end <= end {
+            for &((decl_source, decl_start, decl_end), index) in &self.by_declaration {
+                if decl_source == source.0 && decl_start >= start && decl_end <= end {
                     missing.push(index);
                 }
             }

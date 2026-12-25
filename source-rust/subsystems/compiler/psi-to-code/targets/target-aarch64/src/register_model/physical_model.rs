@@ -199,15 +199,15 @@ fn build_aarch64_physical_register_model() -> PhysicalRegisterModel {
     ]);
     let mut x_units = [RegisterUnitId(0); 31];
     for (index, slot) in x_units.iter_mut().enumerate() {
-        let x = format!("x{index}");
-        let w = format!("w{index}");
+        let wide_name = format!("x{index}");
+        let narrow_name = format!("w{index}");
         let unit = builder.unit(
-            format!("{x}.storage").into(),
+            format!("{wide_name}.storage").into(),
             64,
             RegisterUnitKind::IntegerLane,
         );
         builder.view(
-            x.into(),
+            wide_name.into(),
             GPR64,
             vec![unit],
             vec![unit],
@@ -216,7 +216,7 @@ fn build_aarch64_physical_register_model() -> PhysicalRegisterModel {
             true,
         );
         builder.view(
-            w.into(),
+            narrow_name.into(),
             GPR32,
             vec![unit],
             vec![unit],

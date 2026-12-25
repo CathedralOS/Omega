@@ -56,11 +56,15 @@ impl BlockIndex {
         if blocks
             .iter()
             .enumerate()
-            .all(|(i, b)| b.id.get() == (i as u64) + 1)
+            .all(|(index, block)| block.id.get() == (index as u64) + 1)
         {
             return Self::Dense;
         }
-        let mut entries: Vec<_> = blocks.iter().enumerate().map(|(i, b)| (b.id, i)).collect();
+        let mut entries: Vec<_> = blocks
+            .iter()
+            .enumerate()
+            .map(|(index, block)| (block.id, index))
+            .collect();
         // Stable sort preserves first-match semantics of `Iterator::position`.
         entries.sort_by_key(|&(id, _)| id);
         Self::Sorted(entries)
@@ -73,17 +77,17 @@ impl BlockIndex {
         id: semantic_vocabulary::BlockId,
     ) -> Option<usize> {
         match self {
-            Self::Linear => blocks.iter().position(|b| b.id == id),
+            Self::Linear => blocks.iter().position(|block| block.id == id),
             Self::Dense => {
                 let slot = usize::try_from(id.get()).ok()?.checked_sub(1)?;
                 (slot < blocks.len()).then_some(slot)
             }
             Self::Sorted(entries) => {
-                let pos = entries.partition_point(|&(bid, _)| bid < id);
+                let position = entries.partition_point(|&(bid, _)| bid < id);
                 entries
-                    .get(pos)
+                    .get(position)
                     .filter(|&&(bid, _)| bid == id)
-                    .map(|&(_, idx)| idx)
+                    .map(|&(_, block_index)| block_index)
             }
         }
     }
@@ -106,8 +110,8 @@ fn has_reachable_normal_return(machine: &TerminalMachine) -> bool {
     let mut reachable = InlineBitset::new();
     let mut stack = vec![entry_idx];
     reachable.insert(entry_idx);
-    while let Some(idx) = stack.pop() {
-        let block = &blocks[idx];
+    while let Some(block_slot) = stack.pop() {
+        let block = &blocks[block_slot];
         match &block.terminator {
             Terminator::Return { .. }
             | Terminator::ReturnUnit { .. }
@@ -178,16 +182,16 @@ fn compute_machine_must(
         calls
             .binary_search_by_key(&site, |call| call.site)
             .ok()
-            .map_or(0u8, |idx| {
-                let m = call_must(&calls[idx]);
-                u8::from(m[0]) | (u8::from(m[1]) << 1)
+            .map_or(0u8, |call_index| {
+                let must_effects = call_must(&calls[call_index]);
+                u8::from(must_effects[0]) | (u8::from(must_effects[1]) << 1)
             })
     };
     // Precompute per-block body and terminator-edge 2-bit must-effect masks once
     // rather than repeating `calls.binary_search_by_key` on every fixpoint round.
     let mut body_gen = vec![0u8; block_count];
     let mut total_gen = vec![0u8; block_count];
-    for (idx, block) in blocks.iter().enumerate() {
+    for (block_index, block) in blocks.iter().enumerate() {
         let mut mask = 0u8;
         for operation in &block.operations {
             mask |= call_mask(CallSite::Operation(operation.id));
@@ -195,7 +199,7 @@ fn compute_machine_must(
                 break;
             }
         }
-        body_gen[idx] = mask;
+        body_gen[block_index] = mask;
         if mask != 3u8
             && let Some(edge) = match &block.terminator {
                 Terminator::Jump { edge, .. } | Terminator::InvokeNoNormal { edge, .. } => {
@@ -214,7 +218,7 @@ fn compute_machine_must(
         {
             mask |= call_mask(CallSite::Edge(edge));
         }
-        total_gen[idx] = mask;
+        total_gen[block_index] = mask;
     }
 
     let mut in_must = vec![UNREACHED; block_count];
@@ -227,15 +231,15 @@ fn compute_machine_must(
     while let Some(block_position) = worklist.pop() {
         in_worklist.remove(block_position);
         let entry_mask = in_must[block_position];
-        let cur = entry_mask | total_gen[block_position];
+        let exit_mask = entry_mask | total_gen[block_position];
         let mut visit_successor = |target| {
             if let Some(target_idx) = block_index.get(blocks, target) {
                 let prev = in_must[target_idx];
                 let updated = if prev == UNREACHED {
-                    in_must[target_idx] = cur;
+                    in_must[target_idx] = exit_mask;
                     true
                 } else {
-                    let next = prev & cur;
+                    let next = prev & exit_mask;
                     if next != prev {
                         in_must[target_idx] = next;
                         true
@@ -276,8 +280,8 @@ fn compute_machine_must(
 
     let mut saw_return = false;
     let mut ret_must = 3u8;
-    for (idx, block) in blocks.iter().enumerate() {
-        let entry_mask = in_must[idx];
+    for (block_index, block) in blocks.iter().enumerate() {
+        let entry_mask = in_must[block_index];
         if entry_mask == UNREACHED {
             continue;
         }
@@ -288,7 +292,7 @@ fn compute_machine_must(
                 | Terminator::ReturnStructural { .. }
         ) {
             saw_return = true;
-            ret_must &= entry_mask | body_gen[idx];
+            ret_must &= entry_mask | body_gen[block_index];
         }
     }
     if saw_return {

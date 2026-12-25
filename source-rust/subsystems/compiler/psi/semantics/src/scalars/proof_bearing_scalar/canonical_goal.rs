@@ -318,17 +318,20 @@ fn exact_subtract_representability_proposition(
     };
     let lower_endpoint = IntegerMathTerm::carrier_minimum(integer_type);
     let (lower, upper) = match (lower_endpoint, upper_endpoint) {
-        (Some(lo), Some(hi)) => (
-            Some(Proposition::IntegerMathLessOrEqual(lo, difference.clone())),
-            Some(Proposition::IntegerMathLessOrEqual(difference, hi)),
+        (Some(lower_bound), Some(upper_bound)) => (
+            Some(Proposition::IntegerMathLessOrEqual(
+                lower_bound,
+                difference.clone(),
+            )),
+            Some(Proposition::IntegerMathLessOrEqual(difference, upper_bound)),
         ),
-        (Some(lo), None) => (
-            Some(Proposition::IntegerMathLessOrEqual(lo, difference)),
+        (Some(lower_bound), None) => (
+            Some(Proposition::IntegerMathLessOrEqual(lower_bound, difference)),
             None,
         ),
-        (None, Some(hi)) => (
+        (None, Some(upper_bound)) => (
             None,
-            Some(Proposition::IntegerMathLessOrEqual(difference, hi)),
+            Some(Proposition::IntegerMathLessOrEqual(difference, upper_bound)),
         ),
         (None, None) => (None, None),
     };
@@ -383,12 +386,21 @@ fn exact_add_representability_proposition(
     };
     let upper_endpoint = IntegerMathTerm::carrier_maximum(integer_type);
     let (lower, upper) = match (lower_endpoint, upper_endpoint) {
-        (Some(lo), Some(hi)) => (
-            Some(Proposition::IntegerMathLessOrEqual(lo, sum.clone())),
-            Some(Proposition::IntegerMathLessOrEqual(sum, hi)),
+        (Some(lower_bound), Some(upper_bound)) => (
+            Some(Proposition::IntegerMathLessOrEqual(
+                lower_bound,
+                sum.clone(),
+            )),
+            Some(Proposition::IntegerMathLessOrEqual(sum, upper_bound)),
         ),
-        (Some(lo), None) => (Some(Proposition::IntegerMathLessOrEqual(lo, sum)), None),
-        (None, Some(hi)) => (None, Some(Proposition::IntegerMathLessOrEqual(sum, hi))),
+        (Some(lower_bound), None) => (
+            Some(Proposition::IntegerMathLessOrEqual(lower_bound, sum)),
+            None,
+        ),
+        (None, Some(upper_bound)) => (
+            None,
+            Some(Proposition::IntegerMathLessOrEqual(sum, upper_bound)),
+        ),
         (None, None) => (None, None),
     };
     Ok(canonical_pair(lower, upper))
@@ -706,12 +718,21 @@ fn exact_cast_to_parameter_width(
     };
     let upper_endpoint = IntegerMathTerm::carrier_maximum(target_type);
     let (lower, upper) = match (lower_endpoint, upper_endpoint) {
-        (Some(lo), Some(hi)) => (
-            Some(Proposition::IntegerMathLessOrEqual(lo, value.clone())),
-            Some(Proposition::IntegerMathLessOrEqual(value, hi)),
+        (Some(lower_bound), Some(upper_bound)) => (
+            Some(Proposition::IntegerMathLessOrEqual(
+                lower_bound,
+                value.clone(),
+            )),
+            Some(Proposition::IntegerMathLessOrEqual(value, upper_bound)),
         ),
-        (Some(lo), None) => (Some(Proposition::IntegerMathLessOrEqual(lo, value)), None),
-        (None, Some(hi)) => (None, Some(Proposition::IntegerMathLessOrEqual(value, hi))),
+        (Some(lower_bound), None) => (
+            Some(Proposition::IntegerMathLessOrEqual(lower_bound, value)),
+            None,
+        ),
+        (None, Some(upper_bound)) => (
+            None,
+            Some(Proposition::IntegerMathLessOrEqual(value, upper_bound)),
+        ),
         (None, None) => (None, None),
     };
     Ok(canonical_pair(lower, upper))

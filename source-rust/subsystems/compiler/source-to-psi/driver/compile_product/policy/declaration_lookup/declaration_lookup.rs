@@ -303,8 +303,8 @@ impl<'path> SideTableProductScope<'path> {
 #[inline]
 fn fnv1a_name_hash(name: &str) -> u64 {
     let mut hash = 0xcbf29ce484222325u64;
-    for &b in name.as_bytes() {
-        hash ^= u64::from(b);
+    for &byte in name.as_bytes() {
+        hash ^= u64::from(byte);
         hash = hash.wrapping_mul(0x100000001b3);
     }
     hash

@@ -47,7 +47,7 @@ impl WitnessBinders {
         occurrences.sort_unstable();
         let mut openings = vec![OpeningWitness::Fresh; catalog.openings.len()];
         let mut types = Vec::with_capacity(total_witnesses);
-        for group in occurrences.chunk_by(|a, b| a.0 == b.0) {
+        for group in occurrences.chunk_by(|left, right| left.0 == right.0) {
             let (id, first) = group[0];
             types.push(id);
             for &(_, next) in &group[1..] {

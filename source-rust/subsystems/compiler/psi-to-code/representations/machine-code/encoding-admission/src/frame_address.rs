@@ -490,7 +490,7 @@ fn frame_address_alignment(
                     .outgoing_arguments
                     .binary_search_by_key(&slot, |entry| entry.id)
                     .ok()
-                    .map(|pos| &function.outgoing_arguments[pos])
+                    .map(|argument_position| &function.outgoing_arguments[argument_position])
             } else {
                 function
                     .outgoing_arguments

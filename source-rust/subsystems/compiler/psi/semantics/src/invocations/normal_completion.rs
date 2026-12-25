@@ -76,11 +76,11 @@ impl<'machine> ReturnSources<'machine> {
             scalars.sort_unstable_by_key(|value| value.id);
         }
         let mut dense_scalars = true;
-        for (idx, value) in scalars.iter().enumerate() {
-            if idx > 0 && scalars[idx - 1].id == value.id {
+        for (entry_index, value) in scalars.iter().enumerate() {
+            if entry_index > 0 && scalars[entry_index - 1].id == value.id {
                 return Err("normal return sources repeat a scalar identity");
             }
-            if value.id.get() != (idx as u64) + 1 {
+            if value.id.get() != (entry_index as u64) + 1 {
                 dense_scalars = false;
             }
         }
@@ -113,11 +113,11 @@ impl<'machine> ReturnSources<'machine> {
             contracts.sort_unstable_by_key(|row| row.place);
         }
         let mut dense_contracts = true;
-        for (idx, row) in contracts.iter().enumerate() {
-            if idx > 0 && contracts[idx - 1].place == row.place {
+        for (entry_index, row) in contracts.iter().enumerate() {
+            if entry_index > 0 && contracts[entry_index - 1].place == row.place {
                 return Err("normal return sources repeat a structural identity");
             }
-            if row.place.get() != (idx as u64) + 1 {
+            if row.place.get() != (entry_index as u64) + 1 {
                 dense_contracts = false;
             }
         }
@@ -165,11 +165,11 @@ impl<'machine> ReturnSources<'machine> {
             places.sort_unstable_by_key(|row| row.place);
         }
         let mut dense_places = true;
-        for (idx, row) in places.iter().enumerate() {
-            if idx > 0 && places[idx - 1].place == row.place {
+        for (entry_index, row) in places.iter().enumerate() {
+            if entry_index > 0 && places[entry_index - 1].place == row.place {
                 return Err("normal return sources repeat a structural place");
             }
-            if row.place.get() != (idx as u64) + 1 {
+            if row.place.get() != (entry_index as u64) + 1 {
                 dense_places = false;
             }
         }

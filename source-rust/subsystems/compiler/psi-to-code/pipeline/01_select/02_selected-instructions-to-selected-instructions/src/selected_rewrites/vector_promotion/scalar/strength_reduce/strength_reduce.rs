@@ -68,18 +68,18 @@ enum MulDecomp {
     AddShifted { a: u8, b: u8 },
 }
 
-const fn magic_unsigned_u64(d: u64) -> (u64, u8, bool) {
-    debug_assert!(d >= 3 && !d.is_power_of_two());
+const fn magic_unsigned_u64(divisor: u64) -> (u64, u8, bool) {
+    debug_assert!(divisor >= 3 && !divisor.is_power_of_two());
     let two63: u64 = 1u64 << 63;
-    let nc: u64 = u64::MAX - (0u64.wrapping_sub(d) % d);
-    let mut p: u8 = 63;
+    let nc: u64 = u64::MAX - (0u64.wrapping_sub(divisor) % divisor);
+    let mut exponent: u8 = 63;
     let mut q1: u64 = two63 / nc;
     let mut r1: u64 = two63 - q1 * nc;
-    let mut q2: u64 = (two63 - 1) / d;
-    let mut r2: u64 = (two63 - 1) - q2 * d;
+    let mut q2: u64 = (two63 - 1) / divisor;
+    let mut r2: u64 = (two63 - 1) - q2 * divisor;
     let mut add = false;
     loop {
-        p += 1;
+        exponent += 1;
         if r1 >= nc - r1 {
             q1 = q1.wrapping_mul(2).wrapping_add(1);
             r1 = r1.wrapping_mul(2).wrapping_sub(nc);
@@ -87,12 +87,12 @@ const fn magic_unsigned_u64(d: u64) -> (u64, u8, bool) {
             q1 = q1.wrapping_mul(2);
             r1 = r1.wrapping_mul(2);
         }
-        if r2 + 1 >= d - r2 {
+        if r2 + 1 >= divisor - r2 {
             if q2 >= two63 - 1 {
                 add = true;
             }
             q2 = q2.wrapping_mul(2).wrapping_add(1);
-            r2 = r2.wrapping_mul(2).wrapping_add(1).wrapping_sub(d);
+            r2 = r2.wrapping_mul(2).wrapping_add(1).wrapping_sub(divisor);
         } else {
             if q2 >= two63 {
                 add = true;
@@ -100,25 +100,25 @@ const fn magic_unsigned_u64(d: u64) -> (u64, u8, bool) {
             q2 = q2.wrapping_mul(2);
             r2 = r2.wrapping_mul(2).wrapping_add(1);
         }
-        let delta = d - 1 - r2;
-        if !(p < 128 && (q1 < delta || (q1 == delta && r1 == 0))) {
+        let delta = divisor - 1 - r2;
+        if !(exponent < 128 && (q1 < delta || (q1 == delta && r1 == 0))) {
             break;
         }
     }
-    (q2.wrapping_add(1), p - 64, add)
+    (q2.wrapping_add(1), exponent - 64, add)
 }
 
-const fn magic_signed_i64(d: u64) -> (i64, u8, bool) {
-    debug_assert!(d >= 3 && d <= i64::MAX as u64 && !d.is_power_of_two());
+const fn magic_signed_i64(divisor: u64) -> (i64, u8, bool) {
+    debug_assert!(divisor >= 3 && divisor <= i64::MAX as u64 && !divisor.is_power_of_two());
     let two63: u64 = 1u64 << 63;
-    let nc: u64 = (two63 - 1) - (two63 % d);
-    let mut p: u8 = 63;
+    let nc: u64 = (two63 - 1) - (two63 % divisor);
+    let mut exponent: u8 = 63;
     let mut q1: u64 = two63 / nc;
     let mut r1: u64 = two63 - q1 * nc;
-    let mut q2: u64 = two63 / d;
-    let mut r2: u64 = two63 - q2 * d;
+    let mut q2: u64 = two63 / divisor;
+    let mut r2: u64 = two63 - q2 * divisor;
     loop {
-        p += 1;
+        exponent += 1;
         q1 = q1.wrapping_mul(2);
         r1 = r1.wrapping_mul(2);
         if r1 >= nc {
@@ -127,51 +127,54 @@ const fn magic_signed_i64(d: u64) -> (i64, u8, bool) {
         }
         q2 = q2.wrapping_mul(2);
         r2 = r2.wrapping_mul(2);
-        if r2 >= d {
+        if r2 >= divisor {
             q2 = q2.wrapping_add(1);
-            r2 = r2.wrapping_sub(d);
+            r2 = r2.wrapping_sub(divisor);
         }
-        let delta = d - r2;
+        let delta = divisor - r2;
         if !(q1 < delta || (q1 == delta && r1 == 0)) {
             break;
         }
     }
     let magic_s = q2.wrapping_add(1) as i64;
     let add = magic_s < 0;
-    (magic_s, p - 64, add)
+    (magic_s, exponent - 64, add)
 }
 
 const fn decompose_mul_constant(
-    c: u64,
+    constant: u64,
     max_add_shift: u8,
     max_final_shift: u8,
 ) -> Option<MulDecomp> {
-    if c == 0 {
+    if constant == 0 {
         return Some(MulDecomp::Zero);
     }
-    if c == 1 {
+    if constant == 1 {
         return Some(MulDecomp::One);
     }
-    if c.is_power_of_two() {
-        let b = c.trailing_zeros() as u8;
-        return if b <= max_final_shift {
-            Some(MulDecomp::Shift(b))
+    if constant.is_power_of_two() {
+        let shift_bits = constant.trailing_zeros() as u8;
+        return if shift_bits <= max_final_shift {
+            Some(MulDecomp::Shift(shift_bits))
         } else {
             None
         };
     }
-    let b = c.trailing_zeros() as u8;
-    if b > max_final_shift {
+    let final_shift = constant.trailing_zeros() as u8;
+    if final_shift > max_final_shift {
         return None;
     }
-    let odd = c >> b;
+    let odd = constant >> final_shift;
     let Some(delta) = odd.checked_sub(1) else {
         return None;
     };
     if delta.is_power_of_two() {
-        let a = delta.trailing_zeros() as u8;
-        if a >= 1 && a <= max_add_shift {
-            return Some(MulDecomp::AddShifted { a, b });
+        let add_shift = delta.trailing_zeros() as u8;
+        if add_shift >= 1 && add_shift <= max_add_shift {
+            return Some(MulDecomp::AddShifted {
+                a: add_shift,
+                b: final_shift,
+            });
         }
     }
     None
@@ -198,26 +201,29 @@ fn is_untied_row(row: &RegisterInstructionConstraint, arity: usize) -> bool {
         && row
             .operands
             .iter()
-            .all(|op| op.tied_to.is_none() && op.fixed_view.is_none())
+            .all(|operand| operand.tied_to.is_none() && operand.fixed_view.is_none())
 }
 
 fn row_clobbers_beyond(row: &RegisterInstructionConstraint, existing: &[RegisterUnitId]) -> bool {
-    row.clobbers.iter().any(|u| !existing.contains(u))
-        || row.implicit_defs.iter().any(|u| !existing.contains(u))
+    row.clobbers.iter().any(|unit| !existing.contains(unit))
+        || row
+            .implicit_defs
+            .iter()
+            .any(|unit| !existing.contains(unit))
 }
 
 const fn integer_value_to_u64(value: IntegerValue) -> Option<u64> {
     match value {
-        IntegerValue::Unsigned(v) => {
-            if v <= u64::MAX as u128 {
-                Some(v as u64)
+        IntegerValue::Unsigned(value) => {
+            if value <= u64::MAX as u128 {
+                Some(value as u64)
             } else {
                 None
             }
         }
-        IntegerValue::Signed(v) => {
-            if v >= i64::MIN as i128 && v <= i64::MAX as i128 {
-                Some((v as i64) as u64)
+        IntegerValue::Signed(value) => {
+            if value >= i64::MIN as i128 && value <= i64::MAX as i128 {
+                Some((value as i64) as u64)
             } else {
                 None
             }
@@ -227,16 +233,16 @@ const fn integer_value_to_u64(value: IntegerValue) -> Option<u64> {
 
 const fn integer_value_to_i64(value: IntegerValue) -> Option<i64> {
     match value {
-        IntegerValue::Unsigned(v) => {
-            if v <= i64::MAX as u128 {
-                Some(v as i64)
+        IntegerValue::Unsigned(value) => {
+            if value <= i64::MAX as u128 {
+                Some(value as i64)
             } else {
                 None
             }
         }
-        IntegerValue::Signed(v) => {
-            if v >= i64::MIN as i128 && v <= i64::MAX as i128 {
-                Some(v as i64)
+        IntegerValue::Signed(value) => {
+            if value >= i64::MIN as i128 && value <= i64::MAX as i128 {
+                Some(value as i64)
             } else {
                 None
             }
@@ -302,17 +308,17 @@ fn collect_single_def_constants(function: &SelectedFunction) -> Vec<Option<u64>>
             || reg.entry_fixed_view.is_some()
             || matches!(reg.origin, VirtualRegisterOrigin::BlockParameter { .. })
         {
-            let idx = reg.id.0 as usize;
-            def_counts[idx] = def_counts[idx].saturating_add(1);
+            let register_index = reg.id.0 as usize;
+            def_counts[register_index] = def_counts[register_index].saturating_add(1);
         }
     }
     for block in &function.blocks {
         for succ in terminator_successors(&block.terminator) {
             successor_registers(succ, |role, register| {
                 if matches!(role, EdgeRegister::Parameter | EdgeRegister::CaseParameter) {
-                    let idx = register.0 as usize;
-                    if idx < len {
-                        def_counts[idx] = def_counts[idx].saturating_add(1);
+                    let register_index = register.0 as usize;
+                    if register_index < len {
+                        def_counts[register_index] = def_counts[register_index].saturating_add(1);
                     }
                 }
             });
@@ -322,14 +328,14 @@ fn collect_single_def_constants(function: &SelectedFunction) -> Vec<Option<u64>>
             .iter()
             .chain(std::iter::once(terminator_instruction(&block.terminator)))
         {
-            for op in &inst.operands {
+            for operand in &inst.operands {
                 if matches!(
-                    op.access,
+                    operand.access,
                     RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                 ) {
-                    let idx = op.virtual_register.0 as usize;
-                    if idx < len {
-                        def_counts[idx] = def_counts[idx].saturating_add(1);
+                    let register_index = operand.virtual_register.0 as usize;
+                    if register_index < len {
+                        def_counts[register_index] = def_counts[register_index].saturating_add(1);
                     }
                 }
             }
@@ -343,20 +349,26 @@ fn collect_single_def_constants(function: &SelectedFunction) -> Vec<Option<u64>>
         for inst in &block.instructions {
             if let SelectedInstructionKind::MaterializeI64 { value } = inst.kind
                 && inst.operands.len() == 1
-                && let Some(c) = integer_value_to_u64(value)
+                && let Some(constant) = integer_value_to_u64(value)
             {
-                let dst = inst.operands[0].virtual_register.0 as usize;
-                if dst < len && def_counts[dst] <= 1 && consts[dst].is_none() {
-                    consts[dst] = Some(c);
-                    worklist.push(dst);
+                let destination_index = inst.operands[0].virtual_register.0 as usize;
+                if destination_index < len
+                    && def_counts[destination_index] <= 1
+                    && consts[destination_index].is_none()
+                {
+                    consts[destination_index] = Some(constant);
+                    worklist.push(destination_index);
                 }
             } else if matches!(inst.kind, SelectedInstructionKind::CopyI64)
                 && inst.operands.len() == 2
             {
-                let src = inst.operands[0].virtual_register.0 as usize;
-                let dst = inst.operands[1].virtual_register.0 as usize;
-                if src < len && dst < len && def_counts[dst] <= 1 {
-                    copy_edges.push((src, dst));
+                let source_index = inst.operands[0].virtual_register.0 as usize;
+                let destination_index = inst.operands[1].virtual_register.0 as usize;
+                if source_index < len
+                    && destination_index < len
+                    && def_counts[destination_index] <= 1
+                {
+                    copy_edges.push((source_index, destination_index));
                 }
             }
         }
@@ -365,8 +377,8 @@ fn collect_single_def_constants(function: &SelectedFunction) -> Vec<Option<u64>>
     // without rescanning the function's instruction stream.
     if !copy_edges.is_empty() && !worklist.is_empty() {
         let mut copy_counts = vec![0usize; len];
-        for &(src, _) in &copy_edges {
-            copy_counts[src] += 1;
+        for &(source_index, _) in &copy_edges {
+            copy_counts[source_index] += 1;
         }
         let mut copy_offsets = Vec::with_capacity(len + 1);
         let mut copy_cursors = Vec::with_capacity(len);
@@ -378,19 +390,21 @@ fn collect_single_def_constants(function: &SelectedFunction) -> Vec<Option<u64>>
             copy_offsets.push(running);
         }
         let mut copy_targets = vec![0usize; copy_edges.len()];
-        for &(src, dst) in &copy_edges {
-            let write_pos = copy_cursors[src];
-            copy_targets[write_pos] = dst;
-            copy_cursors[src] = write_pos + 1;
+        for &(source_index, destination_index) in &copy_edges {
+            let write_pos = copy_cursors[source_index];
+            copy_targets[write_pos] = destination_index;
+            copy_cursors[source_index] = write_pos + 1;
         }
-        while let Some(src) = worklist.pop() {
-            let Some(c) = consts[src] else {
+        while let Some(source_index) = worklist.pop() {
+            let Some(constant) = consts[source_index] else {
                 continue;
             };
-            for &dst in &copy_targets[copy_offsets[src]..copy_offsets[src + 1]] {
-                if consts[dst].is_none() {
-                    consts[dst] = Some(c);
-                    worklist.push(dst);
+            for &destination_index in
+                &copy_targets[copy_offsets[source_index]..copy_offsets[source_index + 1]]
+            {
+                if consts[destination_index].is_none() {
+                    consts[destination_index] = Some(constant);
+                    worklist.push(destination_index);
                 }
             }
         }
@@ -452,22 +466,22 @@ fn collect_vreg_gpr_and_uses(
     let mut defs = vec![0u32; vreg_count];
     let mut uses = vec![0u32; vreg_count];
     for vr in &function.virtual_registers {
-        let idx = vr.id.0 as usize;
+        let register_index = vr.id.0 as usize;
         if vr.class == gpr64_class {
-            is_gpr64[idx] = true;
+            is_gpr64[register_index] = true;
         }
         if vr.origin.is_entry_defined()
             || vr.entry_fixed_view.is_some()
             || matches!(vr.origin, VirtualRegisterOrigin::BlockParameter { .. })
         {
-            defs[idx] = defs[idx].saturating_add(1);
+            defs[register_index] = defs[register_index].saturating_add(1);
         }
         if vr.entry_fixed_view.is_some() {
-            pinned_or_tied[idx] = true;
+            pinned_or_tied[register_index] = true;
         }
         if let VirtualRegisterOrigin::SpillAddress { register, .. } = vr.origin {
-            uses[idx] = uses[idx].saturating_add(1);
-            pinned_or_tied[idx] = true;
+            uses[register_index] = uses[register_index].saturating_add(1);
+            pinned_or_tied[register_index] = true;
             let target = register.0 as usize;
             if target < vreg_count {
                 uses[target] = uses[target].saturating_add(1);
@@ -477,71 +491,79 @@ fn collect_vreg_gpr_and_uses(
     }
     for slot in &function.local_storage_slots {
         if let selected_instructions::LocalStorageSlotId::Spill { register } = slot.id {
-            let idx = register.0 as usize;
-            if idx < vreg_count {
-                uses[idx] = uses[idx].saturating_add(1);
-                pinned_or_tied[idx] = true;
+            let register_index = register.0 as usize;
+            if register_index < vreg_count {
+                uses[register_index] = uses[register_index].saturating_add(1);
+                pinned_or_tied[register_index] = true;
             }
         }
     }
     for access in &function.memory_accesses {
         if let Some(register) = spill_register_of_memory_access(access.role) {
-            let idx = register.0 as usize;
-            if idx < vreg_count {
-                uses[idx] = uses[idx].saturating_add(1);
-                pinned_or_tied[idx] = true;
+            let register_index = register.0 as usize;
+            if register_index < vreg_count {
+                uses[register_index] = uses[register_index].saturating_add(1);
+                pinned_or_tied[register_index] = true;
             }
         }
     }
     for block in &function.blocks {
         for inst in &block.instructions {
-            for op in &inst.operands {
-                let idx = op.virtual_register.0 as usize;
-                if idx >= vreg_count {
+            for operand in &inst.operands {
+                let register_index = operand.virtual_register.0 as usize;
+                if register_index >= vreg_count {
                     continue;
                 }
-                if op.fixed_view.is_some() || op.tied_to.is_some() {
-                    pinned_or_tied[idx] = true;
+                if operand.fixed_view.is_some() || operand.tied_to.is_some() {
+                    pinned_or_tied[register_index] = true;
                 }
-                match op.access {
-                    RegisterOperandAccess::Use => uses[idx] = uses[idx].saturating_add(1),
-                    RegisterOperandAccess::Def => defs[idx] = defs[idx].saturating_add(1),
+                match operand.access {
+                    RegisterOperandAccess::Use => {
+                        uses[register_index] = uses[register_index].saturating_add(1)
+                    }
+                    RegisterOperandAccess::Def => {
+                        defs[register_index] = defs[register_index].saturating_add(1)
+                    }
                     RegisterOperandAccess::UseDef => {
-                        uses[idx] = uses[idx].saturating_add(1);
-                        defs[idx] = defs[idx].saturating_add(1);
+                        uses[register_index] = uses[register_index].saturating_add(1);
+                        defs[register_index] = defs[register_index].saturating_add(1);
                     }
                 }
             }
         }
-        for op in &terminator_instruction(&block.terminator).operands {
-            let idx = op.virtual_register.0 as usize;
-            if idx >= vreg_count {
+        for operand in &terminator_instruction(&block.terminator).operands {
+            let register_index = operand.virtual_register.0 as usize;
+            if register_index >= vreg_count {
                 continue;
             }
-            if op.fixed_view.is_some() || op.tied_to.is_some() {
-                pinned_or_tied[idx] = true;
+            if operand.fixed_view.is_some() || operand.tied_to.is_some() {
+                pinned_or_tied[register_index] = true;
             }
-            match op.access {
-                RegisterOperandAccess::Use => uses[idx] = uses[idx].saturating_add(1),
-                RegisterOperandAccess::Def => defs[idx] = defs[idx].saturating_add(1),
+            match operand.access {
+                RegisterOperandAccess::Use => {
+                    uses[register_index] = uses[register_index].saturating_add(1)
+                }
+                RegisterOperandAccess::Def => {
+                    defs[register_index] = defs[register_index].saturating_add(1)
+                }
                 RegisterOperandAccess::UseDef => {
-                    uses[idx] = uses[idx].saturating_add(1);
-                    defs[idx] = defs[idx].saturating_add(1);
+                    uses[register_index] = uses[register_index].saturating_add(1);
+                    defs[register_index] = defs[register_index].saturating_add(1);
                 }
             }
         }
         for succ in terminator_successors(&block.terminator) {
-            successor_registers(succ, |role, v| {
-                let idx = v.0 as usize;
-                if idx >= vreg_count {
+            successor_registers(succ, |role, register| {
+                let register_index = register.0 as usize;
+                if register_index >= vreg_count {
                     return;
                 }
                 match role {
                     EdgeRegister::Parameter | EdgeRegister::CaseParameter => {
-                        defs[idx] = defs[idx].saturating_add(1);
+                        defs[register_index] = defs[register_index].saturating_add(1);
                     }
                     EdgeRegister::Argument | EdgeRegister::Structural | EdgeRegister::Case => {
-                        uses[idx] = uses[idx].saturating_add(1);
+                        uses[register_index] = uses[register_index].saturating_add(1);
                     }
                 }
             });
@@ -551,12 +573,16 @@ fn collect_vreg_gpr_and_uses(
 }
 
 fn inst_reads_flags(inst: &SelectedInstruction, flag_units: &[RegisterUnitId]) -> bool {
-    inst.implicit_uses.iter().any(|u| flag_units.contains(u))
+    inst.implicit_uses
+        .iter()
+        .any(|unit| flag_units.contains(unit))
 }
 
 fn inst_writes_flags(inst: &SelectedInstruction, flag_units: &[RegisterUnitId]) -> bool {
-    inst.implicit_defs.iter().any(|u| flag_units.contains(u))
-        || inst.clobbers.iter().any(|u| flag_units.contains(u))
+    inst.implicit_defs
+        .iter()
+        .any(|unit| flag_units.contains(unit))
+        || inst.clobbers.iter().any(|unit| flag_units.contains(unit))
 }
 
 /// Returns a per-block table where `live_in[b]` is `true` if any path from the
@@ -567,17 +593,21 @@ pub(super) fn compute_flags_live_on_entry(
     blocks: &SelectedBlocks,
     flag_units: &[RegisterUnitId],
 ) -> Vec<bool> {
-    let n = blocks.len();
+    let block_count = blocks.len();
     if flag_units.is_empty() {
-        return vec![false; n];
+        return vec![false; block_count];
     }
-    if blocks.iter().enumerate().any(|(i, b)| i != b.id.0 as usize) {
-        return vec![true; n];
+    if blocks
+        .iter()
+        .enumerate()
+        .any(|(block_index, block)| block_index != block.id.0 as usize)
+    {
+        return vec![true; block_count];
     }
-    let mut live_in = vec![false; n];
-    let mut passes = vec![false; n];
+    let mut live_in = vec![false; block_count];
+    let mut passes = vec![false; block_count];
     let mut pending: Vec<u32> = Vec::new();
-    for (idx, block) in blocks.iter().enumerate() {
+    for (block_index, block) in blocks.iter().enumerate() {
         let mut reads_before_write = false;
         let mut block_passes = true;
         for inst in block
@@ -597,46 +627,46 @@ pub(super) fn compute_flags_live_on_entry(
         }
         if block_passes {
             for succ in terminator_successors(&block.terminator) {
-                if (succ.block.0 as usize) >= n {
+                if (succ.block.0 as usize) >= block_count {
                     reads_before_write = true;
                     block_passes = false;
                     break;
                 }
             }
         }
-        live_in[idx] = reads_before_write;
-        passes[idx] = block_passes;
+        live_in[block_index] = reads_before_write;
+        passes[block_index] = block_passes;
         if reads_before_write {
-            pending.push(idx as u32);
+            pending.push(block_index as u32);
         }
     }
     if !pending.is_empty() {
         const NONE_PRED: u32 = u32::MAX;
-        let mut pred_head = vec![NONE_PRED; n];
+        let mut pred_head = vec![NONE_PRED; block_count];
         let mut pred_nodes: Vec<(u32, u32)> = Vec::new();
-        for (idx, block) in blocks.iter().enumerate() {
-            if !passes[idx] {
+        for (block_index, block) in blocks.iter().enumerate() {
+            if !passes[block_index] {
                 continue;
             }
             for succ in terminator_successors(&block.terminator) {
                 let target = succ.block.0 as usize;
-                if target < n {
+                if target < block_count {
                     let node_idx = pred_nodes.len() as u32;
-                    pred_nodes.push((idx as u32, pred_head[target]));
+                    pred_nodes.push((block_index as u32, pred_head[target]));
                     pred_head[target] = node_idx;
                 }
             }
         }
-        while let Some(idx) = pending.pop() {
-            let mut cur = pred_head[idx as usize];
-            while cur != NONE_PRED {
-                let (pred_u32, next) = pred_nodes[cur as usize];
+        while let Some(block_index) = pending.pop() {
+            let mut edge_index = pred_head[block_index as usize];
+            while edge_index != NONE_PRED {
+                let (pred_u32, next) = pred_nodes[edge_index as usize];
                 let pred = pred_u32 as usize;
                 if !live_in[pred] {
                     live_in[pred] = true;
                     pending.push(pred_u32);
                 }
-                cur = next;
+                edge_index = next;
             }
         }
     }
@@ -655,11 +685,11 @@ pub(super) fn flags_dead_into_successors(
 fn flags_dead_after(
     instructions: &[SelectedInstruction],
     terminator: &SelectedTerminator,
-    idx: usize,
+    instruction_index: usize,
     flag_units: &[RegisterUnitId],
     flags_live_on_entry: &[bool],
 ) -> bool {
-    for inst in &instructions[idx + 1..] {
+    for inst in &instructions[instruction_index + 1..] {
         if inst_reads_flags(inst, flag_units) {
             return false;
         }

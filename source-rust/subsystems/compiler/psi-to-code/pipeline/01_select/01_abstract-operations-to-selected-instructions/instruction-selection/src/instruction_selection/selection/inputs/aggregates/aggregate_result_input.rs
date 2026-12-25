@@ -107,7 +107,8 @@ pub(crate) fn parameter_homes(
                 if let legalized_operations::LegalizedScalarReturnValue::StructuralParameter {
                     place,
                 } = &returned.value
-                    && let Ok(index) = eligible.binary_search_by_key(place, |&(p, _)| p)
+                    && let Ok(index) =
+                        eligible.binary_search_by_key(place, |&(eligible_place, _)| eligible_place)
                 {
                     let parameter = &signature.parameters[eligible[index].1];
                     let return_class = source
@@ -232,22 +233,34 @@ pub(crate) fn parameter_homes(
                 LegalizedScalarInstructionKind::ObserveStorageLocation { source, .. }
                 | LegalizedScalarInstructionKind::GlobalDescriptorTable { source, .. }
                 | LegalizedScalarInstructionKind::FxState { source, .. } => mark(*source),
-                LegalizedScalarInstructionKind::PrimitiveScalarRead { source: src, .. } => {
-                    if !scalar_read_avoids_parameter_home(source, signature, &eligible, row, *src) {
-                        mark(*src);
+                LegalizedScalarInstructionKind::PrimitiveScalarRead {
+                    source: source_place,
+                    ..
+                } => {
+                    if !scalar_read_avoids_parameter_home(
+                        source,
+                        signature,
+                        &eligible,
+                        row,
+                        *source_place,
+                    ) {
+                        mark(*source_place);
                     }
                 }
-                LegalizedScalarInstructionKind::StructuralLeafCopy { source: src, .. } => {
+                LegalizedScalarInstructionKind::StructuralLeafCopy {
+                    source: source_place,
+                    ..
+                } => {
                     let has_incoming_memory = eligible
-                        .binary_search_by_key(src, |&(place, _)| place)
+                        .binary_search_by_key(source_place, |&(place, _)| place)
                         .ok()
-                        .is_some_and(|idx| {
+                        .is_some_and(|index| {
                             owned_parameter_has_incoming_memory(
-                                &signature.parameters[eligible[idx].1],
+                                &signature.parameters[eligible[index].1],
                             )
                         });
                     if !has_incoming_memory {
-                        mark(*src);
+                        mark(*source_place);
                     }
                 }
                 LegalizedScalarInstructionKind::PackedIntegerUnary { source, .. }
@@ -259,11 +272,21 @@ pub(crate) fn parameter_homes(
                     mark(left.place);
                     mark(right.place);
                 }
-                LegalizedScalarInstructionKind::PackedIntegerTernary { a, b, c, .. }
-                | LegalizedScalarInstructionKind::PackedFloatTernary { a, b, c, .. } => {
-                    mark(a.place);
-                    mark(b.place);
-                    mark(c.place);
+                LegalizedScalarInstructionKind::PackedIntegerTernary {
+                    a: first_operand,
+                    b: second_operand,
+                    c: third_operand,
+                    ..
+                }
+                | LegalizedScalarInstructionKind::PackedFloatTernary {
+                    a: first_operand,
+                    b: second_operand,
+                    c: third_operand,
+                    ..
+                } => {
+                    mark(first_operand.place);
+                    mark(second_operand.place);
+                    mark(third_operand.place);
                 }
                 LegalizedScalarInstructionKind::EstablishStructuralArray { elements, .. } => {
                     for argument in elements {
@@ -478,8 +501,8 @@ fn scalar_read_avoids_parameter_home(
     eligible
         .binary_search_by_key(&place, |&(candidate, _)| candidate)
         .ok()
-        .is_some_and(|idx| {
-            let parameter = &signature.parameters[eligible[idx].1];
+        .is_some_and(|index| {
+            let parameter = &signature.parameters[eligible[index].1];
             owned_parameter_has_incoming_memory(parameter)
                 || (parameter.target.placement.shape.class
                     != calling_conventions::ValueClass::Vector128
@@ -689,7 +712,7 @@ pub(crate) fn call_result<'a>(
         _ if source
             .geometry()
             .declaration(result.structural_type)
-            .is_ok_and(|d| d.shape.is_view_descriptor())
+            .is_ok_and(|descriptor| descriptor.shape.is_view_descriptor())
             && matches!(
                 result.multiplicity,
                 terminal_psi::nonlinear_multiplicity_pair_pattern!()
@@ -841,7 +864,7 @@ pub(crate) fn returned_descriptor<'a>(
         || !source
             .geometry()
             .declaration(identity)
-            .is_ok_and(|d| d.shape.is_view_descriptor())
+            .is_ok_and(|descriptor| descriptor.shape.is_view_descriptor())
         || placement.shape != calling_conventions::ValueShape::integer(16, 8)
         || !(direct_fragments(placement) || indirect_result(placement).is_some())
     {

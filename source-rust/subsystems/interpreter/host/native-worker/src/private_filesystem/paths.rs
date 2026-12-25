@@ -91,7 +91,10 @@ impl PrivateLinuxFilesystem {
             component_starts.clear();
         }
         let trailing_slash = path.ends_with(b"/");
-        for component in path.split(|byte| *byte == b'/').filter(|p| !p.is_empty()) {
+        for component in path
+            .split(|byte| *byte == b'/')
+            .filter(|part| !part.is_empty())
+        {
             if component.len() > NAME_MAX {
                 return Err(ENAMETOOLONG);
             }

@@ -521,19 +521,19 @@ impl BoundaryNamespace {
         module.identities = std::mem::take(&mut qualifications.identities).build();
         if let (Some(ledger), Some(pre_identities)) = (prelude_ledger, pre_identities_snapshot) {
             let mut added_identities = Vec::new();
-            let mut idx = 1u32;
+            let mut identity_index = 1u32;
             while pre_identities
-                .text(terminal_psi::TerminalIdentityIndex(idx))
+                .text(terminal_psi::TerminalIdentityIndex(identity_index))
                 .is_some()
             {
-                idx += 1;
+                identity_index += 1;
             }
             while let Some(text) = module
                 .identities
-                .text(terminal_psi::TerminalIdentityIndex(idx))
+                .text(terminal_psi::TerminalIdentityIndex(identity_index))
             {
                 added_identities.push(std::sync::Arc::from(text));
-                idx += 1;
+                identity_index += 1;
             }
             ledger.record_published_boundaries(
                 &self.rows,

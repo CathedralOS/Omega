@@ -265,9 +265,9 @@ pub(super) fn emit_f32x8(
         LegalizedScalarInstructionKind::PackedFloatTernary {
             result,
             operation,
-            a,
-            b,
-            c,
+            a: first_operand,
+            b: second_operand,
+            c: third_operand,
         } => {
             terminal_semantics::packed_float_ternary_operand_type(
                 geometry.iter(),
@@ -279,9 +279,9 @@ pub(super) fn emit_f32x8(
             (
                 result,
                 [
-                    Some((a, vector_bytes, PackedFloatRole::FirstInput)),
-                    Some((b, vector_bytes, PackedFloatRole::SecondInput)),
-                    Some((c, vector_bytes, PackedFloatRole::ThirdInput)),
+                    Some((first_operand, vector_bytes, PackedFloatRole::FirstInput)),
+                    Some((second_operand, vector_bytes, PackedFloatRole::SecondInput)),
+                    Some((third_operand, vector_bytes, PackedFloatRole::ThirdInput)),
                 ],
                 3,
             )
@@ -298,7 +298,7 @@ pub(super) fn emit_f32x8(
         u32,
         u32,
     ); 3] = [(None, result.place, 0u32, 0u32); 3];
-    for (idx, (argument, expected_bytes, role)) in raw_inputs[..input_count]
+    for (input_index, (argument, expected_bytes, role)) in raw_inputs[..input_count]
         .iter()
         .flatten()
         .copied()
@@ -384,7 +384,7 @@ pub(super) fn emit_f32x8(
         } else {
             return Err(invalid());
         };
-        input_ptrs[idx] = (
+        input_ptrs[input_index] = (
             address,
             argument.place,
             projected.byte_offset,
@@ -498,17 +498,17 @@ pub(super) fn emit_f32x8(
     };
     for byte_offset in (0..vector_bytes).step_by(32) {
         let emit_load256 = |builder: &mut Builder<'_>,
-                            idx: usize|
+                            input_index: usize|
          -> Result<VirtualRegisterId, SelectedInstructionError> {
-            let (ptr_opt, place, base_off, bytes) = input_ptrs[idx];
+            let (ptr_opt, place, base_off, bytes) = input_ptrs[input_index];
             if ptr_opt.is_none() {
                 return builder
                     .transport
                     .packed_vector_chunk(place, base_off + byte_offset, 32)
                     .ok_or_else(invalid);
             }
-            let ptr = ptr_opt.ok_or_else(invalid)?;
-            let v = push_typed_scratch(builder, load256, 1, vec256_ty)?;
+            let pointer_reg = ptr_opt.ok_or_else(invalid)?;
+            let vector_reg = push_typed_scratch(builder, load256, 1, vec256_ty)?;
             memory(
                 builder,
                 row,
@@ -520,10 +520,10 @@ pub(super) fn emit_f32x8(
             builder.emit(
                 SelectedInstructionKind::PackedLoad256 { byte_offset },
                 load256,
-                &[ptr, v],
+                &[pointer_reg, vector_reg],
                 provenance(row),
             )?;
-            Ok(v)
+            Ok(vector_reg)
         };
         #[allow(
             clippy::wildcard_enum_match_arm,
@@ -543,7 +543,7 @@ pub(super) fn emit_f32x8(
                     .packed_splat_f32x8_reg
                     .ok_or_else(invalid)?;
                 let (ptr_opt, place, base_off, bytes) = input_ptrs[0];
-                let ptr = ptr_opt.ok_or_else(invalid)?;
+                let pointer_reg = ptr_opt.ok_or_else(invalid)?;
                 let v_xmm = push_typed_scratch(builder, load32, 1, vec_ty)?;
                 memory(
                     builder,
@@ -556,7 +556,7 @@ pub(super) fn emit_f32x8(
                 builder.emit(
                     SelectedInstructionKind::PackedLoad32ZeroExtend { byte_offset: 0 },
                     load32,
-                    &[ptr, v_xmm],
+                    &[pointer_reg, v_xmm],
                     provenance(row),
                 )?;
                 let v_ymm = push_typed_scratch(builder, splat_key, 1, vec256_ty)?;
@@ -621,11 +621,11 @@ pub(super) fn emit_f32x8(
                 )?;
             }
             LegalizedScalarInstructionKind::PackedFloatUnary {
-                operation: op @ (Un::LowHalfF32x8 | Un::HighHalfF32x8),
+                operation: unary_operation @ (Un::LowHalfF32x8 | Un::HighHalfF32x8),
                 ..
             } => {
                 let store128 = builder.constraints.packed_store_128.ok_or_else(invalid)?;
-                let (reg_kind, sem) = if matches!(op, Un::LowHalfF32x8) {
+                let (reg_kind, sem) = if matches!(unary_operation, Un::LowHalfF32x8) {
                     (
                         SelectedInstructionKind::PackedExtractLow128Of256Reg,
                         selected_instructions::MachineSemanticKind::PackedExtractLow128Of256Reg,
@@ -720,10 +720,11 @@ pub(super) fn emit_f32x8(
                 }
             }
             LegalizedScalarInstructionKind::PackedFloatUnary {
-                operation: op @ (Un::ConvertF32x8ToI32x8Saturating | Un::ConvertI32x8ToF32x8),
+                operation:
+                    unary_operation @ (Un::ConvertF32x8ToI32x8Saturating | Un::ConvertI32x8ToF32x8),
                 ..
             } => {
-                let (reg_kind, sem) = match op {
+                let (reg_kind, sem) = match unary_operation {
                 Un::ConvertF32x8ToI32x8Saturating => (
                     SelectedInstructionKind::PackedConvertF32x8ToI32x8SaturatingReg,
                     selected_instructions::MachineSemanticKind::PackedConvertF32x8ToI32x8SaturatingReg,
@@ -773,8 +774,8 @@ pub(super) fn emit_f32x8(
                 let mut halves = [VirtualRegisterId(0); 2];
                 for (slot_index, half) in halves.iter_mut().enumerate() {
                     let (ptr_opt, place, base_off, bytes) = input_ptrs[slot_index];
-                    let ptr = ptr_opt.ok_or_else(invalid)?;
-                    let v = push_typed_scratch(builder, load128, 1, vec_ty)?;
+                    let pointer_reg = ptr_opt.ok_or_else(invalid)?;
+                    let vector_reg = push_typed_scratch(builder, load128, 1, vec_ty)?;
                     memory(
                         builder,
                         row,
@@ -786,10 +787,10 @@ pub(super) fn emit_f32x8(
                     builder.emit(
                         SelectedInstructionKind::PackedLoad128 { byte_offset: 0 },
                         load128,
-                        &[ptr, v],
+                        &[pointer_reg, vector_reg],
                         provenance(row),
                     )?;
-                    *half = v;
+                    *half = vector_reg;
                 }
                 let vout = push_typed_scratch(builder, insert_key, 2, vec256_ty)?;
                 builder.emit(
@@ -1065,8 +1066,8 @@ fn emit_f32_chunks_128(
             ..
         } => {
             let (ptr_opt, place, base_off, _) = input_ptrs[0];
-            let ptr = ptr_opt.ok_or_else(invalid)?;
-            let val = push_typed_scratch(builder, load32_gpr, 1, gpr_ty)?;
+            let pointer_reg = ptr_opt.ok_or_else(invalid)?;
+            let scalar_reg = push_typed_scratch(builder, load32_gpr, 1, gpr_ty)?;
             memory(
                 builder,
                 row,
@@ -1078,7 +1079,7 @@ fn emit_f32_chunks_128(
             builder.emit(
                 SelectedInstructionKind::Load32 { byte_offset: 0 },
                 load32_gpr,
-                &[ptr, val],
+                &[pointer_reg, scalar_reg],
                 provenance(row),
             )?;
             if destination.is_none()
@@ -1086,31 +1087,31 @@ fn emit_f32_chunks_128(
                     .constraints
                     .for_semantic(selected_instructions::MachineSemanticKind::PackedBroadcastGpr)
             {
-                let v = push_typed_scratch(builder, bcast_key, 1, vec_ty)?;
+                let vector_reg = push_typed_scratch(builder, bcast_key, 1, vec_ty)?;
                 builder.emit(
                     SelectedInstructionKind::PackedBroadcastGpr {
                         lane_bytes: 4,
                         half_width: false,
                     },
                     bcast_key,
-                    &[val, v],
+                    &[scalar_reg, vector_reg],
                     provenance(row),
                 )?;
-                store_half(builder, v, 0)?;
-                store_half(builder, v, 16)?;
+                store_half(builder, vector_reg, 0)?;
+                store_half(builder, vector_reg, 16)?;
             } else {
                 for lane in 0u32..8 {
-                    let off = lane * 4;
+                    let byte_offset = lane * 4;
                     memory(
                         builder,
                         row,
                         result.place,
-                        off,
+                        byte_offset,
                         4,
                         SelectedMemoryAccessRole::WritePlace,
                     )?;
                     let destination = destination.ok_or_else(invalid)?;
-                    builder.emit_store(off, 4, destination, val, provenance(row))?;
+                    builder.emit_store(byte_offset, 4, destination, scalar_reg, provenance(row))?;
                 }
             }
         }
@@ -1119,26 +1120,26 @@ fn emit_f32_chunks_128(
             ..
         } => {
             let (ptr_opt, place, base_off, _) = input_ptrs[0];
-            let ptr = ptr_opt.ok_or_else(invalid)?;
+            let pointer_reg = ptr_opt.ok_or_else(invalid)?;
             let mut lanes = [VirtualRegisterId(0); 8];
             for lane in 0u32..8 {
-                let off = lane * 4;
-                let v = push_typed_scratch(builder, load32_gpr, 1, gpr_ty)?;
+                let byte_offset = lane * 4;
+                let vector_reg = push_typed_scratch(builder, load32_gpr, 1, gpr_ty)?;
                 memory(
                     builder,
                     row,
                     place,
-                    base_off + off,
+                    base_off + byte_offset,
                     4,
                     SelectedMemoryAccessRole::ReadPlace,
                 )?;
                 builder.emit(
-                    SelectedInstructionKind::Load32 { byte_offset: off },
+                    SelectedInstructionKind::Load32 { byte_offset },
                     load32_gpr,
-                    &[ptr, v],
+                    &[pointer_reg, vector_reg],
                     provenance(row),
                 )?;
-                lanes[lane as usize] = v;
+                lanes[lane as usize] = vector_reg;
             }
             let form = selected_instructions::IeeeFloatArithmeticForm {
                 operation: selected_instructions::IeeeFloatArithmeticOperation::Add,
@@ -1151,17 +1152,17 @@ fn emit_f32_chunks_128(
                 )
                 .ok_or_else(invalid)?;
             let mut emit_fadd =
-                |l: VirtualRegisterId,
-                 r: VirtualRegisterId|
+                |left_reg: VirtualRegisterId,
+                 right_reg: VirtualRegisterId|
                  -> Result<VirtualRegisterId, SelectedInstructionError> {
-                    let dst = push_typed_scratch(builder, add_key, 2, gpr_ty)?;
+                    let destination = push_typed_scratch(builder, add_key, 2, gpr_ty)?;
                     builder.emit(
                         SelectedInstructionKind::NearestIeeeFloatArithmetic { form },
                         add_key,
-                        &[l, r, dst],
+                        &[left_reg, right_reg, destination],
                         provenance(row),
                     )?;
-                    Ok(dst)
+                    Ok(destination)
                 };
             // Without 256-bit vector registers, we lower the horizontal sum as scalar
             // binary32 loads and a fixed pairwise tree ((l0+l4)+(l1+l5))+((l2+l6)+(l3+l7))
@@ -1198,10 +1199,12 @@ fn emit_f32_chunks_128(
         }
         LegalizedScalarInstructionKind::PackedFloatUnary {
             operation:
-                op @ (Un::ConvertF32x8ToI32x8Saturating | Un::ConvertI32x8ToF32x8 | Un::NegF32x8),
+                unary_operation @ (Un::ConvertF32x8ToI32x8Saturating
+                | Un::ConvertI32x8ToF32x8
+                | Un::NegF32x8),
             ..
         } => {
-            let (reg_kind, reg_key) = match op {
+            let (reg_kind, reg_key) = match unary_operation {
                 Un::ConvertF32x8ToI32x8Saturating => (
                     SelectedInstructionKind::PackedConvertF32x4ToI32x4SaturatingReg,
                     builder
@@ -1354,10 +1357,10 @@ fn emit_f32_chunks_128(
             }
         }
         LegalizedScalarInstructionKind::PackedFloatTernary {
-            operation: op @ (Tern::FmaF32x8 | Tern::FmaF32x16 | Tern::BitSelectF32x8),
+            operation: ternary_operation @ (Tern::FmaF32x8 | Tern::FmaF32x16 | Tern::BitSelectF32x8),
             ..
         } => {
-            let is_select = matches!(op, Tern::BitSelectF32x8);
+            let is_select = matches!(ternary_operation, Tern::BitSelectF32x8);
             let (tern_kind, tern_key) = if is_select {
                 (
                     SelectedInstructionKind::PackedBitSelectF32x4Reg,

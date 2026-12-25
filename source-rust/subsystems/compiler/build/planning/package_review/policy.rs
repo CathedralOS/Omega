@@ -522,10 +522,13 @@ pub(super) fn project(
                         if member.bodyless || !member.type_parameters.is_empty() {
                             continue;
                         }
-                        let mut matches = helper
-                            .member_instances
-                            .iter()
-                            .filter_map(|&(idx, id)| (idx == member_index).then_some(id));
+                        let mut matches =
+                            helper
+                                .member_instances
+                                .iter()
+                                .filter_map(|&(instance_index, id)| {
+                                    (instance_index == member_index).then_some(id)
+                                });
                         if let (Some(instance), None) = (matches.next(), matches.next()) {
                             // An admitted provider on another target is a root
                             // for checking helper effects. Its methods remain
@@ -595,10 +598,11 @@ pub(super) fn project(
                             if member.bodyless || !member.type_parameters.is_empty() {
                                 continue;
                             }
-                            let mut matches = helper
-                                .member_instances
-                                .iter()
-                                .filter_map(|&(idx, id)| (idx == member_index).then_some(id));
+                            let mut matches = helper.member_instances.iter().filter_map(
+                                |&(instance_index, id)| {
+                                    (instance_index == member_index).then_some(id)
+                                },
+                            );
                             if let (Some(instance), None) = (matches.next(), matches.next()) {
                                 let mut member_identity = conformance_identity.clone();
                                 member_identity.path.push_str("::");
@@ -1595,7 +1599,7 @@ pub(super) fn project(
             let name = body
                 .declaration
                 .as_ref()
-                .and_then(|d| module.identities.text(d.machine.identity()))
+                .and_then(|declaration| module.identities.text(declaration.machine.identity()))
                 .ok_or_else(|| unavailable("the callable identity of a native borrow use"))?;
             unsafe_uses.push(super::ReviewedUnsafeUse {
                 callable:
@@ -1953,7 +1957,9 @@ fn reviewed_boundary_nominal_identity(
         .ok_or_else(|| unavailable("the boundary identity of a native execution operation"))?;
     let unwrapped = unwrap_nominal_path(raw_name);
     if let Some(owning_service) = boundary.owning_service
-        && let Some(service) = reviewed_services.iter().find(|s| s.id == owning_service)
+        && let Some(service) = reviewed_services
+            .iter()
+            .find(|service| service.id == owning_service)
         && let Some((file_prefix, _)) = service.identity.declaration.path.rsplit_once("::")
         && !unwrapped.starts_with(file_prefix)
     {
@@ -2302,7 +2308,7 @@ fn domain_shape(
                 (other_name == full_path || other_name == leaf_name)
                     && files
                         .file_at(other.name.source_span())
-                        .is_some_and(|f| f.source_id == owner_file.source_id)
+                        .is_some_and(|file| file.source_id == owner_file.source_id)
             });
             let (Some(target_handle), None) = (matched.next(), matched.next()) else {
                 return Err(domain_err());
@@ -2392,7 +2398,7 @@ fn domain_shape(
                 other.name.as_str(ast) == parent_name
                     && files
                         .file_at(other.name.source_span())
-                        .is_some_and(|f| f.source_id == owner_file.source_id)
+                        .is_some_and(|file| file.source_id == owner_file.source_id)
             })
         {
             let mut atoms = Vec::new();
@@ -2477,20 +2483,20 @@ fn collect_domain_requirement_atoms(
                 .map(|part| part.as_str(ast))
                 .collect::<Vec<_>>()
                 .join("::");
-            let mut matched = ast
-                .root_item_handles()
-                .iter()
-                .copied()
-                .filter(|&other_handle| {
-                    let Item::Domain(other) = ast.root_item(other_handle) else {
-                        return false;
-                    };
-                    let other_name = other.name.as_str(ast);
-                    (other_name == full_path || other_name == leaf_name)
-                        && files
-                            .file_at(other.name.source_span())
-                            .is_some_and(|f| f.source_id == file.source_id)
-                });
+            let mut matched =
+                ast.root_item_handles()
+                    .iter()
+                    .copied()
+                    .filter(|&other_handle| {
+                        let Item::Domain(other) = ast.root_item(other_handle) else {
+                            return false;
+                        };
+                        let other_name = other.name.as_str(ast);
+                        (other_name == full_path || other_name == leaf_name)
+                            && files.file_at(other.name.source_span()).is_some_and(
+                                |candidate_file| candidate_file.source_id == file.source_id,
+                            )
+                    });
             let (Some(target_handle), None) = (matched.next(), matched.next()) else {
                 return Err(unavailable("a domain alias constituent"));
             };
@@ -2551,7 +2557,7 @@ fn collect_domain_requirement_atoms(
                 other.name.as_str(ast) == parent_name
                     && files
                         .file_at(other.name.source_span())
-                        .is_some_and(|f| f.source_id == file.source_id)
+                        .is_some_and(|candidate_file| candidate_file.source_id == file.source_id)
             })
     {
         collect_domain_requirement_atoms(

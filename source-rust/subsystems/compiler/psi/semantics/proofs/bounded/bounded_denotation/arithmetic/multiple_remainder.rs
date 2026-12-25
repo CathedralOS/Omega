@@ -29,13 +29,21 @@ impl KnownDivisible {
     }
 
     fn insert_if_absent(&mut self, key: VarKey, ty: TermHandle, ev: TermHandle) {
-        if !self.entries.iter().any(|(k, _, _)| *k == key) {
+        if !self
+            .entries
+            .iter()
+            .any(|(entry_key, _, _)| *entry_key == key)
+        {
             self.entries.push((key, ty, ev));
         }
     }
 
     fn insert_or_replace(&mut self, key: VarKey, ty: TermHandle, ev: TermHandle) {
-        if let Some(slot) = self.entries.iter_mut().find(|(k, _, _)| *k == key) {
+        if let Some(slot) = self
+            .entries
+            .iter_mut()
+            .find(|(entry_key, _, _)| *entry_key == key)
+        {
             slot.1 = ty;
             slot.2 = ev;
         } else {
@@ -46,8 +54,8 @@ impl KnownDivisible {
     fn get_entry(&self, key: VarKey) -> Option<(VarKey, (TermHandle, TermHandle))> {
         self.entries
             .iter()
-            .find(|(k, _, _)| *k == key)
-            .map(|&(k, ty, ev)| (k, (ty, ev)))
+            .find(|(entry_key, _, _)| *entry_key == key)
+            .map(|&(entry_key, ty, ev)| (entry_key, (ty, ev)))
     }
 
     fn len(&self) -> usize {
@@ -73,18 +81,18 @@ struct MultipleContext<'a> {
 
 impl Denotation {
     fn mr_app1(&mut self, decl: u32, a: TermHandle) -> TermHandle {
-        let h = self.constant(decl);
-        self.app(h, a)
+        let head = self.constant(decl);
+        self.app(head, a)
     }
 
     fn mr_app2(&mut self, decl: u32, a: TermHandle, b: TermHandle) -> TermHandle {
-        let h = self.constant(decl);
-        self.arena.apply_binary(h, a, b)
+        let head = self.constant(decl);
+        self.arena.apply_binary(head, a, b)
     }
 
     fn mr_apps(&mut self, decl: u32, args: &[TermHandle]) -> TermHandle {
-        let h = self.constant(decl);
-        self.arena.apply_arguments(h, args)
+        let head = self.constant(decl);
+        self.arena.apply_arguments(head, args)
     }
 
     fn mr_id_elim(
@@ -157,8 +165,8 @@ impl Denotation {
         goal: &Proposition,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
         let goal_is_upper = match goal {
-            Proposition::LessOrEqual(l, _) if l == &witness.target => true,
-            Proposition::LessOrEqual(_, r) if r == &witness.target => false,
+            Proposition::LessOrEqual(left_term, _) if left_term == &witness.target => true,
+            Proposition::LessOrEqual(_, right_term) if right_term == &witness.target => false,
             Proposition::Truth
             | Proposition::Falsehood
             | Proposition::Atom(_)
@@ -284,9 +292,9 @@ impl Denotation {
                         },
                     ),
                     eq,
-                )) = defs[..upper_slot]
-                    .iter()
-                    .find(|(p, _)| matches!(p, Proposition::Equal(lhs, _) if lhs == divisor))
+                )) = defs[..upper_slot].iter().find(
+                    |(premise, _)| matches!(premise, Proposition::Equal(lhs, _) if lhs == divisor),
+                )
                 else {
                     return Ok(None);
                 };
@@ -379,7 +387,7 @@ impl Denotation {
             &mut math_eqs,
         )?;
 
-        let ctx = MultipleContext {
+        let context = MultipleContext {
             defs,
             math_eqs: &math_eqs,
             divisor_big,
@@ -393,7 +401,7 @@ impl Denotation {
 
         let mut active_math = vec![false; math_eqs.len()];
         let Some((poly, eq_poly)) =
-            self.expand_scalar_poly(dividend, upper_slot, &mut active_math, &ctx)?
+            self.expand_scalar_poly(dividend, upper_slot, &mut active_math, &context)?
         else {
             return Ok(None);
         };
@@ -416,11 +424,11 @@ impl Denotation {
         let goal_ty = self.denote(goal)?;
         let disj_refs: Vec<(&[VarKey], &[TermHandle], TermHandle)> = disjs
             .iter()
-            .map(|(ks, ts, s)| (ks.as_slice(), ts.as_slice(), *s))
+            .map(|(ks, ts, step_ev)| (ks.as_slice(), ts.as_slice(), *step_ev))
             .collect();
 
         self.discharge_multiple_disjs(
-            &ctx,
+            &context,
             &poly,
             dividend_term,
             divisor_term,
@@ -478,14 +486,14 @@ impl Denotation {
             | single @ Proposition::PortWritten { .. }
             | single @ Proposition::ModelSpecificWritten { .. } => std::slice::from_ref(single),
         };
-        let mut cur = root_ev;
+        let mut current_ev = root_ev;
         for (idx, prop) in parts.iter().enumerate() {
             let ev = if idx + 1 < parts.len() {
-                let head = self.fst(cur);
-                cur = self.snd(cur);
+                let head = self.fst(current_ev);
+                current_ev = self.snd(current_ev);
                 head
             } else {
-                cur
+                current_ev
             };
             if matches!(prop, Proposition::IntegerMathEqual(..)) {
                 math_eqs.push((prop, ev));
@@ -669,11 +677,11 @@ impl Denotation {
         known_0.insert_or_replace(keys[0], tys[0], self.var(0));
         let rest_disjs_0: Vec<(&[VarKey], &[TermHandle], TermHandle)> = rest_disjs
             .iter()
-            .map(|&(ks, ts, s)| (ks, ts, shift1(self, s)))
+            .map(|&(ks, ts, step_ev)| (ks, ts, shift1(self, step_ev)))
             .collect();
         let eq_poly_0 = shift1(self, eq_poly);
-        let divisor_eq_0 = divisor_eq.map(|e| shift1(self, e));
-        let result_def_eq_0 = result_def_eq.map(|e| shift1(self, e));
+        let divisor_eq_0 = divisor_eq.map(|eq_ev| shift1(self, eq_ev));
+        let result_def_eq_0 = result_def_eq.map(|eq_ev| shift1(self, eq_ev));
         let Some(body_0) = self.discharge_multiple_disjs(
             ctx,
             poly,
@@ -699,14 +707,14 @@ impl Denotation {
         }
         let rest_disjs_1: Vec<(&[VarKey], &[TermHandle], TermHandle)> = rest_disjs
             .iter()
-            .map(|&(ks, ts, s)| (ks, ts, shift1(self, s)))
+            .map(|&(ks, ts, step_ev)| (ks, ts, shift1(self, step_ev)))
             .collect();
         let eq_poly_1 = shift1(self, eq_poly);
-        let divisor_eq_1 = divisor_eq.map(|e| shift1(self, e));
-        let result_def_eq_1 = result_def_eq.map(|e| shift1(self, e));
+        let divisor_eq_1 = divisor_eq.map(|eq_ev| shift1(self, eq_ev));
+        let result_def_eq_1 = result_def_eq.map(|eq_ev| shift1(self, eq_ev));
         let body_1 = if keys.len() == 2 {
             known_1.insert_or_replace(keys[1], tys[1], self.var(0));
-            let Some(b) = self.discharge_multiple_disjs(
+            let Some(branch_body) = self.discharge_multiple_disjs(
                 ctx,
                 poly,
                 dividend_term,
@@ -723,10 +731,10 @@ impl Denotation {
             else {
                 return Ok(None);
             };
-            b
+            branch_body
         } else {
             let tail_scrutinee = self.var(0);
-            let Some(b) = self.eliminate_factor_disjunction(
+            let Some(branch_body) = self.eliminate_factor_disjunction(
                 ctx,
                 poly,
                 dividend_term,
@@ -746,7 +754,7 @@ impl Denotation {
             else {
                 return Ok(None);
             };
-            b
+            branch_body
         };
         let one_branch = self.lam(rest_ty, body_1);
         Ok(Some(self.tagged_sum_elim(
@@ -773,12 +781,12 @@ impl Denotation {
     fn eval_monomial(&mut self, m: &[VarKey]) -> Result<TermHandle, BoundedDenotationError> {
         let mut iter = m.iter().rev();
         let &last = iter.next().expect("non-empty monomial");
-        let mut acc = self.var_term(last)?;
-        for &v in iter {
-            let vt = self.var_term(v)?;
-            acc = self.binary_terms(BinaryOp::Mul, vt, acc)?;
+        let mut accumulator = self.var_term(last)?;
+        for &var_key in iter {
+            let vt = self.var_term(var_key)?;
+            accumulator = self.binary_terms(BinaryOp::Mul, vt, accumulator)?;
         }
-        Ok(acc)
+        Ok(accumulator)
     }
 
     fn eval_term(
@@ -805,12 +813,12 @@ impl Denotation {
         }
         let mut iter = poly.iter().rev();
         let (last_m, last_c) = iter.next().expect("non-empty poly");
-        let mut acc = self.eval_term(last_m, last_c)?;
+        let mut accumulator = self.eval_term(last_m, last_c)?;
         for (m, c) in iter {
             let tt = self.eval_term(m, c)?;
-            acc = self.binary_terms(BinaryOp::Add, tt, acc)?;
+            accumulator = self.binary_terms(BinaryOp::Add, tt, accumulator)?;
         }
-        Ok(acc)
+        Ok(accumulator)
     }
 
     fn int_add_cong(
@@ -1045,11 +1053,10 @@ impl Denotation {
         ctx: &MultipleContext<'_>,
     ) -> Result<Option<(Poly, TermHandle)>, BoundedDenotationError> {
         let scalar = ScalarTerm::value(id, ScalarType::Integer(ty));
-        if let Some((slot, (def_prop @ Proposition::Equal(_, rhs), def_eq))) = ctx.defs
-            [..upper_slot]
-            .iter()
-            .enumerate()
-            .find(|(_, (p, _))| matches!(p, Proposition::Equal(lhs, _) if lhs == &scalar))
+        if let Some((slot, (def_prop @ Proposition::Equal(_, rhs), def_eq))) =
+            ctx.defs[..upper_slot].iter().enumerate().find(
+                |(_, (premise, _))| matches!(premise, Proposition::Equal(lhs, _) if lhs == &scalar),
+            )
         {
             let Some((poly, rhs_eq)) = self.expand_scalar_poly(rhs, slot, active_math, ctx)? else {
                 return Ok(None);
@@ -1117,13 +1124,13 @@ impl Denotation {
     ) -> Result<Option<(Poly, TermHandle)>, BoundedDenotationError> {
         let (core, _, _) = self.ensure_integer_mul_laws()?;
         if !matches!(term, IntegerMathTerm::Embed(_))
-            && let Some(c) = eval_closed_math(term)?
+            && let Some(constant) = eval_closed_math(term)?
         {
-            return if c.is_zero() {
+            return if constant.is_zero() {
                 Ok(Some((Vec::new(), self.refl(ctx.int, ctx.zero))))
             } else {
-                let ct = self.math_literal(c.clone())?;
-                Ok(Some((vec![(Vec::new(), c)], self.refl(ctx.int, ct))))
+                let ct = self.math_literal(constant.clone())?;
+                Ok(Some((vec![(Vec::new(), constant)], self.refl(ctx.int, ct))))
             };
         }
         match term {
@@ -1131,12 +1138,12 @@ impl Denotation {
                 self.expand_var_poly(*source_type, *value, upper_slot, active_math, ctx)
             }
             IntegerMathTerm::IntegerLiteral(literal) => {
-                let c = crate::integer_rules::closed_integer::big_integer_literal(*literal);
-                if c.is_zero() {
+                let constant = crate::integer_rules::closed_integer::big_integer_literal(*literal);
+                if constant.is_zero() {
                     Ok(Some((Vec::new(), self.refl(ctx.int, ctx.zero))))
                 } else {
-                    let ct = self.math_literal(c.clone())?;
-                    Ok(Some((vec![(Vec::new(), c)], self.refl(ctx.int, ct))))
+                    let ct = self.math_literal(constant.clone())?;
+                    Ok(Some((vec![(Vec::new(), constant)], self.refl(ctx.int, ct))))
                 }
             }
             IntegerMathTerm::Embed(scalar) => {
@@ -1253,17 +1260,17 @@ impl Denotation {
                 scalar_type: ScalarType::Integer(ty),
             } => self.expand_var_poly(*ty, *id, upper_slot, active_math, ctx),
             ScalarTerm::Integer { value, .. } => {
-                let c = unbounded_integer(*value);
-                if c.is_zero() {
+                let constant = unbounded_integer(*value);
+                if constant.is_zero() {
                     Ok(Some((Vec::new(), self.refl(ctx.int, ctx.zero))))
                 } else {
-                    let ct = self.math_literal(c.clone())?;
-                    Ok(Some((vec![(Vec::new(), c)], self.refl(ctx.int, ct))))
+                    let ct = self.math_literal(constant.clone())?;
+                    Ok(Some((vec![(Vec::new(), constant)], self.refl(ctx.int, ct))))
                 }
             }
             ScalarTerm::IntegerWiden { operand, .. }
             | ScalarTerm::IntegerExactCast { operand, .. } => {
-                let Some((op, _, None)) = IntegerOperation::from_scalar_term(term) else {
+                let Some((operation, _, None)) = IntegerOperation::from_scalar_term(term) else {
                     return Ok(None);
                 };
                 let Some((poly, op_eq)) =
@@ -1273,7 +1280,7 @@ impl Denotation {
                 };
                 let cast_t = self.fixed_scalar_term(term)?;
                 let inner_t = self.fixed_scalar_term(operand)?;
-                let cast_id = self.law(CoreLaw::CastId(op), &[inner_t])?;
+                let cast_id = self.law(CoreLaw::CastId(operation), &[inner_t])?;
                 let pt = self.eval_poly(&poly, ctx)?;
                 Ok(Some((
                     poly,
@@ -1450,10 +1457,10 @@ impl Denotation {
         let e1 = self.mr_app2(order.int_neg_add, t0, rest_t);
         let e2 = self.int_add_cong(ctx.int, neg_t0, t0_neg, neg_rest, rest_neg_t, e0, e_tail)?;
         let eq = self.transitivity(ctx.int, lhs, mid, rhs, e1, e2);
-        let mut res = Vec::with_capacity(1 + tail_neg.len());
-        res.push((m0.clone(), c0_neg));
-        res.append(&mut tail_neg);
-        Ok((res, eq))
+        let mut result_terms = Vec::with_capacity(1 + tail_neg.len());
+        result_terms.push((m0.clone(), c0_neg));
+        result_terms.append(&mut tail_neg);
+        Ok((result_terms, eq))
     }
 
     fn poly_add(
@@ -1482,10 +1489,10 @@ impl Denotation {
         match pm.cmp(qm) {
             std::cmp::Ordering::Less => {
                 if p.len() == 1 {
-                    let mut res = Vec::with_capacity(1 + q.len());
-                    res.push((pm.clone(), pc.clone()));
-                    res.extend_from_slice(q);
-                    return Ok((res, self.refl(ctx.int, lhs)));
+                    let mut result_terms = Vec::with_capacity(1 + q.len());
+                    result_terms.push((pm.clone(), pc.clone()));
+                    result_terms.extend_from_slice(q);
+                    return Ok((result_terms, self.refl(ctx.int, lhs)));
                 }
                 let p_tail_t = self.eval_poly(&p[1..], ctx)?;
                 let assoc = self.mr_apps(order.int_add_assoc, &[p0_t, p_tail_t, qt]);
@@ -1498,15 +1505,15 @@ impl Denotation {
                     self.int_add_cong(ctx.int, p0_t, p0_t, p_tail_q, tail_sum_t, refl_p0, tail_eq)?;
                 let after = self.binary_terms(BinaryOp::Add, p0_t, tail_sum_t)?;
                 let mut eq = self.transitivity(ctx.int, lhs, mid, after, assoc, cong);
-                let mut res = Vec::with_capacity(1 + tail_sum.len());
-                res.push((pm.clone(), pc.clone()));
+                let mut result_terms = Vec::with_capacity(1 + tail_sum.len());
+                result_terms.push((pm.clone(), pc.clone()));
                 if tail_sum.is_empty() {
                     let drop_z = self.mr_app1(order.int_add_zero_right, p0_t);
                     eq = self.transitivity(ctx.int, lhs, after, p0_t, eq, drop_z);
                 } else {
-                    res.extend(tail_sum);
+                    result_terms.extend(tail_sum);
                 }
-                Ok((res, eq))
+                Ok((result_terms, eq))
             }
             std::cmp::Ordering::Greater => {
                 let comm = self.mr_app2(order.int_add_comm, pt, qt);
@@ -1641,15 +1648,15 @@ impl Denotation {
                 )?;
                 let mut eq =
                     self.transitivity(ctx.int, lhs, grouped_t, head_plus_tail, regroup_eq, e_sub);
-                let mut res = Vec::with_capacity(1 + tail_poly.len());
-                res.push((pm.clone(), p0_q0_sum_c));
+                let mut result_terms = Vec::with_capacity(1 + tail_poly.len());
+                result_terms.push((pm.clone(), p0_q0_sum_c));
                 if tail_poly.is_empty() {
                     let drop_z = self.mr_app1(order.int_add_zero_right, head_t);
                     eq = self.transitivity(ctx.int, lhs, head_plus_tail, head_t, eq, drop_z);
                 } else {
-                    res.extend(tail_poly);
+                    result_terms.extend(tail_poly);
                 }
-                Ok((res, eq))
+                Ok((result_terms, eq))
             }
         }
     }
@@ -1668,10 +1675,10 @@ impl Denotation {
         let v2 = m2[0];
         if v1 <= v2 {
             if m1.len() == 1 {
-                let mut res = Vec::with_capacity(1 + m2.len());
-                res.push(v1);
-                res.extend_from_slice(m2);
-                return Ok((res, self.refl(ctx.int, lhs)));
+                let mut result_terms = Vec::with_capacity(1 + m2.len());
+                result_terms.push(v1);
+                result_terms.extend_from_slice(m2);
+                return Ok((result_terms, self.refl(ctx.int, lhs)));
             }
             let v1_t = self.var_term(v1)?;
             let r1_t = self.eval_monomial(&m1[1..])?;
@@ -1683,10 +1690,13 @@ impl Denotation {
             let rhs = self.binary_terms(BinaryOp::Mul, v1_t, tail_t)?;
             let refl_v1 = self.refl(ctx.int, v1_t);
             let cong = self.int_mul_cong(ctx.int, v1_t, v1_t, r1_t2, tail_t, refl_v1, tail_eq)?;
-            let mut res = Vec::with_capacity(1 + tail.len());
-            res.push(v1);
-            res.extend(tail);
-            Ok((res, self.transitivity(ctx.int, lhs, mid, rhs, assoc, cong)))
+            let mut result_terms = Vec::with_capacity(1 + tail.len());
+            result_terms.push(v1);
+            result_terms.extend(tail);
+            Ok((
+                result_terms,
+                self.transitivity(ctx.int, lhs, mid, rhs, assoc, cong),
+            ))
         } else {
             let comm = self.mr_app2(mul.int_mul_comm, t1, t2);
             let (merged, eq_swapped) = self.monomial_mul(m2, m1, ctx)?;
@@ -1814,9 +1824,9 @@ impl Denotation {
         ctx: &MultipleContext<'_>,
     ) -> Result<(Poly, TermHandle), BoundedDenotationError> {
         let (_, _, mul) = self.ensure_integer_mul_laws()?;
-        let t = self.eval_term(m, c)?;
+        let term_val = self.eval_term(m, c)?;
         if q.is_empty() {
-            return Ok((Vec::new(), self.mr_app1(mul.int_mul_zero_right, t)));
+            return Ok((Vec::new(), self.mr_app1(mul.int_mul_zero_right, term_val)));
         }
         let (qm0, qc0) = &q[0];
         let (pm, pc, e0) = self.term_mul(m, c, qm0, qc0, ctx)?;
@@ -1827,13 +1837,13 @@ impl Denotation {
         let q0_t = self.eval_term(qm0, qc0)?;
         let q_tail_t = self.eval_poly(&q[1..], ctx)?;
         let qt = self.eval_poly(q, ctx)?;
-        let lhs = self.binary_terms(BinaryOp::Mul, t, qt)?;
-        let dist = self.mr_apps(mul.int_mul_distrib_add, &[t, q0_t, q_tail_t]);
+        let lhs = self.binary_terms(BinaryOp::Mul, term_val, qt)?;
+        let dist = self.mr_apps(mul.int_mul_distrib_add, &[term_val, q0_t, q_tail_t]);
         let (tail_prod, e_tail) = self.poly_mul_term(m, c, &q[1..], ctx)?;
         let head_t = self.eval_poly(&head_poly, ctx)?;
         let tail_t = self.eval_poly(&tail_prod, ctx)?;
-        let t_q0 = self.binary_terms(BinaryOp::Mul, t, q0_t)?;
-        let t_qt = self.binary_terms(BinaryOp::Mul, t, q_tail_t)?;
+        let t_q0 = self.binary_terms(BinaryOp::Mul, term_val, q0_t)?;
+        let t_qt = self.binary_terms(BinaryOp::Mul, term_val, q_tail_t)?;
         let mid = self.binary_terms(BinaryOp::Add, t_q0, t_qt)?;
         let mid2 = self.binary_terms(BinaryOp::Add, head_t, tail_t)?;
         let cong = self.int_add_cong(ctx.int, t_q0, head_t, t_qt, tail_t, e0, e_tail)?;
@@ -1930,15 +1940,15 @@ impl Denotation {
         ctx: &MultipleContext<'_>,
     ) -> Result<Option<(TermHandle, TermHandle)>, BoundedDenotationError> {
         let (_, order, mul, div_ops, div_laws) = self.integer_div_laws()?;
-        let d = ctx.divisor_lit;
+        let divisor_term = ctx.divisor_lit;
 
-        if let Some((q, rem)) = c.div_rem(&ctx.divisor_big)
-            && rem.is_zero()
+        if let Some((quotient, remainder)) = c.div_rem(&ctx.divisor_big)
+            && remainder.is_zero()
         {
-            let (_, qd_eq_c) = self.numeral_mul_eq(&q, &ctx.divisor_big)?;
-            let qt = self.math_literal(q)?;
+            let (_, qd_eq_c) = self.numeral_mul_eq(&quotient, &ctx.divisor_big)?;
+            let qt = self.math_literal(quotient)?;
             let ct = self.math_literal(c.clone())?;
-            let qd = self.binary_terms(BinaryOp::Mul, qt, d)?;
+            let qd = self.binary_terms(BinaryOp::Mul, qt, divisor_term)?;
             let c_eq_qd = self.symmetry(ctx.int, qd, ct, qd_eq_c);
             if m.is_empty() {
                 return Ok(Some((qt, c_eq_qd)));
@@ -1947,18 +1957,18 @@ impl Denotation {
             let mt = self.eval_monomial(m)?;
             let qm = self.binary_terms(BinaryOp::Mul, qt, mt)?;
             let s1 = self.binary_terms(BinaryOp::Mul, qd, mt)?;
-            let dm = self.binary_terms(BinaryOp::Mul, d, mt)?;
-            let md = self.binary_terms(BinaryOp::Mul, mt, d)?;
+            let dm = self.binary_terms(BinaryOp::Mul, divisor_term, mt)?;
+            let md = self.binary_terms(BinaryOp::Mul, mt, divisor_term)?;
             let s2 = self.binary_terms(BinaryOp::Mul, qt, dm)?;
             let s3 = self.binary_terms(BinaryOp::Mul, qt, md)?;
-            let rhs = self.binary_terms(BinaryOp::Mul, qm, d)?;
+            let rhs = self.binary_terms(BinaryOp::Mul, qm, divisor_term)?;
             let refl_m = self.refl(ctx.int, mt);
             let refl_q = self.refl(ctx.int, qt);
             let e1 = self.int_mul_cong(ctx.int, ct, qd, mt, mt, c_eq_qd, refl_m)?;
-            let e2 = self.mr_apps(mul.int_mul_assoc, &[qt, d, mt]);
-            let comm3 = self.mr_app2(mul.int_mul_comm, d, mt);
+            let e2 = self.mr_apps(mul.int_mul_assoc, &[qt, divisor_term, mt]);
+            let comm3 = self.mr_app2(mul.int_mul_comm, divisor_term, mt);
             let e3 = self.int_mul_cong(ctx.int, qt, qt, dm, md, refl_q, comm3)?;
-            let a4 = self.mr_apps(mul.int_mul_assoc, &[qt, mt, d]);
+            let a4 = self.mr_apps(mul.int_mul_assoc, &[qt, mt, divisor_term]);
             let e4 = self.symmetry(ctx.int, rhs, s3, a4);
             let e12 = self.transitivity(ctx.int, term_t, s1, s2, e1, e2);
             let e123 = self.transitivity(ctx.int, term_t, s2, s3, e12, e3);
@@ -1968,18 +1978,18 @@ impl Denotation {
             )));
         }
 
-        let Some((idx, (v_key, (rem_ty, rem_ev)))) = m
-            .iter()
-            .enumerate()
-            .find_map(|(i, &k)| known.get_entry(k).map(|kv| (i, kv)))
+        let Some((found_index, (v_key, (rem_ty, rem_ev)))) =
+            m.iter().enumerate().find_map(|(entry_index, &entry_key)| {
+                known.get_entry(entry_key).map(|kv| (entry_index, kv))
+            })
         else {
             return Ok(None);
         };
         let term_t = self.eval_term(m, c)?;
         let vt = self.var_term(v_key)?;
-        let qv = self.mr_app2(div_ops.int_quot, vt, d);
-        let rv = self.mr_app2(div_ops.int_rem, vt, d);
-        let qv_d = self.binary_terms(BinaryOp::Mul, qv, d)?;
+        let qv = self.mr_app2(div_ops.int_quot, vt, divisor_term);
+        let rv = self.mr_app2(div_ops.int_rem, vt, divisor_term);
+        let qv_d = self.binary_terms(BinaryOp::Mul, qv, divisor_term)?;
         let qvd_plus_0 = self.binary_terms(BinaryOp::Add, qv_d, ctx.zero)?;
         let qvd_plus_rv = self.binary_terms(BinaryOp::Add, qv_d, rv)?;
         let eq_v_qvd = {
@@ -1988,7 +1998,7 @@ impl Denotation {
             let refl_qvd = self.refl(ctx.int, qv_d);
             let zero_eq_rv = self.orient_eq_type(rem_ty, ctx.zero, rv, rem_ev)?;
             let e2 = self.int_add_cong(ctx.int, qv_d, qv_d, ctx.zero, rv, refl_qvd, zero_eq_rv)?;
-            let e3 = self.mr_app2(div_laws.int_quot_rem_eq, vt, d);
+            let e3 = self.mr_app2(div_laws.int_quot_rem_eq, vt, divisor_term);
             let e12 = self.transitivity(ctx.int, qv_d, qvd_plus_0, qvd_plus_rv, e1, e2);
             let qvd_eq_v = self.transitivity(ctx.int, qv_d, qvd_plus_rv, vt, e12, e3);
             self.symmetry(ctx.int, qv_d, vt, qvd_eq_v)
@@ -1996,33 +2006,33 @@ impl Denotation {
 
         let ct = self.math_literal(c.clone())?;
         let mt = self.eval_monomial(m)?;
-        let (rest_opt, pull_eq) = self.pull_var_right(m, idx, ctx)?;
+        let (rest_opt, pull_eq) = self.pull_var_right(m, found_index, ctx)?;
         let (m_prefix, mt_eq) = match rest_opt {
             None => (qv, eq_v_qvd),
             Some(rt) => {
                 let s1 = self.binary_terms(BinaryOp::Mul, rt, vt)?;
                 let s2 = self.binary_terms(BinaryOp::Mul, rt, qv_d)?;
                 let pref = self.binary_terms(BinaryOp::Mul, rt, qv)?;
-                let rhs = self.binary_terms(BinaryOp::Mul, pref, d)?;
+                let rhs = self.binary_terms(BinaryOp::Mul, pref, divisor_term)?;
                 let refl_rt = self.refl(ctx.int, rt);
                 let e2 = self.int_mul_cong(ctx.int, rt, rt, vt, qv_d, refl_rt, eq_v_qvd)?;
-                let a3 = self.mr_apps(mul.int_mul_assoc, &[rt, qv, d]);
+                let a3 = self.mr_apps(mul.int_mul_assoc, &[rt, qv, divisor_term]);
                 let e3 = self.symmetry(ctx.int, rhs, s2, a3);
                 let e12 = self.transitivity(ctx.int, mt, s1, s2, pull_eq, e2);
                 let eq = self.transitivity(ctx.int, mt, s2, rhs, e12, e3);
                 (pref, eq)
             }
         };
-        let pref_d = self.binary_terms(BinaryOp::Mul, m_prefix, d)?;
+        let pref_d = self.binary_terms(BinaryOp::Mul, m_prefix, divisor_term)?;
         let s1 = self.binary_terms(BinaryOp::Mul, ct, pref_d)?;
-        let k = self.binary_terms(BinaryOp::Mul, ct, m_prefix)?;
-        let rhs = self.binary_terms(BinaryOp::Mul, k, d)?;
+        let entry_key = self.binary_terms(BinaryOp::Mul, ct, m_prefix)?;
+        let rhs = self.binary_terms(BinaryOp::Mul, entry_key, divisor_term)?;
         let refl_ct = self.refl(ctx.int, ct);
         let e1 = self.int_mul_cong(ctx.int, ct, ct, mt, pref_d, refl_ct, mt_eq)?;
-        let a2 = self.mr_apps(mul.int_mul_assoc, &[ct, m_prefix, d]);
+        let a2 = self.mr_apps(mul.int_mul_assoc, &[ct, m_prefix, divisor_term]);
         let e2 = self.symmetry(ctx.int, rhs, s1, a2);
         Ok(Some((
-            k,
+            entry_key,
             self.transitivity(ctx.int, term_t, s1, rhs, e1, e2),
         )))
     }
@@ -2034,10 +2044,10 @@ impl Denotation {
         ctx: &MultipleContext<'_>,
     ) -> Result<Option<(TermHandle, TermHandle)>, BoundedDenotationError> {
         let (_, _, mul) = self.ensure_integer_mul_laws()?;
-        let d = ctx.divisor_lit;
+        let divisor_term = ctx.divisor_lit;
         if poly.is_empty() {
-            let zd = self.binary_terms(BinaryOp::Mul, ctx.zero, d)?;
-            let mz = self.mr_app1(mul.int_mul_zero_left, d);
+            let zd = self.binary_terms(BinaryOp::Mul, ctx.zero, divisor_term)?;
+            let mz = self.mr_app1(mul.int_mul_zero_left, divisor_term);
             let eq = self.symmetry(ctx.int, zd, ctx.zero, mz);
             return Ok(Some((ctx.zero, eq)));
         }
@@ -2053,14 +2063,14 @@ impl Denotation {
         };
         let t0 = self.eval_term(m0, c0)?;
         let rest_t = self.eval_poly(&poly[1..], ctx)?;
-        let k0_d = self.binary_terms(BinaryOp::Mul, k0, d)?;
-        let kt_d = self.binary_terms(BinaryOp::Mul, k_tail, d)?;
+        let k0_d = self.binary_terms(BinaryOp::Mul, k0, divisor_term)?;
+        let kt_d = self.binary_terms(BinaryOp::Mul, k_tail, divisor_term)?;
         let k_sum = self.binary_terms(BinaryOp::Add, k0, k_tail)?;
         let lhs = self.binary_terms(BinaryOp::Add, t0, rest_t)?;
         let mid = self.binary_terms(BinaryOp::Add, k0_d, kt_d)?;
-        let rhs = self.binary_terms(BinaryOp::Mul, k_sum, d)?;
+        let rhs = self.binary_terms(BinaryOp::Mul, k_sum, divisor_term)?;
         let e1 = self.int_add_cong(ctx.int, t0, k0_d, rest_t, kt_d, e0, e_tail)?;
-        let dist = self.mr_apps(mul.int_mul_distrib_add_right, &[k0, k_tail, d]);
+        let dist = self.mr_apps(mul.int_mul_distrib_add_right, &[k0, k_tail, divisor_term]);
         let e2 = self.symmetry(ctx.int, rhs, mid, dist);
         Ok(Some((
             k_sum,
@@ -2193,7 +2203,7 @@ impl Denotation {
             }
         }
 
-        let ctx = MultipleContext {
+        let context = MultipleContext {
             defs: &[],
             math_eqs: &[],
             divisor_big,
@@ -2206,14 +2216,14 @@ impl Denotation {
         };
         let mut active = vec![false; premises.len()];
         let Some((poly, eq_poly)) =
-            self.expand_math_poly_from_premises(dividend, premises, &mut active, &ctx)?
+            self.expand_math_poly_from_premises(dividend, premises, &mut active, &context)?
         else {
             return Err(BoundedDenotationError::Unsupported(
                 "math remainder zero polynomial expansion",
             ));
         };
         let Some((factor_k, poly_eq_kd)) =
-            self.factor_poly_multiple(&poly, &known_divisible, &ctx)?
+            self.factor_poly_multiple(&poly, &known_divisible, &context)?
         else {
             return Err(BoundedDenotationError::Unsupported(
                 "math remainder zero factorization",
@@ -2221,7 +2231,7 @@ impl Denotation {
         };
         let dividend_term = self.math_term(dividend)?;
         let divisor_term = self.math_term(divisor)?;
-        let eval_poly_t = self.eval_poly(&poly, &ctx)?;
+        let eval_poly_t = self.eval_poly(&poly, &context)?;
         let kd = self.binary_terms(BinaryOp::Mul, factor_k, divisor_lit)?;
         let divd_eq_kd =
             self.transitivity(int, dividend_term, eval_poly_t, kd, eq_poly, poly_eq_kd);
@@ -2379,12 +2389,12 @@ impl Denotation {
         let (core, _, _) = self.ensure_integer_mul_laws()?;
         match term {
             IntegerMathTerm::IntegerLiteral(literal) => {
-                let c = crate::integer_rules::closed_integer::big_integer_literal(*literal);
-                if c.is_zero() {
+                let constant = crate::integer_rules::closed_integer::big_integer_literal(*literal);
+                if constant.is_zero() {
                     Ok(Some((Vec::new(), self.refl(ctx.int, ctx.zero))))
                 } else {
-                    let ct = self.math_literal(c.clone())?;
-                    Ok(Some((vec![(Vec::new(), c)], self.refl(ctx.int, ct))))
+                    let ct = self.math_literal(constant.clone())?;
+                    Ok(Some((vec![(Vec::new(), constant)], self.refl(ctx.int, ct))))
                 }
             }
             IntegerMathTerm::MathValue { source_type, value } => {
@@ -2477,28 +2487,28 @@ impl Denotation {
                 scalar_type: ScalarType::Integer(ty),
             } => self.expand_var_poly_from_premises(*ty, *id, premises, active, ctx),
             ScalarTerm::Integer { value, .. } => {
-                let c = unbounded_integer(*value);
-                if c.is_zero() {
+                let constant = unbounded_integer(*value);
+                if constant.is_zero() {
                     Ok(Some((Vec::new(), self.refl(ctx.int, ctx.zero))))
                 } else {
-                    let ct = self.math_literal(c.clone())?;
-                    Ok(Some((vec![(Vec::new(), c)], self.refl(ctx.int, ct))))
+                    let ct = self.math_literal(constant.clone())?;
+                    Ok(Some((vec![(Vec::new(), constant)], self.refl(ctx.int, ct))))
                 }
             }
             ScalarTerm::WideInteger { .. } => {
-                let Some((_, c)) = term.integer_big() else {
+                let Some((_, constant)) = term.integer_big() else {
                     return Ok(None);
                 };
-                if c.is_zero() {
+                if constant.is_zero() {
                     Ok(Some((Vec::new(), self.refl(ctx.int, ctx.zero))))
                 } else {
-                    let ct = self.math_literal(c.clone())?;
-                    Ok(Some((vec![(Vec::new(), c)], self.refl(ctx.int, ct))))
+                    let ct = self.math_literal(constant.clone())?;
+                    Ok(Some((vec![(Vec::new(), constant)], self.refl(ctx.int, ct))))
                 }
             }
             ScalarTerm::IntegerWiden { operand, .. }
             | ScalarTerm::IntegerExactCast { operand, .. } => {
-                let Some((op, _, None)) = IntegerOperation::from_scalar_term(term) else {
+                let Some((operation, _, None)) = IntegerOperation::from_scalar_term(term) else {
                     return Ok(None);
                 };
                 let Some((poly, op_eq)) =
@@ -2508,7 +2518,7 @@ impl Denotation {
                 };
                 let cast_t = self.fixed_scalar_term(term)?;
                 let inner_t = self.fixed_scalar_term(operand)?;
-                let cast_id = self.law(CoreLaw::CastId(op), &[inner_t])?;
+                let cast_id = self.law(CoreLaw::CastId(operation), &[inner_t])?;
                 let pt = self.eval_poly(&poly, ctx)?;
                 Ok(Some((
                     poly,
@@ -2700,11 +2710,13 @@ mod tests {
         let x_id = ValueId::new(1).unwrap();
         let y_id = ValueId::new(2).unwrap();
         let p_id = ValueId::new(3).unwrap();
-        let x = ScalarTerm::value(x_id, ScalarType::Integer(u32_ty));
-        let y = ScalarTerm::value(y_id, ScalarType::Integer(u32_ty));
-        let p = ScalarTerm::value(p_id, ScalarType::Integer(u32_ty));
-        let lit = |v: u128| ScalarTerm::integer(u32_ty, IntegerValue::Unsigned(v)).unwrap();
-        let ctx = PropositionContext::from_value_types([
+        let first_term = ScalarTerm::value(x_id, ScalarType::Integer(u32_ty));
+        let second_term = ScalarTerm::value(y_id, ScalarType::Integer(u32_ty));
+        let prod_term = ScalarTerm::value(p_id, ScalarType::Integer(u32_ty));
+        let lit = |raw_value: u128| {
+            ScalarTerm::integer(u32_ty, IntegerValue::Unsigned(raw_value)).unwrap()
+        };
+        let context = PropositionContext::from_value_types([
             (x_id, ScalarType::Integer(u32_ty)),
             (y_id, ScalarType::Integer(u32_ty)),
             (p_id, ScalarType::Integer(u32_ty)),
@@ -2713,12 +2725,15 @@ mod tests {
 
         // 1. Disjunctive factor divisibility: p = x * y, (x % 8 == 0 \/ y % 8 == 0) |- p % 8 <= 0.
         let prod_def = Proposition::Equal(
-            p.clone(),
-            ScalarTerm::exact_integer_multiply(u32_ty, x.clone(), y.clone()).unwrap(),
+            prod_term.clone(),
+            ScalarTerm::exact_integer_multiply(u32_ty, first_term.clone(), second_term.clone())
+                .unwrap(),
         );
-        let rem_x = ScalarTerm::exact_integer_remainder(u32_ty, x.clone(), lit(8)).unwrap();
-        let rem_y = ScalarTerm::exact_integer_remainder(u32_ty, y.clone(), lit(8)).unwrap();
-        let rem_p = ScalarTerm::exact_integer_remainder(u32_ty, p.clone(), lit(8)).unwrap();
+        let rem_x =
+            ScalarTerm::exact_integer_remainder(u32_ty, first_term.clone(), lit(8)).unwrap();
+        let rem_y =
+            ScalarTerm::exact_integer_remainder(u32_ty, second_term.clone(), lit(8)).unwrap();
+        let rem_p = ScalarTerm::exact_integer_remainder(u32_ty, prod_term.clone(), lit(8)).unwrap();
         let disj = Proposition::Disjunction(vec![
             Proposition::Equal(rem_x, lit(0)),
             Proposition::Equal(rem_y, lit(0)),
@@ -2739,8 +2754,8 @@ mod tests {
                 }),
             },
         };
-        let d = verify_bounded_proof_evidence(
-            &ctx,
+        let decision = verify_bounded_proof_evidence(
+            &context,
             &goal,
             std::slice::from_ref(&disj),
             std::slice::from_ref(&prod_def),
@@ -2749,26 +2764,27 @@ mod tests {
         )
         .expect("disjunctive multiple remainder derives and verifies cleanly");
         assert!(
-            d.rules
+            decision
+                .rules
                 .contains(&AcceptedProofRule::IntegerMultipleRemainder)
         );
         assert_eq!(
-            proof_evidence_assumption_closure(&d.arena, &d.proof_evidence).len(),
+            proof_evidence_assumption_closure(&decision.arena, &decision.proof_evidence).len(),
             3,
             "only x, y, and p appear as signature assumptions"
         );
 
         // 2. Negative twin: non-multiple `p = x * 2 + 1` modulo 2 must reject.
         let odd_def = Proposition::Equal(
-            p.clone(),
+            prod_term.clone(),
             ScalarTerm::exact_integer_add(
                 u32_ty,
-                ScalarTerm::exact_integer_multiply(u32_ty, x, lit(2)).unwrap(),
+                ScalarTerm::exact_integer_multiply(u32_ty, first_term, lit(2)).unwrap(),
                 lit(1),
             )
             .unwrap(),
         );
-        let rem_p_2 = ScalarTerm::exact_integer_remainder(u32_ty, p, lit(2)).unwrap();
+        let rem_p_2 = ScalarTerm::exact_integer_remainder(u32_ty, prod_term, lit(2)).unwrap();
         let bad_goal = Proposition::LessOrEqual(rem_p_2.clone(), lit(0));
         let bad_proof = ProofNode {
             conclusion: bad_goal.clone(),
@@ -2787,7 +2803,7 @@ mod tests {
         };
         assert!(
             verify_bounded_proof_evidence(
-                &ctx,
+                &context,
                 &bad_goal,
                 &[],
                 std::slice::from_ref(&odd_def),
@@ -2837,7 +2853,7 @@ mod tests {
         let offset_id = ValueId::new(3).unwrap();
         let slot_id = ValueId::new(4).unwrap();
 
-        let ctx = PropositionContext::from_value_types([
+        let context = PropositionContext::from_value_types([
             (base_id, ScalarType::Integer(addr_ty)),
             (idx_id, ScalarType::Integer(u64_ty)),
             (offset_id, ScalarType::Integer(u64_ty)),
@@ -2857,12 +2873,12 @@ mod tests {
             source_type: addr_ty,
             value: slot_id,
         };
-        let m_lit = |v: u128| IntegerMathTerm::literal(IntegerValue::Unsigned(v));
-        let math_eq = |a: IntegerMathTerm, b: IntegerMathTerm| {
-            if a <= b {
-                Proposition::IntegerMathEqual(a, b)
+        let m_lit = |raw_value: u128| IntegerMathTerm::literal(IntegerValue::Unsigned(raw_value));
+        let math_eq = |left_term: IntegerMathTerm, right_term: IntegerMathTerm| {
+            if left_term <= right_term {
+                Proposition::IntegerMathEqual(left_term, right_term)
             } else {
-                Proposition::IntegerMathEqual(b, a)
+                Proposition::IntegerMathEqual(right_term, left_term)
             }
         };
 
@@ -2913,7 +2929,7 @@ mod tests {
             rule: ProofRule::IntegerMathRemainderZero(premise_nodes.clone()),
         };
         let d8 = verify_bounded_proof_evidence(
-            &ctx,
+            &context,
             &goal_8,
             &assumptions,
             &[],
@@ -2936,7 +2952,7 @@ mod tests {
             rule: ProofRule::IntegerMathRemainderZero(premise_nodes),
         };
         let d4 = verify_bounded_proof_evidence(
-            &ctx,
+            &context,
             &goal_4,
             &assumptions,
             &[],
@@ -2966,7 +2982,7 @@ mod tests {
         };
         assert!(
             verify_bounded_proof_evidence(
-                &ctx,
+                &context,
                 &bad_goal,
                 &assumptions,
                 &[],

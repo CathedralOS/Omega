@@ -47,13 +47,18 @@ impl Default for LocSet {
 impl PartialEq for LocSet {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Small(a), Self::Small(b)) => a == b,
-            (Self::Small(a), Self::Large(b)) | (Self::Large(b), Self::Small(a)) => {
-                b.first().copied().unwrap_or(0) == *a && b.iter().skip(1).all(|&w| w == 0)
+            (Self::Small(left_bits), Self::Small(right_bits)) => left_bits == right_bits,
+            (Self::Small(small_bits), Self::Large(large_words))
+            | (Self::Large(large_words), Self::Small(small_bits)) => {
+                large_words.first().copied().unwrap_or(0) == *small_bits
+                    && large_words.iter().skip(1).all(|&word| word == 0)
             }
-            (Self::Large(a), Self::Large(b)) => {
-                let n = a.len().max(b.len());
-                (0..n).all(|i| a.get(i).copied().unwrap_or(0) == b.get(i).copied().unwrap_or(0))
+            (Self::Large(left_words), Self::Large(right_words)) => {
+                let word_count = left_words.len().max(right_words.len());
+                (0..word_count).all(|word_index| {
+                    left_words.get(word_index).copied().unwrap_or(0)
+                        == right_words.get(word_index).copied().unwrap_or(0)
+                })
             }
         }
     }
@@ -68,7 +73,7 @@ impl LocSet {
     pub(crate) fn is_empty(&self) -> bool {
         match self {
             Self::Small(bits) => *bits == 0,
-            Self::Large(words) => words.iter().all(|&w| w == 0),
+            Self::Large(words) => words.iter().all(|&word| word == 0),
         }
     }
 
@@ -80,7 +85,7 @@ impl LocSet {
             Self::Small(bits) => word_index == 0 && (*bits & location_bit) != 0,
             Self::Large(words) => words
                 .get(word_index)
-                .is_some_and(|&w| (w & location_bit) != 0),
+                .is_some_and(|&word| (word & location_bit) != 0),
         }
     }
 
@@ -115,47 +120,50 @@ impl LocSet {
     #[inline]
     fn union_with(&mut self, other: &Self) -> bool {
         match (self, other) {
-            (Self::Small(dst), Self::Small(src)) => {
-                let prev = *dst;
-                *dst |= *src;
-                *dst != prev
+            (Self::Small(destination_bits), Self::Small(source_bits)) => {
+                let previous_bits = *destination_bits;
+                *destination_bits |= *source_bits;
+                *destination_bits != previous_bits
             }
-            (Self::Large(dst), Self::Small(src)) => {
-                if *src == 0 {
+            (Self::Large(destination_words), Self::Small(source_bits)) => {
+                if *source_bits == 0 {
                     return false;
                 }
-                if dst.is_empty() {
-                    dst.push(*src);
+                if destination_words.is_empty() {
+                    destination_words.push(*source_bits);
                     return true;
                 }
-                let prev = dst[0];
-                dst[0] |= *src;
-                dst[0] != prev
+                let previous_bits = destination_words[0];
+                destination_words[0] |= *source_bits;
+                destination_words[0] != previous_bits
             }
-            (this @ Self::Small(_), Self::Large(src)) => {
-                let Self::Small(prev0) = *this else {
+            (this @ Self::Small(_), Self::Large(source_words)) => {
+                let Self::Small(previous_first) = *this else {
                     unreachable!();
                 };
-                if src.iter().skip(1).all(|&w| w == 0) {
-                    let s0 = src.first().copied().unwrap_or(0);
-                    *this = Self::Small(prev0 | s0);
-                    return (prev0 | s0) != prev0;
+                if source_words.iter().skip(1).all(|&word| word == 0) {
+                    let source_first = source_words.first().copied().unwrap_or(0);
+                    *this = Self::Small(previous_first | source_first);
+                    return (previous_first | source_first) != previous_first;
                 }
-                let mut words = src.clone();
-                words[0] |= prev0;
-                let changed = words[0] != prev0 || words.iter().skip(1).any(|&w| w != 0);
+                let mut words = source_words.clone();
+                words[0] |= previous_first;
+                let changed =
+                    words[0] != previous_first || words.iter().skip(1).any(|&word| word != 0);
                 *this = Self::Large(words);
                 changed
             }
-            (Self::Large(dst), Self::Large(src)) => {
-                if src.len() > dst.len() {
-                    dst.resize(src.len(), 0);
+            (Self::Large(destination_words), Self::Large(source_words)) => {
+                if source_words.len() > destination_words.len() {
+                    destination_words.resize(source_words.len(), 0);
                 }
                 let mut changed = false;
-                for (d, &s) in dst.iter_mut().zip(src.iter()) {
-                    let prev = *d;
-                    *d |= s;
-                    if *d != prev {
+                for (destination_word, &source_word) in
+                    destination_words.iter_mut().zip(source_words.iter())
+                {
+                    let previous_word = *destination_word;
+                    *destination_word |= source_word;
+                    if *destination_word != previous_word {
                         changed = true;
                     }
                 }
@@ -167,42 +175,46 @@ impl LocSet {
     #[inline]
     fn intersect_with(&mut self, other: &Self) {
         match (self, other) {
-            (Self::Small(dst), Self::Small(src)) => *dst &= *src,
-            (Self::Small(dst), Self::Large(src)) => *dst &= src.first().copied().unwrap_or(0),
-            (Self::Large(dst), Self::Small(src)) => {
-                if let Some(first) = dst.first_mut() {
-                    *first &= *src;
+            (Self::Small(destination_bits), Self::Small(source_bits)) => {
+                *destination_bits &= *source_bits
+            }
+            (Self::Small(destination_bits), Self::Large(source_words)) => {
+                *destination_bits &= source_words.first().copied().unwrap_or(0)
+            }
+            (Self::Large(destination_words), Self::Small(source_bits)) => {
+                if let Some(first) = destination_words.first_mut() {
+                    *first &= *source_bits;
                 }
-                for w in dst.iter_mut().skip(1) {
-                    *w = 0;
+                for word in destination_words.iter_mut().skip(1) {
+                    *word = 0;
                 }
             }
-            (Self::Large(dst), Self::Large(src)) => {
-                for (i, d) in dst.iter_mut().enumerate() {
-                    *d &= src.get(i).copied().unwrap_or(0);
+            (Self::Large(destination_words), Self::Large(source_words)) => {
+                for (word_index, destination_word) in destination_words.iter_mut().enumerate() {
+                    *destination_word &= source_words.get(word_index).copied().unwrap_or(0);
                 }
             }
         }
     }
 
     #[inline]
-    pub(crate) fn for_each_bit(&self, mut f: impl FnMut(u32)) {
+    pub(crate) fn for_each_bit(&self, mut visit: impl FnMut(u32)) {
         match self {
             Self::Small(bits) => {
                 let mut bits = *bits;
                 while bits != 0 {
-                    let tz = bits.trailing_zeros();
-                    f(tz);
+                    let trailing_zero_count = bits.trailing_zeros();
+                    visit(trailing_zero_count);
                     bits &= bits - 1;
                 }
             }
             Self::Large(words) => {
-                for (word_idx, &word) in words.iter().enumerate() {
+                for (word_index, &word) in words.iter().enumerate() {
                     let mut bits = word;
-                    let base = (word_idx as u32) * 64;
+                    let base = (word_index as u32) * 64;
                     while bits != 0 {
-                        let tz = bits.trailing_zeros();
-                        f(base + tz);
+                        let trailing_zero_count = bits.trailing_zeros();
+                        visit(base + trailing_zero_count);
                         bits &= bits - 1;
                     }
                 }
@@ -214,31 +226,31 @@ impl LocSet {
     fn filter_bits(&self, mut keep: impl FnMut(u32) -> bool) -> Self {
         match self {
             Self::Small(bits) => {
-                let mut rem = *bits;
+                let mut remaining = *bits;
                 let mut out = 0u64;
-                while rem != 0 {
-                    let tz = rem.trailing_zeros();
-                    if keep(tz) {
-                        out |= 1u64 << tz;
+                while remaining != 0 {
+                    let trailing_zero_count = remaining.trailing_zeros();
+                    if keep(trailing_zero_count) {
+                        out |= 1u64 << trailing_zero_count;
                     }
-                    rem &= rem - 1;
+                    remaining &= remaining - 1;
                 }
                 Self::Small(out)
             }
             Self::Large(words) => {
                 let mut out = vec![0u64; words.len()];
-                for (word_idx, &word) in words.iter().enumerate() {
-                    let mut rem = word;
-                    let base = (word_idx as u32) * 64;
-                    let mut dst = 0u64;
-                    while rem != 0 {
-                        let tz = rem.trailing_zeros();
-                        if keep(base + tz) {
-                            dst |= 1u64 << tz;
+                for (word_index, &word) in words.iter().enumerate() {
+                    let mut remaining = word;
+                    let base = (word_index as u32) * 64;
+                    let mut filtered_word = 0u64;
+                    while remaining != 0 {
+                        let trailing_zero_count = remaining.trailing_zeros();
+                        if keep(base + trailing_zero_count) {
+                            filtered_word |= 1u64 << trailing_zero_count;
                         }
-                        rem &= rem - 1;
+                        remaining &= remaining - 1;
                     }
-                    out[word_idx] = dst;
+                    out[word_index] = filtered_word;
                 }
                 Self::Large(out)
             }
@@ -283,23 +295,23 @@ impl CompactLocations {
         self.locs
             .iter()
             .position(|existing| existing == loc)
-            .map(|idx| idx as u32)
+            .map(|location_index| location_index as u32)
     }
 
     #[inline]
     pub(crate) fn set_at_pos(&self, pos_idx: u32) -> Option<&LocSet> {
         self.by_pos
-            .binary_search_by_key(&pos_idx, |&(p, _)| p)
+            .binary_search_by_key(&pos_idx, |&(entry_position_index, _)| entry_position_index)
             .ok()
-            .map(|idx| &self.by_pos[idx].1)
+            .map(|entry_index| &self.by_pos[entry_index].1)
     }
 
     #[inline]
-    pub(crate) fn set_at_overflow(&self, pos: DescriptorPosition) -> Option<&LocSet> {
+    pub(crate) fn set_at_overflow(&self, position: DescriptorPosition) -> Option<&LocSet> {
         self.overflow
-            .binary_search_by_key(&pos, |&(p, _)| p)
+            .binary_search_by_key(&position, |&(entry_position, _)| entry_position)
             .ok()
-            .map(|idx| &self.overflow[idx].1)
+            .map(|entry_index| &self.overflow[entry_index].1)
     }
 
     #[cfg(test)]
@@ -341,11 +353,11 @@ fn overflow_entry_mut(
     overflow: &mut OverflowLocations,
     position: DescriptorPosition,
 ) -> &mut LocSet {
-    match overflow.binary_search_by_key(&position, |&(pos, _)| pos) {
-        Ok(idx) => &mut overflow[idx].1,
-        Err(idx) => {
-            overflow.insert(idx, (position, LocSet::EMPTY));
-            &mut overflow[idx].1
+    match overflow.binary_search_by_key(&position, |&(entry_position, _)| entry_position) {
+        Ok(entry_index) => &mut overflow[entry_index].1,
+        Err(entry_index) => {
+            overflow.insert(entry_index, (position, LocSet::EMPTY));
+            &mut overflow[entry_index].1
         }
     }
 }
@@ -684,9 +696,11 @@ fn transport_authority_mask(
         let mut any_source = false;
         let mut ok = true;
         index.step_for_each_auth_to(pos_idx, &candidate, |source, destination| {
-            if let Some(src) = candidate.transported(destination, source) {
+            if let Some(reverse_source) = candidate.transported(destination, source) {
                 any_source = true;
-                let present = loc_table.lookup(&src).is_some_and(|id| before.contains(id));
+                let present = loc_table
+                    .lookup(&reverse_source)
+                    .is_some_and(|id| before.contains(id));
                 if !present {
                     ok = false;
                     return false;
@@ -716,16 +730,16 @@ fn snapshot_compact_loc_sets(
     if by_pos.len() > 1 && !by_pos.is_sorted_by_key(|&(pos_idx, _)| pos_idx) {
         by_pos.sort_unstable_by_key(|&(pos_idx, _)| pos_idx);
     }
-    let mut ov = Vec::with_capacity(overflow.len());
+    let mut overflow_entries = Vec::with_capacity(overflow.len());
     for (pos, set) in overflow {
         if !set.is_empty() {
-            ov.push((*pos, set.clone()));
+            overflow_entries.push((*pos, set.clone()));
         }
     }
     CompactLocations {
         locs: scratch.loc_table.locs.clone(),
         by_pos,
-        overflow: ov,
+        overflow: overflow_entries,
     }
 }
 
@@ -768,7 +782,7 @@ pub(super) fn transported_locations_compact_with_predecessors(
     TRANSPORT_SCRATCH
         .try_with(|cell| match cell.try_borrow_mut() {
             Ok(mut scratch) => {
-                let res = transported_locations_compact_with_scratch(
+                let result = transported_locations_compact_with_scratch(
                     &mut scratch,
                     index,
                     cutoff,
@@ -780,7 +794,7 @@ pub(super) fn transported_locations_compact_with_predecessors(
                     include_surviving,
                 );
                 scratch.release_oversized();
-                Some(res)
+                Some(result)
             }
             Err(_) => None,
         })
@@ -945,16 +959,16 @@ fn run_forward_may_pass(
     let mut overflow = OverflowLocations::new();
     let birth_idx = index.position_index(birth);
     if start == DescriptorStart::AtEntry {
-        if let Some(bi) = birth_idx {
-            scratch.established_mut(bi).insert(desc_id);
+        if let Some(birth_index) = birth_idx {
+            scratch.established_mut(birth_index).insert(desc_id);
         } else {
             overflow_entry_mut(&mut overflow, birth).insert(desc_id);
         }
     }
 
-    if let Some(bi) = birth_idx {
-        scratch.in_worklist[bi as usize] = true;
-        scratch.worklist.push_back(bi);
+    if let Some(birth_index) = birth_idx {
+        scratch.in_worklist[birth_index as usize] = true;
+        scratch.worklist.push_back(birth_index);
     }
     let mut needs_must_pass = false;
 
@@ -1387,9 +1401,9 @@ pub(super) fn transport_authority<'locations>(
         let mut any_source = false;
         let mut all_present = true;
         for (source, destination) in derivations.clone() {
-            if let Some(src) = candidate.transported(destination, source) {
+            if let Some(reverse_source) = candidate.transported(destination, source) {
                 any_source = true;
-                if !before.contains(&src) {
+                if !before.contains(&reverse_source) {
                     all_present = false;
                     break;
                 }
@@ -1463,9 +1477,9 @@ pub(super) fn transport_authority_slice<'locations>(
         let mut any_source = false;
         let mut all_present = true;
         for (source, destination) in derivations.clone() {
-            if let Some(src) = candidate.transported(destination, source) {
+            if let Some(reverse_source) = candidate.transported(destination, source) {
                 any_source = true;
-                if before.binary_search(&src).is_err() {
+                if before.binary_search(&reverse_source).is_err() {
                     all_present = false;
                     break;
                 }

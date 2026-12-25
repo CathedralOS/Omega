@@ -93,14 +93,14 @@ impl AsRef<[u8]> for Hash {
 }
 
 impl fmt::Display for Hash {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.to_hex().as_str())
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.to_hex().as_str())
     }
 }
 
 impl fmt::Debug for Hash {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Hash(\"{}\")", self.to_hex().as_str())
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "Hash(\"{}\")", self.to_hex().as_str())
     }
 }
 
@@ -135,14 +135,14 @@ impl AsRef<str> for HexDigest {
 }
 
 impl fmt::Display for HexDigest {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(self.as_str())
     }
 }
 
 impl fmt::Debug for HexDigest {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Debug::fmt(self.as_str(), f)
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self.as_str(), formatter)
     }
 }
 
@@ -228,8 +228,9 @@ impl Default for Hasher {
 }
 
 impl fmt::Debug for Hasher {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("Hasher")
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Hasher")
             .field("chunk_counter", &self.chunk_state.chunk_counter)
             .field("cv_stack_len", &self.cv_stack_len)
             .finish()
@@ -238,9 +239,9 @@ impl fmt::Debug for Hasher {
 
 impl std::io::Write for Hasher {
     #[inline]
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.update(buf);
-        Ok(buf.len())
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.update(bytes);
+        Ok(bytes.len())
     }
 
     #[inline]
@@ -569,21 +570,33 @@ fn le_bytes_from_words_8(words: &[u32; 8]) -> [u8; 32] {
 }
 
 #[inline(always)]
-fn g(state: &mut [u32; 16], a: usize, b: usize, c: usize, d: usize, mx: u32, my: u32) {
-    state[a] = state[a].wrapping_add(state[b]).wrapping_add(mx);
-    state[d] = (state[d] ^ state[a]).rotate_right(16);
-    state[c] = state[c].wrapping_add(state[d]);
-    state[b] = (state[b] ^ state[c]).rotate_right(12);
-    state[a] = state[a].wrapping_add(state[b]).wrapping_add(my);
-    state[d] = (state[d] ^ state[a]).rotate_right(8);
-    state[c] = state[c].wrapping_add(state[d]);
-    state[b] = (state[b] ^ state[c]).rotate_right(7);
+fn mix_quarter_round(
+    state: &mut [u32; 16],
+    index_a: usize,
+    index_b: usize,
+    index_c: usize,
+    index_d: usize,
+    first_word: u32,
+    second_word: u32,
+) {
+    state[index_a] = state[index_a]
+        .wrapping_add(state[index_b])
+        .wrapping_add(first_word);
+    state[index_d] = (state[index_d] ^ state[index_a]).rotate_right(16);
+    state[index_c] = state[index_c].wrapping_add(state[index_d]);
+    state[index_b] = (state[index_b] ^ state[index_c]).rotate_right(12);
+    state[index_a] = state[index_a]
+        .wrapping_add(state[index_b])
+        .wrapping_add(second_word);
+    state[index_d] = (state[index_d] ^ state[index_a]).rotate_right(8);
+    state[index_c] = state[index_c].wrapping_add(state[index_d]);
+    state[index_b] = (state[index_b] ^ state[index_c]).rotate_right(7);
 }
 
 #[inline(always)]
 fn round(state: &mut [u32; 16], message_words: &[u32; 16], round_index: usize) {
     let word_schedule = &MSG_SCHEDULE[round_index];
-    g(
+    mix_quarter_round(
         state,
         0,
         4,
@@ -592,7 +605,7 @@ fn round(state: &mut [u32; 16], message_words: &[u32; 16], round_index: usize) {
         message_words[word_schedule[0]],
         message_words[word_schedule[1]],
     );
-    g(
+    mix_quarter_round(
         state,
         1,
         5,
@@ -601,7 +614,7 @@ fn round(state: &mut [u32; 16], message_words: &[u32; 16], round_index: usize) {
         message_words[word_schedule[2]],
         message_words[word_schedule[3]],
     );
-    g(
+    mix_quarter_round(
         state,
         2,
         6,
@@ -610,7 +623,7 @@ fn round(state: &mut [u32; 16], message_words: &[u32; 16], round_index: usize) {
         message_words[word_schedule[4]],
         message_words[word_schedule[5]],
     );
-    g(
+    mix_quarter_round(
         state,
         3,
         7,
@@ -619,7 +632,7 @@ fn round(state: &mut [u32; 16], message_words: &[u32; 16], round_index: usize) {
         message_words[word_schedule[6]],
         message_words[word_schedule[7]],
     );
-    g(
+    mix_quarter_round(
         state,
         0,
         5,
@@ -628,7 +641,7 @@ fn round(state: &mut [u32; 16], message_words: &[u32; 16], round_index: usize) {
         message_words[word_schedule[8]],
         message_words[word_schedule[9]],
     );
-    g(
+    mix_quarter_round(
         state,
         1,
         6,
@@ -637,7 +650,7 @@ fn round(state: &mut [u32; 16], message_words: &[u32; 16], round_index: usize) {
         message_words[word_schedule[10]],
         message_words[word_schedule[11]],
     );
-    g(
+    mix_quarter_round(
         state,
         2,
         7,
@@ -646,7 +659,7 @@ fn round(state: &mut [u32; 16], message_words: &[u32; 16], round_index: usize) {
         message_words[word_schedule[12]],
         message_words[word_schedule[13]],
     );
-    g(
+    mix_quarter_round(
         state,
         3,
         4,
@@ -725,23 +738,33 @@ fn hash_full_chunk_scalar(chunk: &[u8; CHUNK_LEN], chunk_counter: u64) -> [u32; 
 /// under `opt-level = 3` while keeping `#![forbid(unsafe_code)]`).
 #[inline(always)]
 fn g_lanes<const LANES: usize>(
-    v: &mut [[u32; LANES]; 16],
-    a: usize,
-    b: usize,
-    c: usize,
-    d: usize,
-    mx: [u32; LANES],
-    my: [u32; LANES],
+    state_lanes: &mut [[u32; LANES]; 16],
+    index_a: usize,
+    index_b: usize,
+    index_c: usize,
+    index_d: usize,
+    first_word: [u32; LANES],
+    second_word: [u32; LANES],
 ) {
     for lane in 0..LANES {
-        v[a][lane] = v[a][lane].wrapping_add(v[b][lane]).wrapping_add(mx[lane]);
-        v[d][lane] = (v[d][lane] ^ v[a][lane]).rotate_right(16);
-        v[c][lane] = v[c][lane].wrapping_add(v[d][lane]);
-        v[b][lane] = (v[b][lane] ^ v[c][lane]).rotate_right(12);
-        v[a][lane] = v[a][lane].wrapping_add(v[b][lane]).wrapping_add(my[lane]);
-        v[d][lane] = (v[d][lane] ^ v[a][lane]).rotate_right(8);
-        v[c][lane] = v[c][lane].wrapping_add(v[d][lane]);
-        v[b][lane] = (v[b][lane] ^ v[c][lane]).rotate_right(7);
+        state_lanes[index_a][lane] = state_lanes[index_a][lane]
+            .wrapping_add(state_lanes[index_b][lane])
+            .wrapping_add(first_word[lane]);
+        state_lanes[index_d][lane] =
+            (state_lanes[index_d][lane] ^ state_lanes[index_a][lane]).rotate_right(16);
+        state_lanes[index_c][lane] =
+            state_lanes[index_c][lane].wrapping_add(state_lanes[index_d][lane]);
+        state_lanes[index_b][lane] =
+            (state_lanes[index_b][lane] ^ state_lanes[index_c][lane]).rotate_right(12);
+        state_lanes[index_a][lane] = state_lanes[index_a][lane]
+            .wrapping_add(state_lanes[index_b][lane])
+            .wrapping_add(second_word[lane]);
+        state_lanes[index_d][lane] =
+            (state_lanes[index_d][lane] ^ state_lanes[index_a][lane]).rotate_right(8);
+        state_lanes[index_c][lane] =
+            state_lanes[index_c][lane].wrapping_add(state_lanes[index_d][lane]);
+        state_lanes[index_b][lane] =
+            (state_lanes[index_b][lane] ^ state_lanes[index_c][lane]).rotate_right(7);
     }
 }
 
@@ -1426,26 +1449,27 @@ mod simd {
     #[inline]
     unsafe fn g_sse41(
         state: &mut [core::arch::x86_64::__m128i; 16],
-        a: usize,
-        b: usize,
-        c: usize,
-        d: usize,
-        mx: core::arch::x86_64::__m128i,
-        my: core::arch::x86_64::__m128i,
+        index_a: usize,
+        index_b: usize,
+        index_c: usize,
+        index_d: usize,
+        first_word: core::arch::x86_64::__m128i,
+        second_word: core::arch::x86_64::__m128i,
         rot16_mask: core::arch::x86_64::__m128i,
         rot8_mask: core::arch::x86_64::__m128i,
     ) {
         use core::arch::x86_64::*;
-        state[a] = _mm_add_epi32(_mm_add_epi32(state[a], state[b]), mx);
-        state[d] = _mm_shuffle_epi8(_mm_xor_si128(state[d], state[a]), rot16_mask);
-        state[c] = _mm_add_epi32(state[c], state[d]);
-        let xor_b1 = _mm_xor_si128(state[b], state[c]);
-        state[b] = _mm_or_si128(_mm_srli_epi32(xor_b1, 12), _mm_slli_epi32(xor_b1, 20));
-        state[a] = _mm_add_epi32(_mm_add_epi32(state[a], state[b]), my);
-        state[d] = _mm_shuffle_epi8(_mm_xor_si128(state[d], state[a]), rot8_mask);
-        state[c] = _mm_add_epi32(state[c], state[d]);
-        let xor_b2 = _mm_xor_si128(state[b], state[c]);
-        state[b] = _mm_or_si128(_mm_srli_epi32(xor_b2, 7), _mm_slli_epi32(xor_b2, 25));
+        state[index_a] = _mm_add_epi32(_mm_add_epi32(state[index_a], state[index_b]), first_word);
+        state[index_d] =
+            _mm_shuffle_epi8(_mm_xor_si128(state[index_d], state[index_a]), rot16_mask);
+        state[index_c] = _mm_add_epi32(state[index_c], state[index_d]);
+        let xor_b1 = _mm_xor_si128(state[index_b], state[index_c]);
+        state[index_b] = _mm_or_si128(_mm_srli_epi32(xor_b1, 12), _mm_slli_epi32(xor_b1, 20));
+        state[index_a] = _mm_add_epi32(_mm_add_epi32(state[index_a], state[index_b]), second_word);
+        state[index_d] = _mm_shuffle_epi8(_mm_xor_si128(state[index_d], state[index_a]), rot8_mask);
+        state[index_c] = _mm_add_epi32(state[index_c], state[index_d]);
+        let xor_b2 = _mm_xor_si128(state[index_b], state[index_c]);
+        state[index_b] = _mm_or_si128(_mm_srli_epi32(xor_b2, 7), _mm_slli_epi32(xor_b2, 25));
     }
 
     #[cfg(target_arch = "x86_64")]
@@ -1688,9 +1712,9 @@ mod simd {
                 let out_lo = transpose_4x4_sse41(cv[0], cv[1], cv[2], cv[3]);
                 let out_hi = transpose_4x4_sse41(cv[4], cv[5], cv[6], cv[7]);
                 for lane in 0..4usize {
-                    let dst = out_cvs[chunk_index + lane].as_mut_ptr();
-                    _mm_storeu_si128(dst.cast(), out_lo[lane]);
-                    _mm_storeu_si128(dst.add(4).cast(), out_hi[lane]);
+                    let destination = out_cvs[chunk_index + lane].as_mut_ptr();
+                    _mm_storeu_si128(destination.cast(), out_lo[lane]);
+                    _mm_storeu_si128(destination.add(4).cast(), out_hi[lane]);
                 }
             }
             chunk_index += 4;
@@ -1733,30 +1757,32 @@ mod simd {
             #[inline(always)]
             unsafe fn g_neon(
                 state: &mut [uint32x4_t; 16],
-                a: usize,
-                b: usize,
-                c: usize,
-                d: usize,
-                mx: uint32x4_t,
-                my: uint32x4_t,
+                index_a: usize,
+                index_b: usize,
+                index_c: usize,
+                index_d: usize,
+                first_word: uint32x4_t,
+                second_word: uint32x4_t,
                 rot8_mask: uint8x16_t,
             ) {
                 unsafe {
-                    state[a] = vaddq_u32(vaddq_u32(state[a], state[b]), mx);
-                    state[d] = vreinterpretq_u32_u16(vrev32q_u16(vreinterpretq_u16_u32(
-                        veorq_u32(state[d], state[a]),
+                    state[index_a] =
+                        vaddq_u32(vaddq_u32(state[index_a], state[index_b]), first_word);
+                    state[index_d] = vreinterpretq_u32_u16(vrev32q_u16(vreinterpretq_u16_u32(
+                        veorq_u32(state[index_d], state[index_a]),
                     )));
-                    state[c] = vaddq_u32(state[c], state[d]);
-                    let xor_b1 = veorq_u32(state[b], state[c]);
-                    state[b] = vorrq_u32(vshrq_n_u32(xor_b1, 12), vshlq_n_u32(xor_b1, 20));
-                    state[a] = vaddq_u32(vaddq_u32(state[a], state[b]), my);
-                    state[d] = vreinterpretq_u32_u8(vqtbl1q_u8(
-                        vreinterpretq_u8_u32(veorq_u32(state[d], state[a])),
+                    state[index_c] = vaddq_u32(state[index_c], state[index_d]);
+                    let xor_b1 = veorq_u32(state[index_b], state[index_c]);
+                    state[index_b] = vorrq_u32(vshrq_n_u32(xor_b1, 12), vshlq_n_u32(xor_b1, 20));
+                    state[index_a] =
+                        vaddq_u32(vaddq_u32(state[index_a], state[index_b]), second_word);
+                    state[index_d] = vreinterpretq_u32_u8(vqtbl1q_u8(
+                        vreinterpretq_u8_u32(veorq_u32(state[index_d], state[index_a])),
                         rot8_mask,
                     ));
-                    state[c] = vaddq_u32(state[c], state[d]);
-                    let xor_b2 = veorq_u32(state[b], state[c]);
-                    state[b] = vorrq_u32(vshrq_n_u32(xor_b2, 7), vshlq_n_u32(xor_b2, 25));
+                    state[index_c] = vaddq_u32(state[index_c], state[index_d]);
+                    let xor_b2 = veorq_u32(state[index_b], state[index_c]);
+                    state[index_b] = vorrq_u32(vshrq_n_u32(xor_b2, 7), vshlq_n_u32(xor_b2, 25));
                 }
             }
 
@@ -1767,16 +1793,88 @@ mod simd {
                 round_index: usize,
                 rot8_mask: uint8x16_t,
             ) {
-                let s = &MSG_SCHEDULE[round_index];
+                let schedule = &MSG_SCHEDULE[round_index];
                 unsafe {
-                    g_neon(state, 0, 4, 8, 12, msg[s[0]], msg[s[1]], rot8_mask);
-                    g_neon(state, 1, 5, 9, 13, msg[s[2]], msg[s[3]], rot8_mask);
-                    g_neon(state, 2, 6, 10, 14, msg[s[4]], msg[s[5]], rot8_mask);
-                    g_neon(state, 3, 7, 11, 15, msg[s[6]], msg[s[7]], rot8_mask);
-                    g_neon(state, 0, 5, 10, 15, msg[s[8]], msg[s[9]], rot8_mask);
-                    g_neon(state, 1, 6, 11, 12, msg[s[10]], msg[s[11]], rot8_mask);
-                    g_neon(state, 2, 7, 8, 13, msg[s[12]], msg[s[13]], rot8_mask);
-                    g_neon(state, 3, 4, 9, 14, msg[s[14]], msg[s[15]], rot8_mask);
+                    g_neon(
+                        state,
+                        0,
+                        4,
+                        8,
+                        12,
+                        msg[schedule[0]],
+                        msg[schedule[1]],
+                        rot8_mask,
+                    );
+                    g_neon(
+                        state,
+                        1,
+                        5,
+                        9,
+                        13,
+                        msg[schedule[2]],
+                        msg[schedule[3]],
+                        rot8_mask,
+                    );
+                    g_neon(
+                        state,
+                        2,
+                        6,
+                        10,
+                        14,
+                        msg[schedule[4]],
+                        msg[schedule[5]],
+                        rot8_mask,
+                    );
+                    g_neon(
+                        state,
+                        3,
+                        7,
+                        11,
+                        15,
+                        msg[schedule[6]],
+                        msg[schedule[7]],
+                        rot8_mask,
+                    );
+                    g_neon(
+                        state,
+                        0,
+                        5,
+                        10,
+                        15,
+                        msg[schedule[8]],
+                        msg[schedule[9]],
+                        rot8_mask,
+                    );
+                    g_neon(
+                        state,
+                        1,
+                        6,
+                        11,
+                        12,
+                        msg[schedule[10]],
+                        msg[schedule[11]],
+                        rot8_mask,
+                    );
+                    g_neon(
+                        state,
+                        2,
+                        7,
+                        8,
+                        13,
+                        msg[schedule[12]],
+                        msg[schedule[13]],
+                        rot8_mask,
+                    );
+                    g_neon(
+                        state,
+                        3,
+                        4,
+                        9,
+                        14,
+                        msg[schedule[14]],
+                        msg[schedule[15]],
+                        rot8_mask,
+                    );
                 }
             }
 
@@ -1895,9 +1993,9 @@ mod simd {
                 let out_lo = transpose_4x4_neon(cv[0], cv[1], cv[2], cv[3]);
                 let out_hi = transpose_4x4_neon(cv[4], cv[5], cv[6], cv[7]);
                 for lane in 0..4usize {
-                    let dst = out_cvs[chunk_index + lane].as_mut_ptr();
-                    vst1q_u32(dst, out_lo[lane]);
-                    vst1q_u32(dst.add(4), out_hi[lane]);
+                    let destination = out_cvs[chunk_index + lane].as_mut_ptr();
+                    vst1q_u32(destination, out_lo[lane]);
+                    vst1q_u32(destination.add(4), out_hi[lane]);
                 }
                 chunk_index += 4;
             }

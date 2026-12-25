@@ -440,11 +440,16 @@ fn project_callable_values<'m>(
                         if let Some(contract) =
                             packages.invocation_contract(machine.id, operation.id)
                         {
-                            let arguments = (0..structural_arguments.len()).filter_map(|i| {
-                                packages
-                                    .invocation_argument(machine.id, operation.id, i)
-                                    .map(|t| (i, t))
-                            });
+                            let arguments =
+                                (0..structural_arguments.len()).filter_map(|argument_index| {
+                                    packages
+                                        .invocation_argument(
+                                            machine.id,
+                                            operation.id,
+                                            argument_index,
+                                        )
+                                        .map(|argument_type| (argument_index, argument_type))
+                                });
                             body.package_sites.opened_call(
                                 &module.execution.callables,
                                 operation.id,

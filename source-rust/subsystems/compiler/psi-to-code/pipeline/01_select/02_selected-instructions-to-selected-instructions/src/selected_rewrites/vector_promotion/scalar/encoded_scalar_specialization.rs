@@ -20,8 +20,8 @@ impl ConstLattice {
     #[inline]
     fn join(self, other: Self) -> Self {
         match (self, other) {
-            (Self::Bottom, x) | (x, Self::Bottom) => x,
-            (Self::Const(a), Self::Const(b)) if a == b => Self::Const(a),
+            (Self::Bottom, other) | (other, Self::Bottom) => other,
+            (Self::Const(left), Self::Const(right)) if left == right => Self::Const(left),
             _ => Self::Top,
         }
     }
@@ -29,7 +29,7 @@ impl ConstLattice {
     #[inline]
     fn as_const(self) -> Option<u64> {
         match self {
-            Self::Const(v) => Some(v),
+            Self::Const(value) => Some(value),
             Self::Bottom | Self::Top => None,
         }
     }
@@ -77,8 +77,8 @@ impl QwordLattice {
     #[inline]
     fn join(self, other: Self) -> Self {
         match (self, other) {
-            (Self::Bottom, x) | (x, Self::Bottom) => x,
-            (Self::Known(a), Self::Known(b)) if a == b => Self::Known(a),
+            (Self::Bottom, other) | (other, Self::Bottom) => other,
+            (Self::Known(left), Self::Known(right)) if left == right => Self::Known(left),
             _ => Self::Top,
         }
     }
@@ -244,9 +244,9 @@ impl<K: Copy + Eq> FunctionLatticeBuckets<K> {
         };
         let mut cursor = head;
         while cursor != LATTICE_BUCKET_EMPTY {
-            let (node_key, val, next) = self.nodes[cursor as usize];
+            let (node_key, node_value, next) = self.nodes[cursor as usize];
             if node_key == key {
-                return val;
+                return node_value;
             }
             cursor = next;
         }
@@ -264,10 +264,10 @@ impl<K: Copy + Eq> FunctionLatticeBuckets<K> {
         }
         let mut cursor = self.heads[func_idx];
         while cursor != LATTICE_BUCKET_EMPTY {
-            let (node_key, val, next) = self.nodes[cursor as usize];
+            let (node_key, node_value, next) = self.nodes[cursor as usize];
             if node_key == key {
-                let next_val = val.join(incoming);
-                if next_val != val {
+                let next_val = node_value.join(incoming);
+                if next_val != node_value {
                     self.nodes[cursor as usize].1 = next_val;
                     return true;
                 }
@@ -288,8 +288,8 @@ impl<K: Copy + Eq> FunctionLatticeBuckets<K> {
     }
 
     fn poison_all(&mut self) {
-        for (_, val, _) in &mut self.nodes {
-            *val = ConstLattice::Top;
+        for (_, node_value, _) in &mut self.nodes {
+            *node_value = ConstLattice::Top;
         }
     }
 }

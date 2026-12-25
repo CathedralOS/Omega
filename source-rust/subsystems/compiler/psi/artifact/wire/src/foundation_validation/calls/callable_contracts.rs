@@ -172,7 +172,9 @@ pub(in crate::foundation_validation) fn validate_callable_scalar_types(
             }
             None => {
                 let Some(slot) =
-                    find_by_key_from(raw_boundaries, boundary_cursor, row.boundary, |b| b.id)
+                    find_by_key_from(raw_boundaries, boundary_cursor, row.boundary, |boundary| {
+                        boundary.id
+                    })
                 else {
                     return malformed(
                         "boundary callable envelope has no exact boundary declaration",
@@ -336,16 +338,16 @@ fn validate_contract_formals(
             &contract.structural_parameters,
             place,
         )
-        .filter(|p| p.access != StructuralAccess::WriteOnlyBorrow)
-        .map(|p| p.structural_type)
+        .filter(|parameter| parameter.access != StructuralAccess::WriteOnlyBorrow)
+        .map(|parameter| parameter.structural_type)
     };
     let input_value = |id| {
         contract
             .parameters
             .iter()
             .chain(&contract.erased_scalar_formals)
-            .find(|p| p.id == id)
-            .map(|p| p.scalar_type)
+            .find(|parameter| parameter.id == id)
+            .map(|parameter| parameter.scalar_type)
     };
     let validate_input = |proposition: &semantic_vocabulary::Proposition| {
         requires

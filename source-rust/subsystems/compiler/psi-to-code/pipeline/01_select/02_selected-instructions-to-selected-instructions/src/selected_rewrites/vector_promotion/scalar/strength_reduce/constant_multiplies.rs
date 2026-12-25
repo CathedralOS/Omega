@@ -99,20 +99,20 @@ pub(crate) fn strength_reduce_constant_multiplies(
         let mut block_changed = false;
 
         for mut inst in old_insts {
-            let lookup_const = |v: VirtualRegisterId, local: &StampMap<u64>| {
+            let lookup_const = |register: VirtualRegisterId, local: &StampMap<u64>| {
                 local
-                    .get(v.0)
+                    .get(register.0)
                     .copied()
-                    .or_else(|| global_consts.get(v.0 as usize).copied().flatten())
+                    .or_else(|| global_consts.get(register.0 as usize).copied().flatten())
             };
 
             let simple = (!has_mem_accesses || !mem_access_insts.contains(inst.id.0))
                 && inst.implicit_uses.is_empty()
                 && inst.implicit_defs.is_empty()
-                && inst.operands.iter().all(|op| {
-                    op.fixed_view.is_none()
-                        && op.tied_to.is_none()
-                        && (op.access == RegisterOperandAccess::Def || !op.early_clobber)
+                && inst.operands.iter().all(|operand| {
+                    operand.fixed_view.is_none()
+                        && operand.tied_to.is_none()
+                        && (operand.access == RegisterOperandAccess::Def || !operand.early_clobber)
                 });
 
             let mut handled = false;
@@ -124,12 +124,13 @@ pub(crate) fn strength_reduce_constant_multiplies(
                 let lhs = inst.operands[0].virtual_register;
                 let rhs = inst.operands[1].virtual_register;
                 let addend = inst.operands[2].virtual_register;
-                let dst = inst.operands[3].virtual_register;
+                let destination = inst.operands[3].virtual_register;
                 let pair = lookup_const(rhs, &local_consts)
-                    .map(|c| (lhs, c))
-                    .or_else(|| lookup_const(lhs, &local_consts).map(|c| (rhs, c)));
-                if let Some((idx, c)) = pair
-                    && let Some(decomp) = decompose_mul_constant(c, max_add_shift, max_add_shift)
+                    .map(|constant| (lhs, constant))
+                    .or_else(|| lookup_const(lhs, &local_consts).map(|constant| (rhs, constant)));
+                if let Some((var_operand, multiplier)) = pair
+                    && let Some(decomp) =
+                        decompose_mul_constant(multiplier, max_add_shift, max_add_shift)
                 {
                     match decomp {
                         MulDecomp::Zero => {
@@ -140,7 +141,7 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                     id: inst.id,
                                     kind: SelectedInstructionKind::CopyI64,
                                     constraint: keys.copy_i64,
-                                    operands: make_operands(crow, &[addend, dst]).into(),
+                                    operands: make_operands(crow, &[addend, destination]).into(),
                                     implicit_uses: (crow.implicit_uses.as_slice()).into(),
                                     implicit_defs: (crow.implicit_defs.as_slice()).into(),
                                     clobbers: (crow.clobbers.as_slice()).into(),
@@ -154,7 +155,11 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                 id: inst.id,
                                 kind: SelectedInstructionKind::WrappingAddI64,
                                 constraint: keys.add_i64,
-                                operands: make_operands(add_row, &[addend, idx, dst]).into(),
+                                operands: make_operands(
+                                    add_row,
+                                    &[addend, var_operand, destination],
+                                )
+                                .into(),
                                 implicit_uses: (add_row.implicit_uses.as_slice()).into(),
                                 implicit_defs: (add_row.implicit_defs.as_slice()).into(),
                                 clobbers: (add_row.clobbers.as_slice()).into(),
@@ -162,12 +167,18 @@ pub(crate) fn strength_reduce_constant_multiplies(
                             });
                             handled = true;
                         }
-                        MulDecomp::Shift(b) => {
+                        MulDecomp::Shift(shift_bits) => {
                             new_insts.push(SelectedInstruction {
                                 id: inst.id,
-                                kind: SelectedInstructionKind::AddShiftedLeftI64 { shift: b },
+                                kind: SelectedInstructionKind::AddShiftedLeftI64 {
+                                    shift: shift_bits,
+                                },
                                 constraint: keys.add_i64,
-                                operands: make_operands(add_row, &[addend, idx, dst]).into(),
+                                operands: make_operands(
+                                    add_row,
+                                    &[addend, var_operand, destination],
+                                )
+                                .into(),
                                 implicit_uses: (add_row.implicit_uses.as_slice()).into(),
                                 implicit_defs: (add_row.implicit_defs.as_slice()).into(),
                                 clobbers: (add_row.clobbers.as_slice()).into(),
@@ -175,7 +186,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                             });
                             handled = true;
                         }
-                        MulDecomp::AddShifted { a, b } => {
+                        MulDecomp::AddShifted {
+                            a: first_shift,
+                            b: second_shift,
+                        } => {
                             let tmp_id = next_instruction_id(&mut next_inst);
                             let tmp_vreg = alloc_scratch_vreg(
                                 function,
@@ -186,24 +200,33 @@ pub(crate) fn strength_reduce_constant_multiplies(
                             );
                             new_insts.push(SelectedInstruction {
                                 id: tmp_id,
-                                kind: SelectedInstructionKind::AddShiftedLeftI64 { shift: a },
+                                kind: SelectedInstructionKind::AddShiftedLeftI64 {
+                                    shift: first_shift,
+                                },
                                 constraint: keys.add_i64,
-                                operands: make_operands(add_row, &[idx, idx, tmp_vreg]).into(),
+                                operands: make_operands(
+                                    add_row,
+                                    &[var_operand, var_operand, tmp_vreg],
+                                )
+                                .into(),
                                 implicit_uses: (add_row.implicit_uses.as_slice()).into(),
                                 implicit_defs: (add_row.implicit_defs.as_slice()).into(),
                                 clobbers: (add_row.clobbers.as_slice()).into(),
                                 provenance: SelectedInstructionProvenance::default(),
                             });
-                            let final_kind = if b == 0 {
+                            let final_kind = if second_shift == 0 {
                                 SelectedInstructionKind::WrappingAddI64
                             } else {
-                                SelectedInstructionKind::AddShiftedLeftI64 { shift: b }
+                                SelectedInstructionKind::AddShiftedLeftI64 {
+                                    shift: second_shift,
+                                }
                             };
                             new_insts.push(SelectedInstruction {
                                 id: inst.id,
                                 kind: final_kind,
                                 constraint: keys.add_i64,
-                                operands: make_operands(add_row, &[addend, tmp_vreg, dst]).into(),
+                                operands: make_operands(add_row, &[addend, tmp_vreg, destination])
+                                    .into(),
                                 implicit_uses: (add_row.implicit_uses.as_slice()).into(),
                                 implicit_defs: (add_row.implicit_defs.as_slice()).into(),
                                 clobbers: (add_row.clobbers.as_slice()).into(),
@@ -224,7 +247,7 @@ pub(crate) fn strength_reduce_constant_multiplies(
             {
                 let lhs = inst.operands[0].virtual_register;
                 let rhs = inst.operands[1].virtual_register;
-                let dst = inst.operands[2].virtual_register;
+                let destination = inst.operands[2].virtual_register;
                 let pair = lookup_const(rhs, &local_consts)
                     .map(|factor| (lhs, factor))
                     .or_else(|| lookup_const(lhs, &local_consts).map(|factor| (rhs, factor)));
@@ -265,14 +288,14 @@ pub(crate) fn strength_reduce_constant_multiplies(
                         id: inst.id,
                         kind,
                         constraint: row.key,
-                        operands: make_operands(row, &[source, dst]).into(),
+                        operands: make_operands(row, &[source, destination]).into(),
                         implicit_uses: (row.implicit_uses.as_slice()).into(),
                         implicit_defs: (row.implicit_defs.as_slice()).into(),
                         clobbers: (row.clobbers.as_slice()).into(),
                         provenance: std::mem::take(&mut inst.provenance),
                     });
                     handled = true;
-                } else if let (Some((idx, _)), Some(decomp)) = (pair, decomposition) {
+                } else if let (Some((var_operand, _)), Some(decomp)) = (pair, decomposition) {
                     match decomp {
                         MulDecomp::Zero => {
                             if let Some(mrow) = mat_row
@@ -284,7 +307,7 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                         value: IntegerValue::Unsigned(0),
                                     },
                                     constraint: keys.materialize_i64,
-                                    operands: make_operands(mrow, &[dst]).into(),
+                                    operands: make_operands(mrow, &[destination]).into(),
                                     implicit_uses: (mrow.implicit_uses.as_slice()).into(),
                                     implicit_defs: (mrow.implicit_defs.as_slice()).into(),
                                     clobbers: (mrow.clobbers.as_slice()).into(),
@@ -301,7 +324,8 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                     id: inst.id,
                                     kind: SelectedInstructionKind::CopyI64,
                                     constraint: keys.copy_i64,
-                                    operands: make_operands(crow, &[idx, dst]).into(),
+                                    operands: make_operands(crow, &[var_operand, destination])
+                                        .into(),
                                     implicit_uses: (crow.implicit_uses.as_slice()).into(),
                                     implicit_defs: (crow.implicit_defs.as_slice()).into(),
                                     clobbers: (crow.clobbers.as_slice()).into(),
@@ -310,17 +334,18 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                 handled = true;
                             }
                         }
-                        MulDecomp::Shift(b) => {
+                        MulDecomp::Shift(shift_bits) => {
                             if let Some(srow) = shift_row
                                 && !row_clobbers_beyond(srow, &inst.clobbers)
                             {
                                 new_insts.push(SelectedInstruction {
                                     id: inst.id,
                                     kind: SelectedInstructionKind::ShiftLeftI64Immediate {
-                                        shift: b,
+                                        shift: shift_bits,
                                     },
                                     constraint: keys.extend_integer_word,
-                                    operands: make_operands(srow, &[idx, dst]).into(),
+                                    operands: make_operands(srow, &[var_operand, destination])
+                                        .into(),
                                     implicit_uses: (srow.implicit_uses.as_slice()).into(),
                                     implicit_defs: (srow.implicit_defs.as_slice()).into(),
                                     clobbers: (srow.clobbers.as_slice()).into(),
@@ -329,13 +354,22 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                 handled = true;
                             }
                         }
-                        MulDecomp::AddShifted { a, b } => {
-                            if b == 0 {
+                        MulDecomp::AddShifted {
+                            a: first_shift,
+                            b: second_shift,
+                        } => {
+                            if second_shift == 0 {
                                 new_insts.push(SelectedInstruction {
                                     id: inst.id,
-                                    kind: SelectedInstructionKind::AddShiftedLeftI64 { shift: a },
+                                    kind: SelectedInstructionKind::AddShiftedLeftI64 {
+                                        shift: first_shift,
+                                    },
                                     constraint: keys.add_i64,
-                                    operands: make_operands(add_row, &[idx, idx, dst]).into(),
+                                    operands: make_operands(
+                                        add_row,
+                                        &[var_operand, var_operand, destination],
+                                    )
+                                    .into(),
                                     implicit_uses: (add_row.implicit_uses.as_slice()).into(),
                                     implicit_defs: (add_row.implicit_defs.as_slice()).into(),
                                     clobbers: (add_row.clobbers.as_slice()).into(),
@@ -355,9 +389,15 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                 );
                                 new_insts.push(SelectedInstruction {
                                     id: tmp_id,
-                                    kind: SelectedInstructionKind::AddShiftedLeftI64 { shift: a },
+                                    kind: SelectedInstructionKind::AddShiftedLeftI64 {
+                                        shift: first_shift,
+                                    },
                                     constraint: keys.add_i64,
-                                    operands: make_operands(add_row, &[idx, idx, tmp_vreg]).into(),
+                                    operands: make_operands(
+                                        add_row,
+                                        &[var_operand, var_operand, tmp_vreg],
+                                    )
+                                    .into(),
                                     implicit_uses: (add_row.implicit_uses.as_slice()).into(),
                                     implicit_defs: (add_row.implicit_defs.as_slice()).into(),
                                     clobbers: (add_row.clobbers.as_slice()).into(),
@@ -366,10 +406,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                 new_insts.push(SelectedInstruction {
                                     id: inst.id,
                                     kind: SelectedInstructionKind::ShiftLeftI64Immediate {
-                                        shift: b,
+                                        shift: second_shift,
                                     },
                                     constraint: keys.extend_integer_word,
-                                    operands: make_operands(srow, &[tmp_vreg, dst]).into(),
+                                    operands: make_operands(srow, &[tmp_vreg, destination]).into(),
                                     implicit_uses: (srow.implicit_uses.as_slice()).into(),
                                     implicit_defs: (srow.implicit_defs.as_slice()).into(),
                                     clobbers: (srow.clobbers.as_slice()).into(),
@@ -461,20 +501,23 @@ pub(crate) fn strength_reduce_constant_multiplies(
             {
                 let lhs = inst.operands[0].virtual_register;
                 let rhs = inst.operands[1].virtual_register;
-                let dst = inst.operands[2].virtual_register;
+                let destination = inst.operands[2].virtual_register;
                 let lhs_gpr = is_gpr64.get(lhs.0 as usize).copied().unwrap_or(false);
-                let dst_gpr = is_gpr64.get(dst.0 as usize).copied().unwrap_or(false);
+                let dst_gpr = is_gpr64
+                    .get(destination.0 as usize)
+                    .copied()
+                    .unwrap_or(false);
                 if lhs_gpr
                     && dst_gpr
-                    && let Some(c) = lookup_const(rhs, &local_consts)
-                    && c.is_power_of_two()
+                    && let Some(divisor) = lookup_const(rhs, &local_consts)
+                    && divisor.is_power_of_two()
                 {
-                    let k = c.trailing_zeros() as u8;
+                    let shift_bits = divisor.trailing_zeros() as u8;
                     #[allow(clippy::wildcard_enum_match_arm)]
                     // Targeted constant multiply/divide/rem strength-reduction match; other instructions are left unchanged.
                     match inst.kind {
                         SelectedInstructionKind::ExactDivideU64 { .. } => {
-                            if k == 0 {
+                            if shift_bits == 0 {
                                 if let Some(crow) = copy_row
                                     && !row_clobbers_beyond(crow, &inst.clobbers)
                                 {
@@ -482,7 +525,7 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                         id: inst.id,
                                         kind: SelectedInstructionKind::CopyI64,
                                         constraint: keys.copy_i64,
-                                        operands: make_operands(crow, &[lhs, dst]).into(),
+                                        operands: make_operands(crow, &[lhs, destination]).into(),
                                         implicit_uses: (crow.implicit_uses.as_slice()).into(),
                                         implicit_defs: (crow.implicit_defs.as_slice()).into(),
                                         clobbers: (crow.clobbers.as_slice()).into(),
@@ -496,10 +539,10 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                 new_insts.push(SelectedInstruction {
                                     id: inst.id,
                                     kind: SelectedInstructionKind::ShiftRightU64Immediate {
-                                        shift: k,
+                                        shift: shift_bits,
                                     },
                                     constraint: keys.extend_integer_word,
-                                    operands: make_operands(srow, &[lhs, dst]).into(),
+                                    operands: make_operands(srow, &[lhs, destination]).into(),
                                     implicit_uses: (srow.implicit_uses.as_slice()).into(),
                                     implicit_defs: (srow.implicit_defs.as_slice()).into(),
                                     clobbers: (srow.clobbers.as_slice()).into(),
@@ -509,7 +552,7 @@ pub(crate) fn strength_reduce_constant_multiplies(
                             }
                         }
                         SelectedInstructionKind::ExactRemainderU64 { .. } => {
-                            if k == 0 {
+                            if shift_bits == 0 {
                                 if let Some(mrow) = mat_row
                                     && !row_clobbers_beyond(mrow, &inst.clobbers)
                                 {
@@ -519,7 +562,7 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                             value: IntegerValue::Unsigned(0),
                                         },
                                         constraint: keys.materialize_i64,
-                                        operands: make_operands(mrow, &[dst]).into(),
+                                        operands: make_operands(mrow, &[destination]).into(),
                                         implicit_uses: (mrow.implicit_uses.as_slice()).into(),
                                         implicit_defs: (mrow.implicit_defs.as_slice()).into(),
                                         clobbers: (mrow.clobbers.as_slice()).into(),
@@ -527,17 +570,17 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                     });
                                     handled = true;
                                 }
-                            } else if k <= max_mask_width {
+                            } else if shift_bits <= max_mask_width {
                                 if let Some(srow) = shift_row
                                     && !row_clobbers_beyond(srow, &inst.clobbers)
                                 {
                                     new_insts.push(SelectedInstruction {
                                         id: inst.id,
                                         kind: SelectedInstructionKind::BitwiseAndI64Mask {
-                                            width: k,
+                                            width: shift_bits,
                                         },
                                         constraint: keys.extend_integer_word,
-                                        operands: make_operands(srow, &[lhs, dst]).into(),
+                                        operands: make_operands(srow, &[lhs, destination]).into(),
                                         implicit_uses: (srow.implicit_uses.as_slice()).into(),
                                         implicit_defs: (srow.implicit_defs.as_slice()).into(),
                                         clobbers: (srow.clobbers.as_slice()).into(),
@@ -545,7 +588,7 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                     });
                                     handled = true;
                                 }
-                            } else if k == 32
+                            } else if shift_bits == 32
                                 && let Some(crow) = copy_row
                                 && !row_clobbers_beyond(crow, &inst.clobbers)
                             {
@@ -553,19 +596,19 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                     id: inst.id,
                                     kind: SelectedInstructionKind::ZeroExtendU32,
                                     constraint: keys.copy_i64,
-                                    operands: make_operands(crow, &[lhs, dst]).into(),
+                                    operands: make_operands(crow, &[lhs, destination]).into(),
                                     implicit_uses: (crow.implicit_uses.as_slice()).into(),
                                     implicit_defs: (crow.implicit_defs.as_slice()).into(),
                                     clobbers: (crow.clobbers.as_slice()).into(),
                                     provenance: std::mem::take(&mut inst.provenance),
                                 });
                                 handled = true;
-                            } else if k <= 63
+                            } else if shift_bits <= 63
                                 && let (Some(mrow), Some(arow)) = (mat_row, sub_row)
                                 && !row_clobbers_beyond(mrow, &inst.clobbers)
                                 && !row_clobbers_beyond(arow, &inst.clobbers)
                             {
-                                let mask = (1u64 << k) - 1;
+                                let mask = (1u64 << shift_bits) - 1;
                                 let mask_inst_id = next_instruction_id(&mut next_inst);
                                 let mask_vreg = alloc_scratch_vreg(
                                     function,
@@ -592,7 +635,8 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                     id: inst.id,
                                     kind: SelectedInstructionKind::BitwiseAndI64,
                                     constraint: keys.subtract_i64,
-                                    operands: make_operands(arow, &[lhs, mask_vreg, dst]).into(),
+                                    operands: make_operands(arow, &[lhs, mask_vreg, destination])
+                                        .into(),
                                     implicit_uses: (arow.implicit_uses.as_slice()).into(),
                                     implicit_defs: (arow.implicit_defs.as_slice()).into(),
                                     clobbers: (arow.clobbers.as_slice()).into(),
@@ -605,9 +649,9 @@ pub(crate) fn strength_reduce_constant_multiplies(
                     }
                 } else if lhs_gpr
                     && dst_gpr
-                    && let Some(c) = lookup_const(rhs, &local_consts)
-                    && c >= 3
-                    && !c.is_power_of_two()
+                    && let Some(divisor) = lookup_const(rhs, &local_consts)
+                    && divisor >= 3
+                    && !divisor.is_power_of_two()
                     && let (Some(mrow), Some(mhrow), Some(srow), Some(subrow), Some(mulrow)) =
                         (mat_row, mulhi_row, shift_row, sub_row, mul_row)
                     && !row_clobbers_beyond(mrow, &inst.clobbers)
@@ -619,7 +663,7 @@ pub(crate) fn strength_reduce_constant_multiplies(
                 {
                     let is_rem =
                         matches!(inst.kind, SelectedInstructionKind::ExactRemainderU64 { .. });
-                    let (magic, shift, add) = magic_unsigned_u64(c);
+                    let (magic, shift, add) = magic_unsigned_u64(divisor);
                     // Only the final instruction keeps `inst.provenance` (including work
                     // settlements); intermediate steps clear work so work is settled once
                     // and AArch64 shifted-ALU fusion never merges duplicate work sites.
@@ -653,7 +697,7 @@ pub(crate) fn strength_reduce_constant_multiplies(
                     };
                     let high_index = if mhrow.operands.len() == 4 { 3 } else { 2 };
                     let hi_vreg = if hi_is_final {
-                        dst
+                        destination
                     } else {
                         alloc_scratch_vreg(function, &mut next_vreg, hi_id, high_index, gpr64_class)
                     };
@@ -690,8 +734,8 @@ pub(crate) fn strength_reduce_constant_multiplies(
                             } else {
                                 next_instruction_id(&mut next_inst)
                             };
-                            let q = if q_is_final {
-                                dst
+                            let quotient = if q_is_final {
+                                destination
                             } else {
                                 alloc_scratch_vreg(function, &mut next_vreg, sh_id, 1, gpr64_class)
                             };
@@ -699,7 +743,7 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                 id: sh_id,
                                 kind: SelectedInstructionKind::ShiftRightU64Immediate { shift },
                                 constraint: keys.extend_integer_word,
-                                operands: make_operands(srow, &[hi_vreg, q]).into(),
+                                operands: make_operands(srow, &[hi_vreg, quotient]).into(),
                                 implicit_uses: (srow.implicit_uses.as_slice()).into(),
                                 implicit_defs: (srow.implicit_defs.as_slice()).into(),
                                 clobbers: (srow.clobbers.as_slice()).into(),
@@ -709,7 +753,7 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                     prov.clone()
                                 },
                             });
-                            q
+                            quotient
                         }
                     } else {
                         // t1 = lhs - hi
@@ -748,7 +792,7 @@ pub(crate) fn strength_reduce_constant_multiplies(
                             next_instruction_id(&mut next_inst)
                         };
                         let t3 = if t3_is_final {
-                            dst
+                            destination
                         } else {
                             alloc_scratch_vreg(function, &mut next_vreg, add1_id, 2, gpr64_class)
                         };
@@ -775,8 +819,8 @@ pub(crate) fn strength_reduce_constant_multiplies(
                             } else {
                                 next_instruction_id(&mut next_inst)
                             };
-                            let q = if q_is_final {
-                                dst
+                            let quotient = if q_is_final {
+                                destination
                             } else {
                                 alloc_scratch_vreg(function, &mut next_vreg, sh2_id, 1, gpr64_class)
                             };
@@ -786,7 +830,7 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                     shift: shift - 1,
                                 },
                                 constraint: keys.extend_integer_word,
-                                operands: make_operands(srow, &[t3, q]).into(),
+                                operands: make_operands(srow, &[t3, quotient]).into(),
                                 implicit_uses: (srow.implicit_uses.as_slice()).into(),
                                 implicit_defs: (srow.implicit_defs.as_slice()).into(),
                                 clobbers: (srow.clobbers.as_slice()).into(),
@@ -796,7 +840,7 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                     prov.clone()
                                 },
                             });
-                            q
+                            quotient
                         }
                     };
 
@@ -819,7 +863,7 @@ pub(crate) fn strength_reduce_constant_multiplies(
                             id: inst.id,
                             kind: SelectedInstructionKind::WrappingSubtractI64,
                             constraint: keys.subtract_i64,
-                            operands: make_operands(subrow, &[lhs, prod, dst]).into(),
+                            operands: make_operands(subrow, &[lhs, prod, destination]).into(),
                             implicit_uses: (subrow.implicit_uses.as_slice()).into(),
                             implicit_defs: (subrow.implicit_defs.as_slice()).into(),
                             clobbers: (subrow.clobbers.as_slice()).into(),
@@ -911,9 +955,12 @@ pub(crate) fn strength_reduce_constant_multiplies(
             {
                 let lhs = inst.operands[0].virtual_register;
                 let rhs = inst.operands[1].virtual_register;
-                let dst = inst.operands[2].virtual_register;
+                let destination = inst.operands[2].virtual_register;
                 let lhs_gpr = is_gpr64.get(lhs.0 as usize).copied().unwrap_or(false);
-                let dst_gpr = is_gpr64.get(dst.0 as usize).copied().unwrap_or(false);
+                let dst_gpr = is_gpr64
+                    .get(destination.0 as usize)
+                    .copied()
+                    .unwrap_or(false);
                 let is_rem = matches!(
                     inst.kind,
                     SelectedInstructionKind::ExactRemainderI64 { .. }
@@ -921,9 +968,9 @@ pub(crate) fn strength_reduce_constant_multiplies(
                 );
                 if lhs_gpr
                     && dst_gpr
-                    && let Some(c) = lookup_const(rhs, &local_consts)
-                    && c >= 2
-                    && c <= i64::MAX as u64
+                    && let Some(divisor) = lookup_const(rhs, &local_consts)
+                    && divisor >= 2
+                    && divisor <= i64::MAX as u64
                     && let (Some(mrow), Some(mhrow), Some(srow), Some(subrow), Some(mulrow)) =
                         (mat_row, mulhi_row, shift_row, sub_row, mul_row)
                     && !row_clobbers_beyond(mrow, &inst.clobbers)
@@ -938,8 +985,8 @@ pub(crate) fn strength_reduce_constant_multiplies(
                     // and AArch64 shifted-ALU fusion never merges duplicate work sites.
                     let mut prov = inst.provenance.clone();
                     prov.clear_work();
-                    let q_vreg = if c.is_power_of_two() {
-                        let k = c.trailing_zeros() as u8;
+                    let q_vreg = if divisor.is_power_of_two() {
+                        let shift_bits = divisor.trailing_zeros() as u8;
                         // sign = lhs >>s 63
                         let s1_id = next_instruction_id(&mut next_inst);
                         let s1 =
@@ -960,7 +1007,9 @@ pub(crate) fn strength_reduce_constant_multiplies(
                             alloc_scratch_vreg(function, &mut next_vreg, b_id, 1, gpr64_class);
                         new_insts.push(SelectedInstruction {
                             id: b_id,
-                            kind: SelectedInstructionKind::ShiftRightU64Immediate { shift: 64 - k },
+                            kind: SelectedInstructionKind::ShiftRightU64Immediate {
+                                shift: 64 - shift_bits,
+                            },
                             constraint: keys.extend_integer_word,
                             operands: make_operands(srow, &[s1, bias]).into(),
                             implicit_uses: (srow.implicit_uses.as_slice()).into(),
@@ -989,16 +1038,18 @@ pub(crate) fn strength_reduce_constant_multiplies(
                         } else {
                             next_instruction_id(&mut next_inst)
                         };
-                        let q = if q_is_final {
-                            dst
+                        let quotient = if q_is_final {
+                            destination
                         } else {
                             alloc_scratch_vreg(function, &mut next_vreg, q_id, 1, gpr64_class)
                         };
                         new_insts.push(SelectedInstruction {
                             id: q_id,
-                            kind: SelectedInstructionKind::ShiftRightI64Immediate { shift: k },
+                            kind: SelectedInstructionKind::ShiftRightI64Immediate {
+                                shift: shift_bits,
+                            },
                             constraint: keys.extend_integer_word,
-                            operands: make_operands(srow, &[adj, q]).into(),
+                            operands: make_operands(srow, &[adj, quotient]).into(),
                             implicit_uses: (srow.implicit_uses.as_slice()).into(),
                             implicit_defs: (srow.implicit_defs.as_slice()).into(),
                             clobbers: (srow.clobbers.as_slice()).into(),
@@ -1008,9 +1059,9 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                 prov.clone()
                             },
                         });
-                        q
+                        quotient
                     } else {
-                        let (magic_s, shift, add) = magic_signed_i64(c);
+                        let (magic_s, shift, add) = magic_signed_i64(divisor);
                         let mat_id = next_instruction_id(&mut next_inst);
                         let magic_vreg =
                             alloc_scratch_vreg(function, &mut next_vreg, mat_id, 0, gpr64_class);
@@ -1054,7 +1105,7 @@ pub(crate) fn strength_reduce_constant_multiplies(
                         });
                         let hi1 = if add {
                             let add_id = next_instruction_id(&mut next_inst);
-                            let t = alloc_scratch_vreg(
+                            let temp_vreg = alloc_scratch_vreg(
                                 function,
                                 &mut next_vreg,
                                 add_id,
@@ -1065,31 +1116,31 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                 id: add_id,
                                 kind: SelectedInstructionKind::WrappingAddI64,
                                 constraint: keys.add_i64,
-                                operands: make_operands(add_row, &[hi0, lhs, t]).into(),
+                                operands: make_operands(add_row, &[hi0, lhs, temp_vreg]).into(),
                                 implicit_uses: (add_row.implicit_uses.as_slice()).into(),
                                 implicit_defs: (add_row.implicit_defs.as_slice()).into(),
                                 clobbers: (add_row.clobbers.as_slice()).into(),
                                 provenance: prov.clone(),
                             });
-                            t
+                            temp_vreg
                         } else {
                             hi0
                         };
                         let hi2 = if shift > 0 {
                             let sh_id = next_instruction_id(&mut next_inst);
-                            let t =
+                            let temp_vreg =
                                 alloc_scratch_vreg(function, &mut next_vreg, sh_id, 1, gpr64_class);
                             new_insts.push(SelectedInstruction {
                                 id: sh_id,
                                 kind: SelectedInstructionKind::ShiftRightI64Immediate { shift },
                                 constraint: keys.extend_integer_word,
-                                operands: make_operands(srow, &[hi1, t]).into(),
+                                operands: make_operands(srow, &[hi1, temp_vreg]).into(),
                                 implicit_uses: (srow.implicit_uses.as_slice()).into(),
                                 implicit_defs: (srow.implicit_defs.as_slice()).into(),
                                 clobbers: (srow.clobbers.as_slice()).into(),
                                 provenance: prov.clone(),
                             });
-                            t
+                            temp_vreg
                         } else {
                             hi1
                         };
@@ -1114,8 +1165,8 @@ pub(crate) fn strength_reduce_constant_multiplies(
                         } else {
                             next_instruction_id(&mut next_inst)
                         };
-                        let q = if q_is_final {
-                            dst
+                        let quotient = if q_is_final {
+                            destination
                         } else {
                             alloc_scratch_vreg(function, &mut next_vreg, q_id, 2, gpr64_class)
                         };
@@ -1123,7 +1174,7 @@ pub(crate) fn strength_reduce_constant_multiplies(
                             id: q_id,
                             kind: SelectedInstructionKind::WrappingAddI64,
                             constraint: keys.add_i64,
-                            operands: make_operands(add_row, &[hi2, sgn, q]).into(),
+                            operands: make_operands(add_row, &[hi2, sgn, quotient]).into(),
                             implicit_uses: (add_row.implicit_uses.as_slice()).into(),
                             implicit_defs: (add_row.implicit_defs.as_slice()).into(),
                             clobbers: (add_row.clobbers.as_slice()).into(),
@@ -1133,12 +1184,12 @@ pub(crate) fn strength_reduce_constant_multiplies(
                                 prov.clone()
                             },
                         });
-                        q
+                        quotient
                     };
 
                     if is_rem {
                         let prod_id = next_instruction_id(&mut next_inst);
-                        let prod_operand = if c.is_power_of_two() { 1 } else { 2 };
+                        let prod_operand = if divisor.is_power_of_two() { 1 } else { 2 };
                         let prod = alloc_scratch_vreg(
                             function,
                             &mut next_vreg,
@@ -1146,11 +1197,13 @@ pub(crate) fn strength_reduce_constant_multiplies(
                             prod_operand,
                             gpr64_class,
                         );
-                        if c.is_power_of_two() {
-                            let k = c.trailing_zeros() as u8;
+                        if divisor.is_power_of_two() {
+                            let shift_bits = divisor.trailing_zeros() as u8;
                             new_insts.push(SelectedInstruction {
                                 id: prod_id,
-                                kind: SelectedInstructionKind::ShiftLeftI64Immediate { shift: k },
+                                kind: SelectedInstructionKind::ShiftLeftI64Immediate {
+                                    shift: shift_bits,
+                                },
                                 constraint: keys.extend_integer_word,
                                 operands: make_operands(srow, &[q_vreg, prod]).into(),
                                 implicit_uses: (srow.implicit_uses.as_slice()).into(),
@@ -1174,7 +1227,7 @@ pub(crate) fn strength_reduce_constant_multiplies(
                             id: inst.id,
                             kind: SelectedInstructionKind::WrappingSubtractI64,
                             constraint: keys.subtract_i64,
-                            operands: make_operands(subrow, &[lhs, prod, dst]).into(),
+                            operands: make_operands(subrow, &[lhs, prod, destination]).into(),
                             implicit_uses: (subrow.implicit_uses.as_slice()).into(),
                             implicit_defs: (subrow.implicit_defs.as_slice()).into(),
                             clobbers: (subrow.clobbers.as_slice()).into(),
@@ -1189,34 +1242,35 @@ pub(crate) fn strength_reduce_constant_multiplies(
                 block_changed = true;
                 // Invalidate any local constant entry for the overwritten dst.
                 if let Some(last) = new_insts.last() {
-                    for op in &last.operands {
+                    for operand in &last.operands {
                         if matches!(
-                            op.access,
+                            operand.access,
                             RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                         ) {
-                            local_consts.remove(op.virtual_register.0);
+                            local_consts.remove(operand.virtual_register.0);
                         }
                     }
                 }
             } else {
-                for op in &inst.operands {
+                for operand in &inst.operands {
                     if matches!(
-                        op.access,
+                        operand.access,
                         RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                     ) {
-                        local_consts.remove(op.virtual_register.0);
+                        local_consts.remove(operand.virtual_register.0);
                     }
                 }
                 if let SelectedInstructionKind::MaterializeI64 { value } = inst.kind
                     && inst.operands.len() == 1
-                    && let Some(c) = integer_value_to_u64(value)
+                    && let Some(constant) = integer_value_to_u64(value)
                 {
-                    local_consts.insert(inst.operands[0].virtual_register.0, c);
+                    local_consts.insert(inst.operands[0].virtual_register.0, constant);
                 } else if matches!(inst.kind, SelectedInstructionKind::CopyI64)
                     && inst.operands.len() == 2
-                    && let Some(c) = lookup_const(inst.operands[0].virtual_register, &local_consts)
+                    && let Some(constant) =
+                        lookup_const(inst.operands[0].virtual_register, &local_consts)
                 {
-                    local_consts.insert(inst.operands[1].virtual_register.0, c);
+                    local_consts.insert(inst.operands[1].virtual_register.0, constant);
                 }
                 new_insts.push(inst);
             }

@@ -925,14 +925,14 @@ fn encoded_effects(
             effects
         }
         Semantic::PackedRoundingShiftRightArithmeticI32x4Reg | Semantic::PackedNegF32x4Reg => {
-            let mut e = plain(vec![0], vec![1]);
-            e.implicit_unit_clobbers = cached.xmm0_1.clone();
-            e
+            let mut effects = plain(vec![0], vec![1]);
+            effects.implicit_unit_clobbers = cached.xmm0_1.clone();
+            effects
         }
         Semantic::PackedBitSelectF32x4Reg => {
-            let mut e = plain(vec![0, 1, 2], vec![3]);
-            e.implicit_unit_clobbers = cached.xmm0_1.clone();
-            e
+            let mut effects = plain(vec![0, 1, 2], vec![3]);
+            effects.implicit_unit_clobbers = cached.xmm0_1.clone();
+            effects
         }
         Semantic::PackedConvertF32x4ToI32x4SaturatingReg
         | Semantic::PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg
@@ -942,9 +942,9 @@ fn encoded_effects(
         | Semantic::PackedNegF64x2Reg
         | Semantic::PackedReduceIntReg
         | Semantic::PackedReduceFloatReg => {
-            let mut e = plain(vec![0], vec![1]);
-            e.implicit_unit_clobbers = cached.xmm0_3.clone();
-            e
+            let mut effects = plain(vec![0], vec![1]);
+            effects.implicit_unit_clobbers = cached.xmm0_3.clone();
+            effects
         }
         Semantic::PackedMinF32x4Reg
         | Semantic::PackedMaxF32x4Reg
@@ -953,9 +953,9 @@ fn encoded_effects(
         | Semantic::PackedCmpGeU16x8Reg
         | Semantic::PackedCmpGtU16x8Reg
         | Semantic::PackedSubHalvingU16x8Reg => {
-            let mut e = plain(vec![0, 1], vec![2]);
-            e.implicit_unit_clobbers = cached.xmm0_3.clone();
-            e
+            let mut effects = plain(vec![0, 1], vec![2]);
+            effects.implicit_unit_clobbers = cached.xmm0_3.clone();
+            effects
         }
         Semantic::PackedShiftLeftUniformI16x8Reg
         | Semantic::PackedSseBinary128Reg
@@ -963,9 +963,9 @@ fn encoded_effects(
         | Semantic::Bmi2ExactShiftI64 => plain(vec![0, 1], vec![2]),
         Semantic::PackedSseMaterializeZero => plain(vec![], vec![0]),
         Semantic::PackedShiftLanesI16x8Reg | Semantic::PackedShiftLanesU16x8Reg => {
-            let mut e = plain(vec![0, 1], vec![2]);
-            e.implicit_unit_clobbers = cached.xmm0_5.clone();
-            e
+            let mut effects = plain(vec![0, 1], vec![2]);
+            effects.implicit_unit_clobbers = cached.xmm0_5.clone();
+            effects
         }
         Semantic::ExactDivideU64 => {
             let mut effects = clobber_flags(vec![0, 1, 3], vec![2]);

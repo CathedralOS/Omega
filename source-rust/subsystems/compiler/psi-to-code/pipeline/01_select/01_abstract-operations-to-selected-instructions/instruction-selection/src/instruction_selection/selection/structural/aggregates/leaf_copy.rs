@@ -179,7 +179,7 @@ pub(crate) fn copy(
             {
                 let geometry = lookup
                     .ordinary_geometry(function, *source, segs, result.structural_type)
-                    .filter(|g| g.readable)
+                    .filter(|grant| grant.readable)
                     .ok_or(invalid())?;
                 let (input, remaining) = projection_origin(
                     function,
@@ -960,8 +960,8 @@ pub(crate) fn reseat(
         }
         let existing_len = builder.transport.fragments.len();
         let mut forwarded_any = false;
-        for idx in 0..existing_len {
-            let mut fragment = builder.transport.fragments[idx];
+        for entry_index in 0..existing_len {
+            let mut fragment = builder.transport.fragments[entry_index];
             if fragment.place == *value {
                 fragment.place = destination.place();
                 builder.transport.fragments.push(fragment);

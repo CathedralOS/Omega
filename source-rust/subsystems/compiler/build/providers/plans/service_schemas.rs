@@ -236,11 +236,11 @@ impl ServiceSchema {
             });
         let earliest_duplicate_abi = if self.calling_applications.len() > 8 {
             let mut ordered: Vec<usize> = (0..self.calling_applications.len()).collect();
-            ordered.sort_unstable_by(|&a, &b| {
-                self.calling_applications[a]
+            ordered.sort_unstable_by(|&left, &right| {
+                self.calling_applications[left]
                     .abi
-                    .cmp(&self.calling_applications[b].abi)
-                    .then_with(|| a.cmp(&b))
+                    .cmp(&self.calling_applications[right].abi)
+                    .then_with(|| left.cmp(&right))
             });
             let mut earliest: Option<usize> = None;
             for pair in ordered.windows(2) {

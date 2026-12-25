@@ -49,7 +49,7 @@ impl<K: Ord, V> SortedIdMap<K, V> {
             return None;
         }
         self.rows[1..last_index]
-            .binary_search_by(|(k, _)| k.cmp(key))
+            .binary_search_by(|(entry_key, _)| entry_key.cmp(key))
             .ok()
             .map(|offset| offset + 1)
     }
@@ -68,7 +68,7 @@ impl<K: Ord, V> SortedIdMap<K, V> {
         if last_index <= 1 {
             return Err(1);
         }
-        match self.rows[1..last_index].binary_search_by(|(k, _)| k.cmp(key)) {
+        match self.rows[1..last_index].binary_search_by(|(entry_key, _)| entry_key.cmp(key)) {
             Ok(offset) => Ok(offset + 1),
             Err(offset) => Err(offset + 1),
         }
@@ -146,21 +146,24 @@ impl<K: Ord, V> SortedIdMap<K, V> {
     }
 
     pub(crate) fn retain(&mut self, mut keep: impl FnMut(&K, &mut V) -> bool) {
-        self.rows.retain_mut(|(k, v)| keep(k, v));
+        self.rows
+            .retain_mut(|(entry_key, entry_value)| keep(entry_key, entry_value));
     }
 
     pub(crate) fn keys(&self) -> std::iter::Map<std::slice::Iter<'_, (K, V)>, fn(&(K, V)) -> &K> {
-        self.rows.iter().map(|(k, _)| k)
+        self.rows.iter().map(|(entry_key, _)| entry_key)
     }
 
     pub(crate) fn values(&self) -> std::iter::Map<std::slice::Iter<'_, (K, V)>, fn(&(K, V)) -> &V> {
-        self.rows.iter().map(|(_, v)| v)
+        self.rows.iter().map(|(_, entry_value)| entry_value)
     }
 
     pub(crate) fn iter(
         &self,
     ) -> std::iter::Map<std::slice::Iter<'_, (K, V)>, fn(&(K, V)) -> (&K, &V)> {
-        self.rows.iter().map(|(k, v)| (k, v))
+        self.rows
+            .iter()
+            .map(|(entry_key, entry_value)| (entry_key, entry_value))
     }
 }
 
@@ -195,7 +198,7 @@ impl<K: Ord, V> FromIterator<(K, V)> for SortedIdMap<K, V> {
         if rows.len() > 1 && !rows.windows(2).all(|pair| pair[0].0 < pair[1].0) {
             // Stable sort preserves insertion order among equal keys so in-place
             // compaction retains the last value for each key, matching repeated `insert`.
-            rows.sort_by(|a, b| a.0.cmp(&b.0));
+            rows.sort_by(|left, right| left.0.cmp(&right.0));
             compact_sorted_map_keep_last(&mut rows);
         }
         Self { rows }
@@ -238,7 +241,9 @@ impl<'a, K, V> IntoIterator for &'a SortedIdMap<K, V> {
     type IntoIter = std::iter::Map<std::slice::Iter<'a, (K, V)>, fn(&'a (K, V)) -> (&'a K, &'a V)>;
 
     fn into_iter(self) -> Self::IntoIter {
-        self.rows.iter().map(|(k, v)| (k, v))
+        self.rows
+            .iter()
+            .map(|(entry_key, entry_value)| (entry_key, entry_value))
     }
 }
 

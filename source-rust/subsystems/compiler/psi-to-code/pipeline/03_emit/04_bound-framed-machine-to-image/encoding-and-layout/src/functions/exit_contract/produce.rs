@@ -259,8 +259,8 @@ pub(crate) fn check_exits(
     let layout_functions = if matches_positional_unique(
         source.functions.iter(),
         layout_fns_slice.iter(),
-        |f| f.machine,
-        |f| f.machine,
+        |function| function.machine,
+        |function| function.machine,
     ) {
         None
     } else {
@@ -278,7 +278,9 @@ pub(crate) fn check_exits(
     let callee_saved = UnitSet::from_slice(&convention.callee_saved);
     let stack_units = UnitSet::from_slice(&view(physical, stack_name)?.units);
     let link_units = link_name
-        .map(|name| view(physical, name).map(|v| UnitSet::from_slice(&v.units)))
+        .map(|name| {
+            view(physical, name).map(|register_view| UnitSet::from_slice(&register_view.units))
+        })
         .transpose()?
         .unwrap_or_default();
 
@@ -286,8 +288,8 @@ pub(crate) fn check_exits(
         let frame_idx = if matches_positional_unique(
             source.functions.iter(),
             frame.functions.iter(),
-            |f| f.machine,
-            |f| f.machine,
+            |function| function.machine,
+            |function| function.machine,
         ) {
             None
         } else {
@@ -305,8 +307,8 @@ pub(crate) fn check_exits(
         let protocol_idx = if matches_positional_unique(
             source.functions.iter(),
             protocol.functions.iter(),
-            |f| f.machine,
-            |f| f.machine,
+            |function| function.machine,
+            |function| function.machine,
         ) {
             None
         } else {
@@ -395,8 +397,8 @@ pub(crate) fn check_exits(
         let machine_blocks = if matches_positional_unique(
             function.blocks.iter(),
             machine_function.blocks.iter(),
-            |b| b.id,
-            |b| b.block,
+            |block| block.id,
+            |block| block.block,
         ) {
             None
         } else {
@@ -414,8 +416,8 @@ pub(crate) fn check_exits(
         let layout_blocks = if matches_positional_unique(
             function.blocks.iter(),
             layout_function.blocks.iter(),
-            |b| b.id,
-            |b| b.block,
+            |block| block.id,
+            |block| block.block,
         ) {
             None
         } else {
@@ -873,11 +875,11 @@ pub(crate) fn check_exits(
                                 .branch
                                 .as_deref()
                                 .map(|branch| match branch {
-                                    machine_code::ResolvedBranchEvidence::Conditional(b) => {
-                                        &b.decoded_effects
+                                    machine_code::ResolvedBranchEvidence::Conditional(branch_evidence) => {
+                                        &branch_evidence.decoded_effects
                                     }
-                                    machine_code::ResolvedBranchEvidence::Jump(b) => {
-                                        &b.decoded_effects
+                                    machine_code::ResolvedBranchEvidence::Jump(branch_evidence) => {
+                                        &branch_evidence.decoded_effects
                                     }
                                 })
                                 .ok_or(InstructionRosterMismatch(instruction.id))?

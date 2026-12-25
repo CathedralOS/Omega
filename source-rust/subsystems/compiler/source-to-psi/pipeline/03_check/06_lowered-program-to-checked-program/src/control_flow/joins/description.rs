@@ -146,11 +146,12 @@ impl DominanceRowIndex {
             row_points.push(row.available_from);
             match row.available_from {
                 ProgramPoint::BlockEntry(_) | ProgramPoint::AfterOperation(_) => {
-                    let (block, pos, _) = graph.locate_with_dominance_info(row.available_from)?;
+                    let (block, position, _) =
+                        graph.locate_with_dominance_info(row.available_from)?;
                     let slot = usize::try_from(block.get() - 1).unwrap_or(usize::MAX);
-                    let pos_u32 = u32::try_from(pos).expect("operation position exceeds u32");
+                    let pos_u32 = u32::try_from(position).expect("operation position exceeds u32");
                     let block_raw = u32::try_from(block.get()).expect("block identity exceeds u32");
-                    if pos == 0 {
+                    if position == 0 {
                         push_block_entry_node(
                             block_count,
                             &mut block_entry_head,
@@ -211,15 +212,15 @@ impl DominanceRowIndex {
                 let loc = row_block[row_pos];
                 if loc.block_raw != 0 && loc.position > 0 {
                     let slot = (loc.block_raw - 1) as usize;
-                    let dst = block_cursor[slot] as usize;
-                    block_row_entries[dst] = (loc.position, row_idx);
+                    let destination = block_cursor[slot] as usize;
+                    block_row_entries[destination] = (loc.position, row_idx);
                     block_cursor[slot] += 1;
                 }
                 let target_raw = edge_target[row_pos];
                 if target_raw != 0 {
                     let slot = (target_raw - 1) as usize;
-                    let dst = edge_cursor[slot] as usize;
-                    edge_target_row_entries[dst] = row_idx;
+                    let destination = edge_cursor[slot] as usize;
+                    edge_target_row_entries[destination] = row_idx;
                     edge_cursor[slot] += 1;
                 }
             }
@@ -332,8 +333,8 @@ impl DominanceRowIndex {
     ) -> Checked<()> {
         let (used_block, used_pos, used_dom) = graph.locate_with_dominance_info(at_edge)?;
         self.kept.clear();
-        let mut cur = Some(used_block);
-        while let Some(block) = cur {
+        let mut current = Some(used_block);
+        while let Some(block) = current {
             let slot = usize::try_from(block.get() - 1).unwrap_or(usize::MAX);
             if !self.block_entry_head.is_empty() {
                 let mut node = self.block_entry_head[slot];
@@ -347,7 +348,7 @@ impl DominanceRowIndex {
             let row_end = self.block_row_offsets[slot + 1] as usize;
             let rows = &self.block_row_entries[row_start..row_end];
             let limit = if block == used_block {
-                rows.partition_point(|&(pos, _)| (pos as usize) <= used_pos)
+                rows.partition_point(|&(position, _)| (position as usize) <= used_pos)
             } else {
                 rows.len()
             };
@@ -358,7 +359,7 @@ impl DominanceRowIndex {
             let edge_end = self.edge_target_row_offsets[slot + 1] as usize;
             self.kept
                 .extend_from_slice(&self.edge_target_row_entries[edge_start..edge_end]);
-            cur = graph.immediate_dominator(block)?;
+            current = graph.immediate_dominator(block)?;
         }
         if let ProgramPoint::Edge(used_edge) = at_edge {
             let start = self
@@ -391,18 +392,18 @@ impl DominanceRowIndex {
         out.clear();
         out.reserve(self.kept.len());
         for &row_idx in &self.kept {
-            let idx = row_idx as usize;
-            let dominates_entry = match self.row_block[idx].get() {
-                Some((block, pos)) => {
+            let row_index = row_idx as usize;
+            let dominates_entry = match self.row_block[row_index].get() {
+                Some((block, position)) => {
                     if block == entry_block {
-                        pos <= entry_pos
+                        position <= entry_pos
                     } else {
                         graph.dominance_of(block)?.dominates(entry_dom)
                     }
                 }
-                None => graph.dominates(self.row_points[idx], entry)?,
+                None => graph.dominates(self.row_points[row_index], entry)?,
             };
-            out.push((self.row_ids[idx], !dominates_entry));
+            out.push((self.row_ids[row_index], !dominates_entry));
         }
         Ok(())
     }

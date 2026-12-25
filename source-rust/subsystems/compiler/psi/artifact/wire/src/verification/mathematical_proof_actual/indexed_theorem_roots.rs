@@ -53,8 +53,8 @@ pub fn verify_indexed_theorem_roots(
         .enumerate()
         .filter_map(|(position, row)| Some((theorem_lookup_key(expected, row)?, position, row)))
         .collect();
-    if expected_index.len() > 1 && !expected_index.is_sorted_by(|a, b| a.0 <= b.0) {
-        expected_index.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    if expected_index.len() > 1 && !expected_index.is_sorted_by(|left, right| left.0 <= right.0) {
+        expected_index.sort_unstable_by(|left, right| left.0.cmp(&right.0));
     }
     let mut matched = vec![false; expected.proofs.indexed_theorems.len()];
     let mut pending = Vec::with_capacity(module.proofs.indexed_theorems.len());

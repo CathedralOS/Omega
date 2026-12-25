@@ -64,51 +64,51 @@ pub(in crate::post_alloc_opt) fn optimize_with_branch(
     // elide redundant `cmp`/`test` across flag-preserving instructions (including
     // `test r64, r64` after `and`/`or`/`xor` into `r64`).
     let mut known_flags: Option<KnownFlagOp> = None;
-    let mut i = 0;
-    while i < len {
-        if region[i].bytes.is_empty() {
-            i += 1;
+    let mut index = 0;
+    while index < len {
+        if region[index].bytes.is_empty() {
+            index += 1;
             continue;
         }
         #[cfg(feature = "elide-self-cmov")]
-        if is_conditional_self_move64(&region[i].bytes) {
-            region[i].bytes.clear();
+        if is_conditional_self_move64(&region[index].bytes) {
+            region[index].bytes.clear();
             changed = true;
             flags_cursor.valid = false;
-            i += 1;
+            index += 1;
             continue;
         }
-        if region[i].bytes.len() >= 10 && specialize_bit_scan(region, i) {
+        if region[index].bytes.len() >= 10 && specialize_bit_scan(region, index) {
             changed = true;
             flags_cursor.valid = false;
             known_flags = None;
-            i += 1;
+            index += 1;
             continue;
         }
         // Double-negation collapse: 5 consecutive instructions.
-        if i + 4 < len
-            && let Some(r) = match_sete_r8(&region[i].bytes)
-            && match_movzbl_same_reg(&region[i + 1].bytes, r)
-            && match_test_r64_self(&region[i + 2].bytes) == Some(r)
-            && match_sete_r8(&region[i + 3].bytes) == Some(r)
-            && match_movzbl_same_reg(&region[i + 4].bytes, r)
-            && flags_cursor.is_dead_from(region, i + 5, flags_dead_at_end)
+        if index + 4 < len
+            && let Some(register) = match_sete_r8(&region[index].bytes)
+            && match_movzbl_same_reg(&region[index + 1].bytes, register)
+            && match_test_r64_self(&region[index + 2].bytes) == Some(register)
+            && match_sete_r8(&region[index + 3].bytes) == Some(register)
+            && match_movzbl_same_reg(&region[index + 4].bytes, register)
+            && flags_cursor.is_dead_from(region, index + 5, flags_dead_at_end)
         {
-            flip_sete_to_setne(&mut region[i].bytes);
-            region[i + 2].bytes.clear();
-            region[i + 3].bytes.clear();
-            region[i + 4].bytes.clear();
+            flip_sete_to_setne(&mut region[index].bytes);
+            region[index + 2].bytes.clear();
+            region[index + 3].bytes.clear();
+            region[index + 4].bytes.clear();
             changed = true;
             flags_cursor.valid = false;
             known_flags = None;
-            i += 5;
+            index += 5;
             continue;
         }
         // Redundant `test r64, r64` after BMI1 `blsr r64, r64` (sets ZF = dst==0, SF = sign, OF = 0; PF/AF undefined).
-        if let Some(tested_reg) = match_test_r64_self(&region[i].bytes)
-            && i > 0
+        if let Some(tested_reg) = match_test_r64_self(&region[index].bytes)
+            && index > 0
             && let Some(blsr_dst) = {
-                let mut prev = i;
+                let mut prev = index;
                 let mut found = None;
                 while prev > 0 {
                     prev -= 1;
@@ -121,28 +121,28 @@ pub(in crate::post_alloc_opt) fn optimize_with_branch(
                 found
             }
             && blsr_dst == tested_reg
-            && blsr_zf_suffices(&region[i + 1..], flags_dead_at_end, final_branch)
+            && blsr_zf_suffices(&region[index + 1..], flags_dead_at_end, final_branch)
         {
-            region[i].bytes.clear();
+            region[index].bytes.clear();
             changed = true;
             flags_cursor.valid = false;
-            i += 1;
+            index += 1;
             continue;
         }
         // Redundant `cmp`/`test` elision across flag-preserving instructions.
-        if let Some(dep_gprs) = match_pure_reg_cmp_or_test(&region[i].bytes) {
+        if let Some(dep_gprs) = match_pure_reg_cmp_or_test(&region[index].bytes) {
             let is_redundant = match known_flags {
                 Some(KnownFlagOp::ExactRegCmpOrTest {
-                    len: klen,
+                    len: known_len,
                     ref bytes,
                     ..
-                }) => region[i].bytes.as_slice() == &bytes[..usize::from(klen)],
+                }) => region[index].bytes.as_slice() == &bytes[..usize::from(known_len)],
                 Some(KnownFlagOp::Result {
                     register,
                     wide,
                     logical,
                 }) => {
-                    let (test_wide, instruction) = scalar_operands(&region[i].bytes);
+                    let (test_wide, instruction) = scalar_operands(&region[index].bytes);
                     let self_test = matches!(instruction, [0x85, _]);
                     dep_gprs == 1 << register
                         && wide == test_wide
@@ -153,7 +153,7 @@ pub(in crate::post_alloc_opt) fn optimize_with_branch(
                             ))
                         && ((logical && self_test)
                             || result_flags_suffice(
-                                &region[i + 1..],
+                                &region[index + 1..],
                                 flags_dead_at_end,
                                 final_branch,
                                 logical,
@@ -162,152 +162,158 @@ pub(in crate::post_alloc_opt) fn optimize_with_branch(
                 None => false,
             };
             if is_redundant {
-                region[i].bytes.clear();
+                region[index].bytes.clear();
                 changed = true;
                 flags_cursor.valid = false;
-                i += 1;
+                index += 1;
                 continue;
             }
-            if region[i].bytes.len() <= 15 {
-                let mut buf = [0u8; 15];
-                buf[..region[i].bytes.len()].copy_from_slice(&region[i].bytes);
+            if region[index].bytes.len() <= 15 {
+                let mut buffer = [0u8; 15];
+                buffer[..region[index].bytes.len()].copy_from_slice(&region[index].bytes);
                 known_flags = Some(KnownFlagOp::ExactRegCmpOrTest {
-                    len: region[i].bytes.len() as u8,
-                    bytes: buf,
+                    len: region[index].bytes.len() as u8,
+                    bytes: buffer,
                     dep_gprs,
                 });
             } else {
                 known_flags = None;
             }
-            i += 1;
+            index += 1;
             continue;
         }
         // Update `known_flags` for non-cmp/test instructions.
-        if let Some(result) = scalar_result_flags(&region[i].bytes) {
+        if let Some(result) = scalar_result_flags(&region[index].bytes) {
             known_flags = Some(result);
-        } else if let Some(kf) = known_flags {
-            let preserves_flags = region[i].bytes.as_slice() == [0xc5, 0xf8, 0x77]
-                || decode_vex_simd_gpr_reads(&region[i].bytes).is_some();
+        } else if let Some(known_flag_op) = known_flags {
+            let preserves_flags = region[index].bytes.as_slice() == [0xc5, 0xf8, 0x77]
+                || decode_vex_simd_gpr_reads(&region[index].bytes).is_some();
             if !preserves_flags {
-                let d = crate::post_alloc_opt::x86::decode::decode_liveness(&region[i].bytes);
-                if d.is_barrier
-                    || (d.writes & REG_FLAGS) != 0
-                    || ((d.writes as u16) & kf.dep_gprs()) != 0
+                let decoded =
+                    crate::post_alloc_opt::x86::decode::decode_liveness(&region[index].bytes);
+                if decoded.is_barrier
+                    || (decoded.writes & REG_FLAGS) != 0
+                    || ((decoded.writes as u16) & known_flag_op.dep_gprs()) != 0
                 {
                     known_flags = None;
                 }
             }
         }
-        i += 1;
+        index += 1;
     }
 
     // Pass 1b: Collapse `mov %rA, %rB; and $imm/%rC, %rB` -> `test $imm/%rC, %rA`
     // (and dead-dst `and $imm8, %rB` -> `testb $imm8, %rB`) when `%rB` is dead afterward.
-    let mut i = 0;
-    while i < len {
-        if region[i].bytes.is_empty() {
-            i += 1;
+    let mut index = 0;
+    while index < len {
+        if region[index].bytes.is_empty() {
+            index += 1;
             continue;
         }
-        if let Some(j) = next_non_empty(region, i + 1)
-            && let Some((src, dst)) = match_mov_r64_r64(&region[i].bytes)
-            && dst != 4
+        if let Some(next_index) = next_non_empty(region, index + 1)
+            && let Some((source, destination)) = match_mov_r64_r64(&region[index].bytes)
+            && destination != 4
         {
-            if let Some((and_dst, imm)) = match_and64_imm(&region[j].bytes)
-                && and_dst == dst
-                && is_gpr_dead_from(region, j + 1, dst, live_gpr_at_end)
+            if let Some((and_dst, imm)) = match_and64_imm(&region[next_index].bytes)
+                && and_dst == destination
+                && is_gpr_dead_from(region, next_index + 1, destination, live_gpr_at_end)
             {
-                region[i].bytes.clear();
-                encode_test64_imm(src, imm, &mut region[j].bytes);
+                region[index].bytes.clear();
+                encode_test64_imm(source, imm, &mut region[next_index].bytes);
                 changed = true;
-                i = j + 1;
+                index = next_index + 1;
                 continue;
             }
-            if let Some((and_dst, and_src)) = match_and64_reg_reg(&region[j].bytes)
-                && and_dst == dst
-                && is_gpr_dead_from(region, j + 1, dst, live_gpr_at_end)
+            if let Some((and_dst, and_src)) = match_and64_reg_reg(&region[next_index].bytes)
+                && and_dst == destination
+                && is_gpr_dead_from(region, next_index + 1, destination, live_gpr_at_end)
             {
-                let rhs = if and_src == dst { src } else { and_src };
-                region[i].bytes.clear();
-                encode_test64_reg(rhs, src, &mut region[j].bytes);
+                let rhs = if and_src == destination {
+                    source
+                } else {
+                    and_src
+                };
+                region[index].bytes.clear();
+                encode_test64_reg(rhs, source, &mut region[next_index].bytes);
                 changed = true;
-                i = j + 1;
+                index = next_index + 1;
                 continue;
             }
         }
-        if let Some((and_dst, imm)) = match_and64_imm(&region[i].bytes)
+        if let Some((and_dst, imm)) = match_and64_imm(&region[index].bytes)
             && (0..=0x7f).contains(&imm)
-            && is_gpr_dead_from(region, i + 1, and_dst, live_gpr_at_end)
+            && is_gpr_dead_from(region, index + 1, and_dst, live_gpr_at_end)
         {
-            encode_test64_imm(and_dst, imm, &mut region[i].bytes);
+            encode_test64_imm(and_dst, imm, &mut region[index].bytes);
             changed = true;
         }
-        i += 1;
+        index += 1;
     }
 
     // Pass 1b2: Forward `mov %rA, %rB` copy-folding when `%rB` is dead afterward
     // (`mov %rB, %rC`, `mov %rB, mem`, or `cmp`/`test`/`add`/`sub`/`and`/`or`/`xor`
     // reading `%rB` as a non-modified operand).
-    let mut i = 0;
-    while i < len {
-        if region[i].bytes.is_empty() {
-            i += 1;
+    let mut index = 0;
+    while index < len {
+        if region[index].bytes.is_empty() {
+            index += 1;
             continue;
         }
-        if let Some(j) = next_non_empty(region, i + 1)
-            && let Some((src, dst)) = match_mov_r64_r64(&region[i].bytes)
-            && src != dst
-            && dst != 4
+        if let Some(next_index) = next_non_empty(region, index + 1)
+            && let Some((source, destination)) = match_mov_r64_r64(&region[index].bytes)
+            && source != destination
+            && destination != 4
         {
             // Copying back cannot change the source, even when both
             // registers remain live. Keep the first definition in that case.
-            if match_mov_r64_r64(&region[j].bytes) == Some((dst, src)) {
-                region[j].bytes.clear();
+            if match_mov_r64_r64(&region[next_index].bytes) == Some((destination, source)) {
+                region[next_index].bytes.clear();
                 changed = true;
                 continue;
             }
             if let Some((rewritten, overwrites_dst)) =
-                try_fold_mov_r64_into_next(&region[j].bytes, src, dst)
-                && (overwrites_dst || is_gpr_dead_from(region, j + 1, dst, live_gpr_at_end))
+                try_fold_mov_r64_into_next(&region[next_index].bytes, source, destination)
+                && (overwrites_dst
+                    || is_gpr_dead_from(region, next_index + 1, destination, live_gpr_at_end))
             {
-                region[i].bytes.clear();
-                rewritten.write_into(&mut region[j].bytes);
+                region[index].bytes.clear();
+                rewritten.write_into(&mut region[next_index].bytes);
                 changed = true;
-                i = j;
+                index = next_index;
                 continue;
             }
         }
-        i += 1;
+        index += 1;
     }
 
     // Pass 1b3: Elide redundant `mov $imm, %r` (when `%r` already holds the exact
     // 64-bit constant) and dead pure non-flag-writing GPR writes (`mov $imm`,
     // `mov %rA, %rB`, `lea`, reg-reg `movzx`/`movsx`/`movslq`).
     let mut known_imm: [Option<u64>; 16] = [None; 16];
-    for i in 0..len {
-        if region[i].bytes.is_empty() {
+    for index in 0..len {
+        if region[index].bytes.is_empty() {
             continue;
         }
         // The loop remains a scheduling barrier. Only carry its verified
         // count forward for consecutive copies or fills of the same size.
-        let alternative = region[i].alternative;
+        let alternative = region[index].alternative;
         if matches!(
             alternative.family,
             MachineAlternativeFamily::VectorCopyBytes
                 | MachineAlternativeFamily::VectorZeroBytes
                 | MachineAlternativeFamily::ZeroBytes
         ) {
-            let mut loop_bytes = region[i].bytes.to_vec();
-            if let Some(res) = isa_x86_64::specialize_x86_64_vector_byte_loop(
+            let mut loop_bytes = region[index].bytes.to_vec();
+            if let Some(specialized) = isa_x86_64::specialize_x86_64_vector_byte_loop(
                 alternative,
                 &mut loop_bytes,
                 &known_imm,
             ) {
-                if res.changed {
-                    region[i].bytes = loop_bytes.into();
+                if specialized.changed {
+                    region[index].bytes = loop_bytes.into();
                     changed = true;
                 }
-                let mut clobbered = res.clobbered_gpr_mask;
+                let mut clobbered = specialized.clobbered_gpr_mask;
                 while clobbered != 0 {
                     let bit = clobbered.trailing_zeros() as usize;
                     known_imm[bit] = None;
@@ -318,94 +324,98 @@ pub(in crate::post_alloc_opt) fn optimize_with_branch(
             }
             continue;
         }
-        if let Some((dst, val)) = match_mov_imm_to_gpr(&region[i].bytes) {
-            if known_imm[usize::from(dst)] == Some(val) {
-                region[i].bytes.clear();
+        if let Some((destination, value)) = match_mov_imm_to_gpr(&region[index].bytes) {
+            if known_imm[usize::from(destination)] == Some(value) {
+                region[index].bytes.clear();
                 changed = true;
                 continue;
             }
-            if dst != 4 && is_gpr_dead_from(region, i + 1, dst, live_gpr_at_end) {
-                region[i].bytes.clear();
+            if destination != 4 && is_gpr_dead_from(region, index + 1, destination, live_gpr_at_end)
+            {
+                region[index].bytes.clear();
                 changed = true;
                 continue;
             }
-            known_imm[usize::from(dst)] = Some(val);
+            known_imm[usize::from(destination)] = Some(value);
             continue;
         }
-        if let Some((src, dst)) = match_mov_r64_r64(&region[i].bytes) {
-            if src == dst || (dst != 4 && is_gpr_dead_from(region, i + 1, dst, live_gpr_at_end)) {
-                region[i].bytes.clear();
+        if let Some((source, destination)) = match_mov_r64_r64(&region[index].bytes) {
+            if source == destination
+                || (destination != 4
+                    && is_gpr_dead_from(region, index + 1, destination, live_gpr_at_end))
+            {
+                region[index].bytes.clear();
                 changed = true;
                 continue;
             }
-            known_imm[usize::from(dst)] = known_imm[usize::from(src)];
+            known_imm[usize::from(destination)] = known_imm[usize::from(source)];
             continue;
         }
-        if let Some(dst) = match_xor_r32_self(&region[i].bytes) {
-            known_imm[usize::from(dst)] = Some(0);
+        if let Some(destination) = match_xor_r32_self(&region[index].bytes) {
+            known_imm[usize::from(destination)] = Some(0);
             continue;
         }
         // Dead stack-frame GPR load `mov off(%rsp), %r` (cannot fault, does not
         // modify RFLAGS): delete when `%r` is overwritten before any read.
-        if let Some(load) = match_mov_mem_to_gpr(&region[i].bytes)
+        if let Some(load) = match_mov_mem_to_gpr(&region[index].bytes)
             && load.dst != 4
             && load.addr.gpr_reads() == (1u16 << 4)
-            && is_gpr_dead_from(region, i + 1, load.dst, live_gpr_at_end)
+            && is_gpr_dead_from(region, index + 1, load.dst, live_gpr_at_end)
         {
-            region[i].bytes.clear();
+            region[index].bytes.clear();
             changed = true;
             continue;
         }
         // Dead stack-frame VEX vector load `vmovups/vmovdqu off(%rsp), %vec`.
-        if let Some(vload) = match_vex_vec_load(&region[i].bytes)
+        if let Some(vload) = match_vex_vec_load(&region[index].bytes)
             && vload.addr.gpr_reads() == (1u16 << 4)
-            && is_vec_dead_from(region, i + 1, vload.dst)
+            && is_vec_dead_from(region, index + 1, vload.dst)
         {
-            region[i].bytes.clear();
+            region[index].bytes.clear();
             changed = true;
             continue;
         }
-        if region[i].bytes.as_slice() == [0xc5, 0xf8, 0x77]
-            || decode_vex_simd_gpr_reads(&region[i].bytes).is_some()
+        if region[index].bytes.as_slice() == [0xc5, 0xf8, 0x77]
+            || decode_vex_simd_gpr_reads(&region[index].bytes).is_some()
         {
             continue;
         }
-        let d = decode_x86_64(&region[i].bytes);
-        if d.is_barrier {
+        let decoded = decode_x86_64(&region[index].bytes);
+        if decoded.is_barrier {
             known_imm = [None; 16];
             continue;
         }
-        if d.mem == MemAccess::None
-            && (d.writes & !0xffff_u128) == 0
-            && (d.writes & (1u128 << 4)) == 0
-            && d.writes.count_ones() == 1
-            && !is_partial_gpr_write(&region[i].bytes)
+        if decoded.mem == MemAccess::None
+            && (decoded.writes & !0xffff_u128) == 0
+            && (decoded.writes & (1u128 << 4)) == 0
+            && decoded.writes.count_ones() == 1
+            && !is_partial_gpr_write(&region[index].bytes)
         {
-            let dst = d.writes.trailing_zeros() as u8;
-            if is_gpr_dead_from(region, i + 1, dst, live_gpr_at_end) {
-                region[i].bytes.clear();
+            let destination = decoded.writes.trailing_zeros() as u8;
+            if is_gpr_dead_from(region, index + 1, destination, live_gpr_at_end) {
+                region[index].bytes.clear();
                 changed = true;
                 continue;
             }
         }
-        let mut w = d.writes as u16;
-        while w != 0 {
-            let r = w.trailing_zeros() as usize;
-            known_imm[r] = None;
-            w &= w - 1;
+        let mut written_mask = decoded.writes as u16;
+        while written_mask != 0 {
+            let register_index = written_mask.trailing_zeros() as usize;
+            known_imm[register_index] = None;
+            written_mask &= written_mask - 1;
         }
     }
 
     // Pass 1c: `mov r32, 0` (or `movq $0, r64`) -> `xor r32, r32` when `RFLAGS` is dead.
     flags_cursor.valid = false;
-    for i in 0..len {
-        if region[i].bytes.is_empty() {
+    for index in 0..len {
+        if region[index].bytes.is_empty() {
             continue;
         }
-        if let Some((dst, 0)) = match_mov_imm_to_gpr(&region[i].bytes)
-            && flags_cursor.is_dead_from(region, i + 1, flags_dead_at_end)
+        if let Some((destination, 0)) = match_mov_imm_to_gpr(&region[index].bytes)
+            && flags_cursor.is_dead_from(region, index + 1, flags_dead_at_end)
         {
-            encode_xor_r32_self(dst, &mut region[i].bytes);
+            encode_xor_r32_self(destination, &mut region[index].bytes);
             changed = true;
             flags_cursor.valid = false;
         }
@@ -417,67 +427,68 @@ pub(in crate::post_alloc_opt) fn optimize_with_branch(
     //   `mov %rA, %rB; add %rC, %rB` -> `lea (%rA,%rC,1), %rB`
     // Runs right before Pass 2 so any resulting `lea` feeding `mem_op (%rB)` also folds.
     flags_cursor.valid = false;
-    let mut i = 0;
-    while i < len {
-        if region[i].bytes.is_empty() {
-            i += 1;
+    let mut index = 0;
+    while index < len {
+        if region[index].bytes.is_empty() {
+            index += 1;
             continue;
         }
         // Scalar selection can put both instructions in a single span. Match
         // the entire suffix and keep the original instruction identity.
-        let bytes = &region[i].bytes;
+        let bytes = &region[index].bytes;
         if bytes.len() >= 6
             && let Some((source, destination)) = match_mov_r64_r64(&bytes[..3])
             && source != destination
             && destination != 4
             && let Some(lea) = try_fold_mov_and_alu_to_lea(&bytes[3..], source, destination)
             && lea.len() < bytes.len()
-            && flags_cursor.is_dead_from(region, i + 1, flags_dead_at_end)
+            && flags_cursor.is_dead_from(region, index + 1, flags_dead_at_end)
         {
-            lea.write_into(&mut region[i].bytes);
+            lea.write_into(&mut region[index].bytes);
             changed = true;
             flags_cursor.valid = false;
-            i += 1;
+            index += 1;
             continue;
         }
-        if let Some(j) = next_non_empty(region, i + 1)
-            && let Some((src, dst)) = match_mov_r64_r64(&region[i].bytes)
-            && src != dst
-            && dst != 4
-            && let Some(lea_bytes) = try_fold_mov_and_alu_to_lea(&region[j].bytes, src, dst)
-            && flags_cursor.is_dead_from(region, j + 1, flags_dead_at_end)
+        if let Some(next_index) = next_non_empty(region, index + 1)
+            && let Some((source, destination)) = match_mov_r64_r64(&region[index].bytes)
+            && source != destination
+            && destination != 4
+            && let Some(lea_bytes) =
+                try_fold_mov_and_alu_to_lea(&region[next_index].bytes, source, destination)
+            && flags_cursor.is_dead_from(region, next_index + 1, flags_dead_at_end)
         {
-            region[i].bytes.clear();
-            lea_bytes.write_into(&mut region[j].bytes);
+            region[index].bytes.clear();
+            lea_bytes.write_into(&mut region[next_index].bytes);
             changed = true;
             flags_cursor.valid = false;
-            i = j + 1;
+            index = next_index + 1;
             continue;
         }
-        i += 1;
+        index += 1;
     }
 
     // Pass 2: expose frame operands before forwarding and folding extensions.
     changed |= fold_scalar_operands(region, live_gpr_at_end);
 
     // Pass 3 (Rule B): `vmovups/vmovdqu mem, %vec_tmp; VEX_ALU` -> `VEX_ALU mem, ...`.
-    let mut i = 0;
-    while i < len {
-        if region[i].bytes.is_empty() {
-            i += 1;
+    let mut index = 0;
+    while index < len {
+        if region[index].bytes.is_empty() {
+            index += 1;
             continue;
         }
-        if let Some(j) = next_non_empty(region, i + 1)
-            && let Some(load) = match_vex_vec_load(&region[i].bytes)
-            && let Some(rewritten) = try_fold_vex_load_into_alu(region, j, load)
+        if let Some(next_index) = next_non_empty(region, index + 1)
+            && let Some(load) = match_vex_vec_load(&region[index].bytes)
+            && let Some(rewritten) = try_fold_vex_load_into_alu(region, next_index, load)
         {
-            region[i].bytes.clear();
-            rewritten.write_into(&mut region[j].bytes);
+            region[index].bytes.clear();
+            rewritten.write_into(&mut region[next_index].bytes);
             changed = true;
-            i = j + 1;
+            index = next_index + 1;
             continue;
         }
-        i += 1;
+        index += 1;
     }
 
     // Rule C: regions stop at block entries. Skip only deleted instructions.

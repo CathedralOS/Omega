@@ -1093,7 +1093,11 @@ pub fn validate_callable_evidence_contracts_in(
     lanes: &[EvidenceContractLane],
 ) -> Result<(), &'static str> {
     if catalog.contracts.len() > 1 {
-        let mut contract_ids: Vec<_> = catalog.contracts.iter().map(|c| c.id).collect();
+        let mut contract_ids: Vec<_> = catalog
+            .contracts
+            .iter()
+            .map(|contract| contract.id)
+            .collect();
         if !contract_ids.windows(2).all(|pair| pair[0] < pair[1]) {
             contract_ids.sort_unstable();
             if contract_ids.windows(2).any(|pair| pair[0] == pair[1]) {

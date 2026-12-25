@@ -70,9 +70,9 @@ impl RegisterFragmentTable {
         for &(reg_idx, frag) in pairs {
             let slot = reg_idx as usize;
             if slot < register_count {
-                let pos = offsets[slot] as usize;
-                items[pos] = frag;
-                offsets[slot] = (pos + 1) as u32;
+                let write_position = offsets[slot] as usize;
+                items[write_position] = frag;
+                offsets[slot] = (write_position + 1) as u32;
             }
         }
         offsets.copy_within(0..register_count, 1);
@@ -111,10 +111,10 @@ pub(super) fn register_fragments(
             .checked_add(1)
             .ok_or(LiveRangeError::PointOverflow { function })?;
         for &register in &block.virtual_live_out {
-            if let Some(&idx) = register_index.get(register.0 as usize)
-                && idx != u32::MAX
+            if let Some(&canonical_index) = register_index.get(register.0 as usize)
+                && canonical_index != u32::MAX
             {
-                open_end[idx as usize] = block_end;
+                open_end[canonical_index as usize] = block_end;
             }
         }
         // Walking instructions backward lets us close each fragment at its defining instruction using
@@ -128,14 +128,14 @@ pub(super) fn register_fragments(
             let ops = liveness
                 .operand_positions
                 .span_or_empty(instruction.operands);
-            for (op_idx, op) in ops.iter().enumerate() {
+            for (op_idx, operand) in ops.iter().enumerate() {
                 if !matches!(
-                    op.access,
+                    operand.access,
                     RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
                 ) {
                     continue;
                 }
-                let register = op.virtual_register;
+                let register = operand.virtual_register;
                 if ops[..op_idx].iter().any(|prev| {
                     prev.virtual_register == register
                         && matches!(
@@ -145,13 +145,13 @@ pub(super) fn register_fragments(
                 }) {
                     continue;
                 }
-                if let Some(&idx) = register_index.get(register.0 as usize)
-                    && idx != u32::MAX
+                if let Some(&canonical_index) = register_index.get(register.0 as usize)
+                    && canonical_index != u32::MAX
                 {
-                    if open_end[idx as usize] == u32::MAX {
-                        open_end[idx as usize] = after_end;
+                    if open_end[canonical_index as usize] == u32::MAX {
+                        open_end[canonical_index as usize] = after_end;
                     }
-                    let also_used = op.access == RegisterOperandAccess::UseDef
+                    let also_used = operand.access == RegisterOperandAccess::UseDef
                         || ops.iter().any(|other| {
                             other.virtual_register == register
                                 && matches!(
@@ -161,43 +161,44 @@ pub(super) fn register_fragments(
                         });
                     if !also_used {
                         block_frags.push((
-                            idx,
+                            canonical_index,
                             LiveRangeFragment {
                                 block: block.block,
                                 start: LiveRangePoint(after),
-                                end: LiveRangePoint(open_end[idx as usize]),
+                                end: LiveRangePoint(open_end[canonical_index as usize]),
                             },
                         ));
-                        open_end[idx as usize] = u32::MAX;
+                        open_end[canonical_index as usize] = u32::MAX;
                     }
                 }
             }
-            for op in ops {
+            for operand in ops {
                 if matches!(
-                    op.access,
+                    operand.access,
                     RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
-                ) && let Some(&idx) = register_index.get(op.virtual_register.0 as usize)
-                    && idx != u32::MAX
-                    && open_end[idx as usize] == u32::MAX
+                ) && let Some(&canonical_index) =
+                    register_index.get(operand.virtual_register.0 as usize)
+                    && canonical_index != u32::MAX
+                    && open_end[canonical_index as usize] == u32::MAX
                 {
-                    open_end[idx as usize] = after;
+                    open_end[canonical_index as usize] = after;
                 }
             }
         }
         for &register in &block.virtual_live_in {
-            if let Some(&idx) = register_index.get(register.0 as usize)
-                && idx != u32::MAX
-                && open_end[idx as usize] != u32::MAX
+            if let Some(&canonical_index) = register_index.get(register.0 as usize)
+                && canonical_index != u32::MAX
+                && open_end[canonical_index as usize] != u32::MAX
             {
                 block_frags.push((
-                    idx,
+                    canonical_index,
                     LiveRangeFragment {
                         block: block.block,
                         start: LiveRangePoint(block_start),
-                        end: LiveRangePoint(open_end[idx as usize]),
+                        end: LiveRangePoint(open_end[canonical_index as usize]),
                     },
                 ));
-                open_end[idx as usize] = u32::MAX;
+                open_end[canonical_index as usize] = u32::MAX;
             }
         }
         all_frags.extend(block_frags.drain(..).rev());

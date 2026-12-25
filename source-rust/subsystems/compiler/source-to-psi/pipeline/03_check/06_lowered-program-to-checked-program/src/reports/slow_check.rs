@@ -107,7 +107,7 @@ impl MonitorInner {
     fn meta(&self, id: MachineId) -> Option<&MachineMeta> {
         usize::try_from(id.get().checked_sub(1)?)
             .ok()
-            .and_then(|idx| self.machines.get(idx))
+            .and_then(|machine_index| self.machines.get(machine_index))
     }
 
     fn format_machine(&self, id: MachineId) -> String {
@@ -217,26 +217,27 @@ fn select_top_slowest(completed: &[CompletedMachine], limit: usize) -> Vec<Compl
     if limit == 0 || completed.is_empty() {
         return Vec::new();
     }
-    let comes_before = |a: &CompletedMachine, b: &CompletedMachine| {
-        b.elapsed_ms
-            .cmp(&a.elapsed_ms)
-            .then_with(|| a.machine.cmp(&b.machine))
+    let comes_before = |first: &CompletedMachine, second: &CompletedMachine| {
+        second
+            .elapsed_ms
+            .cmp(&first.elapsed_ms)
+            .then_with(|| first.machine.cmp(&second.machine))
     };
     let mut top: Vec<CompletedMachine> = Vec::with_capacity(limit.min(completed.len()));
     for entry in completed {
         if top.len() < limit {
-            let pos = top
+            let insert_at = top
                 .binary_search_by(|existing| comes_before(existing, entry))
-                .unwrap_or_else(|pos| pos);
-            top.insert(pos, entry.clone());
+                .unwrap_or_else(|index| index);
+            top.insert(insert_at, entry.clone());
         } else if let Some(worst) = top.last()
             && comes_before(entry, worst).is_lt()
         {
-            let pos = top
+            let insert_at = top
                 .binary_search_by(|existing| comes_before(existing, entry))
-                .unwrap_or_else(|pos| pos);
+                .unwrap_or_else(|index| index);
             top.pop();
-            top.insert(pos, entry.clone());
+            top.insert(insert_at, entry.clone());
         }
     }
     top

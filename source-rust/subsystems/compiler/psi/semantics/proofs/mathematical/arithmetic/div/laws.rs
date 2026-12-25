@@ -14,13 +14,39 @@ mod strict_mul;
 pub(in crate::arithmetic) fn emit_div_laws(
     arena: &mut TermArena,
     declarations: &mut Vec<Declaration>,
-    c: IntegerCore,
-    o: IntegerOrderLaws,
-    m: IntegerMulLaws,
+    core: IntegerCore,
+    order_laws: IntegerOrderLaws,
+    mul_laws: IntegerMulLaws,
     cmp: IntegerCompareOps,
-    d: IntegerDivOps,
+    div_ops: IntegerDivOps,
 ) -> Option<IntegerDivLaws> {
-    let cr = core_rem::emit_core_rem_laws(arena, declarations, c, o, m, cmp, d)?;
-    let bd = bounds::emit_bound_laws(arena, declarations, c, o, m, cmp, d, &cr)?;
-    strict_mul::emit_strict_mul_laws(arena, declarations, c, o, m, d, &cr, &bd)
+    let cr = core_rem::emit_core_rem_laws(
+        arena,
+        declarations,
+        core,
+        order_laws,
+        mul_laws,
+        cmp,
+        div_ops,
+    )?;
+    let bd = bounds::emit_bound_laws(
+        arena,
+        declarations,
+        core,
+        order_laws,
+        mul_laws,
+        cmp,
+        div_ops,
+        &cr,
+    )?;
+    strict_mul::emit_strict_mul_laws(
+        arena,
+        declarations,
+        core,
+        order_laws,
+        mul_laws,
+        div_ops,
+        &cr,
+        &bd,
+    )
 }

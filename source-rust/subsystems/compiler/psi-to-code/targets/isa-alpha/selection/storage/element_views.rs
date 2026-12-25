@@ -10,7 +10,7 @@ impl Selector<'_> {
     ) -> Result<StructuralArrayLayout, String> {
         self.structural_arrays
             .binary_search_by_key(&place, |&(slot, _)| slot)
-            .map(|pos| self.structural_arrays[pos].1)
+            .map(|position| self.structural_arrays[position].1)
             .map_err(|_| format!("unsupported Alpha non-local structural array {place:?}"))
     }
 
@@ -28,7 +28,7 @@ impl Selector<'_> {
         for (ordinal, element) in elements.iter().enumerate() {
             let offset = u32::try_from(ordinal)
                 .ok()
-                .and_then(|idx| idx.checked_mul(layout.stride))
+                .and_then(|index| index.checked_mul(layout.stride))
                 .ok_or("Alpha structural array element offset overflow")?;
             self.copy_projected_into_local(
                 place,
@@ -44,7 +44,7 @@ impl Selector<'_> {
     pub(super) fn element_view_layout(&self, place: PlaceId) -> Result<LocalElementView, String> {
         self.element_views
             .binary_search_by_key(&place, |&(slot, _)| slot)
-            .map(|pos| self.element_views[pos].1)
+            .map(|position| self.element_views[position].1)
             .map_err(|_| format!("unsupported Alpha non-local element view {place:?}"))
     }
 
@@ -64,7 +64,7 @@ impl Selector<'_> {
         }
         let decl = resolver
             .declaration(ty)
-            .map_err(|err| format!("unknown Alpha view window source type {ty:?}: {err:?}"))?;
+            .map_err(|error| format!("unknown Alpha view window source type {ty:?}: {error:?}"))?;
         match decl.shape {
             StructuralTypeShape::ElementView { .. }
             | StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { .. }) => {
@@ -190,7 +190,7 @@ impl Selector<'_> {
                 .ok_or("missing structural contract for Alpha EstablishElementView")?;
             let decl = resolver
                 .declaration(result_type)
-                .map_err(|err| format!("unknown Alpha element view type: {err:?}"))?;
+                .map_err(|error| format!("unknown Alpha element view type: {error:?}"))?;
             match decl.shape {
                 StructuralTypeShape::ElementView {
                     element: view_elem,
@@ -207,7 +207,7 @@ impl Selector<'_> {
                 StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { access }) => {
                     let elem_decl = resolver
                         .declaration(element)
-                        .map_err(|err| format!("unknown Alpha byte view element: {err:?}"))?;
+                        .map_err(|error| format!("unknown Alpha byte view element: {error:?}"))?;
                     if !matches!(
                         elem_decl.shape,
                         StructuralTypeShape::PrimitiveScalar(
@@ -268,9 +268,9 @@ impl Selector<'_> {
                 .resolver
                 .as_ref()
                 .ok_or("missing structural contract for Alpha EstablishElementView")?;
-            let src_decl = resolver
-                .declaration(src_type)
-                .map_err(|err| format!("unknown Alpha view source type {src_type:?}: {err:?}"))?;
+            let src_decl = resolver.declaration(src_type).map_err(|error| {
+                format!("unknown Alpha view source type {src_type:?}: {error:?}")
+            })?;
             match src_decl.shape {
                 StructuralTypeShape::FixedArray {
                     element: arr_elem,
@@ -279,9 +279,9 @@ impl Selector<'_> {
                     let extent = length
                         .literal()
                         .ok_or("unclosed Alpha fixed array length in EstablishElementView")?;
-                    let shape = resolver
-                        .shape(arr_elem)
-                        .map_err(|err| format!("invalid Alpha source element shape: {err:?}"))?;
+                    let shape = resolver.shape(arr_elem).map_err(|error| {
+                        format!("invalid Alpha source element shape: {error:?}")
+                    })?;
                     let stride = calling_conventions::terminal_layout::checked_align_up_u32(
                         shape.byte_size,
                         u32::from(shape.alignment),
@@ -313,8 +313,8 @@ impl Selector<'_> {
                     element: src_elem,
                     access,
                 } => {
-                    let shape = resolver.shape(src_elem).map_err(|err| {
-                        format!("invalid Alpha source view element shape: {err:?}")
+                    let shape = resolver.shape(src_elem).map_err(|error| {
+                        format!("invalid Alpha source view element shape: {error:?}")
                     })?;
                     let stride = calling_conventions::terminal_layout::checked_align_up_u32(
                         shape.byte_size,
@@ -559,7 +559,7 @@ impl Selector<'_> {
             .value_types
             .binary_search_by_key(&value, |&(id, _)| id)
             .ok()
-            .map(|pos| self.value_types[pos].1);
+            .map(|position| self.value_types[position].1);
         if value_type != Some(element_scalar) {
             return Err("Alpha element view write scalar mismatch".into());
         }
@@ -578,7 +578,7 @@ impl Selector<'_> {
             .ok_or("missing structural contract for Alpha projected element view")?;
         let decl = resolver
             .declaration(view_type)
-            .map_err(|err| format!("unknown Alpha element view type {view_type:?}: {err:?}"))?;
+            .map_err(|error| format!("unknown Alpha element view type {view_type:?}: {error:?}"))?;
         let StructuralTypeShape::ElementView { element, .. } = decl.shape else {
             return Err(format!("expected Alpha element view type for {place:?}"));
         };
@@ -603,7 +603,7 @@ impl Selector<'_> {
         }
         let width = u8::try_from(projected.leaf_byte_size)
             .ok()
-            .filter(|w| matches!(w, 1 | 2 | 4 | 8 | 16))
+            .filter(|width| matches!(width, 1 | 2 | 4 | 8 | 16))
             .ok_or("unsupported Alpha projected element view read width")?;
         self.load_le_bytes(destination, width, scalar_type)
     }
@@ -627,13 +627,13 @@ impl Selector<'_> {
             .value_types
             .binary_search_by_key(&value, |&(id, _)| id)
             .ok()
-            .map(|pos| self.value_types[pos].1);
+            .map(|position| self.value_types[position].1);
         if value_type != projected.leaf_scalar {
             return Err("Alpha projected element view write scalar mismatch".into());
         }
         let width = u8::try_from(projected.leaf_byte_size)
             .ok()
-            .filter(|w| matches!(w, 1 | 2 | 4 | 8 | 16))
+            .filter(|width| matches!(width, 1 | 2 | 4 | 8 | 16))
             .ok_or("unsupported Alpha projected element view write width")?;
         self.store_value_le_bytes(value, width)
     }
@@ -653,7 +653,7 @@ impl Selector<'_> {
             .ok_or("missing structural contract for Alpha projected element view")?;
         let decl = resolver
             .declaration(view_ty)
-            .map_err(|err| format!("unknown Alpha element view type {view_ty:?}: {err:?}"))?;
+            .map_err(|error| format!("unknown Alpha element view type {view_ty:?}: {error:?}"))?;
         let StructuralTypeShape::ElementView { element, .. } = decl.shape else {
             return Err(format!(
                 "Alpha projected target {view_ty:?} is not an element view"
@@ -844,7 +844,7 @@ impl Selector<'_> {
             }
             let width = u8::try_from(projected.leaf_byte_size)
                 .ok()
-                .filter(|w| matches!(w, 1 | 2 | 4 | 8 | 16))
+                .filter(|width| matches!(width, 1 | 2 | 4 | 8 | 16))
                 .ok_or("unsupported Alpha projected element view read width")?;
             self.load_le_bytes(destination, width, scalar_type)
         }
@@ -895,7 +895,7 @@ impl Selector<'_> {
             .value_types
             .binary_search_by_key(&value, |&(id, _)| id)
             .ok()
-            .map(|pos| self.value_types[pos].1);
+            .map(|position| self.value_types[position].1);
         if path.is_empty() && elem_indices.is_empty() {
             let (Some(width), Some(element_scalar)) = (view.element_width, view.element_scalar)
             else {
@@ -912,7 +912,7 @@ impl Selector<'_> {
             }
             let width = u8::try_from(projected.leaf_byte_size)
                 .ok()
-                .filter(|w| matches!(w, 1 | 2 | 4 | 8 | 16))
+                .filter(|width| matches!(width, 1 | 2 | 4 | 8 | 16))
                 .ok_or("unsupported Alpha projected element view write width")?;
             self.store_value_le_bytes(value, width)
         }
