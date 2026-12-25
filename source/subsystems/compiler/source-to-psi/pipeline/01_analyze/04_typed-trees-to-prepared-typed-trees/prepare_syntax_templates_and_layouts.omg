@@ -92,10 +92,7 @@ public machine application_hash_with_consts(
     has_const: @[bool8],
     const_values: @[u64]
 ) -> u64 {
-    let argument_limit: u64 = match type_arguments.length <= |ps_root|::MAX_SPEC_TYPE_ARGS {
-        true -> type_arguments.length,
-        false -> |ps_root|::MAX_SPEC_TYPE_ARGS
-    };
+    let argument_limit: u64 = type_arguments.length;
     let h1: u64 = |spec_idx|::mix_u32(|spec_idx|::FNV1A_OFFSET_BASIS, template_symbol);
     let h2: u64 = |spec_idx|::mix_u32(h1, 1u32);
     let h3: u64 = |spec_idx|::mix_u32(h2, 0u32);

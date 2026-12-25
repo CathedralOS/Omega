@@ -220,50 +220,62 @@ public machine defer_open_call(
 ) -> bool8
     requires site < |pside|::MAX_PREPARED_EXPRS
         && symbols.length == pending.length
-        && symbols.length <= |ps_root|::MAX_SPEC_TYPE_ARGS
+        && symbols.length <= 4294967295u64
         && symbols.length == structures.length
         && symbols.length == has_consts.length
         && symbols.length == values.length {
     transition {
         |static_args|::enclosing_generic_owner(resolved, caller) == |rside|::SYMBOL_NONE -> false,
         _ -> {
-            mutable operands: [|pside|::OpenArgument; |ps_root|::MAX_SPEC_TYPE_ARGS];
-            let open: bool8 = collect(resolved, typed, caller, symbols, structures, has_consts, values, pending, @mutable operands[..], 0, false);
-            let base: u64 = prepared.open_argument_count as u64;
-            let count: u64 = symbols.length;
-            let destination: |pside|::OpenTarget = match receiver == |rside|::SYMBOL_NONE {
-                true -> |pside|::OpenTarget::Machine {
-                        provider: provider,
-                        symbol: target,
-                        first: base as u32,
-                        count: count as u32
-                    },
-                false -> |pside|::OpenTarget::Requirement {
-                        symbol: target,
-                        receiver: receiver,
-                        first: base as u32,
-                        count: count as u32,
-                        arity: arity
-                    }
-            };
-            transition {
-                !open && receiver == |rside|::SYMBOL_NONE -> false,
-                base > 4294967295u64 - count || !|pside|::ensure_open_arguments_len(prepared, base + count) || !|pside|::append_open_call(prepared, caller, site as u32, destination) -> {
+            mutable operands_column: |static_args|::ArgumentColumn<|pside|::OpenArgument> = |static_args|::column::<|pside|::OpenArgument>(symbols.length);
+            let operands: @mutable [|pside|::OpenArgument] = |static_args|::column_values::<|pside|::OpenArgument>(@mutable operands_column);
+            let outcome: bool8 = match symbols.length <= operands.length {
+                false -> {
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, target);
                     true
                 },
-                _ -> {
-                    let args_dst: @mutable [|pside|::OpenArgument] = |pside|::open_arguments_mut_slice(prepared);
-                    match base <= args_dst.length && count <= args_dst.length - base && base <= 4294967295u64 - count {
-                        true -> {
-                            store(@operands[..count], @mutable args_dst[base..base + count], 0);
-                            prepared.open_argument_count = (base + count) as u32;
-                        },
-                        false -> {}
+                true -> {
+                    let open: bool8 = collect(resolved, typed, caller, symbols, structures, has_consts, values, pending, @mutable operands[..], 0, false);
+                    let base: u64 = prepared.open_argument_count as u64;
+                    let count: u64 = symbols.length;
+                    let destination: |pside|::OpenTarget = match receiver == |rside|::SYMBOL_NONE {
+                        true -> |pside|::OpenTarget::Machine {
+                                provider: provider,
+                                symbol: target,
+                                first: base as u32,
+                                count: count as u32
+                            },
+                        false -> |pside|::OpenTarget::Requirement {
+                                symbol: target,
+                                receiver: receiver,
+                                first: base as u32,
+                                count: count as u32,
+                                arity: arity
+                            }
                     };
-                    true
+                    let answer: bool8 = match {
+                        !open && receiver == |rside|::SYMBOL_NONE -> false,
+                        base > 4294967295u64 - count || !|pside|::ensure_open_arguments_len(prepared, base + count) || !|pside|::append_open_call(prepared, caller, site as u32, destination) -> {
+                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, target);
+                            true
+                        },
+                        _ -> {
+                            let args_dst: @mutable [|pside|::OpenArgument] = |pside|::open_arguments_mut_slice(prepared);
+                            match base <= args_dst.length && count <= args_dst.length - base && base <= 4294967295u64 - count {
+                                true -> {
+                                    store(@operands[..count], @mutable args_dst[base..base + count], 0);
+                                    prepared.open_argument_count = (base + count) as u32;
+                                },
+                                false -> {}
+                            };
+                            true
+                        }
+                    };
+                    answer
                 }
-            }
+            };
+            |static_args|::release_column::<|pside|::OpenArgument>(move operands_column);
+            outcome
         }
     }
 
@@ -680,101 +692,138 @@ machine close_machine(
         count == 0 && (|rside|::symbol_parent_get(resolved, target -1) == caller || (|pside|::get_sym_enclosing_generic_param_count(prepared, symbol) > 0u32 && |static_args|::enclosing_generic_owner(resolved, caller) != |rside|::SYMBOL_NONE && |static_args|::enclosing_generic_owner(resolved, symbol) == |static_args|::enclosing_generic_owner(resolved, caller))) -> {
             let parent_count: u64 = |pside|::spec_arg_count_get(@prepared.specs, cursor) as u64;
             let parent_start: u64 = |pside|::spec_arg_start_get(@prepared.specs, cursor) as u64;
-            transition parent_count > 0 && parent_count <= |ps_root|::MAX_SPEC_TYPE_ARGS && parent_start <= prepared.specs.type_args.length && parent_count <= prepared.specs.type_args.length - parent_start
+            transition parent_count > 0 && parent_start <= prepared.specs.type_args.length && parent_count <= prepared.specs.type_args.length - parent_start
                     && parent_start + parent_count <= (prepared.specs.type_args_count as u64) {
                 false -> |pside|::CallTarget::Missing,
                 true -> {
-                    mutable closed: [u32; |ps_root|::MAX_SPEC_TYPE_ARGS];
-                    mutable structures: [u32; |ps_root|::MAX_SPEC_TYPE_ARGS];
-                    mutable has_consts: [bool8; |ps_root|::MAX_SPEC_TYPE_ARGS];
-                    mutable const_vals: [u64; |ps_root|::MAX_SPEC_TYPE_ARGS];
-                    let decl_index: u32 = |rside|::symbol_decl_index_get(resolved, target -1);
-                    let target_is_nested: bool8 = |rside|::symbol_kind_get(resolved, target -1) == |rside|::KIND_STATE;
-                    copy_parent_args(
-                        @prepared.specs,
-                        parent_start,
-                        0,
-                        @mutable closed[..parent_count],
-                        @mutable structures[..parent_count],
-                        @mutable has_consts[..parent_count],
-                        @mutable const_vals[..parent_count]
-                    );
-                    let key: u64 = |ps_tpl|::application_hash_with_consts(
-                        symbol,
-                        @closed[..parent_count],
-                        @structures[..parent_count],
-                        @has_consts[..parent_count],
-                        @const_vals[..parent_count]
-                    );
-                    let spec: u32 = |pside|::register_specialization(
-                        prepared,
-                        |pside|::MachineTemplate { symbol: symbol, provider: provider },
-                        decl_index,
-                        target_is_nested && provider == 0,
-                        key,
-                        @closed[..parent_count],
-                        @structures[..parent_count],
-                        @has_consts[..parent_count],
-                        @const_vals[..parent_count]
-                    );
-                    transition spec != |pside|::SPEC_NONE {
-                        true -> |pside|::CallTarget::Machine { spec: spec },
-                        false -> |pside|::CallTarget::Missing
-                    }
+                    mutable closed_column: |static_args|::ArgumentColumn<u32> = |static_args|::column::<u32>(parent_count);
+                    let closed: @mutable [u32] = |static_args|::column_values::<u32>(@mutable closed_column);
+                    mutable structures_column: |static_args|::ArgumentColumn<u32> = |static_args|::column::<u32>(parent_count);
+                    let structures: @mutable [u32] = |static_args|::column_values::<u32>(@mutable structures_column);
+                    mutable has_consts_column: |static_args|::ArgumentColumn<bool8> = |static_args|::column::<bool8>(parent_count);
+                    let has_consts: @mutable [bool8] = |static_args|::column_values::<bool8>(@mutable has_consts_column);
+                    mutable const_vals_column: |static_args|::ArgumentColumn<u64> = |static_args|::column::<u64>(parent_count);
+                    let const_vals: @mutable [u64] = |static_args|::column_values::<u64>(@mutable const_vals_column);
+                    let outcome: |pside|::CallTarget = match parent_count <= closed.length && parent_count <= structures.length && parent_count <= has_consts.length
+                            && parent_count <= const_vals.length {
+                        false -> {
+                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, symbol);
+                            |pside|::CallTarget::Missing
+                        },
+                        true -> {
+                            let decl_index: u32 = |rside|::symbol_decl_index_get(resolved, target -1);
+                            let target_is_nested: bool8 = |rside|::symbol_kind_get(resolved, target -1) == |rside|::KIND_STATE;
+                            copy_parent_args(
+                                @prepared.specs,
+                                parent_start,
+                                0,
+                                @mutable closed[..parent_count],
+                                @mutable structures[..parent_count],
+                                @mutable has_consts[..parent_count],
+                                @mutable const_vals[..parent_count]
+                            );
+                            let key: u64 = |ps_tpl|::application_hash_with_consts(
+                                symbol,
+                                @closed[..parent_count],
+                                @structures[..parent_count],
+                                @has_consts[..parent_count],
+                                @const_vals[..parent_count]
+                            );
+                            let spec: u32 = |pside|::register_specialization(
+                                prepared,
+                                |pside|::MachineTemplate { symbol: symbol, provider: provider },
+                                decl_index,
+                                target_is_nested && provider == 0,
+                                key,
+                                @closed[..parent_count],
+                                @structures[..parent_count],
+                                @has_consts[..parent_count],
+                                @const_vals[..parent_count]
+                            );
+                            let answer: |pside|::CallTarget = match spec != |pside|::SPEC_NONE {
+                                true -> |pside|::CallTarget::Machine { spec: spec },
+                                false -> |pside|::CallTarget::Missing
+                            };
+                            answer
+                        }
+                    };
+                    |static_args|::release_column::<u32>(move closed_column);
+                    |static_args|::release_column::<u32>(move structures_column);
+                    |static_args|::release_column::<bool8>(move has_consts_column);
+                    |static_args|::release_column::<u64>(move const_vals_column);
+                    outcome
                 }
             }
         },
-        count == 0 || count > |ps_root|::MAX_SPEC_TYPE_ARGS -> {
+        count == 0 -> {
             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0, 0, symbol);
             |pside|::CallTarget::Missing
         },
         _ -> {
-            mutable closed: [u32; |ps_root|::MAX_SPEC_TYPE_ARGS];
-            mutable structures: [u32; |ps_root|::MAX_SPEC_TYPE_ARGS];
-            mutable has_consts: [bool8; |ps_root|::MAX_SPEC_TYPE_ARGS];
-            mutable const_vals: [u64; |ps_root|::MAX_SPEC_TYPE_ARGS];
-            let decl_index: u32 = |rside|::symbol_decl_index_get(resolved, target -1);
-            let target_is_nested: bool8 = |rside|::symbol_kind_get(resolved, target -1) == |rside|::KIND_STATE;
-            let ok: bool8 = replace(
-                resolved,
-                typed,
-                prepared,
-                caller,
-                first,
-                cursor,
-                0,
-                @mutable closed[..count],
-                @mutable structures[..count],
-                @mutable has_consts[..count],
-                @mutable const_vals[..count]
-            );
-            transition ok {
-                false -> |pside|::CallTarget::Missing,
+            mutable closed_column: |static_args|::ArgumentColumn<u32> = |static_args|::column::<u32>(count);
+            let closed: @mutable [u32] = |static_args|::column_values::<u32>(@mutable closed_column);
+            mutable structures_column: |static_args|::ArgumentColumn<u32> = |static_args|::column::<u32>(count);
+            let structures: @mutable [u32] = |static_args|::column_values::<u32>(@mutable structures_column);
+            mutable has_consts_column: |static_args|::ArgumentColumn<bool8> = |static_args|::column::<bool8>(count);
+            let has_consts: @mutable [bool8] = |static_args|::column_values::<bool8>(@mutable has_consts_column);
+            mutable const_vals_column: |static_args|::ArgumentColumn<u64> = |static_args|::column::<u64>(count);
+            let const_vals: @mutable [u64] = |static_args|::column_values::<u64>(@mutable const_vals_column);
+            let outcome: |pside|::CallTarget = match count <= closed.length && count <= structures.length && count <= has_consts.length && count <= const_vals.length {
+                false -> {
+                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, symbol);
+                    |pside|::CallTarget::Missing
+                },
                 true -> {
-                    let key: u64 = |ps_tpl|::application_hash_with_consts(
-                        symbol,
-                        @closed[..count],
-                        @structures[..count],
-                        @has_consts[..count],
-                        @const_vals[..count]
-                    );
-                    let spec: u32 = |pside|::register_specialization(
+                    let decl_index: u32 = |rside|::symbol_decl_index_get(resolved, target -1);
+                    let target_is_nested: bool8 = |rside|::symbol_kind_get(resolved, target -1) == |rside|::KIND_STATE;
+                    let ok: bool8 = replace(
+                        resolved,
+                        typed,
                         prepared,
-                        |pside|::MachineTemplate { symbol: symbol, provider: provider },
-                        decl_index,
-                        target_is_nested && provider == 0,
-                        key,
-                        @closed[..count],
-                        @structures[..count],
-                        @has_consts[..count],
-                        @const_vals[..count]
+                        caller,
+                        first,
+                        cursor,
+                        0,
+                        @mutable closed[..count],
+                        @mutable structures[..count],
+                        @mutable has_consts[..count],
+                        @mutable const_vals[..count]
                     );
-                    transition spec != |pside|::SPEC_NONE {
-                        true -> |pside|::CallTarget::Machine { spec: spec },
-                        false -> |pside|::CallTarget::Missing
-                    }
+                    let answer: |pside|::CallTarget = match ok {
+                        false -> |pside|::CallTarget::Missing,
+                        true -> {
+                            let key: u64 = |ps_tpl|::application_hash_with_consts(
+                                symbol,
+                                @closed[..count],
+                                @structures[..count],
+                                @has_consts[..count],
+                                @const_vals[..count]
+                            );
+                            let spec: u32 = |pside|::register_specialization(
+                                prepared,
+                                |pside|::MachineTemplate { symbol: symbol, provider: provider },
+                                decl_index,
+                                target_is_nested && provider == 0,
+                                key,
+                                @closed[..count],
+                                @structures[..count],
+                                @has_consts[..count],
+                                @const_vals[..count]
+                            );
+                            transition spec != |pside|::SPEC_NONE {
+                                true -> |pside|::CallTarget::Machine { spec: spec },
+                                false -> |pside|::CallTarget::Missing
+                            }
+                        }
+                    };
+                    answer
                 }
-            }
+            };
+            |static_args|::release_column::<u32>(move closed_column);
+            |static_args|::release_column::<u32>(move structures_column);
+            |static_args|::release_column::<bool8>(move has_consts_column);
+            |static_args|::release_column::<u64>(move const_vals_column);
+            outcome
         }
     }
 
@@ -865,7 +914,7 @@ machine close_machine(
             && const_vals.length == closed.length
             && cursor < |pside|::MAX_SPECS
             && index <= closed.length
-            && closed.length <= |ps_root|::MAX_SPEC_TYPE_ARGS
+            && closed.length <= 4294967295u64
         terminates by closed.length - index {
         let at: u64 = (first as u64) + index;
         transition {
@@ -923,37 +972,54 @@ machine close_callback(
     requires cursor < |pside|::MAX_SPECS {
     let owner: u64 = template as u64;
     transition {
-        owner == 0 || owner > resolved.symbol_decl_index.length || count == 0 || count > |ps_root|::MAX_SPEC_TYPE_ARGS || base +| count >(prepared.open_argument_count as u64) ->
-            0,
+        owner == 0 || owner > resolved.symbol_decl_index.length || count == 0 || base +| count >(prepared.open_argument_count as u64) -> 0,
         _ -> {
-            mutable symbols: [u32; |ps_root|::MAX_SPEC_TYPE_ARGS];
-            mutable structures: [u32; |ps_root|::MAX_SPEC_TYPE_ARGS];
-            mutable constants: [bool8; |ps_root|::MAX_SPEC_TYPE_ARGS];
-            mutable values: [u64; |ps_root|::MAX_SPEC_TYPE_ARGS];
-            transition capture(
-                    resolved,
-                    prepared,
-                    cursor,
-                    caller,
-                    base,
-                    0,
-                    @mutable symbols[..count],
-                    @mutable structures[..count],
-                    @mutable constants[..count],
-                    @mutable values[..count]
-                ) {
-                false -> 0,
-                true ->
-                    |ps_cc|::callback_instance(
-                        prepared,
-                        template,
-                        |rside|::symbol_decl_index_get(resolved, owner - 1),
-                        @symbols[..count],
-                        @structures[..count],
-                        @constants[..count],
-                        @values[..count]
-                    )
-            }
+            mutable symbols_column: |static_args|::ArgumentColumn<u32> = |static_args|::column::<u32>(count);
+            let symbols: @mutable [u32] = |static_args|::column_values::<u32>(@mutable symbols_column);
+            mutable structures_column: |static_args|::ArgumentColumn<u32> = |static_args|::column::<u32>(count);
+            let structures: @mutable [u32] = |static_args|::column_values::<u32>(@mutable structures_column);
+            mutable constants_column: |static_args|::ArgumentColumn<bool8> = |static_args|::column::<bool8>(count);
+            let constants: @mutable [bool8] = |static_args|::column_values::<bool8>(@mutable constants_column);
+            mutable values_column: |static_args|::ArgumentColumn<u64> = |static_args|::column::<u64>(count);
+            let values: @mutable [u64] = |static_args|::column_values::<u64>(@mutable values_column);
+            let outcome: u32 = match count <= symbols.length && count <= structures.length && count <= constants.length && count <= values.length {
+                false -> {
+                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, template);
+                    0u32
+                },
+                true -> {
+                    let answer: u32 = match capture(
+                            resolved,
+                            prepared,
+                            cursor,
+                            caller,
+                            base,
+                            0,
+                            @mutable symbols[..count],
+                            @mutable structures[..count],
+                            @mutable constants[..count],
+                            @mutable values[..count]
+                        ) {
+                        false -> 0,
+                        true ->
+                            |ps_cc|::callback_instance(
+                                prepared,
+                                template,
+                                |rside|::symbol_decl_index_get(resolved, owner - 1),
+                                @symbols[..count],
+                                @structures[..count],
+                                @constants[..count],
+                                @values[..count]
+                            )
+                    };
+                    answer
+                }
+            };
+            |static_args|::release_column::<u32>(move symbols_column);
+            |static_args|::release_column::<u32>(move structures_column);
+            |static_args|::release_column::<bool8>(move constants_column);
+            |static_args|::release_column::<u64>(move values_column);
+            outcome
         }
     }
 

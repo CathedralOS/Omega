@@ -865,66 +865,83 @@ machine applied_operand(
     transition {
         owner == 0 || owner > resolved.symbol_kind.length -> 0,
         |rside|::symbol_kind_get(resolved, owner - 1) != |rside|::KIND_MACHINE -> template,
-        application.lifetime_arguments.count != 0 || count == 0 || count > |ps_root|::MAX_SPEC_TYPE_ARGS || first == 0 || count != (|rside|::type_parameters_get(resolved, owner - 1).count as u64) ->
-            0,
+        application.lifetime_arguments.count != 0 || count == 0 || first == 0 || count != (|rside|::type_parameters_get(resolved, owner - 1).count as u64) -> 0,
         !|pside|::has_sym_flag_bits(prepared, template, |pside|::SYM_FLAG_TEMPLATE_VALIDATED) -> template,
         application.arguments.start.generation != tables.text.sources[0].generation || !|pside|::has_sym_flag_bits(prepared, template, |pside|::SYM_FLAG_COPYABLE) || |pside|::has_sym_flag_bits(prepared, template, |pside|::SYM_FLAG_BODYLESS) || application.arguments.count != |pside|::get_sym_generic_param_count(prepared, template) ->
             0,
         _ -> {
-            mutable arguments: [u32; |ps_root|::MAX_SPEC_TYPE_ARGS];
-            mutable structures: [u32; |ps_root|::MAX_SPEC_TYPE_ARGS] = zero_value::<[u32; |ps_root|::MAX_SPEC_TYPE_ARGS]>();
-            mutable open: bool8 = false;
-            transition names(
-                    @tables.expressions,
-                    resolved,
-                    typed,
-                    caller,
-                    first - 1,
-                    @mutable arguments[..count],
-                    @mutable structures[..count],
-                    @mutable open,
-                    0
-                ) {
-                false -> 0,
+            mutable arguments_column: |static_args|::ArgumentColumn<u32> = |static_args|::column::<u32>(count);
+            let arguments: @mutable [u32] = |static_args|::column_values::<u32>(@mutable arguments_column);
+            mutable structures_column: |static_args|::ArgumentColumn<u32> = |static_args|::column::<u32>(count);
+            let structures: @mutable [u32] = |static_args|::column_values::<u32>(@mutable structures_column);
+            mutable constants_column: |static_args|::ArgumentColumn<bool8> = |static_args|::column::<bool8>(count);
+            let constants: @mutable [bool8] = |static_args|::column_values::<bool8>(@mutable constants_column);
+            mutable values_column: |static_args|::ArgumentColumn<u64> = |static_args|::column::<u64>(count);
+            let values: @mutable [u64] = |static_args|::column_values::<u64>(@mutable values_column);
+            let outcome: u32 = match count <= arguments.length && count <= structures.length && count <= constants.length && count <= values.length {
+                false -> {
+                    |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, template);
+                    0u32
+                },
                 true -> {
-                    let base: u64 = prepared.open_argument_count as u64;
-                    transition {
-                        !open -> {
-                            mutable constants: [bool8; |ps_root|::MAX_SPEC_TYPE_ARGS] = zero_value::<[bool8; |ps_root|::MAX_SPEC_TYPE_ARGS]>();
-                            mutable values: [u64; |ps_root|::MAX_SPEC_TYPE_ARGS] = zero_value::<[u64; |ps_root|::MAX_SPEC_TYPE_ARGS]>();
-                            callback_instance(
-                                prepared,
-                                template,
-                                |rside|::symbol_decl_index_get(resolved, owner - 1),
-                                @arguments[..count],
-                                @structures[..count],
-                                @constants[..count],
-                                @values[..count]
-                            )
-                        },
-                        base > 4294967295u64 - count || !|pside|::ensure_open_arguments_len(prepared, base + count) -> {
-                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, template);
+                    mutable open: bool8 = false;
+                    let answer: u32 = match names(
+                            @tables.expressions,
+                            resolved,
+                            typed,
+                            caller,
+                            first - 1,
+                            @mutable arguments[..count],
+                            @mutable structures[..count],
+                            @mutable open,
                             0
-                        },
-                        _ -> {
-                            let dst: @mutable [|pside|::OpenArgument] = |pside|::open_arguments_mut_slice(prepared);
-                            transition base <= dst.length && count <= dst.length - base {
-                                false -> {
+                        ) {
+                        false -> 0,
+                        true -> {
+                            let base: u64 = prepared.open_argument_count as u64;
+                            transition {
+                                !open -> {
+                                    callback_instance(
+                                        prepared,
+                                        template,
+                                        |rside|::symbol_decl_index_get(resolved, owner - 1),
+                                        @arguments[..count],
+                                        @structures[..count],
+                                        @constants[..count],
+                                        @values[..count]
+                                    )
+                                },
+                                base > 4294967295u64 - count || !|pside|::ensure_open_arguments_len(prepared, base + count) -> {
                                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, template);
                                     0
                                 },
-                                true -> {
-                                    store_names(@arguments[..count], @structures[..count], @mutable dst[base..base + count], 0);
-                                    prepared.open_argument_count = (base + count) as u32;
-                                    pending.first = base as u32;
-                                    pending.count = count as u32;
-                                    template
+                                _ -> {
+                                    let dst: @mutable [|pside|::OpenArgument] = |pside|::open_arguments_mut_slice(prepared);
+                                    transition base <= dst.length && count <= dst.length - base {
+                                        false -> {
+                                            |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, template);
+                                            0
+                                        },
+                                        true -> {
+                                            store_names(@arguments[..count], @structures[..count], @mutable dst[base..base + count], 0);
+                                            prepared.open_argument_count = (base + count) as u32;
+                                            pending.first = base as u32;
+                                            pending.count = count as u32;
+                                            template
+                                        }
+                                    }
                                 }
                             }
                         }
-                    }
+                    };
+                    answer
                 }
-            }
+            };
+            |static_args|::release_column::<u32>(move arguments_column);
+            |static_args|::release_column::<u32>(move structures_column);
+            |static_args|::release_column::<bool8>(move constants_column);
+            |static_args|::release_column::<u64>(move values_column);
+            outcome
         }
     }
 
@@ -1013,10 +1030,7 @@ public machine callback_instance(
     constants: @[bool8],
     values: @[u64]
 ) -> u32
-    requires symbols.length <= |ps_root|::MAX_SPEC_TYPE_ARGS
-        && symbols.length == structures.length
-        && symbols.length == constants.length
-        && symbols.length == values.length {
+    requires symbols.length <= 4294967295u64 && symbols.length == structures.length && symbols.length == constants.length && symbols.length == values.length {
     let key: u64 = |ps_tpl|::application_hash_with_consts(template, symbols, structures, constants, values);
     |pside|::callback_argument(|pside|::register_application_with_consts(prepared, template, declaration, false, key, symbols, structures, constants, values))
 }
@@ -1201,7 +1215,7 @@ public machine extract_call_static_type_args(
     pending: @mutable [PendingApplication],
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> u64
-    ensures result <= |ps_root|::MAX_SPEC_TYPE_ARGS {
+    ensures result <= type_args_out.length {
     transition static_span.count == 0u32 {
         true -> 0u64,
         false -> {
@@ -1214,9 +1228,8 @@ public machine extract_call_static_type_args(
                     let base_slot: u64 = (static_span.start.arena_index - 1u32) as u64;
                     let argument_count: u64 = static_span.count as u64;
                     transition base_slot <= tables.expressions.static_arguments.length && argument_count <= tables.expressions.static_arguments.length - base_slot
-                            && argument_count <= |ps_root|::MAX_SPEC_TYPE_ARGS && argument_count <= type_args_out.length && argument_count <= structures.length
-                            && argument_count <= has_const_out.length && argument_count <= const_vals_out.length && argument_count <= pending.length
-                            && base_slot + argument_count <= (tables.expressions.static_count as u64) {
+                            && argument_count <= type_args_out.length && argument_count <= structures.length && argument_count <= has_const_out.length
+                            && argument_count <= const_vals_out.length && argument_count <= pending.length && base_slot + argument_count <= (tables.expressions.static_count as u64) {
                         false -> {
                             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32);
                             0u64
@@ -1278,7 +1291,6 @@ public machine extract_call_static_type_args(
         prepared: @mutable |pside|::PreparedSyntaxSideTable
     ) -> u64
         requires offset <= argument_count
-            && argument_count <= |ps_root|::MAX_SPEC_TYPE_ARGS
             && argument_count <= type_args_out.length
             && argument_count <= structures.length
             && argument_count <= has_const_out.length
@@ -1286,7 +1298,7 @@ public machine extract_call_static_type_args(
             && argument_count <= pending.length
             && base_slot <= tables.expressions.static_arguments.length
             && argument_count <= tables.expressions.static_arguments.length - base_slot
-        ensures result <= |ps_root|::MAX_SPEC_TYPE_ARGS
+        ensures result <= type_args_out.length
         terminates by argument_count - offset {
         transition offset < argument_count && |pside|::is_ok(prepared) {
             false -> offset,

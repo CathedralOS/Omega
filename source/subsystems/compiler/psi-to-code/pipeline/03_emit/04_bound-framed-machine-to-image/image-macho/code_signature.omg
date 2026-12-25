@@ -167,7 +167,7 @@ machine copy_into(
     position: u64
 ) -> u64
     requires source.length <= destination.length && position <= destination.length - source.length
-    ensures source.length <= destination.length && position <= destination.length - source.length && result == position + source.length
+    ensures result >= position && result - position == source.length
     reaches none {
     loop (source, destination, position, 0u64);
     position + source.length
