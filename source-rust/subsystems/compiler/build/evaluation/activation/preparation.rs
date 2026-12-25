@@ -20,8 +20,7 @@ enum ExecutionArtifacts {
     Released {
         custody_identity: terminal_codec::TerminalExecutionIdentity,
         retained_code: terminal_codec::RetainedTerminalCode,
-        selected_build_declaration: source_admission::RetainedDeclaration,
-        callable_identity: String,
+        executed_entry: crate::build_evaluation_result::ExecutedBuildEntry,
     },
     Empty,
 }
@@ -201,8 +200,10 @@ impl PreparedBuildExecution {
         self.artifacts = ExecutionArtifacts::Released {
             custody_identity,
             retained_code,
-            selected_build_declaration,
-            callable_identity,
+            executed_entry: crate::build_evaluation_result::ExecutedBuildEntry {
+                declaration: selected_build_declaration,
+                callable_identity,
+            },
         };
         Ok(())
     }
@@ -310,8 +311,7 @@ impl PreparedBuildExecution {
         let ExecutionArtifacts::Released {
             custody_identity: _,
             retained_code,
-            selected_build_declaration,
-            callable_identity,
+            executed_entry,
         } = std::mem::replace(&mut self.artifacts, ExecutionArtifacts::Empty)
         else {
             return Err(self.refuse("side-table Build entry lost its released artifacts"));
@@ -336,10 +336,7 @@ impl PreparedBuildExecution {
             optimization_report_request: completed.optimization_report,
             evaluation_usage: Some(usage),
             observation_summary: Some(observation_summary),
-            executed_entry: Some(crate::build_evaluation_result::ExecutedBuildEntry {
-                declaration: selected_build_declaration,
-                callable_identity,
-            }),
+            executed_entry: Some(executed_entry),
             generated_sources,
         })
     }

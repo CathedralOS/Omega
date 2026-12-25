@@ -394,10 +394,7 @@ pub(super) struct PendingSharedInventory {
     pub(super) tree: Arc<build_consent::source_acquisition::capture::CapturedSourceTree>,
 }
 
-/// Populate `shared` base inventories for multiple independent package roots in
-/// one batched pass: file enumeration and operator-family byte scanning run in
-/// parallel across workers, while `build.omg` boundary probes and operator-family
-/// candidate parses are batched into single `catalogue.parsed_units` calls.
+/// Batch boundary probes and operator-family parses across independent package roots.
 pub(super) fn prepopulate_shared_inventories_batch(
     pending: Vec<PendingSharedInventory>,
     shared: &crate::source_assembly::SharedLogicalInventories,
@@ -475,9 +472,9 @@ pub(super) fn prepopulate_shared_inventories_batch(
         return;
     }
 
-    // Parse all `build.omg` entries in one LPT-sorted parallel batch, then walk
+    // Parse all `build.omg` entries in one batch, then walk
     // each root's already-sorted `depth_entries` shallowest-first so nested
-    // subpackage boundaries match depth-by-depth discovery with one barrier.
+    // subpackage boundaries match depth-by-depth discovery.
     let mut build_entries: Vec<(usize, usize, LoadedSource)> = Vec::new();
     for (root_index, state) in prepared.iter().enumerate() {
         for &(_, path_index) in &state.depth_entries {
@@ -576,7 +573,7 @@ pub(super) fn prepopulate_shared_inventories_batch(
     }
 
     // Filter excluded subpackage boundaries and scan remaining `.omg` files for
-    // operator-family declarations in parallel across all roots.
+    // operator-family declarations across all roots.
     struct ScannedRoot {
         root: PathBuf,
         mount_root: PathBuf,

@@ -1,6 +1,6 @@
 // Prepares `ImmutableSourceParseCheckpoint` from frozen captures and rejoins `DeferredProductSources` to completed Build outputs and Product entry roots.
 
-use super::imports::{load_imports, load_imports_with_preparse, parse_admitted};
+use super::imports::{load_imports, parse_admitted};
 use super::toolchain::append_default_build;
 use super::{
     AssembledSyntax, BuildSourceSelection, DeferredProductSources, ImmutableSourceParseCheckpoint,
@@ -38,79 +38,6 @@ impl DeferredProductSources {
         timings: &mut CompileTimings,
         catalogue: &mut source_compiler::CompilationSources,
     ) -> Result<(usize, AssembledSyntax), Vec<Diagnostic>> {
-        self.assemble_with_prepared_closure(
-            package_inputs,
-            entries,
-            generated,
-            declarations,
-            build_providers,
-            timings,
-            catalogue,
-            None,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn assemble_with_prepared_closure(
-        self,
-        package_inputs: Option<&PackageCompilationInputs>,
-        entries: ProductEntrySources<'_>,
-        generated: &[build_consent::build_output::PackageGeneratedSource],
-        declarations: &[Arc<ProductDeclarationRequest>],
-        build_providers: &crate::InterpretedProviderSelections,
-        timings: &mut CompileTimings,
-        catalogue: &mut source_compiler::CompilationSources,
-        prepared_closure: Option<PreparedSyntaxClosure>,
-    ) -> Result<(usize, AssembledSyntax), Vec<Diagnostic>> {
-        let has_generated = !generated.is_empty()
-            || package_inputs.is_some_and(|inputs| {
-                inputs
-                    .dependency_build_handoff_instances()
-                    .any(|(_, handoff)| !handoff.sources().is_empty())
-            });
-        let adopted_closure = prepared_closure.filter(|prepared| {
-            !has_generated
-                && package_inputs.is_some_and(|inputs| {
-                    inputs.compilation_purpose() == prepared.source_inputs.compilation_purpose()
-                        && inputs.source_inputs() == prepared.source_inputs.source_inputs()
-                })
-        });
-        if let Some(prepared) = adopted_closure {
-            if self.checkpoint.package_source_inputs.is_some() {
-                self.checkpoint.validate_child(package_inputs)?;
-            }
-            let PreparedSyntaxClosure {
-                root_path,
-                build_source,
-                package_imports,
-                package_source_inputs,
-                roots,
-                source_storage,
-                imports,
-                source_inputs: _,
-            } = prepared;
-            let checkpoint = ImmutableSourceParseCheckpoint {
-                root_path,
-                source_storage: Arc::new(SourceStorage::default()),
-                build_source,
-                package_imports,
-                package_source_inputs,
-                product_roots: None,
-            };
-            return checkpoint.assemble_sources_with_prepared_closure(
-                package_inputs,
-                Some(ProductSourceSelection {
-                    roots,
-                    generated,
-                    entries,
-                    declarations,
-                }),
-                build_providers,
-                timings,
-                catalogue,
-                Some((source_storage, imports)),
-            );
-        }
         let mut checkpoint = self.checkpoint;
         checkpoint.join_product_inputs(package_inputs, timings, catalogue)?;
         let roots = checkpoint.product_roots.take().ok_or_else(|| {
@@ -119,7 +46,7 @@ impl DeferredProductSources {
                     .with_refusal_kind(diagnostics::BuildRefusalKind::SourceAssemblyInvalid),
             ]
         })?;
-        checkpoint.assemble_sources_with_prepared_closure(
+        checkpoint.assemble_sources(
             package_inputs,
             Some(ProductSourceSelection {
                 roots,
@@ -130,113 +57,7 @@ impl DeferredProductSources {
             build_providers,
             timings,
             catalogue,
-            None,
         )
-    }
-
-    /// Assemble the Product's initial import closure concurrently with dependency
-    /// handoff opening and retain `(source_storage, imports)` so
-    /// `assemble_with_prepared_closure` skips re-walking all files when
-    /// `source_inputs` matches and no generated files are present.
-    pub fn prepare_syntax_closure(
-        self,
-        package_inputs: &PackageCompilationInputs,
-        entries: ProductEntrySources<'_>,
-        generated: &[build_consent::build_output::PackageGeneratedSource],
-        declarations: &[Arc<ProductDeclarationRequest>],
-        timings: &mut CompileTimings,
-        catalogue: &mut source_compiler::CompilationSources,
-    ) -> Result<PreparedSyntaxClosure, Vec<Diagnostic>> {
-        let mut checkpoint = self.checkpoint;
-        checkpoint.join_product_inputs(Some(package_inputs), timings, catalogue)?;
-        let roots = checkpoint.product_roots.take().ok_or_else(|| {
-            vec![
-                Diagnostic::error(
-                    "internal compiler error: incremental Product source state was already consumed",
-                )
-                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceAssemblyInvalid),
-            ]
-        })?;
-        let mut source_storage = Arc::unwrap_or_clone(checkpoint.source_storage);
-        let mut imports = ImportQueue::default();
-        for source in source_storage.sources.selected_files() {
-            imports.mark_loaded(&source.path, source.dependency_scope);
-        }
-        let selection = ProductSourceSelection {
-            roots: Arc::clone(&roots),
-            generated,
-            entries,
-            declarations,
-        };
-        selection.seed_handoff(
-            &mut source_storage,
-            &mut imports,
-            Some(package_inputs),
-            checkpoint
-                .build_source
-                .is_some_and(|build| build.is_default()),
-        )?;
-        for request in checkpoint.package_imports.iter() {
-            for resolved in
-                request.resolve_for_exact_target(package_inputs, &source_storage.sources)?
-            {
-                imports.enqueue(vec![(resolved.path.clone(), request.importer_scope())])?;
-                source_storage.resolved_imports.push(resolved);
-            }
-        }
-        load_imports_with_preparse(
-            &mut source_storage,
-            &mut imports,
-            Some(package_inputs),
-            PackageImportPhase::FrozenView,
-            timings,
-            catalogue,
-            true,
-        )?;
-        Ok(PreparedSyntaxClosure {
-            root_path: checkpoint.root_path,
-            build_source: checkpoint.build_source,
-            package_imports: checkpoint.package_imports,
-            package_source_inputs: checkpoint.package_source_inputs,
-            roots,
-            source_storage,
-            imports,
-            source_inputs: package_inputs.clone(),
-        })
-    }
-}
-
-/// Retains the joined checkpoint metadata and initial Product import closure
-/// assembled concurrently with dependency handoff opening so opening adopts
-/// them directly instead of repeating `join_product_inputs` and
-/// `load_imports_with_preparse` across every file.
-pub struct PreparedSyntaxClosure {
-    root_path: std::path::PathBuf,
-    build_source: Option<BuildSourceSelection>,
-    package_imports: Arc<[crate::source_imports::PendingPackageImport]>,
-    package_source_inputs: Option<Arc<crate::PackageCompilationSourceInputs>>,
-    roots: Arc<[std::path::PathBuf]>,
-    source_storage: SourceStorage,
-    imports: ImportQueue,
-    source_inputs: PackageCompilationInputs,
-}
-
-impl DeferredProductSources {
-    /// Assemble only the `Build`-scope sources of this deferred Product so a
-    /// Build recheck can run concurrently with dependency handoff waves.
-    /// Callers MUST verify `BuildScopeStageInputs::canonical_fingerprint()`
-    /// against the full Product assembly before adopting any recheck result.
-    pub fn assemble_build_scope_only(
-        self,
-        package_inputs: Option<&PackageCompilationInputs>,
-        build_providers: &crate::InterpretedProviderSelections,
-        timings: &mut CompileTimings,
-        catalogue: &mut source_compiler::CompilationSources,
-    ) -> Result<super::BuildScopeStageInputs, Vec<Diagnostic>> {
-        let mut checkpoint = self.checkpoint;
-        checkpoint.join_product_inputs(package_inputs, timings, catalogue)?;
-        let _ = checkpoint.product_roots.take();
-        checkpoint.assemble_build_scope_sources(package_inputs, build_providers, timings, catalogue)
     }
 }
 

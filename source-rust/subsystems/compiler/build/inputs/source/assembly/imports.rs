@@ -19,27 +19,6 @@ pub(super) fn load_imports(
     timings: &mut CompileTimings,
     catalogue: &mut source_compiler::CompilationSources,
 ) -> Result<Vec<PendingPackageImport>, Vec<Diagnostic>> {
-    load_imports_with_preparse(
-        source_storage,
-        imports,
-        package_inputs,
-        phase,
-        timings,
-        catalogue,
-        true,
-    )
-}
-
-pub(super) fn load_imports_with_preparse(
-    source_storage: &mut SourceStorage,
-    imports: &mut ImportQueue,
-    package_inputs: Option<&PackageCompilationInputs>,
-    phase: PackageImportPhase,
-    timings: &mut CompileTimings,
-    catalogue: &mut source_compiler::CompilationSources,
-    allow_preparse: bool,
-) -> Result<Vec<PendingPackageImport>, Vec<Diagnostic>> {
-    let _ = allow_preparse;
     load_source_frontiers(
         source_storage,
         imports,
